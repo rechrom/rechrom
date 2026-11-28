@@ -272,6 +272,11 @@ impl PageInteraction {
             .map_or((None, None), |(engine, controller)| {
                 (Some(engine), Some(controller))
             });
+        // A retained LocalFrame Interaction was already bound to this exact
+        // Document by its frame owner (InstallFrameInteraction), together with
+        // its focus navigation. Binding the input lifecycle again here would
+        // treat the same Document as a replacement and drop those services.
+        let bound_by_frame_owner = retained_engine.is_some();
         let engine = retained_engine.unwrap_or_else(|| {
             Interaction::WithSelectionState(
                 Rc::new(move |mutation| {
@@ -321,7 +326,9 @@ impl PageInteraction {
         // from the call-scoped JavaScript listener dispatcher. Boundary event
         // phases re-query it after synchronous listener mutation.
         engine.SetEventListenerInterest(Some(Rc::new(bindings.borrow().EventListenerInterest())));
-        engine.BindDocumentInputLifecycle(&document);
+        if !bound_by_frame_owner {
+            engine.BindDocumentInputLifecycle(&document);
+        }
         let selection_read_engine = engine.clone();
         let selection_read_document = document.clone();
         let selection_write_engine = engine.clone();
