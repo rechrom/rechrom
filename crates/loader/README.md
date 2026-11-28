@@ -163,4 +163,7 @@ Chromium's data flow rather than reaching around a boundary:
   `Document` use `core/dom/events`.
 
 Removing either would need a second copy of the sheet or event model at the
-boundary, which AGENTS.md §1.6 forbids.
+boundary, which AGENTS.md §1.6 forbids. It would not change the dependency
+graph either: `script_loading` needs `webapi` (the DOM bindings that run its
+scripts) and `document_loader`, and both already depend on `style`; `webapi`
+also depends on `interaction` (`cargo tree -p script_loading`).
