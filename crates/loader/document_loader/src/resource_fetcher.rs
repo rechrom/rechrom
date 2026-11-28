@@ -247,14 +247,31 @@ impl DocumentResourceFetcher {
         base_url: String,
     ) -> (Rc<Self>, Rc<ResourceFetcher>) {
         let engine = self.engine.ForDocument(base_url.clone());
-        let fetcher = Rc::new(Self::WithEngine(engine.clone(), document, constraints));
+        let fetcher = self.ForChildDocumentWithFetcher(engine.clone(), document, constraints);
+        (fetcher, engine)
+    }
+    /// The request context a child navigation uses before its Document
+    /// commits. Like the main frame's provisional loader it has no document
+    /// URL yet; commit installs the URL (LoaderMutation::CommitURL).
+    pub fn ChildNavigationFetcher(&self) -> Rc<ResourceFetcher> {
+        self.engine.ForDocument(String::new())
+    }
+    /// The committed child Document's resource clients over the request
+    /// context its navigation already used.
+    pub fn ForChildDocumentWithFetcher(
+        &self,
+        engine: Rc<ResourceFetcher>,
+        document: Rc<RefCell<DOM>>,
+        constraints: Rc<RefCell<ConstraintSpace>>,
+    ) -> Rc<Self> {
+        let fetcher = Rc::new(Self::WithEngine(engine, document, constraints));
         // Share stateless selection services; each receiving FetchContext still
         // reads its own Document, constraints, policy and pending requests.
         *fetcher.responsive_image_selector.borrow_mut() =
             self.responsive_image_selector.borrow().clone();
         *fetcher.preload_image_selector.borrow_mut() = self.preload_image_selector.borrow().clone();
         *fetcher.preload_media_matcher.borrow_mut() = self.preload_media_matcher.borrow().clone();
-        (fetcher, engine)
+        fetcher
     }
     pub fn SuppressCacheValidation(self: &Rc<Self>) -> ResourceCacheValidationSuppressor {
         let previous = self.allow_stale_resources.replace(true);

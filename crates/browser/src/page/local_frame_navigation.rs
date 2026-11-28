@@ -122,22 +122,28 @@ pub(super) struct LocalFrameNavigation {
     pub(super) window: Option<Rc<super::local_frame_window::LocalFrameWindow>>,
     pub(super) proxy: Option<javascript::javascript_runtime::HostValue>,
 }
+/// One child navigation (Chromium's child-frame DocumentLoader). Its request
+/// context exists from the start; the Document, its resource clients, the
+/// frame runtime and the script executor are created when the navigation
+/// commits (DocumentLoader::CommitNavigation -> InstallNewDocument).
 struct FrameDocumentLoader {
     frame: Weak<LocalFrame>,
     page: Weak<PageState>,
-    document: Rc<DocumentEngine>,
-    resources: Rc<DocumentResourceFetcher>,
+    /// The request context this navigation fetches with before commit.
+    navigation_fetcher: Rc<ResourceFetcher>,
+    document: std::cell::OnceCell<Rc<DocumentEngine>>,
+    resources: std::cell::OnceCell<Rc<DocumentResourceFetcher>>,
     constraints: Rc<RefCell<ConstraintSpace>>,
     engine: RefCell<LoaderEngine>,
     window: std::cell::OnceCell<Rc<super::local_frame_window::LocalFrameWindow>>,
-    script_executor: Option<Rc<PendingFrameExecutor>>,
-    executor: Option<ScriptExecutorHandle>,
+    script_executor: std::cell::OnceCell<Option<Rc<PendingFrameExecutor>>>,
+    executor: std::cell::OnceCell<Option<ScriptExecutorHandle>>,
     client: Rc<RefCell<FrameLoadClient>>,
     dynamic: RefCell<Option<Rc<loader::dynamic_scripts::DynamicScriptTasks>>>,
     navigation: FrameOwnerNavigation,
     cancelled: Cell<bool>,
     committed: Cell<bool>,
-    runtime: Rc<super::local_frame::LocalFrameRuntime>,
+    runtime: std::cell::OnceCell<Rc<super::local_frame::LocalFrameRuntime>>,
 }
 struct FrameLoadClient {
     page: Weak<PageState>,
@@ -478,17 +484,27 @@ impl LocalFrameDomain {
             _ => Err(FrameOwnerLoadError::HostEffect),
         }
     }
-    /// A Page paint commit renders every attached LocalFrame's committed
-    /// Document too (the main LocalFrameView lifecycle covers child local
-    /// frames), so each child loader reaches its first rendering opportunity
-    /// with the Page. Without it a child's DOMContentLoaded and load wait on a
-    /// rendering gate that never opens.
+    /// Each Page rendering opportunity (BeginMainFrame) covers every attached
+    /// LocalFrame, since the main LocalFrameView lifecycle updates child local
+    /// frames, so each committed child loader reaches its first rendering
+    /// opportunity with the Page. Without it a child's DOMContentLoaded and
+    /// load wait on a rendering gate that never opens.
     pub(super) fn DidBeginRendering(&self) {
         let frames: Vec<_> = self.frames.borrow().values().cloned().collect();
         for frame in frames {
             let active = frame.navigation.borrow().active.clone();
-            if let Some(active) = active.filter(|active| active.committed.get()) {
-                if let Ok(engine) = active.engine.try_borrow() {
+            if let Some(active) = active {
+                let committed = active.committed.get();
+                let engine = active.engine.try_borrow();
+                browser_tracing::instant(
+                    "loader",
+                    "ChildFrameRenderingOpportunity",
+                    &[
+                        ("committed", committed as u8 as f64),
+                        ("engine_available", engine.is_ok() as u8 as f64),
+                    ],
+                );
+                if let (true, Ok(engine)) = (committed, engine) {
                     engine.DidBeginRendering();
                 }
             }
@@ -689,7 +705,7 @@ impl FrameDocumentLoader {
     fn Create(
         frame: &Rc<LocalFrame>,
         navigation: FrameOwnerNavigation,
-        factory: Option<&Rc<LocalFrameScriptFactory>>,
+        _factory: Option<&Rc<LocalFrameScriptFactory>>,
     ) -> io::Result<Rc<FrameDocumentLoader>> {
         let domain = frame
             .domain
@@ -699,17 +715,9 @@ impl FrameDocumentLoader {
             .page
             .upgrade()
             .ok_or_else(|| io::Error::other("detached Page"))?;
-        let parent = domain
-            .Document(frame.parent)
-            .ok_or_else(|| io::Error::other("detached parent"))?;
         let parent_resources = domain
             .Resources(frame.parent)
             .ok_or_else(|| io::Error::other("missing parent FetchContext"))?;
-        let document = loader::CreateChildFrameDocument(
-            &parent,
-            &navigation.policy,
-            navigation.request.url.AsStr(),
-        );
         let constraints = Rc::new(RefCell::new(
             frame
                 .runtime
@@ -720,39 +728,11 @@ impl FrameDocumentLoader {
                 .borrow()
                 .clone(),
         ));
-        let (resources, resource_engine) = parent_resources.ForChildDocument(
-            document.Handle(),
-            constraints.clone(),
-            document.borrow().GetDocument().BaseURL().AsStr().to_owned(),
-        );
-        let image_document = document.Handle();
-        resources.SetHTMLImageFetchSecurity(Rc::new(move || {
-            FrameFetchSecurity(image_document.borrow().GetDocument())
-        }));
-        resources.SetFontFetchSecuritySource(Rc::new(FrameFetchSecurity));
-        let runtime = frame
-            .PrepareDocument(
-                document.clone(),
-                None,
-                resources.clone(),
-                constraints.clone(),
-            )
-            .map_err(|error| io::Error::other(format!("{error:?}")))?;
-        let script_executor = if document.borrow().GetDocument().ScriptingEnabled() {
-            let factory = factory.ok_or_else(|| {
-                io::Error::other("script-enabled LocalFrame requires its Page Agent factory")
-            })?;
-            Some(Rc::new(PendingFrameExecutor {
-                script: factory.script.clone(),
-                realm: Default::default(),
-            }))
-        } else {
-            None
-        };
-        let executor = script_executor
-            .as_ref()
-            .map(|executor| executor.clone() as ScriptExecutorHandle);
-        let mut engine = LoaderEngine::new(resource_engine, executor.clone());
+        let navigation_fetcher = parent_resources.ChildNavigationFetcher();
+        // The script executor is selected at commit from the committed
+        // Document's scripting state, and reaches the engine through
+        // LoaderCommittedDocument::installation.
+        let mut engine = LoaderEngine::new(navigation_fetcher.clone(), None);
         if let Some(wake) = domain.loading_wake.borrow().clone() {
             engine.SetWakeCallback(wake);
         }
@@ -765,23 +745,103 @@ impl FrameDocumentLoader {
         Ok(Rc::new(FrameDocumentLoader {
             frame: Rc::downgrade(frame),
             page: Rc::downgrade(&page),
-            document,
-            resources,
+            navigation_fetcher,
+            document: Default::default(),
+            resources: Default::default(),
             constraints,
             engine: RefCell::new(engine),
             window: Default::default(),
-            script_executor,
-            executor,
+            script_executor: Default::default(),
+            executor: Default::default(),
             client,
             dynamic: Default::default(),
             navigation,
             cancelled: Cell::new(false),
             committed: Cell::new(false),
-            runtime,
+            runtime: Default::default(),
         }))
     }
 }
 impl FrameDocumentLoader {
+    fn Document(&self) -> &Rc<DocumentEngine> {
+        self.document.get().expect("child Document is created at commit")
+    }
+    fn Resources(&self) -> &Rc<DocumentResourceFetcher> {
+        self.resources.get().expect("child resources are created at commit")
+    }
+    fn Runtime(&self) -> &Rc<super::local_frame::LocalFrameRuntime> {
+        self.runtime.get().expect("child frame runtime is created at commit")
+    }
+    fn ScriptExecutor(&self) -> Option<&Rc<PendingFrameExecutor>> {
+        self.script_executor.get().and_then(Option::as_ref)
+    }
+    fn Executor(&self) -> Option<&ScriptExecutorHandle> {
+        self.executor.get().and_then(Option::as_ref)
+    }
+    /// document_loader.cc CommitNavigation -> InitializeWindow /
+    /// InstallNewDocument for a child frame: create the committed Document
+    /// from the parent and the owner's policy, its resource clients over the
+    /// navigation's request context, the frame runtime, and the script
+    /// executor its scripting state selects. Returns that executor for the
+    /// Loader.
+    fn InstallCommittedDocument(&self, url: &str) -> io::Result<Option<ScriptExecutorHandle>> {
+        let frame = self
+            .frame
+            .upgrade()
+            .ok_or_else(|| io::Error::other("detached frame"))?;
+        let domain = frame
+            .domain
+            .upgrade()
+            .ok_or_else(|| io::Error::other("detached frame"))?;
+        let parent = domain
+            .Document(frame.parent)
+            .ok_or_else(|| io::Error::other("detached parent"))?;
+        let parent_resources = domain
+            .Resources(frame.parent)
+            .ok_or_else(|| io::Error::other("missing parent FetchContext"))?;
+        let document = loader::CreateChildFrameDocument(&parent, &self.navigation.policy, url);
+        let resources = parent_resources.ForChildDocumentWithFetcher(
+            self.navigation_fetcher.clone(),
+            document.Handle(),
+            self.constraints.clone(),
+        );
+        let image_document = document.Handle();
+        resources.SetHTMLImageFetchSecurity(Rc::new(move || {
+            FrameFetchSecurity(image_document.borrow().GetDocument())
+        }));
+        resources.SetFontFetchSecuritySource(Rc::new(FrameFetchSecurity));
+        let runtime = frame
+            .PrepareDocument(
+                document.clone(),
+                None,
+                resources.clone(),
+                self.constraints.clone(),
+            )
+            .map_err(|error| io::Error::other(format!("{error:?}")))?;
+        let script_executor = if document.borrow().GetDocument().ScriptingEnabled() {
+            let factory = domain.script_factory.get().ok_or_else(|| {
+                io::Error::other("script-enabled LocalFrame requires its Page Agent factory")
+            })?;
+            Some(Rc::new(PendingFrameExecutor {
+                script: factory.script.clone(),
+                realm: Default::default(),
+            }))
+        } else {
+            None
+        };
+        let executor = script_executor
+            .as_ref()
+            .map(|executor| executor.clone() as ScriptExecutorHandle);
+        let installed = self.document.set(document).is_ok()
+            && self.resources.set(resources).is_ok()
+            && self.runtime.set(runtime).is_ok()
+            && self.script_executor.set(script_executor).is_ok()
+            && self.executor.set(executor.clone()).is_ok();
+        if !installed {
+            return Err(io::Error::other("child navigation committed twice"));
+        }
+        Ok(executor)
+    }
     fn Window(&self) -> &Rc<super::local_frame_window::LocalFrameWindow> {
         self.window
             .get()
@@ -791,11 +851,10 @@ impl FrameDocumentLoader {
         self.cancelled.set(true);
         // Detach the original shared parser lifecycle synchronously, even if
         // cancellation reenters from a script borrowing its loader/runtime.
-        self.document.borrow().GetDocument().DetachParser();
-        self.document
-            .borrow()
-            .GetDocument()
-            .SetLifecycleActive(false);
+        if let Some(document) = self.document.get() {
+            document.borrow().GetDocument().DetachParser();
+            document.borrow().GetDocument().SetLifecycleActive(false);
+        }
         if let Ok(mut engine) = self.engine.try_borrow_mut() {
             engine.Stop();
         }
@@ -887,15 +946,14 @@ impl FrameDocumentLoader {
             self.Cancel();
             return Ok(());
         }
-        if self.committed.get() && self.executor.is_some() {
+        if self.committed.get() && self.Executor().is_some() {
             if let Some(dynamic) = self.dynamic.borrow().as_ref() {
                 dynamic.EnqueuePreparedTasks(
                     self.Window().web_api.WindowBindings(),
                     self.client.clone(),
                 );
             }
-            self.executor
-                .as_ref()
+            self.Executor()
                 .expect("script-enabled frame")
                 .WithRuntimeAndRealm(&mut |runtime, realm| {
                     self.Window()
@@ -921,17 +979,17 @@ impl FrameLoaderHost {
         &mut self,
         loader: Rc<document_loader::DocumentLoaderNavigationState>,
     ) {
-        loader.EnsureHistoryItemForWindow(self.0.document.borrow().GetDocument());
+        loader.EnsureHistoryItemForWindow(self.0.Document().borrow().GetDocument());
         let frame = self.0.frame.upgrade().expect("attached LocalFrame commit");
         let domain = frame.domain.upgrade().expect("live frame domain");
-        let _ = self.0.runtime.navigation_state.set(loader.clone());
+        let _ = self.0.Runtime().navigation_state.set(loader.clone());
         frame.navigation.borrow_mut().pending_history_restore = None;
         if let Some(item) = loader.CurrentHistoryItem() {
             item.SetTarget(frame.unique_name.borrow().Value().to_owned());
         }
         frame.unique_name.borrow_mut().Freeze();
         domain.InstallHistoryRestore(frame.state.Identity(), &loader);
-        if let (Some(window), Some(executor)) = (self.0.window.get(), self.0.executor.as_ref()) {
+        if let (Some(window), Some(executor)) = (self.0.window.get(), self.0.Executor()) {
             executor.WithRuntimeAndRealm(&mut |runtime, realm| {
                 let _ = runtime.WithHostRuntime(realm, &mut |host_runtime| {
                     window
@@ -951,30 +1009,22 @@ impl FrameLoaderHost {
         let owner = &self.0;
         let frame = owner.frame.upgrade().expect("attached LocalFrame commit");
         let domain = frame.domain.upgrade().expect("live frame domain");
-        let parent = domain.Document(frame.parent).expect("live parent Document");
+        // The Document was created for this committed URL at commit
+        // (InstallCommittedDocument).
         owner
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .InitializeLocalFrameNavigationDocument(
-                parent.borrow().GetDocument(),
-                &owner.navigation.policy,
-                url,
-            );
-        owner
-            .document
+            .Document()
             .borrow()
             .GetDocument()
             .CommitNavigationDocumentToken();
-        owner.resources.SetDocumentURL(url.to_owned());
+        owner.Resources().SetDocumentURL(url.to_owned());
         for child in domain.Children(frame.state.Identity()) {
             child.DetachForRemove();
         }
-        frame.InstallPreparedDocument(owner.runtime.clone());
-        if let Some(executor) = &owner.script_executor {
+        frame.InstallPreparedDocument(owner.Runtime().clone());
+        if let Some(executor) = owner.ScriptExecutor() {
             let factory = domain.script_factory.get().expect("Frame Agent factory");
             let window = factory
-                .CreateNavigationWindow(&frame, owner.runtime.clone())
+                .CreateNavigationWindow(&frame, owner.Runtime().clone())
                 .unwrap_or_else(|error| std::panic::panic_any(error));
             *executor.realm.borrow_mut() = Some(window.realm.clone());
             assert!(owner.window.set(window.clone()).is_ok());
@@ -987,8 +1037,8 @@ impl FrameLoaderHost {
     fn PrepareDocumentServices(&mut self, _: &str) -> LoaderDocumentServices {
         let owner = self.0.clone();
         LoaderDocumentServices {
-            document: owner.document.Handle(),
-            resources: owner.resources.clone(),
+            document: owner.Document().Handle(),
+            resources: owner.Resources().clone(),
             scripts: owner.window.get().map(|window| LoaderScriptServices {
                 bindings: window.web_api.DOMBindings().clone(),
                 pending_host_errors: None,
@@ -1015,17 +1065,17 @@ impl FrameLoaderHost {
     fn DeliverDocumentResources(&mut self, allowance: usize) -> io::Result<usize> {
         let owner = self.0.clone();
         let mut client = FrameResourceClient(owner.clone());
-        owner.resources.QueueReferencedImages()?;
+        owner.Resources().QueueReferencedImages()?;
         let styles = owner
-            .resources
+            .Resources()
             .PollPendingStyleSheetsWithBudget(&mut client, allowance);
         let images = owner
-            .resources
+            .Resources()
             .PollPendingImagesWithBudget(&mut client, allowance.saturating_sub(styles));
-        owner.resources.PrepareFontFaces();
-        owner.resources.StartPendingFonts();
+        owner.Resources().PrepareFontFaces();
+        owner.Resources().StartPendingFonts();
         let fonts = owner
-            .resources
+            .Resources()
             .PollPendingFontsWithBudget(&mut client, allowance.saturating_sub(styles + images));
         Ok(styles + images + fonts)
     }
@@ -1091,14 +1141,25 @@ impl LoaderHost for FrameLoaderHost {
         &mut self,
         request: LoaderCommitRequest,
     ) -> io::Result<LoaderCommittedDocument> {
-        // A child frame's Document and Window are prepared by its
-        // FrameDocumentLoader, so there is no installation to report.
+        // The child Document is created at commit for the committed URL; its
+        // Window follows in CommitURL.
+        browser_tracing::instant(
+            "loader",
+            "ChildFrameCommit",
+            &[("commit_url", request.commit_url as u8 as f64)],
+        );
+        let installation = if self.0.document.get().is_none() {
+            let script_executor = self.0.InstallCommittedDocument(&request.url)?;
+            Some(loader::LoaderDocumentWindowInstallation { script_executor })
+        } else {
+            None
+        };
         if request.commit_url {
             self.CommitURL(&request.url);
             self.InitializeWindowNavigation(request.owners.navigation.clone());
         }
         Ok(LoaderCommittedDocument {
-            installation: None,
+            installation,
             services: self.PrepareDocumentServices(&request.url),
         })
     }
@@ -1108,6 +1169,15 @@ impl LoaderHost for FrameLoaderHost {
         _: bool,
     ) -> io::Result<LoaderResourceReport> {
         let completed = self.DeliverDocumentResources(allowance)?;
+        if completed != 0 {
+            // A finished sheet, image or font changes this child Document's
+            // style or paint (Document::ScheduleVisualUpdate). The Page must
+            // render it; that paint is also the child's first rendering
+            // opportunity, which releases its DOMContentLoaded and load.
+            if let Some(frame) = self.0.frame.upgrade() {
+                frame.MarkNavigationDirty();
+            }
+        }
         Ok(LoaderResourceReport {
             completed,
             pending_image_events: self
@@ -1115,7 +1185,7 @@ impl LoaderHost for FrameLoaderHost {
                 .window
                 .get()
                 .is_some_and(|window| window.PendingEvents() != 0),
-            pending_load_blocking_images: self.0.resources.HasPendingLoadBlockingImages(),
+            pending_load_blocking_images: self.0.Resources().HasPendingLoadBlockingImages(),
         })
     }
     fn DidFinishLoad(&mut self) {
@@ -1138,7 +1208,7 @@ impl document_loader::DocumentResourceFetcherClient for FrameResourceClient {
             }
             ResourceMutation::ImageResourceReady(image) => {
                 dom::image_resource::AddImageResourceWithContent(
-                    &mut self.0.document.borrow_mut(),
+                    &mut self.0.Document().borrow_mut(),
                     &mut self.0.constraints.borrow_mut(),
                     image.source,
                     image.image,
@@ -1163,7 +1233,7 @@ impl document_loader::DocumentResourceFetcherClient for FrameResourceClient {
                         .expect("child FontFaceCache mutation");
                     constraints.fonts = engine.with_mut(|engine| engine.ResolvedFaces());
                 }
-                self.0.document.borrow_mut().InvalidateLayoutGeometry();
+                self.0.Document().borrow_mut().InvalidateLayoutGeometry();
             }
             ResourceMutation::FontResourceReady(font) => {
                 let mut constraints = self.0.constraints.borrow_mut();
@@ -1177,13 +1247,13 @@ impl document_loader::DocumentResourceFetcherClient for FrameResourceClient {
                         .expect("child FontFaceCache admission");
                     constraints.fonts = engine.with_mut(|engine| engine.ResolvedFaces());
                 }
-                self.0.document.borrow_mut().InvalidateLayoutGeometry();
+                self.0.Document().borrow_mut().InvalidateLayoutGeometry();
             }
             ResourceMutation::ResourceLoadFailed(failure) => {
                 if failure.kind == page_mutation::ResourceKind::kImage {
                     if let Some(source) = failure.source {
                         self.0
-                            .document
+                            .Document()
                             .borrow_mut()
                             .GetDocumentMut()
                             .SetImageResourceFailed(source);
@@ -1216,7 +1286,7 @@ impl document_loader::DocumentResourceFetcherClient for FrameResourceClient {
                 drop(constraints);
                 if let Some(content) = self
                     .0
-                    .document
+                    .Document()
                     .borrow()
                     .GetDocument()
                     .ImageResourceContentFor(&update.source)
@@ -1245,7 +1315,7 @@ impl document_loader::DocumentResourceFetcherClient for FrameResourceClient {
                 };
                 drop(constraints);
                 self.0
-                    .document
+                    .Document()
                     .borrow_mut()
                     .GetDocumentMut()
                     .UpdateImageResourceIntrinsicSize(&update.source, metadata);
@@ -1269,6 +1339,6 @@ impl document_loader::DocumentResourceFetcherClient for FrameResourceClient {
         }
     }
     fn HasJavaScript(&self) -> bool {
-        self.0.executor.is_some()
+        self.0.Executor().is_some()
     }
 }

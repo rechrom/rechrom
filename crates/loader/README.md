@@ -107,7 +107,7 @@ Why the pieces sit where they do:
 | Loader creates the `DocumentEngine` itself at commit (main frame; `navigation_document.rs`) | done |
 | `script_loading` package split out of `loader` | done |
 | `loader` facade no longer depends on `interaction`, `style`, `html` or `cssom` | done |
-| Subframe Documents are created by the Loader (`CreateChildFrameDocument`) | done |
+| Subframe Documents are created by the Loader at commit (`CreateChildFrameDocument`) | done |
 
 ### How a turn runs today
 
@@ -136,10 +136,19 @@ registry, Window reuse decision) and hands it to Page in
 `LoaderCommitRequest::document`; Page then swaps its state and installs the
 selected Window.
 
-Subframes get their Document from `loader::CreateChildFrameDocument` when
-the child's provisional `FrameDocumentLoader` is created, because its fetch
-context and frame runtime bind to that Document before the response
-commits.
+Subframes follow the same order. A child `FrameDocumentLoader` starts with
+only a request context (`DocumentResourceFetcher::ChildNavigationFetcher`,
+no document URL yet, like the main frame's provisional loader). When the
+Loader emits `CommitNavigation`, `FrameLoaderHost` creates the child
+Document with `loader::CreateChildFrameDocument` for the committed URL, then
+its resource clients over that request context, the frame runtime, and the
+script executor its scripting state selects. The executor reaches the Loader
+through `LoaderCommittedDocument::installation`.
+
+Every Page rendering opportunity (`BeginMainFrame`) is also one for each
+committed child loader, and a child's finished resources schedule a Page
+render. The script schedule holds `DOMContentLoaded` and `load` until the
+document's first rendering opportunity.
 
 ### Dependencies kept on purpose
 
