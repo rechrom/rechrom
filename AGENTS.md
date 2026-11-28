@@ -32,7 +32,7 @@ instead of preserving obsolete wording.
 
 ```text
 URL / input
-  -> Loader      resource, url_loader, document_loader, open, html
+  -> Loader      crates/loader/* (loader, document_loader, resource, url_loader, ...), html
   -> DOM         dom, cssom
   -> Style       style_*
   -> Layout      layout (facade) over layout_base, layout_*
@@ -65,7 +65,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 
 | # | Boundary | Interface | How data crosses |
 |---|---|---|---|
-| 1 | Loader → DOM | `url_loader` request/response bytes feed `open`'s `HTMLDocumentParser`; edits are `dom::DOMMutation`; navigation lifecycle is `open::OpenMutation` → `OpenEffect`. | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
+| 1 | Loader → DOM | `url_loader` request/response bytes feed `loader`'s `HTMLDocumentParser`; edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`. | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
 | 2 | DOM → Style | `DocumentStyleEngine::Update(owner: &mut impl StyleDocument, &MediaValuesCachedData, UserAgentStyleSheetInput) -> StyleUpdateImpact` | Style reads the live DOM through `StyleDocument` and stores each `ComputedStyle` owner on its element. |
 | 3 | Style → Layout | `layout::LayoutEngine::ApplyMutation(LayoutMutation<'_>)` then `Layout()`; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::views::*` views. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
 | 4 | Layout → Paint | `PaintLifecycle::Paint(&LayoutPaintOutput, EditingPaintState)` on `PaintEngine`; `LayoutPaintOutput` wraps a `LayoutResultHandle`, walked with `PaintFragmentCursor`; resources arrive as `PaintMutation` / `PaintResourceUpdate`. | Paint walks the resident fragments and their attached Paint sidecars in place. |
@@ -115,9 +115,10 @@ collapse them into one opaque timer.
 **Loader**: `document_loader` (navigation, commit) → `fetch_policy`
 (CSP/CORS/mixed content) → `url_loader` / `http_transport` (bytes) →
 `resource` (identity, cache) → `decode` / `image_decoder` / `document_image`
-(subresource decode) → `open` (parser feeding, scripts) → `html` parser → DOM.
+(subresource decode) → `loader` (`LoaderEngine`: parser feeding, scripts) → `html` parser → DOM.
 These packages own fetching, resource identity, decode dispatch, cancellation
-and parser feeding. They never mutate Layout, Paint, tiles, Renderer or native
+and parser feeding, and live under `crates/loader/` (see its README for the
+ownership and data-flow diagram). They never mutate Layout, Paint, tiles, Renderer or native
 windows.
 
 **DOM** (`dom`, `cssom`): input is typed DOM/CSSOM mutation; output is

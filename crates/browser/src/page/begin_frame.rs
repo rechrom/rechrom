@@ -107,9 +107,9 @@ impl Page {
             self.state.scroll_only.set(false);
         }
         let executing = std::mem::replace(&mut self.begin_frame.executing, true);
-        let completion_scope = self.open_engine.BeginRenderingOpportunity();
+        let completion_scope = self.loader_engine.BeginRenderingOpportunity();
         let result = self.UpdateFrameIfNeeded();
-        self.open_engine.EndRenderingOpportunity(completion_scope);
+        self.loader_engine.EndRenderingOpportunity(completion_scope);
         self.begin_frame.executing = executing;
         self.RequestBeginFrameIfNeeded();
         result
@@ -341,7 +341,7 @@ impl Page {
         let executing = std::mem::replace(&mut self.begin_frame.executing, true);
         // Image/font completions remain macro tasks. A rendering
         // opportunity must not add unrelated resource callbacks to input/rAF.
-        let completion_scope = self.open_engine.BeginRenderingOpportunity();
+        let completion_scope = self.loader_engine.BeginRenderingOpportunity();
         let result = (|| {
             let profile = browser_tracing::profile_input()
                 .then(Instant::now);
@@ -510,7 +510,7 @@ impl Page {
             }
             Ok(())
         })();
-        self.open_engine.EndRenderingOpportunity(completion_scope);
+        self.loader_engine.EndRenderingOpportunity(completion_scope);
         self.begin_frame.executing = executing;
         self.RequestBeginFrameIfNeeded();
         trace.set("success", result.is_ok() as u8 as f64);
@@ -587,7 +587,7 @@ impl Page {
             return Ok(());
         }
         let executing = std::mem::replace(&mut self.begin_frame.executing, true);
-        let completion_scope = self.open_engine.BeginRenderingOpportunity();
+        let completion_scope = self.loader_engine.BeginRenderingOpportunity();
         let result = (|| {
             let frame_layout_current = self.PresentedFrameHasCurrentLayoutResult();
             if self.frame.is_none() || !frame_layout_current {
@@ -608,7 +608,7 @@ impl Page {
             self.UpdateCursor();
             Ok(())
         })();
-        self.open_engine.EndRenderingOpportunity(completion_scope);
+        self.loader_engine.EndRenderingOpportunity(completion_scope);
         self.begin_frame.executing = executing;
         self.RequestBeginFrameIfNeeded();
         result

@@ -1,0 +1,29 @@
+[package]
+name = "document_loader"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+fileapi = { path = "../../webapi/fileapi" }
+getrandom = "0.4"
+navigation_history = { path = "../../document/navigation_history" }
+fetch_policy = { path = "../fetch_policy" }
+url = "2"
+browser_tracing = { path = "../../tracing" }
+foundation = { path = "../../foundation" }
+url_loader = { path = "../url_loader" }
+resource = { path = "../resource" }
+decode = { path = "../decode" }
+html = { path = "../../document/html" }
+dom = { path = "../../dom" }
+cssom = { path = "../../cssom" }
+image_resource = { path = "../../image_resource" }
+layout = { path = "../../layout/layout" }
+page_mutation = { path = "../../page_mutation" }
+font_engine = { path = "../../font_engine" }
+style_parser = { path = "../../style/style_parser" }
+javascript = { path = "../../javascript" }
+style = { path = "../../style/style" }
+
+[dev-dependencies]
+image_decoder = { path = "../../image_decoder" }

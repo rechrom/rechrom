@@ -9,7 +9,7 @@ use dom::content_frames::ContentFrameSource;
 use dom::frame_owner_loading::{FrameOwnerLoadEffect, FrameOwnerLoadError, FrameOwnerNavigation};
 
 use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
-use open::{OpenDocumentAdapter, OpenDocumentPipeline, OpenDocumentServices, OpenScriptServices};
+use loader::{LoaderDocumentAdapter, LoaderDocumentPipeline, LoaderDocumentServices, LoaderScriptServices};
 
 /// ScriptController's lazy main-world context factory. Sharing this service
 /// shares an Agent runtime, never another Frame's global or Document binding.
@@ -124,12 +124,12 @@ struct FrameDocumentLoader {
     document: Rc<DocumentEngine>,
     resources: Rc<ResourceFetcher>,
     constraints: Rc<RefCell<ConstraintSpace>>,
-    engine: RefCell<OpenEngine>,
+    engine: RefCell<LoaderEngine>,
     window: std::cell::OnceCell<Rc<super::local_frame_window::LocalFrameWindow>>,
     script_executor: Option<Rc<PendingFrameExecutor>>,
     executor: Option<ScriptExecutorHandle>,
     client: Rc<RefCell<FrameLoadClient>>,
-    dynamic: RefCell<Option<Rc<open::dynamic_scripts::DynamicScriptTasks>>>,
+    dynamic: RefCell<Option<Rc<loader::dynamic_scripts::DynamicScriptTasks>>>,
     navigation: FrameOwnerNavigation,
     cancelled: Cell<bool>,
     committed: Cell<bool>,
@@ -736,7 +736,7 @@ impl FrameDocumentLoader {
         let executor = script_executor
             .as_ref()
             .map(|executor| executor.clone() as ScriptExecutorHandle);
-        let mut engine = OpenEngine::new(resource_engine, executor.clone());
+        let mut engine = LoaderEngine::new(resource_engine, executor.clone());
         if let Some(wake) = domain.loading_wake.borrow().clone() {
             engine.SetWakeCallback(wake);
         }
@@ -889,7 +889,7 @@ impl FrameDocumentLoader {
     }
 }
 struct FrameOpenAdapter(Rc<FrameDocumentLoader>);
-impl OpenDocumentAdapter for FrameOpenAdapter {
+impl LoaderDocumentAdapter for FrameOpenAdapter {
     fn InitializeWindowNavigation(
         &mut self,
         loader: Rc<document_loader::DocumentLoaderNavigationState>,
@@ -957,12 +957,12 @@ impl OpenDocumentAdapter for FrameOpenAdapter {
         owner.committed.set(true);
         frame.MarkNavigationDirty();
     }
-    fn PrepareDocumentServices(&mut self, _: &str) -> OpenDocumentServices {
+    fn PrepareDocumentServices(&mut self, _: &str) -> LoaderDocumentServices {
         let owner = self.0.clone();
-        OpenDocumentServices {
+        LoaderDocumentServices {
             document: owner.document.Handle(),
             resources: owner.resources.clone(),
-            scripts: owner.window.get().map(|window| OpenScriptServices {
+            scripts: owner.window.get().map(|window| LoaderScriptServices {
                 bindings: window.web_api.DOMBindings().clone(),
                 pending_host_errors: None,
             }),
@@ -987,7 +987,7 @@ impl OpenDocumentAdapter for FrameOpenAdapter {
     }
     fn InstallDynamicScriptHooks(
         &mut self,
-        dynamic: &Rc<open::dynamic_scripts::DynamicScriptTasks>,
+        dynamic: &Rc<loader::dynamic_scripts::DynamicScriptTasks>,
     ) {
         let prepare = Rc::downgrade(dynamic);
         self.0
@@ -1033,8 +1033,8 @@ impl OpenDocumentAdapter for FrameOpenAdapter {
     fn LoadEventDelayCount(&self) -> u32 {
         self.0.document.borrow().GetDocument().LoadEventDelayCount()
     }
-    fn FinishLoad(&mut self, pipeline: &mut OpenDocumentPipeline) {
-        if let OpenDocumentPipeline::Script {
+    fn FinishLoad(&mut self, pipeline: &mut LoaderDocumentPipeline) {
+        if let LoaderDocumentPipeline::Script {
             scheduler,
             executor,
         } = pipeline

@@ -138,7 +138,7 @@ crates/browser/     public engine integration crate
 crates/document/    document ownership, HTML parsing, and navigation history
 crates/dom/         DOM ownership and mutation routing
 crates/webapi/      script-facing APIs, observers, File API, and WebGL
-crates/resource/    resource lifecycle, fetch policy, and network helpers
+crates/loader/      navigation, parsing feed, resources, fetch policy, network (see crates/loader/README.md)
 crates/style/       style parsing, resolution, and ComputedStyle ownership
 crates/layout/layoutng_*/  layout algorithms and fragment output
 crates/paint/       pre-paint state and PaintArtifact generation

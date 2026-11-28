@@ -86,7 +86,7 @@ Things that surprised me:
 - Decision: KEEP. This is Chromium-parity behaviour with no stock
   equivalent.
 
-## hyper-util 0.1.21 (crates/http_transport)
+## hyper-util 0.1.21 (crates/loader/http_transport)
 
 - Source: crates.io (0.1.21 is the latest).
 - Patch: functional changes are in 3 files, about 35 lines:

@@ -42,8 +42,8 @@ use layout::fragment::LayoutResultHandle;
 use layout::lifecycle::LayoutUpdateKind;
 use layout::paint::{LayoutPaintOutput, PaintFragmentCursor};
 use layout::{editing::DocumentSelection, fragment::FragmentKind, paint::PaintResources, input::{ConstraintSpace, Offset, Color, IntSize}};
-pub use open::OpenStatus;
-use open::{script_scheduler::ScriptLoadClient, OpenEngine};
+pub use loader::LoaderStatus;
+use loader::{script_scheduler::ScriptLoadClient, LoaderEngine};
 use page_mutation::{PageMutation, ResourceMutation};
 pub use paint::paint_engine::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use raster::RasterEngine;
@@ -1000,7 +1000,7 @@ struct PageState {
     popup_tasks: popup_tasks::PagePopupTasks,
     popup_interaction: RefCell<Weak<PageInteraction>>,
     popup_source_interaction: RefCell<Option<interaction::Interaction<'static>>>,
-    document_loader_owners: RefCell<Option<open::OpenDocumentOwners>>,
+    document_loader_owners: RefCell<Option<loader::LoaderDocumentOwners>>,
     document: Rc<DocumentEngine>,
     style_engine: RefCell<style::StyleEngine>,
     style_font_metrics: Rc<crate::style_services::StyleFontMetricsResolver>,
@@ -1034,7 +1034,7 @@ struct PageState {
     autoscroll_cursor_overridden: Cell<bool>,
     bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
     resources: RefCell<Option<Rc<ResourceFetcher>>>,
-    connected_resources: open::ConnectedResourceDiscovery,
+    connected_resources: loader::ConnectedResourceDiscovery,
     /// LazyLoadMediaObserver's retained HTML image candidates. ResourceFetcher
     /// announces loader monitoring transitions; lifecycle visibility checks
     /// must not rediscover them with a document-wide geometry walk.
@@ -2334,18 +2334,18 @@ impl PageState {
         lifecycle.AdvanceTo(InPaint);
         lifecycle.AdvanceTo(PaintClean);
     }
-    pub(super) fn InstallDocumentLoaderOwners(&self, owners: open::OpenDocumentOwners) {
+    pub(super) fn InstallDocumentLoaderOwners(&self, owners: loader::LoaderDocumentOwners) {
         *self.document_loader_owners.borrow_mut() = Some(owners);
     }
 
-    pub(super) fn DocumentLoaderOwners(&self) -> open::OpenDocumentOwners {
+    pub(super) fn DocumentLoaderOwners(&self) -> loader::LoaderDocumentOwners {
         self.document_loader_owners
             .borrow()
             .clone()
             .expect("Page installs its current DocumentLoader owners before interaction assembly")
     }
 
-    pub(super) fn DocumentLoaderLifecycle(&self) -> Rc<open::OpenDocumentLifecycleState> {
+    pub(super) fn DocumentLoaderLifecycle(&self) -> Rc<loader::LoaderDocumentLifecycleState> {
         self.DocumentLoaderOwners().lifecycle
     }
 
@@ -2744,7 +2744,7 @@ impl PageState {
         let style_font_metrics = Rc::new(crate::style_services::StyleFontMetricsResolver::new(
             &constraints,
         ));
-        let connected_resources = open::ConnectedResourceDiscovery::new(document.Handle());
+        let connected_resources = loader::ConnectedResourceDiscovery::new(document.Handle());
         let preferred_color_scheme = if constraints.preferred_color_scheme == 1 {
             PreferredColorScheme::kDark
         } else {
@@ -5105,7 +5105,7 @@ pub use compositor_input::{
     NewCompositorServices, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput,
 };
-use opening::PageOpenAdapter;
+use opening::PageLoaderAdapter;
 use scripting::PageScripts;
 
 /// Optional execution services. None disables scripting without constructing
@@ -5161,7 +5161,7 @@ pub struct Page {
     interaction_scroll_runtime: Option<Rc<PageInteractionScrollRuntime>>,
     interaction_scroll_owners:
         Option<Rc<interaction::adapter::page_scroll_manager::PageScrollManagerOwners>>,
-    open_engine: OpenEngine,
+    loader_engine: LoaderEngine,
     resources: Rc<ResourceFetcher>,
     scripts: Option<Box<PageScripts>>,
     script_client: Rc<RefCell<dyn ScriptLoadClient>>,
@@ -5759,11 +5759,11 @@ impl Page {
                 script_client.clone(),
             ))
         });
-        let open_engine = OpenEngine::new(
+        let loader_engine = LoaderEngine::new(
             resource_engine.clone(),
             scripts.as_ref().map(|scripts| scripts.Executor()),
         );
-        state.InstallDocumentLoaderOwners(open_engine.DocumentOwners());
+        state.InstallDocumentLoaderOwners(loader_engine.DocumentOwners());
         let (interaction, form_controller) =
             opening::InstallRootDocumentInteraction(&state, &scripts);
         let begin_frame =
@@ -5778,7 +5778,7 @@ impl Page {
             interaction,
             interaction_scroll_runtime: None,
             interaction_scroll_owners: None,
-            open_engine,
+            loader_engine,
             resources,
             scripts,
             script_client,
@@ -5802,7 +5802,7 @@ impl Page {
         }
     }
     pub fn ResourceEngine(&self) -> Rc<ResourceEngine> {
-        self.open_engine.Resources()
+        self.loader_engine.Resources()
     }
 
     /// EventHandler is created after the first prepared LayoutView, matching
@@ -6026,7 +6026,7 @@ impl Page {
     /// The host event loop drives `RunTask`; later failures reach DidFail and
     /// that task's result. IsLoading includes pending document resources/scripts.
     pub fn EnableDiagnosticReadAhead(&mut self, scripting: bool) {
-        self.open_engine.EnableDiagnosticReadAhead(scripting);
+        self.loader_engine.EnableDiagnosticReadAhead(scripting);
     }
     pub fn Open(&mut self, url: &str, chunk_size: usize, token_budget: usize) -> io::Result<()> {
         self.OpenRequest(
@@ -6051,7 +6051,7 @@ impl Page {
         let result = self.OpenDocument(request, chunk_size, token_budget);
         trace.set("failed", result.is_err() as u8 as f64);
         if let Err(error) = &result {
-            let mut adapter = PageOpenAdapter::new(
+            let mut adapter = PageLoaderAdapter::new(
                 &mut self.state,
                 &mut self.resources,
                 &mut self.interaction,
@@ -6059,7 +6059,7 @@ impl Page {
                 &mut self.scripts,
                 &mut self.script_client,
             );
-            self.open_engine.Fail(&mut adapter, error);
+            self.loader_engine.Fail(&mut adapter, error);
         }
         result
     }
@@ -6074,8 +6074,8 @@ impl Page {
         chunk_size: usize,
         token_budget: usize,
     ) -> io::Result<()> {
-        self.open_engine.PrepareForDocumentNavigation();
-        self.open_engine
+        self.loader_engine.PrepareForDocumentNavigation();
+        self.loader_engine
             .Open(
                 request.clone(),
                 DocumentLoadBudget {
@@ -6085,9 +6085,9 @@ impl Page {
             )
             .map(|_| ())
     }
-    /// Drive the ordinary OpenEngine path to completion for serialized fixtures.
+    /// Drive the ordinary LoaderEngine path to completion for serialized fixtures.
     /// This method supplies only the host loop; URL loading, parsing, resource
-    /// readiness and load completion remain owned by OpenEngine.
+    /// readiness and load completion remain owned by LoaderEngine.
     #[cfg(test)]
     pub(crate) fn OpenSynchronously(
         &mut self,
@@ -6096,13 +6096,13 @@ impl Page {
         token_budget: usize,
     ) -> io::Result<()> {
         self.Open(url, chunk_size, token_budget)?;
-        while self.open_engine.IsLoading() {
+        while self.loader_engine.IsLoading() {
             self.RunTask()?;
         }
         Ok(())
     }
     pub fn IsLoading(&self) -> bool {
-        self.open_engine.IsLoading()
+        self.loader_engine.IsLoading()
             || self
                 .state
                 .local_frames
@@ -6113,13 +6113,13 @@ impl Page {
     /// A body-stream failure after parser initialization keeps this document.
     /// The host can report the failure without replacing its received content.
     pub fn HasCommittedDocument(&self) -> bool {
-        self.open_engine.HasCommittedDocument()
+        self.loader_engine.HasCommittedDocument()
     }
     pub fn LoadingFailure(&self) -> Option<&str> {
-        self.open_engine.LoadingFailure()
+        self.loader_engine.LoadingFailure()
     }
-    pub fn OpenStatus(&self) -> OpenStatus {
-        self.open_engine.Status()
+    pub fn LoaderStatus(&self) -> LoaderStatus {
+        self.loader_engine.Status()
     }
     pub fn Threads(&self) -> &PageThreads {
         &self.threads
@@ -6336,21 +6336,21 @@ impl Page {
             .unwrap()
             .loading_wake
             .borrow_mut() = Some(callback.clone());
-        self.open_engine.SetWakeCallback(callback);
+        self.loader_engine.SetWakeCallback(callback);
     }
     pub fn StopLoading(&mut self) {
-        self.open_engine.Stop();
+        self.loader_engine.Stop();
     }
-    /// OpenEngine owns navigation admission and completion state. Page adapts
+    /// LoaderEngine owns navigation admission and completion state. Page adapts
     /// the selected parser/script implementation and routes lifecycle effects.
     fn PumpLoading(&mut self) -> io::Result<()> {
         let mut trace = browser_tracing::span("lifecycle", "Page.PumpLoading");
-        trace.set("loading", self.open_engine.IsLoading() as u8 as f64);
-        if !self.open_engine.IsLoading() {
+        trace.set("loading", self.loader_engine.IsLoading() as u8 as f64);
+        if !self.loader_engine.IsLoading() {
             return Ok(());
         }
         let previous_document = self.state.document.clone();
-        let mut adapter = PageOpenAdapter::new(
+        let mut adapter = PageLoaderAdapter::new(
             &mut self.state,
             &mut self.resources,
             &mut self.interaction,
@@ -6358,7 +6358,7 @@ impl Page {
             &mut self.scripts,
             &mut self.script_client,
         );
-        let result = self.open_engine.Advance(&mut adapter);
+        let result = self.loader_engine.Advance(&mut adapter);
         if !Rc::ptr_eq(&previous_document, &self.state.document) {
             self.DidInstallNewDocument();
         }
@@ -6428,7 +6428,7 @@ impl Page {
         if self.frame.is_some() {
             return true;
         }
-        if !self.open_engine.HasCommittedDocument() {
+        if !self.loader_engine.HasCommittedDocument() {
             return false;
         }
         if !self
@@ -6449,9 +6449,9 @@ impl Page {
         chunk_size: usize,
         token_budget: usize,
     ) -> io::Result<()> {
-        self.open_engine.PrepareForDocumentNavigation();
+        self.loader_engine.PrepareForDocumentNavigation();
         let previous_document = self.state.document.clone();
-        let mut adapter = PageOpenAdapter::new(
+        let mut adapter = PageLoaderAdapter::new(
             &mut self.state,
             &mut self.resources,
             &mut self.interaction,
@@ -6460,7 +6460,7 @@ impl Page {
             &mut self.script_client,
         );
         let result = self
-            .open_engine
+            .loader_engine
             .ParseSuppliedDocument(&mut adapter, source, chunk_size, token_budget)
             .map(|_| ());
         if !Rc::ptr_eq(&previous_document, &self.state.document) {
@@ -6545,7 +6545,7 @@ impl Page {
     fn RunTaskTurn(&mut self, milliseconds: f64) -> io::Result<()> {
         let mut trace = browser_tracing::span("lifecycle", "Page.RunTask");
         trace.set("budget_ms", milliseconds);
-        trace.set("loading", self.open_engine.IsLoading() as u8 as f64);
+        trace.set("loading", self.loader_engine.IsLoading() as u8 as f64);
         let prologue_trace = browser_tracing::span("lifecycle", "Page.TaskTurnPrologue");
         self.state.RunTextOverflowLayoutInvalidationTasks();
         self.state.local_frames.get().unwrap().RunIntersectionTask();
@@ -6554,7 +6554,7 @@ impl Page {
         if self.begin_frame.source.is_none() {
             self.FlushFrameInputs()?;
         }
-        self.open_engine.BeginTaskTurn(milliseconds);
+        self.loader_engine.BeginTaskTurn(milliseconds);
         drop(prologue_trace);
         let result = (|| {
             self.state
@@ -6564,7 +6564,7 @@ impl Page {
                 .FireDueRenderBlockingTimers(std::time::Instant::now());
             let started = browser_tracing::profile_input()
                 .then(std::time::Instant::now);
-            let was_loading = self.open_engine.IsLoading();
+            let was_loading = self.loader_engine.IsLoading();
             self.PumpLoading()?;
             // A clean frame does not imply that late image/font requests have no
             // work. Continue their transport/completion lifecycle after window load.
@@ -6588,7 +6588,7 @@ impl Page {
             drop(housekeeping_trace);
             let run_host_tasks = if !ran_popup_task {
                 if let Some(scripts) = &mut self.scripts {
-                    self.open_engine.RunScriptTaskTurn(
+                    self.loader_engine.RunScriptTaskTurn(
                         milliseconds,
                         |scheduler, executor, limit| {
                             scripts.PumpModuleTasks(scheduler, executor, limit)
@@ -6642,7 +6642,7 @@ impl Page {
         })();
         // IO failures must not leave a one-turn allowance attached to later
         // Evaluate/Apply/Dispatch or the explicit synchronous parser adapter.
-        self.open_engine.EndTaskTurn();
+        self.loader_engine.EndTaskTurn();
         {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateCursor");
             self.UpdateCursor();
@@ -7577,7 +7577,7 @@ impl Page {
         }
     }
     pub fn URL(&self) -> &str {
-        self.open_engine.CurrentURL()
+        self.loader_engine.CurrentURL()
     }
     pub fn Document(&self) -> std::cell::Ref<'_, DOM> {
         self.state.document.borrow()
@@ -7661,7 +7661,7 @@ impl Page {
         // after load it expands to the effective-connection-type margin.
         // Rechrom does not expose an ECT estimate yet, so use kUnknown.
         const LAZY_IMAGE_LOADING_MARGIN_PX_UNKNOWN: f64 = 3000.0;
-        let lazy_image_margin = if matches!(self.open_engine.Status(), OpenStatus::Finished) {
+        let lazy_image_margin = if matches!(self.loader_engine.Status(), LoaderStatus::Finished) {
             LAZY_IMAGE_LOADING_MARGIN_PX_UNKNOWN
         } else {
             0.0
@@ -8166,7 +8166,7 @@ impl Page {
         // presented Page neither evaluates nor traces them.
         let rendering_gate_needed = self.frame.is_none();
         let rendering_blocked = if rendering_gate_needed {
-            let document_committed = self.open_engine.HasCommittedDocument();
+            let document_committed = self.loader_engine.HasCommittedDocument();
             let render_blocking_resources = !self
                 .state
                 .document
@@ -8979,7 +8979,7 @@ impl Page {
         // that output directly; no measurement holder retains the paint tree.
         self.state.MarkLayoutCurrent();
         self.frame = Some(frame);
-        self.open_engine.DidBeginRendering();
+        self.loader_engine.DidBeginRendering();
         self.editing_paint_dirty = false;
         self.document_image_environment_dirty = false;
         // LocalFrameView::PerformPostLayoutTasks marks hover dirty. The
@@ -9048,7 +9048,7 @@ fn cursor_hit_test_same_point_reuses_clean_frame_and_scroll_invalidates() {
         *page.state.document.borrow_mut() = html::html_parser::ParseHTML(
             "<!doctype html><body style='margin:0'><div id=s style='width:100px;height:40px;overflow:hidden;cursor:crosshair'><div style='height:200px'>scrolling</div></div></body>",
         );
-        page.open_engine.AdoptDocument().unwrap();
+        page.loader_engine.AdoptDocument().unwrap();
         page.cursor_position = Some(Offset { x: 10.0, y: 10.0 });
         page.UpdateFrameIfNeeded().unwrap();
         assert!(page.cursor_hit_test.is_some());

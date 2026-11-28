@@ -1,9 +1,9 @@
-//! Optional JavaScript/Web API runtime used by OpenEngine's loading scheduler.
+//! Optional JavaScript/Web API runtime used by LoaderEngine's loading scheduler.
 use super::*;
 use interaction::event::{EventListenerInvocation, EventType, MakeSyntheticEvent};
 use javascript::script_engine::ScriptExecutor;
-use open::{
-    dynamic_scripts::DynamicScriptTasks, script_scheduler::ScriptScheduler, OpenScriptServices,
+use loader::{
+    dynamic_scripts::DynamicScriptTasks, script_scheduler::ScriptScheduler, LoaderScriptServices,
 };
 
 mod owners;
@@ -384,8 +384,8 @@ impl PageScripts {
             .state
             .QueueStyleSheetEvent(id, signature, loaded);
     }
-    pub(super) fn OpenServices(&self) -> OpenScriptServices {
-        self.owners.OpenServices()
+    pub(super) fn LoaderServices(&self) -> LoaderScriptServices {
+        self.owners.LoaderServices()
     }
 
     pub(super) fn InstallDynamicScriptHooks(&mut self, dynamic: &Rc<DynamicScriptTasks>) {

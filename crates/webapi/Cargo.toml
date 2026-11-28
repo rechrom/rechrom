@@ -21,7 +21,7 @@ dom = { path = "../dom" }
 cssom = { path = "../cssom" }
 css_parser = { path = "../css_parser", features = ["tokenizer"] }
 layout = { path = "../layout/layout" }
-xhr_transport = { path = "../xhr_transport" }
+xhr_transport = { path = "../loader/xhr_transport" }
 url = "2.5.8"
 percent-encoding = "2.3.2"
 getrandom = "0.4"
@@ -32,4 +32,4 @@ webgl = { path = "webgl" }
 
 [dev-dependencies]
 html = { path = "../document/html" }
-http_transport = { path = "../http_transport" }
+http_transport = { path = "../loader/http_transport" }

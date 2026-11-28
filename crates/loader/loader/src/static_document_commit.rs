@@ -1,5 +1,5 @@
 //! Chromium frame_loader.cc:1503-1558; document_loader.cc:3015-3044,
-//! 3144-3192,3300-3362. The same OpenEngine installs a new DocumentLoader and
+//! 3144-3192,3300-3362. The same LoaderEngine installs a new DocumentLoader and
 //! parsing pipeline. StartLoading/history precede the Window transition;
 //! InstallNewDocument/parser creation follow it. No URL transport is involved.
 use super::*;
@@ -8,20 +8,20 @@ use document_loader::{DocumentLoaderNavigationState, InitialScrollState, StaticD
 /// Publish these aliases as one owner snapshot. Retained aliases to the old
 /// DocumentLoader continue to name the original navigation/lifetime.
 #[derive(Clone)]
-pub struct OpenDocumentOwners {
+pub struct LoaderDocumentOwners {
     pub navigation: Rc<DocumentLoaderNavigationState>,
     pub initial_scroll: Rc<InitialScrollState>,
-    pub lifecycle: Rc<OpenDocumentLifecycleState>,
+    pub lifecycle: Rc<LoaderDocumentLifecycleState>,
 }
 /// Receipt for the source-installed loader. The Window transition may not be
 /// run before BeginStaticDocumentCommit, or be applied to a different loader.
 pub struct PreparedStaticDocumentCommit {
-    owners: OpenDocumentOwners,
+    owners: LoaderDocumentOwners,
     source_document: dom::persistent_document::DOMOwnerHandle,
     window_initialization_started: Cell<bool>,
 }
 impl PreparedStaticDocumentCommit {
-    pub fn Owners(&self) -> OpenDocumentOwners {
+    pub fn Owners(&self) -> LoaderDocumentOwners {
         self.owners.clone()
     }
     /// DocumentLoader.cc3027-3044. Run after the client transition and before
@@ -47,11 +47,11 @@ impl PreparedStaticDocumentCommit {
 }
 pub struct StaticDocumentInstallation {
     pub window_choice: document_loader::StaticDocumentWindowChoice,
-    pub services: OpenDocumentServices,
+    pub services: LoaderDocumentServices,
     pub script_executor: Option<ScriptExecutorHandle>,
 }
 pub struct StaticDocumentCommitResult {
-    pub owners: OpenDocumentOwners,
+    pub owners: LoaderDocumentOwners,
     pub document: dom::persistent_document::DOMOwnerHandle,
     pub window_disposition: document_loader::StaticDocumentWindowDisposition,
     pub replacement_notification: StaticDocumentReplacementNotification,
@@ -64,9 +64,9 @@ pub struct StaticDocumentReplacementNotification {
     pub history_item: Rc<navigation_history::HistoryItemOwner>,
     pub load_type: navigation_history::FrameLoadType,
 }
-impl OpenEngine {
-    pub fn DocumentOwners(&self) -> OpenDocumentOwners {
-        OpenDocumentOwners {
+impl LoaderEngine {
+    pub fn DocumentOwners(&self) -> LoaderDocumentOwners {
+        LoaderDocumentOwners {
             navigation: self.NavigationState(),
             initial_scroll: self.InitialScrollState(),
             lifecycle: self.LifecycleState(),
@@ -79,7 +79,7 @@ impl OpenEngine {
         if let Some(scheduler) = self
             .pipeline
             .as_ref()
-            .and_then(OpenDocumentPipeline::Scheduler)
+            .and_then(LoaderDocumentPipeline::Scheduler)
         {
             scheduler.StopModuleLoading();
         }
@@ -114,7 +114,7 @@ impl OpenEngine {
         self.resources = resources;
         self.current_url = commit.NavigationState().URL();
         self.resources.SetDocumentURL(self.current_url.clone());
-        self.lifecycle = Rc::new(OpenDocumentLifecycleState {
+        self.lifecycle = Rc::new(LoaderDocumentLifecycleState {
             loading: Cell::new(true),
         });
         self.document_started = false;
@@ -138,7 +138,7 @@ impl OpenEngine {
     pub fn CommitStaticDocument(
         &mut self,
         prepared: PreparedStaticDocumentCommit,
-        adapter: &mut dyn OpenDocumentAdapter,
+        adapter: &mut dyn LoaderDocumentAdapter,
         commit: &StaticDocumentCommit,
         installation: StaticDocumentInstallation,
     ) -> io::Result<StaticDocumentCommitResult> {
@@ -211,8 +211,8 @@ impl OpenEngine {
     /// external parser-blocking script is the only parser wait boundary.
     pub fn StartStaticDocumentResponse(
         &mut self,
-        adapter: &mut dyn OpenDocumentAdapter,
-    ) -> io::Result<Vec<OpenEffect>> {
+        adapter: &mut dyn LoaderDocumentAdapter,
+    ) -> io::Result<Vec<LoaderEffect>> {
         if self.document_started
             || !self.loader.ForcesSynchronousParsing()
             || self.loader.Status() != DocumentLoaderStatus::kResponseReady
@@ -226,7 +226,7 @@ impl OpenEngine {
             .expect("new document pipeline")
             .BeginDocument(&mut self.loader)?;
         self.document_started = true;
-        let mut effects = vec![OpenEffect::DocumentStarted];
+        let mut effects = vec![LoaderEffect::DocumentStarted];
         effects.extend(self.Advance(adapter)?);
         Ok(effects)
     }

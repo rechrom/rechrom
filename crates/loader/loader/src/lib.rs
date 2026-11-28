@@ -2,7 +2,7 @@
 
 //! Main-document navigation and loading orchestration.
 //!
-//! `OpenEngine` owns one navigation's loader, URL, script scheduling state and
+//! `LoaderEngine` owns one navigation's loader, URL, script scheduling state and
 //! completion policy. The application supplies narrow document and script
 //! adapters; rendering remains downstream and independent.
 
@@ -15,7 +15,7 @@ pub mod script_execution;
 pub mod script_scheduler;
 mod static_document_commit;
 pub use static_document_commit::{
-    OpenDocumentOwners, PreparedStaticDocumentCommit, StaticDocumentCommitResult,
+    LoaderDocumentOwners, PreparedStaticDocumentCommit, StaticDocumentCommitResult,
     StaticDocumentInstallation, StaticDocumentReplacementNotification,
 };
 
@@ -38,31 +38,31 @@ use std::{
 use url_loader::{URLRequest, URLResponseHead, URLWakeCallback};
 use webapi::dom_bindings::DOMJavaScriptBindings;
 
-/// Stable services supplied by the embedding document. OpenEngine consumes
+/// Stable services supplied by the embedding document. LoaderEngine consumes
 /// these capabilities to construct its own parser and scheduling objects.
-pub struct OpenDocumentServices {
+pub struct LoaderDocumentServices {
     pub document: Rc<RefCell<DOM>>,
     pub resources: Rc<ResourceFetcher>,
-    pub scripts: Option<OpenScriptServices>,
+    pub scripts: Option<LoaderScriptServices>,
     /// The embedding document owns the current media environment.  The HTML
     /// loader uses the same evaluator as style resolution when deciding
     /// whether a parser-created sheet blocks first paint.
     pub render_blocking_media_matches: Rc<dyn Fn(&str) -> bool>,
 }
 
-pub struct OpenScriptServices {
+pub struct LoaderScriptServices {
     pub bindings: Rc<RefCell<DOMJavaScriptBindings>>,
     pub pending_host_errors: Option<Rc<dyn Fn() -> Vec<JavaScriptException>>>,
 }
 /// The embedding installed a replacement Document/Window. Its scheduler must
 /// retain the executor selected by that same Window transition.
-pub struct OpenDocumentWindowInstallation {
+pub struct LoaderDocumentWindowInstallation {
     pub script_executor: Option<ScriptExecutorHandle>,
 }
 
 /// The mutually-exclusive parsing pipeline for one opened document. Its
-/// concrete scheduler/parser is created and retained by OpenEngine.
-pub enum OpenDocumentPipeline {
+/// concrete scheduler/parser is created and retained by LoaderEngine.
+pub enum LoaderDocumentPipeline {
     Script {
         scheduler: script_scheduler::ScriptScheduler,
         executor: ScriptExecutorHandle,
@@ -70,7 +70,7 @@ pub enum OpenDocumentPipeline {
     Resource(script_scheduler::ParserResourceDiscovery),
 }
 
-impl OpenDocumentPipeline {
+impl LoaderDocumentPipeline {
     fn Scheduler(&self) -> Option<&script_scheduler::ScriptScheduler> {
         match self {
             Self::Script { scheduler, .. } => Some(scheduler),
@@ -214,16 +214,16 @@ impl OpenDocumentPipeline {
     }
 }
 
-/// The document-specific side of opening a page. `OpenEngine` owns ordering and
+/// The document-specific side of opening a page. `LoaderEngine` owns ordering and
 /// completion policy; the application composition root supplies concrete
 /// document, resource and Web API adapters.
-pub trait OpenDocumentAdapter {
+pub trait LoaderDocumentAdapter {
     fn InitializeDocument(
         &mut self,
         _document_url: &str,
         _resources: Rc<ResourceEngine>,
-        _owners: OpenDocumentOwners,
-    ) -> io::Result<Option<OpenDocumentWindowInstallation>> {
+        _owners: LoaderDocumentOwners,
+    ) -> io::Result<Option<LoaderDocumentWindowInstallation>> {
         Ok(None)
     }
     fn CommitURL(&mut self, url: &str);
@@ -232,7 +232,7 @@ pub trait OpenDocumentAdapter {
         _loader: Rc<document_loader::DocumentLoaderNavigationState>,
     ) {
     }
-    fn PrepareDocumentServices(&mut self, document_url: &str) -> OpenDocumentServices;
+    fn PrepareDocumentServices(&mut self, document_url: &str) -> LoaderDocumentServices;
     fn InstallDynamicScriptHooks(&mut self, dynamic: &Rc<dynamic_scripts::DynamicScriptTasks>);
     fn WithScriptLoadClient(
         &mut self,
@@ -246,17 +246,17 @@ pub trait OpenDocumentAdapter {
     fn HasPendingImageEvents(&self) -> bool;
     fn HasPendingLoadBlockingImages(&self) -> bool;
     fn LoadEventDelayCount(&self) -> u32;
-    fn FinishLoad(&mut self, pipeline: &mut OpenDocumentPipeline);
+    fn FinishLoad(&mut self, pipeline: &mut LoaderDocumentPipeline);
     fn FailLoad(&mut self, message: &str);
 }
 
-pub enum OpenMutation {
+pub enum LoaderMutation {
     Open {
         request: URLRequest,
         budget: DocumentLoadBudget,
     },
     CommitURL(String),
-    UpdateReadiness(OpenReadiness),
+    UpdateReadiness(LoaderReadiness),
     Stop,
     Fail {
         kind: io::ErrorKind,
@@ -265,7 +265,7 @@ pub enum OpenMutation {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OpenReadiness {
+pub struct LoaderReadiness {
     pub parser_finished: bool,
     pub resource_turn_available: bool,
     pub script_task_available: bool,
@@ -275,7 +275,7 @@ pub struct OpenReadiness {
     pub load_event_delay_finished: bool,
 }
 
-impl OpenReadiness {
+impl LoaderReadiness {
     fn IsComplete(self) -> bool {
         self.parser_finished
             && self.resource_turn_available
@@ -288,7 +288,7 @@ impl OpenReadiness {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum OpenEffect {
+pub enum LoaderEffect {
     LoadingStarted,
     URLCommitted(String),
     DocumentStarted,
@@ -299,7 +299,7 @@ pub enum OpenEffect {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum OpenStatus {
+pub enum LoaderStatus {
     Idle,
     Loading,
     Parsing,
@@ -310,30 +310,30 @@ pub enum OpenStatus {
 }
 
 /// One main-document navigation. Subsystems may share the contained resource
-/// engine within this document, but a different document gets a new OpenEngine
+/// engine within this document, but a different document gets a new LoaderEngine
 /// and ResourceEngine.
 /// The original open/load lifecycle state. Synchronous document consumers
 /// retain an alias to this owner; they never infer completion from network IO.
 #[derive(Default)]
-pub struct OpenDocumentLifecycleState {
+pub struct LoaderDocumentLifecycleState {
     loading: Cell<bool>,
 }
-impl OpenDocumentLifecycleState {
+impl LoaderDocumentLifecycleState {
     pub fn IsLoading(&self) -> bool {
         self.loading.get()
     }
 }
-pub struct OpenEngine {
+pub struct LoaderEngine {
     resources: Rc<ResourceEngine>,
     loader: DocumentLoader,
     current_url: String,
     document_started: bool,
     document_initialized: bool,
-    lifecycle: Rc<OpenDocumentLifecycleState>,
+    lifecycle: Rc<LoaderDocumentLifecycleState>,
     stopped: bool,
     failure: Option<String>,
     budget: DocumentLoadBudget,
-    pipeline: Option<OpenDocumentPipeline>,
+    pipeline: Option<LoaderDocumentPipeline>,
     script_executor: Option<ScriptExecutorHandle>,
     resource_completion_budget: Option<usize>,
     wake_callback: Option<URLWakeCallback>,
@@ -343,10 +343,10 @@ pub struct OpenEngine {
 
 /// Opaque saved admission state while a rendering opportunity runs. Rendering
 /// may resolve styles, but it must not admit unrelated network completions.
-pub struct OpenResourceCompletionScope(Option<usize>);
+pub struct LoaderResourceCompletionScope(Option<usize>);
 
-impl OpenEngine {
-    pub fn LifecycleState(&self) -> Rc<OpenDocumentLifecycleState> {
+impl LoaderEngine {
+    pub fn LifecycleState(&self) -> Rc<LoaderDocumentLifecycleState> {
         self.lifecycle.clone()
     }
     pub fn NavigationState(&self) -> Rc<document_loader::DocumentLoaderNavigationState> {
@@ -365,7 +365,7 @@ impl OpenEngine {
             current_url: String::new(),
             document_started: false,
             document_initialized: false,
-            lifecycle: Rc::new(OpenDocumentLifecycleState::default()),
+            lifecycle: Rc::new(LoaderDocumentLifecycleState::default()),
             stopped: false,
             failure: None,
             budget: DocumentLoadBudget::default(),
@@ -392,9 +392,9 @@ impl OpenEngine {
         self.diagnostic_read_ahead = Some(scripting);
         self.loader.EnableDiagnosticReadAhead(scripting);
     }
-    pub fn ApplyMutation(&mut self, mutation: OpenMutation) -> io::Result<OpenEffect> {
+    pub fn ApplyMutation(&mut self, mutation: LoaderMutation) -> io::Result<LoaderEffect> {
         match mutation {
-            OpenMutation::Open { request, budget } => {
+            LoaderMutation::Open { request, budget } => {
                 if request.url.is_empty() {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidInput,
@@ -421,9 +421,9 @@ impl OpenEngine {
                 self.lifecycle.loading.set(true);
                 self.stopped = false;
                 self.failure = None;
-                Ok(OpenEffect::LoadingStarted)
+                Ok(LoaderEffect::LoadingStarted)
             }
-            OpenMutation::CommitURL(url) => {
+            LoaderMutation::CommitURL(url) => {
                 self.loader
                     .NavigationState()
                     .CommitNewDocumentInitiatorState();
@@ -432,9 +432,9 @@ impl OpenEngine {
                     .SetDocumentNavigationURL(url.clone());
                 self.current_url = url;
                 self.resources.SetDocumentURL(self.current_url.clone());
-                Ok(OpenEffect::URLCommitted(self.current_url.clone()))
+                Ok(LoaderEffect::URLCommitted(self.current_url.clone()))
             }
-            OpenMutation::UpdateReadiness(readiness) => {
+            LoaderMutation::UpdateReadiness(readiness) => {
                 if self.lifecycle.loading.get()
                     && self.document_started
                     && self.loader.Status() == DocumentLoaderStatus::kFinished
@@ -442,18 +442,18 @@ impl OpenEngine {
                 {
                     self.lifecycle.loading.set(false);
                     self.stopped = false;
-                    Ok(OpenEffect::LoadFinished)
+                    Ok(LoaderEffect::LoadFinished)
                 } else {
-                    Ok(OpenEffect::AwaitingCompletion)
+                    Ok(LoaderEffect::AwaitingCompletion)
                 }
             }
-            OpenMutation::Stop => {
+            LoaderMutation::Stop => {
                 self.loader.StopLoading();
                 self.lifecycle.loading.set(false);
                 self.stopped = true;
-                Ok(OpenEffect::Stopped)
+                Ok(LoaderEffect::Stopped)
             }
-            OpenMutation::Fail { kind, message } => {
+            LoaderMutation::Fail { kind, message } => {
                 if self.loader.Status() != DocumentLoaderStatus::kIdle {
                     self.loader.StopLoading();
                 }
@@ -461,7 +461,7 @@ impl OpenEngine {
                 self.stopped = false;
                 self.failure = Some(message.clone());
                 self.loader.NavigationState().SetSentDidFinishLoad();
-                Ok(OpenEffect::LoadFailed(
+                Ok(LoaderEffect::LoadFailed(
                     io::Error::new(kind, message).to_string(),
                 ))
             }
@@ -472,11 +472,11 @@ impl OpenEngine {
         &mut self,
         request: URLRequest,
         budget: DocumentLoadBudget,
-    ) -> io::Result<OpenEffect> {
+    ) -> io::Result<LoaderEffect> {
         if self.document_started || self.loader.Status() != DocumentLoaderStatus::kIdle {
             self.PrepareForDocumentNavigation();
         }
-        self.ApplyMutation(OpenMutation::Open { request, budget })
+        self.ApplyMutation(LoaderMutation::Open { request, budget })
     }
 
     /// LocalFrame keeps its initial empty Document's FetchContext while the
@@ -496,7 +496,7 @@ impl OpenEngine {
         self.loader
             .NavigationState()
             .SetPreviousDocumentHistoryItem(previous);
-        self.lifecycle = Rc::new(OpenDocumentLifecycleState::default());
+        self.lifecycle = Rc::new(LoaderDocumentLifecycleState::default());
         self.document_started = false;
         self.document_initialized = false;
         self.stopped = false;
@@ -507,15 +507,15 @@ impl OpenEngine {
         }
     }
 
-    pub fn Stop(&mut self) -> OpenEffect {
+    pub fn Stop(&mut self) -> LoaderEffect {
         if let Some(scheduler) = self
             .pipeline
             .as_ref()
-            .and_then(OpenDocumentPipeline::Scheduler)
+            .and_then(LoaderDocumentPipeline::Scheduler)
         {
             scheduler.StopModuleLoading();
         }
-        self.ApplyMutation(OpenMutation::Stop)
+        self.ApplyMutation(LoaderMutation::Stop)
             .expect("stopping a navigation cannot fail")
     }
 
@@ -523,8 +523,8 @@ impl OpenEngine {
     /// entry point needed by the host event loop after Open().
     pub fn Advance(
         &mut self,
-        adapter: &mut dyn OpenDocumentAdapter,
-    ) -> io::Result<Vec<OpenEffect>> {
+        adapter: &mut dyn LoaderDocumentAdapter,
+    ) -> io::Result<Vec<LoaderEffect>> {
         if !self.lifecycle.loading.get() {
             return Ok(Vec::new());
         }
@@ -535,10 +535,10 @@ impl OpenEngine {
         result
     }
 
-    pub fn Fail(&mut self, adapter: &mut dyn OpenDocumentAdapter, error: &io::Error) -> OpenEffect {
+    pub fn Fail(&mut self, adapter: &mut dyn LoaderDocumentAdapter, error: &io::Error) -> LoaderEffect {
         let message = error.to_string();
         let effect = self
-            .ApplyMutation(OpenMutation::Fail {
+            .ApplyMutation(LoaderMutation::Fail {
                 kind: error.kind(),
                 message: message.clone(),
             })
@@ -546,7 +546,7 @@ impl OpenEngine {
         if let Some(scheduler) = self
             .pipeline
             .as_ref()
-            .and_then(OpenDocumentPipeline::Scheduler)
+            .and_then(LoaderDocumentPipeline::Scheduler)
         {
             scheduler.StopModuleLoading();
         }
@@ -556,8 +556,8 @@ impl OpenEngine {
 
     fn AdvanceInternal(
         &mut self,
-        adapter: &mut dyn OpenDocumentAdapter,
-    ) -> io::Result<Vec<OpenEffect>> {
+        adapter: &mut dyn LoaderDocumentAdapter,
+    ) -> io::Result<Vec<LoaderEffect>> {
         let profile = browser_tracing::profile_input()
             .then(std::time::Instant::now);
         let mut effects = Vec::new();
@@ -570,7 +570,7 @@ impl OpenEngine {
             if let Some((scheduler, _)) = self
                 .pipeline
                 .as_mut()
-                .and_then(OpenDocumentPipeline::SchedulerMut)
+                .and_then(LoaderDocumentPipeline::SchedulerMut)
             {
                 scheduler.BeginTaskTurn(true);
             }
@@ -587,7 +587,7 @@ impl OpenEngine {
                 ));
             }
             self.document_started = true;
-            effects.push(OpenEffect::DocumentStarted);
+            effects.push(LoaderEffect::DocumentStarted);
         }
         let response_done = profile.map(|start| start.elapsed());
         while self.loader.Status() == DocumentLoaderStatus::kParsing {
@@ -620,7 +620,7 @@ impl OpenEngine {
         let task_available = self
             .pipeline
             .as_ref()
-            .and_then(OpenDocumentPipeline::Scheduler)
+            .and_then(LoaderDocumentPipeline::Scheduler)
             .is_none_or(script_scheduler::ScriptScheduler::HasTaskBudget);
         let allowance = match self.resource_completion_budget {
             Some(remaining) if task_available => remaining,
@@ -637,7 +637,7 @@ impl OpenEngine {
             && self
                 .pipeline
                 .as_ref()
-                .is_some_and(OpenDocumentPipeline::HasPendingRenderBlockingStyleSheets);
+                .is_some_and(LoaderDocumentPipeline::HasPendingRenderBlockingStyleSheets);
         let completed = adapter.UpdateDocumentResources(allowance, drain_render_blocking_styles)?;
         let resources_done = profile.map(|start| start.elapsed());
         if let Some(remaining) = self.resource_completion_budget.as_mut() {
@@ -646,13 +646,13 @@ impl OpenEngine {
                 if let Some((scheduler, _)) = self
                     .pipeline
                     .as_mut()
-                    .and_then(OpenDocumentPipeline::SchedulerMut)
+                    .and_then(LoaderDocumentPipeline::SchedulerMut)
                 {
                     scheduler.ConsumeTaskBudget();
                 }
             }
         }
-        let readiness = OpenReadiness {
+        let readiness = LoaderReadiness {
             parser_finished,
             resource_turn_available: self
                 .resource_completion_budget
@@ -660,24 +660,24 @@ impl OpenEngine {
             script_task_available: self
                 .pipeline
                 .as_ref()
-                .and_then(OpenDocumentPipeline::Scheduler)
+                .and_then(LoaderDocumentPipeline::Scheduler)
                 .is_none_or(script_scheduler::ScriptScheduler::HasTaskBudget),
             dynamic_scripts_finished: !self
                 .pipeline
                 .as_ref()
-                .and_then(OpenDocumentPipeline::Scheduler)
+                .and_then(LoaderDocumentPipeline::Scheduler)
                 .is_some_and(script_scheduler::ScriptScheduler::HasPendingDynamicScripts),
             image_events_finished: !adapter.HasPendingImageEvents(),
             load_blocking_images_finished: !adapter.HasPendingLoadBlockingImages(),
             load_event_delay_finished: adapter.LoadEventDelayCount() == 0,
         };
-        let completion = self.ApplyMutation(OpenMutation::UpdateReadiness(readiness))?;
-        if completion == OpenEffect::LoadFinished {
+        let completion = self.ApplyMutation(LoaderMutation::UpdateReadiness(readiness))?;
+        if completion == LoaderEffect::LoadFinished {
             let finished_navigation = self.loader.NavigationState();
             if let Some((scheduler, _)) = self
                 .pipeline
                 .as_mut()
-                .and_then(OpenDocumentPipeline::SchedulerMut)
+                .and_then(LoaderDocumentPipeline::SchedulerMut)
             {
                 scheduler.ConsumeTaskBudget();
             }
@@ -703,7 +703,7 @@ impl OpenEngine {
 
     fn EnsureParserState(
         &mut self,
-        adapter: &mut dyn OpenDocumentAdapter,
+        adapter: &mut dyn LoaderDocumentAdapter,
         url: &str,
     ) -> io::Result<()> {
         if self.pipeline.is_some() {
@@ -716,15 +716,15 @@ impl OpenEngine {
 
     fn InstallParserState(
         &mut self,
-        adapter: &mut dyn OpenDocumentAdapter,
-        services: OpenDocumentServices,
+        adapter: &mut dyn LoaderDocumentAdapter,
+        services: LoaderDocumentServices,
         url: &str,
     ) -> io::Result<()> {
         assert!(self.pipeline.is_none(), "one pipeline per DocumentLoader");
         let render_blocking_media_matches = services.render_blocking_media_matches.clone();
         if self.script_executor.is_some() {
             let script_services = services.scripts.ok_or_else(|| {
-                io::Error::other("script-enabled OpenEngine requires script services")
+                io::Error::other("script-enabled LoaderEngine requires script services")
             })?;
             self.resources.SetDocumentURL(url.to_owned());
             let mut scheduler = script_scheduler::ScriptScheduler::WithResourceEngine(
@@ -738,7 +738,7 @@ impl OpenEngine {
             let executor = self
                 .script_executor
                 .as_ref()
-                .expect("script-enabled OpenEngine has an executor");
+                .expect("script-enabled LoaderEngine has an executor");
             let dynamic = Rc::new(dynamic_scripts::DynamicScriptTasks::WithResourceEngine(
                 services.document,
                 script_services.bindings,
@@ -748,7 +748,7 @@ impl OpenEngine {
             ));
             scheduler.InstallDynamicScripts(&dynamic)?;
             adapter.InstallDynamicScriptHooks(&dynamic);
-            self.pipeline = Some(OpenDocumentPipeline::Script {
+            self.pipeline = Some(LoaderDocumentPipeline::Script {
                 scheduler,
                 executor: executor.clone(),
             });
@@ -760,7 +760,7 @@ impl OpenEngine {
             );
             parser.SetRenderBlockingMediaEvaluator(render_blocking_media_matches);
             parser.SetDocumentURL(url.to_owned());
-            self.pipeline = Some(OpenDocumentPipeline::Resource(parser));
+            self.pipeline = Some(LoaderDocumentPipeline::Resource(parser));
         }
         Ok(())
     }
@@ -778,11 +778,11 @@ impl OpenEngine {
     /// and script scheduler used by network navigation.
     pub fn ParseSuppliedDocument(
         &mut self,
-        adapter: &mut dyn OpenDocumentAdapter,
+        adapter: &mut dyn LoaderDocumentAdapter,
         source: &str,
         chunk_size: usize,
         token_budget: usize,
-    ) -> io::Result<OpenEffect> {
+    ) -> io::Result<LoaderEffect> {
         if self.document_started {
             return Err(io::Error::other("document has already been built"));
         }
@@ -799,7 +799,7 @@ impl OpenEngine {
         if let Some((scheduler, _)) = self
             .pipeline
             .as_mut()
-            .and_then(OpenDocumentPipeline::SchedulerMut)
+            .and_then(LoaderDocumentPipeline::SchedulerMut)
         {
             scheduler.BeginTaskTurn(true);
         }
@@ -817,12 +817,12 @@ impl OpenEngine {
         });
         result.expect("adapter must provide the script load client")?;
         self.document_started = true;
-        Ok(OpenEffect::DocumentStarted)
+        Ok(LoaderEffect::DocumentStarted)
     }
 
     pub fn FinishSuppliedStyleSheets(
         &mut self,
-        adapter: &mut dyn OpenDocumentAdapter,
+        adapter: &mut dyn LoaderDocumentAdapter,
     ) -> io::Result<()> {
         let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
         let mut result = None;
@@ -832,12 +832,12 @@ impl OpenEngine {
         result.expect("adapter must provide the script load client")
     }
 
-    pub fn FinishSuppliedLoad(&mut self, adapter: &mut dyn OpenDocumentAdapter) {
+    pub fn FinishSuppliedLoad(&mut self, adapter: &mut dyn LoaderDocumentAdapter) {
         let finished_navigation = self.loader.NavigationState();
         if let Some((scheduler, _)) = self
             .pipeline
             .as_mut()
-            .and_then(OpenDocumentPipeline::SchedulerMut)
+            .and_then(LoaderDocumentPipeline::SchedulerMut)
         {
             scheduler.ConsumeTaskBudget();
         }
@@ -853,10 +853,10 @@ impl OpenEngine {
 
     pub fn CommitURL(
         &mut self,
-        adapter: &mut dyn OpenDocumentAdapter,
+        adapter: &mut dyn LoaderDocumentAdapter,
         url: String,
-    ) -> io::Result<OpenEffect> {
-        let effect = self.ApplyMutation(OpenMutation::CommitURL(url.clone()))?;
+    ) -> io::Result<LoaderEffect> {
+        let effect = self.ApplyMutation(LoaderMutation::CommitURL(url.clone()))?;
         self.EnsureDocumentInitialized(adapter, &url)?;
         adapter.CommitURL(&url);
         let navigation = self.loader.NavigationState();
@@ -866,7 +866,7 @@ impl OpenEngine {
 
     fn EnsureDocumentInitialized(
         &mut self,
-        adapter: &mut dyn OpenDocumentAdapter,
+        adapter: &mut dyn LoaderDocumentAdapter,
         url: &str,
     ) -> io::Result<()> {
         if !self.document_initialized {
@@ -899,7 +899,7 @@ impl OpenEngine {
         if let Some((scheduler, _)) = self
             .pipeline
             .as_mut()
-            .and_then(OpenDocumentPipeline::SchedulerMut)
+            .and_then(LoaderDocumentPipeline::SchedulerMut)
         {
             scheduler.BeginTaskTurn(!(milliseconds > 0.0));
         }
@@ -909,18 +909,18 @@ impl OpenEngine {
         self.resource_completion_budget = None;
     }
 
-    pub fn BeginRenderingOpportunity(&mut self) -> OpenResourceCompletionScope {
-        OpenResourceCompletionScope(self.resource_completion_budget.replace(0))
+    pub fn BeginRenderingOpportunity(&mut self) -> LoaderResourceCompletionScope {
+        LoaderResourceCompletionScope(self.resource_completion_budget.replace(0))
     }
 
-    pub fn EndRenderingOpportunity(&mut self, scope: OpenResourceCompletionScope) {
+    pub fn EndRenderingOpportunity(&mut self, scope: LoaderResourceCompletionScope) {
         self.resource_completion_budget = scope.0;
     }
 
     pub fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
         self.pipeline
             .as_ref()
-            .is_some_and(OpenDocumentPipeline::HasPendingRenderBlockingStyleSheets)
+            .is_some_and(LoaderDocumentPipeline::HasPendingRenderBlockingStyleSheets)
     }
 
     /// Records the first committed render for this document. Parser-discovered
@@ -933,7 +933,7 @@ impl OpenEngine {
     }
 
     /// Admit loading-related script work for this host task. The caller only
-    /// supplies the concrete runtime bridge; OpenEngine owns ordering, limits
+    /// supplies the concrete runtime bridge; LoaderEngine owns ordering, limits
     /// and whether ordinary host tasks may run afterward.
     pub fn RunScriptTaskTurn(
         &mut self,
@@ -947,7 +947,7 @@ impl OpenEngine {
         let Some((scheduler, executor)) = self
             .pipeline
             .as_mut()
-            .and_then(OpenDocumentPipeline::SchedulerMut)
+            .and_then(LoaderDocumentPipeline::SchedulerMut)
         else {
             return Ok(true);
         };
@@ -964,7 +964,7 @@ impl OpenEngine {
 
     /// Adopt a document constructed by an embedding path instead of the
     /// network loader. Parser and scheduler internals remain encapsulated.
-    pub fn AdoptDocument(&mut self) -> io::Result<OpenEffect> {
+    pub fn AdoptDocument(&mut self) -> io::Result<LoaderEffect> {
         if self.document_started {
             return Err(io::Error::other("document has already been built"));
         }
@@ -975,7 +975,7 @@ impl OpenEngine {
             return Err(io::Error::other("document is not ready to begin parsing"));
         }
         self.document_started = true;
-        Ok(OpenEffect::DocumentStarted)
+        Ok(LoaderEffect::DocumentStarted)
     }
 
     pub fn LoaderStatus(&self) -> DocumentLoaderStatus {
@@ -1002,30 +1002,30 @@ impl OpenEngine {
         self.failure.as_deref()
     }
 
-    pub fn Status(&self) -> OpenStatus {
+    pub fn Status(&self) -> LoaderStatus {
         if let Some(message) = &self.failure {
-            return OpenStatus::Failed(message.clone());
+            return LoaderStatus::Failed(message.clone());
         }
         if self.stopped {
-            return OpenStatus::Stopped;
+            return LoaderStatus::Stopped;
         }
         if self.lifecycle.loading.get() {
             return match self.loader.Status() {
                 DocumentLoaderStatus::kLoading | DocumentLoaderStatus::kResponseReady => {
-                    OpenStatus::Loading
+                    LoaderStatus::Loading
                 }
-                DocumentLoaderStatus::kParsing => OpenStatus::Parsing,
-                DocumentLoaderStatus::kFinished => OpenStatus::WaitingForCompletion,
+                DocumentLoaderStatus::kParsing => LoaderStatus::Parsing,
+                DocumentLoaderStatus::kFinished => LoaderStatus::WaitingForCompletion,
                 DocumentLoaderStatus::kFailed | DocumentLoaderStatus::kCancelled => {
-                    OpenStatus::Failed("document loading stopped".into())
+                    LoaderStatus::Failed("document loading stopped".into())
                 }
-                DocumentLoaderStatus::kIdle => OpenStatus::Loading,
+                DocumentLoaderStatus::kIdle => LoaderStatus::Loading,
             };
         }
         if self.document_started {
-            OpenStatus::Finished
+            LoaderStatus::Finished
         } else {
-            OpenStatus::Idle
+            LoaderStatus::Idle
         }
     }
 }
@@ -1056,10 +1056,10 @@ mod tests {
             Rc::new(RefCell::new(Loader)),
             String::new(),
         ));
-        let mut engine = OpenEngine::new(resources, None);
+        let mut engine = LoaderEngine::new(resources, None);
         assert_eq!(
             engine
-                .ApplyMutation(OpenMutation::Open {
+                .ApplyMutation(LoaderMutation::Open {
                     request: URLRequest {
                         url: "https://example.test/".into(),
                         ..Default::default()
@@ -1067,21 +1067,21 @@ mod tests {
                     budget: DocumentLoadBudget::default(),
                 })
                 .unwrap(),
-            OpenEffect::LoadingStarted
+            LoaderEffect::LoadingStarted
         );
         assert!(engine.IsLoading());
         assert!(engine.AdoptDocument().is_err());
-        engine.ApplyMutation(OpenMutation::Stop).unwrap();
+        engine.ApplyMutation(LoaderMutation::Stop).unwrap();
 
         let resources = Rc::new(ResourceEngine::new(
             Rc::new(RefCell::new(Loader)),
             String::new(),
         ));
-        let mut engine = OpenEngine::new(resources, None);
-        assert_eq!(engine.AdoptDocument().unwrap(), OpenEffect::DocumentStarted);
+        let mut engine = LoaderEngine::new(resources, None);
+        assert_eq!(engine.AdoptDocument().unwrap(), LoaderEffect::DocumentStarted);
         assert!(engine.HasCommittedDocument());
         assert!(engine
-            .ApplyMutation(OpenMutation::Open {
+            .ApplyMutation(LoaderMutation::Open {
                 request: URLRequest {
                     url: "https://other.test/".into(),
                     ..Default::default()

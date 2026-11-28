@@ -1,8 +1,8 @@
 use super::*;
 use document_loader::ResourceFetcher;
-use open::{
-    dynamic_scripts::DynamicScriptTasks, script_scheduler::ScriptLoadClient, OpenDocumentAdapter,
-    OpenDocumentPipeline, OpenDocumentServices,
+use loader::{
+    dynamic_scripts::DynamicScriptTasks, script_scheduler::ScriptLoadClient, LoaderDocumentAdapter,
+    LoaderDocumentPipeline, LoaderDocumentServices,
 };
 use std::{cell::RefCell, io, rc::Rc};
 
@@ -348,12 +348,12 @@ pub(super) fn ResolvePageStylesAndLoadResources(
     Ok(style_sheets + images + fonts)
 }
 
-/// Browser-facing wiring for `OpenEngine`.
+/// Browser-facing wiring for `LoaderEngine`.
 ///
-/// Navigation order and load completion live in `OpenEngine`; this adapter only
+/// Navigation order and load completion live in `LoaderEngine`; this adapter only
 /// routes its typed operations to the concrete document, resource and script
 /// services assembled by `Page`.
-pub(super) struct PageOpenAdapter<'a> {
+pub(super) struct PageLoaderAdapter<'a> {
     state: &'a mut Rc<PageState>,
     resources: &'a mut Rc<ResourceFetcher>,
     interaction: &'a mut interaction::Interaction<'static>,
@@ -363,7 +363,7 @@ pub(super) struct PageOpenAdapter<'a> {
     script_client: &'a mut Rc<RefCell<dyn ScriptLoadClient>>,
 }
 
-impl<'a> PageOpenAdapter<'a> {
+impl<'a> PageLoaderAdapter<'a> {
     pub(super) fn new(
         state: &'a mut Rc<PageState>,
         resources: &'a mut Rc<ResourceFetcher>,
@@ -385,13 +385,13 @@ impl<'a> PageOpenAdapter<'a> {
     }
 }
 
-impl OpenDocumentAdapter for PageOpenAdapter<'_> {
+impl LoaderDocumentAdapter for PageLoaderAdapter<'_> {
     fn InitializeDocument(
         &mut self,
         document_url: &str,
         resource_engine: Rc<ResourceEngine>,
-        owners: open::OpenDocumentOwners,
-    ) -> io::Result<Option<open::OpenDocumentWindowInstallation>> {
+        owners: loader::LoaderDocumentOwners,
+    ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
         let previous = self.state.clone();
         let document = Rc::new(DocumentEngine::new());
         {
@@ -511,7 +511,7 @@ impl OpenDocumentAdapter for PageOpenAdapter<'_> {
         *self.script_client = script_client;
         *self.interaction = interaction;
         *self.form_controller = form_controller;
-        Ok(Some(open::OpenDocumentWindowInstallation {
+        Ok(Some(loader::LoaderDocumentWindowInstallation {
             script_executor: self.scripts.as_ref().map(|scripts| scripts.Executor()),
         }))
     }
@@ -556,7 +556,7 @@ impl OpenDocumentAdapter for PageOpenAdapter<'_> {
         self.state.client.borrow_mut().DidCommit(url);
     }
 
-    fn PrepareDocumentServices(&mut self, document_url: &str) -> OpenDocumentServices {
+    fn PrepareDocumentServices(&mut self, document_url: &str) -> LoaderDocumentServices {
         self.state.InstallPopupTaskServices();
         super::select_control_host::ResidentSelectControlHost::Root(&self.state, &self.interaction);
         if !self
@@ -580,10 +580,10 @@ impl OpenDocumentAdapter for PageOpenAdapter<'_> {
         self.state.CancelImageEvents();
         self.state.InvalidateLayoutOutput();
         let media_state = self.state.clone();
-        OpenDocumentServices {
+        LoaderDocumentServices {
             document: self.state.document.Handle(),
             resources: self.resources.clone(),
-            scripts: self.scripts.as_deref().map(PageScripts::OpenServices),
+            scripts: self.scripts.as_deref().map(PageScripts::LoaderServices),
             render_blocking_media_matches: Rc::new(move |condition| {
                 let constraints = media_state.constraints.borrow();
                 let values = crate::style_services::MediaValuesForLayout(
@@ -644,8 +644,8 @@ impl OpenDocumentAdapter for PageOpenAdapter<'_> {
             .LoadEventDelayCount()
     }
 
-    fn FinishLoad(&mut self, pipeline: &mut OpenDocumentPipeline) {
-        if let OpenDocumentPipeline::Script {
+    fn FinishLoad(&mut self, pipeline: &mut LoaderDocumentPipeline) {
+        if let LoaderDocumentPipeline::Script {
             scheduler,
             executor,
         } = pipeline

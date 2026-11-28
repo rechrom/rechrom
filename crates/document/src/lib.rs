@@ -108,7 +108,7 @@ impl DocumentEngine {
     }
 
     /// The document-side half of the initial rendering barrier. Navigation
-    /// and frame policy stay with Page/OpenEngine; DOM tree inspection stays
+    /// and frame policy stay with Page/LoaderEngine; DOM tree inspection stays
     /// with the document owner.
     pub fn HasRenderableRoot(&self) -> bool {
         fn Contains(document: &Document, index: usize) -> bool {

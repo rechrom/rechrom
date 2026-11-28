@@ -869,7 +869,7 @@ mod tests {
         }
         #[derive(Default)]
         struct Client(Vec<String>);
-        impl open::script_scheduler::ScriptLoadClient for Client {
+        impl loader::script_scheduler::ScriptLoadClient for Client {
             fn DidReportScriptError(&mut self, e: &JavaScriptException) {
                 self.0.push(e.message.clone());
             }
@@ -882,7 +882,7 @@ mod tests {
                 crate::dom_mutation::ApplyDOMTreeMutation(&mut mutated.borrow_mut(), m)
             }),
         )));
-        let mut scheduler = open::script_scheduler::ScriptScheduler::new(
+        let mut scheduler = loader::script_scheduler::ScriptScheduler::new(
             document,
             bindings.clone(),
             Rc::new(RefCell::new(Offline)),

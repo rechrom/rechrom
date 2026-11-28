@@ -382,8 +382,8 @@ impl PageWindowScriptSnapshot {
             executor: self.executor.clone(),
         }
     }
-    pub(super) fn OpenServices(&self) -> OpenScriptServices {
-        OpenScriptServices {
+    pub(super) fn LoaderServices(&self) -> LoaderScriptServices {
+        LoaderScriptServices {
             bindings: self.web_api.DOMBindings().clone(),
             pending_host_errors: Some(self.interaction.ExceptionSource()),
         }
@@ -416,8 +416,8 @@ impl InstalledPageWindow {
     pub(in crate::page) fn Executor(&self) -> javascript::script_engine::ScriptExecutorHandle {
         self.prepared.next.executor.clone()
     }
-    pub(in crate::page) fn OpenServices(&self) -> OpenScriptServices {
-        self.prepared.next.OpenServices()
+    pub(in crate::page) fn LoaderServices(&self) -> LoaderScriptServices {
+        self.prepared.next.LoaderServices()
     }
     pub(in crate::page) fn BootstrapErrors(&self) -> &[JavaScriptException] {
         &self.bootstrap_errors

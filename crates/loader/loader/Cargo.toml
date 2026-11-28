@@ -1,0 +1,26 @@
+[package]
+name = "loader"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../foundation" }
+navigation_history = { path = "../../document/navigation_history" }
+browser_tracing = { path = "../../tracing" }
+cssom = { path = "../../cssom" }
+document_loader = { path = "../document_loader" }
+dom = { path = "../../dom" }
+html = { path = "../../document/html" }
+interaction = { path = "../../interaction" }
+javascript = { path = "../../javascript" }
+resource = { path = "../resource" }
+style = { path = "../../style/style" }
+url_loader = { path = "../url_loader" }
+url = "2"
+webapi = { path = "../../webapi" }
+
+[dev-dependencies]
+xhr_transport = { path = "../xhr_transport" }
+
+[features]
+test_support = []

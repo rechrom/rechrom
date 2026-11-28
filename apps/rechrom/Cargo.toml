@@ -32,7 +32,7 @@ devtools = { path = "../../crates/devtools" }
 foundation = { path = "../../crates/foundation" }
 paint = { path = "../../crates/paint" }
 browser = { path = "../../crates/browser" }
-net_filename = { path = "../../crates/resource/net_filename" }
+net_filename = { path = "../../crates/loader/net_filename" }
 navigation_history = { path = "../../crates/document/navigation_history" }
 compositor = { path = "../../crates/compositor" }
 renderer_skia = { path = "../../crates/renderer_skia" }
@@ -44,8 +44,8 @@ dom = { path = "../../crates/dom" }
 image_decoder = { path = "../../crates/image_decoder" }
 document_image = { path = "../../crates/document_image" }
 image_resource = { path = "../../crates/image_resource" }
-url_loader = { path = "../../crates/url_loader" }
-xhr_transport = { path = "../../crates/xhr_transport" }
+url_loader = { path = "../../crates/loader/url_loader" }
+xhr_transport = { path = "../../crates/loader/xhr_transport" }
 javascript = { path = "../../crates/javascript" }
 layout = { path = "../../crates/layout/layout" }
 url = "2.5"

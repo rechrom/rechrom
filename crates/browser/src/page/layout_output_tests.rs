@@ -279,7 +279,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
         *page.state.document.borrow_mut() = html::html_parser::ParseHTML(
             "<html><body><div id=b style='width:40px;height:20px'></div></body></html>",
         );
-        page.open_engine.AdoptDocument().unwrap();
+        page.loader_engine.AdoptDocument().unwrap();
         page.UpdateFrameIfNeeded().unwrap();
         let frame = page
             .frame
@@ -317,7 +317,7 @@ fn style_write_geometry_and_frame_share_source_layout_and_match_fresh_pixels() {
         *page.state.document.borrow_mut() = html::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:red'></div></body></html>",
         );
-        page.open_engine.AdoptDocument().unwrap();
+        page.loader_engine.AdoptDocument().unwrap();
         page.UpdateFrameIfNeeded().unwrap();
         assert_eq!(page.state.full_layout_lifecycles.get(), 1);
         let node = id(&page.state, "b");
@@ -388,7 +388,7 @@ fn opacity_queries_retain_geometry_but_frame_exports_current_paint() {
         *page.state.document.borrow_mut() = html::html_parser::ParseHTML(
             "<html><body style='margin:0'><div id=b style='width:40px;height:20px;background:red;opacity:.3'></div></body></html>",
         );
-        page.open_engine.AdoptDocument().unwrap();
+        page.loader_engine.AdoptDocument().unwrap();
         page.UpdateFrameIfNeeded().unwrap();
         let node = id(&page.state, "b");
         let before = geometry(&page.state, node);
