@@ -2,7 +2,7 @@
 //! Chromium platform/loader/fetch/resource.{h,cc}, font_resource.{h,cc};
 //! PendingLinkPreload.cc:18-76. CSSFontFace and preload use this SAME resource.
 use crate::ResourceLoader;
-use resource::ResourceEngine;
+use resource::ResourceFetcher;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -18,7 +18,7 @@ pub trait FontResourceFinishObserver {
 pub struct FontResource {
     identity: u64,
     context: Weak<dom::font_loading::FontLoadingDocument>,
-    engine: Rc<ResourceEngine>,
+    engine: Rc<ResourceFetcher>,
     loader: RefCell<Option<ResourceLoader>>,
     network_finished: Cell<bool>,
     network_error: RefCell<Option<String>>,
@@ -30,7 +30,7 @@ pub struct FontResource {
 }
 impl FontResource {
     pub fn new(
-        engine: Rc<ResourceEngine>,
+        engine: Rc<ResourceFetcher>,
         loader: ResourceLoader,
         context: &Rc<dom::font_loading::FontLoadingDocument>,
     ) -> Rc<Self> {

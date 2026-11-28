@@ -11,7 +11,7 @@ use javascript::javascript_runtime::{
     JavaScriptModuleCompilationJob, JavaScriptModuleCompilationPoll, JavaScriptModuleResolver,
     JavaScriptModuleSource, JavaScriptRealm, JavaScriptRuntime,
 };
-use resource::ResourceEngine;
+use resource::ResourceFetcher;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -56,7 +56,7 @@ enum ModuleState {
 }
 
 pub struct ModuleResources {
-    resources: Rc<ResourceEngine>,
+    resources: Rc<ResourceFetcher>,
     entries: RefCell<HashMap<ModuleKey, ModuleState>>,
     work: RefCell<VecDeque<ModuleKey>>,
     roots: RefCell<HashMap<u64, ModuleKey>>,
@@ -66,11 +66,11 @@ pub struct ModuleResources {
 }
 impl ModuleResources {
     pub fn new(loader: Rc<RefCell<dyn URLLoader>>) -> Self {
-        let resources = Rc::new(ResourceEngine::new(loader, String::new()));
+        let resources = Rc::new(ResourceFetcher::new(loader, String::new()));
         Self::WithResourceEngine(resources)
     }
 
-    pub fn WithResourceEngine(resources: Rc<ResourceEngine>) -> Self {
+    pub fn WithResourceEngine(resources: Rc<ResourceFetcher>) -> Self {
         Self {
             resources,
             entries: RefCell::new(HashMap::new()),

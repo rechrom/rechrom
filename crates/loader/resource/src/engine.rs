@@ -50,11 +50,12 @@ impl From<&URLRequest> for ResourceRequestKey {
     }
 }
 
-/// One document/open operation's resource loader. The transport and decoders
+/// Chromium's ResourceFetcher (platform/loader/fetch/resource_fetcher.cc):
+/// one document/open operation's resource loader. The transport and decoders
 /// may be shared services, but URL/referrer, cancellation and resource identity
 /// belong to this engine instance. The engine intentionally has no DOM pointer:
 /// discovery and application belong to DocumentEngine and Page.
-pub struct ResourceEngine {
+pub struct ResourceFetcher {
     pub(crate) loader: Rc<RefCell<dyn URLLoader>>,
     decode: Rc<DecodeEngine>,
     document_url: RefCell<String>,
@@ -94,7 +95,7 @@ pub struct ResourceMemoryDiagnostics {
     pub raw_loading: usize,
     pub keepalive_inflight_bytes: u32,
 }
-impl ResourceEngine {
+impl ResourceFetcher {
     pub fn MemoryDiagnostics(&self) -> ResourceMemoryDiagnostics {
         let loads = self.loads.borrow();
         let mut usage = ResourceMemoryDiagnostics {
@@ -662,7 +663,7 @@ impl ResourceEngine {
     }
 }
 
-impl Drop for ResourceEngine {
+impl Drop for ResourceFetcher {
     fn drop(&mut self) {
         self.DetachRawResources();
     }
@@ -751,7 +752,7 @@ mod tests {
             Rc::new(RefCell::new(BitmapDecoder)),
             Rc::new(RefCell::new(DocumentDecoder)),
         ));
-        let engine = Rc::new(ResourceEngine::WithDecodeEngine(
+        let engine = Rc::new(ResourceFetcher::WithDecodeEngine(
             Rc::new(RefCell::new(Loader(requests.clone()))),
             decode,
             "https://example.test/page".into(),
@@ -790,7 +791,7 @@ mod tests {
     #[test]
     fn identical_get_subresources_share_one_transport_operation() {
         let requests = Rc::new(RefCell::new(Vec::new()));
-        let engine = ResourceEngine::new(
+        let engine = ResourceFetcher::new(
             Rc::new(RefCell::new(ReadyLoader(requests.clone()))),
             "https://example.test/page".into(),
         );
@@ -812,7 +813,7 @@ mod tests {
     #[test]
     fn policy_normalization_is_shared_by_requests_cache_queries_and_streams() {
         let requests = Rc::new(RefCell::new(Vec::new()));
-        let engine = ResourceEngine::new(
+        let engine = ResourceFetcher::new(
             Rc::new(RefCell::new(ReadyLoader(requests.clone()))),
             "https://user:secret@example.test/private?q=1#fragment".into(),
         );

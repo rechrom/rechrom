@@ -44,9 +44,10 @@ This README describes the target design of the Loader refactor. See
    └───┬──────────▲───┘                            │ HTMLParserHost::HandleParserElementInDocument
        │          │                                │ (each inserted element, before next token)
        │          │ ④ apply finished               ▼
-       │          │   sheets / images / fonts ┌──────────────────┐
-       │          └───────────────────────────│ ResourceFetcher  │◄── url_loader ◄── http_transport
-       │          ⑤ read load-blocking state  └──────────────────┘
+       │          │   sheets / images / fonts ┌─────────────────────────┐
+       │          └───────────────────────────│ DocumentResourceFetcher │
+       │          ⑤ read load-blocking state  │   └─► ResourceFetcher   │◄── url_loader ◄── http_transport
+       │                                      └─────────────────────────┘
        │            (image events, delay count)        ▲
        │                                               │
        │ script DOM change: ApplyDOMMutation           │ LoaderMutation::RequestResource
@@ -82,6 +83,7 @@ Why the pieces sit where they do:
      │
      ├─► document_loader/   DocumentLoader                     core/loader/document_loader.cc
      ├─► resource/          ResourceFetcher · ResourceLoader   platform/loader/fetch/resource_fetcher.cc
+     │                      (DocumentResourceFetcher, in document_loader/, holds the document-side clients)
      │     ├─► fetch_policy/   CSP · CORS · mixed content      core/frame/csp/, platform/loader/cors/
      │     ├─► url_loader/ ─► http_transport/                  services/network/
      │     ├─► xhr_transport/ · net_filename/
@@ -101,7 +103,7 @@ Why the pieces sit where they do:
 | Loader packages collected under `crates/loader/` | done |
 | Crate `open` renamed to `loader`; `Open*` types renamed to `Loader*` | done |
 | Callback adapter replaced by effects plus one injected `ScriptHost` | done |
-| `ResourceEngine` folded under `ResourceFetcher` / `ResourceLoader` | pending |
+| `ResourceEngine` renamed to Chromium's `ResourceFetcher`; the document-side half is `DocumentResourceFetcher` | done |
 | Loader creates the `DocumentEngine` itself at commit | pending |
 | `script_loading` package split out of `loader` | pending |
 | `interaction` and `style` dependencies dropped (event values and inline sheet parsing in `script_scheduler`) | pending |

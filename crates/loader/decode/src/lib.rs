@@ -3,7 +3,7 @@
 //! Asset-byte decoding and retained document-image content lifecycles.
 //!
 //! DecodeEngine does not know URLs, caches, DOM clients, rendering tiles,
-//! windows or threads. ResourceEngine supplies stable resource identities and
+//! windows or threads. ResourceFetcher supplies stable resource identities and
 //! explicit timeline mutations, then routes the immutable effects.
 
 mod job;

@@ -93,7 +93,7 @@ impl LoaderEngine {
     pub fn BeginStaticDocumentCommit(
         &mut self,
         commit: &StaticDocumentCommit,
-        resources: Rc<ResourceEngine>,
+        resources: Rc<ResourceFetcher>,
         budget: DocumentLoadBudget,
         unload_timing: Option<navigation_history::UnloadEventTiming>,
     ) -> io::Result<PreparedStaticDocumentCommit> {

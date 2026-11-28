@@ -126,7 +126,7 @@ struct FrameDocumentLoader {
     frame: Weak<LocalFrame>,
     page: Weak<PageState>,
     document: Rc<DocumentEngine>,
-    resources: Rc<ResourceFetcher>,
+    resources: Rc<DocumentResourceFetcher>,
     constraints: Rc<RefCell<ConstraintSpace>>,
     engine: RefCell<LoaderEngine>,
     window: std::cell::OnceCell<Rc<super::local_frame_window::LocalFrameWindow>>,
@@ -1118,7 +1118,7 @@ impl LoaderHost for FrameLoaderHost {
     }
 }
 struct FrameResourceClient(Rc<FrameDocumentLoader>);
-impl document_loader::ResourceFetcherClient for FrameResourceClient {
+impl document_loader::DocumentResourceFetcherClient for FrameResourceClient {
     fn ApplyResourceMutation(&mut self, mutation: ResourceMutation) {
         match mutation {
             ResourceMutation::PlatformImageResourceReady(image) => {

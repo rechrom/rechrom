@@ -6,7 +6,7 @@
 //! traversal and HTML resource semantics, while Page only routes its effects
 //! into the document/rendering lifecycle.
 
-use document_loader::ResourceFetcher;
+use document_loader::DocumentResourceFetcher;
 use dom::{persistent_document::DOMNodeType, Document, DOM};
 use std::{cell::RefCell, io, rc::Rc};
 
@@ -20,7 +20,7 @@ pub struct ConnectedResourceEffects {
 
 pub struct ConnectedResourceDiscovery {
     document: Rc<RefCell<DOM>>,
-    resources: RefCell<Option<Rc<ResourceFetcher>>>,
+    resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
     prepare_script: RefCell<Option<Rc<ConnectedScriptPreparer>>>,
 }
 
@@ -33,7 +33,7 @@ impl ConnectedResourceDiscovery {
         }
     }
 
-    pub fn SetResources(&self, resources: Rc<ResourceFetcher>) {
+    pub fn SetResources(&self, resources: Rc<DocumentResourceFetcher>) {
         *self.resources.borrow_mut() = Some(resources);
     }
 

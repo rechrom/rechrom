@@ -121,7 +121,7 @@ fn run(
     }
     let requests = Rc::new(RefCell::new(Vec::new()));
     let loader = Rc::new(RefCell::new(Loader(requests.clone())));
-    let resource_engine = Rc::new(ResourceEngine::new(
+    let resource_engine = Rc::new(ResourceFetcher::new(
         loader.clone(),
         "https://example.test/page".into(),
     ));

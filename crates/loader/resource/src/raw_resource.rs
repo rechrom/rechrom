@@ -1,7 +1,7 @@
 //! RawResource::Fetch and ResourceFetcher's nonblocking loader ownership.
 //! Chromium raw_resource.cc:65-72; resource_fetcher.cc:2755-2828,
 //! 2582-2612/2683-2687. Every native raw request owns its original transfer.
-use crate::{ResourceEngine, ResourceLoadStatus, ResourceLoader};
+use crate::{ResourceFetcher, ResourceLoadStatus, ResourceLoader};
 use foundation::content_security_policy::{
     CSPCheckHeaderType, CSPRedirectStatus, CSPReportingDisposition, CSPRequest,
 };
@@ -72,7 +72,7 @@ pub(crate) struct RawLoad {
     pub(crate) bytes: u32,
     pub(crate) fetch: url_loader::NetworkFetchOptions,
 }
-impl ResourceEngine {
+impl ResourceFetcher {
     pub fn SetRawResourceObserver(&self, observer: Option<std::rc::Rc<dyn RawResourceObserver>>) {
         *self.raw_observer.borrow_mut() = observer;
     }

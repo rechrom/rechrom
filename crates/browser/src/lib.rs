@@ -418,7 +418,7 @@ mod tests {
             url_loader::DefaultURLLoader::new(url_loader::DefaultURLLoaderOptions::default())
                 .unwrap(),
         ));
-        let resources = resource::ResourceEngine::new(loader, String::new());
+        let resources = resource::ResourceFetcher::new(loader, String::new());
         let document_response = resource::RequireResponse(resource::AwaitResource(
             &mut resources.Start(url_loader::URLRequest {
                 url: "http://www.cjpj.de/webtemplate.htm".into(),

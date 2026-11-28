@@ -279,7 +279,7 @@ fn SupportedResponsiveImageType(value: Option<&str>) -> bool {
 // cpp: html_image_element.cc SelectSourceURL/ImageSourceURL and
 // html_srcset_parser.cc BestFitSourceForImageAttributes. Browser is the
 // composition root: HTML owns source-list parsing, Style owns CSS media and
-// length evaluation, and ResourceFetcher receives only the selected URL/DPR.
+// length evaluation, and DocumentResourceFetcher receives only the selected URL/DPR.
 pub(crate) fn SelectResponsiveImage(
     document: &Document,
     index: usize,

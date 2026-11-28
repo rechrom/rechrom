@@ -6,7 +6,7 @@ use dom::{Document, DOM};
 use html::html_parser::ParserScript;
 use interaction::event::{EventListenerInvocation, EventPhase, EventType, MakeSyntheticEvent};
 use javascript::javascript_runtime::{JavaScriptRealm, JavaScriptRuntime};
-use resource::ResourceEngine;
+use resource::ResourceFetcher;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -40,7 +40,7 @@ pub type StartedScripts = Rc<RefCell<StartedScriptRegistry>>;
 pub struct DynamicScriptTasks {
     document: Rc<RefCell<DOM>>,
     bindings: Rc<RefCell<DOMJavaScriptBindings>>,
-    resource_engine: Rc<ResourceEngine>,
+    resource_engine: Rc<ResourceFetcher>,
     current_url: String,
     base_url: RefCell<String>,
     started: StartedScripts,
@@ -106,7 +106,7 @@ impl DynamicScriptTasks {
         started: StartedScripts,
         supports_modules: bool,
     ) -> Self {
-        let resource_engine = Rc::new(ResourceEngine::new(loader, current_url.clone()));
+        let resource_engine = Rc::new(ResourceFetcher::new(loader, current_url.clone()));
         Self::WithResourceEngine(
             document,
             bindings,
@@ -119,7 +119,7 @@ impl DynamicScriptTasks {
     pub fn WithResourceEngine(
         document: Rc<RefCell<DOM>>,
         bindings: Rc<RefCell<DOMJavaScriptBindings>>,
-        resource_engine: Rc<ResourceEngine>,
+        resource_engine: Rc<ResourceFetcher>,
         started: StartedScripts,
         supports_modules: bool,
     ) -> Self {

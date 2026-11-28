@@ -50,7 +50,7 @@ pub(super) struct HTMLImageFetchContext {
     layout_update: RefCell<Option<Rc<dyn Fn(u64, image_resource::ImageResourceContentUpdate)>>>,
     finished: RefCell<Option<Rc<dyn Fn(Rc<dom::persistent_document::HTMLImageLoader>, bool)>>>,
 }
-impl ResourceFetcher {
+impl DocumentResourceFetcher {
     pub fn SetHTMLImageFetchSecurity(
         &self,
         security: Rc<dyn Fn() -> Arc<fetch_policy::RawFetchSecurityContext>>,
@@ -563,7 +563,7 @@ impl ResourceFetcher {
     }
 }
 
-impl ResourceFetcher {
+impl DocumentResourceFetcher {
     /// LazyImageHelper's callback identifies the actual element/loader. A
     /// second lazy element sharing this resource remains independently deferred.
     /// HTMLImageElement's two source resume paths share the loader, original
@@ -724,7 +724,7 @@ impl ResourceFetcher {
     }
 }
 
-impl ResourceFetcher {
+impl DocumentResourceFetcher {
     /// Decode the original immutable Blink platform PNGs through the existing
     /// bitmap owner. Both typed content variants are installed before fallback
     /// layout; pixel publication is returned to Page as ordinary typed effects.

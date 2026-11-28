@@ -152,13 +152,13 @@ fn Sources(face: &Rc<DOMFontFace>) -> Vec<FaceSource> {
         })
         .collect()
 }
-struct LoadSource<'a>(&'a ResourceFetcher);
+struct LoadSource<'a>(&'a DocumentResourceFetcher);
 impl FontFaceLoadSource for LoadSource<'_> {
     fn Load(&self, face: &Rc<DOMFontFace>) {
         self.0.StartFontFace(face);
     }
 }
-impl ResourceFetcher {
+impl DocumentResourceFetcher {
     pub fn SetFontFetchSecuritySource(
         &self,
         security: Rc<dyn Fn(&Document) -> Arc<fetch_policy::RawFetchSecurityContext>>,
@@ -572,7 +572,7 @@ impl ResourceFetcher {
     }
 }
 
-impl ResourceFetcher {
+impl DocumentResourceFetcher {
     pub(super) fn FontResourcesSnapshot(&self) -> Vec<Rc<FontResource>> {
         self.font_loading
             .resources
@@ -639,7 +639,7 @@ impl ResourceFetcher {
     }
 }
 
-impl ResourceFetcher {
+impl DocumentResourceFetcher {
     /// LinkLoader::LoadLink cc111-143; PreloadHelper::PreloadIfNeeded
     /// cc430-598. Called per original DOM producer, including parser insertion
     /// before the following token can insert body or execute a script.

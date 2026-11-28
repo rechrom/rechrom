@@ -1,7 +1,7 @@
 //! PingLoader's FetchParameters -> RawResource producer on the same Document
 //! fetch owner. Source ping_loader.cc:132-169; raw_resource.cc:65-72;
 //! resource_fetcher.cc:2755-2828. No image admission or image completion path.
-use super::ResourceFetcher;
+use super::DocumentResourceFetcher;
 use foundation::content_security_policy::{
     CSPRequestContext, CSPRequestPolicy, CSPViolation, CSPWorld,
 };
@@ -44,7 +44,7 @@ impl RawFetchContext {
         }
     }
 }
-impl ResourceFetcher {
+impl DocumentResourceFetcher {
     pub fn FetchRawKeepalive(
         &self,
         mut request: URLRequest,
@@ -207,7 +207,7 @@ impl ResourceFetcher {
     }
 }
 
-impl ResourceFetcher {
+impl DocumentResourceFetcher {
     // Shared FetchContext security inputs; an image remains a native image
     // resource, never RawResource and never counted as keepalive.
     pub(super) fn ConfigureImageNetworkRequest(
@@ -312,7 +312,7 @@ impl ResourceFetcher {
     }
 }
 
-impl ResourceFetcher {
+impl DocumentResourceFetcher {
     /// ResourceFetcher.cc2926-2928,3172-3201. Native clients are notified
     /// synchronously by the same request's cancellation before this returns.
     pub fn BindFetcherTaskRunner(&self, runner: std::rc::Rc<dyn resource::FetcherTaskRunner>) {

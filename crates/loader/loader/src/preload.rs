@@ -2,10 +2,10 @@
 //! Speculative requests have no DOM, decoder, events or load-blocker lifetime.
 #![allow(non_snake_case)]
 use document_loader::{
-    ResolveUrl, ResourceFetcher, ResourceLoader, ResponsiveImageInput, ResponsiveImageSourceInput,
+    ResolveUrl, DocumentResourceFetcher, ResourceLoader, ResponsiveImageInput, ResponsiveImageSourceInput,
 };
 use html::preload_scanner::{PreloadCandidate, PreloadKind};
-use resource::ResourceEngine;
+use resource::ResourceFetcher;
 use url_loader::{ReferrerPolicy, RequestDestination, URLRequest};
 
 #[derive(Default)]
@@ -38,8 +38,8 @@ impl Preloads {
     pub(crate) fn Start(
         &mut self,
         candidate: &PreloadCandidate,
-        engine: &ResourceEngine,
-        page: Option<&ResourceFetcher>,
+        engine: &ResourceFetcher,
+        page: Option<&DocumentResourceFetcher>,
         document_url: &str,
         current_base: &str,
         base_seen: bool,

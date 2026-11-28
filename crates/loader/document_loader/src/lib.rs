@@ -28,8 +28,8 @@ pub use document_loader::{
 };
 pub use module_resources::{ModuleLoadError, ModuleResources};
 pub use resource_fetcher::{
-    FontFaceSourceInput, ImageResourceRequestFacts, ImageResourceResponseFacts, ResourceFetcher,
-    ResourceFetcherClient, ResponsiveImageInput, ResponsiveImageSourceInput,
+    FontFaceSourceInput, ImageResourceRequestFacts, ImageResourceResponseFacts, DocumentResourceFetcher,
+    DocumentResourceFetcherClient, ResponsiveImageInput, ResponsiveImageSourceInput,
     StyleSheetImportFailure, StyleSheetImportLoad, StyleSheetImportPoll,
 };
 pub use resource_loader::{

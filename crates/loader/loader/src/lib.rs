@@ -24,12 +24,12 @@ pub use connected_resources::{
 };
 
 use document_loader::{
-    DocumentLoadBudget, DocumentLoadProgress, DocumentLoader, DocumentLoaderStatus, ResourceFetcher,
+    DocumentLoadBudget, DocumentLoadProgress, DocumentLoader, DocumentLoaderStatus, DocumentResourceFetcher,
 };
 use dom::DOM;
 use javascript::javascript_runtime::JavaScriptException;
 use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
-use resource::ResourceEngine;
+use resource::ResourceFetcher;
 use std::{
     cell::{Cell, RefCell},
     io,
@@ -42,7 +42,7 @@ use webapi::dom_bindings::DOMJavaScriptBindings;
 /// these capabilities to construct its own parser and scheduling objects.
 pub struct LoaderDocumentServices {
     pub document: Rc<RefCell<DOM>>,
-    pub resources: Rc<ResourceFetcher>,
+    pub resources: Rc<DocumentResourceFetcher>,
     pub scripts: Option<LoaderScriptServices>,
     /// The embedding document owns the current media environment.  The HTML
     /// loader uses the same evaluator as style resolution when deciding
@@ -250,7 +250,7 @@ pub struct LoaderCommitRequest {
     /// (DispatchDidCommitLoad / InitializeWindowNavigation). False when an
     /// embedding supplies a document body without a navigation commit.
     pub commit_url: bool,
-    pub resources: Rc<ResourceEngine>,
+    pub resources: Rc<ResourceFetcher>,
     pub owners: LoaderDocumentOwners,
 }
 
@@ -379,7 +379,7 @@ pub enum LoaderStatus {
 
 /// One main-document navigation. Subsystems may share the contained resource
 /// engine within this document, but a different document gets a new LoaderEngine
-/// and ResourceEngine.
+/// and ResourceFetcher.
 /// The original open/load lifecycle state. Synchronous document consumers
 /// retain an alias to this owner; they never infer completion from network IO.
 #[derive(Default)]
@@ -392,7 +392,7 @@ impl LoaderDocumentLifecycleState {
     }
 }
 pub struct LoaderEngine {
-    resources: Rc<ResourceEngine>,
+    resources: Rc<ResourceFetcher>,
     loader: DocumentLoader,
     current_url: String,
     document_started: bool,
@@ -428,7 +428,7 @@ impl LoaderEngine {
         self.loader.InitialScrollState()
     }
     pub fn new(
-        resources: Rc<ResourceEngine>,
+        resources: Rc<ResourceFetcher>,
         script_executor: Option<ScriptExecutorHandle>,
     ) -> Self {
         Self {
@@ -1137,7 +1137,7 @@ impl LoaderEngine {
         self.loader.Status()
     }
 
-    pub fn Resources(&self) -> Rc<ResourceEngine> {
+    pub fn Resources(&self) -> Rc<ResourceFetcher> {
         self.resources.clone()
     }
 
@@ -1207,7 +1207,7 @@ mod tests {
 
     #[test]
     fn owns_one_document_open_lifecycle() {
-        let resources = Rc::new(ResourceEngine::new(
+        let resources = Rc::new(ResourceFetcher::new(
             Rc::new(RefCell::new(Loader)),
             String::new(),
         ));
@@ -1228,7 +1228,7 @@ mod tests {
         assert!(engine.AdoptDocument().is_err());
         engine.ApplyMutation(LoaderMutation::Stop).unwrap();
 
-        let resources = Rc::new(ResourceEngine::new(
+        let resources = Rc::new(ResourceFetcher::new(
             Rc::new(RefCell::new(Loader)),
             String::new(),
         ));

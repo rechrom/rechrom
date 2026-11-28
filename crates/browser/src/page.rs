@@ -22,7 +22,7 @@ use scroll_animation::{TimeDelta as CompositorTimeDelta, TimeTicks as Compositor
 use document::{
     DocumentEffects, DocumentEngine, LayoutMutation as DocumentLayoutMutation, ResourceRequest,
 };
-use document_loader::{DocumentLoadBudget, ResourceFetcher, ResourceFetcherClient};
+use document_loader::{DocumentLoadBudget, DocumentResourceFetcher, DocumentResourceFetcherClient};
 use dom::{
     dom_mutation::DOMMutationType, persistent_document::DOMNodeType, Document,
     UserInteractionState, DOM,
@@ -49,7 +49,7 @@ pub use paint::paint_engine::{CaretGeometry, PaintArtifact, PaintRect as CaretRe
 use raster::RasterEngine;
 use renderer::RenderUpdate;
 use renderer_skia::{PixelFormat, RendererSkiaBackend};
-use resource::ResourceEngine;
+use resource::ResourceFetcher;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -675,7 +675,7 @@ struct ResourceReferenceDirty(u8);
 
 /// Document-wide resource reference walks a mutation can require. Web fonts
 /// have no category: FontFaceSetDocument/CSSFontSelector demand is admitted by
-/// every resource poll pass (ResourceFetcher::PollPendingFontsWithBudget runs
+/// every resource poll pass (DocumentResourceFetcher::PollPendingFontsWithBudget runs
 /// StartPendingFonts), so no mutation needs a separate font rediscovery.
 impl ResourceReferenceDirty {
     const STYLE_SHEETS: u8 = 1 << 0;
@@ -1033,9 +1033,9 @@ struct PageState {
         RefCell<Weak<interaction::adapter::page_mouse_autoscroll::PageMouseAutoscroll>>,
     autoscroll_cursor_overridden: Cell<bool>,
     bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
-    resources: RefCell<Option<Rc<ResourceFetcher>>>,
+    resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
     connected_resources: loader::ConnectedResourceDiscovery,
-    /// LazyLoadMediaObserver's retained HTML image candidates. ResourceFetcher
+    /// LazyLoadMediaObserver's retained HTML image candidates. DocumentResourceFetcher
     /// announces loader monitoring transitions; lifecycle visibility checks
     /// must not rediscover them with a document-wide geometry walk.
     lazy_image_nodes: RefCell<HashSet<u64>>,
@@ -3590,7 +3590,7 @@ impl PageState {
         }
         self.style_sheet_events.borrow_mut().clear();
     }
-    fn ConnectResources(self: &Rc<Self>, resources: Rc<ResourceFetcher>) {
+    fn ConnectResources(self: &Rc<Self>, resources: Rc<DocumentResourceFetcher>) {
         // Commit into the parser's supplied arena. That arena owns its CSSOM
         // collection, just as Blink's Document owns its StyleEngine collection.
         let state = Rc::downgrade(self);
@@ -5162,7 +5162,7 @@ pub struct Page {
     interaction_scroll_owners:
         Option<Rc<interaction::adapter::page_scroll_manager::PageScrollManagerOwners>>,
     loader_engine: LoaderEngine,
-    resources: Rc<ResourceFetcher>,
+    resources: Rc<DocumentResourceFetcher>,
     scripts: Option<Box<PageScripts>>,
     script_client: Rc<RefCell<dyn ScriptLoadClient>>,
     frame: Option<PageFrame>,
@@ -5720,7 +5720,7 @@ impl Page {
             );
         }
         let decode_engine = Rc::new(decode_engine);
-        let resource_engine = Rc::new(ResourceEngine::WithDecodeEngine(
+        let resource_engine = Rc::new(ResourceFetcher::WithDecodeEngine(
             loader.clone(),
             decode_engine,
             String::new(),
@@ -5801,7 +5801,7 @@ impl Page {
             document_image_environment_dirty: false,
         }
     }
-    pub fn ResourceEngine(&self) -> Rc<ResourceEngine> {
+    pub fn ResourceFetcher(&self) -> Rc<ResourceFetcher> {
         self.loader_engine.Resources()
     }
 
@@ -9124,7 +9124,7 @@ fn cursor_hit_test_same_point_reuses_clean_frame_and_scroll_invalidates() {
 struct LayoutFontResourceClient<'a> {
     state: &'a PageState,
 }
-impl ResourceFetcherClient for LayoutFontResourceClient<'_> {
+impl DocumentResourceFetcherClient for LayoutFontResourceClient<'_> {
     fn HasJavaScript(&self) -> bool {
         false
     }
@@ -9142,7 +9142,7 @@ struct ResourceClient<'a> {
     state: Rc<PageState>,
     scripts: Option<&'a mut PageScripts>,
 }
-impl ResourceFetcherClient for ResourceClient<'_> {
+impl DocumentResourceFetcherClient for ResourceClient<'_> {
     fn HasJavaScript(&self) -> bool {
         self.scripts.is_some()
     }
@@ -9184,7 +9184,7 @@ struct ScopedResourceClient<'a> {
     state: Rc<PageState>,
     runtime: &'a mut dyn JavaScriptHostRuntime,
 }
-impl ResourceFetcherClient for ScopedResourceClient<'_> {
+impl DocumentResourceFetcherClient for ScopedResourceClient<'_> {
     fn HasJavaScript(&self) -> bool {
         true
     }
@@ -9223,7 +9223,7 @@ struct JavaScriptResourceClient<'a> {
     realm: &'a JavaScriptRealm,
     engine: ::interaction::Interaction<'static>,
 }
-impl ResourceFetcherClient for JavaScriptResourceClient<'_> {
+impl DocumentResourceFetcherClient for JavaScriptResourceClient<'_> {
     fn HasJavaScript(&self) -> bool {
         true
     }

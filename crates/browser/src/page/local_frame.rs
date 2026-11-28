@@ -117,7 +117,7 @@ pub(super) struct LocalFrameRuntime {
     pub(super) window_credentialless: bool,
     pub loader: Option<RefCell<document_loader::DocumentLoader>>,
     pub(super) navigation_state: std::cell::OnceCell<Rc<document_loader::DocumentLoaderNavigationState>>,
-    pub resources: Rc<ResourceFetcher>,
+    pub resources: Rc<DocumentResourceFetcher>,
     pub style: RefCell<style::StyleEngine>,
     pub layout: RefCell<layout::LayoutEngine>,
     pub constraints: Rc<RefCell<ConstraintSpace>>,
@@ -954,7 +954,7 @@ impl LocalFrameDomain {
             .as_ref()
             .map(|r| r.document.clone())
     }
-    pub fn Resources(&self, token: u64) -> Option<Rc<ResourceFetcher>> {
+    pub fn Resources(&self, token: u64) -> Option<Rc<DocumentResourceFetcher>> {
         if token == self.root {
             return self.page.upgrade()?.resources.borrow().clone();
         }
@@ -1121,7 +1121,7 @@ impl LocalFrame {
         &self,
         page: &Rc<PageState>,
         parent: &DocumentEngine,
-        parent_resources: &ResourceFetcher,
+        parent_resources: &DocumentResourceFetcher,
         policy: &FrameOwnerPolicy,
     ) -> Result<(), FrameOwnerLoadError> {
         let document = Rc::new(DocumentEngine::new());
@@ -1154,7 +1154,7 @@ impl LocalFrame {
         &self,
         document: Rc<DocumentEngine>,
         loader: Option<document_loader::DocumentLoader>,
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<DocumentResourceFetcher>,
         constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Result<(), FrameOwnerLoadError> {
         let runtime = self.PrepareDocument(document, loader, resources, constraints)?;
@@ -1165,7 +1165,7 @@ impl LocalFrame {
         &self,
         document: Rc<DocumentEngine>,
         loader: Option<document_loader::DocumentLoader>,
-        resources: Rc<ResourceFetcher>,
+        resources: Rc<DocumentResourceFetcher>,
         constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Result<Rc<LocalFrameRuntime>, FrameOwnerLoadError> {
         let style = style::StyleEngine::new(&document.borrow());

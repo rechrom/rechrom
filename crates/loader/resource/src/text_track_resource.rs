@@ -2,7 +2,7 @@
 //! Fetch/CORS transport, with RawResourceClient streaming and cancellation.
 use crate::{
     raw_resource::RawRequestKind, resource_loader::NextResourceLoadIdentity, RawResource,
-    ResourceEngine, ResourceLoadStatus,
+    ResourceFetcher, ResourceLoadStatus,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -113,7 +113,7 @@ impl TextTrackResource {
         }
     }
 }
-impl ResourceEngine {
+impl ResourceFetcher {
     pub fn FetchTextTrack(
         &self,
         request: URLRequest,

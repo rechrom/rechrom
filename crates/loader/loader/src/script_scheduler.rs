@@ -13,7 +13,7 @@ use html::html_parser_host::ParserElementPhase;
 use html::{HTMLParserHost, ParserElementEvent};
 use interaction::event::{EventListenerInvocation, EventPhase, EventType, MakeSyntheticEvent};
 use javascript::javascript_runtime::{JavaScriptException, JavaScriptRealm, JavaScriptRuntime};
-use resource::ResourceEngine;
+use resource::ResourceFetcher;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::io;
@@ -104,7 +104,7 @@ impl StyleSheetOwnerMetadata {
 struct ParserResources {
     render_blocking_manager:
         Option<Rc<RefCell<dom::render_blocking_resource_manager::RenderBlockingResourceManager>>>,
-    resources: Rc<ResourceEngine>,
+    resources: Rc<ResourceFetcher>,
     current_url: String,
     base_url: String,
     base_seen: bool,
@@ -120,12 +120,12 @@ struct ParserResources {
     /// the Page so loading and style resolution cannot disagree.
     render_blocking_media_matches: Rc<dyn Fn(&str) -> bool>,
     styles: VecDeque<PendingStyle>,
-    // StyleSheetResource owns parsed StyleSheetContents in Blink. ResourceEngine
+    // StyleSheetResource owns parsed StyleSheetContents in Blink. ResourceFetcher
     // already coalesces the bytes; retain the corresponding parsed projection
     // by that transfer identity so distinct <link> owners share contents while
     // keeping their owner/media metadata independent.
     parsed_styles: HashMap<u64, (Rc<cssom::CSSStyleSheet>, String)>,
-    page: Option<Rc<document_loader::ResourceFetcher>>,
+    page: Option<Rc<document_loader::DocumentResourceFetcher>>,
     dynamic: Option<std::rc::Weak<DynamicScriptTasks>>,
     modules: Rc<document_loader::ModuleResources>,
     supports_modules: bool,
@@ -135,7 +135,7 @@ struct ParserResources {
     // HTMLImageElement::InsertedInto schedules ImageLoader::UpdateFromElement.
     // The parser temporarily owns the Document arena, so retain only element
     // identities here and attach the authoritative loaders as soon as that
-    // same arena is returned to ResourceFetcher after the bounded parser turn.
+    // same arena is returned to DocumentResourceFetcher after the bounded parser turn.
     parser_image_loaders: Vec<u64>,
 }
 
@@ -712,7 +712,7 @@ impl ScriptScheduler {
         loader: Rc<RefCell<dyn URLLoader>>,
         current_url: String,
     ) -> Self {
-        let resources = Rc::new(ResourceEngine::new(loader, current_url));
+        let resources = Rc::new(ResourceFetcher::new(loader, current_url));
         Self::WithResourceEngine(document, bindings, resources, None)
     }
 
@@ -723,14 +723,14 @@ impl ScriptScheduler {
         current_url: String,
         _state: Rc<RefCell<dom::UserInteractionState>>,
     ) -> Self {
-        let resources = Rc::new(ResourceEngine::new(loader, current_url));
+        let resources = Rc::new(ResourceFetcher::new(loader, current_url));
         Self::WithResourceEngine(document, bindings, resources, None)
     }
 
     pub fn WithResourceEngine(
         document: Rc<RefCell<DOM>>,
         bindings: Rc<RefCell<DOMJavaScriptBindings>>,
-        resources: Rc<ResourceEngine>,
+        resources: Rc<ResourceFetcher>,
         pending_host_errors: Option<Rc<dyn Fn() -> Vec<JavaScriptException>>>,
     ) -> Self {
         let mut tasks = ParserScriptTasks::new(document.clone(), bindings.clone());
@@ -787,7 +787,7 @@ impl ScriptScheduler {
 
     pub fn InstallResourceFetcher(
         &mut self,
-        page: Rc<document_loader::ResourceFetcher>,
+        page: Rc<document_loader::DocumentResourceFetcher>,
     ) -> io::Result<()> {
         if self.document_started {
             return Err(io::Error::other(
@@ -1886,16 +1886,16 @@ impl ParserResourceDiscovery {
     pub fn new(
         document: Rc<RefCell<DOM>>,
         loader: Rc<RefCell<dyn URLLoader>>,
-        page: Rc<document_loader::ResourceFetcher>,
+        page: Rc<document_loader::DocumentResourceFetcher>,
     ) -> Self {
-        let resources = Rc::new(ResourceEngine::new(loader, String::new()));
+        let resources = Rc::new(ResourceFetcher::new(loader, String::new()));
         Self::WithResourceEngine(document, resources, page)
     }
 
     pub fn WithResourceEngine(
         document: Rc<RefCell<DOM>>,
-        resources: Rc<ResourceEngine>,
-        page: Rc<document_loader::ResourceFetcher>,
+        resources: Rc<ResourceFetcher>,
+        page: Rc<document_loader::DocumentResourceFetcher>,
     ) -> Self {
         let modules = Rc::new(document_loader::ModuleResources::WithResourceEngine(
             resources.clone(),

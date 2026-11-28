@@ -54,7 +54,7 @@ pub enum FontError {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FontPending {
     pub system_queries: Vec<SystemFontRequest>,
-    /// ResourceEngine owns downloads and DecodeEngine owns decode. These IDs
+    /// ResourceFetcher owns downloads and DecodeEngine owns decode. These IDs
     /// identify CSS face loads already registered by the document embedding.
     pub resource_ids: Vec<u64>,
 }

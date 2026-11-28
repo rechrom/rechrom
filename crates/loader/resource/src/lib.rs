@@ -2,7 +2,7 @@
 
 //! Page-independent resource loading, identity and decoding.
 //!
-//! Each `ResourceEngine` belongs to one document/open operation and owns its
+//! Each `ResourceFetcher` belongs to one document/open operation and owns its
 //! request context over shared transport and decoder services. It does not know
 //! about DOM, CSSOM, layout, paint, tiles, windows or threads.
 
@@ -23,7 +23,7 @@ mod resource_loader;
 pub use raw_resource::{RawResource, RawResourceObserver};
 
 pub use decode::{DecodeEffect, DecodeMutation, DecodedImageResource, DecodedVideoFrame};
-pub use engine::{ResourceEngine, ResourceMemoryDiagnostics};
+pub use engine::{ResourceFetcher, ResourceMemoryDiagnostics};
 pub use resource_loader::{
     AwaitResource, LoadResponse, RequireResponse, ResourceLoadResult, ResourceLoadStatus,
     ResourceLoader, StartResource,

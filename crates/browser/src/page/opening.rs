@@ -1,5 +1,5 @@
 use super::*;
-use document_loader::ResourceFetcher;
+use document_loader::DocumentResourceFetcher;
 use javascript::script_engine::ScriptExecutor;
 use loader::{
     dynamic_scripts::DynamicScriptTasks,
@@ -27,9 +27,9 @@ pub(super) fn ResetRootDocumentInputForCommit(state: &Rc<PageState>) {
 
 pub(super) fn CreateRootDocumentResources(
     state: &Rc<PageState>,
-    resource_engine: Rc<ResourceEngine>,
-) -> Rc<ResourceFetcher> {
-    let resources = Rc::new(ResourceFetcher::WithEngine(
+    resource_engine: Rc<ResourceFetcher>,
+) -> Rc<DocumentResourceFetcher> {
+    let resources = Rc::new(DocumentResourceFetcher::WithEngine(
         resource_engine.clone(),
         state.document.Handle(),
         state.constraints.clone(),
@@ -204,7 +204,7 @@ pub(super) fn InstallRootDocumentInteraction(
 
 pub(super) fn ResolvePageStylesAndLoadResources(
     state: &Rc<PageState>,
-    resources: &Rc<ResourceFetcher>,
+    resources: &Rc<DocumentResourceFetcher>,
     scripts: &mut Option<Box<PageScripts>>,
     allowance: usize,
     rendering_opportunity: bool,
@@ -413,7 +413,7 @@ pub(super) fn RouteLoaderEffects<H: LoaderHost>(
 /// fields a document commit replaces.
 pub(super) struct PageLoaderHost<'a> {
     state: &'a mut Rc<PageState>,
-    resources: &'a mut Rc<ResourceFetcher>,
+    resources: &'a mut Rc<DocumentResourceFetcher>,
     interaction: &'a mut interaction::Interaction<'static>,
     form_controller:
         &'a mut Option<Rc<interaction::adapter::page_form_controller::PageFormController>>,
@@ -424,7 +424,7 @@ pub(super) struct PageLoaderHost<'a> {
 impl<'a> PageLoaderHost<'a> {
     pub(super) fn new(
         state: &'a mut Rc<PageState>,
-        resources: &'a mut Rc<ResourceFetcher>,
+        resources: &'a mut Rc<DocumentResourceFetcher>,
         interaction: &'a mut interaction::Interaction<'static>,
         form_controller: &'a mut Option<
             Rc<interaction::adapter::page_form_controller::PageFormController>,
@@ -525,7 +525,7 @@ impl PageLoaderHost<'_> {
     fn InitializeDocument(
         &mut self,
         document_url: &str,
-        resource_engine: Rc<ResourceEngine>,
+        resource_engine: Rc<ResourceFetcher>,
         owners: loader::LoaderDocumentOwners,
     ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
         let previous = self.state.clone();

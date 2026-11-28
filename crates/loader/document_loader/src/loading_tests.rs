@@ -302,7 +302,7 @@ struct Client {
     style_sheet_events: Vec<(u64, String, bool)>,
     javascript: bool,
 }
-impl ResourceFetcherClient for Client {
+impl DocumentResourceFetcherClient for Client {
     fn ApplyResourceMutation(&mut self, mutation: page_mutation::ResourceMutation) {
         self.mutations.push(mutation);
     }
@@ -316,40 +316,40 @@ impl ResourceFetcherClient for Client {
         self.javascript
     }
 }
-fn fetcher(backend: Rc<RefCell<dyn URLLoader>>) -> ResourceFetcher {
+fn fetcher(backend: Rc<RefCell<dyn URLLoader>>) -> DocumentResourceFetcher {
     fetcher_with_constraints(backend, Rc::new(RefCell::new(Default::default())))
 }
 fn fetcher_with_constraints(
     backend: Rc<RefCell<dyn URLLoader>>,
     constraints: Rc<RefCell<layout::input::ConstraintSpace>>,
-) -> ResourceFetcher {
+) -> DocumentResourceFetcher {
     let decode = Rc::new(decode::DecodeEngine::WithDecoders(
         Rc::new(RefCell::new(Images)),
         Rc::new(RefCell::new(DocumentImages)),
     ));
-    let resources = Rc::new(resource::ResourceEngine::WithDecodeEngine(
+    let resources = Rc::new(resource::ResourceFetcher::WithDecodeEngine(
         backend,
         decode,
         "https://page.test/root/entry".into(),
     ));
-    ResourceFetcher::WithEngine(resources, Rc::new(RefCell::new(DOM::new())), constraints)
+    DocumentResourceFetcher::WithEngine(resources, Rc::new(RefCell::new(DOM::new())), constraints)
 }
 
 fn fetcher_with_document(
     backend: Rc<RefCell<dyn URLLoader>>,
-) -> (ResourceFetcher, Rc<RefCell<DOM>>) {
+) -> (DocumentResourceFetcher, Rc<RefCell<DOM>>) {
     let decode = Rc::new(decode::DecodeEngine::WithDecoders(
         Rc::new(RefCell::new(Images)),
         Rc::new(RefCell::new(DocumentImages)),
     ));
-    let resources = Rc::new(resource::ResourceEngine::WithDecodeEngine(
+    let resources = Rc::new(resource::ResourceFetcher::WithDecodeEngine(
         backend,
         decode,
         "https://page.test/root/entry".into(),
     ));
     let document = Rc::new(RefCell::new(DOM::new()));
     (
-        ResourceFetcher::WithEngine(
+        DocumentResourceFetcher::WithEngine(
             resources,
             document.clone(),
             Rc::new(RefCell::new(Default::default())),

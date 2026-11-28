@@ -2,7 +2,7 @@
 //! ResourceLoader.cc:490-493,1156-1222,1367-1376. These are the original
 //! in-flight loader sets, independently of MemoryCache and returned handles.
 use crate::{
-    resource_loader::SharedResourceLoad, ResourceEngine, ResourceLoadStatus, ResourceLoader,
+    resource_loader::SharedResourceLoad, ResourceFetcher, ResourceLoadStatus, ResourceLoader,
 };
 use std::{
     cell::RefCell,
@@ -68,7 +68,7 @@ pub trait FetcherTaskRunner {
 }
 /// Resource::FinishAsError's native cancellation client. Delivery is synchronous
 /// and occurs after membership/quota removal, with every engine borrow released.
-/// The receiver gets values, never a ResourceEngine/VM/DOM capability.
+/// The receiver gets values, never a ResourceFetcher/VM/DOM capability.
 pub trait ResourceCancellationClient {
     fn ResourceCancelled(&self, resource_id: u64, request: &URLRequest);
 }
@@ -162,7 +162,7 @@ impl LoaderMembership {
         }
     }
 }
-impl ResourceEngine {
+impl ResourceFetcher {
     /// The detached property belongs to this fetch context. Every request must
     /// retain the same flag, including requests already handed to the network
     /// keepalive owner before the Document is shut down.

@@ -21,7 +21,7 @@ use page_mutation::{
     ImageResourceReady, ResourceKind, ResourceLoadFailed, ResourceMutation, VideoFrameChanged,
 };
 pub use raw_resource_fetcher::RawResourceFetchOptions;
-use resource::{DecodedImageResource, ResourceEngine};
+use resource::{DecodedImageResource, ResourceFetcher};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -34,7 +34,7 @@ use url_loader::{ReferrerPolicy, RequestDestination, URLRequest};
 
 /// These calls are Page::ApplyMutation and Page's native image-event delivery.
 /// They are required; absent callbacks cannot silently complete a resource.
-pub trait ResourceFetcherClient {
+pub trait DocumentResourceFetcherClient {
     fn ApplyResourceMutation(&mut self, mutation: ResourceMutation);
     fn DispatchImageEvent(&mut self, id: u64, loaded: bool);
     fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool);
@@ -184,15 +184,19 @@ pub type ResponsiveImageSelector =
         &dyn Fn(&str) -> bool,
     ) -> Option<dom::persistent_document::ResponsiveImageSelection>;
 
+/// The document side of resource loading: the pending sheets, images, videos
+/// and fonts this document waits for, applied to its DOM when they finish
+/// (Chromium's ResourceClients: LinkStyle, ImageLoader, FontFace loading).
+/// Requests go through the per-document `resource::ResourceFetcher`.
 // Rust separates the resource-owned fields of Page::Impl while retaining the
 // same document and constraint handles, not serialized/copied DOM data.
 // cpp: browser/browser.cc:1774-1798
-pub struct ResourceFetcher {
+pub struct DocumentResourceFetcher {
     raw_fetch: raw_resource_fetcher::RawFetchContext,
     html_images: html_image_loader::HTMLImageFetchContext,
     archive: Option<Rc<dyn std::any::Any>>,
     style_sheet_receiver: RefCell<Option<Rc<dyn Fn(&mut Document, CSSStyleSheet)>>>,
-    engine: Rc<ResourceEngine>,
+    engine: Rc<ResourceFetcher>,
     allow_stale_resources: std::cell::Cell<bool>,
     document: Rc<RefCell<DOM>>,
     constraints: Rc<RefCell<ConstraintSpace>>,
@@ -217,7 +221,7 @@ pub struct ResourceFetcher {
 /// ResourceFetcher.h:776-799. The guard owns the exact fetcher and restores
 /// its previous policy across listener reentry and nested clipboard commands.
 pub struct ResourceCacheValidationSuppressor {
-    fetcher: Rc<ResourceFetcher>,
+    fetcher: Rc<DocumentResourceFetcher>,
     previous: bool,
 }
 impl Drop for ResourceCacheValidationSuppressor {
@@ -225,7 +229,7 @@ impl Drop for ResourceCacheValidationSuppressor {
         self.fetcher.allow_stale_resources.set(self.previous);
     }
 }
-impl ResourceFetcher {
+impl DocumentResourceFetcher {
     /// Document::Shutdown / ResourceFetcher::ClearContext. The original
     /// resource owner performs synchronous cancellation before the Window's
     /// task sources are retired; its keepalive transfer remains independent.
@@ -235,13 +239,13 @@ impl ResourceFetcher {
     }
     /// A native child Document gets its own FetchContext/URL/referrer and
     /// cancellation owner, sharing only the original transport/decode service
-    /// and immutable Page resource namespace through ResourceEngine::ForDocument.
+    /// and immutable Page resource namespace through ResourceFetcher::ForDocument.
     pub fn ForChildDocument(
         &self,
         document: Rc<RefCell<DOM>>,
         constraints: Rc<RefCell<ConstraintSpace>>,
         base_url: String,
-    ) -> (Rc<Self>, Rc<ResourceEngine>) {
+    ) -> (Rc<Self>, Rc<ResourceFetcher>) {
         let engine = self.engine.ForDocument(base_url.clone());
         let fetcher = Rc::new(Self::WithEngine(engine.clone(), document, constraints));
         // Share stateless selection services; each receiving FetchContext still
@@ -264,7 +268,7 @@ impl ResourceFetcher {
     }
 
     /// Same execution-context policy used by every outgoing request. HTTP and
-    /// meta-referrer producers update this ResourceEngine owner in place.
+    /// meta-referrer producers update this ResourceFetcher owner in place.
     pub fn ReferrerPolicyReadHandle(
         &self,
     ) -> foundation::referrer_policy::ReferrerPolicyReadHandle {
@@ -277,7 +281,7 @@ impl ResourceFetcher {
         self.engine.MemoryDiagnostics()
     }
     pub fn WithEngine(
-        engine: Rc<ResourceEngine>,
+        engine: Rc<ResourceFetcher>,
         document: Rc<RefCell<DOM>>,
         constraints: Rc<RefCell<ConstraintSpace>>,
     ) -> Self {
@@ -465,7 +469,7 @@ impl ResourceFetcher {
         selector(input, &constraints, &is_loaded)
     }
     /// The parser lends its authoritative arena while handling the element;
-    /// selection therefore must not borrow ResourceFetcher's DOM facade.
+    /// selection therefore must not borrow DocumentResourceFetcher's DOM facade.
     pub fn SelectResponsiveImageInDocument(
         &self,
         document: &Document,
@@ -551,7 +555,7 @@ impl ResourceFetcher {
         &self,
         source: String,
         image: PaintImage,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
     ) {
         self.loaded_image_sources
             .borrow_mut()
@@ -575,7 +579,7 @@ impl ResourceFetcher {
         source: String,
         image: PaintImage,
         content: Option<Rc<dom::persistent_document::DOMImageResourceContent>>,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
     ) {
         if !self.image_request_urls.borrow().contains_key(&source) {
             self.image_request_urls.borrow_mut().insert(
@@ -662,7 +666,7 @@ impl ResourceFetcher {
     /// Discover stylesheet links created or changed after the HTML parser's
     /// insertion callback. Blink gives every connected HTMLLinkElement a
     /// LinkStyle loader; the document-wide lifecycle walk here is the Rust
-    /// ownership equivalent and deliberately shares ResourceEngine with the
+    /// ownership equivalent and deliberately shares ResourceFetcher with the
     /// parser so URL requests remain coalesced.
     pub fn QueueReferencedStyleSheets(&self) -> io::Result<usize> {
         self.QueueStyleSheetCandidates(None)
@@ -737,7 +741,7 @@ impl ResourceFetcher {
                 }
                 // Parser-owned links have already completed before Page's
                 // ordinary discovery pass. Seed their signature without
-                // issuing a second request; ResourceEngine coalescing alone
+                // issuing a second request; ResourceFetcher coalescing alone
                 // would not avoid a second CSS parse and owner replacement.
                 if existing.is_some()
                     && !self
@@ -883,7 +887,7 @@ impl ResourceFetcher {
 
     pub fn PollPendingStyleSheetsWithBudget(
         &self,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
         max_completions: usize,
     ) -> usize {
         if max_completions == 0 {
@@ -1043,7 +1047,7 @@ impl ResourceFetcher {
         completed
     }
 
-    pub fn LoadPendingStyleSheets(&self, client: &mut dyn ResourceFetcherClient) {
+    pub fn LoadPendingStyleSheets(&self, client: &mut dyn DocumentResourceFetcherClient) {
         while self.HasPendingStyleSheets() {
             if self.PollPendingStyleSheetsWithBudget(client, usize::MAX) == 0 {
                 std::thread::sleep(Duration::from_millis(1));
@@ -1355,7 +1359,7 @@ impl ResourceFetcher {
         &self,
         image: PendingImage,
         result: io::Result<DecodedImageResource>,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
     ) {
         let decoded = ImageResultBoundary(|| -> io::Result<_> {
             let decoded_resource = result?;
@@ -1550,7 +1554,7 @@ impl ResourceFetcher {
         &self,
         video: PendingVideo,
         result: io::Result<resource::DecodedVideoFrame>,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
     ) {
         match result {
             Ok(decoded) => {
@@ -1605,7 +1609,7 @@ impl ResourceFetcher {
         &self,
         id: u64,
         loaded: bool,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
     ) {
         if !client.HasJavaScript() {
             return;
@@ -1932,7 +1936,7 @@ impl ResourceFetcher {
         resource_id: image_resource::ImageId,
         container: ContainerKey,
         preferred_color_scheme: u8,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
     ) -> io::Result<bool> {
         self.ConfigureDocumentImageContainerWithView(
             resource_id,
@@ -1952,7 +1956,7 @@ impl ResourceFetcher {
         mut container: ContainerKey,
         preferred_color_scheme: u8,
         view_specification: Option<&str>,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
     ) -> io::Result<bool> {
         let source = self
             .document_image_sources
@@ -2012,7 +2016,7 @@ impl ResourceFetcher {
         &self,
         frame_time: Instant,
         begin_frame_sequence: u64,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
     ) -> io::Result<usize> {
         let mut sampled = 0;
         for effect in self
@@ -2077,14 +2081,14 @@ impl ResourceFetcher {
     }
     /// Poll the current image set once. Page receives mutations/events only for
     /// completed requests; outstanding IO never causes a wait here.
-    pub fn PollPendingImages(&self, client: &mut dyn ResourceFetcherClient) -> usize {
+    pub fn PollPendingImages(&self, client: &mut dyn DocumentResourceFetcherClient) -> usize {
         self.PollPendingImagesWithBudget(client, usize::MAX)
     }
     /// Apply at most max_completions responses. Page combines this allowance
     /// with its other ready work; synchronous adapters keep the unbounded poll.
     pub fn PollPendingImagesWithBudget(
         &self,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
         max_completions: usize,
     ) -> usize {
         self.RunPendingHTMLImageLoaderTasks();
@@ -2199,12 +2203,12 @@ impl ResourceFetcher {
     }
     /// One font admission/completion pass. A failed source's fallback is
     /// admitted on a later pass, preserving source order without a busy wait.
-    pub fn PollPendingFonts(&self, client: &mut dyn ResourceFetcherClient) -> usize {
+    pub fn PollPendingFonts(&self, client: &mut dyn DocumentResourceFetcherClient) -> usize {
         self.PollPendingFontsWithBudget(client, usize::MAX)
     }
     pub fn PollPendingFontsWithBudget(
         &self,
-        client: &mut dyn ResourceFetcherClient,
+        client: &mut dyn DocumentResourceFetcherClient,
         max_completions: usize,
     ) -> usize {
         self.StartPendingFonts();
@@ -2227,7 +2231,7 @@ impl ResourceFetcher {
     }
     // cpp: browser/browser.cc:1395-1407
     /// Existing synchronous adapter, used until Page's frame loop polls loads.
-    pub fn LoadPendingImages(&self, client: &mut dyn ResourceFetcherClient) {
+    pub fn LoadPendingImages(&self, client: &mut dyn DocumentResourceFetcherClient) {
         while self.HasPendingImages() {
             if self.PollPendingImages(client) == 0 {
                 std::thread::sleep(Duration::from_millis(1));
@@ -2235,7 +2239,7 @@ impl ResourceFetcher {
         }
     }
     // cpp: browser/browser.cc:1409-1425
-    pub fn LoadPendingFonts(&self, client: &mut dyn ResourceFetcherClient) {
+    pub fn LoadPendingFonts(&self, client: &mut dyn DocumentResourceFetcherClient) {
         while self.HasPendingFonts() {
             self.PollPendingFonts(client);
             if self.HasPendingFonts() {

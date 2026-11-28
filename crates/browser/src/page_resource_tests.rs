@@ -1,7 +1,7 @@
 //! Frozen independent source Browser::Open evidence. The URL loader is a
 //! deterministic test transport; parser, CSS, decoding, fonts, layout and paint
 //! are the production Rust implementations.
-use document_loader::{ResourceFetcher, ResourceFetcherClient};
+use document_loader::{DocumentResourceFetcher, DocumentResourceFetcherClient};
 use dom::DOM;
 use image_decoder::skia_image_decoder::SkiaImageDecoder;
 use javascript::{
@@ -100,7 +100,7 @@ impl ScriptLoadClient for Client {
             .push(format!("failure\t{url}\t{error}"));
     }
 }
-impl ResourceFetcherClient for Client {
+impl DocumentResourceFetcherClient for Client {
     fn ApplyResourceMutation(&mut self, mutation: ResourceMutation) {
         match mutation {
             ResourceMutation::ImageResourceReady(value) => {
@@ -161,7 +161,7 @@ fn body() {
             &crate::CreateLayoutRegistry(),
         ))),
     ));
-    let resource_engine = Rc::new(resource::ResourceEngine::WithDecodeEngine(
+    let resource_engine = Rc::new(resource::ResourceFetcher::WithDecodeEngine(
         loader.clone(),
         decode,
         "https://page.test/entry".into(),
@@ -187,7 +187,7 @@ fn body() {
     }]
     .into();
     let constraints = Rc::new(RefCell::new(constraints));
-    let resources = Rc::new(ResourceFetcher::WithEngine(
+    let resources = Rc::new(DocumentResourceFetcher::WithEngine(
         resource_engine,
         document.clone(),
         constraints.clone(),
