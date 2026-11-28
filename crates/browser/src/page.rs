@@ -43,7 +43,7 @@ use layout::lifecycle::LayoutUpdateKind;
 use layout::paint::{LayoutPaintOutput, PaintFragmentCursor};
 use layout::{editing::DocumentSelection, fragment::FragmentKind, paint::PaintResources, input::{ConstraintSpace, Offset, Color, IntSize}};
 pub use loader::LoaderStatus;
-use loader::{script_scheduler::ScriptLoadClient, LoaderEngine};
+use loader::{script_scheduler::ScriptLoadClient, LoaderEffect, LoaderEngine};
 use page_mutation::{PageMutation, ResourceMutation};
 pub use paint::paint_engine::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use raster::RasterEngine;
@@ -5105,7 +5105,7 @@ pub use compositor_input::{
     NewCompositorServices, PageCompositorFrame,
     ImplInput, PresentationFeedbackDetails, WheelCompositorInput,
 };
-use opening::PageLoaderAdapter;
+use opening::{PageLoaderHost, RouteLoaderEffects};
 use scripting::PageScripts;
 
 /// Optional execution services. None disables scripting without constructing
@@ -6051,15 +6051,9 @@ impl Page {
         let result = self.OpenDocument(request, chunk_size, token_budget);
         trace.set("failed", result.is_err() as u8 as f64);
         if let Err(error) = &result {
-            let mut adapter = PageLoaderAdapter::new(
-                &mut self.state,
-                &mut self.resources,
-                &mut self.interaction,
-                &mut self.form_controller,
-                &mut self.scripts,
-                &mut self.script_client,
-            );
-            self.loader_engine.Fail(&mut adapter, error);
+            if let LoaderEffect::LoadFailed(message) = self.loader_engine.Fail(error) {
+                self.state.client.borrow_mut().DidFail(&message);
+            }
         }
         result
     }
@@ -6350,7 +6344,7 @@ impl Page {
             return Ok(());
         }
         let previous_document = self.state.document.clone();
-        let mut adapter = PageLoaderAdapter::new(
+        let mut host = PageLoaderHost::new(
             &mut self.state,
             &mut self.resources,
             &mut self.interaction,
@@ -6358,7 +6352,15 @@ impl Page {
             &mut self.scripts,
             &mut self.script_client,
         );
-        let result = self.loader_engine.Advance(&mut adapter);
+        let result = match self.loader_engine.Advance(&mut host) {
+            Ok(effects) => RouteLoaderEffects(&mut self.loader_engine, &mut host, effects),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = &result {
+            if let LoaderEffect::LoadFailed(message) = self.loader_engine.Fail(error) {
+                host.DidFailLoad(&message);
+            }
+        }
         if !Rc::ptr_eq(&previous_document, &self.state.document) {
             self.DidInstallNewDocument();
         }
@@ -6451,7 +6453,7 @@ impl Page {
     ) -> io::Result<()> {
         self.loader_engine.PrepareForDocumentNavigation();
         let previous_document = self.state.document.clone();
-        let mut adapter = PageLoaderAdapter::new(
+        let mut host = PageLoaderHost::new(
             &mut self.state,
             &mut self.resources,
             &mut self.interaction,
@@ -6459,10 +6461,16 @@ impl Page {
             &mut self.scripts,
             &mut self.script_client,
         );
-        let result = self
+        let mut result = self
             .loader_engine
-            .ParseSuppliedDocument(&mut adapter, source, chunk_size, token_budget)
-            .map(|_| ());
+            .PrepareSuppliedDocument()
+            .and_then(|effects| RouteLoaderEffects(&mut self.loader_engine, &mut host, effects));
+        if result.is_ok() {
+            result = self
+                .loader_engine
+                .ParseSuppliedDocument(&mut host, source, chunk_size, token_budget)
+                .map(|_| ());
+        }
         if !Rc::ptr_eq(&previous_document, &self.state.document) {
             self.DidInstallNewDocument();
         }

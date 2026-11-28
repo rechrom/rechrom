@@ -138,7 +138,7 @@ impl LoaderEngine {
     pub fn CommitStaticDocument(
         &mut self,
         prepared: PreparedStaticDocumentCommit,
-        adapter: &mut dyn LoaderDocumentAdapter,
+        host: &mut dyn ScriptHost,
         commit: &StaticDocumentCommit,
         installation: StaticDocumentInstallation,
     ) -> io::Result<StaticDocumentCommitResult> {
@@ -188,8 +188,9 @@ impl LoaderEngine {
         // no old node, observer, parser, or Window global is rebound to it.
         commit.InstallDocumentSecurity(services.document.borrow_mut().GetDocumentMut());
         let document = services.document.borrow().GetDocument().RootHandle();
-        adapter.InitializeWindowNavigation(self.NavigationState());
-        self.InstallParserState(adapter, services, &self.current_url.clone())?;
+        // The host initializes window navigation from `result.owners.navigation`
+        // (InitializeWindowNavigation) before StartStaticDocumentResponse.
+        self.InstallParserState(host, services, &self.current_url.clone())?;
         Ok(StaticDocumentCommitResult {
             owners: self.DocumentOwners(),
             document,
@@ -211,7 +212,7 @@ impl LoaderEngine {
     /// external parser-blocking script is the only parser wait boundary.
     pub fn StartStaticDocumentResponse(
         &mut self,
-        adapter: &mut dyn LoaderDocumentAdapter,
+        host: &mut dyn ScriptHost,
     ) -> io::Result<Vec<LoaderEffect>> {
         if self.document_started
             || !self.loader.ForcesSynchronousParsing()
@@ -227,7 +228,7 @@ impl LoaderEngine {
             .BeginDocument(&mut self.loader)?;
         self.document_started = true;
         let mut effects = vec![LoaderEffect::DocumentStarted];
-        effects.extend(self.Advance(adapter)?);
+        effects.extend(self.Advance(host)?);
         Ok(effects)
     }
 }

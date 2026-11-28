@@ -9,7 +9,11 @@ use dom::content_frames::ContentFrameSource;
 use dom::frame_owner_loading::{FrameOwnerLoadEffect, FrameOwnerLoadError, FrameOwnerNavigation};
 
 use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
-use loader::{LoaderDocumentAdapter, LoaderDocumentPipeline, LoaderDocumentServices, LoaderScriptServices};
+use super::opening::{LoaderHost, RouteLoaderEffects};
+use loader::{
+    LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentServices, LoaderEffect,
+    LoaderResourceReport, LoaderScriptServices, ScriptHost,
+};
 
 /// ScriptController's lazy main-world context factory. Sharing this service
 /// shares an Agent runtime, never another Frame's global or Document binding.
@@ -802,7 +806,7 @@ impl FrameDocumentLoader {
             destination: url_loader::RequestDestination::kDocument,
             ..Default::default()
         };
-        let mut adapter = FrameOpenAdapter(self.clone());
+        let mut host = FrameLoaderHost(self.clone());
         if url.starts_with("about:") {
             let source = if url == "about:srcdoc" {
                 let frame = self
@@ -826,10 +830,12 @@ impl FrameDocumentLoader {
             };
             let mut engine = self.engine.borrow_mut();
             engine.AdmitSuppliedDocumentRequest(&request)?;
-            engine.CommitURL(&mut adapter, url.to_owned())?;
-            engine.ParseSuppliedDocument(&mut adapter, &source, 4096, 4096)?;
-            engine.FinishSuppliedStyleSheets(&mut adapter)?;
-            engine.FinishSuppliedLoad(&mut adapter);
+            let committed = engine.CommitURL(url.to_owned())?;
+            RouteLoaderEffects(&mut engine, &mut host, committed)?;
+            engine.ParseSuppliedDocument(&mut host, &source, 4096, 4096)?;
+            engine.FinishSuppliedStyleSheets(&mut host)?;
+            let finished = engine.FinishSuppliedLoad(&mut host);
+            RouteLoaderEffects(&mut engine, &mut host, vec![finished])?;
         } else {
             self.engine
                 .borrow_mut()
@@ -842,11 +848,20 @@ impl FrameDocumentLoader {
             self.Cancel();
             return Ok(());
         }
-        let mut adapter = FrameOpenAdapter(self.clone());
+        let mut host = FrameLoaderHost(self.clone());
         {
             let mut engine = self.engine.borrow_mut();
             engine.BeginTaskTurn(milliseconds);
-            engine.Advance(&mut adapter)?;
+            let result = match engine.Advance(&mut host) {
+                Ok(effects) => RouteLoaderEffects(&mut engine, &mut host, effects),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = &result {
+                if let LoaderEffect::LoadFailed(message) = engine.Fail(error) {
+                    host.DidFailLoad(&message);
+                }
+            }
+            result?;
             engine.RunScriptTaskTurn(milliseconds, |scheduler, executor, limit| {
                 let mut progressed = 0;
                 executor.WithRuntimeAndRealm(&mut |runtime, realm| {
@@ -888,8 +903,8 @@ impl FrameDocumentLoader {
         Ok(())
     }
 }
-struct FrameOpenAdapter(Rc<FrameDocumentLoader>);
-impl LoaderDocumentAdapter for FrameOpenAdapter {
+struct FrameLoaderHost(Rc<FrameDocumentLoader>);
+impl FrameLoaderHost {
     fn InitializeWindowNavigation(
         &mut self,
         loader: Rc<document_loader::DocumentLoaderNavigationState>,
@@ -985,26 +1000,7 @@ impl LoaderDocumentAdapter for FrameOpenAdapter {
             }),
         }
     }
-    fn InstallDynamicScriptHooks(
-        &mut self,
-        dynamic: &Rc<loader::dynamic_scripts::DynamicScriptTasks>,
-    ) {
-        let prepare = Rc::downgrade(dynamic);
-        self.0
-            .Window()
-            .connected
-            .SetScriptPreparer(Some(Rc::new(move |document, node| {
-                if let Some(dynamic) = prepare.upgrade() {
-                    dynamic.PrepareConnectedScript(document, node, true)?;
-                }
-                Ok(())
-            })));
-        *self.0.dynamic.borrow_mut() = Some(dynamic.clone());
-    }
-    fn WithScriptLoadClient(&mut self, callback: &mut dyn FnMut(&mut dyn ScriptLoadClient)) {
-        callback(&mut *self.0.client.borrow_mut());
-    }
-    fn UpdateDocumentResources(&mut self, allowance: usize, _: bool) -> io::Result<usize> {
+    fn DeliverDocumentResources(&mut self, allowance: usize) -> io::Result<usize> {
         let owner = self.0.clone();
         let mut client = FrameResourceClient(owner.clone());
         owner.resources.QueueReferencedImages()?;
@@ -1021,62 +1017,7 @@ impl LoaderDocumentAdapter for FrameOpenAdapter {
             .PollPendingFontsWithBudget(&mut client, allowance.saturating_sub(styles + images));
         Ok(styles + images + fonts)
     }
-    fn HasPendingImageEvents(&self) -> bool {
-        self.0
-            .window
-            .get()
-            .is_some_and(|window| window.PendingEvents() != 0)
-    }
-    fn HasPendingLoadBlockingImages(&self) -> bool {
-        self.0.resources.HasPendingLoadBlockingImages()
-    }
-    fn LoadEventDelayCount(&self) -> u32 {
-        self.0.document.borrow().GetDocument().LoadEventDelayCount()
-    }
-    fn FinishLoad(&mut self, pipeline: &mut LoaderDocumentPipeline) {
-        if let LoaderDocumentPipeline::Script {
-            scheduler,
-            executor,
-        } = pipeline
-        {
-            self.0
-                .Window()
-                .web_api
-                .ApplyMutation(WebApiMutation::SetDocumentReadyState("complete".into()));
-            executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-                scheduler.DispatchLifecycleEvent(
-                    interaction::event::EventType::kReadyStateChange,
-                    runtime,
-                    realm,
-                    &mut *self.0.client.borrow_mut(),
-                );
-                scheduler.DispatchLifecycleEvent(
-                    interaction::event::EventType::kLoad,
-                    runtime,
-                    realm,
-                    &mut *self.0.client.borrow_mut(),
-                );
-                runtime.PerformMicrotaskCheckpoint();
-            });
-        }
-        self.0
-            .document
-            .borrow()
-            .GetDocument()
-            .SetReadyState(dom::document_parser_lifecycle::DocumentReadyState::Complete);
-        self.0.document.borrow().GetDocument().SetLoadEventProgress(
-            dom::document_parser_lifecycle::DocumentLoadEventProgress::Completed,
-        );
-        if let Some(frame) = self.0.frame.upgrade() {
-            frame.state.SetIsLoading(false);
-            let delay = frame.navigation.borrow_mut().parent_delay.take();
-            if let Some(domain) = frame.domain.upgrade() {
-                domain.QueueOwnerLoadEvent(&frame, delay);
-            }
-            frame.MarkNavigationDirty();
-        }
-    }
-    fn FailLoad(&mut self, message: &str) {
+    fn DidFailLoad(&mut self, message: &str) {
         self.0
             .client
             .borrow_mut()
@@ -1084,6 +1025,95 @@ impl LoaderDocumentAdapter for FrameOpenAdapter {
         if let Some(frame) = self.0.frame.upgrade() {
             frame.state.SetIsLoading(false);
             frame.navigation.borrow_mut().parent_delay = None;
+        }
+    }
+}
+impl ScriptHost for FrameLoaderHost {
+    fn WithScriptLoadClient(&mut self, callback: &mut dyn FnMut(&mut dyn ScriptLoadClient)) {
+        callback(&mut *self.0.client.borrow_mut());
+    }
+    fn InstallDynamicScriptHooks(
+        &mut self,
+        dynamic: &Rc<loader::dynamic_scripts::DynamicScriptTasks>,
+    ) {
+        let prepare = Rc::downgrade(dynamic);
+        self.0
+            .Window()
+            .connected
+            .SetScriptPreparer(Some(Rc::new(move |document, node| {
+                if let Some(dynamic) = prepare.upgrade() {
+                    dynamic.PrepareConnectedScript(document, node, true)?;
+                }
+                Ok(())
+            })));
+        *self.0.dynamic.borrow_mut() = Some(dynamic.clone());
+    }
+    fn DispatchLoadEvent(
+        &mut self,
+        scheduler: &mut loader::script_scheduler::ScriptScheduler,
+        executor: &dyn ScriptExecutor,
+    ) {
+        self.0
+            .Window()
+            .web_api
+            .ApplyMutation(WebApiMutation::SetDocumentReadyState("complete".into()));
+        executor.WithRuntimeAndRealm(&mut |runtime, realm| {
+            scheduler.DispatchLifecycleEvent(
+                interaction::event::EventType::kReadyStateChange,
+                runtime,
+                realm,
+                &mut *self.0.client.borrow_mut(),
+            );
+            scheduler.DispatchLifecycleEvent(
+                interaction::event::EventType::kLoad,
+                runtime,
+                realm,
+                &mut *self.0.client.borrow_mut(),
+            );
+            runtime.PerformMicrotaskCheckpoint();
+        });
+    }
+}
+impl LoaderHost for FrameLoaderHost {
+    fn CommitNavigation(
+        &mut self,
+        request: LoaderCommitRequest,
+    ) -> io::Result<LoaderCommittedDocument> {
+        // A child frame's Document and Window are prepared by its
+        // FrameDocumentLoader, so there is no installation to report.
+        if request.commit_url {
+            self.CommitURL(&request.url);
+            self.InitializeWindowNavigation(request.owners.navigation.clone());
+        }
+        Ok(LoaderCommittedDocument {
+            installation: None,
+            services: self.PrepareDocumentServices(&request.url),
+        })
+    }
+    fn UpdateDocumentResources(
+        &mut self,
+        allowance: usize,
+        _: bool,
+    ) -> io::Result<LoaderResourceReport> {
+        let completed = self.DeliverDocumentResources(allowance)?;
+        Ok(LoaderResourceReport {
+            completed,
+            pending_image_events: self
+                .0
+                .window
+                .get()
+                .is_some_and(|window| window.PendingEvents() != 0),
+            pending_load_blocking_images: self.0.resources.HasPendingLoadBlockingImages(),
+        })
+    }
+    fn DidFinishLoad(&mut self) {
+        if let Some(frame) = self.0.frame.upgrade() {
+            frame.state.SetIsLoading(false);
+            let delay = frame.navigation.borrow_mut().parent_delay.take();
+            if let Some(domain) = frame.domain.upgrade() {
+                domain.QueueOwnerLoadEvent(&frame, delay);
+            }
+            frame.MarkNavigationDirty();
         }
     }
 }

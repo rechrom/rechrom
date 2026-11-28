@@ -1,8 +1,11 @@
 use super::*;
 use document_loader::ResourceFetcher;
+use javascript::script_engine::ScriptExecutor;
 use loader::{
-    dynamic_scripts::DynamicScriptTasks, script_scheduler::ScriptLoadClient, LoaderDocumentAdapter,
-    LoaderDocumentPipeline, LoaderDocumentServices,
+    dynamic_scripts::DynamicScriptTasks,
+    script_scheduler::{ScriptLoadClient, ScriptScheduler},
+    LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentServices, LoaderEffect,
+    LoaderEngine, LoaderMutation, LoaderResourceReport, ScriptHost,
 };
 use std::{cell::RefCell, io, rc::Rc};
 
@@ -348,12 +351,67 @@ pub(super) fn ResolvePageStylesAndLoadResources(
     Ok(style_sheets + images + fonts)
 }
 
-/// Browser-facing wiring for `LoaderEngine`.
-///
-/// Navigation order and load completion live in `LoaderEngine`; this adapter only
-/// routes its typed operations to the concrete document, resource and script
-/// services assembled by `Page`.
-pub(super) struct PageLoaderAdapter<'a> {
+/// The host side of a `LoaderEngine` effect. `LoaderEngine` decides when a
+/// commit, a resource delivery or a load notification happens; the host does
+/// the Page- or Frame-owned work it names. Implemented by `PageLoaderHost`
+/// (main frame) and `FrameLoaderHost` (subframes).
+pub(super) trait LoaderHost: ScriptHost {
+    /// document_loader.cc CommitNavigation → InstallNewDocument: install the
+    /// new Document/Window, publish the URL, and hand back its services.
+    fn CommitNavigation(
+        &mut self,
+        request: LoaderCommitRequest,
+    ) -> io::Result<LoaderCommittedDocument>;
+    /// Deliver resource completions within `allowance`.
+    fn UpdateDocumentResources(
+        &mut self,
+        allowance: usize,
+        drain_render_blocking_styles: bool,
+    ) -> io::Result<LoaderResourceReport>;
+    /// LocalFrameClient::DispatchDidFinishLoad.
+    fn DidFinishLoad(&mut self);
+}
+
+/// Route one batch of `LoaderEngine` effects. A commit or resource request is
+/// answered in the same task and the engine resumes, preserving Chromium's
+/// single-task order; everything else is a notification.
+pub(super) fn RouteLoaderEffects<H: LoaderHost>(
+    engine: &mut LoaderEngine,
+    host: &mut H,
+    mut effects: Vec<LoaderEffect>,
+) -> io::Result<()> {
+    loop {
+        let mut resume = false;
+        for effect in effects {
+            match effect {
+                LoaderEffect::CommitNavigation(request) => {
+                    let committed = host.CommitNavigation(request)?;
+                    engine.ApplyMutation(LoaderMutation::DocumentCommitted(committed))?;
+                    resume = true;
+                }
+                LoaderEffect::UpdateDocumentResources {
+                    allowance,
+                    drain_render_blocking_styles,
+                } => {
+                    let report =
+                        host.UpdateDocumentResources(allowance, drain_render_blocking_styles)?;
+                    engine.ApplyMutation(LoaderMutation::DocumentResourcesUpdated(report))?;
+                    resume = true;
+                }
+                LoaderEffect::LoadFinished => host.DidFinishLoad(),
+                _ => {}
+            }
+        }
+        if !resume {
+            return Ok(());
+        }
+        effects = engine.Advance(host)?;
+    }
+}
+
+/// Page-owned host for the main frame's `LoaderEngine`. It holds the Page
+/// fields a document commit replaces.
+pub(super) struct PageLoaderHost<'a> {
     state: &'a mut Rc<PageState>,
     resources: &'a mut Rc<ResourceFetcher>,
     interaction: &'a mut interaction::Interaction<'static>,
@@ -363,7 +421,7 @@ pub(super) struct PageLoaderAdapter<'a> {
     script_client: &'a mut Rc<RefCell<dyn ScriptLoadClient>>,
 }
 
-impl<'a> PageLoaderAdapter<'a> {
+impl<'a> PageLoaderHost<'a> {
     pub(super) fn new(
         state: &'a mut Rc<PageState>,
         resources: &'a mut Rc<ResourceFetcher>,
@@ -383,9 +441,87 @@ impl<'a> PageLoaderAdapter<'a> {
             script_client,
         }
     }
+
+    /// LocalFrameClient::DispatchDidFail.
+    pub(super) fn DidFailLoad(&mut self, message: &str) {
+        self.state.client.borrow_mut().DidFail(message);
+    }
 }
 
-impl LoaderDocumentAdapter for PageLoaderAdapter<'_> {
+impl ScriptHost for PageLoaderHost<'_> {
+    fn WithScriptLoadClient(&mut self, callback: &mut dyn FnMut(&mut dyn ScriptLoadClient)) {
+        callback(&mut *self.script_client.borrow_mut());
+    }
+
+    fn InstallDynamicScriptHooks(&mut self, dynamic: &Rc<DynamicScriptTasks>) {
+        self.scripts
+            .as_deref_mut()
+            .expect("dynamic scripts require a Page script environment")
+            .InstallDynamicScriptHooks(dynamic);
+    }
+
+    fn DispatchLoadEvent(&mut self, scheduler: &mut ScriptScheduler, executor: &dyn ScriptExecutor) {
+        self.scripts
+            .as_deref_mut()
+            .expect("script pipeline requires Page scripts")
+            .FinishLoad(Some(scheduler), executor);
+    }
+}
+
+impl LoaderHost for PageLoaderHost<'_> {
+    fn CommitNavigation(
+        &mut self,
+        request: LoaderCommitRequest,
+    ) -> io::Result<LoaderCommittedDocument> {
+        let installation = if request.initialize_document {
+            self.InitializeDocument(&request.url, request.resources, request.owners.clone())?
+        } else {
+            None
+        };
+        if request.commit_url {
+            self.CommitURL(&request.url);
+            self.InitializeWindowNavigation(request.owners.navigation.clone());
+        }
+        let services = self.PrepareDocumentServices(&request.url);
+        Ok(LoaderCommittedDocument {
+            installation,
+            services,
+        })
+    }
+
+    fn UpdateDocumentResources(
+        &mut self,
+        allowance: usize,
+        drain_render_blocking_styles: bool,
+    ) -> io::Result<LoaderResourceReport> {
+        let completed = ResolvePageStylesAndLoadResources(
+            &self.state,
+            &self.resources,
+            self.scripts,
+            allowance,
+            false,
+            drain_render_blocking_styles,
+        )?;
+        Ok(LoaderResourceReport {
+            completed,
+            pending_image_events: !self.state.pending_image_events.borrow().is_empty(),
+            pending_load_blocking_images: self.resources.HasPendingLoadBlockingImages(),
+        })
+    }
+
+    fn DidFinishLoad(&mut self) {
+        // LoaderEngine already marked the document complete; Page also
+        // records the parser as finished before notifying its client.
+        self.state
+            .document
+            .borrow()
+            .GetDocument()
+            .SetParsingState(dom::document_parser_lifecycle::DocumentParsingState::Finished);
+        self.state.client.borrow_mut().DidFinishLoad();
+    }
+}
+
+impl PageLoaderHost<'_> {
     fn InitializeDocument(
         &mut self,
         document_url: &str,
@@ -602,73 +738,4 @@ impl LoaderDocumentAdapter for PageLoaderAdapter<'_> {
         }
     }
 
-    fn InstallDynamicScriptHooks(&mut self, dynamic: &Rc<DynamicScriptTasks>) {
-        self.scripts
-            .as_deref_mut()
-            .expect("dynamic scripts require a Page script environment")
-            .InstallDynamicScriptHooks(dynamic);
-    }
-
-    fn WithScriptLoadClient(&mut self, callback: &mut dyn FnMut(&mut dyn ScriptLoadClient)) {
-        callback(&mut *self.script_client.borrow_mut());
-    }
-
-    fn UpdateDocumentResources(
-        &mut self,
-        allowance: usize,
-        drain_render_blocking_styles: bool,
-    ) -> io::Result<usize> {
-        ResolvePageStylesAndLoadResources(
-            &self.state,
-            &self.resources,
-            self.scripts,
-            allowance,
-            false,
-            drain_render_blocking_styles,
-        )
-    }
-
-    fn HasPendingImageEvents(&self) -> bool {
-        !self.state.pending_image_events.borrow().is_empty()
-    }
-
-    fn HasPendingLoadBlockingImages(&self) -> bool {
-        self.resources.HasPendingLoadBlockingImages()
-    }
-
-    fn LoadEventDelayCount(&self) -> u32 {
-        self.state
-            .document
-            .borrow()
-            .GetDocument()
-            .LoadEventDelayCount()
-    }
-
-    fn FinishLoad(&mut self, pipeline: &mut LoaderDocumentPipeline) {
-        if let LoaderDocumentPipeline::Script {
-            scheduler,
-            executor,
-        } = pipeline
-        {
-            self.scripts
-                .as_deref_mut()
-                .expect("script pipeline requires Page scripts")
-                .FinishLoad(Some(scheduler), executor.as_ref());
-        }
-        {
-            let owner = self.state.document.borrow();
-            let document = owner.GetDocument();
-            document.SetReadyState(dom::document_parser_lifecycle::DocumentReadyState::Complete);
-            document
-                .SetParsingState(dom::document_parser_lifecycle::DocumentParsingState::Finished);
-            document.SetLoadEventProgress(
-                dom::document_parser_lifecycle::DocumentLoadEventProgress::Completed,
-            );
-        }
-        self.state.client.borrow_mut().DidFinishLoad();
-    }
-
-    fn FailLoad(&mut self, message: &str) {
-        self.state.client.borrow_mut().DidFail(message);
-    }
 }

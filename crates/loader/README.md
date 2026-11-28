@@ -100,11 +100,30 @@ Why the pieces sit where they do:
 |---|---|
 | Loader packages collected under `crates/loader/` | done |
 | Crate `open` renamed to `loader`; `Open*` types renamed to `Loader*` | done |
+| Callback adapter replaced by effects plus one injected `ScriptHost` | done |
 | `ResourceEngine` folded under `ResourceFetcher` / `ResourceLoader` | pending |
-| `LoaderEngine` composes `DocumentLoader` + `ResourceFetcher` and creates `DocumentEngine` at commit | pending |
+| Loader creates the `DocumentEngine` itself at commit | pending |
 | `script_loading` package split out of `loader` | pending |
-| `LoaderDocumentAdapter` / `PageLoaderAdapter` replaced by `ScriptHost` plus effects; `interaction` and `style` dependencies dropped | pending |
+| `interaction` and `style` dependencies dropped (event values and inline sheet parsing in `script_scheduler`) | pending |
 
-Until those steps land, `LoaderEngine` still reaches the document through the
-`LoaderDocumentAdapter` callback trait implemented by Page
-(`crates/browser/src/page/opening.rs`).
+### How a turn runs today
+
+`LoaderEngine::Advance(&mut dyn ScriptHost)` returns effects. It suspends at
+the two points where the host owns the work, and resumes on the next
+`Advance` after the host replies in the same task:
+
+| Loader asks with | Host does | Host replies with |
+|---|---|---|
+| `CommitNavigation(LoaderCommitRequest)` | install Document/Window, publish URL, build `LoaderDocumentServices` | `DocumentCommitted(LoaderCommittedDocument)` |
+| `UpdateDocumentResources { allowance, .. }` | deliver sheet, image and font completions | `DocumentResourcesUpdated(LoaderResourceReport)` |
+
+`LoadFinished` and `LoadFailed` are notifications only. The Loader itself
+runs the load event through `ScriptHost::DispatchLoadEvent` and marks the
+document complete before it emits `LoadFinished`, and it reads
+`LoadEventDelayCount` from the committed document directly.
+
+The browser routes these effects in one place, `RouteLoaderEffects`
+(`crates/browser/src/page/opening.rs`), for both hosts: `PageLoaderHost`
+(main frame) and `FrameLoaderHost` (subframes). Until the "Loader creates
+the `DocumentEngine`" step lands, the host still creates the Document while
+handling `CommitNavigation`.
