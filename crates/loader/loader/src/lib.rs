@@ -1007,12 +1007,17 @@ impl LoaderEngine {
                 "supplied document parsed before the host committed a document",
             ));
         }
+        // A supplied body is parsed and completed inside this one call
+        // (ScriptScheduler::ParseDocumentWithLoader polls completion in a
+        // loop), so it runs as one blocking turn. A one-task budget here is
+        // spent by the first readiness step, and no later turn ever begins
+        // inside the loop: an about:srcdoc frame then spins forever.
         if let Some((scheduler, _)) = self
             .pipeline
             .as_mut()
             .and_then(LoaderDocumentPipeline::SchedulerMut)
         {
-            scheduler.BeginTaskTurn(true);
+            scheduler.BeginTaskTurn(false);
         }
         let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
         let loader = &mut self.loader;
