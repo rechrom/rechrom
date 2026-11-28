@@ -236,10 +236,10 @@ pub fn EmbedderCompositorConfig(
     transparent_background: bool,
 ) -> io::Result<CompositorConfig> {
     let viewport = PageDomainServices::InitialCompositorViewport(width, height, scale)?;
-    Ok(CompositorConfig {
+    Ok(PageDomainServices::CompositorConfigWith(
+        viewport,
         transparent_background,
-        ..PageDomainServices::CompositorConfig(viewport)
-    })
+    ))
 }
 
 /// A Page's RasterEngine (one command-buffer identity per engine).

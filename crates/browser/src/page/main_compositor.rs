@@ -75,10 +75,22 @@ pub type ImplToMainQueue = layerize::commit::proxy::ProxyTaskQueue<ImplToMainTas
 
 impl PageDomainServices {
     /// The compositor configuration of the Page's main half (and of the
-    /// synchronous presenter's impl half).
-    pub(super) fn CompositorConfig(viewport: CompositorViewportState) -> CompositorConfig {
+    /// synchronous presenter's impl half). LayerTreeHost's background color
+    /// is the view's background (WebViewImpl::BackgroundColor ->
+    /// LayerTreeHost::set_background_color): a view whose embedder disabled
+    /// the base background (LocalFrameView::ShouldPaintBaseBackgroundColor)
+    /// has a transparent one, so cc does not fill its root opaque over the
+    /// parent's backdrop.
+    pub(super) fn CompositorConfig(&self, viewport: CompositorViewportState) -> CompositorConfig {
+        Self::CompositorConfigWith(viewport, !self.should_paint_base_background_color.get())
+    }
+
+    pub(super) fn CompositorConfigWith(
+        viewport: CompositorViewportState,
+        transparent_background: bool,
+    ) -> CompositorConfig {
         CompositorConfig {
-            transparent_background: false,
+            transparent_background,
             initial_viewport_size: viewport.size,
             initial_device_scale_factor: viewport.device_scale_factor,
             ..Default::default()

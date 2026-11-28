@@ -79,10 +79,10 @@ impl PageDomainServices {
         });
         let to_impl = main_compositor::MainToImplQueue::default();
         let to_main = main_compositor::ImplToMainQueue::default();
-        let init = self.CreateMainCompositor(Self::CompositorConfig(viewport), to_impl.clone())?;
+        let init = self.CreateMainCompositor(self.CompositorConfig(viewport), to_impl.clone())?;
         self.StartMainCompositor(None);
         let compositor = CompositorEngine::new(
-            Self::CompositorConfig(viewport),
+            self.CompositorConfig(viewport),
             compositor_input::CompositorServicesFor(
                 self.compositor_executor.clone(),
                 self.compositor_raster_executor.clone(),

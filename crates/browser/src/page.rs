@@ -6182,7 +6182,7 @@ impl Page {
         let viewport = PageDomainServices::InitialCompositorViewport(width, height, scale)?;
         let init = self
             .state
-            .CreateMainCompositor(PageDomainServices::CompositorConfig(viewport), to_impl)?;
+            .CreateMainCompositor(self.state.CompositorConfig(viewport), to_impl)?;
         self.state.StartMainCompositor(Some(init));
         self.state.SetMainCompositorViewport(viewport)
     }
