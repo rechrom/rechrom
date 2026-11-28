@@ -102,13 +102,37 @@ impl LayoutObject {
         false
     }
 
+    // Source: LayoutObject::IsInTopOrViewTransitionLayer (layout_object.cc),
+    // which asks ComputedStyle::IsRenderedInTopLayer of the element; that
+    // style query is untranslated here, so a top-layer element is recognised
+    // by its LayoutTreeBuilder placement as a direct child of the LayoutView.
+    // Rechrom's LayoutView carries the document element, so the document
+    // element's own body child is also a direct LayoutView child without
+    // being in the top layer: treating it as one made
+    // PaintLayerStackingNode::CollectLayers skip a layered body's subtree,
+    // dropping every stacked descendant from the root z-order lists.
     pub fn IsInTopOrViewTransitionLayer(&self) -> bool {
         self.CheckIsNotDestroyed();
         if self.IsViewTransitionRoot() {
             return true;
         }
+        if self.IsDocumentElement() || self.IsBodyOfDocument() {
+            return false;
+        }
         let parent = self.Parent();
-        !self.IsDocumentElement() && !parent.is_null() && unsafe { &*parent }.IsLayoutView()
+        !parent.is_null() && unsafe { &*parent }.IsLayoutView()
+    }
+
+    /// The document's body element (DocumentRole kBody): the document
+    /// element's own child, never placed in the top layer by
+    /// LayoutTreeBuilder.
+    fn IsBodyOfDocument(&self) -> bool {
+        let node = self.GetNode();
+        !node.is_null()
+            && matches!(
+                unsafe { &*node }.InputDocumentRole(),
+                crate::internal::layout_input::DocumentRole::kBody
+            )
     }
 
     // cpp: layoutng/internal/layout_object_core_services.cc:402-408
