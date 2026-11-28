@@ -7855,6 +7855,13 @@ impl Page {
             self.ScheduleDueIntersectionObservation();
             return Ok(());
         }
+        // LocalFrameView::RunPaintLifecyclePhase pushes the artifact of every
+        // lifecycle update that painted, also outside BeginMainFrame.
+        let artifact = self.CurrentPaintArtifact().map(|artifact| Arc::clone(&artifact));
+        if let Some(artifact) = artifact {
+            let _trace = browser_tracing::span("lifecycle", "Page.PushPaintArtifactToCompositor");
+            self.state.PushPaintArtifactAfterLifecycle(&artifact)?;
+        }
         {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateValidationMessage");
             self.state.UpdateValidationMessage();

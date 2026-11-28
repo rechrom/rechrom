@@ -407,9 +407,9 @@ impl PageDomainServices {
     }
 
     /// LocalFrameView::PushPaintArtifactToCompositor (local_frame_view.cc:
-    /// 2965-2975,3348): PaintArtifactCompositor::Update with the viewport,
-    /// inside ProxyMain::BeginMainFrame only. An artifact already pushed
-    /// with the same viewport is not updated again.
+    /// 2965-2975,3348): PaintArtifactCompositor::Update with the viewport.
+    /// An artifact already pushed with the same viewport is not updated
+    /// again.
     pub(super) fn UpdateMainCompositorPaintArtifact(
         &self,
         artifact: &Arc<paint::PaintArtifact>,
@@ -417,10 +417,6 @@ impl PageDomainServices {
         height: u32,
         scale: f64,
     ) -> io::Result<()> {
-        assert!(
-            self.in_main_compositor_frame.get(),
-            "PaintArtifactCompositor::Update runs inside ProxyMain::BeginMainFrame"
-        );
         let key = (width, height, scale.to_bits());
         if self
             .pushed_paint_artifact
@@ -460,6 +456,36 @@ impl PageDomainServices {
         *self.pushed_paint_artifact.borrow_mut() =
             Some((Arc::downgrade(artifact), artifact.recording_revision, key));
         Ok(())
+    }
+
+    /// LocalFrameView::RunPaintLifecyclePhase (local_frame_view.cc:3253,
+    /// 3348-3351) ends every lifecycle update that reached Paint with
+    /// PushPaintArtifactToCompositor, not only the update ProxyMain::
+    /// BeginMainFrame runs. PaintArtifactCompositor::Update turns each
+    /// display item's paint invalidation reason into cc
+    /// Layer::SetNeedsDisplayRect, which accumulates in the layer's
+    /// update_rect_ and requests the next commit (layer.cc:1485-1500). A
+    /// later Paint moves that item from the cache with reason kNone, so an
+    /// unpushed intermediate artifact loses its raster invalidation and the
+    /// tiles outside the next dirty rect keep stale pixels. Outside a main
+    /// frame the LayerTreeHost keeps its current viewport, the one last
+    /// pushed; before the first push there is no earlier artifact to lose.
+    pub(super) fn PushPaintArtifactAfterLifecycle(
+        &self,
+        artifact: &Arc<paint::PaintArtifact>,
+    ) -> io::Result<()> {
+        if self.in_main_compositor_frame.get() || !self.HasMainCompositor() {
+            return Ok(());
+        }
+        let Some((width, height, scale)) = self
+            .pushed_paint_artifact
+            .borrow()
+            .as_ref()
+            .map(|(_, _, (width, height, scale))| (*width, *height, f64::from_bits(*scale)))
+        else {
+            return Ok(());
+        };
+        self.UpdateMainCompositorPaintArtifact(artifact, width, height, scale)
     }
 
     /// The main-thread compositor mutations: LayerTreeHost setters and
