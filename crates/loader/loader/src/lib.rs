@@ -6,26 +6,23 @@
 //! completion policy. Input is `LoaderMutation`, output is `LoaderEffect`; the
 //! only injected service is `ScriptHost`. See crates/loader/README.md.
 
-mod connected_resources;
-#[cfg(test)]
-mod dom_mutation;
-pub mod dynamic_scripts;
-mod preload;
-pub mod script_execution;
-pub mod script_scheduler;
+mod navigation_document;
 mod static_document_commit;
+pub use navigation_document::NavigationDocument;
+pub use script_loading::{dynamic_scripts, script_execution, script_scheduler};
 pub use static_document_commit::{
     LoaderDocumentOwners, PreparedStaticDocumentCommit, StaticDocumentCommitResult,
     StaticDocumentInstallation, StaticDocumentReplacementNotification,
 };
 
-pub use connected_resources::{
+pub use script_loading::{
     ConnectedResourceDiscovery, ConnectedResourceEffects, ConnectedScriptPreparer,
 };
 
 use document_loader::{
     DocumentLoadBudget, DocumentLoadProgress, DocumentLoader, DocumentLoaderStatus, DocumentResourceFetcher,
 };
+use document::DocumentEngine;
 use dom::DOM;
 use javascript::javascript_runtime::JavaScriptException;
 use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
@@ -252,6 +249,10 @@ pub struct LoaderCommitRequest {
     pub commit_url: bool,
     pub resources: Rc<ResourceFetcher>,
     pub owners: LoaderDocumentOwners,
+    /// The Document the Loader created for this commit, with its Window
+    /// decision. Present when `initialize_document` is set and the host bound
+    /// its current Document (`LoaderMutation::BindDocument`).
+    pub document: Option<Rc<NavigationDocument>>,
 }
 
 impl std::fmt::Debug for LoaderCommitRequest {
@@ -271,6 +272,11 @@ impl PartialEq for LoaderCommitRequest {
             && self.commit_url == other.commit_url
             && Rc::ptr_eq(&self.resources, &other.resources)
             && Rc::ptr_eq(&self.owners.navigation, &other.owners.navigation)
+            && match (&self.document, &other.document) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
     }
 }
 impl Eq for LoaderCommitRequest {}
@@ -302,6 +308,9 @@ pub enum LoaderMutation {
     DocumentCommitted(LoaderCommittedDocument),
     /// Reply to `LoaderEffect::UpdateDocumentResources`.
     DocumentResourcesUpdated(LoaderResourceReport),
+    /// The frame's current Document. The Loader creates the next Document
+    /// from it at commit (blob registry, Window reuse).
+    BindDocument(Rc<DocumentEngine>),
     UpdateReadiness(LoaderReadiness),
     Stop,
     Fail {
@@ -315,7 +324,10 @@ pub enum LoaderMutation {
 /// delivery) and resumes on the next `Advance` after the host replies.
 enum AdvancePhase {
     Running,
-    AwaitingCommit { url: String },
+    AwaitingCommit {
+        url: String,
+        created: Option<Rc<DocumentEngine>>,
+    },
     Committed { url: String, services: LoaderDocumentServices },
     AwaitingResources { parser_finished: bool },
     ResourcesReady { parser_finished: bool, report: LoaderResourceReport },
@@ -352,6 +364,7 @@ pub enum LoaderEffect {
     /// `LoaderMutation::DocumentCommitted` and call `Advance` again.
     CommitNavigation(LoaderCommitRequest),
     DocumentInstalled,
+    DocumentBound,
     DocumentStarted,
     /// The host must deliver resource completions within `allowance`, then
     /// reply with `LoaderMutation::DocumentResourcesUpdated` and call
@@ -411,6 +424,9 @@ pub struct LoaderEngine {
     /// The committed document's owner. The parser builds into it; load
     /// completion reads and writes its load state (Document::CheckCompleted).
     document: Option<Rc<RefCell<DOM>>>,
+    /// The frame's current Document, bound by the host and replaced by the
+    /// Document this Loader creates at each commit.
+    current_document: Option<Rc<DocumentEngine>>,
 }
 
 /// Opaque saved admission state while a rendering opportunity runs. Rendering
@@ -449,6 +465,7 @@ impl LoaderEngine {
             required_document_policy: None,
             phase: AdvancePhase::Running,
             document: None,
+            current_document: None,
         }
     }
 
@@ -509,7 +526,7 @@ impl LoaderEngine {
                 Ok(LoaderEffect::URLCommitted(self.current_url.clone()))
             }
             LoaderMutation::DocumentCommitted(committed) => {
-                let AdvancePhase::AwaitingCommit { url } =
+                let AdvancePhase::AwaitingCommit { url, created } =
                     std::mem::replace(&mut self.phase, AdvancePhase::Running)
                 else {
                     return Err(io::Error::other("no document commit is pending"));
@@ -524,11 +541,18 @@ impl LoaderEngine {
                 }
                 self.document_initialized = true;
                 self.document = Some(committed.services.document.clone());
+                if let Some(created) = created {
+                    self.current_document = Some(created);
+                }
                 self.phase = AdvancePhase::Committed {
                     url,
                     services: committed.services,
                 };
                 Ok(LoaderEffect::DocumentInstalled)
+            }
+            LoaderMutation::BindDocument(document) => {
+                self.current_document = Some(document);
+                Ok(LoaderEffect::DocumentBound)
             }
             LoaderMutation::DocumentResourcesUpdated(report) => {
                 let AdvancePhase::AwaitingResources { parser_finished } = self.phase else {
@@ -864,13 +888,22 @@ impl LoaderEngine {
     }
 
     fn RequestCommit(&mut self, url: String, commit_url: bool) -> LoaderEffect {
-        self.phase = AdvancePhase::AwaitingCommit { url: url.clone() };
+        let initialize_document = !self.document_initialized;
+        let document = initialize_document
+            .then(|| self.current_document.as_deref())
+            .flatten()
+            .map(|previous| Rc::new(navigation_document::CreateNavigationDocument(previous, &url)));
+        self.phase = AdvancePhase::AwaitingCommit {
+            url: url.clone(),
+            created: document.as_ref().map(|created| created.document.clone()),
+        };
         LoaderEffect::CommitNavigation(LoaderCommitRequest {
             url,
-            initialize_document: !self.document_initialized,
+            initialize_document,
             commit_url,
             resources: self.resources.clone(),
             owners: self.DocumentOwners(),
+            document,
         })
     }
 

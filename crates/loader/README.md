@@ -104,9 +104,10 @@ Why the pieces sit where they do:
 | Crate `open` renamed to `loader`; `Open*` types renamed to `Loader*` | done |
 | Callback adapter replaced by effects plus one injected `ScriptHost` | done |
 | `ResourceEngine` renamed to Chromium's `ResourceFetcher`; the document-side half is `DocumentResourceFetcher` | done |
-| Loader creates the `DocumentEngine` itself at commit | pending |
-| `script_loading` package split out of `loader` | pending |
-| `interaction` and `style` dependencies dropped (event values and inline sheet parsing in `script_scheduler`) | pending |
+| Loader creates the `DocumentEngine` itself at commit (main frame; `navigation_document.rs`) | done |
+| `script_loading` package split out of `loader` | done |
+| `loader` facade no longer depends on `interaction`, `style`, `html` or `cssom`; `script_loading` still does (event values and inline sheet parsing) | done |
+| Subframes create their Document through the Loader too | pending |
 
 ### How a turn runs today
 
@@ -126,6 +127,12 @@ document complete before it emits `LoadFinished`, and it reads
 
 The browser routes these effects in one place, `RouteLoaderEffects`
 (`crates/browser/src/page/opening.rs`), for both hosts: `PageLoaderHost`
-(main frame) and `FrameLoaderHost` (subframes). Until the "Loader creates
-the `DocumentEngine`" step lands, the host still creates the Document while
-handling `CommitNavigation`.
+(main frame) and `FrameLoaderHost` (subframes).
+
+For the main frame, Page binds its current Document with
+`LoaderMutation::BindDocument` before each navigation. At commit the Loader
+creates the next `DocumentEngine` from it (origin, URL, inherited blob
+registry, Window reuse decision) and hands it to Page in
+`LoaderCommitRequest::document`; Page then swaps its state and installs the
+selected Window. Subframes do not bind a Document yet: their
+`FrameDocumentLoader` still prepares the child Document itself.

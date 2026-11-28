@@ -5759,10 +5759,13 @@ impl Page {
                 script_client.clone(),
             ))
         });
-        let loader_engine = LoaderEngine::new(
+        let mut loader_engine = LoaderEngine::new(
             resource_engine.clone(),
             scripts.as_ref().map(|scripts| scripts.Executor()),
         );
+        loader_engine
+            .ApplyMutation(loader::LoaderMutation::BindDocument(state.document.clone()))
+            .expect("binding the initial document cannot fail");
         state.InstallDocumentLoaderOwners(loader_engine.DocumentOwners());
         let (interaction, form_controller) =
             opening::InstallRootDocumentInteraction(&state, &scripts);
@@ -6069,6 +6072,8 @@ impl Page {
         token_budget: usize,
     ) -> io::Result<()> {
         self.loader_engine.PrepareForDocumentNavigation();
+        self.loader_engine
+            .ApplyMutation(loader::LoaderMutation::BindDocument(self.state.document.clone()))?;
         self.loader_engine
             .Open(
                 request.clone(),
@@ -6452,6 +6457,8 @@ impl Page {
         token_budget: usize,
     ) -> io::Result<()> {
         self.loader_engine.PrepareForDocumentNavigation();
+        self.loader_engine
+            .ApplyMutation(loader::LoaderMutation::BindDocument(self.state.document.clone()))?;
         let previous_document = self.state.document.clone();
         let mut host = PageLoaderHost::new(
             &mut self.state,

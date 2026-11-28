@@ -474,7 +474,10 @@ impl LoaderHost for PageLoaderHost<'_> {
         request: LoaderCommitRequest,
     ) -> io::Result<LoaderCommittedDocument> {
         let installation = if request.initialize_document {
-            self.InitializeDocument(&request.url, request.resources, request.owners.clone())?
+            let created = request.document.as_deref().ok_or_else(|| {
+                io::Error::other("Page commit requires the Loader-created document")
+            })?;
+            self.InitializeDocument(created, request.resources, request.owners.clone())?
         } else {
             None
         };
@@ -522,54 +525,19 @@ impl LoaderHost for PageLoaderHost<'_> {
 }
 
 impl PageLoaderHost<'_> {
+    /// The Page half of InstallNewDocument for the Document the Loader created:
+    /// swap PageState, retire the previous document's engines, install the
+    /// selected Window and the new document's interaction owners.
     fn InitializeDocument(
         &mut self,
-        document_url: &str,
+        created: &loader::NavigationDocument,
         resource_engine: Rc<ResourceFetcher>,
         owners: loader::LoaderDocumentOwners,
     ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
         let previous = self.state.clone();
-        let document = Rc::new(DocumentEngine::new());
-        {
-            let mut owner = document.borrow_mut();
-            let next = owner.GetDocumentMut();
-            next.InheritBlobURLRegistryFrom(previous.document.borrow().GetDocument());
-            let origin = dom::persistent_document::SecurityOrigin::CreateForNavigation(
-                document_url,
-                None,
-                Rc::new(dom::persistent_document::SecurityOriginSchemeRegistry::default()),
-            );
-            next.InitializeSecurityContextForNavigation(origin, false);
-            next.SetDocumentURL(document_url.to_owned());
-        }
-        let choice = document_loader::StaticDocumentWindowChoice::ForNavigation(
-            previous.document.borrow().GetDocument(),
-            document.borrow().GetDocument().SecurityContext().Origin(),
-            // The root has no anonymous owner and both actual isolation
-            // owners currently use the non-isolated AgentCluster branch.
-            (previous
-                .document
-                .borrow()
-                .GetDocument()
-                .ExecutionContextIsolation()
-                .CrossOriginIsolationKeyKnownAbsent()
-                && document
-                    .borrow()
-                    .GetDocument()
-                    .ExecutionContextIsolation()
-                    .CrossOriginIsolationKeyKnownAbsent())
-            .then_some(document_loader::StaticDocumentWindowReuseFacts {
-                window_anonymous_matching: true,
-                cross_origin_isolation_keys_match: true,
-            }),
-        );
-        let timing = if choice.Disposition()
-            == document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
-        {
-            document
-                .borrow_mut()
-                .GetDocumentMut()
-                .ReuseWindowExecutionContext(previous.document.borrow().GetDocument());
+        let document = created.document.clone();
+        let choice = &created.window_choice;
+        let timing = if created.ReusesInitialWindow() {
             previous.window_performance_timing.clone()
         } else {
             Rc::new(webapi::window_bindings::WindowPerformanceTiming::new())
@@ -616,11 +584,11 @@ impl PageLoaderHost<'_> {
             let installed = if choice.Disposition()
                 == document_loader::StaticDocumentWindowDisposition::ReuseInitialWindow
             {
-                scripts.ReuseInitialWindow(state.clone(), &choice)
+                scripts.ReuseInitialWindow(state.clone(), choice)
             } else {
                 scripts
                     .PrepareNewWindow(state.clone())
-                    .and_then(|prepared| scripts.CreateNewWindowRealm(prepared, &choice))
+                    .and_then(|prepared| scripts.CreateNewWindowRealm(prepared, choice))
             }
             .map_err(|error| io::Error::other(format!("Window installation failed: {error:?}")))?;
             for error in installed.BootstrapErrors() {
