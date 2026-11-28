@@ -478,6 +478,22 @@ impl LocalFrameDomain {
             _ => Err(FrameOwnerLoadError::HostEffect),
         }
     }
+    /// A Page paint commit renders every attached LocalFrame's committed
+    /// Document too (the main LocalFrameView lifecycle covers child local
+    /// frames), so each child loader reaches its first rendering opportunity
+    /// with the Page. Without it a child's DOMContentLoaded and load wait on a
+    /// rendering gate that never opens.
+    pub(super) fn DidBeginRendering(&self) {
+        let frames: Vec<_> = self.frames.borrow().values().cloned().collect();
+        for frame in frames {
+            let active = frame.navigation.borrow().active.clone();
+            if let Some(active) = active.filter(|active| active.committed.get()) {
+                if let Ok(engine) = active.engine.try_borrow() {
+                    engine.DidBeginRendering();
+                }
+            }
+        }
+    }
     pub(super) fn HasPendingNavigations(&self) -> bool {
         self.frames.borrow().values().any(|frame| {
             let navigation = frame.navigation.borrow();

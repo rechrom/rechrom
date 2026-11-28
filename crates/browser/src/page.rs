@@ -8995,6 +8995,7 @@ impl Page {
         self.state.MarkLayoutCurrent();
         self.frame = Some(frame);
         self.loader_engine.DidBeginRendering();
+        self.state.local_frames.get().unwrap().DidBeginRendering();
         self.editing_paint_dirty = false;
         self.document_image_environment_dirty = false;
         // LocalFrameView::PerformPostLayoutTasks marks hover dirty. The
