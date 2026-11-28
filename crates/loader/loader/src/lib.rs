@@ -8,7 +8,7 @@
 
 mod navigation_document;
 mod static_document_commit;
-pub use navigation_document::NavigationDocument;
+pub use navigation_document::{CreateChildFrameDocument, NavigationDocument};
 pub use script_loading::{dynamic_scripts, script_execution, script_scheduler};
 pub use static_document_commit::{
     LoaderDocumentOwners, PreparedStaticDocumentCommit, StaticDocumentCommitResult,

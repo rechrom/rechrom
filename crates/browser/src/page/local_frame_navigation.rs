@@ -689,15 +689,11 @@ impl FrameDocumentLoader {
         let parent_resources = domain
             .Resources(frame.parent)
             .ok_or_else(|| io::Error::other("missing parent FetchContext"))?;
-        let document = Rc::new(DocumentEngine::new());
-        document
-            .borrow_mut()
-            .GetDocumentMut()
-            .InitializeLocalFrameNavigationDocument(
-                parent.borrow().GetDocument(),
-                &navigation.policy,
-                navigation.request.url.AsStr(),
-            );
+        let document = loader::CreateChildFrameDocument(
+            &parent,
+            &navigation.policy,
+            navigation.request.url.AsStr(),
+        );
         let constraints = Rc::new(RefCell::new(
             frame
                 .runtime

@@ -106,8 +106,8 @@ Why the pieces sit where they do:
 | `ResourceEngine` renamed to Chromium's `ResourceFetcher`; the document-side half is `DocumentResourceFetcher` | done |
 | Loader creates the `DocumentEngine` itself at commit (main frame; `navigation_document.rs`) | done |
 | `script_loading` package split out of `loader` | done |
-| `loader` facade no longer depends on `interaction`, `style`, `html` or `cssom`; `script_loading` still does (event values and inline sheet parsing) | done |
-| Subframes create their Document through the Loader too | pending |
+| `loader` facade no longer depends on `interaction`, `style`, `html` or `cssom` | done |
+| Subframe Documents are created by the Loader (`CreateChildFrameDocument`) | done |
 
 ### How a turn runs today
 
@@ -134,5 +134,24 @@ For the main frame, Page binds its current Document with
 creates the next `DocumentEngine` from it (origin, URL, inherited blob
 registry, Window reuse decision) and hands it to Page in
 `LoaderCommitRequest::document`; Page then swaps its state and installs the
-selected Window. Subframes do not bind a Document yet: their
-`FrameDocumentLoader` still prepares the child Document itself.
+selected Window.
+
+Subframes get their Document from `loader::CreateChildFrameDocument` when
+the child's provisional `FrameDocumentLoader` is created, because its fetch
+context and frame runtime bind to that Document before the response
+commits.
+
+### Dependencies kept on purpose
+
+`script_loading` depends on `style` and `interaction`, and that matches
+Chromium's data flow rather than reaching around a boundary:
+
+- `style::ParseCSSWithBase` turns a finished sheet response into its CSSOM
+  `CSSStyleSheet`, as `LinkStyle` / `StyleElement` call
+  `StyleSheetContents::ParseString` in Chromium.
+- The script schedule dispatches `readystatechange`, `DOMContentLoaded` and
+  `load` with the shared `interaction::event` values, as `ScriptRunner` and
+  `Document` use `core/dom/events`.
+
+Removing either would need a second copy of the sheet or event model at the
+boundary, which AGENTS.md §1.6 forbids.

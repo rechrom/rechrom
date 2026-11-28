@@ -74,3 +74,20 @@ pub(crate) fn CreateNavigationDocument(
     }
     created
 }
+
+/// Create a child frame's navigation Document from its parent and the frame
+/// owner's policy (sandbox flags, inherited origin and CSP for the request
+/// URL). The child's provisional loader binds its fetch context and frame
+/// runtime to this Document before the response commits.
+pub fn CreateChildFrameDocument(
+    parent: &DocumentEngine,
+    policy: &dom::frame_owner_loading::FrameOwnerPolicy,
+    url: &str,
+) -> Rc<DocumentEngine> {
+    let document = Rc::new(DocumentEngine::new());
+    document
+        .borrow_mut()
+        .GetDocumentMut()
+        .InitializeLocalFrameNavigationDocument(parent.borrow().GetDocument(), policy, url);
+    document
+}
