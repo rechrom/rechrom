@@ -113,6 +113,7 @@ pub struct InteractionEngine {
     frames: RefCell<Vec<(InteractionFrameId, Interaction<'static>)>>,
     output: interaction_output::OutputUnit,
     event_handling: crate::event_handling_unit::EventHandlingUnit,
+    event_dispatch: crate::event_dispatch_unit::EventDispatchUnit,
     hit_testing: crate::hit_testing_unit::HitTestingUnit,
     focus: crate::focus_unit::FocusUnit,
     editing: crate::editing_unit::EditingUnit,
@@ -122,6 +123,11 @@ pub struct InteractionEngine {
 impl InteractionEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// ◆ EventDispatchUnit: each frame's event dispatch owners.
+    pub fn EventDispatch(&self) -> &crate::event_dispatch_unit::EventDispatchUnit {
+        &self.event_dispatch
     }
 
     /// ◆ EventHandlingUnit: each frame's EventHandler owners.
@@ -160,6 +166,8 @@ impl InteractionEngine {
     pub fn AttachFrame(&self, frame: InteractionFrameId, interaction: Interaction<'static>) {
         self.event_handling
             .AttachFrame(frame, interaction.FrameEventHandling());
+        self.event_dispatch
+            .AttachFrame(frame, interaction.FrameEventDispatch());
         self.editing.AttachFrame(frame, interaction.FrameEditing());
         interaction.SetOutput(self.output.Emitter());
         let mut frames = self.frames.borrow_mut();
@@ -225,6 +233,7 @@ impl InteractionEngine {
         }
         self.frames.borrow_mut().retain(|(id, _)| id != frame);
         self.event_handling.DetachFrame(*frame);
+        self.event_dispatch.DetachFrame(*frame);
         self.editing.DetachFrame(*frame);
         self.scrolling.DetachFrame(*frame);
     }

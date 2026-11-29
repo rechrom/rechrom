@@ -54,7 +54,7 @@ pub(crate) struct FrameUnits {
     pub(super) emit: InteractionOutputEmitter,
     pub(super) state: Rc<RefCell<InteractionState>>,
     pub(super) event_handling: Rc<crate::event_handling_unit::FrameEventHandling>,
-    pub(super) event_dispatch: FrameEventDispatch,
+    pub(super) event_dispatch: Rc<crate::event_dispatch_unit::FrameEventDispatch>,
     pub(super) focus: FrameFocus,
     pub(super) editing: Rc<crate::editing_unit::FrameEditing>,
     pub(super) default_actions: FrameDefaultActions,
@@ -63,14 +63,6 @@ pub(crate) struct FrameUnits {
     pub(super) output: RefCell<Option<interaction_output::OutputEmitter>>,
 }
 
-/// The frame's part of the EventDispatchUnit: clock, event timing, listener interest and dispatch state.
-pub(crate) struct FrameEventDispatch {
-    pub(super) clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
-    pub(super) event_timing: Rc<RefCell<Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>>>>,
-    pub(super) listener_interest: Rc<RefCell<Option<EventListenerInterestRef>>>,
-    pub(super) dispatch_state: Rc<RefCell<Option<Rc<crate::event_dispatcher::PageDispatchState>>>>,
-    pub(super) node_removal_observer: Rc<RefCell<Option<Rc<dyn dom::node_removal_observer::DocumentNodeRemovalObserver>>>>,
-}
 
 /// The frame's part of the FocusUnit: document focus services and focus navigation.
 pub(crate) struct FrameFocus {
@@ -212,13 +204,7 @@ impl<'a> Interaction<'a> {
                 emit,
                 state: Rc::new(RefCell::new(InteractionState::default())),
                 event_handling: Rc::new(crate::event_handling_unit::FrameEventHandling::new()),
-                event_dispatch: FrameEventDispatch {
-                    clock,
-                    event_timing: Default::default(),
-                    listener_interest: Rc::new(RefCell::new(None)),
-                    dispatch_state: Rc::new(RefCell::new(None)),
-                    node_removal_observer: Rc::new(RefCell::new(None)),
-                },
+                event_dispatch: Rc::new(crate::event_dispatch_unit::FrameEventDispatch::new(clock)),
                 focus: FrameFocus {
                     focus_services: Rc::new(RefCell::new(None)),
                     focus_navigation: Rc::new(RefCell::new(None)),
@@ -675,11 +661,7 @@ impl<'a> Interaction<'a> {
     /// Element::RemovedFrom reach the frame's units through one observer
     /// (`page_event_dispatcher::FrameDocumentObserver`), in Chromium's order.
     pub(crate) fn ObserveDocument(&self, document: &InteractionDocument) {
-        let dispatch_state = crate::event_dispatcher::PageDispatchState::ForDocument(
-            &self.units.event_dispatch.dispatch_state,
-            document.clone(),
-            self.units.event_dispatch.listener_interest.clone(),
-        );
+        let dispatch_state = self.units.event_dispatch.DispatchState(document);
         let observer = dispatch_state.DocumentObserver(self.units.clone());
         document
             .borrow_mut()
@@ -921,6 +903,9 @@ impl<'a> Interaction<'a> {
     }
     pub(crate) fn FrameEventHandling(&self) -> Rc<crate::event_handling_unit::FrameEventHandling> {
         self.units.event_handling.clone()
+    }
+    pub(crate) fn FrameEventDispatch(&self) -> Rc<crate::event_dispatch_unit::FrameEventDispatch> {
+        self.units.event_dispatch.clone()
     }
     /// Script-facing Selection reads project the retained FrameSelection's
     /// original DOM positions.  WebAPI receives boundary values only; it does
@@ -1382,22 +1367,13 @@ impl<'a> Interaction<'a> {
         &self,
         document: &InteractionDocument,
     ) -> Rc<super::dom_event::DomEventTargets> {
-        crate::event_dispatcher::PageDispatchState::ForDocument(
-            &self.units.event_dispatch.dispatch_state,
-            document.clone(),
-            self.units.event_dispatch.listener_interest.clone(),
-        )
-        .Targets()
+        self.units.event_dispatch.DispatchState(document).Targets()
     }
     pub(super) fn NativeDispatchState(
         &self,
         document: &InteractionDocument,
     ) -> Rc<super::page_event_dispatcher::PageDispatchState> {
-        super::page_event_dispatcher::PageDispatchState::ForDocument(
-            &self.units.event_dispatch.dispatch_state,
-            document.clone(),
-            self.units.event_dispatch.listener_interest.clone(),
-        )
+        self.units.event_dispatch.DispatchState(document)
     }
     /// Constructs the no-submitter source entry list and synchronously emits
     /// formdata with the same native data owner. Missing layout/payload facts
