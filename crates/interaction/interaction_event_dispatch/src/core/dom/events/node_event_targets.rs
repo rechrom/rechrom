@@ -21,12 +21,12 @@ use dom::{
 };
 use crate::core::dom::events::{
     event::{
-        Event, EventPathFactory, EventPathRef, EventRef, EventTarget, EventTargetKind,
+        Event, EventPathRef, EventRef, EventTarget, EventTargetKind,
         EventTargetRef,
     },
     event_dispatcher::{DispatchPathAccess, DispatchPathRef},
     event_path::{
-        DOMEventPathSnapshot, DOMEventPathSnapshotRef, DOMEventPathSnapshotSource,
+        DOMEventPathSnapshotRef,
         DocumentIdentityRef, EventPath as DispatchEventPath, EventPathEntry, EventPathNodeFacts,
         EventPathScope, TreeScopeRef,
     },
@@ -428,12 +428,13 @@ impl DomEventPaths {
     }
 }
 
-impl EventPathFactory for DomEventPaths {
-    fn Create(&self, node: &EventTargetRef, event: &Event) -> EventPathRef {
+impl DomEventPaths {
+    /// EventPath::EventPath(node, event): the dispatch path for `node`.
+    pub fn Create(&self, node: &EventTargetRef, event: &Event) -> EventPathRef {
         let snapshot = self.Snapshot(node, Some(event));
         Rc::new(RefCell::new(DispatchEventPath::new(
             snapshot,
-            Rc::new(self.clone()),
+            self.clone(),
             Some(event),
             true,
         )))
@@ -471,7 +472,9 @@ impl DispatchPathAccess for DomEventPaths {
     }
 }
 
-struct DomEventPathProjection {
+/// One dispatch's projection of the DOM's event-path values (the snapshot
+/// EventPath reads while listeners mutate the live DOM).
+pub struct DomEventPathProjection {
     canonical: DOMEventPath,
     owner: DOMOwnerHandle,
     paths: DomEventPaths,
@@ -479,8 +482,9 @@ struct DomEventPathProjection {
     scopes: Vec<EventPathScope>,
 }
 
-impl DOMEventPathSnapshotSource for DomEventPaths {
-    fn Snapshot(&self, node: &EventTargetRef, event: Option<&Event>) -> DOMEventPathSnapshotRef {
+impl DomEventPaths {
+    /// The DOM's immutable path values for `node` (event_path.cc:42-151).
+    pub fn Snapshot(&self, node: &EventTargetRef, event: Option<&Event>) -> DOMEventPathSnapshotRef {
         let identity = self
             .0
             .targets
@@ -570,23 +574,23 @@ impl DOMEventPathSnapshotSource for DomEventPaths {
     }
 }
 
-impl DOMEventPathSnapshot for DomEventPathProjection {
-    fn Target(&self) -> EventTargetRef {
+impl DomEventPathProjection {
+    pub fn Target(&self) -> EventTargetRef {
         self.paths
             .0
             .targets
             .target(self.owner, self.canonical.Target())
     }
 
-    fn Entries(&self) -> &[EventPathEntry] {
+    pub fn Entries(&self) -> &[EventPathEntry] {
         &self.entries
     }
 
-    fn TreeScopes(&self) -> &[EventPathScope] {
+    pub fn TreeScopes(&self) -> &[EventPathScope] {
         &self.scopes
     }
 
-    fn NodeFacts(&self, target: &EventTargetRef) -> Option<EventPathNodeFacts> {
+    pub fn NodeFacts(&self, target: &EventTargetRef) -> Option<EventPathNodeFacts> {
         let targets = &self.paths.0.targets;
         let identity = targets.identity(target)?;
         if identity.owner != self.owner || identity.id == 0 {
@@ -632,7 +636,7 @@ impl DOMEventPathSnapshot for DomEventPathProjection {
         })
     }
 
-    fn IsInclusiveAncestorTreeScopeOf(
+    pub fn IsInclusiveAncestorTreeScopeOf(
         &self,
         ancestor: &TreeScopeRef,
         scope: &TreeScopeRef,
@@ -649,13 +653,13 @@ impl DOMEventPathSnapshot for DomEventPathProjection {
             .IsInclusiveAncestorTreeScopeOf(ancestor, scope)
     }
 
-    fn HasEventListeners(&self, node: &EventTargetRef, event_type: &str) -> bool {
+    pub fn HasEventListeners(&self, node: &EventTargetRef, event_type: &str) -> bool {
         self.paths.0.targets.identity(node).is_some_and(|identity| {
             identity.owner == self.owner && (self.paths.0.listeners)(identity.id, event_type)
         })
     }
 
-    fn PseudoElementTarget(&self) -> Option<EventTargetRef> {
+    pub fn PseudoElementTarget(&self) -> Option<EventTargetRef> {
         self.canonical
             .PseudoElementTarget()
             .map(|id| self.paths.0.targets.target(self.owner, id))

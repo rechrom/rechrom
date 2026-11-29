@@ -20,7 +20,7 @@ use super::window_event_context::WindowEventContext;
 // owner. No DOM tree or mutable arena is exposed at this boundary.
 pub type TreeScopeRef = Rc<dyn Any>;
 pub type DocumentIdentityRef = Rc<dyn Any>;
-pub type DOMEventPathSnapshotRef = Rc<dyn DOMEventPathSnapshot>;
+pub type DOMEventPathSnapshotRef = Rc<super::node_event_targets::DomEventPathProjection>;
 
 // Source: event_path.cc:107-151,216-231
 // Immutable projection of one source path entry. DOM's snapshot supplies the
@@ -62,23 +62,10 @@ pub struct EventPathNodeFacts {
 // DOM owns the tree/slot snapshot and these arrays. Interaction borrows them
 // and retains the same owner while dispatch listeners mutate the live DOM.
 // Implementations must not reconstruct a second general tree at this boundary.
-pub trait DOMEventPathSnapshot {
-    fn Target(&self) -> EventTargetRef;
-    fn Entries(&self) -> &[EventPathEntry];
-    fn TreeScopes(&self) -> &[EventPathScope];
-    fn NodeFacts(&self, target: &EventTargetRef) -> Option<EventPathNodeFacts>;
-    fn IsInclusiveAncestorTreeScopeOf(&self, ancestor: &TreeScopeRef, scope: &TreeScopeRef)
-        -> bool;
-    fn HasEventListeners(&self, node: &EventTargetRef, event_type: &str) -> bool;
-    fn PseudoElementTarget(&self) -> Option<EventTargetRef>;
-}
 
 // The existing DOM path constructor supplies its immutable result, including
 // pseudo/slot/shadow-root parent branches from event_path.cc:42-151. Related
 // paths use the same document owner and the source's event=null construction.
-pub trait DOMEventPathSnapshotSource {
-    fn Snapshot(&self, node: &EventTargetRef, event: Option<&Event>) -> DOMEventPathSnapshotRef;
-}
 
 // Source: node_event_context.cc:62; window_event_context.cc:71
 // Listener invocation receives the same Event owner with no borrow held by
@@ -182,7 +169,7 @@ pub struct EventPath {
     tree_scope_event_contexts_: Vec<TreeScopeEventContextRef>,
     window_event_context_: OnceCell<WindowEventContext>,
     snapshot_: DOMEventPathSnapshotRef,
-    source_: Rc<dyn DOMEventPathSnapshotSource>,
+    source_: super::node_event_targets::DomEventPaths,
     clear_target_only_if_in_shadow_tree_: bool,
     initialization_effect_: EventPathInitializationEffect,
 }
@@ -200,7 +187,7 @@ impl EventPath {
     // Source: event_path.h:49; event_path.cc:77-79
     pub fn new(
         snapshot: DOMEventPathSnapshotRef,
-        source: Rc<dyn DOMEventPathSnapshotSource>,
+        source: super::node_event_targets::DomEventPaths,
         event: Option<&Event>,
         clear_target_only_if_in_shadow_tree: bool,
     ) -> Self {

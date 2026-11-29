@@ -186,9 +186,6 @@ pub trait EventTarget {
 /// Projection of the resident dispatch path. Implementations retain the same
 /// path owner through InitializeWith; Event never reconstructs its tree.
 
-pub trait EventPathFactory {
-    fn Create(&self, node: &EventTargetRef, event: &Event) -> EventPathRef;
-}
 
 // Source: event.cc:280-291,405-410,445-449
 /// The DOM owner supplies these individual scope operations, retaining its
@@ -567,7 +564,7 @@ impl Event {
             .expect("event path must exist")
             .clone()
     }
-    pub fn InitEventPath(&mut self, node: &EventTargetRef, factory: &dyn EventPathFactory) {
+    pub fn InitEventPath(&mut self, node: &EventTargetRef, factory: &super::node_event_targets::DomEventPaths) {
         if self.copy_event_path_from_underlying_event_ {
             let underlying = self
                 .underlying_event_
