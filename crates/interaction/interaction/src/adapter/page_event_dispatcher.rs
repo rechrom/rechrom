@@ -2504,8 +2504,8 @@ impl interaction_default::core::loader::frame_navigation_lifecycle::FrameLifecyc
     }
 }
 
-/// The frame's dispatcher as core/input names it (`LocalFrameEventDispatch`).
-impl crate::core::input::event_handler::LocalFrameEventDispatch for EventDispatcher<'_, '_> {
+/// The frame's DOM dispatch as core/input names it (`LocalFrameDOMDispatch`).
+impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatcher<'_, '_> {
     fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> NativeDispatchEventResult {
         self.DispatchCanonicalEventTarget(target, event).0
     }

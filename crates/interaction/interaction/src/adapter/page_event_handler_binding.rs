@@ -3,6 +3,8 @@
 //! inside Interaction. No borrowed dispatch scope is retained by the host.
 use std::{cell::RefCell, rc::Rc};
 
+mod manager_dispatch;
+
 use super::{
     native_interaction::InteractionHost,
     page_event_handler_frame::{
@@ -72,7 +74,7 @@ use crate::core::frame::web_frame_widget_impl::{
     FocusedPluginKeyboardState, WidgetKeyboardContext, WidgetKeyboardState,
 };
 use crate::core::input::event_handler::{
-    EventHandler, EventHandlerFrame, EventHandlerManagers, EventHandlerMembers,
+    EventHandler, EventHandlerFrame, EventHandlerMembers,
     EventHandlerTimerTask, EventHandlerTurn,
 };
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
@@ -200,7 +202,7 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
         };
         frame
             .completion
-            .managers
+            .operations
             .mouse_event_manager
             .ShowKeyboardContextMenu(
                 &frame.handler,
@@ -246,12 +248,12 @@ impl InteractionWheelInput for WheelInput<'_> {
 
 /// Drains the frame's EventHandler members' failures of this input.
 struct Completion {
-    managers: EventHandlerManagers,
+    operations: Rc<super::page_event_dispatcher::gesture_input::event_handler_managers::PageEventHandlerOperations>,
 }
 impl InteractionInputCompletion for Completion {
     fn Finish(&self) -> Result<(), InteractionError> {
         super::page_event_dispatcher::gesture_input::event_handler_managers::EventHandlerManagersFinish(
-            &self.managers,
+            &self.operations,
         )
     }
 }
@@ -295,11 +297,13 @@ impl<'scope> EventHandlerTurn<'scope> for BindingRegistry<'scope> {
     fn Dispatcher(
         &self,
         frame: &Rc<()>,
-    ) -> Rc<dyn crate::core::input::event_handler::LocalFrameEventDispatch + 'scope> {
-        Rc::new(self.Bound(frame).dispatcher.clone())
-    }
-    fn Binding(&self) -> &dyn PageEventHandlerFrameRegistry<'scope> {
-        self
+    ) -> Rc<dyn crate::core::input::event_handler::LocalFrameEventDispatch<'scope> + 'scope> {
+        let bound = self.Bound(frame);
+        Rc::new(manager_dispatch::BoundFrameDispatch {
+            dispatcher: bound.dispatcher.clone(),
+            registry: self.self_.upgrade().expect("live input registry"),
+            operations: bound.completion.operations.clone(),
+        })
     }
 }
 impl<'scope> BindingRegistry<'scope> {
@@ -399,7 +403,7 @@ impl<'scope> BindingRegistry<'scope> {
                 .NativeDispatchState(&local_root_source.document),
             scroll_manager: scroll.ScrollManager(),
             scroll_routing: routing.clone(),
-            managers: managers.clone(),
+            managers,
         });
         let middle_click_frame = source.embedding.MiddleClickAutoscrollFrame();
         // Blink's middle-click controller belongs to Page, including events
@@ -441,7 +445,9 @@ impl<'scope> BindingRegistry<'scope> {
             routing,
             fragments: self.fragments,
         });
-        let completion = Rc::new(Completion { managers });
+        let completion = Rc::new(Completion {
+            operations: stage.units.event_handling.Operations(identity),
+        });
         let input = NativeInteraction::new(InteractionAssembly {
             handler: handler.clone(),
             turn: self.self_.clone(),

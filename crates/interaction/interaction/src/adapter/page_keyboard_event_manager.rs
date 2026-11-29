@@ -40,7 +40,7 @@ use super::{
     page_event_dispatcher::{DispatchEventResult as PageDispatchEventResult, EventDispatcher},
     LocalFrameScrollOwners,
 };
-use crate::core::input::event_handler::EventHandlerTurn;
+use crate::adapter::page_event_handler_frame::PageEventHandlerFrameRegistry;
 use crate::core::input::keyboard_event_manager::{
     KeyboardAccessKeyElement, KeyboardDocument, KeyboardEventManager, KeyboardEventManagerState,
     KeyboardNode, KeyboardStringOperations,
@@ -599,7 +599,7 @@ type PendingEditCommands = Rc<
 /// translated manager's frame, document and editor ports are lent over the
 /// frame's dispatcher for that call; key dispatch and defaults stay in
 /// KeyboardEventManager.
-pub struct FrameKeyboardEventManager {
+pub struct PageKeyboardEventManagerOperations {
     identity: Rc<()>,
     owners: super::source_input_managers::ResidentCursorOwners,
     edit_commands: PendingEditCommands,
@@ -623,7 +623,7 @@ impl Drop for PendingEditCommandsScope<'_> {
     }
 }
 
-impl FrameKeyboardEventManager {
+impl PageKeyboardEventManagerOperations {
     pub(crate) fn new(
         identity: Rc<()>,
         owners: &super::source_input_managers::ResidentCursorOwners,
@@ -639,8 +639,8 @@ impl FrameKeyboardEventManager {
         self.error.borrow_mut().take().map_or(Ok(()), Err)
     }
     /// The translated manager over the frame's dispatcher for this call.
-    fn Call<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> KeyboardCall<'scope> {
-        let binding = turn.Binding();
+    fn Call<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> KeyboardCall<'scope> {
+        let binding = turn;
         let services = super::page_event_dispatcher::gesture_input::event_handler_managers::FrameCallServices::Bind(
             turn,
             &self.identity,
@@ -696,11 +696,8 @@ impl FrameKeyboardEventManager {
     }
 }
 
-impl FrameKeyboardEventManager {
-    pub fn IsHandlingKeyEvent<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.owners.keyboard.is_handling_key_event()
-    }
-    pub fn HandleAccessKey<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebKeyboardEvent) -> bool {
+impl PageKeyboardEventManagerOperations {
+    pub fn HandleAccessKey<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebKeyboardEvent) -> bool {
         let c = self.Call(turn);
         c.manager.HandleAccessKey(event)
     }
@@ -709,11 +706,10 @@ impl FrameKeyboardEventManager {
     // EventHandler::DefaultKeyboardEventHandler directly (node.cc:3406-3413).
     pub fn KeyEvent<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         event: &WebKeyboardEvent,
     ) -> interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult {
         *self.edit_commands.borrow_mut() = turn
-            .Binding()
             .CurrentKey()
             .map(|(host, _)| host.edit_commands.clone())
             .unwrap_or_default();
@@ -723,7 +719,7 @@ impl FrameKeyboardEventManager {
     }
     pub fn DefaultKeyboardEventHandler<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         event: &KeyboardEventRef,
         mouse_press_node: Option<crate::core::input::event_handler::NodeRef>,
     ) {
@@ -740,7 +736,7 @@ impl FrameKeyboardEventManager {
             },
         );
     }
-    pub fn DefaultTabEventHandler<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef) -> bool {
+    pub fn DefaultTabEventHandler<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &KeyboardEventRef) -> bool {
         let c = self.Call(turn);
         c.manager.DefaultTabEventHandlerWithFocusScope(
             event,
@@ -750,7 +746,7 @@ impl FrameKeyboardEventManager {
             },
         )
     }
-    pub fn CapsLockStateMayHaveChanged<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn CapsLockStateMayHaveChanged<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.Call(turn);
         c.manager.CapsLockStateMayHaveChanged();
     }

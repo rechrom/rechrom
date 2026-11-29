@@ -403,26 +403,11 @@ pub struct EventHandlerMembers {
     pub managers: EventHandlerManagers,
 }
 
-/// EventHandler's manager members (event_handler.h:424-461: Member<
-/// SelectionController>, Member<MouseEventManager>, Member<KeyboardEventManager>,
-/// Member<PointerEventManager>, Member<GestureManager>), constructed once per
-/// frame (event_handler.cc:269-302) and holding their own retained state.
-/// Their bodies still run on the frame's facade dispatcher, which each call
-/// reaches through the turn ([`EventHandlerTurn::Binding`]); they move below
-/// the facade with the crate split (C8b (d)).
-#[derive(Clone)]
-pub struct EventHandlerManagers {
-    pub selection_controller: Rc<FrameSelectionController>,
-    pub mouse_event_manager: Rc<FrameMouseEventManager>,
-    pub keyboard_event_manager: Rc<FrameKeyboardEventManager>,
-    pub pointer_event_manager: Rc<FramePointerEventManager>,
-    pub gesture_manager: Rc<FrameGestureManager>,
-    /// EventHandler's own gesture-targeting leaves (event_handler.cc:1826-2182).
-    pub gesture_targeting: Rc<FrameGestureTargeting>,
-}
-pub use crate::adapter::event_handler_managers::{
-    FrameGestureManager, FrameGestureTargeting, FrameKeyboardEventManager,
-    FrameMouseEventManager, FramePointerEventManager, FrameSelectionController,
+/// EventHandler's manager members (`event_handler_managers`).
+pub use super::event_handler_managers::{
+    EventHandlerManagerDispatch, EventHandlerManagers, FrameGestureManager, FrameGestureTargeting,
+    FrameKeyboardEventManager, FrameMouseEventManager, FramePointerEventManager,
+    FrameSelectionController,
 };
 
 pub trait EventHandlerRegistry {}
@@ -912,9 +897,8 @@ pub struct EventHandler {
 /// ◆ EventDispatchUnit: the frame's event dispatcher bound to the current
 /// input's turn, as the input managers reach it (Blink's Node::DispatchEvent,
 /// Node::DispatchScopedEvent and EventDispatcher::DispatchSimulatedClick over
-/// the frame's Document, node.cc / event_dispatcher.cc). Lent by
-/// [`EventHandlerTurn::Dispatcher`]; never stored past the input.
-pub trait LocalFrameEventDispatch {
+/// the frame's Document, node.cc / event_dispatcher.cc).
+pub trait LocalFrameDOMDispatch {
     /// Node::DispatchEvent at `target` (EventDispatcher::DispatchEvent).
     fn DispatchEvent(
         &self,
@@ -934,6 +918,15 @@ pub trait LocalFrameEventDispatch {
     fn Clock(&self) -> &dyn interaction_event_dispatch::core::dom::events::event::EventClock;
 }
 
+/// The frame's dispatcher bound to the current input: its DOM dispatch and
+/// the EventHandler manager operations that still run on it
+/// ([`EventHandlerManagerDispatch`]). Lent by [`EventHandlerTurn::Dispatcher`];
+/// never stored past the input.
+pub trait LocalFrameEventDispatch<'scope>:
+    LocalFrameDOMDispatch + EventHandlerManagerDispatch<'scope>
+{
+}
+
 /// One input's borrows (Blink's call stack below WebFrameWidgetImpl::
 /// HandleInputEvent: each frame's listener scope and dispatcher, the input
 /// and its resident fragments). Passed to every EventHandler entry point,
@@ -943,13 +936,7 @@ pub trait LocalFrameEventDispatch {
 pub trait EventHandlerTurn<'scope> {
     fn Frame(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerFrame<'scope> + 'scope>;
     /// The frame's one dispatcher (EventDispatchUnit) bound to this input.
-    fn Dispatcher(&self, frame: &Rc<()>) -> Rc<dyn LocalFrameEventDispatch + 'scope>;
-    /// The facade's binding of this input, through which the manager members
-    /// reach the input's facade dispatcher, frames and nodes until their
-    /// bodies move below the facade (C8b (d)).
-    fn Binding(
-        &self,
-    ) -> &dyn crate::adapter::page_event_handler_frame::PageEventHandlerFrameRegistry<'scope>;
+    fn Dispatcher(&self, frame: &Rc<()>) -> Rc<dyn LocalFrameEventDispatch<'scope> + 'scope>;
 }
 
 impl EventHandler {
@@ -982,7 +969,7 @@ impl EventHandler {
     pub fn Dispatcher<'scope>(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
-    ) -> Rc<dyn LocalFrameEventDispatch + 'scope> {
+    ) -> Rc<dyn LocalFrameEventDispatch<'scope> + 'scope> {
         turn.Dispatcher(&self.frame_identity_)
     }
     /// The LocalFrame identity this EventHandler belongs to.

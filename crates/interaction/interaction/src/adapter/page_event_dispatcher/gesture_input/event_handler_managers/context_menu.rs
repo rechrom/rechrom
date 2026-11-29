@@ -7,7 +7,7 @@ use crate::core::input::event_handler::{
     nonlocated_context_menu::{
         NonLocatedCaret, NonLocatedContextMenuSource, NonLocatedSelectionFlags,
     },
-    EventHandler, EventHandlerTurn,
+    EventHandler,
 };
 use foundation::gfx;
 use interaction_input::{
@@ -91,13 +91,13 @@ impl NonLocatedContextMenuSource for Source<'_, '_, '_> {
     }
 }
 
-impl FrameMouseEventManager {
+impl PageMouseEventManagerOperations {
     // Source: event_handler.cc:2226-2382 (EventHandler::ShowNonLocatedContextMenu
     // for WebFrameWidgetImpl::ShowContextMenu from the keyboard).
     pub fn ShowKeyboardContextMenu<'scope>(
         &self,
         handler: &EventHandler,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
     ) -> Result<(), PointerInputError> {
         let c = self.0.Call(turn);
         let source = Source {
@@ -109,7 +109,7 @@ impl FrameMouseEventManager {
             ),
             nodes: c.nodes.as_ref(),
         };
-        handler.ShowNonLocatedContextMenu(turn, None, MenuSourceType::kKeyboard, &source);
+        handler.ShowNonLocatedContextMenu(turn.Turn(), None, MenuSourceType::kKeyboard, &source);
         source
             .source
             .Finish()

@@ -10,13 +10,13 @@ use crate::core::input::{
     event_handler::{gesture::UnboundedGestureTarget, EventHandlerFrame},
     touch_adjustment::{NodeRef as AdjustmentNode, TouchAdjustmentCandidateType},
 };
-use foundation::{gfx, PhysicalOffset};
+use foundation::gfx;
 use interaction_input::base::time::time::TimeTicks;
 
 type Frame<'scope> = Rc<dyn EventHandlerFrame<'scope> + 'scope>;
 /// EventHandler's gesture-targeting leaves for one frame, constructed once
 /// with its EventHandler members; each call binds the input's turn.
-pub struct FrameGestureTargeting {
+pub struct PageGestureTargetingOperations {
     identity: Rc<()>,
     owners: ResidentCursorOwners,
     errors: InputErrors,
@@ -31,7 +31,7 @@ struct TargetingCall<'a, 'scope> {
     domain: Rc<dyn PageEventHandlerFrameDomain>,
     errors: &'a InputErrors,
 }
-impl FrameGestureTargeting {
+impl PageGestureTargetingOperations {
     pub(crate) fn new(identity: Rc<()>, owners: &ResidentCursorOwners) -> Self {
         Self {
             identity,
@@ -42,9 +42,9 @@ impl FrameGestureTargeting {
     pub(crate) fn Finish(&self) -> Result<(), PointerInputError> {
         self.errors.Finish()
     }
-    fn Call<'a, 'scope>(&'a self, turn: &'a dyn EventHandlerTurn<'scope>) -> TargetingCall<'a, 'scope> {
+    fn Call<'a, 'scope>(&'a self, turn: &'a dyn PageEventHandlerFrameRegistry<'scope>) -> TargetingCall<'a, 'scope> {
         let services = FrameCallServices::Bind(turn, &self.identity);
-        let registry = turn.Binding();
+        let registry = turn;
         TargetingCall {
             dispatcher: services.dispatcher,
             owners: &self.owners,
@@ -73,28 +73,28 @@ impl<'scope> TargetingCall<'_, 'scope> {
         target
     }
 }
-impl FrameGestureTargeting {
-    pub fn Now<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> TimeTicks {
+impl PageGestureTargetingOperations {
+    pub fn Now<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> TimeTicks {
         let c = self.Call(turn);
         c.dispatcher.units.event_dispatch.clock.Now()
     }
-    pub fn InnerNodeFrame<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit) -> Option<Frame<'scope>> {
+    pub fn InnerNodeFrame<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, result: &Hit) -> Option<Frame<'scope>> {
         self.NodeFrame(turn, result.InnerNode()?)
     }
-    pub fn NodeFrame<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) -> Option<Frame<'scope>> {
+    pub fn NodeFrame<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: &NodeRef) -> Option<Frame<'scope>> {
         let c = self.Call(turn);
         let target = c.Target(node)?;
         c.domain
             .NodeFrameIdentity(&target)
             .and_then(|identity| c.Frame(&identity))
     }
-    pub fn ParentLocalFrame<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<Frame<'scope>> {
+    pub fn ParentLocalFrame<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<Frame<'scope>> {
         let c = self.Call(turn);
         c.domain
             .ParentLocalFrameIdentity()
             .and_then(|identity| c.Frame(&identity))
     }
-    pub fn OwnerElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn OwnerElement<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<NodeRef> {
         let c = self.Call(turn);
         let target = c.domain.OwnerElement()?;
         let node = c.registry.NodeForTarget(&target);
@@ -103,7 +103,7 @@ impl FrameGestureTargeting {
         }
         node
     }
-    pub fn HoverElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn HoverElement<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<NodeRef> {
         let c = self.Call(turn);
         let id = c.dispatcher.units.state.borrow().hovered_node_id?;
         let node = c.nodes.NodeForId(id);
@@ -112,7 +112,7 @@ impl FrameGestureTargeting {
         }
         node
     }
-    pub fn ContentFrameForOwner<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) -> Option<Frame<'scope>> {
+    pub fn ContentFrameForOwner<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: &NodeRef) -> Option<Frame<'scope>> {
         let c = self.Call(turn);
         let target = c.Target(node)?;
         match c.domain.SubframeForTarget(&target) {
@@ -122,7 +122,7 @@ impl FrameGestureTargeting {
     }
     pub fn SubframeForActiveUnboundedElement<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         _: gfx::PointF,
     ) -> Option<UnboundedGestureTarget<'scope>> {
         let c = self.Call(turn);
@@ -135,16 +135,13 @@ impl FrameGestureTargeting {
         }
         None
     }
-    pub fn AdjustmentScales<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> (f32, f32, f32) {
+    pub fn AdjustmentScales<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> (f32, f32, f32) {
         let c = self.Call(turn);
         c.domain.AdjustmentScales()
     }
-    pub fn IsOverResizer<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, result: &Hit) -> bool {
-        result.IsOverResizer()
-    }
     pub fn FindBestTouchAdjustmentCandidate<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         candidate: TouchAdjustmentCandidateType,
         location: &HitTestLocation,
         result: &Hit,
@@ -194,14 +191,5 @@ impl FrameGestureTargeting {
                 None
             }
         }
-    }
-    pub fn ResolveRectBasedTest<'scope>(
-        &self,
-        _turn: &dyn EventHandlerTurn<'scope>,
-        result: &mut Hit,
-        node: &AdjustmentNode,
-        point: PhysicalOffset,
-    ) -> HitTestLocation {
-        result.ResolveRectBasedTest(node, point)
     }
 }
