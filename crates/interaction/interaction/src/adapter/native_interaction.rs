@@ -42,7 +42,7 @@ use super::input_event::{
 };
 use super::interaction_contract::{InteractionOutputEmitter, InteractionResult, InteractionState};
 use crate::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
-use crate::core::input::event_handler::{EventHandler, EventHandlerHitResult};
+use crate::core::input::event_handler::EventHandler;
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
 
 /// An absent source path is an integration error, never a successful no-op.
@@ -347,8 +347,8 @@ impl EventDispatchObserver for PropagationSnapshot {
 /// All fields are existing live owners. E is the embedding's original Editor
 /// type (the retained translated Editor plus its small geometry query facade),
 /// never a copied selection state.
-pub struct InteractionAssembly<'scope, R: EventHandlerHitResult, E: ?Sized> {
-    pub handler: Rc<EventHandler<'scope, R>>,
+pub struct InteractionAssembly<'scope, E: ?Sized> {
+    pub handler: Rc<EventHandler<'scope>>,
     pub host: Rc<dyn InteractionHost + 'scope>,
     pub editor: Rc<E>,
     pub dom_events: Rc<dyn InteractionDOMEvents + 'scope>,
@@ -361,11 +361,11 @@ pub struct InteractionAssembly<'scope, R: EventHandlerHitResult, E: ?Sized> {
     pub forms: Option<Rc<dyn InteractionFormSubmission + 'scope>>,
 }
 
-pub struct Interaction<'scope, R: EventHandlerHitResult, E: ?Sized> {
-    owners: Rc<InteractionAssembly<'scope, R, E>>,
+pub struct Interaction<'scope, E: ?Sized> {
+    owners: Rc<InteractionAssembly<'scope, E>>,
 }
 
-impl<R: EventHandlerHitResult, E: ?Sized> Clone for Interaction<'_, R, E> {
+impl<E: ?Sized> Clone for Interaction<'_, E> {
     fn clone(&self) -> Self {
         Self {
             owners: self.owners.clone(),
@@ -373,8 +373,8 @@ impl<R: EventHandlerHitResult, E: ?Sized> Clone for Interaction<'_, R, E> {
     }
 }
 
-impl<'scope, R: EventHandlerHitResult, E: ?Sized> Interaction<'scope, R, E> {
-    pub fn new(assembly: InteractionAssembly<'scope, R, E>) -> Self {
+impl<'scope, E: ?Sized> Interaction<'scope, E> {
+    pub fn new(assembly: InteractionAssembly<'scope, E>) -> Self {
         Self {
             owners: Rc::new(assembly),
         }
@@ -384,7 +384,7 @@ impl<'scope, R: EventHandlerHitResult, E: ?Sized> Interaction<'scope, R, E> {
         self.owners.dom_events.State()
     }
 
-    pub fn EventHandler(&self) -> &Rc<EventHandler<'scope, R>> {
+    pub fn EventHandler(&self) -> &Rc<EventHandler<'scope>> {
         &self.owners.handler
     }
 

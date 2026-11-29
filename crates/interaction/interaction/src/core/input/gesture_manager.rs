@@ -5,7 +5,6 @@
 // Source owners remain shared with EventHandler. Ports are synchronous DOM,
 // frame, selection, and ChromeClient leaves; no port handles a whole gesture.
 use super::{
-    event_handler::{EventHandlerGesture, EventHandlerHitResult},
     mouse_event_manager::DragHandlingResult,
     pointer_event_manager::PointerEventManager,
 };
@@ -228,34 +227,6 @@ impl<R, S: ?Sized> std::ops::Deref for GestureManager<'_, R, S> {
     type Target = GestureManagerState;
     fn deref(&self) -> &Self::Target {
         &self.state
-    }
-}
-impl<R: GestureHitResult + EventHandlerHitResult + 'static, S: ?Sized + 'static>
-    EventHandlerGesture<R> for GestureManager<'_, R, S>
-{
-    fn HandleTouchDragEnd(&self, event: &WebMouseEvent, operation_is_none: bool) {
-        self.HandleTouchDragEnd(event, operation_is_none);
-    }
-    fn GetPointerIdFromWebGestureEvent(&self, event: &WebGestureEvent) -> i32 {
-        self.GetPointerIdFromWebGestureEvent(event)
-    }
-    fn Clear(&self) {
-        self.Clear();
-    }
-    fn GetHitTypeForGestureType(&self, t: Type) -> u32 {
-        self.GetHitTypeForGestureType(t)
-    }
-    fn HandleGestureEventInFrame(
-        &self,
-        e: &GestureEventWithHitTestResults<R>,
-    ) -> WebInputEventResult {
-        self.HandleGestureEventInFrame(e)
-    }
-    fn GestureContextMenuDeferred(&self) -> bool {
-        self.GestureContextMenuDeferred()
-    }
-    fn ResetLongTapContextMenuStates(&self) {
-        self.ResetLongTapContextMenuStates();
     }
 }
 impl<R: GestureHitResult + 'static, S: ?Sized + 'static> GesturePointerIdLookup

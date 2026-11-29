@@ -89,7 +89,6 @@ impl<'listener> Interaction<'listener> {
         self.stages.BindDocumentInputLifecycle(document);
         let source = self.source.borrow().clone();
         if let Some(source) = source {
-            source.nodes.borrow_mut().take();
             let timers = source.embedding.Timers();
             use super::page_event_handler_services::EventHandlerTimerKind;
             for kind in [
@@ -235,7 +234,6 @@ impl Interaction<'static> {
             interaction: self.stages.clone(),
             document: document.clone(),
             embedding,
-            nodes: Default::default(),
         }));
     }
 }

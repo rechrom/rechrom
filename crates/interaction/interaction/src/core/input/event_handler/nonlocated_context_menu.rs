@@ -1,7 +1,7 @@
 //! Chromium 6c1d401f event_handler.cc153-165,2226-2382. Placement and the
 //! generated MouseEvent belong to EventHandler; native owners only supply
 //! existing caret, outline, viewport, focus and screen-coordinate values.
-use super::{EventHandler, EventHandlerHitResult, NodeRef};
+use super::{EventHandler, NodeRef};
 use foundation::gfx;
 use interaction_event_dispatch::{
     core::events::pointer_event_factory::PointerEventFactory,
@@ -97,7 +97,7 @@ fn FocusedElementRect<N: Clone>(
     }
     ctx.ViewportToRootFrame(clipped)
 }
-impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
+impl<'scope> EventHandler<'scope> {
     pub fn ShowNonLocatedContextMenu(
         &self,
         override_target: Option<NodeRef>,
@@ -107,7 +107,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         ShowNonLocatedContextMenu(self, override_target, source_type, ctx)
     }
 }
-impl<'scope, R: EventHandlerHitResult> NonLocatedEventHandler<NodeRef> for EventHandler<'scope, R> {
+impl<'scope> NonLocatedEventHandler<NodeRef> for EventHandler<'scope> {
     fn HasView(&self) -> bool {
         self.frame_.HitTesting().HasView()
     }

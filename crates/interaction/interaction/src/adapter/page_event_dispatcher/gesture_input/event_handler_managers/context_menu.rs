@@ -94,7 +94,7 @@ impl NonLocatedContextMenuSource for Source<'_, '_, '_> {
 impl PageEventHandlerInputManagers<'_, '_, '_> {
     pub fn ShowKeyboardContextMenu(
         &self,
-        handler: &EventHandler<'_, Hit>,
+        handler: &EventHandler<'_>,
     ) -> Result<(), PointerInputError> {
         let source = Source {
             source: PageMouseSelectionServicesOwner::new(

@@ -867,11 +867,12 @@ impl DOMJavaScriptBindings {
         bound.dispatching = false;
         bound.phase = EventPhase::kNone;
         bound.passive_listener = false;
-        EventListenerResult {
+        let result = EventListenerResult {
             prevent_default: bound.native.borrow().BaseEvent().defaultPrevented(),
             stop_propagation: bound.stop_propagation,
             stop_immediate_propagation: bound.stop_immediate_propagation,
-        }
+        };
+        result
     }
 
     pub fn SetSyntheticEventHandler(&mut self, handler: Option<SyntheticEventHandler>) {

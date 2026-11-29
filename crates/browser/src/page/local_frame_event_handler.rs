@@ -8,7 +8,7 @@ use interaction::adapter::event::EventTargetResolver;
 use interaction::adapter::page_event_handler_frame::{
     PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerSubframe,
 };
-use interaction::adapter::page_event_handler_hit_test::{
+use interaction::adapter::page_event_handler_frame::{
     PageEventHandlerCoordinates, PageEventHandlerHitTestLifecycle,
 };
 use interaction::dispatch::core::dom::events::event::EventTargetRef;

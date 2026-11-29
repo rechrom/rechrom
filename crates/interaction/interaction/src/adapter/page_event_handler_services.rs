@@ -13,15 +13,13 @@ use interaction_scrolling::core::input::{
 };
 
 use super::{
-    page_event_handler_hit_test::PageEventHandlerHitResult,
-    page_event_handler_node::PageEventHandlerNodes,
+    page_event_handler_frame::PageEventHandlerNodes,
     page_pointer_scroll_controls::PagePointerScrollControlOwners,
     LocalFrameScrollOwners,
 };
 use crate::core::input::{
     event_handler::{
-        EventHandlerHitResult, EventHandlerRegistry, EventHandlerScrollPort, EventHandlerWheel,
-        NodeRef,
+        EventHandlerRegistry, EventHandlerScrollPort, EventHandlerWheel, HitTestResult, NodeRef,
     },
     pointer_event_manager::{PointerResizeArea, PointerResizeTransform},
 };
@@ -114,7 +112,7 @@ impl ResizePaintLayer for ScrollResizeLayer {
         Some(self.0.clone())
     }
 }
-impl EventHandlerScrollPort<PageEventHandlerHitResult> for PageEventHandlerScroll<'_> {
+impl EventHandlerScrollPort for PageEventHandlerScroll<'_> {
     fn Clear(&self) {
         self.manager.Clear();
     }
@@ -132,15 +130,15 @@ impl EventHandlerScrollPort<PageEventHandlerHitResult> for PageEventHandlerScrol
     }
     fn TrySetResizeScrollableArea(
         &self,
-        result: &PageEventHandlerHitResult,
+        result: &HitTestResult,
         event: &WebMouseEvent,
     ) -> bool {
         let Some(node) = result.InnerNode() else {
             return false;
         };
-        let Some(area) = self
-            .controls
-            .EnclosingLayerScrollableArea(node.DomNodeId() as u64)
+        let Some(area) = node
+            .DOMNodeId()
+            .and_then(|id| self.controls.EnclosingLayerScrollableArea(id))
         else {
             return false;
         };

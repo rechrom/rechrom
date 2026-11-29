@@ -15,14 +15,14 @@ mod mouse_view;
 use super::super::*;
 use super::{Context, PageGestureHit, PointerBorrow, SelectionPorts};
 use crate::adapter::{
-    page_event_handler_hit_test::PageEventHandlerHitResult as Hit,
-    page_event_handler_node::PageEventHandlerNodes, page_pointer_hit_test::PagePointerGeometry,
+    page_event_handler_frame::PageEventHandlerNodes,
+    page_pointer_hit_test::PagePointerGeometry,
     page_pointer_scroll_controls::PagePointerScrollControlOwners,
     source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::{
     event_handler::{
-        EventHandlerGesture, EventHandlerMouse, EventHandlerSelection,
+        EventHandlerGesture, EventHandlerMouse, EventHandlerSelection, HitTestResult as Hit,
         MouseEventWithHitTestResults, NodeRef,
     },
     gesture_manager::{GestureEventWithHitTestResults, GestureManager},
@@ -261,7 +261,7 @@ impl<'scope, 'listener, 'frame> PageEventHandlerInputManagers<'scope, 'listener,
     }
 }
 
-impl EventHandlerSelection<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
+impl EventHandlerSelection for PageEventHandlerInputManagers<'_, '_, '_> {
     fn MouseDownWasSingleClickInSelection(&self) -> bool {
         self.owners.selection.MouseDownWasSingleClickInSelection()
     }
@@ -275,17 +275,17 @@ impl EventHandlerSelection<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
         self.WithSelection(false, |s| s.Controller().HasExtendedSelection())
     }
     fn IsSelectionOverLink(&self, result: &Hit, event: &WebMouseEvent) -> bool {
-        IsSelectionOverLink(event, result.Native().IsOverLink())
+        IsSelectionOverLink(event, result.IsOverLink())
     }
-    fn PassMousePressEventToSubframe(&self, event: &MouseEventWithHitTestResults<Hit>) {
+    fn PassMousePressEventToSubframe(&self, event: &MouseEventWithHitTestResults) {
         self.Run((), || {
             self.Defaults()
-                .PassPressToSubframe(&event.event, event.result.Native())
+                .PassPressToSubframe(&event.event, &event.result)
         });
     }
 }
 
-impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
+impl EventHandlerMouse for PageEventHandlerInputManagers<'_, '_, '_> {
     fn DragSourceEndedAt(&self, event: &WebMouseEvent, operation: DragOperation) {
         self.Run((), || {
             mouse_drag::EndDrag(
@@ -450,7 +450,7 @@ impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
                 Rc::new(self.dispatcher.clone()),
             );
             let frame_view_scrollbar =
-                match result.Native().GetScrollbar() {
+                match result.GetScrollbar() {
                     None => false,
                     Some(scrollbar) => {
                         let owner = scrollbar.NativeScrollbarOwner().ok_or(
@@ -466,7 +466,7 @@ impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
                     }
                 };
             let hit = crate::adapter::page_mouse_focus::PageMouseFocusHit {
-                over_scrollbar: result.Native().GetScrollbar().is_some(),
+                over_scrollbar: result.GetScrollbar().is_some(),
                 frame_view_scrollbar,
             };
             Ok(crate::adapter::page_mouse_focus::HandleMouseFocus(
@@ -479,11 +479,11 @@ impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
     }
     fn HandleMousePressEvent(
         &self,
-        event: &MouseEventWithHitTestResults<Hit>,
+        event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult {
         self.Run(WebInputEventResult::kNotHandled, || {
             self.Defaults()
-                .Press(&event.event, &event.location, event.result.Native())
+                .Press(&event.event, &event.location, &event.result)
         })
     }
     fn SetLastKnownMousePosition(&self, event: &WebMouseEvent) {
@@ -507,11 +507,11 @@ impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
     }
     fn HandleMouseDraggedEvent(
         &self,
-        event: &MouseEventWithHitTestResults<Hit>,
+        event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult {
         self.Run(WebInputEventResult::kNotHandled, || {
             self.Defaults()
-                .Drag(&event.event, &event.location, event.result.Native())
+                .Drag(&event.event, &event.location, &event.result)
         })
     }
     fn ReleaseMousePress(&self) {
@@ -522,11 +522,11 @@ impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
     }
     fn HandleMouseReleaseEvent(
         &self,
-        event: &MouseEventWithHitTestResults<Hit>,
+        event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult {
         self.Run(WebInputEventResult::kNotHandled, || {
             self.Defaults()
-                .Release(&event.event, &event.location, event.result.Native())
+                .Release(&event.event, &event.location, &event.result)
         })
     }
     fn HandleMouseReleaseEventUpdateStates(&self) {
@@ -627,7 +627,7 @@ impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
     }
 }
 
-impl EventHandlerGesture<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
+impl EventHandlerGesture for PageEventHandlerInputManagers<'_, '_, '_> {
     fn HandleTouchDragEnd(&self, event: &WebMouseEvent, operation_is_none: bool) {
         self.WithGesture((), |manager, _| {
             manager.HandleTouchDragEnd(event, operation_is_none)
@@ -653,7 +653,7 @@ impl EventHandlerGesture<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
                 event: event.event.clone(),
                 location: event.location.clone(),
                 result: PageGestureHit {
-                    result: event.result.Native().clone(),
+                    result: event.result.clone(),
                     document: self.dispatcher.document.clone(),
                     targets: self.dispatcher.targets.clone(),
                     controls: self.controls.clone(),

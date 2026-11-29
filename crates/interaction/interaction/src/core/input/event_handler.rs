@@ -65,35 +65,72 @@ use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 use interaction_input::public::common::input::web_pointer_properties::Button;
 
-// Source: event_handler.cc:371-451,868-1356,2640-2673.
-// Location, point and result remain the existing hit-test owner's types. Only
-// the operations used by this source translation cross the package boundary.
-pub trait EventHandlerHitResult: Clone {
-    fn HitTestRequestType(&self) -> u32;
-    fn InnerNode(&self) -> Option<NodeRef>;
-    fn InnerElement(&self) -> Option<NodeRef>;
-    fn InnerPossiblyPseudoElement(&self) -> Option<NodeRef>;
-    fn GetScrollbar(&self) -> Option<Rc<dyn EventHandlerScrollbar>>;
-    fn SetToShadowHostIfInUAShadowRoot(&mut self);
-    fn SetNodeAndPosition(&mut self, node: NodeRef, point: &HitTestLocation);
-    fn SetScrollbar(&mut self, scrollbar: Option<Rc<dyn EventHandlerScrollbar>>);
-    fn SetURLElement(&mut self, node: Option<NodeRef>);
-    fn SetIsOverEmbeddedContentView(&mut self, value: bool);
+/// Blink's Node (Member<Node>, Member<Element>) as EventHandler holds it:
+/// interaction_hit_testing's concrete node over the live DOM owner.
+pub use interaction_hit_testing::core::layout::hit_test_result::NodeRef;
+/// Blink's HitTestResult (core/layout/hit_test_result.h), the result every
+/// EventHandler hit test returns.
+pub type HitTestResult =
+    interaction_hit_testing::core::layout::hit_test_result::HitTestResult<'static, ()>;
+
+/// Node identity (Blink compares Member<Node> pointers).
+pub fn SameNode(a: &NodeRef, b: &NodeRef) -> bool {
+    a.DOMIdentity() == b.DOMIdentity()
 }
-
-pub type NodeRef = Rc<dyn EventHandlerNode>;
-
-// Source: event_handler.cc:901-926,962-967,1023-1028,1643,2655-2660.
-pub trait EventHandlerNode {
-    fn DomNodeId(&self) -> i32;
-    fn StatePreservingAtomicMoveInProgress(&self) -> bool;
-    fn AbsoluteToLocalPoint(&self, point: &HitTestLocation) -> HitTestLocation;
-    fn EnclosingLinkEventParentOrSelf(&self) -> Option<NodeRef>;
-    fn HasParent(&self) -> bool;
-    fn IsShadowRootWithInputHost(&self) -> bool;
-    fn IsElementWithTitle(&self) -> bool;
-    fn IsSVGUseElement(&self) -> bool;
-    fn ContainingShadowRootHasSVGUseHost(&self) -> bool;
+fn SameOptionalNode(a: Option<&NodeRef>, b: Option<&NodeRef>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => SameNode(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+// The Node and Document facts EventHandler reads (event_handler.cc:144-152,
+// 196-216,1642-1648,2655-2660; node.cc:3018-3033), read from the live DOM.
+fn NodeHasParent(node: &NodeRef) -> bool {
+    node.Read(|d, i| d.Node(i).Parent().is_some())
+        .unwrap_or(false)
+}
+fn IsShadowRootWithInputHost(node: &NodeRef) -> bool {
+    node.Read(|d, i| {
+        d.ShadowHost(i)
+            .is_some_and(|host| d.Node(host).IsHTMLElement("input"))
+    })
+    .unwrap_or(false)
+}
+fn IsElementWithTitle(node: &NodeRef) -> bool {
+    node.Read(|d, i| d.HitTestElementKind(i).is_some() && d.ElementTitleForHitTest(i).is_some())
+        .unwrap_or(false)
+}
+fn IsSVGUseElement(node: &NodeRef) -> bool {
+    node.Read(|d, i| {
+        d.Node(i)
+            .IsElement("use", dom::persistent_document::DOMNamespace::kSVG)
+    })
+    .unwrap_or(false)
+}
+fn ContainingShadowRootHasSVGUseHost(node: &NodeRef) -> bool {
+    node.Read(|d, i| {
+        d.OwnerShadowHost(i).is_some_and(|host| {
+            d.Node(host)
+                .IsElement("use", dom::persistent_document::DOMNamespace::kSVG)
+        })
+    })
+    .unwrap_or(false)
+}
+fn StatePreservingAtomicMoveInProgress(node: &NodeRef) -> bool {
+    node.Read(|d, _| d.StatePreservingAtomicMoveInProgress())
+        .unwrap_or(false)
+}
+// Source: node.cc:3018-3033 (Node::EnclosingLinkEventParentOrSelf).
+fn EnclosingLinkEventParentOrSelf(node: &NodeRef) -> Option<NodeRef> {
+    let id = node
+        .Read(|d, i| d.EnclosingLinkEventParentOrSelf(i).map(|i| d.Node(i).Id()))
+        .flatten()?;
+    node.ForDOMId(id).map(Rc::new)
+}
+fn DomNodeId(node: &NodeRef) -> i32 {
+    node.DOMNodeId()
+        .map_or(0, |id| i32::try_from(id).expect("DOMNodeId must fit Chromium's source integer"))
 }
 
 // Source: event_handler.cc:1120-1122,1140-1142,1199-1202,1298-1301,2547-2577.
@@ -347,21 +384,21 @@ pub struct EventHandlerTimerTask {
 // constructor creates them. The frame's binding supplies each manager bound
 // to the frame's retained state; the timers are the frame's own, constructed
 // once (EventHandlerTimers).
-pub struct EventHandlerMembers<'scope, R: EventHandlerHitResult> {
-    pub selection_controller: Rc<dyn EventHandlerSelection<R> + 'scope>,
+pub struct EventHandlerMembers<'scope> {
+    pub selection_controller: Rc<dyn EventHandlerSelection + 'scope>,
     pub timers: Rc<EventHandlerTimers>,
     pub event_handler_registry: Rc<dyn EventHandlerRegistry + 'scope>,
-    pub scroll_manager: Rc<dyn EventHandlerScrollPort<R> + 'scope>,
-    pub mouse_event_manager: Rc<dyn EventHandlerMouse<R> + 'scope>,
+    pub scroll_manager: Rc<dyn EventHandlerScrollPort + 'scope>,
+    pub mouse_event_manager: Rc<dyn EventHandlerMouse + 'scope>,
     pub mouse_wheel_event_manager: Rc<dyn EventHandlerWheel + 'scope>,
     pub keyboard_event_manager: Rc<dyn EventHandlerKeyboard + 'scope>,
-    pub pointer_event_manager: Rc<dyn EventHandlerPointer<'scope, R> + 'scope>,
-    pub gesture_manager: Rc<dyn EventHandlerGesture<R> + 'scope>,
-    pub gesture_targeting: Rc<dyn gesture::EventHandlerGestureTargeting<'scope, R> + 'scope>,
+    pub pointer_event_manager: Rc<dyn EventHandlerPointer<'scope> + 'scope>,
+    pub gesture_manager: Rc<dyn EventHandlerGesture + 'scope>,
+    pub gesture_targeting: Rc<dyn gesture::EventHandlerGestureTargeting<'scope> + 'scope>,
 }
 
 pub trait EventHandlerRegistry {}
-pub trait EventHandlerGesture<R: EventHandlerHitResult> {
+pub trait EventHandlerGesture {
     fn HandleTouchDragEnd(&self, event: &WebMouseEvent, operation_is_none: bool);
     fn GetPointerIdFromWebGestureEvent(
         &self,
@@ -371,7 +408,7 @@ pub trait EventHandlerGesture<R: EventHandlerHitResult> {
     fn GetHitTypeForGestureType(&self, event_type: Type) -> u32;
     fn HandleGestureEventInFrame(
         &self,
-        event: &super::gesture_manager::GestureEventWithHitTestResults<R>,
+        event: &super::gesture_manager::GestureEventWithHitTestResults<HitTestResult>,
     ) -> WebInputEventResult;
     fn GestureContextMenuDeferred(&self) -> bool;
     fn ResetLongTapContextMenuStates(&self);
@@ -384,29 +421,29 @@ pub trait EventHandlerWheel {
 // Source: event_handler.cc:339,935-940,985-986,1182-1183,1341.
 // Every operation forwards to the same source ScrollManager; scroll policy is
 // not duplicated in EventHandler.
-pub trait EventHandlerScrollPort<R: EventHandlerHitResult> {
+pub trait EventHandlerScrollPort {
     fn Clear(&self);
     fn MiddleClickAutoscrollInProgress(&self) -> bool;
     fn StopMiddleClickAutoscroll(&self);
     fn InResizeMode(&self) -> bool;
     fn Resize(&self, event: &WebMouseEvent);
-    fn TrySetResizeScrollableArea(&self, result: &R, event: &WebMouseEvent) -> bool;
+    fn TrySetResizeScrollableArea(&self, result: &HitTestResult, event: &WebMouseEvent) -> bool;
     fn ClearResizeScrollableArea(&self, destroyed: bool);
 }
 
 // Source: event_handler.cc:1000,1338-1339,2583.
-pub trait EventHandlerSelection<R: EventHandlerHitResult> {
+pub trait EventHandlerSelection {
     /// The retained SelectionController's source mouse-down state.
     fn MouseDownWasSingleClickInSelection(&self) -> bool;
     fn InitializeSelectionState(&self);
     fn NotifySelectionChanged(&self);
     fn HasExtendedSelection(&self) -> bool;
-    fn IsSelectionOverLink(&self, result: &R, event: &WebMouseEvent) -> bool;
-    fn PassMousePressEventToSubframe(&self, event: &MouseEventWithHitTestResults<R>);
+    fn IsSelectionOverLink(&self, result: &HitTestResult, event: &WebMouseEvent) -> bool;
+    fn PassMousePressEventToSubframe(&self, event: &MouseEventWithHitTestResults);
 }
 
 // Source: event_handler.cc:349,856-1356,1525-1553,1684,2470,2599,2696.
-pub trait EventHandlerMouse<R: EventHandlerHitResult> {
+pub trait EventHandlerMouse {
     fn DragSourceEndedAt(
         &self,
         event: &WebMouseEvent,
@@ -427,22 +464,22 @@ pub trait EventHandlerMouse<R: EventHandlerHitResult> {
     fn InvalidateClick(&self);
     fn HandleMouseFocus(
         &self,
-        result: &R,
+        result: &HitTestResult,
         capabilities: &InputDeviceCapabilitiesRef,
     ) -> WebInputEventResult;
-    fn HandleMousePressEvent(&self, event: &MouseEventWithHitTestResults<R>)
+    fn HandleMousePressEvent(&self, event: &MouseEventWithHitTestResults)
         -> WebInputEventResult;
     fn SetLastKnownMousePosition(&self, event: &WebMouseEvent);
     fn HandleSvgPanIfNeeded(&self, release: bool);
     fn ClearDragHeuristicState(&self);
     fn HandleMouseDraggedEvent(
         &self,
-        event: &MouseEventWithHitTestResults<R>,
+        event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult;
     fn ReleaseMousePress(&self);
     fn HandleMouseReleaseEvent(
         &self,
-        event: &MouseEventWithHitTestResults<R>,
+        event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult;
     fn HandleMouseReleaseEventUpdateStates(&self);
     fn SetElementUnderMouseAndDispatchMouseUp(
@@ -469,7 +506,7 @@ pub trait EventHandlerMouse<R: EventHandlerHitResult> {
 }
 
 // Source: event_handler.cc:856-866,1149-1151,1218-1220,1239-1241,1563-1687,2688.
-pub trait EventHandlerPointer<'scope, R: EventHandlerHitResult> {
+pub trait EventHandlerPointer<'scope> {
     fn Clear(&self);
     fn NodeChildrenWillBeRemoved(&self, container: &NodeRef);
     fn NodeWillBeRemoved(&self, node: &NodeRef);
@@ -490,7 +527,7 @@ pub trait EventHandlerPointer<'scope, R: EventHandlerHitResult> {
     fn IsPointerIdActiveOnFrame(
         &self,
         id: PointerId,
-        frame: &Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
+        frame: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
     ) -> bool;
     fn AppendTouchIdForCanceledPointerDown(&self, unique_touch_event_id: u32);
     fn IsActive(&self, id: PointerId) -> bool;
@@ -585,13 +622,23 @@ pub fn DefaultTextInputEventHandler<T: EventHandlerTextInput>(event: &EventRef, 
 // Source: event_handler.cc:371-451. The readiness port describes the live
 // LayoutView, not a copied fragment tree. Lifecycle preparation is supplied
 // synchronously by Page at the source HitTest call, before the borrowed query.
-pub trait EventHandlerHitTest<R: EventHandlerHitResult> {
+pub trait EventHandlerHitTest {
     fn HasContentLayoutObject(&self) -> bool;
     fn HasView(&self) -> bool;
     fn DidFirstLayout(&self) -> bool;
     fn LifecycleUpdatesActive(&self) -> bool;
-    fn NewResult(&self, hit_type: u32, location: &HitTestLocation) -> R;
-    fn HitTest(&self, location: &HitTestLocation, result: &mut R, no_lifecycle_update: bool);
+    fn HitTest(&self, location: &HitTestLocation, result: &mut HitTestResult, no_lifecycle_update: bool);
+    // Source: event_handler.cc:2655-2657: the capture target's
+    // LayoutObject::AbsoluteToLocalPoint over the live LayoutObject.
+    fn AbsoluteToLocalPoint(&self, node: &NodeRef, location: &HitTestLocation) -> HitTestLocation;
+    // HitTestResult::GetScrollbar names the LayoutObject's Scrollbar; these
+    // project it to and from the frame's retained scrollbar controller, which
+    // owns its press and hover state.
+    fn Scrollbar(&self, result: &HitTestResult) -> Option<Rc<dyn EventHandlerScrollbar>>;
+    fn HitTestScrollbar(
+        &self,
+        scrollbar: &Rc<dyn EventHandlerScrollbar>,
+    ) -> Option<interaction_hit_testing::core::layout::hit_test_result::ScrollbarRef>;
     fn UpdateHoverActiveState(
         &self,
         active: bool,
@@ -612,34 +659,34 @@ pub trait EventHandlerHitTest<R: EventHandlerHitResult> {
     fn DocumentPointForMousePress(&self, event: &WebMouseEvent) -> HitTestLocation;
     // Source: event_handler.cc:1002-1003: this is the existing frame hit-test
     // helper, not a second Document::PerformMouseEventHitTest invocation.
-    fn HitTestResultInFrame(&self, hit_type: u32, location: &HitTestLocation) -> R;
+    fn HitTestResultInFrame(&self, hit_type: u32, location: &HitTestLocation) -> HitTestResult;
     fn PerformMouseEventHitTest(
         &self,
         hit_type: u32,
         location: &HitTestLocation,
         event: &WebMouseEvent,
-    ) -> R;
+    ) -> HitTestResult;
 }
 
 // Source: event_handler.cc:899-930,960-967,1002-1028,1047-1060,1102-1133,
 // 1208-1245,1280-1286,1319-1339,1563-1640,2615-2631,2680-2690.
 // Frame identity and existing EventHandler handles are retained. These ports
 // do not expose mutable DOM/Layout storage or perform hit traversal policy.
-pub trait EventHandlerFrame<'scope, R: EventHandlerHitResult> {
+pub trait EventHandlerFrame<'scope> {
     /// Stable LocalFrame identity shared across call-scoped projections.
     fn Identity(&self) -> Rc<()>;
     fn FrameForIdentity(
         &self,
         identity: &Rc<()>,
-    ) -> Option<Rc<dyn EventHandlerFrame<'scope, R> + 'scope>>;
+    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     fn IsLocalRoot(&self) -> bool;
-    fn LocalFrameRoot(&self) -> Rc<dyn EventHandlerFrame<'scope, R> + 'scope>;
-    fn Handler(&self) -> Rc<EventHandler<'scope, R>>;
-    fn HitTesting(&self) -> &dyn EventHandlerHitTest<R>;
+    fn LocalFrameRoot(&self) -> Rc<dyn EventHandlerFrame<'scope> + 'scope>;
+    fn Handler(&self) -> Rc<EventHandler<'scope>>;
+    fn HitTesting(&self) -> &dyn EventHandlerHitTest;
     fn HasPage(&self) -> bool;
     fn IsAttached(&self) -> bool;
     fn IsOutermostMainFrame(&self) -> bool;
-    fn IsDescendantOf(&self, frame: &Rc<dyn EventHandlerFrame<'scope, R> + 'scope>) -> bool;
+    fn IsDescendantOf(&self, frame: &Rc<dyn EventHandlerFrame<'scope> + 'scope>) -> bool;
     fn HasClient(&self) -> bool;
     fn SetMouseCapture(&self, capture: bool);
     fn SetSequentialFocusNavigationStartingPoint(&self, node: NodeRef);
@@ -658,44 +705,54 @@ pub trait EventHandlerFrame<'scope, R: EventHandlerHitResult> {
     fn DidDispatchMouseDown(&self, node: NodeRef);
     fn TargetSubframe(
         &self,
-        result: &R,
-    ) -> (Option<Rc<dyn EventHandlerFrame<'scope, R> + 'scope>>, bool);
+        result: &HitTestResult,
+    ) -> (Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>, bool);
     fn SubframeForTargetNode(
         &self,
         node: Option<&NodeRef>,
-    ) -> Option<Rc<dyn EventHandlerFrame<'scope, R> + 'scope>>;
-    fn MouseDidMoveOverElement(&self, location: &HitTestLocation, result: &R);
+    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
+    fn MouseDidMoveOverElement(&self, location: &HitTestLocation, result: &HitTestResult);
     fn ClearToolTip(&self);
     fn AnchorTrackerOnMouseMove(&self, event: &WebMouseEvent);
     fn RecheckMenuSafeTriangle(&self);
-    fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &R);
+    fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &HitTestResult);
     fn UpdateStyleAndLayoutForContextMenu(&self);
     fn CursorUpdateTimerFired(&self);
 }
 
 // Source: event_handler.cc:144-152.
-fn ShouldRefetchEventTarget<R: EventHandlerHitResult>(result: &R) -> bool {
+fn ShouldRefetchEventTarget(result: &HitTestResult) -> bool {
     let Some(node) = result.InnerNode() else {
         return true;
     };
-    if !node.HasParent() {
+    if !NodeHasParent(node) {
         return true;
     }
-    node.IsShadowRootWithInputHost()
+    IsShadowRootWithInputHost(node)
 }
 
 // Source: event_handler.cc:196-216.
-fn HasTitleAndNotSVGUseElement<R: EventHandlerHitResult>(result: &R) -> bool {
+fn HasTitleAndNotSVGUseElement(result: &HitTestResult) -> bool {
     let Some(node) = result.InnerNode() else {
         return false;
     };
-    if !node.IsElementWithTitle() {
+    if !IsElementWithTitle(node) {
         return false;
     }
-    if node.IsSVGUseElement() || node.ContainingShadowRootHasSVGUseHost() {
+    if IsSVGUseElement(node) || ContainingShadowRootHasSVGUseHost(node) {
         return false;
     }
     true
+}
+
+/// HitTestResult(request, location) for a new EventHandler query.
+fn NewHitTestResult(hit_type: u32, location: &HitTestLocation) -> HitTestResult {
+    HitTestResult::new(
+        &interaction_hit_testing::core::layout::hit_test_result::HitTestResultRequest::new(
+            hit_type, None, None,
+        ),
+        location,
+    )
 }
 
 // Source: event_handler.h:424-461,467-489; event_handler.cc:305-325.
@@ -912,23 +969,23 @@ impl EventHandlerState {
         })
     }
 }
-pub struct EventHandler<'scope, R: EventHandlerHitResult> {
+pub struct EventHandler<'scope> {
     state_: Rc<EventHandlerState>,
-    frame_: Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
-    selection_controller_: Rc<dyn EventHandlerSelection<R> + 'scope>,
+    frame_: Rc<dyn EventHandlerFrame<'scope> + 'scope>,
+    selection_controller_: Rc<dyn EventHandlerSelection + 'scope>,
     hover_timer_: Rc<EventHandlerTimer>,
     cursor_update_timer_: Rc<EventHandlerTimer>,
     event_handler_registry_: Rc<dyn EventHandlerRegistry + 'scope>,
-    scroll_manager_: Rc<dyn EventHandlerScrollPort<R> + 'scope>,
-    mouse_event_manager_: Rc<dyn EventHandlerMouse<R> + 'scope>,
+    scroll_manager_: Rc<dyn EventHandlerScrollPort + 'scope>,
+    mouse_event_manager_: Rc<dyn EventHandlerMouse + 'scope>,
     mouse_wheel_event_manager_: Rc<dyn EventHandlerWheel + 'scope>,
     keyboard_event_manager_: Rc<dyn EventHandlerKeyboard + 'scope>,
-    pointer_event_manager_: Rc<dyn EventHandlerPointer<'scope, R> + 'scope>,
-    gesture_manager_: Rc<dyn EventHandlerGesture<R> + 'scope>,
-    gesture_targeting_: Rc<dyn gesture::EventHandlerGestureTargeting<'scope, R> + 'scope>,
+    pointer_event_manager_: Rc<dyn EventHandlerPointer<'scope> + 'scope>,
+    gesture_manager_: Rc<dyn EventHandlerGesture + 'scope>,
+    gesture_targeting_: Rc<dyn gesture::EventHandlerGestureTargeting<'scope> + 'scope>,
     active_interval_timer_: Rc<EventHandlerTimer>,
 }
-impl<R: EventHandlerHitResult> std::ops::Deref for EventHandler<'_, R> {
+impl std::ops::Deref for EventHandler<'_> {
     type Target = EventHandlerState;
     fn deref(&self) -> &Self::Target {
         &self.state_
@@ -936,16 +993,17 @@ impl<R: EventHandlerHitResult> std::ops::Deref for EventHandler<'_, R> {
 }
 
 // Source: event_handler.cc:868-1356 (MouseEventWithHitTestResults stack value).
-// R is the canonical query result, not a retained projection of its tree.
-pub struct MouseEventWithHitTestResults<R> {
+// The result is the canonical query result, not a projection of its tree.
+#[derive(Clone)]
+pub struct MouseEventWithHitTestResults {
     pub event: WebMouseEvent,
     pub location: HitTestLocation,
-    pub result: R,
+    pub result: HitTestResult,
 }
 
 // Source: event_handler.h:87-99,119-124,255-257,268-276.
 // Inline header definitions precede the out-of-line .cc definitions below.
-impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
+impl<'scope> EventHandler<'scope> {
     // Source: event_handler.h:87-90.
     pub fn NodeChildrenWillBeRemoved(&self, container: &NodeRef) {
         self.mouse_event_manager_
@@ -979,7 +1037,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         let result = hit.PerformMouseEventHitTest(RequestType::kRelease as u32, &location, event);
         if let Some(frame) = self
             .frame_
-            .SubframeForTargetNode(result.InnerNode().as_ref())
+            .SubframeForTargetNode(result.InnerNode().cloned().as_ref())
         {
             frame.Handler().DragSourceEndedAt(event, operation);
             return;
@@ -1070,7 +1128,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     }
 
     // Source: event_handler.h:255-257.
-    pub fn GetSelectionController(&self) -> &Rc<dyn EventHandlerSelection<R> + 'scope> {
+    pub fn GetSelectionController(&self) -> &Rc<dyn EventHandlerSelection + 'scope> {
         &self.selection_controller_
     }
 
@@ -1080,7 +1138,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     }
 
     // Source: event_handler.h:272.
-    pub fn GetGestureManager(&self) -> &Rc<dyn EventHandlerGesture<R> + 'scope> {
+    pub fn GetGestureManager(&self) -> &Rc<dyn EventHandlerGesture + 'scope> {
         &self.gesture_manager_
     }
 
@@ -1090,13 +1148,13 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     }
 }
 
-impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
+impl<'scope> EventHandler<'scope> {
     // Source: event_handler.cc:269-302. Binds the frame's members to its
     // retained EventHandler identity; `state` and `members.timers` are the
     // frame's own, constructed once by the EventHandlingUnit.
     pub fn WithState(
-        frame: Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
-        members: EventHandlerMembers<'scope, R>,
+        frame: Rc<dyn EventHandlerFrame<'scope> + 'scope>,
+        members: EventHandlerMembers<'scope>,
         state: Rc<EventHandlerState>,
     ) -> Self {
         let EventHandlerMembers {
@@ -1183,7 +1241,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     pub fn PerformHitTest(
         &self,
         location: &HitTestLocation,
-        result: &mut R,
+        result: &mut HitTestResult,
         no_lifecycle_update: bool,
     ) {
         let hit = self.frame_.HitTesting();
@@ -1195,12 +1253,12 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
             return;
         }
         hit.HitTest(location, result, no_lifecycle_update);
-        let hit_type = result.HitTestRequestType();
+        let hit_type = result.GetHitTestRequest().GetType();
         if hit_type & RequestType::kReadOnly as u32 == 0 {
             hit.UpdateHoverActiveState(
                 hit_type & RequestType::kActive as u32 != 0,
                 hit_type & RequestType::kMove as u32 == 0,
-                result.InnerPossiblyPseudoElement(),
+                result.InnerPossiblyPseudoElement().cloned(),
             );
         }
     }
@@ -1212,7 +1270,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         location: &HitTestLocation,
         hit_type: u32,
         no_lifecycle_update: bool,
-    ) -> R {
+    ) -> HitTestResult {
         if self.frame_.HasPage() {
             let root = self.frame_.LocalFrameRoot();
             if !Rc::ptr_eq(&self.frame_.Identity(), &root.Identity())
@@ -1235,7 +1293,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
             }
         }
         let hit_type = hit_type | RequestType::kAllowChildFrameContent as u32;
-        let mut result = self.frame_.HitTesting().NewResult(hit_type, location);
+        let mut result = NewHitTestResult(hit_type, location);
         self.PerformHitTest(location, &mut result, no_lifecycle_update);
         result
     }
@@ -1278,7 +1336,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         }
         let document_point = self.frame_.HitTesting().DocumentPointForMousePress(event);
         let mut mev = self.GetMouseEventTarget(RequestType::kActive as u32, event);
-        let Some(node) = mev.result.InnerNode() else {
+        let Some(node) = mev.result.InnerNode().cloned() else {
             if self.PassMousePressEventToScrollbar(&mev) {
                 return WebInputEventResult::kHandledSystem;
             }
@@ -1293,9 +1351,9 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
             let result = self.PassMousePressEventToSubframe(&mev, &subframe);
             if self.mouse_event_manager_.MousePressed() {
                 self.cursor_state_
-                    .SetMouseCapture(mev.result.InnerElement());
+                    .SetMouseCapture(mev.result.InnerElement().cloned());
                 self.capturing_subframe_element_
-                    .replace(mev.result.InnerElement());
+                    .replace(mev.result.InnerElement().cloned());
             }
             self.mouse_event_manager_.InvalidateClick();
             return result;
@@ -1305,7 +1363,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         // discarded target/time pair at the source 5-second interval.
         if self.frame_.ShouldDiscardEventTargetingFrame(&mev.event) {
             self.discarded_mouse_down_
-                .set(Some((node.DomNodeId(), event.TimeStamp())));
+                .set(Some((DomNodeId(&node), event.TimeStamp())));
             return WebInputEventResult::kHandledSuppressed;
         }
         self.discarded_mouse_down_.set(None);
@@ -1320,20 +1378,20 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         }
         self.mouse_event_manager_.SetClickCount(event.click_count);
         self.mouse_event_manager_
-            .SetMouseDownElement(mev.result.InnerPossiblyPseudoElement());
+            .SetMouseDownElement(mev.result.InnerPossiblyPseudoElement().cloned());
         if !event.FromTouch() {
             self.frame_.SetCaretBlinkingSuspended(true);
         }
-        if event.pointer_properties.button == Button::kLeft && mev.result.InnerNode().is_some() {
+        if event.pointer_properties.button == Button::kLeft && mev.result.InnerNode().cloned().is_some() {
             let mut result = mev.result.clone();
             result.SetToShadowHostIfInUAShadowRoot();
-            if let Some(node) = result.InnerNode() {
+            if let Some(node) = result.InnerNode().cloned() {
                 self.frame_.WillDispatchPointerDown(node);
             }
         }
         let mut result = self.DispatchMousePointerEvent(
             Type::kPointerDown,
-            mev.result.InnerPossiblyPseudoElement(),
+            mev.result.InnerPossiblyPseudoElement().cloned(),
             &mev.event,
             &[],
             &[],
@@ -1380,11 +1438,11 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
             }
             result = self.mouse_event_manager_.HandleMousePressEvent(&mev);
         }
-        if event.pointer_properties.button == Button::kLeft && mev.result.InnerNode().is_some() {
+        if event.pointer_properties.button == Button::kLeft && mev.result.InnerNode().cloned().is_some() {
             debug_assert_eq!(event.GetType(), Type::kMouseDown);
             let mut hit = mev.result.clone();
             hit.SetToShadowHostIfInUAShadowRoot();
-            if let Some(node) = hit.InnerNode() {
+            if let Some(node) = hit.InnerNode().cloned() {
                 self.frame_.DidDispatchMouseDown(node);
             }
         }
@@ -1402,7 +1460,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         let location = HitTestLocation::new();
         let mut hovered = (
             location,
-            self.frame_.HitTesting().NewResult(
+            NewHitTestResult(
                 RequestType::kReadOnly as u32 | RequestType::kActive as u32,
                 &location,
             ),
@@ -1436,7 +1494,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         event: &WebMouseEvent,
         coalesced: &[WebMouseEvent],
         predicted: &[WebMouseEvent],
-        mut hovered: Option<&mut (HitTestLocation, R)>,
+        mut hovered: Option<&mut (HitTestLocation, HitTestResult)>,
     ) -> WebInputEventResult {
         debug_assert!(self.frame_.HitTesting().HasView());
         debug_assert!(matches!(
@@ -1492,7 +1550,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
                 None,
             );
             let location = HitTestLocation::new();
-            let result = self.frame_.HitTesting().NewResult(hit_type, &location);
+            let result = NewHitTestResult(hit_type, &location);
             MouseEventWithHitTestResults {
                 event: event.clone(),
                 location,
@@ -1508,7 +1566,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         if self.scroll_manager_.InResizeMode() {
             self.scroll_manager_.Resize(&mev.event);
         } else {
-            scrollbar = mev.result.GetScrollbar();
+            scrollbar = self.frame_.HitTesting().Scrollbar(&mev.result);
             self.UpdateLastScrollbarUnderMouse(
                 scrollbar.clone(),
                 !self.mouse_event_manager_.MousePressed(),
@@ -1536,7 +1594,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         if let Some(subframe) = current_subframe.as_ref() {
             self.pointer_event_manager_
                 .SendMouseAndPointerBoundaryEvents(
-                    self.EffectiveMouseEventTargetElement(mev.result.InnerPossiblyPseudoElement()),
+                    self.EffectiveMouseEventTargetElement(mev.result.InnerPossiblyPseudoElement().cloned()),
                     &mev.event,
                 );
             if subframe.HitTesting().HasView() {
@@ -1550,7 +1608,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
                 }
             }
             self.pointer_event_manager_
-                .SendEffectivePanActionAtPointer(&mev.event, mev.result.InnerNode());
+                .SendEffectivePanActionAtPointer(&mev.event, mev.result.InnerNode().cloned());
             if !remote && self.frame_.HitTesting().HasView() {
                 self.frame_.SelectAndSetCursor(&mev.location, &mev.result);
             }
@@ -1562,7 +1620,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         }
         result = self.DispatchMousePointerEvent(
             Type::kPointerMove,
-            mev.result.InnerPossiblyPseudoElement(),
+            mev.result.InnerPossiblyPseudoElement().cloned(),
             &mev.event,
             coalesced,
             predicted,
@@ -1633,7 +1691,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         } else {
             self.DispatchMousePointerEvent(
                 Type::kPointerUp,
-                mev.result.InnerPossiblyPseudoElement(),
+                mev.result.InnerPossiblyPseudoElement().cloned(),
                 &mev.event,
                 &[],
                 &[],
@@ -1701,7 +1759,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     pub fn IsPointerIdActiveOnFrame(
         &self,
         id: PointerId,
-        frame: &Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
+        frame: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
     ) -> bool {
         debug_assert!(
             self.frame_.IsLocalRoot() || Rc::ptr_eq(&self.frame_.Identity(), &frame.Identity())
@@ -1736,7 +1794,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     pub fn DetermineActivePointerTrackerFrame(
         &self,
         id: PointerId,
-    ) -> Option<Rc<dyn EventHandlerFrame<'scope, R> + 'scope>> {
+    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         if self.IsPointerIdActiveOnFrame(id, &self.frame_) {
             return Some(Rc::clone(&self.frame_));
         }
@@ -1796,7 +1854,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
 
     // Source: event_handler.cc:1642-1648.
     pub fn ElementRemoved(&self, target: &NodeRef) {
-        if !target.StatePreservingAtomicMoveInProgress() {
+        if !StatePreservingAtomicMoveInProgress(target) {
             self.pointer_event_manager_.ElementRemoved(target);
         }
         self.mouse_wheel_event_manager_.ElementRemoved(target);
@@ -1846,7 +1904,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     // original GestureManager and discard state for the selected frame.
     pub fn HandleGestureEventInFrame(
         &self,
-        event: &super::gesture_manager::GestureEventWithHitTestResults<R>,
+        event: &super::gesture_manager::GestureEventWithHitTestResults<HitTestResult>,
     ) -> WebInputEventResult {
         let is_tap = event.event.GetType() == Type::kGestureTap;
         // TODO(instrumentation): count the same recently-moved iframe feature
@@ -1857,11 +1915,12 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         {
             if is_tap {
                 self.discarded_tap_.set(Some((
-                    event
-                        .result
-                        .InnerNode()
-                        .expect("targeted tap has an inner node")
-                        .DomNodeId(),
+                    DomNodeId(
+                        event
+                            .result
+                            .InnerNode()
+                            .expect("targeted tap has an inner node"),
+                    ),
                     event.event.TimeStamp(),
                 )));
             }
@@ -1911,9 +1970,9 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
             let hit_type = RequestType::kMove as u32;
             let location =
                 hit.ViewportToFrame(&self.mouse_event_manager_.LastKnownMousePositionInViewport());
-            let mut result = hit.NewResult(hit_type, &location);
+            let mut result = NewHitTestResult(hit_type, &location);
             hit.HitTest(&location, &mut result, false);
-            hit.UpdateHoverActiveState(false, false, result.InnerPossiblyPseudoElement());
+            hit.UpdateHoverActiveState(false, false, result.InnerPossiblyPseudoElement().cloned());
         }
     }
 
@@ -1981,10 +2040,10 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     }
 
     // Source: event_handler.cc:2541-2563.
-    pub fn PassMousePressEventToScrollbar(&self, event: &MouseEventWithHitTestResults<R>) -> bool {
+    pub fn PassMousePressEventToScrollbar(&self, event: &MouseEventWithHitTestResults) -> bool {
         PassMousePressToScrollbar(
             &self.cursor_state_,
-            event.result.GetScrollbar(),
+            self.frame_.HitTesting().Scrollbar(&event.result),
             &event.event,
             |capture| self.CaptureMouseEventsToWidget(capture),
         )
@@ -2003,8 +2062,8 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     // Source: event_handler.cc:2580-2589.
     pub fn PassMousePressEventToSubframe(
         &self,
-        event: &MouseEventWithHitTestResults<R>,
-        subframe: &Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
+        event: &MouseEventWithHitTestResults,
+        subframe: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
     ) -> WebInputEventResult {
         self.selection_controller_
             .PassMousePressEventToSubframe(event);
@@ -2019,11 +2078,11 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     // Source: event_handler.cc:2591-2607.
     pub fn PassMouseMoveEventToSubframe(
         &self,
-        event: &MouseEventWithHitTestResults<R>,
+        event: &MouseEventWithHitTestResults,
         coalesced: &[WebMouseEvent],
         predicted: &[WebMouseEvent],
-        subframe: &Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
-        hovered: Option<&mut (HitTestLocation, R)>,
+        subframe: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
+        hovered: Option<&mut (HitTestLocation, HitTestResult)>,
     ) -> WebInputEventResult {
         if self.mouse_event_manager_.MouseDownMayStartDrag() {
             return WebInputEventResult::kNotHandled;
@@ -2044,8 +2103,8 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     // Source: event_handler.cc:2609-2613.
     pub fn PassMouseReleaseEventToSubframe(
         &self,
-        event: &MouseEventWithHitTestResults<R>,
-        subframe: &Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
+        event: &MouseEventWithHitTestResults,
+        subframe: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
     ) -> WebInputEventResult {
         subframe.Handler().HandleMouseReleaseEvent(&event.event)
     }
@@ -2071,11 +2130,11 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         &self,
         hit_type: u32,
         event: &WebMouseEvent,
-    ) -> MouseEventWithHitTestResults<R> {
+    ) -> MouseEventWithHitTestResults {
         let hit = self.frame_.HitTesting();
         let location = hit.ContentPointFromRootFrame(event);
         if event.GetType() != Type::kMouseDown {
-            let mut result = hit.NewResult(hit_type, &location);
+            let mut result = NewHitTestResult(hit_type, &location);
             let capturing = self.capturing_subframe_element_.borrow().clone();
             let capture_target = if self
                 .frame_
@@ -2088,20 +2147,18 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
                 self.pointer_event_manager_.GetMouseCaptureTarget()
             };
             if let Some(target) = capture_target {
-                let local_point = target.AbsoluteToLocalPoint(&location);
-                result.SetNodeAndPosition(Rc::clone(&target), &local_point);
+                let local_point = hit.AbsoluteToLocalPoint(&target, &location);
+                result.SetNodeAndPosition(Some(Rc::clone(&target)), *local_point.Point());
+                let last_scrollbar = self.cursor_state_.LastScrollbarUnderMouse();
                 result.SetScrollbar(
-                    self.cursor_state_
-                        .last_scrollbar_under_mouse_
-                        .borrow()
-                        .clone(),
+                    last_scrollbar.and_then(|scrollbar| hit.HitTestScrollbar(&scrollbar)),
                 );
-                result.SetURLElement(target.EnclosingLinkEventParentOrSelf());
+                result.SetURLElement(EnclosingLinkEventParentOrSelf(&target));
                 if hit_type & RequestType::kReadOnly as u32 == 0 {
                     hit.UpdateHoverActiveState(
                         hit_type & RequestType::kActive as u32 != 0,
                         hit_type & RequestType::kMove as u32 == 0,
-                        result.InnerPossiblyPseudoElement(),
+                        result.InnerPossiblyPseudoElement().cloned(),
                     );
                 }
                 return MouseEventWithHitTestResults {
@@ -2144,9 +2201,9 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     }
 }
 
-fn same_frame<'scope, R: EventHandlerHitResult>(
-    a: Option<&Rc<dyn EventHandlerFrame<'scope, R> + 'scope>>,
-    b: Option<&Rc<dyn EventHandlerFrame<'scope, R> + 'scope>>,
+fn same_frame<'scope>(
+    a: Option<&Rc<dyn EventHandlerFrame<'scope> + 'scope>>,
+    b: Option<&Rc<dyn EventHandlerFrame<'scope> + 'scope>>,
 ) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => Rc::ptr_eq(&a.Identity(), &b.Identity()),
@@ -2155,9 +2212,9 @@ fn same_frame<'scope, R: EventHandlerHitResult>(
     }
 }
 
-impl<'scope, R: EventHandlerHitResult> LocatedContextMenuSource for EventHandler<'scope, R> {
+impl<'scope> LocatedContextMenuSource for EventHandler<'scope> {
     type Target = NodeRef;
-    type Hit = R;
+    type Hit = HitTestResult;
     fn HasView(&self) -> bool {
         self.frame_.HitTesting().HasView()
     }
@@ -2169,7 +2226,7 @@ impl<'scope, R: EventHandlerHitResult> LocatedContextMenuSource for EventHandler
             scrollbar.MouseUp(event);
         }
     }
-    fn HitTestContextMenu(&self, event: &WebMouseEvent) -> R {
+    fn HitTestContextMenu(&self, event: &WebMouseEvent) -> HitTestResult {
         let location = self.frame_.HitTesting().DocumentPointForMousePress(event);
         self.frame_.HitTesting().PerformMouseEventHitTest(
             RequestType::kActive as u32,
@@ -2180,8 +2237,8 @@ impl<'scope, R: EventHandlerHitResult> LocatedContextMenuSource for EventHandler
     fn UpdateStyleAndLayoutForContextMenu(&self) {
         self.frame_.UpdateStyleAndLayoutForContextMenu();
     }
-    fn InnerPossiblyPseudoElement(&self, hit: &R) -> Option<NodeRef> {
-        hit.InnerPossiblyPseudoElement()
+    fn InnerPossiblyPseudoElement(&self, hit: &HitTestResult) -> Option<NodeRef> {
+        hit.InnerPossiblyPseudoElement().cloned()
     }
     fn DispatchContextMenuEvent(
         &self,

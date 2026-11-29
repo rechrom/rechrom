@@ -5,7 +5,6 @@ use super::*;
 use interaction::adapter::{
     input_event::{ConvertedWebInputEvent, InputEvent, WebGestureEvent},
     native_interaction::{InteractionError, InteractionHost},
-    page_event_handler_node::PageEventHandlerAtomicMoveState,
 };
 use interaction::core::events::web_input_event_conversion::{self as conversion, LocalFrameView};
 use interaction::input::{
@@ -382,16 +381,6 @@ impl InteractionHost for NativeEventHandlerHost {
         Ok(event)
     }
 }
-impl PageEventHandlerAtomicMoveState for NativeEventHandlerHost {
-    fn StatePreservingAtomicMoveInProgress(&self) -> bool {
-        let moving = self
-            .document
-            .borrow()
-            .GetDocument()
-            .StatePreservingAtomicMoveInProgress();
-        moving
-    }
-}
 
 use interaction::adapter::{
     page_event_dispatcher::event_handler_frame_services::{
@@ -399,10 +388,9 @@ use interaction::adapter::{
     },
     page_event_handler_binding::{PageEventHandlerEmbedding, PageEventHandlerSource},
     page_event_handler_frame::{PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient},
-    page_event_handler_hit_test::{
-        PageEventHandlerCoordinates, PageEventHandlerHitResult, PageEventHandlerHitTestLifecycle,
+    page_event_handler_frame::{
+        PageEventHandlerCoordinates, PageEventHandlerHitTestLifecycle,
     },
-    page_event_handler_node::{PageEventHandlerNodeGeometry, PageEventHandlerResidentNodeGeometry},
     page_event_handler_services::EventHandlerTaskRunner,
     page_pointer_hit_test::PagePointerGeometry,
 };
@@ -470,12 +458,6 @@ impl NativeEventHandlerEmbedding {
     }
 }
 impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
-    fn NodeGeometry(&self) -> Rc<dyn PageEventHandlerNodeGeometry> {
-        Rc::new(PageEventHandlerResidentNodeGeometry(self.geometry.clone()))
-    }
-    fn AtomicMoveState(&self) -> Rc<dyn PageEventHandlerAtomicMoveState> {
-        self.host.clone()
-    }
     fn HitTestLifecycle(&self) -> Rc<dyn PageEventHandlerHitTestLifecycle> {
         self.frame.clone()
     }
@@ -550,12 +532,12 @@ impl NativeEventHandlerChrome {
     }
     // Element::DefaultToolTip and the form-control overrides. Validity and
     // FileList remain with their existing owners; this computes no new state.
-    fn DefaultToolTip(&self, result: &PageEventHandlerHitResult) -> Option<String> {
-        let id = result.Native().InnerNode()?.DOMNodeId()?;
+    fn DefaultToolTip(&self, result: &interaction::core::input::event_handler::HitTestResult) -> Option<String> {
+        let id = result.InnerNode()?.DOMNodeId()?;
         let (domain, _) = self.Owners();
         let identity =
             super::local_frame_event_handler::NativeEventHandlerFrame::new(&domain, self.token)
-                .HitNodeFrameIdentity(result.Native().InnerNode()?)?;
+                .HitNodeFrameIdentity(result.InnerNode()?)?;
         let token = domain.EventHandlerFrameToken(&identity)?;
         let document = domain.Document(token)?;
         let control = {
@@ -708,14 +690,13 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
     fn MouseDidMoveOverElement(
         &self,
         location: &HitTestLocation,
-        result: &PageEventHandlerHitResult,
+        result: &interaction::core::input::event_handler::HitTestResult,
     ) {
         let (_, page) = self.Owners();
         let url = result
-            .Native()
             .AbsoluteLinkURL()
             .map(|url| url.GetString().to_owned());
-        if result.Native().GetScrollbar().is_none() && result.Native().InnerNode().is_some() {
+        if result.GetScrollbar().is_none() && result.InnerNode().is_some() {
             let networking = page
                 .native_event_handler_host
                 .prescient_networking
@@ -729,7 +710,7 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
             }
         }
         let mut direction = foundation::TextDirection::kLtr;
-        let mut title = result.Native().Title(&mut direction);
+        let mut title = result.Title(&mut direction);
         if title.is_none() {
             title = self.DefaultToolTip(result);
             direction = foundation::TextDirection::kLtr;
@@ -748,13 +729,11 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
             self.token,
             interaction::output::MouseOverFacts {
                 point: *location.Point(),
-                has_scrollbar: result.Native().GetScrollbar().is_some(),
+                has_scrollbar: result.GetScrollbar().is_some(),
                 inner_node: result
-                    .Native()
                     .InnerNode()
                     .and_then(|node| node.DOMNodeId()),
                 inner_node_or_image_map_image: result
-                    .Native()
                     .InnerNodeOrImageMapImage()
                     .map(|node| node.DOMIdentity()),
                 absolute_link_url: url,
@@ -773,8 +752,8 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
     }
 }
 impl PageEventHandlerCursorClient for NativeEventHandlerChrome {
-    fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &PageEventHandlerHitResult) {
-        self.SelectNativeCursor(location, result.Native());
+    fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &interaction::core::input::event_handler::HitTestResult) {
+        self.SelectNativeCursor(location, result);
     }
     fn CursorUpdateTimerFired(&self) {
         let (domain, page) = self.Owners();

@@ -596,7 +596,7 @@ pub struct PageEventHandlerKeyboard<'listener, 'frame> {
     dispatcher: EventDispatcher<'listener, 'frame>,
     manager: Rc<KeyboardEventManager<'frame>>,
     document: Rc<PageKeyboardDocument<'frame>>,
-    nodes: Rc<super::page_event_handler_node::PageEventHandlerNodes>,
+    nodes: Rc<super::page_event_handler_frame::PageEventHandlerNodes>,
     mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
     result: Rc<RefCell<PageDispatchEventResult>>,
     error: Rc<RefCell<Option<&'static str>>>,
@@ -608,7 +608,7 @@ impl<'listener: 'frame, 'frame> PageEventHandlerKeyboard<'listener, 'frame> {
         current_key: Option<(&KeyEvent, &WebKeyboardEvent)>,
         scroll: Rc<LocalFrameScrollOwners>,
         owners: &super::source_input_managers::ResidentCursorOwners,
-        nodes: Rc<super::page_event_handler_node::PageEventHandlerNodes>,
+        nodes: Rc<super::page_event_handler_frame::PageEventHandlerNodes>,
         focus: Option<Rc<super::page_focus_navigation::PageFocusNavigation>>,
     ) -> Rc<Self> {
         let targets = dispatcher.KeyboardTargets();
