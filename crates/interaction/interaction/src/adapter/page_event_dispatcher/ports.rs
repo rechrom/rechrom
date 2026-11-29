@@ -7,9 +7,9 @@
 use crate::adapter::default_event::DefaultEvent;
 use super::{DispatchEventResult, EventDispatcher as PageEventDispatcher};
 use crate::{
-    adapter::event::{EventProjection, EventProjectionOptions, EventTargetResolver},
+    adapter::event::{EventProjection, EventTargetResolver},
     default_event_handler::{DefaultActivationState, DefaultEventHandler},
-    event::{Event, EventListenerInvocation, EventType},
+    event::{EventListenerInvocation, EventPhase},
     ownership::{IsElement, ReadNode},
     InteractionEffect, InteractionOutput,
 };
@@ -18,8 +18,8 @@ use interaction_event_dispatch::core::{
         event::{EventRef, EventTargetRef},
         event_dispatch_result::DispatchEventResult as NativeResult,
         event_dispatcher::{
-            DispatchAccessibilityCache, DispatchDocument, DispatchFrameView, DispatchPathAccess,
-            DispatchPathRef, EventDispatchHandlingState, EventDispatchHandlingStateRef,
+            DispatchAccessibilityCache, DispatchDocument, DispatchFrameView,
+            EventDispatchHandlingState, EventDispatchHandlingStateRef,
             EventDispatchObserver, EventDispatcher, EventDispatcherContext, NodeDefaultActions,
             ScopedEventQueue, SimulatedEventFactory, SimulatedNodeDefaultActions,
         },
@@ -41,56 +41,34 @@ impl super::super::native_interaction::InteractionDOMEvents for PageEventDispatc
 
     fn Dispatch(
         &self,
-        event: &mut Event,
+        event: EventRef,
         target: u64,
-        options: &EventProjectionOptions,
     ) -> Result<crate::InteractionResult, super::super::native_interaction::InteractionError> {
-        DispatchWithOptions(self, event, target, options)
+        let (result, _) = DispatchNative(self, event, target)?;
+        Ok(result)
     }
 }
 
-pub(super) fn Dispatch(
+/// Node::DispatchEvent of an already created Blink Event at `target` (0 is the
+/// Window): EventDispatcher::DispatchEvent over this frame's path, default
+/// action and listener ports, reporting the result read from that Event.
+fn DispatchNative(
     dispatcher: &PageEventDispatcher<'_, '_>,
-    event: &mut Event,
+    event: EventRef,
     target: u64,
-) -> DispatchEventResult {
-    let result = DispatchWithOptions(
-        dispatcher,
-        event,
-        target,
-        &EventProjectionOptions {
-            timestamp: dispatcher.units.event_dispatch.clock.Now(),
-            view: Some(dispatcher.targets.WindowView()),
-            ..Default::default()
-        },
-    );
-    let Ok(result) = result else {
-        return DispatchEventResult::default();
-    };
-    DispatchEventResult {
-        target_node_id: result.target_node_id,
-        default_prevented: result.default_prevented,
-        propagation_stopped: result.propagation_stopped,
-        default_handled: event.default_handled,
-    }
-}
-
-fn DispatchWithOptions(
-    dispatcher: &PageEventDispatcher<'_, '_>,
-    event: &mut Event,
-    target: u64,
-    options: &EventProjectionOptions,
-) -> Result<crate::InteractionResult, super::super::native_interaction::InteractionError> {
+) -> Result<
+    (crate::InteractionResult, DispatchEventResult),
+    super::super::native_interaction::InteractionError,
+> {
+    let projection = EventProjection::FromCanonical(event);
     let result = super::super::native_interaction::InteractionDOMDispatch::DispatchWithPorts(
-        event,
+        &projection,
         target,
         dispatcher.targets.clone(),
-        options,
-        |projection, event, node| {
+        |projection, node| {
             let ports = PageDispatchPorts {
                 dispatcher,
                 projection,
-                compatibility: event.clone(),
                 handler: DefaultEventHandler::new(dispatcher.Context()),
                 activation: RefCell::new(None),
                 propagation_stopped: Cell::new(false),
@@ -98,7 +76,7 @@ fn DispatchWithOptions(
             let hook = projection.DispatchHook(&ports);
             let scoped_events = PageScopedEvents(dispatcher);
             let context = EventDispatcherContext {
-                paths: &ports,
+                paths: &dispatcher.paths,
                 defaults: &ports,
                 document: &ports,
                 local_events: &ports,
@@ -111,7 +89,6 @@ fn DispatchWithOptions(
             };
             let native = projection.EventRef();
             if target == 0 {
-                projection.AttachPath(event, None);
                 ports.DispatchWindowEvent(node, &native);
                 ports
                     .propagation_stopped
@@ -122,16 +99,23 @@ fn DispatchWithOptions(
             ports.propagation_stopped.get()
         },
     )?;
+    let default_handled = projection.EventRef().borrow().BaseEvent().DefaultHandled();
+    let page_result = DispatchEventResult {
+        target_node_id: result.target_node_id,
+        default_prevented: result.default_prevented,
+        propagation_stopped: result.propagation_stopped,
+        default_handled,
+    };
     if let Some(accumulator) = &dispatcher.input_dispatch_result {
         let previous = accumulator.get();
         accumulator.set(DispatchEventResult {
             target_node_id: result.target_node_id.or(previous.target_node_id),
             default_prevented: previous.default_prevented || result.default_prevented,
             propagation_stopped: previous.propagation_stopped || result.propagation_stopped,
-            default_handled: previous.default_handled || event.default_handled,
+            default_handled: previous.default_handled || default_handled,
         });
     }
-    Ok(result)
+    Ok((result, page_result))
 }
 
 // Source event_dispatcher.cc:88-93 assigns the original retained target;
@@ -215,17 +199,15 @@ pub(super) fn DispatchCloseWatcher(
             let listener = self.dispatcher.listeners.borrow().clone();
             if let Some(listener) = listener {
                 let projection =
-                    EventProjection::FromCanonical(event.clone(), self.dispatcher.targets.clone());
-                let mut binding = projection.BindingEvent();
-                binding.target_node_id = self.id;
-                binding.current_target_node_id = self.id;
+                    EventProjection::FromCanonical(event.clone());
+                let (_, _, phase, capture_listeners) = ListenerStep(self.dispatcher, event);
                 let invocation = EventListenerInvocation {
                     target_node_id: self.id,
                     current_target_node_id: self.id,
-                    phase: binding.phase,
-                    capture_listeners: binding.capture_listeners,
+                    phase,
+                    capture_listeners,
                     focused_node_id: self.dispatcher.units.state.borrow().focused_node_id,
-                    event: &binding,
+                    event,
                 };
                 let result = listener(
                     &invocation,
@@ -251,58 +233,10 @@ pub(super) fn DispatchCanonicalWithResult(
     event: EventRef,
     target: u64,
 ) -> (NativeResult, DispatchEventResult) {
-    let projection = EventProjection::FromCanonical(event, dispatcher.targets.clone());
-    let mut binding = projection.BindingEvent();
-    // Restore only the old enum projection. The canonical subclass, payload,
-    // target and identity remain on the same queued EventRef.
-    binding.r#type = match binding.custom_type.as_str() {
-        "mousemove" => EventType::kMouseMove,
-        "mousedown" => EventType::kMouseDown,
-        "mouseup" => EventType::kMouseUp,
-        "click" => EventType::kClick,
-        "dblclick" => EventType::kDoubleClick,
-        "contextmenu" => EventType::kContextMenu,
-        "mouseenter" => EventType::kMouseEnter,
-        "mouseleave" => EventType::kMouseLeave,
-        "mouseover" => EventType::kMouseOver,
-        "mouseout" => EventType::kMouseOut,
-        "pointermove" => EventType::kPointerMove,
-        "pointerdown" => EventType::kPointerDown,
-        "pointerup" => EventType::kPointerUp,
-        "pointercancel" => EventType::kPointerCancel,
-        "pointerenter" => EventType::kPointerEnter,
-        "pointerleave" => EventType::kPointerLeave,
-        "wheel" => EventType::kWheel,
-        "keydown" => EventType::kKeyDown,
-        "keypress" => EventType::kKeyPress,
-        "keyup" => EventType::kKeyUp,
-        "compositionstart" => EventType::kCompositionStart,
-        "compositionupdate" => EventType::kCompositionUpdate,
-        "compositionend" => EventType::kCompositionEnd,
-        "textInput" => EventType::kTextInput,
-        "beforeinput" => EventType::kBeforeInput,
-        "input" => EventType::kInput,
-        "change" => EventType::kChange,
-        "focus" => EventType::kFocus,
-        "focusin" => EventType::kFocusIn,
-        "blur" => EventType::kBlur,
-        "focusout" => EventType::kFocusOut,
-        "submit" => EventType::kSubmit,
-        "reset" => EventType::kReset,
-        "DOMContentLoaded" => EventType::kDOMContentLoaded,
-        "readystatechange" => EventType::kReadyStateChange,
-        "load" => EventType::kLoad,
-        _ => EventType::kCustom,
+    let Ok((_, result)) = DispatchNative(dispatcher, event.clone(), target) else {
+        return (NativeResult::kNotCanceled, DispatchEventResult::default());
     };
-    let result = dispatcher.Dispatch(&mut binding, target);
-    let native = if result.default_prevented {
-        NativeResult::kCanceledByEventHandler
-    } else if result.default_handled {
-        NativeResult::kCanceledByDefaultEventHandler
-    } else {
-        NativeResult::kNotCanceled
-    };
-    (native, result)
+    (EventTarget::GetDispatchEventResult(event.borrow().BaseEvent()), result)
 }
 
 pub(super) fn DispatchSimulated(
@@ -316,11 +250,10 @@ pub(super) fn DispatchSimulated(
         return Ok(());
     };
     let native = underlying.clone();
-    let projection = EventProjection::FromCanonical(native.clone(), dispatcher.targets.clone());
+    let projection = EventProjection::FromCanonical(native.clone());
     let ports = PageDispatchPorts {
         dispatcher,
         projection: &projection,
-        compatibility: projection.BindingEvent(),
         handler: DefaultEventHandler::new(dispatcher.Context()),
         activation: RefCell::new(None),
         propagation_stopped: Cell::new(false),
@@ -390,10 +323,36 @@ pub(super) fn DispatchDOMActivate(
     result
 }
 
+/// The step EventDispatcher (NodeEventContext / WindowEventContext) set up on
+/// the Event for this listener invocation: target, currentTarget and phase,
+/// and whether only capture listeners run.
+fn ListenerStep(
+    dispatcher: &PageEventDispatcher<'_, '_>,
+    event: &EventRef,
+) -> (u64, u64, EventPhase, bool) {
+    use interaction_event_dispatch::core::dom::events::event::PhaseType;
+    let owner = event.borrow();
+    let base = owner.BaseEvent();
+    let id = |target: Option<EventTargetRef>| {
+        target
+            .as_ref()
+            .and_then(|target| dispatcher.targets.NodeId(target))
+            .unwrap_or(0)
+    };
+    let phase = match base.eventPhase() {
+        PhaseType::kNone => EventPhase::kNone,
+        PhaseType::kCapturingPhase => EventPhase::kCapturing,
+        PhaseType::kAtTarget => EventPhase::kAtTarget,
+        PhaseType::kBubblingPhase => EventPhase::kBubbling,
+    };
+    let capture = base.eventPhase() == PhaseType::kCapturingPhase
+        || base.FireOnlyCaptureListenersAtTarget();
+    (id(base.target()), id(base.currentTarget()), phase, capture)
+}
+
 struct PageDispatchPorts<'scope, 'listener, 'frame> {
     dispatcher: &'scope PageEventDispatcher<'listener, 'frame>,
     projection: &'scope EventProjection,
-    compatibility: Event,
     handler: DefaultEventHandler<'scope>,
     // This per-dispatch owner preserves the exact preactivation state across
     // listener reentry. The source token below neither copies nor replaces it.
@@ -408,24 +367,21 @@ impl PageDispatchPorts<'_, '_, '_> {
             .NodeId(target)
             .expect("retained Page target")
     }
-    fn Event(&self) -> Event {
-        let mut event = self.compatibility.clone();
-        self.projection.SyncTo(&mut event);
-        event
-    }
     fn Invoke(&self) {
         // Clone the callback before entering it; no listener slot, DOM, Event,
         // or state borrow survives synchronous JavaScript/nested dispatch.
         let Some(listener) = self.dispatcher.listeners.borrow().clone() else {
             return;
         };
-        let event = self.Event();
+        let event = self.projection.EventRef();
+        let (target_node_id, current_target_node_id, phase, capture_listeners) =
+            ListenerStep(self.dispatcher, &event);
         let focused_node_id = self.dispatcher.units.state.borrow().focused_node_id;
         let invocation = EventListenerInvocation {
-            target_node_id: event.target_node_id,
-            current_target_node_id: event.current_target_node_id,
-            phase: event.phase,
-            capture_listeners: event.capture_listeners,
+            target_node_id,
+            current_target_node_id,
+            phase,
+            capture_listeners,
             focused_node_id,
             event: &event,
         };
@@ -435,18 +391,6 @@ impl PageDispatchPorts<'_, '_, '_> {
             &self.dispatcher.emit,
         );
         self.projection.ApplyListenerResult(result);
-    }
-}
-
-impl DispatchPathAccess for PageDispatchPorts<'_, '_, '_> {
-    fn InitEventPath(&self, node: &EventTargetRef, event: &EventRef) -> DispatchPathRef {
-        let path = self.dispatcher.paths.InitEventPath(node, event);
-        self.projection
-            .AttachPath(&self.compatibility, Some(path.clone()));
-        path
-    }
-    fn EventTargetRespectingTargetRules(&self, node: &EventTargetRef) -> EventTargetRef {
-        self.dispatcher.paths.EventTargetRespectingTargetRules(node)
     }
 }
 
@@ -645,17 +589,7 @@ impl EventDispatchObserver for PageDispatchPorts<'_, '_, '_> {
 }
 impl MouseNestedDispatch for PageDispatchPorts<'_, '_, '_> {
     fn DispatchEvent(&self, node: EventTargetRef, event: MouseEvent) -> NativeResult {
-        let projection =
-            EventProjection::FromCanonical(EventRef::new(event), self.dispatcher.targets.clone());
-        let mut binding = projection.BindingEvent();
-        let result = self.dispatcher.Dispatch(&mut binding, self.NodeId(&node));
-        if result.default_prevented {
-            NativeResult::kCanceledByEventHandler
-        } else if result.default_handled {
-            NativeResult::kCanceledByDefaultEventHandler
-        } else {
-            NativeResult::kNotCanceled
-        }
+        DispatchCanonical(self.dispatcher, EventRef::new(event), self.NodeId(&node))
     }
     fn Now(&self) -> TimeTicks {
         self.dispatcher.units.event_dispatch.clock.Now()

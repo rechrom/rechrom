@@ -2,4 +2,4 @@
 //!
 //! DOM freezes tree/slot facts; the translated EventPath owns dispatch contexts
 //! and composedPath filtering. This adapter retains no independent path.
-pub use super::event::{EventDispatchState, EventPath};
+pub use interaction_event_dispatch::core::dom::events::event_path::EventPath;

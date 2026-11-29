@@ -566,7 +566,7 @@ impl PageInteraction {
                     return;
                 };
                 synthetic_listeners.WithScriptRuntime(&synthetic_engine, runtime, |scoped| {
-                    scoped.DispatchDOMEvent(event, id, &synthetic_document);
+                    scoped.DispatchEventForBindings(event, id, &synthetic_document);
                     let transaction = synthetic_transaction.borrow().clone();
                     if let Some(transaction) = transaction {
                         transaction(scoped, &synthetic_document);

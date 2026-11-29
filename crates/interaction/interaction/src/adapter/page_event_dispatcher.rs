@@ -31,7 +31,7 @@ use super::{
 use crate::{
     editing_owners::PageEditingOwners,
     event::{
-        Event, EventListenerDispatcher, EventListenerInterestRef,
+        EventListenerDispatcher, EventListenerInterestRef,
     },
     focus_controller::FocusController,
     input_type::InputTypeContext,
@@ -1761,6 +1761,11 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         self.DispatchCanonicalEventTarget(target, event)
     }
 
+    /// Dispatches an already created Blink Event at `target`.
+    pub(crate) fn DispatchNative(&self, target: u64, event: EventRef) -> NativeDispatchEventResult {
+        ports::DispatchCanonical(self, event, target)
+    }
+
     fn DispatchCanonicalEventTarget(
         &self,
         target: &EventTargetRef,
@@ -2233,10 +2238,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             Ok(())
         }
     }
-    pub fn Dispatch(&self, event: &mut Event, target: u64) -> DispatchEventResult {
-        ports::Dispatch(self, event, target)
-    }
-
     pub fn SetElementUnderMouseAndDispatchBoundaryEvents(
         &self,
         pointer: &crate::core::input::pointer_event_manager::MousePointerEventManager,

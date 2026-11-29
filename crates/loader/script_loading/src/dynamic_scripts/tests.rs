@@ -103,7 +103,16 @@ fn run(
                 if !focus {
                     return;
                 }
-                let event = MakeSyntheticEvent(EventType::kFocus, id);
+                use interaction::dispatch::core::dom::events::event::{
+                    Bubbles, Cancelable, ComposedMode, Event, EventRef,
+                };
+                let event = EventRef::new(Event::new(
+                    "focus",
+                    Bubbles::kNo,
+                    Cancelable::kNo,
+                    ComposedMode::kComposed,
+                    interaction::input::base::time::time::TimeTicks::FromInternalValue(1),
+                ));
                 DOMJavaScriptBindings::DispatchEventListenersScoped(
                     &focus_bindings,
                     &EventListenerInvocation {

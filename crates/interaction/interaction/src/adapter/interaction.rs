@@ -6,7 +6,7 @@ pub use super::interaction_contract::{
     InteractionState,
 };
 use crate::{
-    event::{Event, EventListenerDispatcher, EventListenerInterestRef},
+    event::{EventListenerDispatcher, EventListenerInterestRef},
     event_dispatcher::EventDispatcher,
     input_event::*,
     ownership::{InteractionDOMMutationEmitter, InteractionDocument, ReadNode},
@@ -1837,20 +1837,40 @@ impl<'a> Interaction<'a> {
     }
 
     // cpp: interaction/interaction_engine.cc:237-244
-    pub fn DispatchDOMEvent(
+    /// The frame's EventDispatchUnit clock, for an embedder that creates a
+    /// Blink Event (its timestamp) before handing it to DispatchNativeDOMEvent.
+    pub fn EventClock(
         &self,
-        event: &mut Event,
+    ) -> Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock> {
+        self.units.event_dispatch.clock.clone()
+    }
+
+    /// Node::DispatchEvent of a Blink Event the embedder created for a
+    /// user-agent event (resource load/error, selectionchange, scroll):
+    /// EventTarget::DispatchEvent marks it trusted, then the frame's
+    /// EventDispatcher dispatches that same Event.
+    pub fn DispatchNativeDOMEvent(
+        &self,
+        event: interaction_event_dispatch::core::dom::events::event::EventRef,
         target: u64,
         document: &InteractionDocument,
-    ) -> InteractionResult {
+    ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult
+    {
+        event.borrow_mut().BaseEventMut().SetTrusted(true);
+        self.DispatchEventForBindings(event, target, document)
+    }
+
+    /// EventTarget::dispatchEventForBindings: a script's own Event, already
+    /// marked untrusted by the bindings, dispatched at `target`.
+    pub fn DispatchEventForBindings(
+        &self,
+        event: interaction_event_dispatch::core::dom::events::event::EventRef,
+        target: u64,
+        document: &InteractionDocument,
+    ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult
+    {
         let _emit_state = self.ExitGuard();
-        let result = self.Dispatcher(document, None).Dispatch(event, target);
-        InteractionResult {
-            target_node_id: result.target_node_id,
-            default_prevented: result.default_prevented,
-            propagation_stopped: result.propagation_stopped,
-            input_result: None,
-        }
+        self.Dispatcher(document, None).DispatchNative(target, event)
     }
 }
 

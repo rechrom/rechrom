@@ -1,6 +1,6 @@
 //! Optional JavaScript/Web API runtime used by LoaderEngine's loading scheduler.
 use super::*;
-use interaction::event::{EventListenerInvocation, EventType, MakeSyntheticEvent};
+use interaction::event::{EventListenerInvocation, EventType};
 use javascript::script_engine::ScriptExecutor;
 use loader::{
     dynamic_scripts::DynamicScriptTasks, script_scheduler::ScriptScheduler, LoaderScriptServices,
@@ -340,12 +340,18 @@ impl PageScripts {
             if !exists {
                 continue;
             }
-            let mut event = MakeSyntheticEvent(EventType::kCustom, target);
-            event.custom_type = "scroll".into();
-            event.bubbles = is_document;
-            event.cancelable = false;
-            event.composed = false;
             let engine = self.Engine();
+            // Source scroll_event_dispatch: the Document's scroll event is
+            // Event::CreateBubble(kScroll), an element's Event::Create(kScroll).
+            let event = {
+                use ::interaction::dispatch::core::dom::events::event::{Event, EventRef};
+                let clock = engine.EventClock();
+                EventRef::new(if is_document {
+                    Event::CreateBubble("scroll", clock.as_ref())
+                } else {
+                    Event::CreateWithType("scroll", clock.as_ref())
+                })
+            };
             let realm = self.script.borrow().Realm().clone();
             let mut script = self.script.borrow_mut();
             let runtime = RefCell::new(script.RuntimeMut());
@@ -368,8 +374,8 @@ impl PageScripts {
                     )
                 },
             );
-            engine.WithScopedListeners(listeners).DispatchDOMEvent(
-                &mut event,
+            engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
+                event,
                 target,
                 &self.owners.document.Handle(),
             );
