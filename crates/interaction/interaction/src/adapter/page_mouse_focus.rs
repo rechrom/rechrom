@@ -9,7 +9,7 @@ use super::{
     page_event_dispatcher::MouseFrameGeometryRef, page_focus_controller::FocusController,
 };
 use crate::{
-    editing_owners::{PageEditingOwners, SyntheticEventDispatcher},
+    editing_owners::PageEditingOwners,
     input_type::IsTextField,
     ownership::InteractionDocument,
 };
@@ -60,7 +60,6 @@ impl<'a> PageMouseFocus<'a> {
         state: Rc<RefCell<dom::UserInteractionState>>,
         editor: Rc<PageEditingOwners>,
         selections: Rc<SelectionState>,
-        dispatch: SyntheticEventDispatcher<'a>,
         default_action_state: Rc<crate::input_type::DefaultActionState>,
         frame: Option<MouseFrameGeometryRef>,
         focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
@@ -73,7 +72,6 @@ impl<'a> PageMouseFocus<'a> {
             document.clone(),
             state.clone(),
             editor.clone(),
-            dispatch,
             default_action_state,
             focus_services,
         )

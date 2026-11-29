@@ -184,10 +184,20 @@ pub trait FocusDocumentEventTarget {
     fn FocusEvents(
         &self,
     ) -> Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch>;
-    fn Dispatch(
+    /// The destination Document creates and dispatches the Blink FocusEvent
+    /// (its own targets resolve `target` and `related_target`), with the
+    /// current script call's listener invoker when one is lent.
+    fn DispatchElementFocusEvent(
         &self,
-        event: &mut crate::event::Event,
         target: u64,
+        event_type: &'static str,
+        related_target: Option<u64>,
+        focus_type: interaction_focus::public::mojom::input::focus_type::FocusType,
+        listeners: Option<crate::event::EventListenerDispatcher<'_>>,
+    );
+    fn DispatchWindowFocusEvent(
+        &self,
+        event_type: &'static str,
         listeners: Option<crate::event::EventListenerDispatcher<'_>>,
     );
 }

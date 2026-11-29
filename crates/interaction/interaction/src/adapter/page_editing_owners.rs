@@ -3,7 +3,6 @@
 //! identity remains owned by LayoutNG's retained SelectionState.
 
 use crate::{
-    event::{Event, EventType, MakeSyntheticEvent},
     ownership::{
         HasAttribute, InteractionDOMMutationEmitter, InteractionDocument, IsElement, ReadNode,
     },
@@ -13,7 +12,6 @@ use foundation::unicode::WordBoundaryRange;
 use interaction_editing::core::editing::commands::typing_command::NormalizeTextForInsertionBorrowed;
 use std::borrow::Cow;
 use std::rc::Rc;
-pub type SyntheticEventDispatcher<'a> = Rc<dyn Fn(&mut Event, u64) + 'a>;
 pub use layout::editing::TextCaret;
 pub use layout::editing::{Selection, SelectionState};
 
@@ -56,7 +54,9 @@ impl PageEditingOwners {
         select_inserted: bool,
         composing: bool,
         emit: &InteractionDOMMutationEmitter,
-        dispatch: &SyntheticEventDispatcher<'_>,
+        // Dispatches the input event for the inserted text (the caller's
+        // Editor / InputMethodController creates the Blink InputEvent).
+        dispatch_input: &dyn Fn(u64, &[u16]),
     ) -> Option<(dom::range::DOMBoundaryPoint, dom::range::DOMBoundaryPoint)> {
         if !IsTextControl(document, id)
             || HasAttribute(document, id, "disabled")
@@ -117,17 +117,7 @@ impl PageEditingOwners {
             bool_value: true,
             ..Default::default()
         });
-        let mut input = MakeSyntheticEvent(EventType::kInput, id);
-        input.data_utf16 = Some(Some(Rc::from(replacement.as_ref())));
-        input.text = String::from_utf16_lossy(replacement.as_ref());
-        input.input_type = if composing {
-            "insertCompositionText"
-        } else {
-            "insertText"
-        }
-        .into();
-        input.is_composing = composing;
-        dispatch(&mut input, id);
+        dispatch_input(id, replacement.as_ref());
         ReadNode(document, id, |document, _, control| {
             Some((
                 document.TextControlInnerEditorPosition(control, start)?,

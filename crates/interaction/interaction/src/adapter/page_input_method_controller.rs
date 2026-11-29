@@ -10,7 +10,7 @@ use super::{
     page_event_dispatcher::{DispatchEventResult, EventDispatcher},
 };
 use crate::{
-    editing_owners::{PageEditingOwners, Selection, SelectionState, SyntheticEventDispatcher},
+    editing_owners::{PageEditingOwners, Selection, SelectionState},
     input_event::{CompositionEvent, CompositionEventType, TextInputEvent},
     ownership::{InteractionDOMMutationEmitter, InteractionDocument, ReadNode},
 };
@@ -755,15 +755,10 @@ impl PageCompositionCommands<'_, '_, '_> {
         }
         let composing = composition != TextCompositionType::kTextCompositionNone;
         let dispatcher = self.dispatcher;
-        let dispatch: SyntheticEventDispatcher<'_> = Rc::new(move |event, target| {
-            let data = event
-                .data_utf16
-                .as_ref()
-                .and_then(|data| data.clone())
-                .unwrap_or_else(|| Rc::from(event.text.encode_utf16().collect::<Vec<_>>()));
+        let dispatch = move |target: u64, data: &[u16]| {
             dispatcher.CompositionDispatchInput(
                 target,
-                &data,
+                data,
                 if composing {
                     InputType::kInsertCompositionText
                 } else if input_type != InputType::kNone {
@@ -773,7 +768,7 @@ impl PageCompositionCommands<'_, '_, '_> {
                 },
                 composing,
             );
-        });
+        };
         *self.ending.borrow_mut() = self.selection.editor.InsertImeText(
             &self.document,
             root,

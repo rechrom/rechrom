@@ -1910,20 +1910,31 @@ impl super::page_focus_navigation::FocusDocumentEventTarget for FocusDocumentEve
     ) -> Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch> {
         Rc::new(self.engine.Dispatcher(&self.document, None))
     }
-    fn Dispatch(
+    fn DispatchElementFocusEvent(
         &self,
-        event: &mut crate::event::Event,
         target: u64,
+        event_type: &'static str,
+        related_target: Option<u64>,
+        focus_type: interaction_focus::public::mojom::input::focus_type::FocusType,
         listeners: Option<crate::event::EventListenerDispatcher<'_>>,
     ) {
-        if let Some(listeners) = listeners {
-            self.engine.WithScopedListeners(listeners).DispatchDOMEvent(
-                event,
-                target,
-                &self.document,
-            );
-        } else {
-            self.engine.DispatchDOMEvent(event, target, &self.document);
-        }
+        use interaction_focus::core::page::focus_controller::FocusEventDispatch;
+        let engine = self.engine.WithOptionalScopedListeners(listeners);
+        let _emit_state = engine.ExitGuard();
+        engine
+            .Dispatcher(&self.document, None)
+            .DispatchElementFocusEvent(target, event_type, related_target, focus_type);
+    }
+    fn DispatchWindowFocusEvent(
+        &self,
+        event_type: &'static str,
+        listeners: Option<crate::event::EventListenerDispatcher<'_>>,
+    ) {
+        use interaction_focus::core::page::focus_controller::FocusEventDispatch;
+        let engine = self.engine.WithOptionalScopedListeners(listeners);
+        let _emit_state = engine.ExitGuard();
+        engine
+            .Dispatcher(&self.document, None)
+            .DispatchWindowFocusEvent(event_type);
     }
 }

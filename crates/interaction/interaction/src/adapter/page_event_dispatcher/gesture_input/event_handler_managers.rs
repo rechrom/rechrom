@@ -433,17 +433,12 @@ impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
                     "FocusController LocalFrame owner",
                 ));
             }
-            let nested = self.dispatcher.clone();
-            let dispatch: SyntheticEventDispatcher<'_> = Rc::new(move |event, id| {
-                nested.Dispatch(event, id);
-            });
             let ports = crate::adapter::page_mouse_focus::PageMouseFocus::new(
                 self.dispatcher.document.clone(),
                 self.dispatcher.targets.clone(),
                 self.dispatcher.units.state.clone(),
                 self.dispatcher.units.editing.editor.clone(),
                 self.dispatcher.units.editing.selections.clone(),
-                dispatch,
                 self.dispatcher.units.default_actions.default_action_state.clone(),
                 self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone(),
                 self.dispatcher.focus_services.clone(),

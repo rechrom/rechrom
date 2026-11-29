@@ -400,15 +400,10 @@ impl<'listener: 'frame, 'frame> EditorCommands<ImeTypingSelection>
         };
         if let Some(control) = source.Control(selection) {
             let dispatcher = &self.context.dispatcher;
-            let dispatch: SyntheticEventDispatcher<'_> = Rc::new(move |event, target| {
-                let data = event
-                    .data_utf16
-                    .as_ref()
-                    .and_then(Clone::clone)
-                    .unwrap_or_else(|| Rc::from(event.text.encode_utf16().collect::<Vec<_>>()));
+            let dispatch = move |target: u64, data: &[u16]| {
                 dispatcher.CompositionDispatchInput(
                     target,
-                    &data,
+                    data,
                     if composing {
                         InputType::kInsertCompositionText
                     } else {
@@ -416,7 +411,7 @@ impl<'listener: 'frame, 'frame> EditorCommands<ImeTypingSelection>
                     },
                     composing,
                 );
-            });
+            };
             return self
                 .commands
                 .selection
