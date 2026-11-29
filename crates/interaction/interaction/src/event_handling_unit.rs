@@ -53,6 +53,9 @@ use crate::core::input::event_handler::{
     EventHandler, EventHandlerManagers, EventHandlerMembers, EventHandlerTaskRunner,
     EventHandlerTimers,
 };
+use crate::event_handling_unit::event_handler_frame::{
+    PageEventHandlerFrame, PageEventHandlerFrameOwners, RequiredEventHandlerPort,
+};
 use crate::InteractionFrameId;
 
 /// One LocalFrame's EventHandler owners.
@@ -88,6 +91,10 @@ pub(crate) struct FrameEventHandling {
     /// The frame dispatcher's operations those members still run on, with
     /// their per-input failure sinks; constructed once with the members.
     operations: RefCell<Option<Rc<PageEventHandlerOperations>>>,
+    /// EventHandler's LocalFrame (its `EventHandlerFrame` and
+    /// `EventHandlerHitTest`), constructed once per frame Document and
+    /// replaced only with one of its owners.
+    local_frame: RefCell<Option<Rc<PageEventHandlerFrame>>>,
 }
 
 impl FrameEventHandling {
@@ -103,7 +110,24 @@ impl FrameEventHandling {
             handler: RefCell::new(None),
             managers: RefCell::new(None),
             operations: RefCell::new(None),
+            local_frame: RefCell::new(None),
         }
+    }
+
+    /// The frame's LocalFrame over these owners: the one already
+    /// constructed when they are the same, else a new one.
+    pub(crate) fn LocalFrame(
+        &self,
+        owners: PageEventHandlerFrameOwners,
+    ) -> Result<Rc<PageEventHandlerFrame>, RequiredEventHandlerPort> {
+        if let Some(frame) = self.local_frame.borrow().as_ref() {
+            if frame.IsConstructedWith(&owners) {
+                return Ok(frame.clone());
+            }
+        }
+        let frame = PageEventHandlerFrame::new(owners)?;
+        *self.local_frame.borrow_mut() = Some(frame.clone());
+        Ok(frame)
     }
 
     /// LocalFrame::GetTaskRunner(TaskType::kUserInteraction) became

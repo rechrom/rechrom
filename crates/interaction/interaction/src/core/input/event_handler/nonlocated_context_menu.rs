@@ -115,15 +115,14 @@ impl<'scope> NonLocatedEventHandler<NodeRef> for NonLocatedHandler<'_, 'scope> {
         self.handler.Frame(self.turn).HitTesting().HasView()
     }
     fn IsOutermostMainFrame(&self) -> bool {
-        self.handler.Frame(self.turn).LocalFrameRoot().IsOutermostMainFrame()
+        self.handler.Frame(self.turn).LocalFrameRoot(self.turn).IsOutermostMainFrame()
     }
     fn UpdateStyleAndLayoutForContextMenu(&self) {
         self.handler.Frame(self.turn).UpdateStyleAndLayoutForContextMenu();
     }
     fn UpdateHoverActiveState(&self, focused: Option<NodeRef>) {
-        self.handler.Frame(self.turn)
-            .HitTesting()
-            .UpdateHoverActiveState(true, true, focused);
+        self.handler
+            .UpdateDocumentHoverActiveState(self.turn, true, true, focused);
     }
     fn SendContextMenuEvent(
         &self,

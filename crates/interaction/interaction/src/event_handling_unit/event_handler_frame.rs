@@ -1,11 +1,15 @@
-//! Call-scoped EventHandler frame projection over live LocalFrame owners.
+//! EventHandler's LocalFrame over live frame owners, constructed once per
+//! frame Document (`FrameEventHandling::LocalFrame`).
 //! Source: core/input/event_handler.h:77-101,282-288; event_handler.cc:
 //! 899-930,960-967,1002-1068,1102-1133,1208-1245,1278-1286,1319-1339,
 //! 1563-1640,2184-2223,2615-2631,2680-2690.
 //!
 //! Browser supplies only typed frame/client leaves. Handler, hit testing, DOM
 //! identity, capabilities and retained state are assembled here. In particular
-//! no callback has broad access to Page or a mutable DOM/Layout engine.
+//! no callback has broad access to Page or a mutable DOM/Layout engine. The
+//! frame holds no input state: other frames, the frame's dispatcher and its
+//! Document's hover state are reached through the input's turn
+//! (`EventHandlerTurn`), which every method that needs them takes.
 //!
 //! EventHandler's nodes and results are interaction_hit_testing's concrete
 //! Node and HitTestResult; `PageEventHandlerNodes` only names the dispatch
@@ -19,24 +23,24 @@ use crate::{
 use crate::{
     core::input::event_handler::{
         EventHandler, EventHandlerFrame, EventHandlerHitTest, EventHandlerScrollbar,
-        HitTestResult, NodeRef,
+        EventHandlerTurn, HitTestResult, NodeRef,
     },
     ownership::InteractionDocument,
 };
 use foundation::{gfx, PhysicalOffset, PhysicalRect, PhysicalSize};
+use interaction_default::core::page::autoscroll_controller::{
+    AutoscrollController, AutoscrollControllerState, AutoscrollFrame,
+};
 use interaction_event_dispatch::core::{
     dom::events::event::EventTargetRef, events::ui_event::InputDeviceCapabilitiesRef,
 };
 use interaction_hit_testing::core::layout::{
-    hit_test_location::HitTestLocation, hit_test_request::RequestType,
-    hit_test_result::HitTestResultRequest,
+    hit_test_location::HitTestLocation, hit_test_result::HitTestResultRequest,
 };
 use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_mouse_event::WebMouseEvent,
 };
-use std::{
-    rc::{Rc, Weak},
-};
+use std::rc::Rc;
 
 /// A child-frame query preserves the distinction between no embedded view and
 /// a remote view. A remote frame is not treated as a missing local frame.
@@ -64,18 +68,17 @@ pub trait PageEventHandlerFrameDomain {
     fn IsDescendantOf(&self, identity: &Rc<()>) -> bool;
     fn SubframeForTarget(&self, target: &EventTargetRef) -> PageEventHandlerSubframe;
 }
-/// The interaction binder owns the call-scoped handler cache. Browser's frame
-/// domain carries only stable frame facts, never these manager bindings.
+/// The input's facade services the frame interfaces of EventHandler's
+/// members read (`frame_interfaces`): each frame's dispatcher bound to the
+/// input, the input's modifiers and key, and the frame's Page activity,
+/// cursor visibility and LocalFrame domain.
 pub trait PageEventHandlerFrameRegistry<'scope> {
     fn FrameForIdentity(
         &self,
         identity: &Rc<()>,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
-    fn NodeForTarget(&self, target: &EventTargetRef) -> Option<NodeRef>;
-    fn EventTarget(&self, node: &NodeRef) -> Option<EventTargetRef>;
-    fn OwnerElementForFrame(&self, identity: &Rc<()>) -> Option<EventTargetRef>;
     /// The input this registry binds frames for.
-    fn Turn(&self) -> &dyn crate::core::input::event_handler::EventHandlerTurn<'scope>;
+    fn Turn(&self) -> &dyn EventHandlerTurn<'scope>;
     /// The frame's facade dispatcher bound to this input (the frame is
     /// bound first; a frame that cannot be bound ends the input).
     fn InputDispatcher(
@@ -108,120 +111,128 @@ pub trait PageEventHandlerFrameInputClient {
     fn NotifyUserActivation(&self);
     fn SetCaretBlinkingSuspended(&self, suspended: bool);
 }
-pub trait PageEventHandlerFrameInput: PageEventHandlerFrameInputClient {
-    fn HandleMouseMoveForMiddleClickAutoscroll(&self, event: &WebMouseEvent);
-    fn HandleMouseReleaseForMiddleClickAutoscroll(&self, middle_button: bool);
-    fn StartMiddleClickAutoscroll(
-        &self,
-        scrollable: Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>,
-        position: interaction_input::public::common::input::web_pointer_properties::PointF,
-        screen_position: interaction_input::public::common::input::web_pointer_properties::PointF,
-    );
-}
-/// Source ChromeClient, AnchorElementInteractionTracker and MenuSafeTriangle
-/// calls remain synchronous, including calls made after a listener reenters.
-pub trait PageEventHandlerFrameChrome {
+/// Required ChromeClient notifications. The embedding publishes its actual
+/// typed client effects. Source ChromeClient calls remain synchronous,
+/// including calls made after a listener reenters.
+pub trait PageEventHandlerChromeClient {
     fn WillDispatchPointerDown(&self, target: &EventTargetRef);
     fn DidDispatchMouseDown(&self, target: &EventTargetRef);
-    fn MouseDidMoveOverElement(
-        &self,
-        location: &HitTestLocation,
-        result: &HitTestResult,
-    );
+    fn MouseDidMoveOverElement(&self, location: &HitTestLocation, result: &HitTestResult);
     fn ClearToolTip(&self);
-    fn AnchorTrackerOnMouseMove(&self, event: &WebMouseEvent);
-    fn RecheckMenuSafeTriangle(&self);
+}
+pub trait PageEventHandlerCursorClient {
     fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &HitTestResult);
     fn CursorUpdateTimerFired(&self);
 }
-pub struct PageEventHandlerFrameServices<'scope> {
-    pub domain: Option<Rc<dyn PageEventHandlerFrameDomain + 'scope>>,
-    pub registry: Option<Rc<dyn PageEventHandlerFrameRegistry<'scope> + 'scope>>,
-    pub input: Option<Rc<dyn PageEventHandlerFrameInput + 'scope>>,
-    pub chrome: Option<Rc<dyn PageEventHandlerFrameChrome + 'scope>>,
+
+/// The owners one frame's LocalFrame is constructed over; a frame whose
+/// owners change (a new Document, embedding, EventHandler or resident
+/// geometry) constructs a new one.
+pub struct PageEventHandlerFrameOwners {
+    pub embedding: Rc<dyn crate::event_handling_unit::event_handler_binding::PageEventHandlerEmbedding>,
+    pub document: InteractionDocument,
+    pub targets: Rc<DomEventTargets>,
+    pub geometry: Rc<dyn PagePointerGeometry>,
+    pub controls: Rc<PagePointerScrollControlOwners>,
+    pub handler: Rc<EventHandler>,
+    /// The Page's AutoscrollController state (the local root's).
+    pub autoscroll: Rc<AutoscrollControllerState>,
+    pub mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
 }
-pub struct PageEventHandlerFrame<'scope> {
-    domain: Rc<dyn PageEventHandlerFrameDomain + 'scope>,
-    registry: Weak<dyn PageEventHandlerFrameRegistry<'scope> + 'scope>,
-    input: Rc<dyn PageEventHandlerFrameInput + 'scope>,
-    chrome: Rc<dyn PageEventHandlerFrameChrome + 'scope>,
-    hit: PageEventHandlerHitTest<'scope>,
+impl PageEventHandlerFrameOwners {
+    fn Same(&self, other: &Self) -> bool {
+        Rc::as_ptr(&self.embedding) as *const () == Rc::as_ptr(&other.embedding) as *const ()
+            && Rc::ptr_eq(&self.document, &other.document)
+            && Rc::ptr_eq(&self.targets, &other.targets)
+            && Rc::as_ptr(&self.geometry) as *const () == Rc::as_ptr(&other.geometry) as *const ()
+            && Rc::ptr_eq(&self.controls, &other.controls)
+            && Rc::ptr_eq(&self.handler, &other.handler)
+            && Rc::ptr_eq(&self.autoscroll, &other.autoscroll)
+            && Rc::ptr_eq(&self.mouse, &other.mouse)
+    }
+}
+
+/// One LocalFrame as EventHandler names it (`EventHandlerFrame`).
+pub struct PageEventHandlerFrame {
+    owners: PageEventHandlerFrameOwners,
+    domain: Rc<dyn PageEventHandlerFrameDomain>,
+    input: Rc<dyn PageEventHandlerFrameInputClient>,
+    chrome: Rc<dyn PageEventHandlerChromeClient>,
+    cursor: Rc<dyn PageEventHandlerCursorClient>,
+    middle_click_frame: Option<Rc<dyn AutoscrollFrame>>,
+    hit: PageEventHandlerHitTest,
     nodes: Rc<PageEventHandlerNodes>,
-    document: InteractionDocument,
-    /// The frame's own EventHandler (its EventHandlingUnit entry).
-    handler: Rc<EventHandler>,
-    self_: Weak<Self>,
 }
-impl<'scope> PageEventHandlerFrame<'scope> {
-    /// The frame's LocalFrame for one input, over the frame's own
-    /// EventHandler; every leaf is required.
-    pub fn Assemble(
-        services: PageEventHandlerFrameServices<'scope>,
-        hit: PageEventHandlerHitTest<'scope>,
-        nodes: Rc<PageEventHandlerNodes>,
-        document: InteractionDocument,
-        handler: Rc<EventHandler>,
-    ) -> Result<Rc<Self>, RequiredEventHandlerPort> {
-        let domain = services
-            .domain
-            .ok_or(RequiredEventHandlerPort::FrameDomain)?;
-        let registry = services
-            .registry
-            .ok_or(RequiredEventHandlerPort::FrameRegistry)?;
-        let input = services.input.ok_or(RequiredEventHandlerPort::FrameInput)?;
-        let chrome = services
-            .chrome
-            .ok_or(RequiredEventHandlerPort::FrameChrome)?;
-        assert!(Rc::ptr_eq(&document, &nodes.Targets().DocumentOwner()));
-        let frame = Rc::new_cyclic(|self_| Self {
-            domain,
-            registry: Rc::downgrade(&registry),
-            input,
-            chrome,
+impl PageEventHandlerFrame {
+    /// The frame's LocalFrame over its owners; every leaf is required.
+    pub fn new(owners: PageEventHandlerFrameOwners) -> Result<Rc<Self>, RequiredEventHandlerPort> {
+        let embedding = &owners.embedding;
+        let middle_click_frame = embedding.MiddleClickAutoscrollFrame();
+        if foundation::RuntimeEnabledFeatures::MiddleClickAutoscrollEnabled()
+            && middle_click_frame.is_none()
+        {
+            return Err(RequiredEventHandlerPort::MiddleClickAutoscroll);
+        }
+        let nodes = PageEventHandlerNodes::new(owners.targets.clone(), owners.geometry.clone());
+        assert!(Rc::ptr_eq(&owners.document, &nodes.Targets().DocumentOwner()));
+        let hit = PageEventHandlerHitTest {
+            geometry: owners.geometry.clone(),
+            lifecycle: embedding.HitTestLifecycle(),
+            coordinates: embedding.Coordinates(),
+            controls: owners.controls.clone(),
+        };
+        Ok(Rc::new(Self {
+            domain: embedding.FrameDomain(),
+            input: embedding.FrameInputClient(),
+            chrome: embedding.ChromeClient(),
+            cursor: embedding.CursorClient(),
+            middle_click_frame,
             hit,
             nodes,
-            document,
-            handler,
-            self_: self_.clone(),
-        });
-        Ok(frame)
+            owners,
+        }))
     }
-    fn Frame(
+    /// Whether this frame was constructed over these owners.
+    pub fn IsConstructedWith(&self, owners: &PageEventHandlerFrameOwners) -> bool {
+        self.owners.Same(owners)
+    }
+    pub fn Nodes(&self) -> &Rc<PageEventHandlerNodes> {
+        &self.nodes
+    }
+    /// The EventTarget of a node of any local frame, named by the node's
+    /// own frame (binding it to the input first).
+    fn NodeTarget<'scope>(
         &self,
-        identity: &Rc<()>,
-    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        if Rc::ptr_eq(identity, &self.domain.Identity()) {
-            Some(self.self_.upgrade().expect("live frame binding"))
-        } else {
-            self.registry
-                .upgrade()
-                .expect("interaction binder retains the frame registry")
-                .FrameForIdentity(identity)
+        turn: &dyn EventHandlerTurn<'scope>,
+        node: &NodeRef,
+    ) -> Option<EventTargetRef> {
+        if self.nodes.OwnsNode(node) {
+            return self.nodes.EventTarget(node);
         }
+        let identity = self.domain.HitNodeFrameIdentity(node)?;
+        turn.TryFrame(&identity)?.EventTarget(node)
     }
-    fn Subframe(&self, node: Option<&NodeRef>) -> PageEventHandlerSubframe {
-        let Some(target) = node.and_then(|node| {
-            self.registry
-                .upgrade()
-                .expect("interaction binder retains the frame registry")
-                .EventTarget(node)
-        }) else {
+    fn Subframe<'scope>(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        node: Option<&NodeRef>,
+    ) -> PageEventHandlerSubframe {
+        let Some(target) = node.and_then(|node| self.NodeTarget(turn, node)) else {
             return PageEventHandlerSubframe::None;
         };
         self.domain.SubframeForTarget(&target)
     }
+    fn MiddleClickController(&self) -> AutoscrollController<'_, dyn AutoscrollFrame> {
+        let frame = self
+            .middle_click_frame
+            .as_ref()
+            .expect("enabled middle-click autoscroll requires its source frame owner");
+        AutoscrollController::WithState(frame.as_ref(), &self.owners.autoscroll)
+    }
 }
-impl<'scope> EventHandlerFrame<'scope>
-    for PageEventHandlerFrame<'scope>
-{
+impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     fn Identity(&self) -> Rc<()> {
         self.domain.Identity()
-    }
-    fn FrameForIdentity(
-        &self,
-        identity: &Rc<()>,
-    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        self.Frame(identity)
     }
     fn IsLocalRoot(&self) -> bool {
         Rc::ptr_eq(
@@ -231,12 +242,13 @@ impl<'scope> EventHandlerFrame<'scope>
     }
     fn LocalFrameRoot(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
     ) -> Rc<dyn EventHandlerFrame<'scope> + 'scope> {
-        self.Frame(&self.domain.LocalFrameRootIdentity())
-            .expect("assembly registers the source LocalFrameRoot binding")
+        turn.TryFrame(&self.domain.LocalFrameRootIdentity())
+            .expect("the input binds the source LocalFrameRoot")
     }
     fn Handler(&self) -> Rc<EventHandler> {
-        self.handler.clone()
+        self.owners.handler.clone()
     }
     fn HitTesting(&self) -> &dyn EventHandlerHitTest {
         &self.hit
@@ -258,33 +270,35 @@ impl<'scope> EventHandlerFrame<'scope>
     }
     fn NodeFrame(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         node: &NodeRef,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        let registry = self
-            .registry
-            .upgrade()
-            .expect("interaction binder retains the frame registry");
-        let target = registry.EventTarget(node)?;
+        let target = self.NodeTarget(turn, node)?;
         let identity = self.domain.NodeFrameIdentity(&target)?;
-        self.Frame(&identity)
+        turn.TryFrame(&identity)
     }
-    fn ParentLocalFrame(&self) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        self.Frame(&self.domain.ParentLocalFrameIdentity()?)
+    fn ParentLocalFrame(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
+        turn.TryFrame(&self.domain.ParentLocalFrameIdentity()?)
     }
-    fn OwnerElement(&self) -> Option<NodeRef> {
+    fn OwnerElement(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+        // The owner element is a node of the parent frame's Document, which
+        // names its Node.
         let target = self.domain.OwnerElement()?;
-        self.registry
-            .upgrade()
-            .expect("interaction binder retains the frame registry")
-            .NodeForTarget(&target)
+        let identity = self.domain.NodeFrameIdentity(&target)?;
+        turn.TryFrame(&identity)?;
+        turn.Dispatcher(&identity).NodeForEventTarget(&target)
     }
     fn ContentFrameForOwner(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         node: &NodeRef,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        match self.Subframe(Some(node)) {
+        match self.Subframe(turn, Some(node)) {
             PageEventHandlerSubframe::None | PageEventHandlerSubframe::Remote => None,
-            PageEventHandlerSubframe::Local(identity) => self.Frame(&identity),
+            PageEventHandlerSubframe::Local(identity) => turn.TryFrame(&identity),
         }
     }
     fn TouchAdjustmentScales(&self) -> (f32, f32, f32) {
@@ -305,7 +319,7 @@ impl<'scope> EventHandlerFrame<'scope>
             .EventTarget(&node)
             .expect("focus starting point belongs to the bound DOM owner");
         let id = target.NodeId().expect("focus starting point is a Node");
-        let mut owner = self.document.borrow_mut();
+        let mut owner = self.owners.document.borrow_mut();
         let document = owner.GetDocumentMut();
         let node = document.FindNodeById(id);
         document.SetSequentialFocusNavigationStartingPoint(node);
@@ -322,20 +336,23 @@ impl<'scope> EventHandlerFrame<'scope>
     fn MiddleClickAutoscrollEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::MiddleClickAutoscrollEnabled()
     }
-    fn HandleMouseMoveForMiddleClickAutoscroll(&self, event: &WebMouseEvent) {
-        self.input.HandleMouseMoveForMiddleClickAutoscroll(event);
+    fn HandleMouseMoveForMiddleClickAutoscroll(&self, _event: &WebMouseEvent) {
+        self.MiddleClickController()
+            .HandleMouseMoveForMiddleClickAutoscroll(self.owners.mouse.LastKnownMouseScreenPosition());
     }
     fn HandleMouseReleaseForMiddleClickAutoscroll(&self, middle_button: bool) {
-        self.input
+        self.MiddleClickController()
             .HandleMouseReleaseForMiddleClickAutoscroll(middle_button);
     }
+    // Blink's middle-click controller belongs to Page, including events
+    // entering a child Frame: this is the local root's retained state.
     fn StartMiddleClickAutoscroll(
         &self,
         scrollable: Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>,
         position: interaction_input::public::common::input::web_pointer_properties::PointF,
         screen_position: interaction_input::public::common::input::web_pointer_properties::PointF,
     ) {
-        self.input
+        self.MiddleClickController()
             .StartMiddleClickAutoscroll(scrollable, position, screen_position);
     }
     fn SetCaretBlinkingSuspended(&self, suspended: bool) {
@@ -362,18 +379,19 @@ impl<'scope> EventHandlerFrame<'scope>
     }
     fn TargetSubframe(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         result: &HitTestResult,
     ) -> (
         Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>,
         bool,
     ) {
-        match self.Subframe(result.InnerNode()) {
+        match self.Subframe(turn, result.InnerNode()) {
             PageEventHandlerSubframe::None => (None, false),
             PageEventHandlerSubframe::Remote => (None, true),
             PageEventHandlerSubframe::Local(identity) => (
                 Some(
-                    self.Frame(&identity)
-                        .expect("assembly binds the source local child frame"),
+                    turn.TryFrame(&identity)
+                        .expect("the input binds the source local child frame"),
                 ),
                 false,
             ),
@@ -381,12 +399,13 @@ impl<'scope> EventHandlerFrame<'scope>
     }
     fn SubframeForTargetNode(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         node: Option<&NodeRef>,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        match self.Subframe(node) {
+        match self.Subframe(turn, node) {
             PageEventHandlerSubframe::Local(identity) => Some(
-                self.Frame(&identity)
-                    .expect("assembly binds the source local child frame"),
+                turn.TryFrame(&identity)
+                    .expect("the input binds the source local child frame"),
             ),
             PageEventHandlerSubframe::None | PageEventHandlerSubframe::Remote => None,
         }
@@ -401,39 +420,21 @@ impl<'scope> EventHandlerFrame<'scope>
     fn ClearToolTip(&self) {
         self.chrome.ClearToolTip();
     }
-    fn AnchorTrackerOnMouseMove(&self, event: &WebMouseEvent) {
-        self.chrome.AnchorTrackerOnMouseMove(event);
-    }
-    fn RecheckMenuSafeTriangle(&self) {
-        self.chrome.RecheckMenuSafeTriangle();
-    }
     fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &HitTestResult) {
-        self.chrome.SelectAndSetCursor(location, result);
+        self.cursor.SelectAndSetCursor(location, result);
     }
     fn CursorUpdateTimerFired(&self) {
-        self.chrome.CursorUpdateTimerFired();
+        self.cursor.CursorUpdateTimerFired();
     }
     fn UpdateStyleAndLayoutForContextMenu(&self) {
         self.hit.PrepareLifecycleExceptPaint();
     }
 }
 
-/// Missing capabilities are rejected while assembling the binding, before an
+/// Missing capabilities are rejected while constructing the frame, before an
 /// input can alter retained manager state. There are deliberately no defaults.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequiredEventHandlerPort {
-    ScrollControls,
-    HitTestGeometry,
-    HitTestLifecycle,
-    FrameCoordinates,
-    HoverActiveState,
-    FrameDomain,
-    FrameRegistry,
-    FrameInput,
-    FrameChrome,
-    ChromeClient,
-    Cursor,
-    ActiveIntervalTimer,
     MiddleClickAutoscroll,
 }
 
@@ -504,42 +505,19 @@ pub trait PageEventHandlerCoordinates {
     fn ViewportToFrame(&self, location: &HitTestLocation) -> HitTestLocation;
     fn ConvertPointFromRootFrame(&self, point: gfx::PointF) -> gfx::PointF;
 }
-pub trait PageEventHandlerHoverState {
-    fn UpdateHoverActiveState(
-        &self,
-        active: bool,
-        update_active_chain: bool,
-        node: Option<NodeRef>,
-    );
-}
 
 /// EventHandler hit testing over Page's call-scoped resident Layout/Paint
 /// query. Source: core/input/event_handler.h:282-288; event_handler.cc:
-/// 371-451,888-891,2633-2674; core/dom/document.cc:5407-5443;
-/// core/input/event_handling_util.cc:25-45,92-100.
-pub struct PageEventHandlerHitTest<'scope> {
+/// 371-451,888-891,2633-2674; core/input/event_handling_util.cc:25-45,
+/// 92-100. Document::PerformMouseEventHitTest and its hover update are
+/// EventHandler's (`EventHandler::PerformMouseEventHitTest`).
+pub struct PageEventHandlerHitTest {
     geometry: Rc<dyn PagePointerGeometry>,
-    lifecycle: Rc<dyn PageEventHandlerHitTestLifecycle + 'scope>,
-    coordinates: Rc<dyn PageEventHandlerCoordinates + 'scope>,
-    hover: Rc<dyn PageEventHandlerHoverState + 'scope>,
+    lifecycle: Rc<dyn PageEventHandlerHitTestLifecycle>,
+    coordinates: Rc<dyn PageEventHandlerCoordinates>,
     controls: Rc<PagePointerScrollControlOwners>,
 }
-impl<'scope> PageEventHandlerHitTest<'scope> {
-    pub fn new(
-        geometry: Option<Rc<dyn PagePointerGeometry>>,
-        lifecycle: Option<Rc<dyn PageEventHandlerHitTestLifecycle + 'scope>>,
-        coordinates: Option<Rc<dyn PageEventHandlerCoordinates + 'scope>>,
-        hover: Option<Rc<dyn PageEventHandlerHoverState + 'scope>>,
-        controls: Option<Rc<PagePointerScrollControlOwners>>,
-    ) -> Result<Self, RequiredEventHandlerPort> {
-        Ok(Self {
-            geometry: geometry.ok_or(RequiredEventHandlerPort::HitTestGeometry)?,
-            lifecycle: lifecycle.ok_or(RequiredEventHandlerPort::HitTestLifecycle)?,
-            coordinates: coordinates.ok_or(RequiredEventHandlerPort::FrameCoordinates)?,
-            hover: hover.ok_or(RequiredEventHandlerPort::HoverActiveState)?,
-            controls: controls.ok_or(RequiredEventHandlerPort::ScrollControls)?,
-        })
-    }
+impl PageEventHandlerHitTest {
     pub(crate) fn PrepareLifecycleExceptPaint(&self) {
         if let Err(error) = self.geometry.PrepareLifecycleExceptPaint() {
             panic!("pointer hit-test lifecycle: {error:?}");
@@ -566,7 +544,7 @@ impl<'scope> PageEventHandlerHitTest<'scope> {
         }
     }
 }
-impl EventHandlerHitTest for PageEventHandlerHitTest<'_> {
+impl EventHandlerHitTest for PageEventHandlerHitTest {
     fn HasContentLayoutObject(&self) -> bool {
         self.lifecycle.HasContentLayoutObject()
     }
@@ -631,15 +609,6 @@ impl EventHandlerHitTest for PageEventHandlerHitTest<'_> {
             .ConvertPointFromRootFrame(gfx::PointF::new(point.x() as f32, point.y() as f32));
         gfx::Point::new(converted.x().round() as i32, converted.y().round() as i32)
     }
-    fn UpdateHoverActiveState(
-        &self,
-        active: bool,
-        update_active_chain: bool,
-        node: Option<NodeRef>,
-    ) {
-        self.hover
-            .UpdateHoverActiveState(active, update_active_chain, node);
-    }
     fn ConvertLocationToRoot(
         &self,
         location: &HitTestLocation,
@@ -688,27 +657,5 @@ impl EventHandlerHitTest for PageEventHandlerHitTest<'_> {
             return result;
         }
         self.Query(location, hit_type, false)
-    }
-    fn PerformMouseEventHitTest(
-        &self,
-        hit_type: u32,
-        location: &HitTestLocation,
-        _event: &WebMouseEvent,
-    ) -> HitTestResult {
-        if !self.HasContentLayoutObject() || !self.HasView() || !self.DidFirstLayout() {
-            return self.NewResult(
-                hit_type,
-                &HitTestLocation::FromPointF(gfx::PointF::default()),
-            );
-        }
-        let result = self.Query(location, hit_type, false);
-        if hit_type & RequestType::kReadOnly as u32 == 0 {
-            self.UpdateHoverActiveState(
-                hit_type & RequestType::kActive as u32 != 0,
-                hit_type & RequestType::kMove as u32 == 0,
-                result.InnerPossiblyPseudoElement().cloned(),
-            );
-        }
-        result
     }
 }

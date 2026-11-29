@@ -20,8 +20,8 @@ pub trait PageEventHandlerEmbedding {
     fn Coordinates(&self) -> Rc<dyn PageEventHandlerCoordinates>;
     fn FrameDomain(&self) -> Rc<dyn PageEventHandlerFrameDomain>;
     fn FrameInputClient(&self) -> Rc<dyn PageEventHandlerFrameInputClient>;
-    fn ChromeClient(&self) -> Rc<dyn crate::event_handling_unit::frame_interfaces::event_handler_frame_services::PageEventHandlerChromeClient>;
-    fn CursorClient(&self) -> Rc<dyn crate::event_handling_unit::frame_interfaces::event_handler_frame_services::PageEventHandlerCursorClient>;
+    fn ChromeClient(&self) -> Rc<dyn crate::event_handling_unit::event_handler_frame::PageEventHandlerChromeClient>;
+    fn CursorClient(&self) -> Rc<dyn crate::event_handling_unit::event_handler_frame::PageEventHandlerCursorClient>;
     fn MiddleClickAutoscrollFrame(
         &self,
     ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollFrame>>;
@@ -58,11 +58,8 @@ use crate::{
     event_dispatch_unit::dispatcher::{DispatchEventResult, EventDispatcher},
 };
 use crate::event_handling_unit::event_handler_frame::{
-    PageEventHandlerFrame, PageEventHandlerFrameRegistry, PageEventHandlerFrameServices,
-    PageEventHandlerHitTest, PageEventHandlerNodes, RequiredEventHandlerPort,
-};
-use crate::event_handling_unit::frame_interfaces::event_handler_frame_services::{
-    PageEventHandlerChrome, PageEventHandlerDocumentState, PageEventHandlerInput,
+    PageEventHandlerFrame, PageEventHandlerFrameOwners, PageEventHandlerFrameRegistry,
+    RequiredEventHandlerPort,
 };
 use crate::core::frame::web_frame_widget_impl::{
     FocusedPluginKeyboardState, WidgetKeyboardContext, WidgetKeyboardState,
@@ -253,11 +250,11 @@ impl InteractionInputCompletion for Completion {
 }
 
 struct BoundFrame<'scope> {
-    frame: Rc<PageEventHandlerFrame<'scope>>,
+    /// The frame's LocalFrame (constructed once per frame Document).
+    frame: Rc<PageEventHandlerFrame>,
     handler: Rc<EventHandler>,
     input: NativeInteraction<'scope, crate::editing_unit::editing_owners::PageEditingOwners>,
     completion: Rc<Completion>,
-    nodes: Rc<PageEventHandlerNodes>,
     /// The frame's dispatcher bound to this input.
     dispatcher: EventDispatcher<'scope, 'scope>,
     _state: crate::frame::EmitStateMutationAtExit,
@@ -287,6 +284,9 @@ struct BindingRegistry<'scope> {
 impl<'scope> EventHandlerTurn<'scope> for BindingRegistry<'scope> {
     fn Frame(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerFrame<'scope> + 'scope> {
         self.Bound(frame).frame.clone()
+    }
+    fn TryFrame(&self, frame: &Rc<()>) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
+        PageEventHandlerFrameRegistry::FrameForIdentity(self, frame)
     }
     fn Dispatcher(
         &self,
@@ -342,31 +342,11 @@ impl<'scope> BindingRegistry<'scope> {
         let routing = stage.units.scrolling.native_wheel.borrow().clone().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler MouseWheelEventManager is not bound".into())
         })?;
-        let nodes =
-            PageEventHandlerNodes::new(dispatcher.KeyboardTargets(), pointer_binding.geometry.clone());
-        let registry: Rc<dyn PageEventHandlerFrameRegistry<'scope> + 'scope> =
-            self.self_.upgrade().expect("live input registry");
         // The frame's EventHandler identity and timers were constructed once
         // with its EventHandlingUnit entry; this binding only lends them.
-        let state = owners.EventHandlerState();
         let timers = stage.units.event_handling.Timers().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler timers are not bound".into())
         })?;
-        let hover = Rc::new(PageEventHandlerDocumentState::new(
-            dispatcher.clone(),
-            nodes.clone(),
-            state.clone(),
-            Some(timers.active_interval.clone()),
-            source.embedding.FrameDomain(),
-            registry.clone(),
-        )?);
-        let hit = PageEventHandlerHitTest::new(
-            Some(pointer_binding.geometry.clone()),
-            Some(source.embedding.HitTestLifecycle()),
-            Some(source.embedding.Coordinates()),
-            Some(hover),
-            Some(pointer_binding.controls.clone()),
-        )?;
         if stage.units.event_handling.mouse_frame_geometry.borrow().is_none() {
             return Err(InteractionError::SourceInput(
                 "EventHandler mouse frame geometry is not bound".into(),
@@ -399,37 +379,23 @@ impl<'scope> BindingRegistry<'scope> {
             scroll_routing: routing.clone(),
             managers,
         });
-        let middle_click_frame = source.embedding.MiddleClickAutoscrollFrame();
-        // Blink's middle-click controller belongs to Page, including events
-        // entering a child Frame. Reuse the local-root's retained state.
-        let middle_click_state = local_root_source
-            .interaction
-            .SourceInputOwners()
-            .autoscroll
-            .clone();
-        let input_ports = Rc::new(PageEventHandlerInput::new(
-            Some(source.embedding.FrameInputClient()),
-            middle_click_state.clone(),
-            owners.mouse.clone(),
-            middle_click_frame.clone(),
-        )?);
-        let chrome_ports = Rc::new(PageEventHandlerChrome::new(
-            dispatcher.clone(),
-            Some(source.embedding.ChromeClient()),
-            Some(source.embedding.CursorClient()),
-        )?);
-        let frame = PageEventHandlerFrame::Assemble(
-            PageEventHandlerFrameServices {
-                domain: Some(source.embedding.FrameDomain()),
-                registry: Some(registry),
-                input: Some(input_ports),
-                chrome: Some(chrome_ports),
-            },
-            hit,
-            nodes.clone(),
-            source.document.clone(),
-            handler.clone(),
-        )?;
+        // The frame's LocalFrame, constructed once over these owners. Blink's
+        // middle-click controller belongs to Page, including events entering
+        // a child Frame: the local root's retained state.
+        let frame = stage.units.event_handling.LocalFrame(PageEventHandlerFrameOwners {
+            embedding: source.embedding.clone(),
+            document: source.document.clone(),
+            targets: dispatcher.KeyboardTargets(),
+            geometry: pointer_binding.geometry.clone(),
+            controls: pointer_binding.controls.clone(),
+            handler: handler.clone(),
+            autoscroll: local_root_source
+                .interaction
+                .SourceInputOwners()
+                .autoscroll
+                .clone(),
+            mouse: owners.mouse.clone(),
+        })?;
         // Node::DefaultEventHandler reaches this frame's EventHandler with
         // this input's turn (node.cc:3406-3437).
         let event_handler_turn: Weak<dyn EventHandlerTurn<'scope> + 'scope> = self.self_.clone();
@@ -471,7 +437,6 @@ impl<'scope> BindingRegistry<'scope> {
             handler,
             input,
             completion,
-            nodes,
             dispatcher: dispatcher.clone(),
             _state: stage.ExitGuard(),
             _handling: handling,
@@ -517,47 +482,8 @@ impl<'scope> PageEventHandlerFrameRegistry<'scope> for BindingRegistry<'scope> {
             }
         }
     }
-    fn NodeForTarget(
-        &self,
-        target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
-    ) -> Option<crate::core::input::event_handler::NodeRef> {
-        let identity = self
-            .root
-            .embedding
-            .FrameDomain()
-            .NodeFrameIdentity(target)?;
-        self.FrameForIdentity(&identity)?;
-        self.bindings
-            .borrow()
-            .get(&(Rc::as_ptr(&identity) as usize))?
-            .nodes
-            .NodeForTarget(target)
-    }
-    fn EventTarget(
-        &self,
-        node: &crate::core::input::event_handler::NodeRef,
-    ) -> Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef> {
-        // The node's own frame names its EventTarget, binding that frame first.
-        let identity = self
-            .root
-            .embedding
-            .FrameDomain()
-            .HitNodeFrameIdentity(node)?;
-        self.FrameForIdentity(&identity)?;
-        self.bindings
-            .borrow()
-            .get(&(Rc::as_ptr(&identity) as usize))?
-            .nodes
-            .EventTarget(node)
-    }
     fn Turn(&self) -> &dyn EventHandlerTurn<'scope> {
         self
-    }
-    fn OwnerElementForFrame(
-        &self,
-        identity: &Rc<()>,
-    ) -> Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef> {
-        self.Source(identity)?.embedding.FrameDomain().OwnerElement()
     }
     fn InputDispatcher(&self, identity: &Rc<()>) -> EventDispatcher<'scope, 'scope> {
         self.Bound(identity).dispatcher.clone()

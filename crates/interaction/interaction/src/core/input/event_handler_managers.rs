@@ -989,7 +989,7 @@ impl FrameGestureManager {
         let frame = turn.Frame(&self.frame_);
         if !frame.IsLocalRoot() {
             return frame
-                .LocalFrameRoot()
+                .LocalFrameRoot(turn)
                 .Handler()
                 .GestureManager()
                 .GetPointerIdFromWebGestureEvent(turn, event);
@@ -1045,15 +1045,15 @@ impl FrameGestureTargeting {
     }
     /// node.GetDocument().GetFrame() (event_handler.cc:1875-1933).
     pub fn NodeFrame<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        turn.Frame(&self.frame_).NodeFrame(node)
+        turn.Frame(&self.frame_).NodeFrame(turn, node)
     }
     /// DynamicTo<LocalFrame>(frame->Tree().Parent()) (event_handler.cc:1938-2026).
     pub fn ParentLocalFrame<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        turn.Frame(&self.frame_).ParentLocalFrame()
+        turn.Frame(&self.frame_).ParentLocalFrame(turn)
     }
     /// frame->DeprecatedLocalOwner() (event_handler.cc:1938-2026).
     pub fn OwnerElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
-        turn.Frame(&self.frame_).OwnerElement()
+        turn.Frame(&self.frame_).OwnerElement(turn)
     }
     /// frame_->GetDocument()->HoverElement().
     pub fn HoverElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
@@ -1062,7 +1062,7 @@ impl FrameGestureTargeting {
     /// DynamicTo<LocalFrame>(HTMLFrameOwnerElement::ContentFrame())
     /// (event_handler.cc:1875-1933,1938-2026).
     pub fn ContentFrameForOwner<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        turn.Frame(&self.frame_).ContentFrameForOwner(node)
+        turn.Frame(&self.frame_).ContentFrameForOwner(turn, node)
     }
     // Source: event_handler.cc GetTargetSubframeForActiveUnboundedElement
     // (event_handler.cc:2146-2182): only under the UnboundedElement runtime

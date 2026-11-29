@@ -62,6 +62,22 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     fn NodeRelations(&self) -> &dyn crate::core::input::mouse_event_manager::MouseRemovalNodeRelations {
         &self.dispatcher
     }
+    fn HasFrame(&self) -> bool {
+        LocalFrameDOMDispatch::HasFrame(&self.dispatcher)
+    }
+    fn UpdateDocumentHoverActiveState(
+        &self,
+        active: bool,
+        update_active_chain: bool,
+        node: Option<&NodeRef>,
+    ) {
+        LocalFrameDOMDispatch::UpdateDocumentHoverActiveState(
+            &self.dispatcher,
+            active,
+            update_active_chain,
+            node,
+        )
+    }
 }
 impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn PointerFrame(&self) -> Option<Rc<dyn PointerEventManagerFrame + '_>> {
@@ -101,5 +117,18 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     }
     fn MissingSourceLeaf(&self, leaf: &'static str) {
         self.operations.gesture_targeting.Fault(leaf);
+    }
+    fn AnchorTrackerOnMouseMove(
+        &self,
+        event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
+    ) {
+        self.dispatcher
+            .PopupLifecycle()
+            .AnchorElementInteractionTrackerOnMouseMoveEvent(event);
+    }
+    fn RecheckMenuSafeTriangle(&self) {
+        if let Err(error) = self.dispatcher.PopupLifecycle().RecheckMenuTriangle() {
+            std::panic::panic_any(error);
+        }
     }
 }

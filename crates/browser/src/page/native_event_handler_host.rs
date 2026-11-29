@@ -384,10 +384,8 @@ use interaction::event_handling_unit::{
     event_handler_binding::{PageEventHandlerEmbedding, PageEventHandlerSource},
     event_handler_frame::{
         PageEventHandlerCoordinates, PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
-        PageEventHandlerHitTestLifecycle,
-    },
-    frame_interfaces::event_handler_frame_services::{
         PageEventHandlerChromeClient, PageEventHandlerCursorClient,
+        PageEventHandlerHitTestLifecycle,
     },
 };
 use interaction::{

@@ -2301,6 +2301,33 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
     fn NodeRelations(&self) -> &dyn crate::core::input::mouse_event_manager::MouseRemovalNodeRelations {
         self
     }
+    fn HasFrame(&self) -> bool {
+        self.focus_services.lifecycle.HasFrame()
+    }
+    fn UpdateDocumentHoverActiveState(
+        &self,
+        active: bool,
+        update_active_chain: bool,
+        node: Option<&crate::core::input::event_handler::NodeRef>,
+    ) {
+        let id = node.map(|node| {
+            let target = crate::core::input::event_handler::LocalFrameDOMDispatch::EventTargetForNode(
+                self, node,
+            )
+            .expect("hover target belongs to the frame's Document");
+            self.targets
+                .NodeId(&target)
+                .expect("hover target retains its canonical node identity")
+        });
+        let update = self
+            .document
+            .borrow_mut()
+            .GetDocumentMut()
+            .UpdateHoverActiveState(active, update_active_chain, id);
+        let mut state = self.units.state.borrow_mut();
+        state.hovered_node_id = update.hovered_node_id;
+        state.pressed_node_id = update.active_node_id;
+    }
 }
 
 impl EventDispatcher<'_, '_> {

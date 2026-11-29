@@ -529,12 +529,6 @@ pub trait EventHandlerHitTest {
     ) -> Option<Rc<dyn super::pointer_event_manager::PointerResizeArea>>;
     // LocalFrameView::ConvertFromRootFrame(gfx::Point).
     fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::gfx::Point;
-    fn UpdateHoverActiveState(
-        &self,
-        active: bool,
-        update_active_chain: bool,
-        node: Option<NodeRef>,
-    );
     fn ConvertLocationToRoot(
         &self,
         location: &HitTestLocation,
@@ -550,12 +544,6 @@ pub trait EventHandlerHitTest {
     // Source: event_handler.cc:1002-1003: this is the existing frame hit-test
     // helper, not a second Document::PerformMouseEventHitTest invocation.
     fn HitTestResultInFrame(&self, hit_type: u32, location: &HitTestLocation) -> HitTestResult;
-    fn PerformMouseEventHitTest(
-        &self,
-        hit_type: u32,
-        location: &HitTestLocation,
-        event: &WebMouseEvent,
-    ) -> HitTestResult;
 }
 
 // Source: event_handler.cc:899-930,960-967,1002-1028,1047-1060,1102-1133,
@@ -565,12 +553,12 @@ pub trait EventHandlerHitTest {
 pub trait EventHandlerFrame<'scope> {
     /// Stable LocalFrame identity shared across call-scoped projections.
     fn Identity(&self) -> Rc<()>;
-    fn FrameForIdentity(
-        &self,
-        identity: &Rc<()>,
-    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     fn IsLocalRoot(&self) -> bool;
-    fn LocalFrameRoot(&self) -> Rc<dyn EventHandlerFrame<'scope> + 'scope>;
+    /// LocalFrameRoot(), bound to the input's turn.
+    fn LocalFrameRoot(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+    ) -> Rc<dyn EventHandlerFrame<'scope> + 'scope>;
     fn Handler(&self) -> Rc<EventHandler>;
     fn HitTesting(&self) -> &dyn EventHandlerHitTest;
     fn HasPage(&self) -> bool;
@@ -578,14 +566,22 @@ pub trait EventHandlerFrame<'scope> {
     fn IsOutermostMainFrame(&self) -> bool;
     fn IsDescendantOf(&self, frame: &Rc<dyn EventHandlerFrame<'scope> + 'scope>) -> bool;
     /// node.GetDocument().GetFrame() for a node of any local frame.
-    fn NodeFrame(&self, node: &NodeRef) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
+    fn NodeFrame(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        node: &NodeRef,
+    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     /// DynamicTo<LocalFrame>(Tree().Parent()).
-    fn ParentLocalFrame(&self) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
+    fn ParentLocalFrame(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     /// DeprecatedLocalOwner(): the frame's owner element in its parent.
-    fn OwnerElement(&self) -> Option<NodeRef>;
+    fn OwnerElement(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef>;
     /// DynamicTo<LocalFrame>(To<HTMLFrameOwnerElement>(node).ContentFrame()).
     fn ContentFrameForOwner(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         node: &NodeRef,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     /// The touch-adjustment scales (event_handler.cc:1706-1749): the device
@@ -618,18 +614,20 @@ pub trait EventHandlerFrame<'scope> {
     fn FiresTouchEvents(&self, from_touch: bool) -> InputDeviceCapabilitiesRef;
     fn WillDispatchPointerDown(&self, node: NodeRef);
     fn DidDispatchMouseDown(&self, node: NodeRef);
+    /// event_handling_util::SubframeForHitTestResult, and whether the hit
+    /// names a remote frame.
     fn TargetSubframe(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         result: &HitTestResult,
     ) -> (Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>, bool);
     fn SubframeForTargetNode(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         node: Option<&NodeRef>,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     fn MouseDidMoveOverElement(&self, location: &HitTestLocation, result: &HitTestResult);
     fn ClearToolTip(&self);
-    fn AnchorTrackerOnMouseMove(&self, event: &WebMouseEvent);
-    fn RecheckMenuSafeTriangle(&self);
     fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &HitTestResult);
     fn UpdateStyleAndLayoutForContextMenu(&self);
     fn CursorUpdateTimerFired(&self);
@@ -945,6 +943,17 @@ pub trait LocalFrameDOMDispatch {
     /// ParentOrShadowHostElement, IsShadowIncludingInclusiveAncestorOf) over
     /// the EventTargets the managers retain.
     fn NodeRelations(&self) -> &dyn super::mouse_event_manager::MouseRemovalNodeRelations;
+    /// The Document has a frame (document.h frame_).
+    fn HasFrame(&self) -> bool;
+    /// The Document's own part of Document::UpdateHoverActiveState
+    /// (document.cc:8977-9040): its hover and active chains for `node`, a
+    /// node of this Document.
+    fn UpdateDocumentHoverActiveState(
+        &self,
+        active: bool,
+        update_active_chain: bool,
+        node: Option<&NodeRef>,
+    );
 }
 
 /// The frame's dispatcher bound to the current input: its DOM dispatch and
@@ -976,6 +985,12 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// Records that a source leaf this call needs has no Rechrom owner; the
     /// input fails at its end.
     fn MissingSourceLeaf(&self, leaf: &'static str);
+    /// The frame Document's AnchorElementInteractionTracker::
+    /// OnMouseMoveEvent (event_handler.cc:1002-1006).
+    fn AnchorTrackerOnMouseMove(&self, event: &WebMouseEvent);
+    /// The frame Document's MenuSafeTriangle recheck (event_handler.cc:
+    /// 1007-1009).
+    fn RecheckMenuSafeTriangle(&self);
 }
 
 /// One input's borrows (Blink's call stack below WebFrameWidgetImpl::
@@ -986,6 +1001,9 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
 /// EventHandler's own members and take the turn per call.
 pub trait EventHandlerTurn<'scope> {
     fn Frame(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerFrame<'scope> + 'scope>;
+    /// The frame with this identity bound to this input; None (failing the
+    /// input at its end) when it can no longer be bound.
+    fn TryFrame(&self, frame: &Rc<()>) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     /// The frame's one dispatcher (EventDispatchUnit) bound to this input.
     fn Dispatcher(&self, frame: &Rc<()>) -> Rc<dyn LocalFrameEventDispatch<'scope> + 'scope>;
 }
@@ -1086,10 +1104,10 @@ impl<'scope> EventHandler {
         let frame = self.Frame(turn);
         let hit = frame.HitTesting();
         let location = hit.ContentPointFromRootFrame(event);
-        let result = hit.PerformMouseEventHitTest(RequestType::kRelease as u32, &location, event);
+        let result = self.PerformMouseEventHitTest(turn, RequestType::kRelease as u32, &location, event);
         if let Some(frame) = self
             .Frame(turn)
-            .SubframeForTargetNode(result.InnerNode().cloned().as_ref())
+            .SubframeForTargetNode(turn, result.InnerNode().cloned().as_ref())
         {
             frame.Handler().DragSourceEndedAt(turn, event, operation);
             return;
@@ -1295,12 +1313,76 @@ impl<'scope> EventHandler {
         hit.HitTest(location, result, no_lifecycle_update);
         let hit_type = result.GetHitTestRequest().GetType();
         if hit_type & RequestType::kReadOnly as u32 == 0 {
-            hit.UpdateHoverActiveState(
+            self.UpdateDocumentHoverActiveState(
+                turn,
                 hit_type & RequestType::kActive as u32 != 0,
                 hit_type & RequestType::kMove as u32 == 0,
                 result.InnerPossiblyPseudoElement().cloned(),
             );
         }
+    }
+
+    // Source: document.cc:5407-5443 (Document::PerformMouseEventHitTest) over
+    // this frame's Document.
+    pub fn PerformMouseEventHitTest(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        hit_type: u32,
+        location: &HitTestLocation,
+        _event: &WebMouseEvent,
+    ) -> HitTestResult {
+        let frame = self.Frame(turn);
+        let hit = frame.HitTesting();
+        if !hit.HasContentLayoutObject() || !hit.HasView() || !hit.DidFirstLayout() {
+            return NewHitTestResult(
+                hit_type,
+                &HitTestLocation::FromPointF(foundation::gfx::PointF::default()),
+            );
+        }
+        let mut result = NewHitTestResult(hit_type, location);
+        hit.HitTest(location, &mut result, false);
+        if hit_type & RequestType::kReadOnly as u32 == 0 {
+            self.UpdateDocumentHoverActiveState(
+                turn,
+                hit_type & RequestType::kActive as u32 != 0,
+                hit_type & RequestType::kMove as u32 == 0,
+                result.InnerPossiblyPseudoElement().cloned(),
+            );
+        }
+        result
+    }
+
+    // Source: document.cc:8957-8975 (Document::UpdateHoverActiveState) over
+    // this frame's Document: notify the frame's EventHandler first, then
+    // update each foreign target document before following its LocalOwner.
+    pub fn UpdateDocumentHoverActiveState(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        active: bool,
+        update_active_chain: bool,
+        mut node: Option<NodeRef>,
+    ) {
+        let dispatch = turn.Dispatcher(&self.frame_identity_);
+        if active && dispatch.HasFrame() {
+            self.NotifyElementActivated();
+        }
+        let frame = self.Frame(turn);
+        while let Some(target_node) = node.as_ref() {
+            let node_frame = frame
+                .NodeFrame(turn, target_node)
+                .expect("hover target belongs to a live local frame");
+            if Rc::ptr_eq(&node_frame.Identity(), &self.frame_identity_) {
+                break;
+            }
+            node_frame.Handler().UpdateDocumentHoverActiveState(
+                turn,
+                active,
+                update_active_chain,
+                node.clone(),
+            );
+            node = node_frame.OwnerElement(turn);
+        }
+        dispatch.UpdateDocumentHoverActiveState(active, update_active_chain, node.as_ref());
     }
 
     // Source: event_handler.cc:401-451. The stop node/callback overload is not
@@ -1312,7 +1394,7 @@ impl<'scope> EventHandler {
         no_lifecycle_update: bool,
     ) -> HitTestResult {
         if self.Frame(turn).HasPage() {
-            let root = self.Frame(turn).LocalFrameRoot();
+            let root = self.Frame(turn).LocalFrameRoot(turn);
             if !Rc::ptr_eq(&self.frame_identity_, &root.Identity())
                 && self.Frame(turn).HitTesting().HasView()
                 && root.HitTesting().HasView()
@@ -1387,7 +1469,7 @@ impl<'scope> EventHandler {
             .SetMousePressNode(turn, Rc::clone(&node));
         self.Frame(turn)
             .SetSequentialFocusNavigationStartingPoint(Rc::clone(&node));
-        if let Some(subframe) = self.Frame(turn).TargetSubframe(&mev.result).0 {
+        if let Some(subframe) = self.Frame(turn).TargetSubframe(turn, &mev.result).0 {
             let result = self.PassMousePressEventToSubframe(turn, &mev, &subframe);
             if self.MouseEventManager().MousePressed(turn) {
                 self.cursor_state_
@@ -1467,7 +1549,7 @@ impl<'scope> EventHandler {
         }
         if result == WebInputEventResult::kNotHandled {
             if ShouldRefetchEventTarget(&mev.result) {
-                mev.result = self.Frame(turn).HitTesting().PerformMouseEventHitTest(
+                mev.result = self.PerformMouseEventHitTest(turn, 
                     RequestType::kReadOnly as u32 | RequestType::kActive as u32,
                     &document_point,
                     event,
@@ -1573,8 +1655,8 @@ impl<'scope> EventHandler {
         self.cursor_update_timer_.Stop();
         self.MouseEventManager().HandleSvgPanIfNeeded(turn, false);
         if event.GetType() == Type::kMouseMove {
-            self.Frame(turn).AnchorTrackerOnMouseMove(event);
-            self.Frame(turn).RecheckMenuSafeTriangle();
+            turn.Dispatcher(&self.frame_identity_).AnchorTrackerOnMouseMove(event);
+            turn.Dispatcher(&self.frame_identity_).RecheckMenuSafeTriangle();
         }
         ResetMouseMoveWithNoButton(
             &self.cursor_state_,
@@ -1611,7 +1693,7 @@ impl<'scope> EventHandler {
             hit_type |= RequestType::kActive as u32 | RequestType::kReadOnly as u32;
         }
         let mev = if event.GetType() == Type::kMouseLeave {
-            self.Frame(turn).HitTesting().UpdateHoverActiveState(
+            self.UpdateDocumentHoverActiveState(turn, 
                 hit_type & RequestType::kActive as u32 != 0,
                 false,
                 None,
@@ -1639,12 +1721,12 @@ impl<'scope> EventHandler {
             );
         }
         let mut result = WebInputEventResult::kNotHandled;
-        let (current_subframe, remote) = self.Frame(turn).TargetSubframe(&mev.result);
+        let (current_subframe, remote) = self.Frame(turn).TargetSubframe(turn, &mev.result);
         let last_subframe = self
             .last_mouse_move_event_subframe_
             .borrow()
             .as_ref()
-            .and_then(|identity| self.Frame(turn).FrameForIdentity(identity));
+            .and_then(|identity| turn.TryFrame(identity));
         if let Some(last) = last_subframe {
             if last.IsDescendantOf(&self.Frame(turn))
                 && !same_frame(Some(&last), current_subframe.as_ref())
@@ -1747,7 +1829,7 @@ impl<'scope> EventHandler {
         }
         debug_assert!(!event.FromTouch());
         let mev = self.GetMouseEventTarget(turn, RequestType::kRelease as u32, event);
-        let subframe = self.Frame(turn).TargetSubframe(&mev.result).0;
+        let subframe = self.Frame(turn).TargetSubframe(turn, &mev.result).0;
         self.cursor_state_.ClearMouseCapture();
         if let Some(subframe) = subframe {
             return self.PassMouseReleaseEventToSubframe(turn, &mev, &subframe);
@@ -1839,7 +1921,7 @@ impl<'scope> EventHandler {
         !self.Frame(turn).IsLocalRoot()
             && self
                 .Frame(turn)
-                .LocalFrameRoot()
+                .LocalFrameRoot(turn)
                 .Handler()
                 .IsPointerIdActiveOnFrame(turn, id, &self.Frame(turn))
     }
@@ -1865,7 +1947,7 @@ impl<'scope> EventHandler {
             return Some(Rc::clone(&self.Frame(turn)));
         }
         if self.RootFrameTrackedActivePointerInCurrentFrame(turn, id) {
-            return Some(self.Frame(turn).LocalFrameRoot());
+            return Some(self.Frame(turn).LocalFrameRoot(turn));
         }
         None
     }
@@ -2043,7 +2125,7 @@ impl<'scope> EventHandler {
                 hit.ViewportToFrame(&self.MouseEventManager().LastKnownMousePositionInViewport(turn));
             let mut result = NewHitTestResult(hit_type, &location);
             hit.HitTest(&location, &mut result, false);
-            hit.UpdateHoverActiveState(false, false, result.InnerPossiblyPseudoElement().cloned());
+            self.UpdateDocumentHoverActiveState(turn, false, false, result.InnerPossiblyPseudoElement().cloned());
         }
     }
 
@@ -2051,9 +2133,7 @@ impl<'scope> EventHandler {
     pub fn ActiveIntervalTimerFired(&self, turn: &dyn EventHandlerTurn<'scope>) {
         let target = self.last_deferred_tap_element_.borrow().clone();
         if let Some(target) = target {
-            self.Frame(turn)
-                .HitTesting()
-                .UpdateHoverActiveState(false, true, Some(target));
+            self.UpdateDocumentHoverActiveState(turn, false, true, Some(target));
         }
         self.last_deferred_tap_element_.replace(None);
     }
@@ -2184,7 +2264,7 @@ impl<'scope> EventHandler {
     pub fn CaptureMouseEventsToWidget(&self, turn: &dyn EventHandlerTurn<'scope>, capture: bool) {
         if !self.Frame(turn).IsLocalRoot() {
             self.Frame(turn)
-                .LocalFrameRoot()
+                .LocalFrameRoot(turn)
                 .Handler()
                 .CaptureMouseEventsToWidget(turn, capture);
             return;
@@ -2210,7 +2290,7 @@ impl<'scope> EventHandler {
             let capturing = self.capturing_subframe_element_.borrow().clone();
             let capture_target = if self
                 .Frame(turn)
-                .SubframeForTargetNode(capturing.as_ref())
+                .SubframeForTargetNode(turn, capturing.as_ref())
                 .is_some()
             {
                 result.SetIsOverEmbeddedContentView(true);
@@ -2227,7 +2307,7 @@ impl<'scope> EventHandler {
                 );
                 result.SetURLElement(EnclosingLinkEventParentOrSelf(&target));
                 if hit_type & RequestType::kReadOnly as u32 == 0 {
-                    hit.UpdateHoverActiveState(
+                    self.UpdateDocumentHoverActiveState(turn, 
                         hit_type & RequestType::kActive as u32 != 0,
                         hit_type & RequestType::kMove as u32 == 0,
                         result.InnerPossiblyPseudoElement().cloned(),
@@ -2240,7 +2320,7 @@ impl<'scope> EventHandler {
                 };
             }
         }
-        let result = hit.PerformMouseEventHitTest(hit_type, &location, event);
+        let result = self.PerformMouseEventHitTest(turn, hit_type, &location, event);
         MouseEventWithHitTestResults {
             event: event.clone(),
             location,
@@ -2252,7 +2332,7 @@ impl<'scope> EventHandler {
     pub fn ReleaseMouseCaptureFromLocalRoot(&self, turn: &dyn EventHandlerTurn<'scope>) {
         self.CaptureMouseEventsToWidget(turn, false);
         self.Frame(turn)
-            .LocalFrameRoot()
+            .LocalFrameRoot(turn)
             .Handler()
             .ReleaseMouseCaptureFromCurrentFrame(turn);
     }
@@ -2260,7 +2340,7 @@ impl<'scope> EventHandler {
     // Source: event_handler.cc:2684-2690.
     pub fn ReleaseMouseCaptureFromCurrentFrame(&self, turn: &dyn EventHandlerTurn<'scope>) {
         let capturing = self.capturing_subframe_element_.borrow().clone();
-        if let Some(subframe) = self.Frame(turn).SubframeForTargetNode(capturing.as_ref()) {
+        if let Some(subframe) = self.Frame(turn).SubframeForTargetNode(turn, capturing.as_ref()) {
             subframe.Handler().ReleaseMouseCaptureFromCurrentFrame(turn);
         }
         self.PointerEventManager().ReleaseMousePointerCapture(turn);
@@ -2305,7 +2385,7 @@ impl<'scope> LocatedContextMenuSource for LocatedContextMenu<'_, 'scope> {
     }
     fn HitTestContextMenu(&self, event: &WebMouseEvent) -> HitTestResult {
         let location = self.handler.Frame(self.turn).HitTesting().DocumentPointForMousePress(event);
-        self.handler.Frame(self.turn).HitTesting().PerformMouseEventHitTest(
+        self.handler.PerformMouseEventHitTest(self.turn, 
             RequestType::kActive as u32,
             &location,
             event,

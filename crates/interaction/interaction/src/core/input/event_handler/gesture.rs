@@ -179,14 +179,12 @@ impl<'scope> EventHandler {
                 old = handler.GestureTargeting().HoverElement(turn);
                 if new_frame.is_none_or(|new| !same_frame(new, &old_frame)) {
                     old_frame
-                        .HitTesting()
-                        .UpdateHoverActiveState(active, true, None);
+                        .Handler()
+                        .UpdateDocumentHoverActiveState(turn, active, true, None);
                 }
             }
         }
-        self.Frame(turn)
-            .HitTesting()
-            .UpdateHoverActiveState(active, true, element);
+        self.UpdateDocumentHoverActiveState(turn, active, true, element);
     }
     // Source: event_handler.cc:1938-2026.
     pub fn UpdateGestureTargetNodeForMouseEvent(&self, turn: &dyn EventHandlerTurn<'scope>, event: &GestureEventWithHitTestResults<HitTestResult>) {
@@ -360,7 +358,7 @@ impl<'scope> crate::core::input::gesture_targeting::GestureTargetQuery<HitTestRe
         Ok(self
             .0
             .Frame(self.1)
-            .LocalFrameRoot()
+            .LocalFrameRoot(self.1)
             .Handler()
             .HitTestResultAtLocation(self.1, &location, bits, false))
     }
