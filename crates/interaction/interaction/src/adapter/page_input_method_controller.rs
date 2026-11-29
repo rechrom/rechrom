@@ -2,7 +2,7 @@
 //! The translated controller owns event order and composition replacement;
 //! these ports borrow the live DOM, text-control selection, and editor owners.
 
-use super::page_frame_selection::{
+use crate::editing_unit::frame_selection::{
     CompositionTextQuery as Query, CompositionTextResult as ResultValue, PageFrameSelection,
 };
 use super::{
@@ -42,7 +42,7 @@ use std::{cell::RefCell, rc::Rc};
 pub mod event_handler_text_input;
 
 mod typing;
-pub(crate) use typing::{ImeTypingSelection, ImeTypingState};
+pub(crate) use typing::ImeTypingSelection;
 
 pub(crate) fn PasteEventTarget(
     dispatcher: &EventDispatcher<'_, '_>,
@@ -132,7 +132,7 @@ pub(crate) fn PasteFromClipboard(
     let target = dispatcher.KeyboardTargets().DocumentOwner();
     let mut fragment = if let Some(html) = &snapshot.html {
         let markup: Vec<u16> = html.markup.encode_utf16().collect();
-        crate::adapter::page_markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(frame.MarkupSanitizationHost().as_ref(),&target,&markup,html.fragment_start as usize,html.fragment_end as usize,&html.source_url).map_err(|_|"ClipboardCommands strict markup sanitization")?
+        interaction_editing::core::editing::serializers::markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(frame.MarkupSanitizationHost().as_ref(),&target,&markup,html.fragment_start as usize,html.fragment_end as usize,&html.source_url).map_err(|_|"ClipboardCommands strict markup sanitization")?
     } else {
         None
     };
@@ -703,11 +703,11 @@ struct PageCompositionCommands<'scope, 'listener, 'frame> {
     ending: RefCell<Option<(DOMBoundaryPoint, DOMBoundaryPoint)>>,
 }
 impl PageCompositionCommands<'_, '_, '_> {
-    fn MarkerOwner(&self) -> super::page_frame_selection::CompositionMarkerOwner {
+    fn MarkerOwner(&self) -> crate::editing_unit::frame_selection::CompositionMarkerOwner {
         let identity = self.document.borrow().GetDocument().RootHandle().Identity();
         self.selection.editor.ime_typing.MarkerOwner(identity)
     }
-    fn ApplyMarkerUpdate(&self, update: super::page_frame_selection::CompositionMarkerUpdate) {
+    fn ApplyMarkerUpdate(&self, update: crate::editing_unit::frame_selection::CompositionMarkerUpdate) {
         let frame = self
             .selection
             .frame
@@ -918,7 +918,7 @@ impl CompositionCommands for PageCompositionCommands<'_, '_, '_> {
         // owner before removing only suggestions marked remove-on-finish.
         if let Some((start, end)) = range.DOMEndpoints() {
             self.ApplyMarkerUpdate(
-                super::page_frame_selection::CompositionMarkerUpdate::RemoveSuggestionsOnFinish(
+                crate::editing_unit::frame_selection::CompositionMarkerUpdate::RemoveSuggestionsOnFinish(
                     self.MarkerOwner(),
                     DOMStaticRange {
                         start: DOMBoundaryPoint {
@@ -953,7 +953,7 @@ impl CompositionCommands for PageCompositionCommands<'_, '_, '_> {
     fn RemoveAutocorrectSuggestionMarkers(&self) {
         // Source input_method_controller.cc:2051-2060.
         self.ApplyMarkerUpdate(
-            super::page_frame_selection::CompositionMarkerUpdate::RemoveAutocorrect(
+            crate::editing_unit::frame_selection::CompositionMarkerUpdate::RemoveAutocorrect(
                 self.MarkerOwner(),
             ),
         );
@@ -991,7 +991,7 @@ impl CompositionCommands for PageCompositionCommands<'_, '_, '_> {
             return;
         }
         self.ApplyMarkerUpdate(
-            super::page_frame_selection::CompositionMarkerUpdate::AddImeSpans(
+            crate::editing_unit::frame_selection::CompositionMarkerUpdate::AddImeSpans(
                 self.MarkerOwner(),
                 root,
                 offset.try_into().expect("nonnegative IME text span offset"),

@@ -1,27 +1,26 @@
-//! Retained FrameSelection over the existing Layout editing-state owner.
+//! LocalFrame::Selection(): the frame's retained FrameSelection over the
+//! existing Layout editing-state owner (EditingUnit, step C5b).
 //! Chromium: core/editing/frame_selection.cc:253-465,1390-1442;
 //! selection_editor.cc:140-170. No selection endpoints are retained here.
 
-pub use crate::event_handling_unit::operations::gesture_selection::GestureSelectionError;
-use crate::ownership::InteractionDocument;
-use interaction_editing::core::editing::{
+use crate::core::editing::editing_owners::InteractionDocument;
+use crate::core::editing::{
     editor::EditorFrameClient,
     frame_selection::{
         FrameSelection, FrameSelectionFeatures, RevealExtentOption, SelectionAlignment,
         SelectionEffects, SelectionFocusEffects, SelectionOwner, SelectionRevealSource,
-        SelectionValue,
     },
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
 };
 use layout::editing::{DOMSelection, EditingPosition, EditingTextAffinity, SelectionState};
 use std::rc::{Rc, Weak};
 
-pub use interaction_editing::core::editing::editing_position_context::{
+pub use crate::core::editing::editing_position_context::{
     CaretSelectionForContentsHit, CompositionMarkerOwner, CompositionMarkerUpdate,
     CompositionTextQuery, CompositionTextResult, QueryCompositionText, TypingDeletionGeometryQuery,
     TypingDeletionGeometryResult,
 };
-pub use interaction_editing::core::editing::editing_position_context::{
+pub use crate::core::editing::editing_position_context::{
     CurrentDOMSelectionForFocus, DragCaretForSelection, FrameCaretForSelection,
     FrameCaretPosition, FrameSelectionValue,
 };
@@ -87,26 +86,26 @@ pub enum FrameSelectionEffect {
 pub trait PageFrameSelectionHost {
     fn CurrentKeyboardModifiers(
         &self,
-    ) -> Result<crate::core::input::keyboard_event_manager::NativeKeyboardModifiers, &'static str>;
+    ) -> Result<interaction_input::ui::events::keyboard_modifiers::NativeKeyboardModifiers, &'static str>;
     fn ClipboardAccessPolicy(
         &self,
-    ) -> interaction_editing::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
+    ) -> crate::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
     {
         Default::default()
     }
     fn FocusEffects(&self) -> Rc<dyn SelectionFocusEffects<FrameSelectionValue>>;
     fn InteractionTextSettings(
         &self,
-    ) -> Option<super::page_pointer_hit_test::InteractionTextSettings>;
+    ) -> Option<crate::core::editing::editing_behavior::InteractionTextSettings>;
     fn SuppressScrollAnchoringForNode(
         &self,
         node: Option<u64>,
     ) -> layout::scroll::SuppressScrollAnchorScope;
-    fn SelectedHtmlForClipboard(&self,selection:DOMSelection)->Result<Vec<u16>,interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError>;
-    fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError>;
+    fn SelectedHtmlForClipboard(&self,selection:DOMSelection)->Result<Vec<u16>,crate::core::editing::serializers::styled_markup_serializer::SerializationError>;
+    fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>;
     fn MarkupSanitizationHost(
         &self,
-    ) -> Rc<dyn super::page_markup_sanitization::MarkupSanitizationHost>;
+    ) -> Rc<dyn crate::core::editing::serializers::markup_sanitization::MarkupSanitizationHost>;
     fn ElementIsStyledSpanOrHtmlEquivalent(
         &self,
         node: u64,
@@ -139,21 +138,21 @@ pub trait PageFrameSelectionHost {
     fn ReadPrimarySelection(
         &self,
     ) -> Result<
-        interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        crate::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        crate::core::editing::commands::clipboard_commands::ClipboardHostError,
     >;
     fn ReadClipboard(
         &self,
     ) -> Result<
-        interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        crate::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        crate::core::editing::commands::clipboard_commands::ClipboardHostError,
     >;
     fn WriteClipboard(
         &self,
-        snapshot: &interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        snapshot: &crate::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
     ) -> Result<
         (),
-        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        crate::core::editing::commands::clipboard_commands::ClipboardHostError,
     >;
     fn HasFrame(&self) -> bool;
     /// FocusController's retained frame identity comparison, independent of
@@ -195,6 +194,13 @@ pub trait PageFrameSelectionHost {
         rect: foundation::gfx::Rect,
         alignment: SelectionAlignment,
     );
+}
+
+/// FrameSelection::SetFocusedNodeIfNeeded (frame_selection.cc:1283-1313):
+/// the frame's focus transaction owner, which FrameSelection keeps weakly
+/// (FocusController sits above editing).
+pub trait FrameSelectionFocusActions {
+    fn SetFocusedNodeForSelection(&self);
 }
 
 struct CanonicalSelectionOwner {
@@ -424,26 +430,26 @@ impl SelectionEffects<FrameSelectionValue> for NativeSelectionEffects {
 /// FrameSelection flags/caches live here; endpoints remain in SelectionState.
 pub struct PageFrameSelection {
     document: InteractionDocument,
-    editor: Rc<crate::editing_unit::editing_owners::PageEditingOwners>,
+    editor: Rc<crate::core::editing::editing_owners::PageEditingOwners>,
     frame: FrameSelection<FrameSelectionValue>,
     selections: Rc<SelectionState>,
     host: Rc<dyn PageFrameSelectionHost>,
     focus_actions:
-        std::cell::OnceCell<Weak<crate::focus_unit::SelectionFocusActions>>,
+        std::cell::OnceCell<Weak<dyn FrameSelectionFocusActions>>,
 }
 impl PageFrameSelection {
-    pub(crate) fn SelectAll<C: interaction_editing::core::editing::frame_selection_select_all::FrameSelectionSelectAllContext<FrameSelectionValue>>(&self, context: &C, by: SetSelectionBy) -> Result<(), &'static str>{
+    pub fn SelectAll<C: crate::core::editing::frame_selection_select_all::FrameSelectionSelectAllContext<FrameSelectionValue>>(&self, context: &C, by: SetSelectionBy) -> Result<(), &'static str>{
         self.frame.SelectAll(
             context,
             by,
             self.RemoveVisibleSelectionInDOMSelectionEnabled(),
         )
     }
-    pub(crate) fn ClearSelection(&self) {
+    pub fn ClearSelection(&self) {
         self.frame.Clear();
     }
     /// editing_commands_utilities.cc:796-829, shared by UndoStep replay.
-    pub(crate) fn ChangeSelectionAfterCommand(
+    pub fn ChangeSelectionAfterCommand(
         &self,
         selection: DOMSelection,
         options: SetSelectionOptions,
@@ -457,22 +463,22 @@ impl PageFrameSelection {
             options,
         );
     }
-    pub(crate) fn RespondToChangedContents(&self) {
+    pub fn RespondToChangedContents(&self) {
         self.editor
             .ime_typing
             .editor
             .RespondToChangedContents(self, self.Current().as_ref());
     }
-    pub(crate) fn Modify<
-        C: interaction_editing::core::editing::frame_selection_modify::FrameSelectionCommandContext<
+    pub fn Modify<
+        C: crate::core::editing::frame_selection_modify::FrameSelectionCommandContext<
             FrameSelectionValue,
         >,
     >(
         &self,
         context: &C,
-        alteration: interaction_editing::core::editing::selection_modifier::SelectionModifyAlteration,
-        direction: interaction_editing::core::editing::commands::editor_command_input_type::SelectionModifyDirection,
-        granularity: interaction_editing::core::editing::text_granularity::TextGranularity,
+        alteration: crate::core::editing::selection_modifier::SelectionModifyAlteration,
+        direction: crate::core::editing::commands::editor_command_input_type::SelectionModifyDirection,
+        granularity: crate::core::editing::text_granularity::TextGranularity,
     ) -> bool {
         self.frame.Modify(
             context,
@@ -489,7 +495,7 @@ impl PageFrameSelection {
         let document = &self.document;
         let owner = document.borrow();
         let document = owner.GetDocument();
-        let Some(control) = interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
+        let Some(control) = crate::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
             document,
             Some(selection),
         ) else {
@@ -513,16 +519,16 @@ impl PageFrameSelection {
     /// synchronous mouse-press SelectionController transaction. The resident
     /// FrameSelection remains the source of endpoints; this only projects its
     /// inner-editor positions back onto the same control's cached UTF-16 owner.
-    pub(crate) fn ActivateFocusedTextControlSelection(&self, focused: Option<u64>) {
+    pub fn ActivateFocusedTextControlSelection(&self, focused: Option<u64>) {
         let Some(focused) =
-            focused.filter(|&id| crate::editing_unit::editing_owners::IsTextControl(&self.document, id))
+            focused.filter(|&id| crate::core::editing::editing_owners::IsTextControl(&self.document, id))
         else {
             return;
         };
         let projected = self.Current().and_then(|selection| {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
-            let control = interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
+            let control = crate::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
                 document,
                 Some(selection),
             )?;
@@ -548,81 +554,72 @@ impl PageFrameSelection {
             self.editor.Focus(&self.document, focused);
         }
     }
-    pub(crate) fn NotifyAccessibilityOfDeletionInTextField(&self, selection: DOMSelection) {
+    pub fn NotifyAccessibilityOfDeletionInTextField(&self, selection: DOMSelection) {
         self.host
             .ApplyEffect(FrameSelectionEffect::HandleAXEditableTextContentChanged {
                 anchor: Some(selection),
             });
     }
-    pub(crate) fn InteractionTextSettings(
+    pub fn InteractionTextSettings(
         &self,
-    ) -> Option<super::page_pointer_hit_test::InteractionTextSettings> {
+    ) -> Option<crate::core::editing::editing_behavior::InteractionTextSettings> {
         self.host.InteractionTextSettings()
     }
-    pub(crate) fn SuppressScrollAnchoringForNode(
+    pub fn SuppressScrollAnchoringForNode(
         &self,
         node: Option<u64>,
     ) -> layout::scroll::SuppressScrollAnchorScope {
         self.host.SuppressScrollAnchoringForNode(node)
     }
-    pub(crate) fn SelectionIsDirectional(&self) -> bool {
+    pub fn SelectionIsDirectional(&self) -> bool {
         self.frame.is_directional.get()
     }
-    pub fn SelectedHtmlForClipboard(&self)->Result<Vec<u16>,interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
+    pub fn SelectedHtmlForClipboard(&self)->Result<Vec<u16>,crate::core::editing::serializers::styled_markup_serializer::SerializationError>{
         match self.Current() {
             Some(selection) => self.host.SelectedHtmlForClipboard(selection),
             None => Ok(Vec::new()),
         }
     }
-    pub(crate) fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
+    pub fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>{
         self.host
             .SerializeParagraphForMove(selection, constraining_ancestor)
     }
-    pub(crate) fn MarkupSanitizationHost(
+    pub fn MarkupSanitizationHost(
         &self,
-    ) -> Rc<dyn super::page_markup_sanitization::MarkupSanitizationHost> {
+    ) -> Rc<dyn crate::core::editing::serializers::markup_sanitization::MarkupSanitizationHost> {
         self.host.MarkupSanitizationHost()
     }
-    pub(crate) fn ElementIsStyledSpanOrHtmlEquivalent(
+    pub fn ElementIsStyledSpanOrHtmlEquivalent(
         &self,
         node: u64,
     ) -> Result<bool, cssom::editing_style::EditingStyleError> {
         self.host.ElementIsStyledSpanOrHtmlEquivalent(node)
     }
-    pub(crate) fn SetPointerCursor(&self) {
+    pub fn SetPointerCursor(&self) {
         self.host
             .ApplyEffect(FrameSelectionEffect::SetPointerCursor);
     }
-    pub(crate) fn IsFocusedOrMainFrame(&self) -> bool {
+    pub fn IsFocusedOrMainFrame(&self) -> bool {
         self.host.IsFocusedOrMainFrame()
     }
-    pub(crate) fn FrameIsFocused(&self) -> bool {
+    pub fn FrameIsFocused(&self) -> bool {
         self.frame.FrameIsFocused()
     }
-    pub(crate) fn FrameIsFocusedAndActive(&self) -> bool {
+    pub fn FrameIsFocusedAndActive(&self) -> bool {
         self.frame.FrameIsFocusedAndActive()
     }
-    pub(crate) fn NotifyCapsLockStateMayHaveChanged(&self) -> Result<(), &'static str> {
-        let focused = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            let focused = document
-                .FocusedUserActionElements()
-                .next()
-                .map(|node| document.Node(node).Id());
-            focused
-        };
-        crate::event_handling_unit::keyboard_event_manager::UpdatePasswordCapsLockIndicator(
-            &self.document,
-            focused,
-            self.FrameIsFocusedAndActive(),
-            self.host.as_ref(),
-        )
+    /// The Document this FrameSelection belongs to (LocalFrame::GetDocument).
+    pub fn DocumentOwner(&self) -> &InteractionDocument {
+        &self.document
     }
-    pub(crate) fn SelectionControllerFlags(
+    /// The live frame/layout/Editor leaves this FrameSelection was bound to.
+    pub fn Host(&self) -> &Rc<dyn PageFrameSelectionHost> {
+        &self.host
+    }
+    pub fn SelectionControllerFlags(
         &self,
     ) -> (
-        interaction_editing::core::editing::text_granularity::TextGranularity,
+        crate::core::editing::text_granularity::TextGranularity,
         bool,
     ) {
         (
@@ -630,22 +627,22 @@ impl PageFrameSelection {
             self.frame.should_shrink_next_tap.get(),
         )
     }
-    pub(crate) fn SetSelectionAndEndTyping(&self, selection: Option<DOMSelection>) {
+    pub fn SetSelectionAndEndTyping(&self, selection: Option<DOMSelection>) {
         self.frame
             .SetSelectionAndEndTyping(&FrameSelectionValue(selection));
     }
-    pub(crate) fn NotifyTextControlOfSelectionChange(&self) {
+    pub fn NotifyTextControlOfSelectionChange(&self) {
         self.frame
             .effects
             .NotifyTextControlOfSelectionChange(SetSelectionBy::kUser);
     }
-    pub(crate) fn SelectFrameElementInParentIfFullySelected(&self) {
+    pub fn SelectFrameElementInParentIfFullySelected(&self) {
         self.frame
             .effects
             .SelectFrameElementInParentIfFullySelected();
     }
-    pub(crate) fn ContainsWithSource<
-        C: interaction_editing::core::editing::frame_selection::SelectionContainmentSource<
+    pub fn ContainsWithSource<
+        C: crate::core::editing::frame_selection::SelectionContainmentSource<
             FrameSelectionValue,
         >,
     >(
@@ -655,56 +652,39 @@ impl PageFrameSelection {
     ) -> bool {
         self.frame.Contains(source, point)
     }
-    pub fn ContainsPoint(
-        self: &Rc<Self>,
-        document: InteractionDocument,
-        geometry: Rc<dyn super::page_pointer_hit_test::PagePointerGeometry>,
-        settings: super::page_pointer_hit_test::InteractionTextSettings,
-        point: foundation::PhysicalOffset,
-        has_layout_view: bool,
-    ) -> Result<bool, crate::event_handling_unit::operations::gesture_selection::GestureSelectionError> {
-        crate::event_handling_unit::operations::gesture_selection::ContainsPoint(
-            self.clone(),
-            document,
-            geometry,
-            settings,
-            point,
-            has_layout_view,
-        )
-    }
-    pub(crate) fn GestureSelectionFlags(&self) -> (bool, bool) {
+    pub fn GestureSelectionFlags(&self) -> (bool, bool) {
         (
             self.frame.is_handle_visible.get(),
             self.frame.is_directional.get(),
         )
     }
-    pub(crate) fn IsAvailable(&self) -> bool {
+    pub fn IsAvailable(&self) -> bool {
         self.frame.owner.IsAvailable()
     }
-    pub(crate) fn PrepareEditing(&self) {
+    pub fn PrepareEditing(&self) {
         self.host.UpdateStyleAndLayoutForSelection();
     }
-    pub(crate) fn ReplacementEditingStyle(
+    pub fn ReplacementEditingStyle(
         &self,
         operation: cssom::editing_style::ReplacementStyleOperation,
     ) -> Result<cssom::editing_style::ReplacementStyleResult, cssom::editing_style::EditingStyleError>
     {
         self.host.ReplacementEditingStyle(operation)
     }
-    pub(crate) fn EditingStyle(
+    pub fn EditingStyle(
         &self,
         operation: cssom::editing_style::EditingStyleOperation,
     ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError> {
         self.host.EditingStyle(operation)
     }
-    pub(crate) fn ApplyEditingStyle(
+    pub fn ApplyEditingStyle(
         &self,
         operation: cssom::editing_style::ApplyStyleOperation,
     ) -> Result<cssom::editing_style::ApplyStyleResult, cssom::editing_style::EditingStyleError>
     {
         self.host.ApplyEditingStyle(operation)
     }
-    pub(crate) fn EditingStyleApplication(
+    pub fn EditingStyleApplication(
         &self,
         declaration: cssom::CSSInlineStyle,
         originals: &[(
@@ -718,19 +698,19 @@ impl PageFrameSelection {
     > {
         self.host.EditingStyleApplication(declaration, originals)
     }
-    pub(crate) fn CompositionText(
+    pub fn CompositionText(
         &self,
         query: CompositionTextQuery,
     ) -> Option<CompositionTextResult> {
         self.host.CompositionText(query)
     }
-    pub(crate) fn InvalidateCompositionMarkerPaint(&self, node: u64) {
+    pub fn InvalidateCompositionMarkerPaint(&self, node: u64) {
         self.host
             .ApplyEffect(FrameSelectionEffect::InvalidateCompositionMarkerPaint(node));
     }
     /// selection_controller.cc:145-160, invalidating the endpoint's original
     /// painting layer rather than rebuilding selection or layout geometry.
-    pub(crate) fn MarkSelectionEndpointsForRepaint(&self, selection: Option<DOMSelection>) {
+    pub fn MarkSelectionEndpointsForRepaint(&self, selection: Option<DOMSelection>) {
         if let Some(selection) = selection {
             for endpoint in [selection.anchor, selection.focus] {
                 if let Some(node) = endpoint.node_id {
@@ -741,41 +721,41 @@ impl PageFrameSelection {
             }
         }
     }
-    pub(crate) fn ReadPrimarySelection(
+    pub fn ReadPrimarySelection(
         &self,
     ) -> Result<
-        interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        crate::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        crate::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
         self.host.ReadPrimarySelection()
     }
-    pub(crate) fn ReadClipboard(
+    pub fn ReadClipboard(
         &self,
     ) -> Result<
-        interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        crate::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        crate::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
         self.host.ReadClipboard()
     }
-    pub(crate) fn ClipboardAccessPolicy(
+    pub fn ClipboardAccessPolicy(
         &self,
-    ) -> interaction_editing::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
+    ) -> crate::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
     {
         self.host.ClipboardAccessPolicy()
     }
-    pub(crate) fn WriteClipboard(
+    pub fn WriteClipboard(
         &self,
-        snapshot: &interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        snapshot: &crate::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
     ) -> Result<
         (),
-        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
+        crate::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
         self.host.WriteClipboard(snapshot)
     }
-    pub(crate) fn new(
+    pub fn new(
         document: InteractionDocument,
         selections: Rc<SelectionState>,
-        editor: Rc<crate::editing_unit::editing_owners::PageEditingOwners>,
+        editor: Rc<crate::core::editing::editing_owners::PageEditingOwners>,
         host: Rc<dyn PageFrameSelectionHost>,
     ) -> Rc<Self> {
         let focus_effects = host.FocusEffects();
@@ -801,24 +781,22 @@ impl PageFrameSelection {
         owner.frame.BindFocusEffects(focus_effects);
         owner
     }
-    pub(crate) fn BindFocusActions(
-        &self,
-        actions: &Rc<crate::focus_unit::SelectionFocusActions>,
-    ) {
+    pub fn BindFocusActions<A: FrameSelectionFocusActions + 'static>(&self, actions: &Rc<A>) {
+        let actions: Weak<dyn FrameSelectionFocusActions> = Rc::downgrade(actions) as _;
         assert!(
-            self.focus_actions.set(Rc::downgrade(actions)).is_ok(),
+            self.focus_actions.set(actions).is_ok(),
             "one FrameSelection focus transaction owner"
         );
     }
-    pub(crate) fn SetFrameIsFocused(&self, focused: bool) {
+    pub fn SetFrameIsFocused(&self, focused: bool) {
         self.frame.SetFrameIsFocused(focused);
     }
-    pub(crate) fn PageActivationChanged(&self) {
+    pub fn PageActivationChanged(&self) {
         self.frame.PageActivationChanged();
     }
     /// LocalFrame::PositionForPoint borrows this same resident host query
     /// without changing FrameSelection during drag-target updates.
-    pub(crate) fn CaretSelectionForViewportPoint(&self, point: (i32, i32)) -> Option<DOMSelection> {
+    pub fn CaretSelectionForViewportPoint(&self, point: (i32, i32)) -> Option<DOMSelection> {
         self.host.UpdateStyleAndLayoutForSelection();
         self.host
             .CaretSelectionForContentsPoint(self.host.ViewportToContentsPoint(point)?)
@@ -859,7 +837,7 @@ impl PageFrameSelection {
             SetSelectionOptions::default(),
         );
     }
-    pub(crate) fn SetSelection(
+    pub fn SetSelection(
         &self,
         selection: Option<DOMSelection>,
         options: SetSelectionOptions,
@@ -867,34 +845,34 @@ impl PageFrameSelection {
         self.frame
             .SetSelection(&FrameSelectionValue(selection), options);
     }
-    pub(crate) fn DidChangeFocus(&self) {
+    pub fn DidChangeFocus(&self) {
         self.frame.DidChangeFocus();
     }
     pub fn MarkCacheDirty(&self) {
         self.frame.MarkCacheDirty();
     }
-    pub(crate) fn VisibleSelectionRootEditableElement(&self) -> Option<u64> {
+    pub fn VisibleSelectionRootEditableElement(&self) -> Option<u64> {
         self.host
             .ComputeVisibleSelectionRootEditableElementDeprecated(self.Current())
     }
-    pub(crate) fn SelectionAtFirstPositionInOrBeforeNode(
+    pub fn SelectionAtFirstPositionInOrBeforeNode(
         &self,
         node_id: u64,
     ) -> Option<DOMSelection> {
         self.host.SelectionAtFirstPositionInOrBeforeNode(node_id)
     }
-    pub(crate) fn RemoveVisibleSelectionInDOMSelectionEnabled(&self) -> bool {
+    pub fn RemoveVisibleSelectionInDOMSelectionEnabled(&self) -> bool {
         self.host
             .Settings()
             .remove_visible_selection_in_dom_selection
     }
-    pub(crate) fn CreateVisibleSelection(
+    pub fn CreateVisibleSelection(
         &self,
         selection: Option<DOMSelection>,
     ) -> Option<DOMSelection> {
         self.host.CreateVisibleSelection(selection)
     }
-    pub(crate) fn RevealSelection(
+    pub fn RevealSelection(
         &self,
         alignment: SelectionAlignment,
         extent: RevealExtentOption,
@@ -902,7 +880,7 @@ impl PageFrameSelection {
         self.frame.RevealSelection(self, alignment, extent);
     }
 }
-impl interaction_editing::core::editing::editor::EditorChangedContentsContext<DOMSelection>
+impl crate::core::editing::editor::EditorChangedContentsContext<DOMSelection>
     for PageFrameSelection
 {
     fn HandleAXEditableTextContentChanged(&self, anchor: Option<&DOMSelection>) {
@@ -978,7 +956,7 @@ impl SelectionRevealSource<FrameSelectionValue> for PageFrameSelection {
 
 /// Position::ToOffsetInAnchor for native package-boundary positions. This is a
 /// value projection over the same live DOM identities, not a selection owner.
-pub(crate) fn NativeEditingBoundaryPoint(
+pub fn NativeEditingBoundaryPoint(
     document: &dom::Document,
     position: EditingPosition,
 ) -> Option<dom::DOMBoundaryPoint> {

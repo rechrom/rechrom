@@ -1,7 +1,7 @@
 //! ClipboardCommands' menu/keybinding ports borrow live selection and dispatch
 //! owners. Native clipboard bytes cross the host boundary only as values.
 use super::*;
-use crate::adapter::page_frame_selection::{CompositionTextQuery as Q, CompositionTextResult as V};
+use crate::editing_unit::frame_selection::{CompositionTextQuery as Q, CompositionTextResult as V};
 use interaction_editing::core::editing::commands::{
     clipboard_commands::{
         self as commands, ClipboardHtml, CopyCutCommands, PasteCommands, PrimaryClipboardSnapshot,

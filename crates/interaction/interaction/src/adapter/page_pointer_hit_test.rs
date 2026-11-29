@@ -35,14 +35,7 @@ pub enum PointerGeometryError {
     Resident(ResidentQueryError),
     MissingTextSettings,
 }
-/// Settings::GetEditingBehaviorType and Platform::DefaultLocale inputs. The
-/// embedding supplies its actual UI locale independently of document lang.
-#[derive(Clone)]
-pub struct InteractionTextSettings {
-    pub smart_insert_delete_enabled: bool,
-    pub editing_behavior: interaction_editing::core::editing::editing_behavior::EditingBehaviorType,
-    pub ui_locale: std::ffi::CString,
-}
+pub use interaction_editing::core::editing::editing_behavior::InteractionTextSettings;
 /// Page lends its resident owners for one method call and releases them before
 /// this value returns to dispatch. Results retain only canonical source nodes.
 pub trait PagePointerGeometry {

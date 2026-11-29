@@ -7,7 +7,6 @@ pub mod page_event;
 pub mod page_event_dispatcher;
 pub mod page_event_handler_services;
 pub mod page_event_path;
-pub mod page_frame_selection;
 pub mod page_input_type;
 pub mod page_interaction;
 pub mod page_mouse_autoscroll;
@@ -29,7 +28,6 @@ pub mod page_input_method_controller;
 pub mod page_nonlocated_context_menu_coordinates;
 
 
-pub mod page_markup_sanitization;
 
 pub mod page_form_controller;
 pub mod page_select_control;

@@ -72,7 +72,7 @@ impl<'a, 'listener, 'frame> PageMouseSelectionServicesOwner<'a, 'listener, 'fram
     pub(crate) fn Controls(&self) -> Rc<PagePointerScrollControlOwners> {
         self.controls.clone()
     }
-    fn Frame(&self) -> &crate::adapter::page_frame_selection::PageFrameSelection {
+    fn Frame(&self) -> &crate::editing_unit::frame_selection::PageFrameSelection {
         &self.dispatcher.frame_selection
     }
     fn Fault(&self, leaf: &'static str) {

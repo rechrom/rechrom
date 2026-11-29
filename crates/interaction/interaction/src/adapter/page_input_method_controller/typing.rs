@@ -5,84 +5,27 @@ use super::*;
 use interaction_editing::core::editing::commands::{
     composite_edit_command::CompositeEditCommand,
     edit_command::PasswordEchoBehavior,
-    typing_command::{TypingCommand, TypingCommandHost, TypingSelection},
+    typing_command::TypingCommandHost,
 };
 mod deletion;
 mod structural;
 pub(super) use deletion::{Delete, DeleteRange};
-type NativeEditingStyle =
-    interaction_editing::core::editing::editing_style::EditingStyle<cssom::CSSInlineStyle>;
-type NativeEditorState =
-    interaction_editing::core::editing::editor::EditorState<ImeTypingSelection, NativeEditingStyle>;
-
-#[derive(Clone, PartialEq)]
-pub(crate) struct ImeTypingSelection(pub DOMSelection);
-impl TypingSelection for ImeTypingSelection {
-    fn IsCaret(&self) -> bool {
-        self.0.anchor == self.0.focus
-    }
-}
-#[derive(Default)]
-pub(crate) struct ImeTypingState {
-    pub text_suggestion: interaction_editing::core::editing::text_suggestion_controller::TextSuggestionControllerState,
-    pub text_suggestion_host: RefCell<Option<Rc<dyn interaction_editing::core::editing::text_suggestion_controller::TextSuggestionHost>>>,
-    pub editor: Rc<NativeEditorState>,
-    pub typing: TypingCommand<ImeTypingSelection>,
-    markers: RefCell<
-        Option<(
-            u128,
-            super::super::page_frame_selection::CompositionMarkerOwner,
-        )>,
-    >,
-}
-impl ImeTypingState {
-    pub(crate) fn MarkerOwner(
-        &self,
-        document: u128,
-    ) -> super::super::page_frame_selection::CompositionMarkerOwner {
-        let mut retained = self.markers.borrow_mut();
-        if retained
-            .as_ref()
-            .is_none_or(|(identity, _)| *identity != document)
-        {
-            *retained = Some((
-                document,
-                super::super::page_frame_selection::CompositionMarkerOwner::new(document),
-            ));
-        }
-        retained.as_ref().unwrap().1.clone()
-    }
-    pub(crate) fn Reset(&self) {
-        self.text_suggestion.is_suggestion_menu_open.set(false);
-        self.editor.ClearTypingStyle();
-        self.typing.CloseTyping();
-        self.editor.Clear();
-        self.editor.SetMarkSelection(None, false);
-        self.markers.borrow_mut().take();
-    }
-}
+pub(crate) use interaction_editing::core::editing::editing_owners::{
+    ImeTypingSelection, ImeTypingState, NativeEditingStyle, NativeEditorState,
+};
 
 pub(super) fn UpdateMarkers(
     commands: &PageCompositionCommands<'_, '_, '_>,
     range: Option<DOMStaticRange>,
 ) {
-    use super::super::page_frame_selection::{CompositionMarkerOwner, CompositionMarkerUpdate};
+    use crate::editing_unit::frame_selection::CompositionMarkerUpdate;
     let identity = commands
         .document
         .borrow()
         .GetDocument()
         .RootHandle()
         .Identity();
-    let owner = {
-        let mut retained = commands.selection.editor.ime_typing.markers.borrow_mut();
-        if retained
-            .as_ref()
-            .is_none_or(|(document, _)| *document != identity)
-        {
-            *retained = Some((identity, CompositionMarkerOwner::new(identity)));
-        }
-        retained.as_ref().unwrap().1.clone()
-    };
+    let owner = commands.selection.editor.ime_typing.MarkerOwner(identity);
     let Some(frame) = commands.selection.frame.as_ref() else {
         return;
     };

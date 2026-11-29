@@ -303,7 +303,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         if rich || move_selection {
             if let Some((html, base)) = data.HTML() {
                 let target = dispatcher.targets.DocumentOwner();
-                if let Some(fragment)=crate::adapter::page_markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(frame.MarkupSanitizationHost().as_ref(),&target,&html,0,html.len(),&base).map_err(|_|"DragData HTML sanitization")? {return Ok(Some((Rc::new(fragment),false)));}
+                if let Some(fragment)=interaction_editing::core::editing::serializers::markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(frame.MarkupSanitizationHost().as_ref(),&target,&html,0,html.len(),&base).map_err(|_|"DragData HTML sanitization")? {return Ok(Some((Rc::new(fragment),false)));}
             }
             if rich && data.Contains("text/uri-list") {
                 if let Some(url) = data.URLs().first() {

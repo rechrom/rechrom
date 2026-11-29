@@ -1,6 +1,6 @@
 //! EditorCommand queries use the descriptor and the live FrameSelection/Editor.
 use super::{EditorCommandError, EventDispatcher};
-use crate::adapter::page_frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R};
+use crate::editing_unit::frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R};
 use cssom::editing_style::{
     ApplyStyleOperation as Op, ApplyStyleResult as Out, EditingStylePropertyValue,
 };
@@ -148,7 +148,7 @@ impl StyleCommandQueryContext for CommandQuery<'_, '_, '_> {
             .0
             .FrameSelection()
             .VisibleSelectionStartAnchor(
-                &crate::adapter::page_frame_selection::FrameSelectionValue(Some(selection)),
+                &crate::editing_unit::frame_selection::FrameSelectionValue(Some(selection)),
             )
             .unwrap_or(start.node_id);
         Some((start_node, end.node_id, selection.anchor == selection.focus))

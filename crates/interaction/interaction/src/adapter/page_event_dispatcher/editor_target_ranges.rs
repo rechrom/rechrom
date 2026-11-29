@@ -145,7 +145,7 @@ impl EventDispatcher<'_, '_> {
         target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
         prepared: bool,
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
-        use crate::adapter::page_frame_selection::{CompositionTextQuery, CompositionTextResult};
+        use crate::editing_unit::frame_selection::{CompositionTextQuery, CompositionTextResult};
         use interaction_editing::core::editing::commands::editor_command_input_type::DeletionTargetGranularity;
         let Some(node) = target.NodeId() else {
             return Ok(None);

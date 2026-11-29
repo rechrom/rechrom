@@ -1357,3 +1357,12 @@ impl EditingBehaviorType {
         self == Self::Mac
     }
 }
+
+/// Settings::GetEditingBehaviorType and Platform::DefaultLocale inputs. The
+/// embedding supplies its actual UI locale independently of document lang.
+#[derive(Clone)]
+pub struct InteractionTextSettings {
+    pub smart_insert_delete_enabled: bool,
+    pub editing_behavior: EditingBehaviorType,
+    pub ui_locale: std::ffi::CString,
+}

@@ -4,7 +4,7 @@ use crate::adapter::event::EventTargetResolver;
 use interaction_editing::core::editing::editing_position_context::{
     EditorSelectionGeometryQuery as EQ, EditorSelectionGeometryResult as ER,
 };
-use crate::adapter::page_frame_selection::{
+use crate::editing_unit::frame_selection::{
     CompositionTextQuery as Q, CompositionTextResult as R, FrameSelectionValue as S,
 };
 use interaction_editing::core::editing::commands::{

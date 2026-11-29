@@ -1,7 +1,7 @@
 //! Call-scoped TypingCommand deletion ports. Geometry is queried against the
 //! current resident owner; every elementary mutation is applied synchronously
 //! through the existing StructuralCommand and CompositeEditCommand undo owner.
-use super::super::super::page_frame_selection::{
+use crate::editing_unit::frame_selection::{
     TypingDeletionGeometryQuery as GeometryQuery, TypingDeletionGeometryResult as GeometryResult,
 };
 use super::*;
@@ -14,16 +14,10 @@ use interaction_editing::core::editing::{
         },
     },
     editor::EditorKillRingContext,
-    frame_selection::SelectionValue,
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
 };
 
-impl SelectionValue for ImeTypingSelection {
-    fn IsNone(&self) -> bool {
-        self.0.anchor.node_id.is_none()
-    }
-}
 impl Host<'_, '_, '_, '_> {
     fn DeletionGeometry(&self, query: GeometryQuery) -> EditResult<GeometryResult> {
         let settings = self

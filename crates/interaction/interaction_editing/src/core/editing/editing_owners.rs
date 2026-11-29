@@ -2,26 +2,46 @@
 //! InputMethodController adapters. Canonical offsets use UTF-16 and selection
 //! identity remains owned by LayoutNG's retained SelectionState.
 
-use crate::{
-    ownership::{
-        HasAttribute, InteractionDOMMutationEmitter, InteractionDocument, IsElement, ReadNode,
-    },
-};
+use dom::{persistent_document::{DOMNamespace, DOMNode}, Document, DOM};
+use std::cell::RefCell;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::unicode::WordBoundaryRange;
-use interaction_editing::core::editing::commands::typing_command::NormalizeTextForInsertionBorrowed;
+use crate::core::editing::commands::typing_command::NormalizeTextForInsertionBorrowed;
 use std::borrow::Cow;
 use std::rc::Rc;
 pub use layout::editing::TextCaret;
 pub use layout::editing::{Selection, SelectionState};
 
+/// The frame's live DOM owner, shared with the Page and the other units.
+pub type InteractionDocument = Rc<RefCell<DOM>>;
+/// The frame's synchronous DOMMutation emitter.
+pub type InteractionDOMMutationEmitter = Rc<dyn Fn(&DOMMutation)>;
+
+/// Borrow the live node only for this read; the returned value cannot borrow it.
+pub fn ReadNode<R>(
+    document: &InteractionDocument,
+    id: u64,
+    read: impl FnOnce(&Document, &DOMNode, usize) -> R,
+) -> Option<R> {
+    let owner = document.borrow();
+    let document = owner.GetDocument();
+    let index = document.FindNodeById(id)?;
+    Some(read(document, document.Node(index), index))
+}
+fn IsElement(node: &DOMNode, name: &str) -> bool {
+    node.IsElement(name, DOMNamespace::kHTML)
+}
+fn HasAttribute(document: &InteractionDocument, id: u64, name: &str) -> bool {
+    ReadNode(document, id, |_, node, _| node.FindAttribute(name).is_some()).unwrap_or(false)
+}
+
 #[derive(Default)]
 pub struct PageEditingOwners {
     // A handle to layout-owned state; editor commands do not own a second selection map.
     selections: Rc<SelectionState>,
-    pub(crate) ime_typing: crate::adapter::page_input_method_controller::ImeTypingState,
+    pub ime_typing: ImeTypingState,
 }
-pub(crate) fn IsTextControl(document: &InteractionDocument, id: u64) -> bool {
+pub fn IsTextControl(document: &InteractionDocument, id: u64) -> bool {
     ReadNode(document, id, |_, node, _| {
         if IsElement(node, "textarea") {
             return true;
@@ -46,7 +66,7 @@ impl PageEditingOwners {
     /// control-value replacement, selection publication and input event; it
     /// never starts a second composition or dispatches beforeinput again.
     // Source: typing_command.cc:531-604; input_method_controller.cc:436-504.
-    pub(crate) fn InsertImeText(
+    pub fn InsertImeText(
         &self,
         document: &InteractionDocument,
         id: u64,
@@ -127,7 +147,7 @@ impl PageEditingOwners {
         .flatten()
     }
 
-    pub(crate) fn DocumentSelectionIsRange(&self) -> bool {
+    pub fn DocumentSelectionIsRange(&self) -> bool {
         self.selections
             .DOMSelection()
             .is_some_and(|s| s.anchor != s.focus)
@@ -175,7 +195,7 @@ impl PageEditingOwners {
     pub fn FinishComposition(&self, id: u64) {
         self.selections.SetComposition(id, None);
     }
-    pub(crate) fn HasComposition(&self, id: u64) -> bool {
+    pub fn HasComposition(&self, id: u64) -> bool {
         self.selections.Composition(id).is_some()
     }
     pub fn Focus(&self, document: &InteractionDocument, id: u64) {
@@ -204,7 +224,7 @@ impl PageEditingOwners {
     /// TextControlElement::SetSelectionRange's canonical selection-state
     /// update. Focused controls publish the range as FrameSelection; an
     /// unfocused control only updates its retained selection cache.
-    pub(crate) fn SetControlSelectionRange(
+    pub fn SetControlSelectionRange(
         &self,
         document: &InteractionDocument,
         id: u64,
@@ -288,5 +308,72 @@ impl PageEditingOwners {
                 focus: range.end,
             },
         );
+    }
+}
+
+// TypingCommand's and Editor's retained state for IME insertion.
+// Source: typing_command.cc:402-537; editor.h (typing style, kill ring).
+use crate::core::editing::commands::typing_command::{TypingCommand, TypingSelection};
+use layout::editing::DOMSelection;
+pub type NativeEditingStyle =
+    crate::core::editing::editing_style::EditingStyle<cssom::CSSInlineStyle>;
+pub type NativeEditorState =
+    crate::core::editing::editor::EditorState<ImeTypingSelection, NativeEditingStyle>;
+
+#[derive(Clone, PartialEq)]
+pub struct ImeTypingSelection(pub DOMSelection);
+impl TypingSelection for ImeTypingSelection {
+    fn IsCaret(&self) -> bool {
+        self.0.anchor == self.0.focus
+    }
+}
+#[derive(Default)]
+pub struct ImeTypingState {
+    pub text_suggestion: crate::core::editing::text_suggestion_controller::TextSuggestionControllerState,
+    pub text_suggestion_host: RefCell<Option<Rc<dyn crate::core::editing::text_suggestion_controller::TextSuggestionHost>>>,
+    pub editor: Rc<NativeEditorState>,
+    pub typing: TypingCommand<ImeTypingSelection>,
+    markers: RefCell<
+        Option<(
+            u128,
+            crate::core::editing::editing_position_context::CompositionMarkerOwner,
+        )>,
+    >,
+}
+impl crate::core::editing::frame_selection::SelectionValue for ImeTypingSelection {
+    fn IsNone(&self) -> bool {
+        self.0.anchor.node_id.is_none()
+    }
+}
+impl ImeTypingState {
+    /// The current Document's composition marker owner, if one was created.
+    pub fn CurrentMarkerOwner(
+        &self,
+    ) -> Option<crate::core::editing::editing_position_context::CompositionMarkerOwner> {
+        self.markers.borrow().as_ref().map(|(_, owner)| owner.clone())
+    }
+    pub fn MarkerOwner(
+        &self,
+        document: u128,
+    ) -> crate::core::editing::editing_position_context::CompositionMarkerOwner {
+        let mut retained = self.markers.borrow_mut();
+        if retained
+            .as_ref()
+            .is_none_or(|(identity, _)| *identity != document)
+        {
+            *retained = Some((
+                document,
+                crate::core::editing::editing_position_context::CompositionMarkerOwner::new(document),
+            ));
+        }
+        retained.as_ref().unwrap().1.clone()
+    }
+    pub fn Reset(&self) {
+        self.text_suggestion.is_suggestion_menu_open.set(false);
+        self.editor.ClearTypingStyle();
+        self.typing.CloseTyping();
+        self.editor.Clear();
+        self.editor.SetMarkSelection(None, false);
+        self.markers.borrow_mut().take();
     }
 }

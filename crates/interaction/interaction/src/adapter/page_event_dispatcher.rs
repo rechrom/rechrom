@@ -1088,7 +1088,7 @@ pub struct FrameEventDispatcher {
     /// FrameSelection are read through it at every focus-dependent step.
     pub(crate) focus_services: Rc<interaction_focus::core::dom::document_focus::DocumentFocus>,
     /// ◆ EditingUnit: the frame's FrameSelection for the current Document.
-    pub(crate) frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
+    pub(crate) frame_selection: Rc<crate::editing_unit::frame_selection::PageFrameSelection>,
 }
 
 impl FrameEventDispatcher {
@@ -1100,7 +1100,7 @@ impl FrameEventDispatcher {
         state: Rc<PageDispatchState>,
         output: &super::interaction_contract::InteractionOutputEmitter,
         focus_services: Rc<interaction_focus::core::dom::document_focus::DocumentFocus>,
-        frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
+        frame_selection: Rc<crate::editing_unit::frame_selection::PageFrameSelection>,
     ) -> Rc<Self> {
         if let Some(dispatcher) = slot.borrow().as_ref() {
             if Rc::ptr_eq(&dispatcher.state, &state)
@@ -1324,7 +1324,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     pub(crate) fn BindInputDispatchResult(&self, result: Rc<Cell<DispatchEventResult>>) {
         *self.turn.input_dispatch_result.borrow_mut() = Some(result);
     }
-    pub(crate) fn FrameSelection(&self) -> &Rc<super::page_frame_selection::PageFrameSelection> {
+    pub(crate) fn FrameSelection(&self) -> &Rc<crate::editing_unit::frame_selection::PageFrameSelection> {
         &self.frame_selection
     }
     /// The canonical descriptor selects source execution; native selectors
@@ -1614,7 +1614,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     pub(crate) fn EditingKeyboardWritingMode(
         &self,
     ) -> Result<foundation::WritingMode, &'static str> {
-        use super::page_frame_selection::{CompositionTextQuery, CompositionTextResult};
+        use crate::editing_unit::frame_selection::{CompositionTextQuery, CompositionTextResult};
         let node = self
             .FrameSelection()
             .Current()

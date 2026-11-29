@@ -242,7 +242,7 @@ impl PageMouseFrameGeometry {
             .map_err(|error| io::Error::other(format!("{error:?}")))?;
         let selection_host =
             super::frame_selection_host::ResidentFrameSelectionHost::Root(self.0.clone());
-        let bounds = interaction::adapter::page_frame_selection::PageFrameSelectionHost::AbsoluteSelectionBounds(
+        let bounds = interaction::editing_unit::frame_selection::PageFrameSelectionHost::AbsoluteSelectionBounds(
             selection_host.as_ref(),
         );
         let rect = DataTransfer::ClipByVisualViewport(

@@ -1,9 +1,9 @@
 //! Scoped Editor keyboard leaves. Source: editor_key_bindings.cc:46-135;
 //! editing_utilities.cc:1750-1779; web_frame_widget_impl.cc:4164-4185.
 use super::*;
+use crate::editing_unit::frame_selection::{CompositionTextQuery, CompositionTextResult};
 use crate::adapter::{
     page_event_dispatcher::EditorCommandError,
-    page_frame_selection::{CompositionTextQuery, CompositionTextResult},
     page_input_method_controller::event_handler_text_input::{
         PageEventHandlerTextInput, TextInputError,
     },

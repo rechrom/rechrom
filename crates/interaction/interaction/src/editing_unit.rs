@@ -11,13 +11,24 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use interaction_editing::core::editing::ime::input_method_controller::InputMethodControllerState;
 use layout::editing::SelectionState;
 
-use crate::adapter::page_frame_selection::PageFrameSelection;
 use editing_owners::PageEditingOwners;
+use frame_selection::PageFrameSelection;
 
 /// Editor's per-frame state (undo stack, typing style, IME typing) over the
-/// frame's LayoutNG SelectionState.
-pub mod editing_owners;
+/// frame's LayoutNG SelectionState (`interaction_editing`).
+pub use interaction_editing::core::editing::editing_owners;
+/// LocalFrame::Selection(): the frame's FrameSelection and its host
+/// interface (`interaction_editing`).
+pub use interaction_editing::core::editing::local_frame_selection as frame_selection;
 use crate::InteractionFrameId;
+
+/// FrameSelection keeps the frame's focus transaction owner weakly; the
+/// owner (FocusController's SetFocusedNodeIfNeeded leaf) is the FocusUnit's.
+impl frame_selection::FrameSelectionFocusActions for crate::focus_unit::SelectionFocusActions {
+    fn SetFocusedNodeForSelection(&self) {
+        crate::focus_unit::SelectionFocusActions::SetFocusedNodeForSelection(self);
+    }
+}
 
 /// One LocalFrame's editing owners.
 pub(crate) struct FrameEditing {

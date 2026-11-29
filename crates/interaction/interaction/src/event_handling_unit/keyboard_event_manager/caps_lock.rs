@@ -5,7 +5,7 @@ use interaction_default::core::html::forms::password_input_type::{self, Password
 
 struct Context<'scope> {
     document: &'scope InteractionDocument,
-    host: &'scope dyn crate::adapter::page_frame_selection::PageFrameSelectionHost,
+    host: &'scope dyn crate::editing_unit::frame_selection::PageFrameSelectionHost,
     frame_focused_and_active: bool,
     node: u64,
 }
@@ -21,7 +21,7 @@ impl PasswordCapsLockContext for Context<'_> {
         .unwrap_or(false)
     }
     fn CurrentCapsLockState(&self) -> Result<bool, Self::Error> {
-        struct Platform<'a>(&'a dyn crate::adapter::page_frame_selection::PageFrameSelectionHost);
+        struct Platform<'a>(&'a dyn crate::editing_unit::frame_selection::PageFrameSelectionHost);
         impl crate::core::input::keyboard_event_manager::KeyboardPlatformModifiers for Platform<'_> {
             fn GetCurrentKeyModifiers(
                 &self,
@@ -49,7 +49,7 @@ impl PasswordCapsLockContext for Context<'_> {
         }
     }
     fn SetShouldDoFullPaintInvalidation(&self) {
-        self.host.ApplyEffect(crate::adapter::page_frame_selection::FrameSelectionEffect::InvalidateInputCapsLockIndicatorPaint(self.node));
+        self.host.ApplyEffect(crate::editing_unit::frame_selection::FrameSelectionEffect::InvalidateInputCapsLockIndicatorPaint(self.node));
     }
 }
 
@@ -61,9 +61,31 @@ pub(crate) fn CapsLockStateMayHaveChanged(
     if targets.NodeId(target) != dispatcher.KeyboardState().borrow().focused_node_id {
         return Ok(());
     }
-    dispatcher
-        .FrameSelection()
-        .NotifyCapsLockStateMayHaveChanged()
+    NotifyCapsLockStateMayHaveChanged(&dispatcher.FrameSelection())
+}
+
+/// FrameSelection's caps-lock notification (frame_selection.cc FocusedOrActiveStateChanged
+/// and KeyboardEventManager): the frame's focused password control updates
+/// its indicator.
+pub fn NotifyCapsLockStateMayHaveChanged(
+    frame: &crate::editing_unit::frame_selection::PageFrameSelection,
+) -> Result<(), &'static str> {
+    let document = frame.DocumentOwner();
+    let focused = {
+        let owner = document.borrow();
+        let document = owner.GetDocument();
+        let focused = document
+            .FocusedUserActionElements()
+            .next()
+            .map(|node| document.Node(node).Id());
+        focused
+    };
+    UpdatePasswordCapsLockIndicator(
+        document,
+        focused,
+        frame.FrameIsFocusedAndActive(),
+        frame.Host().as_ref(),
+    )
 }
 
 /// Shared by KeyboardEventManager and FrameSelection focus/activation changes.
@@ -72,7 +94,7 @@ pub fn UpdatePasswordCapsLockIndicator(
     document: &InteractionDocument,
     focused: Option<u64>,
     frame_focused_and_active: bool,
-    host: &dyn crate::adapter::page_frame_selection::PageFrameSelectionHost,
+    host: &dyn crate::editing_unit::frame_selection::PageFrameSelectionHost,
 ) -> Result<(), &'static str> {
     let Some(node) = focused else {
         return Ok(());

@@ -84,9 +84,9 @@ impl ResidentFrameSelectionHost {
     }
     fn RootApplyEffect(
         &self,
-        effect: interaction::adapter::page_frame_selection::FrameSelectionEffect,
+        effect: interaction::editing_unit::frame_selection::FrameSelectionEffect,
     ) {
-        use interaction::adapter::page_frame_selection::FrameSelectionEffect as E;
+        use interaction::editing_unit::frame_selection::FrameSelectionEffect as E;
         let Some(state) = self.page.upgrade() else {
             return;
         };
@@ -284,7 +284,7 @@ impl FrameSelectionOwners {
     }
     fn CurrentSelection(&self) -> Option<layout::editing::DOMSelection> {
         let owner = self.Document().borrow();
-        interaction::adapter::page_frame_selection::CurrentDOMSelectionForFocus(
+        interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
             &self.Editing().selections,
         )
@@ -321,9 +321,9 @@ impl FrameSelectionOwners {
     }
     fn ApplyChildEffect(
         &self,
-        effect: interaction::adapter::page_frame_selection::FrameSelectionEffect,
+        effect: interaction::editing_unit::frame_selection::FrameSelectionEffect,
     ) {
-        use interaction::adapter::page_frame_selection::FrameSelectionEffect as E;
+        use interaction::editing_unit::frame_selection::FrameSelectionEffect as E;
         let (frame, runtime) = self.child.as_ref().expect("child effects owner");
         match effect {
             E::InvalidateInputCapsLockIndicatorPaint(node) => {
@@ -374,7 +374,7 @@ impl FrameSelectionOwners {
 }
 impl
     interaction::editing::core::editing::frame_selection::SelectionFocusEffects<
-        interaction::adapter::page_frame_selection::FrameSelectionValue,
+        interaction::editing_unit::frame_selection::FrameSelectionValue,
     > for ResidentFrameSelectionHost
 {
     fn PageIsActive(&self) -> bool {
@@ -462,7 +462,7 @@ impl
     }
     fn SelectionAtBodyStart(
         &self,
-    ) -> Option<interaction::adapter::page_frame_selection::FrameSelectionValue> {
+    ) -> Option<interaction::editing_unit::frame_selection::FrameSelectionValue> {
         let owners = self.Owners()?;
         let owner = owners.Document().borrow();
         let document = owner.GetDocument();
@@ -475,7 +475,7 @@ impl
             document.Node(body).Id(),
         )
         .map(|selection| {
-            interaction::adapter::page_frame_selection::FrameSelectionValue(Some(selection))
+            interaction::editing_unit::frame_selection::FrameSelectionValue(Some(selection))
         })
     }
     fn SetCaretEnabled(&self, enabled: bool) {
@@ -503,7 +503,7 @@ impl
         .unwrap_or_else(|port| panic!("required keyboard port: {port}"));
     }
 }
-impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
+impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
     for ResidentFrameSelectionHost
 {
     fn CurrentKeyboardModifiers(
@@ -522,7 +522,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         &self,
     ) -> Rc<
         dyn interaction::editing::core::editing::frame_selection::SelectionFocusEffects<
-            interaction::adapter::page_frame_selection::FrameSelectionValue,
+            interaction::editing_unit::frame_selection::FrameSelectionValue,
         >,
     > {
         Rc::new(self.clone())
@@ -549,7 +549,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
 
     fn MarkupSanitizationHost(
         &self,
-    ) -> Rc<dyn interaction::adapter::page_markup_sanitization::MarkupSanitizationHost> {
+    ) -> Rc<dyn interaction::editing::core::editing::serializers::markup_sanitization::MarkupSanitizationHost> {
         Rc::new(crate::markup_sanitization::BrowserMarkupSanitizationHost)
     }
     fn SelectedHtmlForClipboard(&self,selection:layout::editing::DOMSelection)->Result<Vec<u16>,interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
@@ -697,8 +697,8 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
             .is_some_and(|state| state.Document().borrow().GetDocument().IsActive())
     }
 
-    fn Settings(&self) -> interaction::adapter::page_frame_selection::FrameSelectionSettings {
-        interaction::adapter::page_frame_selection::FrameSelectionSettings {
+    fn Settings(&self) -> interaction::editing_unit::frame_selection::FrameSelectionSettings {
+        interaction::editing_unit::frame_selection::FrameSelectionSettings {
             features:
                 interaction::editing::core::editing::frame_selection::FrameSelectionFeatures {
                     bidi_visual_order_caret_movement:
@@ -718,7 +718,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
 
     fn ApplyEffect(
         &self,
-        effect: interaction::adapter::page_frame_selection::FrameSelectionEffect,
+        effect: interaction::editing_unit::frame_selection::FrameSelectionEffect,
     ) {
         if self.child.is_none() {
             self.RootApplyEffect(effect);
@@ -819,7 +819,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         let selection = state.CurrentSelection()?;
         let layout = state.Layout().borrow();
         let owner = state.Document().borrow();
-        interaction::adapter::page_frame_selection::CaretSelectionForContentsHit(
+        interaction::editing_unit::frame_selection::CaretSelectionForContentsHit(
             owner.GetDocument(),
             layout.Output()?,
             selection,
@@ -946,7 +946,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
     fn ContainingBlockForTextOverflow(
         &self,
         node_id: u64,
-    ) -> Option<interaction::adapter::page_frame_selection::SelectionTextOverflowOwner> {
+    ) -> Option<interaction::editing_unit::frame_selection::SelectionTextOverflowOwner> {
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
         let owner = state
@@ -954,7 +954,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
             .borrow()
             .Selection()
             .SelectionTextOverflowOwnerIdentity(node_id)
-            .map(interaction::adapter::page_frame_selection::SelectionTextOverflowOwner);
+            .map(interaction::editing_unit::frame_selection::SelectionTextOverflowOwner);
         owner
     }
 
@@ -976,8 +976,8 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
 
     fn CompositionText(
         &self,
-        query: interaction::adapter::page_frame_selection::CompositionTextQuery,
-    ) -> Option<interaction::adapter::page_frame_selection::CompositionTextResult> {
+        query: interaction::editing_unit::frame_selection::CompositionTextQuery,
+    ) -> Option<interaction::editing_unit::frame_selection::CompositionTextResult> {
         let state = self.Owners()?;
         state.EnsureLayoutOutput();
         let layout = state.Layout().borrow();
