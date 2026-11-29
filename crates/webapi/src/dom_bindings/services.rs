@@ -2,7 +2,7 @@ use super::*;
 use interaction::event::{
     Event, EventListenerInvocation, EventListenerResult, EventPhase, EventType, EventTypeName,
 };
-use interaction::input_event::{InputEvent, MouseButton};
+use interaction::input_event::MouseButton;
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm,
     JavaScriptRuntime,
@@ -217,10 +217,6 @@ struct BoundEvent {
     passive_listener: bool,
     stop_propagation: bool,
     stop_immediate_propagation: bool,
-    client_x: f64,
-    client_y: f64,
-    delta_x: f64,
-    delta_y: f64,
 }
 
 fn event_path_value(event: &Event, current_target: HostObjectId) -> HostValue {
@@ -433,10 +429,6 @@ impl BoundEvents {
                 passive_listener: false,
                 stop_propagation: false,
                 stop_immediate_propagation: false,
-                client_x: 0.0,
-                client_y: 0.0,
-                delta_x: 0.0,
-                delta_y: 0.0,
             },
         );
         id
@@ -764,24 +756,6 @@ impl DOMJavaScriptBindings {
                 events.identities.insert(invocation.event.identity, id);
                 id
             };
-            let (mut x, mut y, mut dx, mut dy) = (0.0, 0.0, 0.0, 0.0);
-            match &invocation.event.underlying_event {
-                Some(InputEvent::Mouse(v)) => {
-                    x = v.position.x;
-                    y = v.position.y;
-                }
-                Some(InputEvent::Pointer(v)) => {
-                    x = v.position.x;
-                    y = v.position.y;
-                }
-                Some(InputEvent::Wheel(v)) => {
-                    x = v.position.x;
-                    y = v.position.y;
-                    dx = v.delta.x;
-                    dy = v.delta.y;
-                }
-                _ => {}
-            }
             events.Insert(
                 id,
                 BoundEvent {
@@ -793,10 +767,6 @@ impl DOMJavaScriptBindings {
                     passive_listener: false,
                     stop_propagation: false,
                     stop_immediate_propagation: false,
-                    client_x: x,
-                    client_y: y,
-                    delta_x: dx,
-                    delta_y: dy,
                 },
             );
             (target, id)
@@ -1144,6 +1114,37 @@ impl DOMJavaScriptBindings {
             if let Some(value) = value {
                 return Some(Self::value(value));
             }
+            // KeyboardEvent, MouseEvent, WheelEvent and UIEventWithKeyState
+            // members read the dispatched Event itself.
+            let value = match member {
+                "submitter" => owner.Submitter().map(|target| {
+                    target.NodeId().map_or(HostValue::Null(JavaScriptNull), |id| {
+                        HostValue::Object(HostObjectRef { id })
+                    })
+                }),
+                "altKey" => owner.AsUIEventWithKeyState().map(|keys| HostValue::Boolean(keys.altKey())),
+                "ctrlKey" => owner.AsUIEventWithKeyState().map(|keys| HostValue::Boolean(keys.ctrlKey())),
+                "metaKey" => owner.AsUIEventWithKeyState().map(|keys| HostValue::Boolean(keys.metaKey())),
+                "shiftKey" => owner.AsUIEventWithKeyState().map(|keys| HostValue::Boolean(keys.shiftKey())),
+                "button" => owner.AsMouseEvent().map(|mouse| HostValue::Number(mouse.button() as f64)),
+                "clientX" => owner.AsMouseEvent().map(|mouse| HostValue::Number(mouse.clientX())),
+                "clientY" => owner.AsMouseEvent().map(|mouse| HostValue::Number(mouse.clientY())),
+                "deltaX" => owner.AsWheelEvent().map(|wheel| HostValue::Number(wheel.deltaX())),
+                "deltaY" => owner.AsWheelEvent().map(|wheel| HostValue::Number(wheel.deltaY())),
+                "key" => owner.AsKeyboardEvent().map(|key| HostValue::String(key.key().into())),
+                "code" => owner.AsKeyboardEvent().map(|key| HostValue::String(key.code().into())),
+                "location" => owner.AsKeyboardEvent().map(|key| HostValue::Number(key.location() as f64)),
+                "keyCode" => owner.AsKeyboardEvent().map(|key| HostValue::Number(key.keyCode() as f64)),
+                "which" => owner.AsKeyboardEvent().map(|key| HostValue::Number(key.which() as f64))
+                    .or_else(|| owner.AsMouseEvent().map(|mouse| HostValue::Number(mouse.which() as f64))),
+                "charCode" => owner.AsKeyboardEvent().map(|key| HostValue::Number(key.charCode() as f64)),
+                "repeat" => owner.AsKeyboardEvent().map(|key| HostValue::Boolean(key.repeat())),
+                "isComposing" => owner.AsKeyboardEvent().map(|key| HostValue::Boolean(key.isComposing())),
+                _ => None,
+            };
+            if let Some(value) = value {
+                return Some(Self::value(value));
+            }
             if let Some(input) = owner.AsInputEvent() {
                 if member == "view" {
                     return Some(self.ProjectInputEventView(receiver, input.view()));
@@ -1241,10 +1242,6 @@ impl DOMJavaScriptBindings {
                 MouseButton::kMiddle => 1.0,
                 MouseButton::kSecondary => 2.0,
             }),
-            "clientX" => HostValue::Number(bound.client_x),
-            "clientY" => HostValue::Number(bound.client_y),
-            "deltaX" => HostValue::Number(bound.delta_x),
-            "deltaY" => HostValue::Number(bound.delta_y),
             "altKey" => HostValue::Boolean(event.modifiers.alt),
             "ctrlKey" => HostValue::Boolean(event.modifiers.control),
             "metaKey" => HostValue::Boolean(event.modifiers.meta),
