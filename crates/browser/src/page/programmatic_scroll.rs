@@ -58,16 +58,16 @@ impl ProgrammaticScrollAnimatorSink for RootScrollSink {
 }
 impl PageState {
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>) {
-        assert!(self
-            .programmatic_scroll_animators
-            .set(ProgrammaticScrollAnimatorRegistry::new(Rc::new(
-                RootScrollSink(Rc::downgrade(self))
-            )))
-            .is_ok());
+        self.interaction_engine
+            .Scrolling()
+            .InstallRootAnimators(ProgrammaticScrollAnimatorRegistry::new(Rc::new(
+                RootScrollSink(Rc::downgrade(self)),
+            )));
     }
-    pub(super) fn ProgrammaticAnimations(&self) -> &ProgrammaticScrollAnimatorRegistry {
-        self.programmatic_scroll_animators
-            .get()
+    pub(super) fn ProgrammaticAnimations(&self) -> Rc<ProgrammaticScrollAnimatorRegistry> {
+        self.interaction_engine
+            .Scrolling()
+            .RootAnimators()
             .expect("Frame installed ProgrammaticScrollAnimator")
     }
     pub(super) fn SetProgrammaticScrollOffset(
@@ -172,18 +172,31 @@ impl ProgrammaticScrollAnimatorSink for ChildScrollSink {
 }
 impl local_frame::LocalFrameRuntime {
     pub(super) fn InstallProgrammaticScroll(self: &Rc<Self>, frame: &Rc<local_frame::LocalFrame>) {
-        assert!(self
-            .programmatic_scroll_animators
-            .set(ProgrammaticScrollAnimatorRegistry::new(Rc::new(
-                ChildScrollSink {
-                    frame: Rc::downgrade(frame),
-                    runtime: Rc::downgrade(self)
-                }
-            )))
-            .is_ok());
+        let page = frame
+            .domain
+            .upgrade()
+            .and_then(|domain| domain.page.upgrade())
+            .expect("child Frame installs its scroll animators in a live Page");
+        page.interaction_engine.Scrolling().InstallFrameAnimators(
+            frame.state.Identity(),
+            ProgrammaticScrollAnimatorRegistry::new(Rc::new(ChildScrollSink {
+                frame: Rc::downgrade(frame),
+                runtime: Rc::downgrade(self),
+            })),
+        );
     }
 }
 impl local_frame::LocalFrame {
+    /// This frame's scroll animators, owned by the engine's ScrollingUnit.
+    pub(super) fn ProgrammaticAnimations(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
+        self.domain
+            .upgrade()?
+            .page
+            .upgrade()?
+            .interaction_engine
+            .Scrolling()
+            .FrameAnimators(self.state.Identity())
+    }
     pub(super) fn SetProgrammaticScrollOffset(
         &self,
         runtime: &Rc<local_frame::LocalFrameRuntime>,
@@ -219,9 +232,8 @@ impl local_frame::LocalFrame {
             target_offset: foundation::gfx::Vector2dF::new(offset.x as f32, offset.y as f32),
             source_type,
         };
-        let animator = runtime
-            .programmatic_scroll_animators
-            .get()
+        let animator = self
+            .ProgrammaticAnimations()
             .expect("child Frame animator owner")
             .GetOrCreate(element);
         if behavior == ViewportScrollBehavior::Smooth {
@@ -235,10 +247,10 @@ impl local_frame::LocalFrameDomain {
     fn TickProgrammaticScroll(&self, now: scroll_animation::TimeTicks) {
         let frames = self.frames.borrow().values().cloned().collect::<Vec<_>>();
         for frame in frames {
-            let Some(runtime) = frame.runtime.borrow().clone() else {
+            if frame.runtime.borrow().is_none() {
                 continue;
-            };
-            if let Some(animators) = runtime.programmatic_scroll_animators.get() {
+            }
+            if let Some(animators) = frame.ProgrammaticAnimations() {
                 if animators.TickAnimations(now) {
                     if let Some(page) = self.page.upgrade() {
                         page.animation_begin_frame_requested.set(true);

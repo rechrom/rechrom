@@ -126,7 +126,6 @@ pub(super) struct LocalFrameRuntime {
     pub(super) interaction_scroll: RefCell<Option<super::local_frame_scroll::ChildInteractionScroll>>,
     pub(super) compositor_scroll_pending: Cell<bool>,
     pub(super) blocking_wheel_registry_dirty: Cell<bool>,
-    pub(super) programmatic_scroll_animators: std::cell::OnceCell<interaction::scroll::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry>,
     pub(super) frame_interaction:
         std::cell::OnceCell<super::local_frame_focus::FrameInteraction>,
     pub pending_text_overflow_layout_invalidations: RefCell<Vec<u64>>,
@@ -1211,7 +1210,6 @@ impl LocalFrame {
             interaction_scroll: Default::default(),
             compositor_scroll_pending: Default::default(),
             blocking_wheel_registry_dirty: Default::default(),
-            programmatic_scroll_animators: Default::default(),
             frame_interaction: Default::default(),
             pending_text_overflow_layout_invalidations: Default::default(),
             positions: Default::default(),

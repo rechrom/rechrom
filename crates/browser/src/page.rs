@@ -1086,7 +1086,6 @@ struct PageState {
     pending_property_animation_removals: RefCell<BTreeSet<u64>>,
     animation_begin_frame_requested: Cell<bool>,
     window_performance_timing: Rc<webapi::window_bindings::WindowPerformanceTiming>,
-    programmatic_scroll_animators: std::cell::OnceCell<interaction::scroll::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry>,
 }
 impl std::ops::Deref for PageState {
     type Target = PageDomainServices;
@@ -2926,7 +2925,6 @@ impl PageState {
             pending_property_animation_removals: RefCell::new(pending_property_animation_removals),
             animation_begin_frame_requested: Cell::new(false),
             window_performance_timing,
-            programmatic_scroll_animators: Default::default(),
         });
         state.InstallProgrammaticScroll();
         // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.

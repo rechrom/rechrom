@@ -11,6 +11,7 @@ pub mod editing_unit;
 pub mod engine;
 pub mod focus_unit;
 pub mod hit_testing_unit;
+pub mod scrolling_unit;
 
 pub use engine::{
     DispatchHost, InteractionEngine, InteractionFrameId, InteractionMutation, NoScriptDispatchHost,

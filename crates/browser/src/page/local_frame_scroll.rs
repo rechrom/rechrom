@@ -192,10 +192,11 @@ impl InteractionScrollOwner {
         query: impl FnOnce(&ProgrammaticScrollAnimatorRegistry) -> T,
     ) -> Option<T> {
         match self {
-            Self::Root(page) => Some(query(page.upgrade()?.ProgrammaticAnimations())),
-            Self::Child { .. } => Some(query(
-                self.ChildOwners()?.1.programmatic_scroll_animators.get()?,
-            )),
+            Self::Root(page) => Some(query(&page.upgrade()?.ProgrammaticAnimations())),
+            Self::Child { .. } => {
+                let animators = self.ChildOwners()?.0.ProgrammaticAnimations()?;
+                Some(query(&animators))
+            }
         }
     }
     pub(super) fn SetProgrammaticScrollOffset(

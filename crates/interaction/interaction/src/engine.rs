@@ -115,11 +115,17 @@ pub struct InteractionEngine {
     hit_testing: crate::hit_testing_unit::HitTestingUnit,
     focus: crate::focus_unit::FocusUnit,
     editing: crate::editing_unit::EditingUnit,
+    scrolling: crate::scrolling_unit::ScrollingUnit,
 }
 
 impl InteractionEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// ◆ ScrollingUnit: each frame's programmatic scroll animators.
+    pub fn Scrolling(&self) -> &crate::scrolling_unit::ScrollingUnit {
+        &self.scrolling
     }
 
     /// ◆ EditingUnit: the root frame's FrameSelection.
@@ -153,6 +159,7 @@ impl InteractionEngine {
     /// LocalFrame::Detach.
     pub fn DetachFrame(&self, frame: &InteractionFrameId) {
         self.frames.borrow_mut().retain(|(id, _)| id != frame);
+        self.scrolling.DetachFrame(*frame);
     }
 
     /// The frame's current delegate. Transitional: callers that still reach
