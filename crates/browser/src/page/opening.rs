@@ -177,11 +177,6 @@ pub(super) fn InstallRootDocumentInteraction(
         let domain = state.local_frames.get().expect("native FrameTree");
         controller.SetFocusedFrame(domain.FocusFrame(domain.root), false);
     }
-    state.interaction_engine.Editing().SetFrameSelection(
-        &interaction
-            .FrameSelectionOwner()
-            .expect("canonical frame selection owner"),
-    );
     {
         let domain = state.local_frames.get().expect("native FrameTree");
         state

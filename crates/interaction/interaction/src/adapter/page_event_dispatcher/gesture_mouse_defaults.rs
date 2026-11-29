@@ -437,8 +437,7 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
         match self
             .parent
             .dispatcher
-            .focus_services
-            .selection
+            .frame_selection
             .SelectedHtmlForClipboard()
         {
             Ok(html) => html.is_empty(),

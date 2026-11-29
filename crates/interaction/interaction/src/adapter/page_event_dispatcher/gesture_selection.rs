@@ -283,7 +283,7 @@ impl<'a, 'listener, 'frame> PageGestureSelection<'a, 'listener, 'frame> {
         };
         Self {
             dispatcher,
-            frame: dispatcher.focus_services.selection.clone(),
+            frame: dispatcher.frame_selection.clone(),
             settings: geometry.InteractionTextSettings(),
             state,
             error: RefCell::new(None),

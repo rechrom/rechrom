@@ -204,7 +204,7 @@ impl MouseDragSelectionPort for PageMouseDrag<'_, '_, '_, '_> {
         self.pointer.owners.selection.MouseDownMayStartSelect()
     }
     fn SelectionStartsInPasswordField(&self) -> bool {
-        let Some(selection) = self.pointer.dispatcher.focus_services.selection.Current() else {
+        let Some(selection) = self.pointer.dispatcher.frame_selection.Current() else {
             return false;
         };
         let owner = self.pointer.dispatcher.document.borrow();
@@ -385,7 +385,7 @@ impl DraggableNodeContext for PageMouseDrag<'_, '_, '_, '_> {
             self.Fault("Settings drag selection containment");
             return false;
         };
-        let frame = &self.pointer.dispatcher.focus_services.selection;
+        let frame = &self.pointer.dispatcher.frame_selection;
         match frame.ContainsPoint(
             self.pointer.dispatcher.document.clone(),
             self.pointer.geometry.clone(),
@@ -502,7 +502,7 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         use crate::adapter::page_editing_visible_position::{
             CompositionTextQuery as Q, CompositionTextResult as V,
         };
-        let frame = &self.pointer.dispatcher.focus_services.selection;
+        let frame = &self.pointer.dispatcher.frame_selection;
         frame.PrepareEditing();
         let Some(selection) = frame.Current() else {
             return;
@@ -583,8 +583,7 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
             };
             self.pointer
                 .dispatcher
-                .focus_services
-                .selection
+                .frame_selection
                 .SetSelection(
                     Some(layout::editing::DOMSelection {
                         anchor: P::WithAnchor(id, 0, A::BeforeAnchor),
@@ -618,7 +617,7 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
             CompositionTextQuery as Q, CompositionTextResult as V, NonLocatedGeometryQuery as NQ,
             NonLocatedGeometryResult as NV,
         };
-        let frame = &self.pointer.dispatcher.focus_services.selection;
+        let frame = &self.pointer.dispatcher.frame_selection;
         frame.PrepareEditing();
         let Some(V::NonLocatedGeometry(NV::Selection {
             flags,

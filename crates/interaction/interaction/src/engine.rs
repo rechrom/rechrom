@@ -128,7 +128,8 @@ impl InteractionEngine {
         &self.scrolling
     }
 
-    /// ◆ EditingUnit: the root frame's FrameSelection.
+    /// ◆ EditingUnit: each frame's FrameSelection, Editor and
+    /// InputMethodController.
     pub fn Editing(&self) -> &crate::editing_unit::EditingUnit {
         &self.editing
     }
@@ -151,6 +152,7 @@ impl InteractionEngine {
     /// LocalFrame::Init / DocumentLoader::InstallNewDocument: the frame's
     /// document is ready for input.
     pub fn AttachFrame(&self, frame: InteractionFrameId, interaction: Interaction<'static>) {
+        self.editing.AttachFrame(frame, interaction.FrameEditing());
         let mut frames = self.frames.borrow_mut();
         frames.retain(|(id, _)| *id != frame);
         frames.push((frame, interaction));
@@ -159,6 +161,7 @@ impl InteractionEngine {
     /// LocalFrame::Detach.
     pub fn DetachFrame(&self, frame: &InteractionFrameId) {
         self.frames.borrow_mut().retain(|(id, _)| id != frame);
+        self.editing.DetachFrame(*frame);
         self.scrolling.DetachFrame(*frame);
     }
 

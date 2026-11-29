@@ -359,7 +359,8 @@ swap/present are host responsibilities.
   frame-aligned coalescing) → `interaction_hit_testing` (read-only target,
   cursor, caret, text-position queries over the borrowed fragment cursor) →
   `interaction_event_dispatch` (DOM Event values, paths, listener propagation) →
-  `interaction_default` (activation, focus, controls, editing, selection) /
+  `interaction_editing` (FrameSelection, Editor, editing commands, IME) →
+  `interaction_default` (activation, focus, controls) /
   `interaction_scrolling` (blocking wheel regions, main-thread scroll update).
   `interaction` is the Page-facing facade and synchronous transaction owner;
   Page keeps lifecycle and compositor-route decisions. These packages never

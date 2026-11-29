@@ -73,7 +73,7 @@ impl<'a, 'listener, 'frame> PageMouseSelectionServicesOwner<'a, 'listener, 'fram
         self.controls.clone()
     }
     fn Frame(&self) -> &crate::adapter::page_frame_selection::PageFrameSelection {
-        &self.dispatcher.focus_services.selection
+        &self.dispatcher.frame_selection
     }
     fn Fault(&self, leaf: &'static str) {
         self.error.borrow_mut().get_or_insert(leaf);
@@ -414,7 +414,7 @@ impl EventDispatcher<'_, '_> {
         &self,
         text: &[u16],
     ) -> Result<crate::adapter::page_selection_markup::RetainedFragment, &'static str> {
-        let frame = &self.focus_services.selection;
+        let frame = &self.frame_selection;
         frame.PrepareEditing();
         let Some(selection) = frame.Current() else {
             return Err("ClipboardCommands selected range");
@@ -448,7 +448,7 @@ impl EventDispatcher<'_, '_> {
             self.units.editing.selections.clone(),
             self.units.state.clone(),
             self.emit.clone(),
-            self.focus_services.selection.clone(),
+            self.frame_selection.clone(),
             fragment,
             smart,
             match_style,

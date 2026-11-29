@@ -1100,6 +1100,8 @@ pub struct EventDispatcher<'listener, 'frame> {
     paths: DomEventPaths,
     scoped_queue: Rc<ScopedEventQueueOwner>,
     focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
+    /// ◆ EditingUnit: the frame's FrameSelection for the current Document.
+    frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
     editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
     editing_geometry_revision: Option<u64>,
     keyboard_default: Rc<RefCell<Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>>>>,
@@ -1187,7 +1189,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             self.input_method_state
                 .clone()
                 .expect("native dispatcher has InputMethodController state"),
-            Some(self.focus_services.selection.clone()),
+            Some(self.frame_selection.clone()),
             event,
             &super::page_input_method_controller::PageCompositionGeometry(&prepare),
         )
@@ -1209,7 +1211,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             self.input_method_state
                 .clone()
                 .expect("native dispatcher has InputMethodController state"),
-            Some(self.focus_services.selection.clone()),
+            Some(self.frame_selection.clone()),
             event,
             &super::page_input_method_controller::PageCompositionGeometry(&prepare),
         )
@@ -1219,7 +1221,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         self.input_dispatch_result = Some(result);
     }
     pub(crate) fn FrameSelection(&self) -> &Rc<super::page_frame_selection::PageFrameSelection> {
-        &self.focus_services.selection
+        &self.frame_selection
     }
     /// The canonical descriptor selects source execution; native selectors
     /// never create a second name-to-operation table in the dispatcher.
@@ -1655,6 +1657,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         );
         let targets = state_owner.targets.clone();
         let paths = state_owner.paths.clone();
+        let frame_selection = units
+            .editing
+            .FrameSelection()
+            .expect("FrameSelection is bound for the current Document");
         Self {
             input_dispatch_result: None,
             interaction_output: None,
@@ -1672,6 +1678,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             units,
             submit_form,
             focus_services,
+            frame_selection,
             editing_geometry,
             editing_geometry_revision,
             keyboard_default: Rc::new(RefCell::new(None)),
@@ -1887,7 +1894,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             selections: self.units.editing.selections.clone(),
             interaction: self.units.state.clone(),
             emit: self.emit.clone(),
-            frame: self.focus_services.selection.clone(),
+            frame: self.frame_selection.clone(),
         }
     }
     pub(crate) fn CompositionBeforeInput(
