@@ -108,6 +108,11 @@ impl DragController {
     pub fn DragCaret(&self) -> Option<Rc<dyn DragCaretPosition>> {
         self.drag_caret.borrow().clone()
     }
+    /// DragCaret::Clear (drag_caret.h), from DragCaret::NodeWillBeRemoved
+    /// (drag_caret.cc:82-93) when the removal takes the caret's anchor.
+    pub fn ClearDragCaret(&self) {
+        self.drag_caret.borrow_mut().take();
+    }
 
     fn DragIsMove(&self, context: &dyn DragTargetContext, event: &WebMouseEvent) -> bool {
         let f = context.SelectionFacts();

@@ -242,6 +242,15 @@ impl RuntimeEnabledFeatures {
     pub const fn BoundaryEventDispatchTracksNodeRemovalEnabled() -> bool {
         true
     }
+    // Pinned runtime_enabled_features.json5:1155-1156: stable.
+    pub const fn ClearFocusWithinOnSubtreeRemovalEnabled() -> bool {
+        true
+    }
+    // Pinned runtime_enabled_features.json5:4400-4401: test only, so a
+    // removed focused element still gets its blur and focusout events.
+    pub const fn OmitBlurEventOnElementRemovalEnabled() -> bool {
+        false
+    }
     pub const fn PseudoElementsFocusableEnabled() -> bool {
         true
     }

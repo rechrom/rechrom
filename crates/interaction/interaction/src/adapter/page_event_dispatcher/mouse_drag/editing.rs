@@ -616,6 +616,35 @@ pub(crate) fn DirectoryFilesChosen(
     }
 }
 
+/// DragCaret::NodeWillBeRemoved (drag_caret.cc:82-93), from
+/// Document::NodeWillBeRemoved (document.cc:6467-6471): the drag caret goes
+/// when the removed `node` is a shadow-including inclusive ancestor of its
+/// anchor in the same Document. The DOM is borrowed for the removal, so only
+/// the caret's own identities are read: its original anchor is the source
+/// PositionWithAffinity's anchor, which Range's fixup does not move.
+pub(crate) fn DragCaretNodeWillBeRemoved(
+    owners: &ResidentCursorOwners,
+    owner: &InteractionDocument,
+    document: &dom::Document,
+    node: usize,
+) {
+    let Some(caret) = owners.drag.DragCaret() else {
+        return;
+    };
+    let Some(caret) = caret.AsAny().downcast_ref::<DropCaret>() else {
+        return;
+    };
+    if !std::rc::Rc::ptr_eq(&caret.document, owner) {
+        return;
+    }
+    let Some(anchor) = document.FindNodeById(caret.original_anchor) else {
+        return;
+    };
+    if document.IsShadowIncludingInclusiveAncestor(node, anchor) {
+        owners.drag.ClearDragCaret();
+    }
+}
+
 pub(crate) fn CurrentDragCaret(owners: &ResidentCursorOwners) -> Option<DOMSelection> {
     let caret = owners.drag.DragCaret()?;
     if !caret.IsConnected() {

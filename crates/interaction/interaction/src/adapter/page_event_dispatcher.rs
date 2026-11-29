@@ -922,38 +922,64 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
     // root; the frame's part runs in the source's order:
     // frame->Selection().NodeWillBeRemoved (document.cc:6461), then
     // frame->GetEventHandler().NodeWillBeRemoved (document.cc:6462-6464,
-    // event_handler.h:92-95: MouseEventManager, then PointerEventManager).
+    // event_handler.h:92-95: MouseEventManager, then PointerEventManager),
+    // then page->GetDragCaret().NodeWillBeRemoved (document.cc:6467-6471).
     fn NodeWillBeRemoved(&self, document: &dom::Document, node: usize) {
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        let Some(target) = self
-            .targets
-            .TargetFromBorrowedDocument(document, document.Node(node).Id())
-        else {
-            return;
-        };
-        let relations = MouseRemovalRelations {
-            document,
-            targets: &self.targets,
-        };
+        let source_input = &units.event_handling.source_input;
         // ◆ EditingUnit: FrameSelection::NodeWillBeRemoved
         // (frame_selection.cc:537-553) has no translated body yet; the
         // selection's DOM boundaries are moved by the Range fixup above.
         // ◆ EventHandlingUnit: EventHandler::NodeWillBeRemoved.
-        let source_input = &units.event_handling.source_input;
-        crate::core::input::mouse_event_manager::MouseEventManager::WithState(
-            source_input.mouse.clone(),
-        )
-        .NodeWillBeRemovedWithRelations(
-            &relations,
-            foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
-            &target,
-        );
-        source_input.pointer.NodeWillBeRemovedWithRelations(
-            &relations,
-            foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
-            &target,
+        if let Some(target) = self
+            .targets
+            .TargetFromBorrowedDocument(document, document.Node(node).Id())
+        {
+            let relations = MouseRemovalRelations {
+                document,
+                targets: &self.targets,
+            };
+            crate::core::input::mouse_event_manager::MouseEventManager::WithState(
+                source_input.mouse.clone(),
+            )
+            .NodeWillBeRemovedWithRelations(
+                &relations,
+                foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
+                &target,
+            );
+            source_input.pointer.NodeWillBeRemovedWithRelations(
+                &relations,
+                foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
+                &target,
+            );
+        }
+        // ◆ EditingUnit (DragController's drag caret, the Page's DragCaret):
+        // DragCaret::NodeWillBeRemoved for a node in the active Document
+        // (n.InActiveDocument(); the DOM reports only connected roots).
+        if document.IsActive() {
+            mouse_drag::DragCaretNodeWillBeRemoved(
+                source_input,
+                &self.targets.DocumentOwner(),
+                document,
+                node,
+            );
+        }
+    }
+
+    // Document::RemoveFocusedElementOfSubtree (document.cc:5788-5822), from
+    // ContainerNode::RemoveChild / RemoveChildren before WillRemoveChild,
+    // with no DOM borrow held: ◆ FocusUnit clears the focus the removal
+    // takes with it, dispatching blur and focusout synchronously.
+    fn RemoveFocusedElementOfSubtree(&self, node_id: u64, among_children_only: bool) {
+        let Some(units) = self.units.upgrade() else {
+            return;
+        };
+        super::interaction::Interaction::ForFrameUnits(units).RemoveFocusedElementOfSubtree(
+            &self.targets.DocumentOwner(),
+            node_id,
+            among_children_only,
         );
     }
 
