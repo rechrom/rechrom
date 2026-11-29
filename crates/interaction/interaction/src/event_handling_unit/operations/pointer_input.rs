@@ -58,6 +58,11 @@ impl std::fmt::Display for PointerInputError {
 }
 impl std::error::Error for PointerInputError {}
 
+/// The frame's pointer interfaces (PointerEventManager's DOM, frame
+/// environment, touch frame and mouse manager) over its dispatcher, resident
+/// geometry and scroll controls. Lent to the PointerEventManager member for
+/// one call (`BoundFrameDispatch::PointerFrame`, whose failures go to the
+/// input's `sink` when the context drops) or built by `WithPointerManager`.
 pub(crate) struct PagePointerContext<'a, 'listener, 'frame> {
     pub(crate) dispatcher: &'a EventDispatcher<'listener, 'frame>,
     pub(crate) owners: &'a ResidentCursorOwners,
@@ -66,6 +71,16 @@ pub(crate) struct PagePointerContext<'a, 'listener, 'frame> {
     pub(crate) frame: MouseFrameGeometryRef,
     pub(crate) result: Cell<Option<DispatchEventResult>>,
     pub(crate) error: RefCell<Option<PointerInputError>>,
+    pub(crate) sink: Option<
+        &'a crate::event_handling_unit::operations::gesture_input::event_handler_managers::InputErrors,
+    >,
+}
+impl Drop for PagePointerContext<'_, '_, '_> {
+    fn drop(&mut self) {
+        if let (Some(sink), Some(error)) = (self.sink, self.error.get_mut().take()) {
+            sink.Fault(error);
+        }
+    }
 }
 impl<'a, 'listener, 'frame> PagePointerContext<'a, 'listener, 'frame> {
     pub(crate) fn Fault(&self, error: PointerInputError) {
@@ -585,6 +600,65 @@ impl PointerMouseManager for PagePointerContext<'_, '_, '_> {
     }
 }
 
+impl crate::core::input::event_handler_managers::PointerEventManagerFrame
+    for PagePointerContext<'_, '_, '_>
+{
+    fn MouseBoundaryDispatch(
+        &self,
+    ) -> Rc<dyn crate::core::input::mouse_event_manager::MouseBoundaryEventDispatchPort + '_> {
+        Rc::new(self.MouseDispatch())
+    }
+    fn ClearScrollControls(&self) {
+        self.controls.Clear();
+    }
+    fn FindBestTouchAdjustmentCandidate(
+        &self,
+        candidate: TouchAdjustmentCandidateType,
+        location: &HitTestLocation,
+        result: &crate::core::input::event_handler::HitTestResult,
+    ) -> Option<(crate::core::input::touch_adjustment::NodeRef, foundation::gfx::Point)> {
+        if self.error.borrow().is_some() {
+            return None;
+        }
+        let query = (|| {
+            let value = self
+                .geometry
+                .BestTouchAdjustment(
+                    candidate,
+                    &PointerHit {
+                        location: location.clone(),
+                        result: result.clone(),
+                    },
+                    self,
+                )
+                .map_err(PointerInputError::Geometry)?;
+            let Some((id, point)) = value else {
+                return Ok(None);
+            };
+            let node = result
+                .ListBasedTestResult()
+                .iter()
+                .find(|node| node.DOMNodeId() == Some(id))
+                .cloned()
+                .map(Ok)
+                .unwrap_or_else(|| {
+                    self.geometry
+                        .EventHandlerHitTestNode(id)
+                        .map_err(PointerInputError::Geometry)
+                        .and_then(|node| node.ok_or(PointerInputError::DetachedTarget))
+                })?;
+            Ok(Some((node, point)))
+        })();
+        match query {
+            Ok(value) => value,
+            Err(error) => {
+                self.Fault(error);
+                None
+            }
+        }
+    }
+}
+
 impl TouchEventEnvironment for PagePointerContext<'_, '_, '_> {
     fn OwnerDocument(&self, node: &EventTargetRef) -> EventTargetRef {
         PointerEventDOMPort::OwnerDocument(self, node)
@@ -776,29 +850,19 @@ impl EventDispatcher<'_, '_> {
             frame,
             result: Cell::new(None),
             error: RefCell::new(None),
+            sink: None,
         });
         let touch = Rc::new(TouchEventManager::WithState(
             owners.touch.clone(),
             context.clone(),
         ));
-        let features = PointerEventFeatures {
-            light_dismiss_from_click:
-                foundation::RuntimeEnabledFeatures::LightDismissFromClickEnabled(),
-            boundary_event_dispatch_tracks_node_removal:
-                foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
-            suppress_pointer_stream_after_drag:
-                foundation::RuntimeEnabledFeatures::SuppressPointerStreamAfterDragEnabled(),
-            pointer_raw_update_only_in_secure_context:
-                foundation::RuntimeEnabledFeatures::PointerRawUpdateOnlyInSecureContextEnabled(),
-            ..Default::default()
-        };
         let manager = PointerEventManager::WithState(
             owners.pointer.clone(),
             context.clone(),
             touch,
             context.clone(),
             context.clone(),
-            features,
+            PointerEventFeatures::FromRuntimeEnabledFeatures(),
         );
         let value = run(&manager, context.as_ref())?;
         let error = context.error.borrow_mut().take();

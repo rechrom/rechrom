@@ -954,6 +954,12 @@ pub trait LocalFrameDOMDispatch {
 pub trait LocalFrameEventDispatch<'scope>:
     LocalFrameDOMDispatch + EventHandlerManagerDispatch<'scope>
 {
+    /// The frame's interfaces PointerEventManager is constructed over for
+    /// this call (its DOM, frame environment, touch frame and mouse
+    /// manager); None when the frame has no view to target.
+    fn PointerFrame(
+        &self,
+    ) -> Option<Rc<dyn super::event_handler_managers::PointerEventManagerFrame + '_>>;
 }
 
 /// One input's borrows (Blink's call stack below WebFrameWidgetImpl::
@@ -988,7 +994,7 @@ impl EventHandler {
     fn PointerEventManager(&self) -> &FramePointerEventManager {
         &self.pointer_event_manager_
     }
-    fn GestureManager(&self) -> &FrameGestureManager {
+    pub(crate) fn GestureManager(&self) -> &FrameGestureManager {
         &self.gesture_manager_
     }
     pub(crate) fn GestureTargeting(&self) -> &FrameGestureTargeting {

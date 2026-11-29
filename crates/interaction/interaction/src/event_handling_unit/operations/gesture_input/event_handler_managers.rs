@@ -165,8 +165,9 @@ pub(crate) struct PageEventHandlerOperations {
     pub(crate) mouse_event_manager: PageMouseEventManagerOperations,
     pub(crate) keyboard_event_manager:
         crate::event_handling_unit::keyboard_event_manager::PageKeyboardEventManagerOperations,
-    pub(crate) pointer_event_manager:
-        super::super::event_handler_pointer::PagePointerEventManagerOperations,
+    /// The failure sink of the frame's pointer interfaces lent to the
+    /// PointerEventManager member (`BoundFrameDispatch::PointerFrame`).
+    pub(crate) pointer_errors: InputErrors,
     pub(crate) gesture_manager: PageGestureManagerOperations,
     pub(crate) gesture_targeting: PageGestureTargetingOperations,
 }
@@ -186,13 +187,9 @@ impl PageEventHandlerOperations {
                     identity.clone(),
                     owners,
                 ),
-            pointer_event_manager:
-                super::super::event_handler_pointer::PagePointerEventManagerOperations::new(
-                    identity.clone(),
-                    owners,
-                ),
+            pointer_errors: InputErrors::default(),
             gesture_manager: PageGestureManagerOperations(shared),
-            gesture_targeting: PageGestureTargetingOperations::new(identity, owners),
+            gesture_targeting: PageGestureTargetingOperations::default(),
         }
     }
 }
@@ -203,7 +200,7 @@ pub(crate) fn EventHandlerManagersFinish(
     operations: &PageEventHandlerOperations,
 ) -> Result<(), InteractionError> {
     let shared = operations.mouse_event_manager.0.errors.Finish();
-    let pointer = operations.pointer_event_manager.Finish();
+    let pointer = operations.pointer_errors.Finish();
     let targeting = operations.gesture_targeting.Finish();
     let keyboard = operations.keyboard_event_manager.Finish();
     shared
@@ -396,14 +393,6 @@ impl PageMouseEventManagerOperations {
             Ok(())
         });
     }
-    pub fn SetElementUnderMouse<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) {
-        let c = self.0.Call(turn);
-        let target = target.as_ref().and_then(|n| c.Target(n));
-        c.WithPointer((), |_, ctx| {
-            PointerMouseManager::SetElementUnderMouse(ctx, target, event);
-            Ok(())
-        });
-    }
     pub fn UpdateSelectionForMouseDrag<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithSelection((), |s| {
@@ -512,26 +501,6 @@ impl PageMouseEventManagerOperations {
                 .Release(&event.event, &event.location, &event.result)
         })
     }
-    pub fn SetElementUnderMouseAndDispatchMouseUp<'scope>(
-        &self,
-        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
-        target: Option<NodeRef>,
-        event: &WebMouseEvent,
-    ) -> WebInputEventResult {
-        let c = self.0.Call(turn);
-        let target = target.as_ref().and_then(|n| c.Target(n));
-        c.WithPointer(WebInputEventResult::kNotHandled, |_, ctx| {
-            PointerMouseManager::SetElementUnderMouse(ctx, target.clone(), event);
-            Ok(PointerMouseManager::DispatchMouseEvent(
-                ctx,
-                target,
-                "mouseup",
-                event,
-                &c.owners.mouse.LastKnownMousePositionInRootFrame(),
-            )
-            .1)
-        })
-    }
     pub fn RecomputeMouseHoverStateIfNeeded<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithPointer((), |_, pointer| {
@@ -545,37 +514,7 @@ impl PageMouseEventManagerOperations {
             Ok(())
         });
     }
-    pub fn DispatchContextMenuEvent<'scope>(
-        &self,
-        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
-        target: Option<NodeRef>,
-        event: &WebMouseEvent,
-    ) -> WebInputEventResult {
-        let c = self.0.Call(turn);
-        let target = target.as_ref().and_then(|n| c.Target(n));
-        c.WithPointer(WebInputEventResult::kNotHandled, |_, ctx| {
-            let dispatch = ctx.MouseDispatch();
-            let result = c
-                .Mouse()
-                .DispatchContextMenuEventWithDispatch(
-                    &dispatch,
-                    target.as_ref(),
-                    event,
-                    Some(c.owners.mouse.LastKnownMousePositionInRootFrame()),
-                    event.pointer_properties.id,
-                    crate::core::input::mouse_event_manager::PointerTypeName(
-                        event.pointer_properties.pointer_type,
-                    ),
-                )
-                .1;
-            if let Some(result) = dispatch.result.get() {
-                ctx.result.set(Some(result));
-            }
-            Ok(result)
-        })
-    }
 }
-
 impl PageGestureManagerOperations {
     pub fn HandleTouchDragEnd<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebMouseEvent, operation_is_none: bool) {
         let c = self.0.Call(turn);
@@ -583,12 +522,7 @@ impl PageGestureManagerOperations {
             manager.HandleTouchDragEnd(event, operation_is_none)
         });
     }
-    pub fn GetPointerIdFromWebGestureEvent<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebGestureEvent) -> i32 {
-        let c = self.0.Call(turn);
-        c.WithGesture(0, |manager, _| {
-            manager.GetPointerIdFromWebGestureEvent(event)
-        })
-    }
+
     pub fn HandleGestureEventInFrame<'scope>(
         &self,
         turn: &dyn PageEventHandlerFrameRegistry<'scope>,
