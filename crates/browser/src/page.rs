@@ -6731,7 +6731,6 @@ impl Page {
                 interaction::editing::core::editing::editing_position_context::FrameCaretForSelection(
                     document.GetDocument(),
                     output,
-                    &interaction::editing_unit::EditingElementFocusability,
                     &self.state.layout_editing.selections,
                     focused_node,
                 )

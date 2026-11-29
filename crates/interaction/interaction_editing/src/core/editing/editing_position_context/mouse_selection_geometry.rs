@@ -83,7 +83,6 @@ pub enum MouseSelectionGeometryResult {
 pub fn QueryMouseSelectionGeometry(
     document: &Document,
     layout: LayoutOutput<'_>,
-    focusability: &dyn ElementFocusability,
     query: MouseSelectionGeometryQuery,
     locale: &CString,
 ) -> Option<MouseSelectionGeometryResult> {
@@ -135,7 +134,7 @@ pub fn QueryMouseSelectionGeometry(
             let (a,b)=crate::core::editing::bidi_adjustment::AdjustForRangeSelection(&ctx,&flat(a),&flat(b));
             V::Selection(Some(DOMSelection {anchor:native(&a,TextAffinity::Downstream)?.position,focus:native(&b,TextAffinity::Downstream)?.position,affinity:EditingTextAffinity::Downstream}))
         },
-        Q::SelectionFocus {selection,focused}=> V::Boolean(SelectionFocus(ctx, focusability, selection, focused)),
+        Q::SelectionFocus {selection,focused}=> V::Boolean(SelectionFocus(ctx, selection, focused)),
         Q::EditingBoundary{anchor,target,hit,local_point,options}=> {
             let hit=MouseSelectionHit{target,position:flat(hit),local_point,options};
             let position=crate::core::editing::selection_hit_test::PositionRespectingEditingBoundary(&ctx,&downstream(anchor).position,&hit);
@@ -522,7 +521,6 @@ impl PositionTreeScope for MouseSpellCheckingContext<'_> {
 pub fn QuerySelectionFocus(
     document: &Document,
     layout: LayoutOutput<'_>,
-    focusability: &dyn ElementFocusability,
     selection: Option<DOMSelection>,
     focused: Option<u64>,
 ) -> bool {
@@ -534,14 +532,12 @@ pub fn QuerySelectionFocus(
             ui_locale: None,
             behavior: None,
         },
-        focusability,
         selection,
         focused,
     )
 }
 fn SelectionFocus<'a>(
     ctx: EditingPositionContext<'a>,
-    focusability: &'a dyn ElementFocusability,
     selection: Option<DOMSelection>,
     focused: Option<u64>,
 ) -> bool {
@@ -553,7 +549,6 @@ fn SelectionFocus<'a>(
         selection_focus::SelectionHasFocus(&MouseSelectionFocus {
             caret: CaretSelectionFocus {
                 context: ctx,
-                focusability,
                 position: SourcePosition(EditingPositionWithAffinity {
                     position: selection.anchor,
                     affinity: selection.affinity,

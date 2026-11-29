@@ -93,18 +93,20 @@ pub fn CurrentDOMSelectionForFocus(
 }
 
 /// Element::IsFocusable (element.cc:8838-8903), which SelectionHasFocus
-/// (frame_selection.cc) reads. Element focusability is the Element range
-/// the DefaultActions/Focus units translate (they sit above this crate), so
-/// the caller lends it; the scroll-control pseudo-element check is pure DOM
-/// and stays here.
-pub trait ElementFocusability {
-    fn IsFocusable(
-        &self,
-        document: &Document,
-        layout: LayoutOutput<'_>,
-        focused: Option<u64>,
-        index: usize,
-    ) -> bool;
+/// (frame_selection.cc) reads: the FocusUnit's Element focus virtuals
+/// (`interaction_focus` core/dom, below this crate) over the frame's
+/// resident Layout. The scroll-control pseudo-element check is pure DOM and
+/// stays here.
+fn IsElementFocusable(
+    document: &Document,
+    layout: LayoutOutput<'_>,
+    focused: Option<u64>,
+    index: usize,
+) -> bool {
+    interaction_focus::core::dom::element_focusability::ElementFocusability::new(
+        document, &layout, focused,
+    )
+    .IsFocusable(index)
 }
 mod clipboard_geometry;
 mod markup_geometry;
@@ -1337,7 +1339,6 @@ pub fn FrameCaretPosition(
 
 struct CaretSelectionFocus<'a> {
     context: EditingPositionContext<'a>,
-    focusability: &'a dyn ElementFocusability,
     position: Position<u64>,
     affinity: TextAffinity,
     focused: u64,
@@ -1345,7 +1346,7 @@ struct CaretSelectionFocus<'a> {
 impl CaretSelectionFocus<'_> {
     /// Element::IsFocusable with the caret's focused element.
     fn IsFocusableIndex(&self, index: usize) -> bool {
-        self.focusability.IsFocusable(
+        IsElementFocusable(
             self.context.document,
             self.context
                 .layout
@@ -1461,7 +1462,6 @@ impl crate::core::editing::selection_focus::SelectionFocusDOM
 pub fn FrameCaretForSelection(
     document: &Document,
     layout: LayoutOutput<'_>,
-    focusability: &dyn ElementFocusability,
     selections: &layout::editing::SelectionState,
     focused: Option<u64>,
 ) -> Option<layout::editing::TextCaret> {
@@ -1539,7 +1539,6 @@ pub fn FrameCaretForSelection(
         || !crate::core::editing::selection_focus::SelectionHasFocus(
             &CaretSelectionFocus {
                 context,
-                focusability,
                 position: source.clone(),
                 affinity: source_position.affinity,
                 focused,
@@ -1560,13 +1559,11 @@ pub fn FrameCaretForSelection(
         match QueryCompositionText(
             document,
             layout,
-            focusability,
             CompositionTextQuery::SelectionRange(raw_selection),
         )? {
             CompositionTextResult::Range(range) => match QueryCompositionText(
                 document,
                 layout,
-                focusability,
                 CompositionTextQuery::Offsets { root, range },
             )? {
                 CompositionTextResult::Offsets(range) => {
