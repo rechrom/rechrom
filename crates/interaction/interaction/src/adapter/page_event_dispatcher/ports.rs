@@ -43,7 +43,7 @@ use interaction_default::default_actions_unit::{DefaultActions, DefaultActionsHo
 use interaction_input::base::time::time::TimeTicks;
 use std::rc::Rc;
 
-impl super::super::native_interaction::InteractionDOMEvents for PageEventDispatcher<'_, '_> {
+impl crate::native_interaction::InteractionDOMEvents for PageEventDispatcher<'_, '_> {
     fn State(&self) -> crate::InteractionState {
         *self.units.state.borrow()
     }
@@ -52,7 +52,7 @@ impl super::super::native_interaction::InteractionDOMEvents for PageEventDispatc
         &self,
         event: EventRef,
         target: u64,
-    ) -> Result<crate::InteractionResult, super::super::native_interaction::InteractionError> {
+    ) -> Result<crate::InteractionResult, crate::native_interaction::InteractionError> {
         let (result, _) = DispatchNative(self, event, target)?;
         Ok(result)
     }
@@ -147,10 +147,10 @@ fn DispatchNative<'listener, 'frame>(
     target: u64,
 ) -> Result<
     (crate::InteractionResult, DispatchEventResult),
-    super::super::native_interaction::InteractionError,
+    crate::native_interaction::InteractionError,
 > {
     let projection = EventProjection::FromCanonical(event);
-    let result = super::super::native_interaction::InteractionDOMDispatch::DispatchWithPorts(
+    let result = crate::native_interaction::InteractionDOMDispatch::DispatchWithPorts(
         &projection,
         target,
         dispatcher.targets.clone(),
@@ -544,7 +544,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         }
         let fail = |error: String| -> ! {
             std::panic::panic_any(
-                crate::adapter::native_interaction::InteractionError::SourceInput(error),
+                crate::native_interaction::InteractionError::SourceInput(error),
             )
         };
         let Some(pointer) = self.units.event_handling.pointer_binding.borrow().clone() else {

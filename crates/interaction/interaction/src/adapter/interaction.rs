@@ -150,7 +150,7 @@ pub enum FormDataCreation {
 #[derive(Clone)]
 pub(crate) struct PointerInputBinding {
     pub(crate) geometry: Rc<dyn super::page_pointer_hit_test::PagePointerGeometry>,
-    pub(crate) controls: Rc<super::page_pointer_scroll_controls::PagePointerScrollControlOwners>,
+    pub(crate) controls: Rc<crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners>,
 }
 
 // Source: element.cc:10091-10131
@@ -293,10 +293,10 @@ impl<'a> Interaction<'a> {
     pub fn BindPointerInput(
         &self,
         geometry: Rc<dyn super::page_pointer_hit_test::PagePointerGeometry>,
-        controls: Rc<dyn super::page_pointer_scroll_controls::PagePointerScrollControls>,
+        controls: Rc<dyn crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls>,
     ) {
         let controls = Rc::new(
-            super::page_pointer_scroll_controls::PagePointerScrollControlOwners::new(controls),
+            crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners::new(controls),
         );
         *self.units.event_handling.pointer_binding.borrow_mut() = Some(PointerInputBinding { geometry, controls });
     }
@@ -310,11 +310,11 @@ impl<'a> Interaction<'a> {
     /// subframe. Reuses the canonical pointer/mouse boundary dispatch owners.
     pub fn DispatchLocalFrameMouseBoundary(
         &self,
-        mouse: &super::input_event::MouseEvent,
+        mouse: &crate::input_event::MouseEvent,
         document: &InteractionDocument,
         target: Option<u64>,
         left_frame: bool,
-    ) -> Result<(), super::native_interaction::InteractionError> {
+    ) -> Result<(), crate::native_interaction::InteractionError> {
         let _emit_state = self.ExitGuard();
         let scale = self
             .units.event_handling.mouse_frame_geometry
@@ -325,7 +325,7 @@ impl<'a> Interaction<'a> {
         let native = mouse
             .ToWebEventWithWidgetScale(self.units.event_dispatch.clock.Now(), scale)
             .map_err(|error| {
-                super::native_interaction::InteractionError::SourceInput(format!(
+                crate::native_interaction::InteractionError::SourceInput(format!(
                     "boundary mouse input: {error:?}"
                 ))
             })?;
@@ -341,11 +341,11 @@ impl<'a> Interaction<'a> {
                 let hit = binding.geometry.HitTestInLocalFrame(
                     interaction_hit_testing::core::layout::hit_test_location::HitTestLocation::FromPointF(point),
                     interaction_hit_testing::core::layout::hit_test_request::RequestType::kReadOnly as u32,
-                ).map_err(|error| super::native_interaction::InteractionError::SourceInput(format!("parent selection hit: {error:?}")))?;
+                ).map_err(|error| crate::native_interaction::InteractionError::SourceInput(format!("parent selection hit: {error:?}")))?;
                 super::page_event_dispatcher::gesture_mouse_defaults::PageGestureMouseDefaults::new(
                     &dispatcher, &self.units.event_handling.source_input, binding.geometry, binding.controls,
                 ).PassPressToSubframe(&native, &hit.result)
-                    .map_err(|error| super::native_interaction::InteractionError::SourceInput(format!("parent selection press: {error:?}")))?;
+                    .map_err(|error| crate::native_interaction::InteractionError::SourceInput(format!("parent selection press: {error:?}")))?;
             }
         }
         dispatcher.SetElementUnderMouseAndDispatchBoundaryEvents(
@@ -377,7 +377,7 @@ impl<'a> Interaction<'a> {
     }
     pub fn RunScrollbarTimerTask(
         &self,
-        task: super::page_pointer_scroll_controls::ScrollbarTimerTask,
+        task: crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask,
     ) -> std::io::Result<()> {
         let controls = self
             .units.event_handling.pointer_binding
@@ -1834,13 +1834,13 @@ impl<'a> Interaction<'a> {
     pub fn ValidateInput(
         &self,
         input: &InputEvent,
-    ) -> Result<(), super::native_interaction::InteractionError> {
+    ) -> Result<(), crate::native_interaction::InteractionError> {
         if matches!(
             input,
             InputEvent::Touch(_) | InputEvent::Pointer(_) | InputEvent::Gesture(_)
         ) && self.units.event_handling.pointer_binding.borrow().is_none()
         {
-            return Err(super::native_interaction::InteractionError::SourceInput(
+            return Err(crate::native_interaction::InteractionError::SourceInput(
                 "native pointer geometry is not bound".into(),
             ));
         }
@@ -1849,9 +1849,9 @@ impl<'a> Interaction<'a> {
     fn CompleteInput(
         &self,
         result: InteractionResult,
-    ) -> Result<InteractionResult, super::native_interaction::InteractionError> {
+    ) -> Result<InteractionResult, crate::native_interaction::InteractionError> {
         if let Some(error) = self.units.event_handling.pointer_input_error.borrow_mut().take() {
-            return Err(super::native_interaction::InteractionError::SourceInput(
+            return Err(crate::native_interaction::InteractionError::SourceInput(
                 error.to_string(),
             ));
         }

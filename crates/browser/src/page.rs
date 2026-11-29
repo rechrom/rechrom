@@ -153,7 +153,7 @@ impl PageCompositorExecutor {
     }
 }
 struct PageInteractionEventClock(Arc<PageCompositorExecutor>);
-impl interaction::adapter::host_event_clock::HostInputClock for PageCompositorExecutor {
+impl interaction::host_event_clock::HostInputClock for PageCompositorExecutor {
     fn TimeForInstant(
         &self,
         instant: std::time::Instant,
@@ -1829,9 +1829,9 @@ impl PageState {
     /// ChromeClient::GetScreenInfo and the preferred color scheme, as cursor
     /// selection reads them. None until the native widget installs its
     /// cursor metrics.
-    fn CursorScreenInfo(&self) -> Option<interaction::adapter::page_cursor::CursorScreenInfo> {
-        Some(interaction::adapter::page_cursor::CursorScreenInfo {
-            host_metrics: interaction::adapter::page_cursor::ResidentCursorHostMetrics {
+    fn CursorScreenInfo(&self) -> Option<interaction::hit_testing_unit::cursor::CursorScreenInfo> {
+        Some(interaction::hit_testing_unit::cursor::CursorScreenInfo {
+            host_metrics: interaction::hit_testing_unit::cursor::ResidentCursorHostMetrics {
                 device_scale_factor: self.constraints.borrow().device_pixel_ratio as f32,
                 system_cursor_size_dip: self.native_event_handler_host.system_cursor_size_dip.get()?,
             },
@@ -6414,7 +6414,7 @@ impl Page {
         &self,
         mutation: interaction::InteractionMutation<'_>,
         fragments: PaintFragmentCursor<'_>,
-    ) -> Result<interaction::InteractionResult, interaction::adapter::native_interaction::InteractionError>
+    ) -> Result<interaction::InteractionResult, interaction::native_interaction::InteractionError>
     {
         let root = self.state.local_frames.get().expect("Page LocalFrame domain").root;
         self.state.interaction_engine.Advance(
@@ -7076,7 +7076,7 @@ impl Page {
         let mut image_failures = Vec::new();
         let selected = match (self.cursor_position, self.frame.as_ref()) {
             (Some(point), Some(frame)) => (|| {
-                use interaction::adapter::page_cursor::{
+                use interaction::hit_testing_unit::cursor::{
                     PreparedResidentCursorQuery, ResidentCursorError,
                 };
                 let screen = self
@@ -7151,7 +7151,7 @@ impl Page {
             // the cheap lifecycle check above but before the resident layer
             // query completes. Chromium defers cursor selection until the next
             // clean lifecycle in this case; it is not a terminal query error.
-            Err(interaction::adapter::page_cursor::ResidentCursorError::PrePaintNotReady) => {
+            Err(interaction::hit_testing_unit::cursor::ResidentCursorError::PrePaintNotReady) => {
                 self.cursor_hit_test = None;
                 self.hover_state_dirty = true;
                 self.RequestBeginFrameIfNeeded();

@@ -1,7 +1,7 @@
 //! Call-scoped PointerEventManager geometry leaves. Every query releases its
 //! Layout/Paint borrows before dispatch can reenter script or layout.
 use paint::PaintLayerQueries as _;
-use super::page_cursor::{
+use crate::hit_testing_unit::cursor::{
     PreparedLocalChildFrameQueries, ResidentDOMNodes,
 };
 use crate::ownership::InteractionDocument;

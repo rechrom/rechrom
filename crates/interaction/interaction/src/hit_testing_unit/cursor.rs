@@ -515,13 +515,13 @@ pub struct PreparedResidentCursorQuery<'a> {
     pub child_frames: &'a dyn PreparedLocalChildFrameQueries,
     pub native_paths: std::sync::Arc<dyn foundation::native_path::NativePathFactory>,
     pub editing_positions:
-        Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
+        Rc<dyn crate::adapter::resident_editing_positions::ResidentEditingPositionQueries>,
 }
 
 /// The LocalFrame facts cursor policy reads, each answered by the frame's
 /// editing owner for that one query.
 struct CursorPolicyFrame<'a> {
-    queries: &'a dyn super::resident_editing_positions::ResidentEditingPositionQueries,
+    queries: &'a dyn crate::adapter::resident_editing_positions::ResidentEditingPositionQueries,
     screen: CursorScreenInfo,
 }
 impl source_cursor::CursorPolicyFrame for CursorPolicyFrame<'_> {
@@ -711,7 +711,7 @@ pub struct PreparedResidentCursorHit {
     result: ResidentDOMCursorResult,
     location: ResidentCursorLocation,
     gap: CursorGap,
-    editing: Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
+    editing: Rc<dyn crate::adapter::resident_editing_positions::ResidentEditingPositionQueries>,
 }
 /// EventHandler::SelectCursor's hit test for a cursor update at `point`.
 pub fn PrepareResidentCursor(
@@ -731,7 +731,7 @@ pub fn PrepareResidentCursor(
 /// Source event_handler.cc:573-854 runs after the hit-test loans are released.
 /// The frame's editing owner borrows resident frame geometry per query.
 pub fn SelectPreparedResidentCursor(
-    interaction: &super::interaction::Interaction<'_>,
+    interaction: &crate::adapter::interaction::Interaction<'_>,
     hit: PreparedResidentCursorHit,
     scroll: &ResidentCursorScrollOwner,
     screen: CursorScreenInfo,
@@ -756,7 +756,7 @@ pub fn SelectPreparedResidentCursor(
 /// its existing cursor policy without hit testing again or borrowing Layout.
 /// The frame's own ScrollManager answers the resize/autoscroll branches.
 pub fn SelectEventHandlerCursor(
-    interaction: &super::interaction::Interaction<'_>,
+    interaction: &crate::adapter::interaction::Interaction<'_>,
     location: &interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
     result: &ResidentCursorHitResult,
     screen: CursorScreenInfo,

@@ -1,14 +1,8 @@
 pub mod dom_event;
 pub mod event;
-pub mod frame_aligned_input_queue;
-pub mod generated_fling_input;
-pub mod host_event_clock;
-pub mod input_event;
 pub mod interaction;
 pub mod interaction_contract;
 
-pub mod native_interaction;
-pub mod page_cursor;
 pub mod page_editing_owners;
 pub mod page_element_focusability;
 pub mod page_event;
@@ -38,9 +32,7 @@ pub mod page_input_method_controller;
 pub mod page_keyboard_event_manager;
 mod page_mouse_focus;
 
-mod cursor_image;
 
-pub mod page_pointer_scroll_controls;
 
 pub mod resident_editing_positions;
 

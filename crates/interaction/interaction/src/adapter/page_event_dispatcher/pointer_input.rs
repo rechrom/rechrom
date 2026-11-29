@@ -2,11 +2,11 @@
 //! Source algorithms and state remain in core/input; this adapter resolves
 //! live DOM identities and lends Layout/Paint for individual geometry queries.
 use super::*;
+use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::adapter::{
     page_pointer_hit_test::{
         PagePointerGeometry, PointerAdjustmentDOMFacts, PointerGeometryError, PointerHit,
     },
-    page_pointer_scroll_controls::PagePointerScrollControlOwners,
     source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::{
@@ -815,7 +815,7 @@ impl EventDispatcher<'_, '_> {
         owners: &ResidentCursorOwners,
         geometry: Rc<dyn PagePointerGeometry>,
         controls: Rc<PagePointerScrollControlOwners>,
-        packet: crate::adapter::frame_aligned_input_queue::BorrowedInputPacket<'_>,
+        packet: crate::frame_aligned_input_queue::BorrowedInputPacket<'_>,
     ) -> Result<DispatchEventResult, PointerInputError> {
         let touch_packet=interaction_input::public::common::input::web_input_event::WebInputEvent::IsTouchEventType(packet.Event().Event().GetType());
         let(result,mut dispatched)=self.WithPointerManager(owners,geometry,controls,|manager,context|{
@@ -859,7 +859,7 @@ impl EventDispatcher<'_, '_> {
         target: Option<u64>,
         event_type: Type,
         event: &WebMouseEvent,
-        packet: Option<crate::adapter::frame_aligned_input_queue::BorrowedInputPacket<'_>>,
+        packet: Option<crate::frame_aligned_input_queue::BorrowedInputPacket<'_>>,
     ) -> Result<(DispatchEventResult, WebInputEventResult), PointerInputError> {
         let target = target
             .map(|target| {
@@ -911,7 +911,7 @@ impl EventDispatcher<'_, '_> {
         geometry: Rc<dyn PagePointerGeometry>,
         controls: Rc<PagePointerScrollControlOwners>,
         event: &WebMouseEvent,
-        packet: Option<crate::adapter::frame_aligned_input_queue::BorrowedInputPacket<'_>>,
+        packet: Option<crate::frame_aligned_input_queue::BorrowedInputPacket<'_>>,
         release_widget_capture: impl FnOnce(),
     ) -> Option<Result<(DispatchEventResult, WebInputEventResult), PointerInputError>> {
         if !crate::core::input::event_handler::HandleLastScrollbarMouseUp(

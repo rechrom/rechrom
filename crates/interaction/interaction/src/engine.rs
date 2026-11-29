@@ -15,18 +15,18 @@ use std::{
     sync::Arc,
 };
 
+use crate::native_interaction::InteractionError;
+use crate::frame_aligned_input_queue::BorrowedInputPacket;
+use crate::input_event::InputEvent;
 use crate::adapter::{
-    frame_aligned_input_queue::BorrowedInputPacket,
-    input_event::InputEvent,
     interaction::InteractionFragmentSource,
     interaction_contract::{InteractionDocument, InteractionResult},
-    native_interaction::InteractionError,
     page_interaction::Interaction,
 };
 use crate::adapter::page_event_dispatcher::{
     gesture_input::GestureTimerTask, pointer_dom_effects::PopupTask,
 };
-use crate::adapter::page_pointer_scroll_controls::ScrollbarTimerTask;
+use crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask;
 use crate::core::input::event_handler::EventHandlerTimerTask;
 use interaction_default::core::page::drag_controller::{DragTargetAction, DragTargetOperation};
 use interaction_event_dispatch::core::clipboard::data_transfer::DragOperation;

@@ -1,7 +1,7 @@
 //! Leaf assembly of native scroll-control queries and source-owned effects.
 use super::*;
 use foundation::{gfx, Persistent};
-use interaction::adapter::page_pointer_scroll_controls::{
+use interaction::scrolling_unit::pointer_scroll_controls::{
     PagePointerScrollControls, ScrollbarTimerKind, ScrollbarTimerTask,
 };
 use interaction::scroll::core::scroll::scrollbar::{ScrollbarGesture, ScrollbarThumbUse};

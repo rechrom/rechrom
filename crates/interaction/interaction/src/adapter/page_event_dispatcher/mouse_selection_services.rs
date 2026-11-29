@@ -3,6 +3,7 @@
 //! original retained owners; EventHandler owns context-menu placement.
 use super::mouse_selection::{MouseSelectionSettings, PageMouseSelectionServices};
 use super::*;
+use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::adapter::{
     page_editing_visible_position::{
         CompositionMarkerOwner, CompositionTextQuery as Q, CompositionTextResult as V,
@@ -11,7 +12,6 @@ use crate::adapter::{
     },
     page_nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates,
     page_pointer_hit_test::PagePointerGeometry,
-    page_pointer_scroll_controls::PagePointerScrollControlOwners,
     source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::event_handler::nonlocated_context_menu::{

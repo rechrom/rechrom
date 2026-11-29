@@ -13,6 +13,7 @@ pub mod event_dispatch_unit;
 pub mod event_handling_unit;
 pub mod focus_unit;
 pub mod hit_testing_unit;
+pub mod native_interaction;
 pub mod scrolling_unit;
 
 pub use engine::{
@@ -32,7 +33,7 @@ pub use adapter::interaction_contract::{
     InteractionStateDocument, InteractionStateDocumentWithAppearance, InteractionStateMutation,
     InteractionStateNeedsPaint, PreparedFormSubmission, ValidateInteractionState,
 };
-pub use adapter::native_interaction::{
+pub use native_interaction::{
     Interaction as NativeInteraction, InteractionAssembly, InteractionDOMAssembly,
     InteractionDOMDispatch, InteractionDOMEvents, InteractionError, InteractionFocusInput,
     InteractionFormSubmission, InteractionHost, InteractionInputCompletion, InteractionInputMethod,
@@ -43,7 +44,9 @@ pub use scrolling_unit::blocking_wheel_event_regions::BlockingWheelEventRegions;
 pub use scrolling_unit::wheel_dom_acknowledgement::{
     WheelDOMAcknowledgement, WheelDOMAcknowledgements,
 };
-pub use adapter::{frame_aligned_input_queue, input_event};
+pub use event_handling_unit::{
+    frame_aligned_input_queue, generated_fling_input, host_event_clock, input_event,
+};
 pub(crate) use adapter::{
     page_editing_owners as editing_owners,
     page_focus_controller as focus_controller,

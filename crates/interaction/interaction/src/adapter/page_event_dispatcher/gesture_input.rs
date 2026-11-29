@@ -3,9 +3,9 @@
 pub mod event_handler_managers;
 use super::pointer_input::{PagePointerContext, PointerInputError};
 use super::*;
+use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::adapter::{
     page_pointer_hit_test::{PagePointerGeometry, PointerHit, PointerHitResult},
-    page_pointer_scroll_controls::PagePointerScrollControlOwners,
     source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::{
@@ -870,7 +870,7 @@ impl EventDispatcher<'_, '_> {
         geometry: Rc<dyn PagePointerGeometry>,
         controls: Rc<PagePointerScrollControlOwners>,
         scroll: Rc<interaction_scrolling::core::input::scroll_manager::ScrollManager>,
-        packet: crate::adapter::frame_aligned_input_queue::BorrowedInputPacket<'_>,
+        packet: crate::frame_aligned_input_queue::BorrowedInputPacket<'_>,
     ) -> Result<(DispatchEventResult, WebInputEventResult), PointerInputError> {
         let event = packet
             .Event()

@@ -18,10 +18,10 @@ mod gesture_targeting_binding;
 mod mouse_view;
 use super::super::*;
 use super::{Context, PageGestureHit, PointerBorrow, SelectionPorts};
+use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::adapter::{
     page_event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes},
     page_pointer_hit_test::PagePointerGeometry,
-    page_pointer_scroll_controls::PagePointerScrollControlOwners,
     source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::{
@@ -44,7 +44,7 @@ use interaction_input::public::common::input::{
     web_pointer_properties::PointF,
 };
 use interaction_scrolling::core::input::scroll_manager::ScrollManager;
-use crate::adapter::native_interaction::InteractionError;
+use crate::native_interaction::InteractionError;
 use crate::core::input::mouse_event_manager::{MouseFeatures, MouseFrameViewPort};
 use mouse_view::{PageEventHandlerMouseFeatures, PageEventHandlerMouseView};
 

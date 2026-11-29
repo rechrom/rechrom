@@ -269,7 +269,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
             .ResidentLayoutView()
             .ok_or_else(|| self.Required())?;
         let output = layout.Output().ok_or_else(|| self.Required())?;
-        let nodes = interaction::adapter::page_cursor::ResidentDOMNodes::new(
+        let nodes = interaction::hit_testing_unit::cursor::ResidentDOMNodes::new(
             runtime.document.Handle(),
             output,
             cursor,

@@ -10,11 +10,11 @@
 //! frame identities unchanged. No call-scoped geometry is retained.
 use super::gesture_input::event_handler_managers::{FrameCallServices, InputErrors};
 use super::{EventDispatcher, PointerInputError};
+use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
     adapter::{
         page_event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes},
         page_pointer_hit_test::PagePointerGeometry,
-        page_pointer_scroll_controls::PagePointerScrollControlOwners,
         source_input_managers::ResidentCursorOwners,
     },
     core::input::{

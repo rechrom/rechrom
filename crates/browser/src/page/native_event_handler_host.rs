@@ -244,7 +244,7 @@ impl InteractionHost for NativeEventHandlerHost {
             _ => None,
         }
         .unwrap_or_else(std::time::Instant::now);
-        use interaction::adapter::host_event_clock::HostInputClock;
+        use interaction::host_event_clock::HostInputClock;
         let timestamp = page.compositor_executor.TimeForInstant(instant);
         Ok(timestamp)
     }

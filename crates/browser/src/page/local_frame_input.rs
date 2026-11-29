@@ -742,15 +742,15 @@ impl LocalFrameDomain {
         &self,
         token: u64,
         mutation: interaction::InteractionMutation<'_>,
-    ) -> Result<interaction::InteractionResult, interaction::adapter::native_interaction::InteractionError>
+    ) -> Result<interaction::InteractionResult, interaction::native_interaction::InteractionError>
     {
         let page = self
             .page
             .upgrade()
-            .ok_or(interaction::adapter::native_interaction::InteractionError::DetachedFrame)?;
+            .ok_or(interaction::native_interaction::InteractionError::DetachedFrame)?;
         let document = self
             .Document(token)
-            .ok_or(interaction::adapter::native_interaction::InteractionError::DetachedFrame)?
+            .ok_or(interaction::native_interaction::InteractionError::DetachedFrame)?
             .Handle();
         page.interaction_engine.Advance(
             &token,

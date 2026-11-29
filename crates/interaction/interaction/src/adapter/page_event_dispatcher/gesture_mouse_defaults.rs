@@ -35,7 +35,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         dispatcher: &'a EventDispatcher<'listener, 'frame>,
         owners: &'a ResidentCursorOwners,
         geometry: Rc<dyn PagePointerGeometry>,
-        controls: Rc<crate::adapter::page_pointer_scroll_controls::PagePointerScrollControlOwners>,
+        controls: Rc<crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners>,
     ) -> Self {
         Self {
             dispatcher,

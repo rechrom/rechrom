@@ -16,7 +16,7 @@ pub(super) struct CursorDataProjection<'a> {
     image: Option<CursorStyleImageProjection<'a>>,
 }
 impl<'a> CursorDataProjection<'a> {
-    pub(super) fn new(data: &'a CursorData, gap: super::page_cursor::CursorGap) -> Self {
+    pub(super) fn new(data: &'a CursorData, gap: super::cursor::CursorGap) -> Self {
         Self {
             data,
             image: unsafe { data.GetImage().as_ref() }.map(|image| CursorStyleImageProjection {
@@ -98,12 +98,12 @@ impl source::CursorStyleImage for CursorStyleImageProjection<'_> {
 }
 struct CursorImageProjection<'a> {
     content: &'a ImageResourceContent,
-    gap: super::page_cursor::CursorGap,
+    gap: super::cursor::CursorGap,
 }
 impl CursorImageProjection<'_> {
     fn Failure(&self, error: std::io::Error) {
         self.gap
-            .ImageFailure(super::page_cursor::ResidentCursorImageFailure {
+            .ImageFailure(super::cursor::ResidentCursorImageFailure {
                 resource_id: self.content.image.id,
                 kind: error.kind(),
                 message: error.to_string(),
