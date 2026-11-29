@@ -199,7 +199,7 @@ impl PageState {
     /// actions' outputs reach the PageClient's form, popup and accessibility
     /// clients; every other ChromeClient effect goes to the PageClient as it
     /// did before.
-    pub(super) fn ApplyInteractionOutput(&self, effect: EventHandlerChromeEffect) {
+    pub(super) fn ApplyChromeOutput(&self, effect: EventHandlerChromeEffect) {
         match effect {
             EventHandlerChromeEffect::DidChangeSelectionInSelectControl { document, select } => {
                 self.client

@@ -52,7 +52,6 @@ impl Default for FormValidationState {
             temporal_locale: RefCell::new(None),
             engine: RefCell::new(None),
             input_values: RefCell::new(None),
-            client: RefCell::new(None),
             message_anchors: RefCell::new(HashSet::new()),
             temporal: RefCell::new(HashMap::new()),
             patterns: RefCell::new(HashMap::new()),

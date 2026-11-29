@@ -2530,7 +2530,7 @@ impl PageState {
             .Output()
             .SetChromeEffectSink(Rc::new(move |effect| {
                 if let Some(state) = chrome_state.upgrade() {
-                    state.ApplyInteractionOutput(effect);
+                    state.ApplyChromeOutput(effect);
                 }
             }));
         if !replacing {
