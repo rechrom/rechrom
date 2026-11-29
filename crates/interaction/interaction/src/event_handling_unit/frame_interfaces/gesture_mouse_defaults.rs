@@ -42,7 +42,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
             dispatcher,
             owners,
             geometry: geometry.clone(),
-            frame: PageGestureMouseFrameServices::new(dispatcher, owners, geometry.clone()),
+            frame: PageGestureMouseFrameServices::new(dispatcher, owners),
             selection_services: PageMouseSelectionServicesOwner::new(
                 dispatcher, owners, geometry, controls,
             ),

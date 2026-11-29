@@ -21,7 +21,6 @@ use crate::core::input::event_handler::nonlocated_context_menu::{
 use foundation::gfx;
 use interaction_editing::core::editing::selection_controller::SelectionContextMenu;
 use interaction_event_dispatch::{
-    core::clipboard::data_transfer::DataTransfer,
     public::platform::web_input_event_result::WebInputEventResult,
 };
 use interaction_input::{
@@ -433,26 +432,5 @@ impl EventDispatcher<'_, '_> {
             text,
         )
         .map_err(|_| "CreateFragmentFromText")
-    }
-    pub(crate) fn ApplyPasteReplacement(
-        &self,
-        fragment: &interaction_editing::core::editing::serializers::selection_markup::RetainedFragment,
-        smart: bool,
-        match_style: bool,
-        transfer: Option<Rc<DataTransfer>>,
-    ) -> Result<(), &'static str> {
-        crate::editing_unit::input_method_controller::ApplyPasteReplacement(
-            self,
-            self.document.clone(),
-            self.units.editing.editor.clone(),
-            self.units.editing.selections.clone(),
-            self.units.state.clone(),
-            self.emit.clone(),
-            self.frame_selection.clone(),
-            fragment,
-            smart,
-            match_style,
-            transfer,
-        )
     }
 }

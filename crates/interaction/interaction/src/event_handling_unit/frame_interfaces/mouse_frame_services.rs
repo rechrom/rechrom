@@ -1,35 +1,25 @@
 //! Source mouse press/release frame leaves. All retained state comes from
 //! EventHandler; this call-scoped adapter owns neither a node tree nor Layout.
 use super::*;
-use crate::{
-    hit_testing_unit::pointer_hit_test::PagePointerGeometry, event_handling_unit::source_input_managers::ResidentCursorOwners,
-};
+use crate::event_handling_unit::source_input_managers::ResidentCursorOwners;
 use crate::core::input::mouse_event_manager::{MouseDragSourceResetPort, MouseEventManager};
 use interaction_focus::core::page::focus_controller::FocusDispatchScope;
 
 pub(crate) struct PageGestureMouseFrameServices<'a, 'listener, 'frame> {
     pub(crate) dispatcher: &'a EventDispatcher<'listener, 'frame>,
     pub(crate) owners: &'a ResidentCursorOwners,
-    pub(crate) geometry: Rc<dyn PagePointerGeometry>,
     error: RefCell<Option<PointerInputError>>,
 }
 impl<'a, 'listener, 'frame> PageGestureMouseFrameServices<'a, 'listener, 'frame> {
     pub(crate) fn new(
         dispatcher: &'a EventDispatcher<'listener, 'frame>,
         owners: &'a ResidentCursorOwners,
-        geometry: Rc<dyn PagePointerGeometry>,
     ) -> Self {
         Self {
             dispatcher,
             owners,
-            geometry,
             error: RefCell::new(None),
         }
-    }
-    pub(crate) fn Fault(&self, leaf: &'static str) {
-        self.error
-            .borrow_mut()
-            .get_or_insert(PointerInputError::SourceLeaf(leaf));
     }
     pub(crate) fn RecordError(&self, error: PointerInputError) {
         self.error.borrow_mut().get_or_insert(error);
@@ -39,13 +29,6 @@ impl<'a, 'listener, 'frame> PageGestureMouseFrameServices<'a, 'listener, 'frame>
     }
     pub(crate) fn ResetDragSource(&self) {
         MouseEventManager::ResetDragSourceWithSourcePorts(self);
-    }
-    pub(crate) fn StopSelectionAutoscrollIfNeeded(&self) {
-        let services = self.owners.autoscroll_services.borrow().clone();
-        match services {
-            Some(services) => services.StopSelectionAutoscrollIfNeeded(),
-            None => self.Fault("AutoscrollController frame services"),
-        }
     }
     pub(crate) fn FocusDocumentView(&self) {
         if let Err(error) = self.dispatcher.FocusNativeDocumentView() {

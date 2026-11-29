@@ -26,12 +26,10 @@ use interaction_hit_testing::core::{
     page::touch_adjustment::TouchAdjustmentCandidateType,
 };
 use interaction_input::{
-    platform::widget::input::widget_base_input_handler::GetCoalescedWebPointerEventForTouchValues,
     public::common::{
         frame::user_activation_state::UserActivationNotificationType,
         input::{
-            web_input_event::Type,
-            web_pointer_event::{TouchState, WebPointerEvent},
+            web_pointer_event::WebPointerEvent,
             web_pointer_properties::{PointerId, PointerType},
         },
     },
@@ -870,135 +868,5 @@ impl EventDispatcher<'_, '_> {
             return Err(error);
         }
         Ok((value, context.result.get().unwrap_or_default()))
-    }
-
-    pub(crate) fn DispatchNativePointerPacket(
-        &self,
-        owners: &ResidentCursorOwners,
-        geometry: Rc<dyn PagePointerGeometry>,
-        controls: Rc<PagePointerScrollControlOwners>,
-        packet: crate::frame_aligned_input_queue::BorrowedInputPacket<'_>,
-    ) -> Result<DispatchEventResult, PointerInputError> {
-        let touch_packet=interaction_input::public::common::input::web_input_event::WebInputEvent::IsTouchEventType(packet.Event().Event().GetType());
-        let(result,mut dispatched)=self.WithPointerManager(owners,geometry,controls,|manager,context|{
-            if touch_packet{
-                let touch=packet.Event().AsAny().downcast_ref::<interaction_input::public::common::input::web_touch_event::WebTouchEvent>().expect("canonical touch packet");
-                if touch.GetType()==Type::kTouchScrollStarted{
-                    let event=WebPointerEvent::CreatePointerCausesUaActionEvent(PointerType::kUnknown,touch.TimeStamp());
-                    return Ok(manager.HandlePointerEvent(&event,&[],&[]));
-                }
-                for point in &touch.touches[..touch.touches_length]{
-                    if point.state==TouchState::kStateStationary{continue;}
-                    let mut event=WebPointerEvent::FromTouch(touch,point);
-                    event.SetQueuedTimeStamp(touch.QueuedTimeStamp());
-                    let sample=GetCoalescedWebPointerEventForTouchValues(&event,packet.CoalescedEvents(),packet.PredictedEvents(),&());
-                    let coalesced=sample.GetCoalescedEventsPointers().iter().map(|value|value.AsAny().downcast_ref::<WebPointerEvent>().expect("touch pointer sample").clone()).collect::<Vec<_>>();
-                    let predicted=sample.GetPredictedEventsPointers().iter().map(|value|value.AsAny().downcast_ref::<WebPointerEvent>().expect("touch pointer sample").clone()).collect::<Vec<_>>();
-                    manager.HandlePointerEvent(&event,&coalesced,&predicted);
-                    if context.error.borrow().is_some(){return Ok(WebInputEventResult::kNotHandled);}
-                }
-                Ok(manager.FlushEvents())
-            }else{
-                let event=packet.Event().AsAny().downcast_ref::<WebPointerEvent>().expect("canonical pointer packet");
-                let coalesced=packet.CoalescedEvents().map(|value|value.AsAny().downcast_ref::<WebPointerEvent>().expect("pointer sample").clone()).collect::<Vec<_>>();
-                let predicted=packet.PredictedEvents().map(|value|value.AsAny().downcast_ref::<WebPointerEvent>().expect("pointer sample").clone()).collect::<Vec<_>>();
-                Ok(manager.HandlePointerEvent(event,&coalesced,&predicted))
-            }
-        })?;
-        // WidgetBaseInputHandler returns the buffered touch result; pointer
-        // cancellation has its own source suppression/capture state.
-        if touch_packet {
-            dispatched.default_prevented = result == WebInputEventResult::kHandledApplication;
-        }
-        Ok(dispatched)
-    }
-
-    pub(crate) fn DispatchNativeMousePointerPacket(
-        &self,
-        owners: &ResidentCursorOwners,
-        geometry: Rc<dyn PagePointerGeometry>,
-        controls: Rc<PagePointerScrollControlOwners>,
-        target: Option<u64>,
-        event_type: Type,
-        event: &WebMouseEvent,
-        packet: Option<crate::frame_aligned_input_queue::BorrowedInputPacket<'_>>,
-    ) -> Result<(DispatchEventResult, WebInputEventResult), PointerInputError> {
-        let target = target
-            .map(|target| {
-                self.targets
-                    .ResolveTarget(target)
-                    .ok_or(PointerInputError::DetachedTarget)
-            })
-            .transpose()?;
-        let coalesced = packet
-            .map(|packet| {
-                packet
-                    .CoalescedEvents()
-                    .map(|value| {
-                        value
-                            .AsAny()
-                            .downcast_ref::<WebMouseEvent>()
-                            .expect("mouse sample")
-                            .clone()
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let predicted = packet
-            .map(|packet| {
-                packet
-                    .PredictedEvents()
-                    .map(|value| {
-                        value
-                            .AsAny()
-                            .downcast_ref::<WebMouseEvent>()
-                            .expect("mouse sample")
-                            .clone()
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        let (input_result, dispatched) =
-            self.WithPointerManager(owners, geometry, controls, |manager, _| {
-                Ok(manager.SendMousePointerEvent(
-                    target, event_type, event, &coalesced, &predicted, false,
-                ))
-            })?;
-        Ok((dispatched, input_result))
-    }
-
-    pub(crate) fn DispatchNativeLastScrollbarMouseUp(
-        &self,
-        owners: &ResidentCursorOwners,
-        geometry: Rc<dyn PagePointerGeometry>,
-        controls: Rc<PagePointerScrollControlOwners>,
-        event: &WebMouseEvent,
-        packet: Option<crate::frame_aligned_input_queue::BorrowedInputPacket<'_>>,
-        release_widget_capture: impl FnOnce(),
-    ) -> Option<Result<(DispatchEventResult, WebInputEventResult), PointerInputError>> {
-        if !crate::core::input::event_handler::HandleLastScrollbarMouseUp(
-            &owners.event_handler,
-            event,
-            || owners.mouse.InvalidateClick(),
-            || {
-                release_widget_capture();
-                owners.event_handler.ClearMouseCapture();
-            },
-        ) {
-            return None;
-        }
-        let target = owners
-            .mouse
-            .GetElementUnderMouse()
-            .and_then(|target| self.targets.NodeId(&target));
-        Some(self.DispatchNativeMousePointerPacket(
-            owners,
-            geometry,
-            controls,
-            target,
-            Type::kPointerUp,
-            event,
-            packet,
-        ))
     }
 }

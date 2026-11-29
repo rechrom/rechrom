@@ -11,7 +11,7 @@ use crate::{
 use crate::core::input::{
     gesture_manager::{
         self, GestureEventWithHitTestResults, GestureFeatures, GestureFrame, GestureHitResult,
-        GestureManager, GestureMouse, GesturePointer, GesturePointerIdLookup,
+        GestureMouse, GesturePointer, GesturePointerIdLookup,
         GestureScrollableArea, GestureSelection, GestureSettings,
     },
     gesture_targeting::{self, GestureTargetQuery},
@@ -839,86 +839,5 @@ impl EventDispatcher<'_, '_> {
             Ok(result)
         })?;
         Ok(result)
-    }
-    pub(crate) fn DispatchNativeGesturePacket(
-        &self,
-        owners: &ResidentCursorOwners,
-        geometry: Rc<dyn PagePointerGeometry>,
-        controls: Rc<PagePointerScrollControlOwners>,
-        scroll: Rc<interaction_scrolling::core::input::scroll_manager::ScrollManager>,
-        packet: crate::frame_aligned_input_queue::BorrowedInputPacket<'_>,
-    ) -> Result<(DispatchEventResult, WebInputEventResult), PointerInputError> {
-        let event = packet
-            .Event()
-            .AsAny()
-            .downcast_ref::<WebGestureEvent>()
-            .expect("canonical gesture packet");
-        if event.IsScrollEvent() {
-            return Err(PointerInputError::SourceLeaf(
-                "compositor gesture scroll ingress",
-            ));
-        }
-        if !matches!(
-            event.GetType(),
-            Type::kGestureTapDown
-                | Type::kGestureTap
-                | Type::kGestureShowPress
-                | Type::kGestureShortPress
-                | Type::kGestureLongPress
-                | Type::kGestureLongTap
-                | Type::kGestureTwoFingerTap
-                | Type::kGestureTapCancel
-                | Type::kGestureTapUnconfirmed
-        ) {
-            return Err(PointerInputError::SourceLeaf(
-                "WidgetEventHandler fling/pinch gesture routing",
-            ));
-        }
-        let (input_result, result) =
-            self.WithPointerManager(owners, geometry, controls, |pointer, ctx| {
-                let context = Rc::new(Context {
-                    pointer: ctx,
-                    errors: Default::default(),
-                });
-                let selection = Rc::new(super::gesture_selection::PageGestureSelection::new(
-                    self,
-                    ctx.geometry.clone(),
-                ));
-                let gesture = GestureManager::WithState(
-                    owners.gesture.clone(),
-                    context.clone(),
-                    scroll.clone(),
-                    context.clone(),
-                    Rc::new(PointerBorrow(pointer)),
-                    Rc::new(SelectionPorts {
-                        selection: selection.clone(),
-                        errors: context.errors.clone(),
-                        pointer_error: &ctx.error,
-                        defaults: super::gesture_mouse_defaults::PageGestureMouseDefaults::new(
-                            self,
-                            owners,
-                            ctx.geometry.clone(),
-                            ctx.controls.clone(),
-                        ),
-                    }),
-                );
-                let targeted =
-                    gesture_targeting::TargetGestureEvent(context.as_ref(), event, false)?;
-                if event.GetType() == Type::kGestureShowPress {
-                    owners
-                        .gesture_target
-                        .last_show_press
-                        .set(Some(self.units.event_dispatch.clock.Now()));
-                }
-                let result = gesture.HandleGestureEventInFrame(&targeted);
-                if let Some(error) = selection.TakeError() {
-                    return Err(PointerInputError::GestureSelection(format!("{error:?}")));
-                }
-                if let Some(error) = context.errors.borrow_mut().take() {
-                    return Err(error);
-                }
-                Ok(result)
-            })?;
-        Ok((result, input_result))
     }
 }
