@@ -6,7 +6,7 @@
 //!
 //! The frame's dispatcher (`FrameEventDispatcher`: the Document's
 //! `PageDispatchState` with its EventTargets, event paths and scoped event
-//! queue, the DOM mutation emitter, focus services and FrameSelection) is
+//! queue, the DOM mutation emitter, the Document's focus owner and FrameSelection) is
 //! constructed once per Document and kept here. A call borrows it with that
 //! input's `DispatchTurn` (listener scope, script invocation, editing
 //! geometry, form-submission continuation, in-flight dispatch stack).
@@ -59,20 +59,20 @@ impl FrameEventDispatch {
     }
 
     /// The frame's dispatcher for `document`: constructed once per Document
-    /// (with its focus services and FrameSelection) and kept here; a turn
+    /// (with its focus owner and FrameSelection) and kept here; a turn
     /// borrows it with its own per-input values (`DispatchTurn`).
     pub(crate) fn Dispatcher(
         &self,
         document: &InteractionDocument,
         output: &crate::adapter::interaction_contract::InteractionOutputEmitter,
-        focus_services: Rc<crate::adapter::page_focus_controller::DocumentFocusServices>,
+        document_focus: Rc<crate::adapter::page_focus_controller::DocumentFocus>,
         frame_selection: Rc<crate::adapter::page_frame_selection::PageFrameSelection>,
     ) -> Rc<FrameEventDispatcher> {
         FrameEventDispatcher::ForDocument(
             &self.dispatcher,
             self.DispatchState(document),
             output,
-            focus_services,
+            document_focus,
             frame_selection,
         )
     }

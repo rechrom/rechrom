@@ -213,7 +213,7 @@ impl InteractionEngine {
         // scroll owners.
         delegate.ClearRetainedWheelTarget();
         self.scrolling.DidBindDocument(frame, main_frame);
-        // ◆ FocusUnit: the previous Document's focus services and navigation.
+        // ◆ FocusUnit: the previous Document's focus owner and navigation.
         delegate.DidBindDocumentFocus();
         // ◆ DefaultActionsUnit: input value sanitizing for the new Document.
         delegate.BindDocumentDefaultActions(document);

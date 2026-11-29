@@ -80,9 +80,22 @@ pub trait DocumentFocusLifecycle {
     );
 }
 
-/// The same live Layout and document lifecycle owners are shared by every
-/// focus entry point, including listener reentry and scoped keyboard dispatch.
-pub struct DocumentFocusServices {
+/// ◆ FocusUnit: the Document's focus transaction owner (Blink keeps
+/// Document::SetFocusedElement, ClearFocusedElement and focused_element_ on
+/// the Document itself). Constructed once per Document by
+/// `Interaction::BindFocusNavigation` and kept by the frame's `FrameFocus`
+/// (`focus_unit.rs`); the frame's `FrameEventDispatcher`, focus navigation
+/// and mouse focus share that one owner. It holds only durable owners: the
+/// live Document, its interaction state, the Editor, the control state and
+/// the Document's live Layout, lifecycle and FrameSelection. Nothing of one
+/// input lives here: every entry takes the turn's focus event dispatcher
+/// (Element::DispatchFocusEvent and friends) as an argument or in its
+/// `FocusDispatchScope`.
+pub struct DocumentFocus {
+    document: InteractionDocument,
+    state: Rc<RefCell<UserInteractionState>>,
+    editor: Rc<PageEditingOwners>,
+    default_action_state: Rc<crate::input_type::DefaultActionState>,
     pub layout: Rc<dyn super::page_element_focusability::PageElementFocusLayout>,
     pub lifecycle: Rc<dyn DocumentFocusLifecycle>,
     pub selection: Rc<super::page_frame_selection::PageFrameSelection>,
@@ -101,15 +114,30 @@ pub(crate) fn SetSequentialFocusNavigationStartingPoint(
     document.SetSequentialFocusNavigationStartingPoint(node);
 }
 
+/// The Document's focus owner lent to one turn together with that turn's
+/// focus event dispatcher, for owners that are themselves still rebuilt per
+/// dispatch (`InputTypeContext`, C6b). Clones share both; never kept past
+/// the turn.
 #[derive(Clone)]
-pub struct FocusController<'a> {
-    document: InteractionDocument,
-    state: Rc<RefCell<UserInteractionState>>,
-    editor: Rc<PageEditingOwners>,
-    focus_dispatch:
-        Option<Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a>>,
-    default_action_state: Rc<crate::input_type::DefaultActionState>,
-    services: Rc<DocumentFocusServices>,
+pub struct DocumentFocusTurn<'a> {
+    pub(crate) owner: Rc<DocumentFocus>,
+    pub(crate) events:
+        Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a>,
+}
+
+impl DocumentFocusTurn<'_> {
+    pub(crate) fn ValidationAnchorIsFocusable(&self, id: u64) -> bool {
+        self.owner.ValidationAnchorIsFocusable(id)
+    }
+    pub fn Focus(&self, id: u64, focus_visible: bool) {
+        self.owner.Focus(id, focus_visible, self.events.as_ref())
+    }
+    pub(crate) fn FocusWithScriptTrigger(&self, id: u64) {
+        self.owner.FocusWithScriptTrigger(id, self.events.as_ref())
+    }
+    pub(crate) fn FocusWithParams(&self, id: u64, params: &FocusParams) -> bool {
+        self.owner.FocusWithParams(id, params, self.events.as_ref())
+    }
 }
 
 /// An identity into the existing document, carrying only its existing state
@@ -121,71 +149,57 @@ pub struct FocusElementIdentity {
     state: Rc<RefCell<UserInteractionState>>,
 }
 
-struct ElementSelectionOnFocusView<'a, 'dispatch> {
-    controller: &'a FocusController<'dispatch>,
+struct ElementSelectionOnFocusView<'a> {
+    controller: &'a DocumentFocus,
     element: &'a FocusElementIdentity,
 }
 
-impl ElementSelectionOnFocus for ElementSelectionOnFocusView<'_, '_> {
+impl ElementSelectionOnFocus for ElementSelectionOnFocusView<'_> {
     type Selection = Option<DOMSelection>;
     fn IsRootEditableElement(&self) -> bool {
         self.element.IsRootEditableElement()
     }
     fn HasFrame(&self) -> bool {
-        self.controller.services.lifecycle.HasFrame()
+        self.controller.lifecycle.HasFrame()
     }
     fn VisibleSelectionRootEditableElementIsThis(&self) -> bool {
         self.controller
-            .services
             .selection
             .VisibleSelectionRootEditableElement()
             == Some(self.element.id)
     }
     fn SelectionAtFirstPositionInOrBeforeNode(&self) -> Self::Selection {
         self.controller
-            .services
             .selection
             .SelectionAtFirstPositionInOrBeforeNode(self.element.id)
     }
     fn RemoveVisibleSelectionInDOMSelectionEnabled(&self) -> bool {
         self.controller
-            .services
             .selection
             .RemoveVisibleSelectionInDOMSelectionEnabled()
     }
     fn CreateVisibleSelection(&self, selection: Self::Selection) -> Self::Selection {
-        self.controller
-            .services
-            .selection
-            .CreateVisibleSelection(selection)
+        self.controller.selection.CreateVisibleSelection(selection)
     }
     fn SetSelection(&self, selection: Self::Selection, options: SetSelectionOptions) {
-        self.controller
-            .services
-            .selection
-            .SetSelection(selection, options)
+        self.controller.selection.SetSelection(selection, options)
     }
     fn RevealSelection(&self) {
-        self.controller.services.selection.RevealSelection(
+        self.controller.selection.RevealSelection(
             SelectionAlignment::CenterIfNeeded,
             RevealExtentOption::kDoNotRevealExtent,
         )
     }
     fn HasLayoutObject(&self) -> bool {
-        self.controller
-            .services
-            .layout
-            .HasLayoutObject(self.element.id)
+        self.controller.layout.HasLayoutObject(self.element.id)
     }
     fn IsLayoutEmbeddedContent(&self) -> bool {
         self.controller
-            .services
             .lifecycle
             .IsLayoutEmbeddedContent(self.element.id)
     }
     fn ScrollBoundingBoxForFocusIntoView(&self) {
         self.controller
-            .services
             .lifecycle
             .ScrollBoundingBoxForFocusIntoView(self.element.id)
     }
@@ -202,53 +216,49 @@ impl DocumentFocusElement for FocusElementIdentity {
     }
 }
 
-impl<'a> FocusController<'a> {
+impl DocumentFocus {
     pub fn new(
         document: InteractionDocument,
         state: Rc<RefCell<UserInteractionState>>,
         editor: Rc<PageEditingOwners>,
         default_action_state: Rc<crate::input_type::DefaultActionState>,
-        services: Rc<DocumentFocusServices>,
-    ) -> Self {
-        Self {
+        layout: Rc<dyn super::page_element_focusability::PageElementFocusLayout>,
+        lifecycle: Rc<dyn DocumentFocusLifecycle>,
+        selection: Rc<super::page_frame_selection::PageFrameSelection>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
             document,
             state,
             editor,
-            focus_dispatch: None,
             default_action_state,
-            services,
-        }
+            layout,
+            lifecycle,
+            selection,
+        })
     }
-    pub(crate) fn new_scoped(
-        document: InteractionDocument,
-        state: Rc<RefCell<UserInteractionState>>,
-        editor: Rc<PageEditingOwners>,
-        default_action_state: Rc<crate::input_type::DefaultActionState>,
-        services: Rc<DocumentFocusServices>,
-    ) -> Self {
-        Self {
-            document,
-            state,
-            editor,
-            focus_dispatch: None,
-            default_action_state,
-            services,
+    /// This owner lent to one turn with that turn's focus event dispatcher.
+    pub(crate) fn ForTurn<'a>(
+        self: &Rc<Self>,
+        events: Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a>,
+    ) -> DocumentFocusTurn<'a> {
+        DocumentFocusTurn {
+            owner: self.clone(),
+            events,
         }
-    }
-    pub(crate) fn WithFocusDispatch(
-        mut self,
-        dispatch: Rc<
-            dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a,
-        >,
-    ) -> Self {
-        self.focus_dispatch = Some(dispatch);
-        self
     }
     fn Element(&self, id: u64) -> FocusElementIdentity {
         FocusElementIdentity {
             id,
             document: self.document.clone(),
             state: self.state.clone(),
+        }
+    }
+    fn Scope<'e>(
+        events: &'e dyn interaction_focus::core::page::focus_controller::FocusEventDispatch,
+    ) -> FocusDispatchScope<'e> {
+        FocusDispatchScope {
+            focus_events: Some(events),
+            ..Default::default()
         }
     }
     fn NotifyDisplayLockFocusChanged(&self, element: &FocusElementIdentity, focused: bool) {
@@ -270,7 +280,12 @@ impl<'a> FocusController<'a> {
     pub(crate) fn ValidationAnchorIsFocusable(&self, id: u64) -> bool {
         self.IsFocusable(&self.Element(id))
     }
-    pub fn Focus(&self, id: u64, focus_visible: bool) {
+    pub fn Focus(
+        &self,
+        id: u64,
+        focus_visible: bool,
+        events: &dyn interaction_focus::core::page::focus_controller::FocusEventDispatch,
+    ) {
         let params = FocusParams {
             r#type: if focus_visible {
                 FocusType::kForward
@@ -279,17 +294,26 @@ impl<'a> FocusController<'a> {
             },
             ..FocusParams::default()
         };
-        self.FocusWithParams(id, &params);
+        self.FocusWithParams(id, &params, events);
     }
-    pub(crate) fn FocusWithScriptTrigger(&self, id: u64) {
-        self.FocusWithParams(id, &FocusParams::WithTrigger(FocusTrigger::kScript));
+    pub(crate) fn FocusWithScriptTrigger(
+        &self,
+        id: u64,
+        events: &dyn interaction_focus::core::page::focus_controller::FocusEventDispatch,
+    ) {
+        self.FocusWithParams(
+            id,
+            &FocusParams::WithTrigger(FocusTrigger::kScript),
+            events,
+        );
     }
-    pub(crate) fn FocusWithParams(&self, id: u64, params: &FocusParams) -> bool {
-        let scope = FocusDispatchScope {
-            focus_events: self.focus_dispatch.as_deref(),
-            ..Default::default()
-        };
-        self.FocusWithParamsAndScope(id, params, &scope)
+    pub(crate) fn FocusWithParams(
+        &self,
+        id: u64,
+        params: &FocusParams,
+        events: &dyn interaction_focus::core::page::focus_controller::FocusEventDispatch,
+    ) -> bool {
+        self.FocusWithParamsAndScope(id, params, &Self::Scope(events))
     }
     pub(crate) fn FocusWithParamsAndScope(
         &self,
@@ -302,7 +326,7 @@ impl<'a> FocusController<'a> {
         if !self.IsFocusable(&element) {
             return false;
         }
-        if let Some((controller, frame, target)) = self.services.lifecycle.PageFocusTarget(id) {
+        if let Some((controller, frame, target)) = self.lifecycle.PageFocusTarget(id) {
             return controller.SetFocusedElementWithParamsAndScope(
                 Some(target),
                 Some(frame),
@@ -337,6 +361,7 @@ impl<'a> FocusController<'a> {
             interaction_event_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef,
         >,
         focus_trigger: FocusTrigger,
+        events: &dyn interaction_focus::core::page::focus_controller::FocusEventDispatch,
     ) -> bool {
         let params = FocusParams {
             selection_behavior,
@@ -345,12 +370,9 @@ impl<'a> FocusController<'a> {
             focus_trigger,
             ..FocusParams::default()
         };
+        let scope = Self::Scope(events);
         if let Some(id) = id {
-            if let Some((controller, frame, target)) = self.services.lifecycle.PageFocusTarget(id) {
-                let scope = FocusDispatchScope {
-                    focus_events: self.focus_dispatch.as_deref(),
-                    ..Default::default()
-                };
+            if let Some((controller, frame, target)) = self.lifecycle.PageFocusTarget(id) {
                 return controller.SetFocusedElementWithParamsAndScope(
                     Some(target),
                     Some(frame),
@@ -359,18 +381,27 @@ impl<'a> FocusController<'a> {
                 );
             }
         }
-        document_focus::SetFocusedElement(self, id.map(|id| self.Element(id)), &params)
+        document_focus::SetFocusedElementWithScope(
+            self,
+            id.map(|id| self.Element(id)),
+            &params,
+            &scope,
+        )
     }
-    pub fn Blur(&self, id: u64) {
+    pub fn Blur(
+        &self,
+        id: u64,
+        events: &dyn interaction_focus::core::page::focus_controller::FocusEventDispatch,
+    ) {
         if self.state.borrow().focused_node_id == Some(id) {
-            document_focus::ClearFocusedElement(self);
+            document_focus::ClearFocusedElementWithScope(self, &Self::Scope(events));
         }
     }
 }
 
-impl DocumentFocusOwner<FocusElementIdentity> for FocusController<'_> {
+impl DocumentFocusOwner<FocusElementIdentity> for DocumentFocus {
     fn StopClearFocusedElementTimer(&self) {
-        self.services.lifecycle.StopClearFocusedElementTimer()
+        self.lifecycle.StopClearFocusedElementTimer()
     }
     fn FocusedElement(&self) -> Option<FocusElementIdentity> {
         self.state
@@ -447,8 +478,7 @@ impl DocumentFocusOwner<FocusElementIdentity> for FocusController<'_> {
             search_snap_container,
         );
         if search_snap_container {
-            self.services
-                .lifecycle
+            self.lifecycle
                 .UpdateFocusDataForSnapAreas(snap_update);
         }
     }
@@ -479,7 +509,7 @@ impl DocumentFocusOwner<FocusElementIdentity> for FocusController<'_> {
         }
     }
     fn IsPageFocused(&self) -> bool {
-        self.services.lifecycle.IsPageFocused()
+        self.lifecycle.IsPageFocused()
     }
     fn DispatchFocusEvent(
         &self,
@@ -495,17 +525,12 @@ impl DocumentFocusOwner<FocusElementIdentity> for FocusController<'_> {
             self.default_action_state
                 .ResetSelectTypeAheadForBlur(element.id);
         }
-        // The scope's FocusEventDispatch, else this Document's own; both
-        // create the Blink FocusEvent (Element::DispatchFocusEvent and
-        // friends) and dispatch it.
-        let events: &dyn interaction_focus::core::page::focus_controller::FocusEventDispatch =
-            match scope.focus_events {
-                Some(events) => events,
-                None => self
-                    .focus_dispatch
-                    .as_deref()
-                    .expect("focus transaction requires a FocusEventDispatch"),
-            };
+        // The turn's FocusEventDispatch, carried by every entry's scope,
+        // creates the Blink FocusEvent (Element::DispatchFocusEvent and
+        // friends) and dispatches it.
+        let events = scope
+            .focus_events
+            .expect("focus transaction requires the turn's FocusEventDispatch");
         let document = self.document.borrow().GetDocument().RootHandle().Identity();
         events.DispatchElementFocusEventInDocument(
             document,
@@ -528,18 +553,16 @@ impl DocumentFocusOwner<FocusElementIdentity> for FocusController<'_> {
         }
     }
     fn UpdateStyleAndLayoutTreeForElement(&self, element: &FocusElementIdentity) {
-        self.services
-            .lifecycle
+        self.lifecycle
             .UpdateStyleAndLayoutTreeForElement(element.id)
     }
     fn IsFocusable(&self, element: &FocusElementIdentity) -> bool {
-        self.services
-            .lifecycle
+        self.lifecycle
             .UpdateStyleAndLayoutForNode(element.id);
         ReadNode(&self.document, element.id, |document, _, index| {
             super::page_element_focusability::PageElementFocusability::new(
                 document,
-                self.services.layout.as_ref(),
+                self.layout.as_ref(),
                 self.state.borrow().focused_node_id,
             )
             .IsFocusable(index)
@@ -549,7 +572,7 @@ impl DocumentFocusOwner<FocusElementIdentity> for FocusController<'_> {
     fn AcceptsEditingFocus(&self, element: &FocusElementIdentity) -> bool {
         // document.cc:742-746 checks only the actual frame and editable root;
         // this is not an embedder veto or a second editing-focus policy.
-        self.services.lifecycle.HasFrame()
+        self.lifecycle.HasFrame()
             && ReadNode(&self.document, element.id, |document, _, _| {
                 foundation::editable::RootEditableElement(
                     &dom::persistent_document::DOMEditableFacts(document),
@@ -582,8 +605,7 @@ impl DocumentFocusOwner<FocusElementIdentity> for FocusController<'_> {
             .borrow_mut()
             .GetDocumentMut()
             .SetShouldUpdateSelectionAfterLayout(false);
-        self.services
-            .lifecycle
+        self.lifecycle
             .UpdateStyleAndLayoutForNode(element.id);
         if super::page_editing_owners::IsTextControl(&self.document, element.id) {
             // TextControlElement supplies a subclass override. Its retained
@@ -610,16 +632,16 @@ impl DocumentFocusOwner<FocusElementIdentity> for FocusController<'_> {
         new: Option<&FocusElementIdentity>,
         params: &FocusParams,
     ) {
-        self.services.lifecycle.NotifyFocusedElementChanged(
+        self.lifecycle.NotifyFocusedElementChanged(
             old.map(|element| element.id),
             new.map(|element| element.id),
             params.r#type,
         )
     }
     fn UpdateStyleAndLayoutTree(&self) {
-        self.services.lifecycle.UpdateStyleAndLayoutTree()
+        self.lifecycle.UpdateStyleAndLayoutTree()
     }
     fn SelectionDidChangeFocus(&self) {
-        self.services.selection.DidChangeFocus();
+        self.selection.DidChangeFocus();
     }
 }

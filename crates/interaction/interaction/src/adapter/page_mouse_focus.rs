@@ -6,7 +6,7 @@
 
 use super::{
     dom_event::DomEventTargets, event::EventTargetResolver,
-    page_event_dispatcher::MouseFrameGeometryRef, page_focus_controller::FocusController,
+    page_event_dispatcher::MouseFrameGeometryRef, page_focus_controller::DocumentFocus,
 };
 use crate::{
     editing_owners::PageEditingOwners,
@@ -48,7 +48,10 @@ pub(crate) struct PageMouseFocus<'a> {
     state: Rc<RefCell<dom::UserInteractionState>>,
     editor: Rc<PageEditingOwners>,
     selections: Rc<SelectionState>,
-    focus: FocusController<'a>,
+    /// ◆ FocusUnit: the Document's one focus owner and this turn's focus
+    /// event dispatcher.
+    focus: Rc<DocumentFocus>,
+    focus_dispatch: Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a>,
     frame: Option<MouseFrameGeometryRef>,
     focus_document_view: Rc<dyn Fn() + 'a>,
 }
@@ -60,29 +63,24 @@ impl<'a> PageMouseFocus<'a> {
         state: Rc<RefCell<dom::UserInteractionState>>,
         editor: Rc<PageEditingOwners>,
         selections: Rc<SelectionState>,
-        default_action_state: Rc<crate::input_type::DefaultActionState>,
+        // The Document's control state is reached through its focus owner;
+        // the parameter goes when the EventHandler call site does (C8b).
+        _default_action_state: Rc<crate::input_type::DefaultActionState>,
         frame: Option<MouseFrameGeometryRef>,
-        focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
+        focus_services: Rc<DocumentFocus>,
         focus_document_view: Rc<dyn Fn() + 'a>,
         focus_dispatch: Rc<
             dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a,
         >,
     ) -> Self {
-        let focus = FocusController::new(
-            document.clone(),
-            state.clone(),
-            editor.clone(),
-            default_action_state,
-            focus_services,
-        )
-        .WithFocusDispatch(focus_dispatch);
         Self {
             document,
             targets,
             state,
             editor,
             selections,
-            focus,
+            focus: focus_services,
+            focus_dispatch,
             frame,
             focus_document_view,
         }
@@ -317,6 +315,7 @@ impl MouseFocusPort for PageMouseFocus<'_> {
                 SelectionBehaviorOnFocus::kReset,
                 None,
                 FocusTrigger::kUserGesture,
+                self.focus_dispatch.as_ref(),
             );
         }
     }
@@ -337,6 +336,7 @@ impl MouseFocusPort for PageMouseFocus<'_> {
             SelectionBehaviorOnFocus::kNone,
             source_capabilities.cloned(),
             FocusTrigger::kScript,
+            self.focus_dispatch.as_ref(),
         )
     }
 

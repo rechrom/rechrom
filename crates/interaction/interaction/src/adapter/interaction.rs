@@ -55,7 +55,7 @@ pub(crate) struct FrameUnits {
     pub(super) state: Rc<RefCell<InteractionState>>,
     pub(super) event_handling: Rc<crate::event_handling_unit::FrameEventHandling>,
     pub(super) event_dispatch: Rc<crate::event_dispatch_unit::FrameEventDispatch>,
-    pub(super) focus: FrameFocus,
+    pub(super) focus: crate::focus_unit::FrameFocus,
     pub(super) editing: Rc<crate::editing_unit::FrameEditing>,
     pub(super) default_actions: FrameDefaultActions,
     pub(super) scrolling: FrameScrolling,
@@ -63,12 +63,6 @@ pub(crate) struct FrameUnits {
     pub(super) output: RefCell<Option<interaction_output::OutputEmitter>>,
 }
 
-
-/// The frame's part of the FocusUnit: document focus services and focus navigation.
-pub(crate) struct FrameFocus {
-    pub(super) focus_services: Rc<RefCell<Option<Rc<super::page_focus_controller::DocumentFocusServices>>>>,
-    pub(super) focus_navigation: Rc<RefCell<Option<Rc<super::page_focus_navigation::PageFocusNavigation>>>>,
-}
 
 /// The frame's part of the DefaultActionsUnit: control state and form navigation.
 pub(crate) struct FrameDefaultActions {
@@ -205,10 +199,7 @@ impl<'a> Interaction<'a> {
                 state: Rc::new(RefCell::new(InteractionState::default())),
                 event_handling: Rc::new(crate::event_handling_unit::FrameEventHandling::new()),
                 event_dispatch: Rc::new(crate::event_dispatch_unit::FrameEventDispatch::new(clock)),
-                focus: FrameFocus {
-                    focus_services: Rc::new(RefCell::new(None)),
-                    focus_navigation: Rc::new(RefCell::new(None)),
-                },
+                focus: crate::focus_unit::FrameFocus::default(),
                 editing: Rc::new(crate::editing_unit::FrameEditing::new(selections)),
                 default_actions: FrameDefaultActions {
                     default_action_state: Rc::new(Default::default()),
@@ -648,11 +639,10 @@ impl<'a> Interaction<'a> {
     }
 
     /// ◆ FocusUnit's part of a document bind: the previous Document's focus
-    /// services and navigation go; `BindFocusNavigation` installs the new
+    /// owner and navigation go; `BindFocusNavigation` installs the new
     /// Document's.
     pub(crate) fn DidBindDocumentFocus(&self) {
-        *self.units.focus.focus_services.borrow_mut() = None;
-        *self.units.focus.focus_navigation.borrow_mut() = None;
+        self.units.focus.DidBindDocument();
     }
 
     /// ◇ SynchronousMutationObserver registration for the frame's Document
@@ -704,7 +694,7 @@ impl<'a> Interaction<'a> {
         node: u64,
         among_children_only: bool,
     ) {
-        let navigation = self.units.focus.focus_navigation.borrow().clone();
+        let navigation = self.units.focus.Navigation();
         let Some(navigation) = navigation else {
             return;
         };
@@ -743,21 +733,25 @@ impl<'a> Interaction<'a> {
             lifecycle.FrameSelectionHost(),
         );
         self.units.editing.BindFrameSelection(selection.clone());
-        let services = Rc::new(super::page_focus_controller::DocumentFocusServices {
-            layout: layout.clone(),
+        // ◆ FocusUnit: the Document's one focus transaction owner, built
+        // once for this Document; every focus entry lends it the turn's
+        // focus event dispatcher.
+        let document_focus = super::page_focus_controller::DocumentFocus::new(
+            document.clone(),
+            self.units.state.clone(),
+            self.units.editing.editor.clone(),
+            self.units.default_actions.default_action_state.clone(),
+            layout.clone(),
             lifecycle,
             selection,
-        });
+        );
         let frame_tree = frame.FrameTree();
         let actions = super::page_focus_navigation::PageFocusNavigationActions::new(
             document.clone(),
             self.units.state.clone(),
-            targets.clone(),
-            self.units.editing.editor.clone(),
-            self.units.default_actions.default_action_state.clone(),
             layout.clone(),
             frame,
-            services.clone(),
+            document_focus.clone(),
         );
         let special = super::page_focus_navigation::PageFocusNavigationSpecialOwners::new(
             document.clone(),
@@ -767,19 +761,17 @@ impl<'a> Interaction<'a> {
             policy,
             frame_tree.clone(),
         );
-        *self.units.focus.focus_navigation.borrow_mut() = Some(Rc::new(
-            super::page_focus_navigation::PageFocusNavigation::new(
-                document,
-                self.units.state.clone(),
-                targets,
-                layout,
-                special,
-                actions,
-                effects,
-                frame_tree,
-            ),
+        let navigation = Rc::new(super::page_focus_navigation::PageFocusNavigation::new(
+            document,
+            self.units.state.clone(),
+            targets,
+            layout,
+            special,
+            actions,
+            effects,
+            frame_tree,
         ));
-        *self.units.focus.focus_services.borrow_mut() = Some(services);
+        self.units.focus.Bind(document_focus, navigation);
         true
     }
     pub fn FocusDocumentEventTarget(
@@ -1358,10 +1350,8 @@ impl<'a> Interaction<'a> {
             &self.units.emit,
             self.units
                 .focus
-                .focus_services
-                .borrow()
-                .clone()
-                .expect("focus services are bound for the current Document"),
+                .DocumentFocus()
+                .expect("the Document's focus owner is bound for the current Document"),
             self.units
                 .editing
                 .FrameSelection()
@@ -1374,7 +1364,7 @@ impl<'a> Interaction<'a> {
     /// controller synchronously dispatches Window/Element focus events here;
     /// the embedding must not invoke that controller without this scope.
     pub fn SetPageActive(&self, document: &InteractionDocument, active: bool) {
-        let Some(navigation) = self.units.focus.focus_navigation.borrow().clone() else {
+        let Some(navigation) = self.units.focus.Navigation() else {
             return;
         };
         let dispatcher = self.Dispatcher(document, None);

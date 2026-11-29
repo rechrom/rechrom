@@ -93,14 +93,8 @@ fn ClearAncestor<E: DocumentFocusElement>(owner: &dyn DocumentFocusOwner<E>, anc
         }
     }
 }
-pub fn SetFocusedElement<E: DocumentFocusElement>(
-    owner: &dyn DocumentFocusOwner<E>,
-    new: Option<E>,
-    params: &FocusParams,
-) -> bool {
-    SetFocusedElementWithScope(owner, new, params, &FocusDispatchScope::default())
-}
-
+// Every entry carries the turn's focus event dispatcher in `scope`; there is
+// no unscoped form (the Document's focus owner keeps no dispatcher).
 pub fn SetFocusedElementWithScope<E: DocumentFocusElement>(
     owner: &dyn DocumentFocusOwner<E>,
     mut new: Option<E>,
@@ -189,9 +183,6 @@ pub fn SetFocusedElementWithScope<E: DocumentFocusElement>(
         owner.FocusEditContext(new);
     }
     !blocked
-}
-pub fn ClearFocusedElement<E: DocumentFocusElement>(owner: &dyn DocumentFocusOwner<E>) {
-    ClearFocusedElementWithScope(owner, &FocusDispatchScope::default());
 }
 pub fn ClearFocusedElementWithScope<E: DocumentFocusElement>(
     owner: &dyn DocumentFocusOwner<E>,

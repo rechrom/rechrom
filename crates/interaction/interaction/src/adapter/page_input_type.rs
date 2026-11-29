@@ -14,7 +14,7 @@ use interaction_event_dispatch::core::events::submit_event::{SubmitEvent, Submit
 use crate::{
     editing_owners::PageEditingOwners,
     event::EventType,
-    focus_controller::FocusController,
+    focus_controller::DocumentFocusTurn,
     ownership::{
         Attribute, HasAttribute, InteractionDOMMutationEmitter, InteractionDocument, IsElement,
         ReadNode,
@@ -228,7 +228,7 @@ pub struct InputTypeContext<'a> {
     pub emit_mutation: InteractionDOMMutationEmitter,
     pub interaction_state: Rc<RefCell<UserInteractionState>>,
     pub editor: Rc<PageEditingOwners>,
-    pub focus_controller: FocusController<'a>,
+    pub focus_controller: DocumentFocusTurn<'a>,
     pub submit_form: Option<Rc<dyn Fn(Result<Option<PrepareFormEntryListResult>, FormDataAdmission>) + 'a>>,
     pub dispatch_form_data: Rc<dyn Fn(u64, Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>) + 'a>,
     pub close_dialog: Rc<dyn Fn(u64, Rc<[u16]>) + 'a>,

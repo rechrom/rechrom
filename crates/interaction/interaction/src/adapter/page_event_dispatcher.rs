@@ -33,7 +33,6 @@ use crate::{
     event::{
         EventListenerDispatcher, EventListenerInterestRef,
     },
-    focus_controller::FocusController,
     input_type::InputTypeContext,
     ownership::{InteractionDOMMutationEmitter, InteractionDocument},
 };
@@ -1094,7 +1093,7 @@ impl PageDispatchState {
 /// `FrameEventDispatch` (`event_dispatch_unit.rs`). It holds only durable
 /// owners: the Document, its dispatch state (EventTargets, event paths and the
 /// scoped event queue), the DOM mutation emitter, the Document's focus
-/// services and the frame's FrameSelection. Nothing of one input lives here;
+/// owner and the frame's FrameSelection. Nothing of one input lives here;
 /// a dispatch takes the input's [`DispatchTurn`].
 pub struct FrameEventDispatcher {
     state: Rc<PageDispatchState>,
@@ -1103,20 +1102,23 @@ pub struct FrameEventDispatcher {
     targets: Rc<DomEventTargets>,
     paths: DomEventPaths,
     scoped_queue: Rc<ScopedEventQueueOwner>,
-    focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
+    /// ◆ FocusUnit: the Document's one focus owner (`DocumentFocus`), kept
+    /// under its former name: the Document's live Layout, lifecycle and
+    /// FrameSelection are read through it at every focus-dependent step.
+    focus_services: Rc<super::page_focus_controller::DocumentFocus>,
     /// ◆ EditingUnit: the frame's FrameSelection for the current Document.
     frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
 }
 
 impl FrameEventDispatcher {
     /// The frame's dispatcher kept in `slot` when it still belongs to the same
-    /// Document state, focus services and FrameSelection; else a new one
+    /// Document state, focus owner and FrameSelection; else a new one
     /// replacing it (a new Document was bound).
     pub(crate) fn ForDocument(
         slot: &RefCell<Option<Rc<Self>>>,
         state: Rc<PageDispatchState>,
         output: &super::interaction_contract::InteractionOutputEmitter,
-        focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
+        focus_services: Rc<super::page_focus_controller::DocumentFocus>,
         frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
     ) -> Rc<Self> {
         if let Some(dispatcher) = slot.borrow().as_ref() {
@@ -1268,18 +1270,12 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         ) else {
             return DispatchEventResult::default();
         };
-        let focus = FocusController::new(
-            self.document.clone(),
-            self.units.state.clone(),
-            self.units.editing.editor.clone(),
-            self.units.default_actions.default_action_state.clone(),
-            self.focus_services.clone(),
-        )
-        .WithFocusDispatch(Rc::new(self.clone()));
+        // ◆ FocusUnit: the Document's focus owner, with this turn's
+        // dispatcher for the focus events.
         if event.r#type == FocusEventType::kFocus {
-            focus.Focus(target, true);
+            self.focus_services.Focus(target, true, self);
         } else {
-            focus.Blur(target);
+            self.focus_services.Blur(target, self);
         }
         DispatchEventResult {
             target_node_id: Some(target),
@@ -1877,15 +1873,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let Some(id) = self.targets.NodeId(target) else {
             return;
         };
-        FocusController::new(
-            self.document.clone(),
-            self.units.state.clone(),
-            self.units.editing.editor.clone(),
-            self.units.default_actions.default_action_state.clone(),
-            self.focus_services.clone(),
-        )
-        .WithFocusDispatch(Rc::new(self.clone()))
-        .FocusWithParams(id, params);
+        self.focus_services.FocusWithParams(id, params, self);
     }
 
     /// Accessibility and other source callers enter the same native simulated
@@ -2174,14 +2162,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
 
     pub(super) fn Context(&self) -> InputTypeContext<'frame> {
-        let focus = FocusController::new(
-            self.document.clone(),
-            self.units.state.clone(),
-            self.units.editing.editor.clone(),
-            self.units.default_actions.default_action_state.clone(),
-            self.focus_services.clone(),
-        )
-        .WithFocusDispatch(Rc::new(self.clone()));
+        let focus = self.focus_services.ForTurn(Rc::new(self.clone()));
         let activate_dispatcher = self.clone();
         let simulated_dispatcher = self.clone();
         let scoped_dispatcher = self.clone();
