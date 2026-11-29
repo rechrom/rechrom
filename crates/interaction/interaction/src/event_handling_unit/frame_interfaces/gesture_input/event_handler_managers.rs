@@ -16,7 +16,6 @@
 //! input result.
 mod context_menu;
 mod gesture_targeting_binding;
-mod mouse_view;
 use super::super::*;
 use super::{Context, PageGestureHitFrame, PointerBorrow};
 use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
@@ -25,7 +24,6 @@ use crate::{
     hit_testing_unit::pointer_hit_test::PagePointerGeometry,
     event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
-use interaction_input::public::common::input::web_pointer_properties::PointF;
 use crate::core::input::{
     event_handler::HitTestResult as Hit,
     event_handler_managers::{
@@ -33,7 +31,7 @@ use crate::core::input::{
         MouseEventManagerFrame, SelectionControllerFrame,
     },
     mouse_event_manager::{
-        MouseDragPort, MouseDragTransactionPorts, MouseFeatures, MouseFocusHitTest,
+        MouseDragPort, MouseDragTransactionPorts, MouseFocusHitTest,
         MouseFocusPorts,
     },
     pointer_event_manager::PointerEventManager,
@@ -44,8 +42,6 @@ use interaction_editing::core::editing::selection_controller::{
 };
 use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 use crate::native_interaction::InteractionError;
-use crate::core::input::mouse_event_manager::MouseFrameViewPort;
-use mouse_view::{PageEventHandlerMouseFeatures, PageEventHandlerMouseView};
 
 /// One member's input failure sink. The first failure of an input is kept
 /// and later calls of the same input return their rejected value; the turn
@@ -125,22 +121,12 @@ impl FrameManagerState {
             &self.owners.selection,
             &services.dispatcher.units.event_handling.source_input.selection
         ));
-        let binding = turn;
-        let view = PageEventHandlerMouseView {
-            dispatcher: services.dispatcher.clone(),
-            modifiers: binding.Modifiers(),
-            page_active: binding.PageActive(&self.identity),
-            cursor_visible: binding.CursorVisible(&self.identity),
-            errors: &self.errors,
-        };
         InputCall {
             dispatcher: services.dispatcher,
             owners: &self.owners,
             geometry: services.geometry,
             controls: services.controls,
             scroll: services.scroll,
-            view,
-            features: PageEventHandlerMouseFeatures,
             errors: &self.errors,
         }
     }
@@ -201,8 +187,6 @@ pub(crate) struct InputCall<'a, 'scope> {
     geometry: Rc<dyn PagePointerGeometry>,
     controls: Rc<PagePointerScrollControlOwners>,
     scroll: Rc<ScrollManager>,
-    view: PageEventHandlerMouseView<'a, 'scope>,
-    features: PageEventHandlerMouseFeatures,
     errors: &'a InputErrors,
 }
 
@@ -299,12 +283,6 @@ impl SelectionControllerFrame for InputCall<'_, '_> {
 }
 
 impl MouseEventManagerFrame for InputCall<'_, '_> {
-    fn View(&self) -> &dyn MouseFrameViewPort {
-        &self.view
-    }
-    fn Features(&self) -> &dyn MouseFeatures {
-        &self.features
-    }
     fn WithDragPorts(
         &self,
         run: &mut dyn FnMut(&MouseDragTransactionPorts<'_, dyn MouseDragPort + '_>),

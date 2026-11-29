@@ -1,0 +1,90 @@
+//! The LocalFrameView, Page and VisualViewport leaves the frame's input
+//! managers read (core/frame/local_frame_view.h, core/page/page.h,
+//! core/frame/visual_viewport.h, core/frame/settings.h), lent by the frame's
+//! dispatcher for one call (`LocalFrameEventDispatch::View`,
+//! `LocalFrameEventDispatch::GetPage`). Each answers a genuine embedding
+//! fact (the frame view's coordinate mapping and lifecycle, its scrollable
+//! areas, the Page's focus/cursor/pointer-lock state, its Settings and its
+//! visual viewport); the managers' algorithms stay in core/input.
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use crate::core::input::gesture_manager::{GestureScrollableArea, GestureSettings};
+use interaction_input::public::common::input::web_pointer_properties::PointF;
+
+/// LocalFrame::View() (local_frame.h): present only while the frame has a
+/// LocalFrameView.
+pub trait LocalFrameView {
+    /// LocalFrameView::ConvertFromRootFrame(gfx::PointF) (local_frame_view.cc);
+    /// None when the view's coordinate owner is unavailable.
+    fn ConvertFromRootFrame(&self, point: PointF) -> Option<PointF>;
+    /// LocalFrameView::UpdateAllLifecyclePhasesExceptPaint
+    /// (local_frame_view.cc); false when the frame's lifecycle could not be
+    /// brought up to date (the failure is recorded for the input).
+    fn UpdateAllLifecyclePhasesExceptPaint(&self) -> bool;
+    /// LocalFrameView::ScrollableAreas() (local_frame_view.h
+    /// scrollable_areas_).
+    fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
+    /// LocalFrameView::GetTapFriendlinessChecker() (local_frame_view.h);
+    /// None when the view has none.
+    fn GetTapFriendlinessChecker(&self) -> Option<Rc<dyn TapFriendlinessChecker>>;
+}
+
+/// TapFriendlinessChecker::RegisterTapEvent (tap_friendliness_checker.cc).
+pub trait TapFriendlinessChecker {
+    fn RegisterTapEvent(&self, node: u64);
+}
+
+/// The frame's Page (page.h) as the input managers read it.
+pub trait LocalFramePage {
+    /// Page::GetSettings() (settings.h), the fields GestureManager and
+    /// SelectionController read; None without Settings.
+    fn GetSettings(&self) -> Option<GestureSettings>;
+    /// Page::GetFocusController().IsActive() (focus_controller.cc).
+    fn IsPageActive(&self) -> bool;
+    /// ChromeClient::IsCursorVisible() (chrome_client.h); None without a
+    /// client.
+    fn IsCursorVisible(&self) -> Option<bool>;
+    /// Page::GetPointerLockController().GetElement() is not null
+    /// (pointer_lock_controller.h); None without the frame's view owner.
+    fn IsPointerLocked(&self) -> Option<bool>;
+    /// KeyboardEventManager::GetCurrentModifierState() (platform keyboard
+    /// state, keyboard_event_manager.cc): the current input's modifiers.
+    fn CurrentModifierState(&self) -> i32;
+    /// Page::GetVisualViewport() (page.h).
+    fn GetVisualViewport(&self) -> &dyn VisualViewport;
+}
+
+/// VisualViewport's point conversions (visual_viewport.cc); None when the
+/// viewport's scale/offset owner is unavailable.
+pub trait VisualViewport {
+    fn ViewportToRootFrame(&self, point: PointF) -> Option<PointF>;
+    fn RootFrameToViewport(&self, point: PointF) -> Option<PointF>;
+}
+
+/// The embedding's owners of the LocalFrameView and Settings leaves above
+/// (the view's registered scrollable areas, its TapFriendlinessChecker and
+/// the Page's gesture Settings), set once per frame by the embedding.
+pub struct LocalFrameViewOwners {
+    pub scrollable_areas: RefCell<Option<Rc<dyn LocalFrameViewScrollableAreas>>>,
+    pub settings: Cell<GestureSettings>,
+    pub tap_friendliness_checker: RefCell<Option<Rc<dyn TapFriendlinessChecker>>>,
+}
+impl Default for LocalFrameViewOwners {
+    fn default() -> Self {
+        Self {
+            scrollable_areas: Default::default(),
+            settings: Cell::new(GestureSettings {
+                modal_context_menu: true,
+                ..Default::default()
+            }),
+            tap_friendliness_checker: Default::default(),
+        }
+    }
+}
+
+/// The embedding's LocalFrameView::ScrollableAreas owner (the frame view's
+/// registered scrollable areas, local_frame_view.h scrollable_areas_).
+pub trait LocalFrameViewScrollableAreas {
+    fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
+}

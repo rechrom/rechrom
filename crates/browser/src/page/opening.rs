@@ -196,7 +196,7 @@ pub(super) fn InstallRootDocumentInteraction(
         }));
     }
     interaction
-        .SetGestureTimerServices(Rc::new(popup_tasks::PageGestureTimerServices::new(&state)));
+        .SetFrameViewScrollableAreas(Rc::new(popup_tasks::PageFrameViewScrollableAreas::new(&state)));
     (interaction, form_controller)
 }
 

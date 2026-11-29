@@ -372,7 +372,7 @@ impl NonLocatedContextMenuSource for PageMouseSelectionServicesOwner<'_, '_, '_>
     }
     fn ShowContextMenuOnMouseUp(&self) -> bool {
         self.owners
-            .gesture_target
+            .frame_view
             .settings
             .get()
             .show_context_menu_on_mouse_up

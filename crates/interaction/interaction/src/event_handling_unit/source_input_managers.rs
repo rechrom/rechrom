@@ -94,7 +94,8 @@ pub struct ResidentCursorOwners {
     pub touch: Rc<TouchEventManagerState>,
     pub pointer_frame: Rc<PointerFrameInputState>,
     pub gesture: Rc<crate::core::input::gesture_manager::GestureManagerState>,
-    pub gesture_target: Rc<crate::event_handling_unit::frame_interfaces::gesture_input::GestureTargetState>,
+    /// The LocalFrameView and Settings owners (core/frame/local_frame_view.rs).
+    pub frame_view: Rc<crate::core::frame::local_frame_view::LocalFrameViewOwners>,
 }
 
 impl Default for ResidentCursorOwners {
@@ -117,7 +118,7 @@ impl Default for ResidentCursorOwners {
             touch: Default::default(),
             pointer_frame: Default::default(),
             gesture: Default::default(),
-            gesture_target: Default::default(),
+            frame_view: Default::default(),
         }
     }
 }

@@ -1409,23 +1409,27 @@ impl<'a> Interaction<'a> {
             task,
         )
     }
-    pub fn SetGestureTimerServices(
+    /// The embedding's LocalFrameView::ScrollableAreas owner.
+    pub fn SetFrameViewScrollableAreas(
         &self,
-        services: Rc<dyn crate::event_handling_unit::frame_interfaces::gesture_input::GestureTimerServices>,
+        areas: Rc<dyn crate::core::frame::local_frame_view::LocalFrameViewScrollableAreas>,
     ) {
-        *self.units.event_handling.source_input.gesture_target.timer.borrow_mut() = Some(services);
+        *self.units.event_handling.source_input.frame_view.scrollable_areas.borrow_mut() =
+            Some(areas);
     }
     pub fn SetGestureSettings(
         &self,
         settings: crate::core::input::gesture_manager::GestureSettings,
     ) {
-        self.units.event_handling.source_input.gesture_target.settings.set(settings);
+        self.units.event_handling.source_input.frame_view.settings.set(settings);
     }
-    pub fn SetGestureObservers(
+    /// The LocalFrameView's TapFriendlinessChecker, when the embedding has one.
+    pub fn SetTapFriendlinessChecker(
         &self,
-        observers: crate::event_handling_unit::frame_interfaces::gesture_input::GestureObservers,
+        checker: Option<Rc<dyn crate::core::frame::local_frame_view::TapFriendlinessChecker>>,
     ) {
-        *self.units.event_handling.source_input.gesture_target.observers.borrow_mut() = observers;
+        *self.units.event_handling.source_input.frame_view.tap_friendliness_checker.borrow_mut() =
+            checker;
     }
     /// WebFrameWidget::DragSourceEndedAt enters the same retained drag source
     /// and dispatches dragend with the original DataTransfer identity.

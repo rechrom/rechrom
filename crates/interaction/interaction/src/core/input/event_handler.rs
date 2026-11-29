@@ -993,6 +993,12 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// The frame's interfaces GestureManager is constructed over for this
     /// call (gesture_manager.cc:62-77).
     fn GestureFrame(&self) -> Rc<dyn super::event_handler_managers::GestureManagerFrame + '_>;
+    /// LocalFrame::View() (local_frame.h): the frame's LocalFrameView, None
+    /// while the frame has none.
+    fn View(&self) -> Option<Rc<dyn crate::core::frame::local_frame_view::LocalFrameView + '_>>;
+    /// LocalFrame::GetPage() (local_frame.h): the frame's Page, its Settings,
+    /// ChromeClient, FocusController and VisualViewport facts.
+    fn GetPage(&self) -> Rc<dyn crate::core::frame::local_frame_view::LocalFramePage + '_>;
     /// Records that a source leaf this call needs has no Rechrom owner; the
     /// input fails at its end.
     fn MissingSourceLeaf(&self, leaf: &'static str);

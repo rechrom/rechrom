@@ -5,7 +5,7 @@
 //! lends the current dispatcher only while that task runs.
 use super::*;
 use foundation::popup_types::PopupTaskId;
-use interaction::event_handling_unit::frame_interfaces::gesture_input::GestureTimerServices;
+use interaction::core::frame::local_frame_view::LocalFrameViewScrollableAreas;
 use interaction::popup_lifecycle::{
     InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices, PopupTask,
 };
@@ -366,10 +366,10 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
 
 /// The frame view's scrollable areas for GestureManager's gesture-start
 /// animation cancellation (gesture_manager.cc:216-224).
-pub(super) struct PageGestureTimerServices {
+pub(super) struct PageFrameViewScrollableAreas {
     page: Weak<PageState>,
 }
-impl PageGestureTimerServices {
+impl PageFrameViewScrollableAreas {
     pub(super) fn new(state: &Rc<PageState>) -> Self {
         Self {
             page: Rc::downgrade(state),
@@ -396,7 +396,7 @@ impl interaction::core::input::gesture_manager::GestureScrollableArea
         }
     }
 }
-impl GestureTimerServices for PageGestureTimerServices {
+impl LocalFrameViewScrollableAreas for PageFrameViewScrollableAreas {
     fn ScrollableAreas(
         &self,
     ) -> Vec<Rc<dyn interaction::core::input::gesture_manager::GestureScrollableArea>> {

@@ -14,6 +14,13 @@ use crate::core::input::event_handler::{
     LocalFrameDOMDispatch, LocalFrameEventDispatch, NodeRef,
 };
 use crate::core::input::event_handler_managers::*;
+use crate::core::frame::local_frame_view::{
+    LocalFramePage, LocalFrameView, LocalFrameViewOwners, TapFriendlinessChecker, VisualViewport,
+};
+use crate::core::input::gesture_manager::{GestureScrollableArea, GestureSettings};
+use crate::event_dispatch_unit::dispatcher::MouseFrameGeometryRef;
+use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
+use interaction_input::public::common::input::web_pointer_properties::PointF;
 use interaction_event_dispatch::core::{
     dom::events::event::{EventClock, EventRef, EventTargetRef},
     dom::events::event_dispatch_result::DispatchEventResult,
@@ -125,6 +132,21 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn GestureFrame(&self) -> Rc<dyn GestureManagerFrame + '_> {
         Rc::new(self.operations.frame.Call(&*self.registry))
     }
+    fn View(&self) -> Option<Rc<dyn LocalFrameView + '_>> {
+        let frame = self
+            .dispatcher
+            .units
+            .event_handling
+            .mouse_frame_geometry
+            .borrow()
+            .clone()?;
+        frame
+            .HasFrameView()
+            .then(|| Rc::new(PageLocalFrameView { bound: self, frame }) as Rc<dyn LocalFrameView + '_>)
+    }
+    fn GetPage(&self) -> Rc<dyn LocalFramePage + '_> {
+        Rc::new(PageLocalFramePage { bound: self })
+    }
     fn MissingSourceLeaf(&self, leaf: &'static str) {
         self.operations.gesture_targeting.Fault(leaf);
     }
@@ -140,5 +162,121 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         if let Err(error) = self.dispatcher.PopupLifecycle().RecheckMenuTriangle() {
             std::panic::panic_any(error);
         }
+    }
+}
+
+/// The frame's LocalFrameView for one call: the frame's resident geometry
+/// (coordinate mapping, lifecycle) and the embedding's frame view owners
+/// (registered scrollable areas, TapFriendlinessChecker). A missing owner
+/// fails the input through the frame's shared failure sink.
+struct PageLocalFrameView<'b, 'scope> {
+    bound: &'b BoundFrameDispatch<'scope>,
+    frame: MouseFrameGeometryRef,
+}
+impl BoundFrameDispatch<'_> {
+    fn FrameViewOwners(&self) -> &Rc<LocalFrameViewOwners> {
+        &self.dispatcher.units.event_handling.source_input.frame_view
+    }
+    fn Fault(&self, error: PointerInputError) {
+        self.operations.frame.errors.Fault(error);
+    }
+}
+impl LocalFrameView for PageLocalFrameView<'_, '_> {
+    fn ConvertFromRootFrame(&self, point: PointF) -> Option<PointF> {
+        self.frame.ConvertFromRootFrame(point)
+    }
+    fn UpdateAllLifecyclePhasesExceptPaint(&self) -> bool {
+        let geometry = self
+            .bound
+            .dispatcher
+            .units
+            .event_handling
+            .pointer_binding
+            .borrow()
+            .as_ref()
+            .map(|binding| binding.geometry.clone());
+        let Some(geometry) = geometry else {
+            self.bound.Fault(PointerInputError::MissingGeometry);
+            return false;
+        };
+        match geometry.PrepareLifecycleExceptPaint() {
+            Ok(()) => true,
+            Err(error) => {
+                self.bound.Fault(PointerInputError::Geometry(error));
+                false
+            }
+        }
+    }
+    fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>> {
+        let areas = self.bound.FrameViewOwners().scrollable_areas.borrow().clone();
+        match areas {
+            Some(areas) => areas.ScrollableAreas(),
+            None => {
+                self.bound.Fault(PointerInputError::SourceLeaf(
+                    "LocalFrameView::ScrollableAreas gesture cancellation",
+                ));
+                Vec::new()
+            }
+        }
+    }
+    fn GetTapFriendlinessChecker(&self) -> Option<Rc<dyn TapFriendlinessChecker>> {
+        self.bound
+            .FrameViewOwners()
+            .tap_friendliness_checker
+            .borrow()
+            .clone()
+    }
+}
+
+/// The frame's Page for one call: its Settings, the input's FocusController
+/// activity, ChromeClient cursor visibility and modifiers, and the frame
+/// view's pointer lock and visual viewport.
+struct PageLocalFramePage<'b, 'scope> {
+    bound: &'b BoundFrameDispatch<'scope>,
+}
+impl PageLocalFramePage<'_, '_> {
+    fn Frame(&self) -> Option<MouseFrameGeometryRef> {
+        self.bound
+            .dispatcher
+            .units
+            .event_handling
+            .mouse_frame_geometry
+            .borrow()
+            .clone()
+    }
+    fn Identity(&self) -> &Rc<()> {
+        &self.bound.operations.frame.identity
+    }
+}
+impl LocalFramePage for PageLocalFramePage<'_, '_> {
+    fn GetSettings(&self) -> Option<GestureSettings> {
+        Some(self.bound.FrameViewOwners().settings.get())
+    }
+    fn IsPageActive(&self) -> bool {
+        PageEventHandlerFrameRegistry::PageActive(&*self.bound.registry, self.Identity())
+    }
+    fn IsCursorVisible(&self) -> Option<bool> {
+        PageEventHandlerFrameRegistry::CursorVisible(&*self.bound.registry, self.Identity())
+    }
+    fn IsPointerLocked(&self) -> Option<bool> {
+        Some(self.Frame()?.PointerLockPosition().is_some())
+    }
+    fn CurrentModifierState(&self) -> i32 {
+        PageEventHandlerFrameRegistry::Modifiers(&*self.bound.registry)
+    }
+    fn GetVisualViewport(&self) -> &dyn VisualViewport {
+        self
+    }
+}
+impl VisualViewport for PageLocalFramePage<'_, '_> {
+    fn ViewportToRootFrame(&self, point: PointF) -> Option<PointF> {
+        let coordinates = self.Frame()?.NonLocatedContextMenuCoordinates()?;
+        Some(PointF::new(
+            point.x() / coordinates.visual_viewport_scale + coordinates.visual_viewport_offset.x(),
+            point.y() / coordinates.visual_viewport_scale + coordinates.visual_viewport_offset.y(),
+        ))
+    }
+    fn RootFrameToViewport(&self, point: PointF) -> Option<PointF> {
+        self.Frame()?.RootFrameToViewport(point)
     }
 }

@@ -8,11 +8,10 @@ use crate::hit_testing_unit::pointer_hit_test::PointerHitResult;
 use crate::core::input::{
     gesture_manager::{
         GestureEventWithHitTestResults, GestureHitResult, GestureMouse, GesturePointer,
-        GestureScrollableArea, GestureSettings,
     },
     mouse_event_manager::{DragHandlingResult, MouseClickDispatchPort},
     pointer_event_manager::{
-        PointerEventDOMPort, PointerEventEnvironment, PointerEventManager, PointerMouseManager,
+        PointerEventEnvironment, PointerEventManager, PointerMouseManager,
     },
 };
 use interaction_event_dispatch::core::{
@@ -30,43 +29,6 @@ use interaction_input::{
     },
 };
 
-/// LocalFrameView::ScrollableAreas for GestureManager's gesture-start
-/// animation cancellation (gesture_manager.cc:216-224). EventHandler's tap
-/// active-interval timer, deferred tap element and show-press timestamp are
-/// core EventHandler members (event_handler.h:467-489).
-pub trait GestureTimerServices {
-    fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
-}
-/// The optional LocalFrameView TapFriendlinessChecker (gesture_manager.cc:
-/// 414-415) retains its original source absence. The ChromeClient's
-/// Autofill and RecordReplay clients are the frame's EventHandlerFrame
-/// ChromeClient (DidDispatchMouseDown).
-pub trait GestureNodeObserver {
-    fn DidReceiveGestureTap(&self, node: u64);
-}
-#[derive(Default)]
-pub struct GestureObservers {
-    pub tap_friendliness: Option<Rc<dyn GestureNodeObserver>>,
-}
-/// The frame's gesture embedding: its scrollable areas, Settings and
-/// gesture-tap observers.
-pub struct GestureTargetState {
-    pub timer: RefCell<Option<Rc<dyn GestureTimerServices>>>,
-    pub settings: Cell<GestureSettings>,
-    pub observers: RefCell<GestureObservers>,
-}
-impl Default for GestureTargetState {
-    fn default() -> Self {
-        Self {
-            timer: Default::default(),
-            settings: Cell::new(GestureSettings {
-                modal_context_menu: true,
-                ..Default::default()
-            }),
-            observers: Default::default(),
-        }
-    }
-}
 /// GestureManager's hit-test result (core `FrameGestureHit`) over this
 /// frame's resolution.
 pub(crate) type PageGestureHit = crate::core::input::event_handler_managers::FrameGestureHit;
@@ -120,46 +82,7 @@ struct Context<'scope, 'call, 'listener, 'frame> {
     pointer: &'scope PagePointerContext<'call, 'listener, 'frame>,
     errors: Rc<RefCell<Option<PointerInputError>>>,
 }
-impl<'frame> Context<'_, '_, '_, 'frame> {
-    fn Fault(&self, name: &'static str) {
-        self.pointer.Fault(PointerInputError::SourceLeaf(name));
-        if self.errors.borrow().is_none() {
-            self.errors
-                .borrow_mut()
-                .get_or_insert(PointerInputError::SourceLeaf(name));
-        }
-    }
-}
 impl crate::core::input::event_handler_managers::GestureFrameHost for Context<'_, '_, '_, '_> {
-    fn Settings(&self) -> Option<GestureSettings> {
-        Some(self.pointer.owners.gesture_target.settings.get())
-    }
-    fn HasView(&self) -> bool {
-        self.pointer.frame.HasFrameView()
-    }
-    fn ConvertFromRootFrame(&self, point: PointF) -> HitTestLocation {
-        HitTestLocation::FromPointF(
-            self.pointer
-                .frame
-                .ConvertFromRootFrame(point)
-                .unwrap_or(point),
-        )
-    }
-    fn UpdateRootLifecycleExceptPaint(&self) -> bool {
-        match self.pointer.geometry.PrepareLifecycleExceptPaint() {
-            Ok(()) => true,
-            Err(error) => {
-                self.pointer.Fault(PointerInputError::Geometry(error));
-                false
-            }
-        }
-    }
-    fn RootHasView(&self) -> bool {
-        self.HasView()
-    }
-    fn UpdateInnerNodeFrameLifecycleExceptPaint(&self, _: &PageGestureHit) {
-        self.UpdateRootLifecycleExceptPaint();
-    }
     // Source: gesture_manager.cc:439-441: AnnotationAgentImpl::
     // IsOverAnnotation(current_hit_test) == kSharedHighlight
     // (annotation_agent_impl.cc), the same marker query SelectionController's
@@ -187,9 +110,6 @@ impl crate::core::input::event_handler_managers::GestureFrameHost for Context<'_
         }
         annotation == Some(MarkerAnnotationType::SharedHighlight)
     }
-    fn ViewForNode(&self, node: &EventTargetRef) -> Option<AbstractViewRef> {
-        PointerEventDOMPort::ViewForElement(self.pointer, node)
-    }
     fn DispatchEvent(
         &self,
         target: &EventTargetRef,
@@ -202,13 +122,6 @@ impl crate::core::input::event_handler_managers::GestureFrameHost for Context<'_
             self.pointer,
             &self.pointer.owners.pointer_frame.identity,
         );
-    }
-    fn HasLayoutObject(&self, node: &EventTargetRef) -> bool {
-        self.pointer
-            .dispatcher
-            .targets
-            .NodeId(node)
-            .is_some_and(|id| self.pointer.frame.HasLayoutObject(id))
     }
     fn CommonAncestorForClick(
         &self,
@@ -225,37 +138,6 @@ impl crate::core::input::event_handler_managers::GestureFrameHost for Context<'_
         interaction_event_dispatch::core::events::mouse_event::MouseEvent::SetCoordinatesFromWebPointerProperties(
             &event.pointer_properties,Some(&window),coordinates.views.as_deref(),&mut initializer);
         (initializer.client_x, initializer.client_y)
-    }
-    fn RegisterTapEvent(&self, node: &EventTargetRef) {
-        if let Some(id) = self.pointer.dispatcher.targets.NodeId(node) {
-            let client = self
-                .pointer
-                .owners
-                .gesture_target
-                .observers
-                .borrow()
-                .tap_friendliness
-                .clone();
-            if let Some(client) = client {
-                client.DidReceiveGestureTap(id);
-            }
-        }
-    }
-    fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>> {
-        match self.pointer.owners.gesture_target.timer.borrow().as_ref() {
-            Some(host) => host.ScrollableAreas(),
-            None => {
-                self.Fault("LocalFrameView::ScrollableAreas gesture cancellation");
-                Vec::new()
-            }
-        }
-    }
-    fn RootFrameToViewport(&self, point: PointF) -> Option<PointF> {
-        let point = self.pointer.frame.RootFrameToViewport(point);
-        if point.is_none() {
-            self.Fault("VisualViewport::RootFrameToViewport");
-        }
-        point
     }
 }
 
