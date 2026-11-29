@@ -2,7 +2,6 @@ use super::*;
 use interaction::event::{
     Event, EventListenerInvocation, EventListenerResult, EventPhase, EventType, EventTypeName,
 };
-use interaction::input_event::MouseButton;
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm,
     JavaScriptRuntime,
@@ -1184,23 +1183,15 @@ impl DOMJavaScriptBindings {
                 }
             }
         }
+        // Every bound Event has its translated owner (BindNative); members
+        // not answered from it above are the binding's own dispatch state.
         let value = match member {
-            "submitter" => event
-                .submitter_node_id
-                .map_or(HostValue::Null(JavaScriptNull), |id| {
-                    HostValue::Object(HostObjectRef { id })
-                }),
             "preventDefault" | "stopPropagation" | "stopImmediatePropagation" => {
                 HostValue::Method(HostMethodRef {
                     receiver,
                     name: member.into(),
                 })
             }
-            "type" => HostValue::String(if event.custom_type.is_empty() {
-                EventTypeName(event.r#type).into()
-            } else {
-                event.custom_type.clone()
-            }),
             "target" => {
                 let state = event.dispatch_state.borrow();
                 if state.finished {
@@ -1223,30 +1214,6 @@ impl DOMJavaScriptBindings {
                 }
             }
             "eventPhase" => HostValue::Number(bound.phase as u8 as f64),
-            "bubbles" => HostValue::Boolean(event.bubbles),
-            "cancelable" => HostValue::Boolean(event.cancelable),
-            "composed" => HostValue::Boolean(event.composed),
-            "isTrusted" => HostValue::Boolean(event.trusted),
-            "defaultPrevented" => HostValue::Boolean(event.default_prevented),
-            "key" => HostValue::String(event.key.clone()),
-            "code" => HostValue::String(event.code.clone()),
-            "location" => HostValue::Number(event.key_location as f64),
-            "keyCode" | "which" => HostValue::Number(event.key_code as f64),
-            "charCode" => HostValue::Number(event.char_code as f64),
-            "isComposing" => HostValue::Boolean(event.is_composing),
-            "data" => HostValue::String(event.text.clone()),
-            "inputType" => HostValue::String(event.input_type.clone()),
-            "button" => HostValue::Number(match event.button {
-                MouseButton::kNone => -1.0,
-                MouseButton::kPrimary => 0.0,
-                MouseButton::kMiddle => 1.0,
-                MouseButton::kSecondary => 2.0,
-            }),
-            "altKey" => HostValue::Boolean(event.modifiers.alt),
-            "ctrlKey" => HostValue::Boolean(event.modifiers.control),
-            "metaKey" => HostValue::Boolean(event.modifiers.meta),
-            "shiftKey" => HostValue::Boolean(event.modifiers.shift),
-            "repeat" => HostValue::Boolean(event.repeat),
             _ => return Some(Self::unhandled()),
         };
         Some(Self::value(value))
