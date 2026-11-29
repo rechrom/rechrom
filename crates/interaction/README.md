@@ -4,7 +4,9 @@
 `InteractionEngine`. Host input goes in as `InteractionMutation`; everything
 that leaves comes out as `InteractionOutputs` (effects, `DOMMutation`,
 `InteractionStateMutation`, compositor tasks). The one injected service is
-`DispatchHost`, because DOM event listeners run in the middle of dispatch.
+`DispatchHost`: the two things Blink runs synchronously outside interaction in
+the middle of a turn, DOM event listeners (V8) and the document lifecycle
+(`Document::UpdateStyleAndLayout`, before hit testing and focus navigation).
 
 Inside, the engine is made of eight **units**. A unit is a real entity, not a
 folder:
@@ -125,23 +127,66 @@ The crate edges are the call rules: an upward call does not compile.
 
 ## Plan
 
-Each step is one coherent change, checked with one `cargo check`. The
-iteration build and a headless interaction matrix (click, typing, Tab focus,
-`<select>` popup, wheel scroll, drag selection, form validation, link
-navigation) run once at the end, then the fat-LTO Release build.
+The refactor is a re-wiring. Today the Chromium objects are rebuilt for every
+call: state lives in loose `Rc<…State>` bags (some on the Page side), and the
+adapter assembles a temporary `FocusController`, `MouseEventManager`, port
+structs and closures around them, then drops them. `FocusController::new` alone
+runs at five call sites with different ports. In the target, every Chromium
+object is constructed once, owned by its unit, and keeps its own state across
+turns, as in Blink.
+
+Each step is one commit checked with one `cargo check`. The interaction matrix
+(A2) runs at E1, against results recorded before the refactor.
 
 | # | Step | Status |
 |---|---|---|
-| 1 | Write this design | done |
-| 2 | Crate layout: move the facade to `crates/interaction/interaction`; rename `interaction_hit_test` → `interaction_hit_testing`, `interaction_dispatch` → `interaction_event_dispatch`, `interaction_scroll` → `interaction_scrolling` | done |
-| 3 | Edge: `InteractionMutation`, `InteractionOutputs`, `DispatchHost`; `OutputUnit` in `interaction_output`; Page `RouteInteractionEffects` replaces the Page host traits for cursor, chrome, select popup, validation, drag and autoscroll | |
-| 4 | `EventDispatchUnit` + `DefaultActionsUnit`: `NodeDefaultActions` implemented in the default-actions crate by matching the element class; delete `PageDispatchPorts`, `PageSimulatedClickPorts` and `page_default_event_handler` | |
-| 5 | Split `interaction_default` into `interaction_default_actions`, `interaction_editing`, `interaction_focus`; `FocusChangedObserver` is the Focus → Editing edge | |
-| 6 | `FocusUnit` + `EditingUnit`: absorb `page_focus_*`, `page_frame_selection`, `page_editing_*`, `page_input_method_*`, `resident_editing_positions` | |
-| 7 | `ScrollingUnit`: absorb `page_scroll_manager`, `page_main_thread_scroll`, `page_wheel_event_regions`, `page_pointer_scroll_controls` | |
-| 8 | `HitTestingUnit`: absorb `resident_hit_metadata`, `page_pointer_hit_test`, `page_cursor` | |
-| 9 | `EventHandlingUnit`: move `core/input` and `core/frame` to `interaction_event_handling`; replace the `Rc<dyn …Port>` members with concrete classes; absorb `page_event_handler_*` | |
-| 10 | Lifecycle fan-out (`SynchronousMutationObserver`); delete `src/adapter/` | |
+| — | Design (this file) | done |
+| — | Crate names: facade at `crates/interaction/interaction`; `interaction_hit_testing`, `interaction_event_dispatch`, `interaction_scrolling` | done |
+| **A1** | `cargo check` the crate renames | |
+| **A2** | Headless interaction matrix (click, typing, Tab focus, `<select>`, checkbox/radio, label click, form submit and validation, link navigation, wheel scroll, hover cursor); record results on the pre-refactor binary | |
+| **B1** | Skeleton: `InteractionEngine`, `InteractionUnits`, `InteractionCx`, `TurnScope`, `InteractionMutation`, `InteractionOutputs`, `DispatchHost` (listeners + `UpdateStyleAndLayout`) | |
+| **B2** | Page owns one `InteractionEngine` and calls `Advance`, which still delegates to the current adapter; `RouteInteractionEffects` replaces Page's scattered output handling | |
+| **C1** | `OutputUnit` (new crate `interaction_output`): `InteractionChromeClient` (Blink ChromeClient tooltip/mouse-over logic, moved out of Page), `InteractionFrameClient`, `OutputSink`; delete Page `PageEventHandlerChromeClient`, `ValidationMessageClient`, `FormNavigationPreparation` impls | |
+| **C2** | `HitTestingUnit`: `HitTestCache`, cursor selection; delete `resident_hit_metadata`, `page_pointer_hit_test`, `page_cursor`, Page `SelectNativeCursor`, `EventClock` impl | |
+| **C3** | `EventDispatchUnit`: one `EventDispatcher` with its in-flight stack; delete `PageDispatchPorts`, `PageSimulatedClickPorts`, `SyntheticEventDispatcher` closures | |
+| **C4** | `FocusUnit` (split crate `interaction_focus`): one `FocusController`; delete its five per-call constructions, `page_focus_*`, `page_mouse_focus`, Page `FocusNavigationLayout` | |
+| **C5** | `EditingUnit` (split crate `interaction_editing`): `FrameSelection`, `SelectionController`, `Editor`, `InputMethodController`; delete `page_frame_selection`, `page_editing_*`, `page_input_method_*`, `resident_editing_positions` | |
+| **C6** | `DefaultActionsUnit` (split crate `interaction_default_actions`): `NodeDefaultActions` by element-class match, popup and activation state; delete `page_default_event_handler`, tag-string dispatch, its three closures, Page `SelectControlHost`, `AnchorNavigationHost` | |
+| **C7** | `ScrollingUnit`: `ScrollManager`, `MouseWheelEventManager`, `EventHandlerRegistry`, wheel latch; delete `page_scroll_manager`, `page_main_thread_scroll`, wheel-region adapters, Page `PageScrollRuntime` and scroll sinks | |
+| **C8** | `EventHandlingUnit` (new crate `interaction_event_handling`): `MainThreadEventQueue`, `WebFrameWidgetImpl`, `EventHandler` with concrete managers, `DragController`, `AutoscrollController`, engine-owned timers; delete `page_event_handler_*`, `event_handler_managers`, the `Rc<dyn …Port>` members, Page `InteractionHost`, `MouseFrameGeometry`, `FrameInputClient` | |
+| **D1** | `SynchronousMutationObserver` fan-out to every unit; remove Page-side reset code | |
+| **D2** | Delete `src/adapter/` and the empty Page interaction hosts; update AGENTS.md and crate_ladder | |
+| **E1** | Iteration build; run A2 and compare | |
+| **E2** | Fat-LTO Release; run A2; push | |
+
+### Page host methods today
+
+Page implements these traits for the engine today; the C steps remove them.
+Each method is marked
+**O** (an output: becomes an effect), **B** (a per-turn borrow: answered from
+`TurnScope`) or **T** (a timer or task: owned by the engine).
+
+| Trait (Chromium owner) | O | B | T |
+|---|---|---|---|
+| `PageEventHandlerChromeClient` (ChromeClient) | `WillDispatchPointerDown`, `DidDispatchMouseDown`, `MouseDidMoveOverElement` (tooltip), `ClearToolTip` | | |
+| `PageEventHandlerCursorClient` (EventHandler cursor) | `SetCursor` half of `SelectAndSetCursor` | `SelectCursor` half (HitTesting) | `CursorUpdateTimerFired` |
+| `PageEventHandlerFrameInputClient` (LocalFrame / WebFrameWidget) | `SetMouseCapture`, `NotifyUserActivation`, `SetCaretBlinkingSuspended` | `HasClient`, `ShouldDiscard(Gesture)EventTargetingFrame` | |
+| `InteractionHost` (WebFrameWidgetImpl) | `NotifyInput`, `TouchAccessibilityHover`, `HandlePopupKeyEvent` | `HasRootView`, `HasLocalRoot`, `PagePopupCopyPasteEnabled`, `FocusedPluginKeyboardState`, `InputTimestamp`, `Transform{Mouse,Pointer,Wheel,Gesture}Event`, `EnterCurrentInputEvent` | |
+| `MouseFrameGeometry` (DragController, AutoscrollController, LocalFrameView) | `LoadDroppedURL`, `DragTargetStateChanged`, `StartSystemDrag`, `ScheduleAutoscrollAnimation` | `DragLayout`, `DragBoundingBox`, `DragFrameToViewport`, `AutoscrollLayoutForNode`, `HasContentLayout`, `HasFrameView`, `HasLayoutObject`, `IsUserScrollable`, `IsCanvasLayoutObject`, `LayoutZoomFactor`, `DevicePixelRatio`, `LayoutViewportScrollOffset`, `ConvertFromRootFrame`, `RootFrameToViewport`, `PointerLockPosition`, `SimulatedClickRootFrameCenter`, `NonLocated*`, `AcceptsLoadDrops`, `EnumerateDroppedDirectory`; drag images (`NodeDragImage`, `SelectionDragOverlay`, `ResourceDragImage`, `LinkDragImage`) move into `StartSystemDrag` as a node to paint | |
+| `ValidationMessageClient` | `Apply` (show / hide bubble) | | |
+| `SelectControlHost` (HTMLSelectElement, ChromeClient popups) | `ScrollOptionIntoView`, `NativePopupClient.UpdateFromElement`, `AccessibilityClient.Notify`, `FormToolClient.CancelActiveScriptTool`, `DidChangeSelectionInSelectControl`, `NotifyFormStateChanged`, `FormElementReset`, `SetInnerModifiedStyleOutsideStyleRecalc` | `HasLayoutObject`, `HasLayoutBox`, `MultipleOptionsSelectedText` (a locale value) | `PostUserInteractionTask` |
+| `AnchorNavigationHost` (HTMLAnchorElement, LocalFrameClient) | `SendPings`, `HandleDownloadAttribute`, `CreateHyperlinkFrameLoadRequest`, `FindOrCreateFrameForNavigation` (→ `BeginNavigation`) | `ServerMapContentPoint`, `CurrentInputNavigationModifiers`, `NewTabModifierSetFromIsolatedWorld`, `CanReadContent`, `HrefTranslateEnabled` | `PostDelayedNavigationTask`, `SetDelayedNavigationTaskHandle` |
+| `FormNavigationPreparation` | `Prepare` (→ `SubmitForm`) | | |
+| `EventClock` | | `Now` | |
+| `FocusNavigationLayout` (Document::UpdateStyleAndLayoutForNode) | | `UpdateStyleAndLayoutForFocus`, `Facts`, `ReadingFlowNodes`, `GridFocusgroup` | |
+| `PageScrollRuntime`, `ProgrammaticScrollAnimatorSink` (ScrollableArea, ScrollAnimator) | moved with `ScrollingUnit` in step 7 | | |
+| `LayoutShiftInputTracker`, `MarkupSanitizationHost` | kept: Page-side services outside interaction | | |
+
+`UpdateStyleAndLayoutForFocus` is a lifecycle request, not a borrow: focus
+navigation needs clean layout in the middle of a turn. It becomes
+`DispatchHost::UpdateStyleAndLayout` (Chromium's
+`Document::UpdateStyleAndLayoutForNode`), the same call `EventHandler` makes
+before hit testing.
 
 
 # Translation reference
