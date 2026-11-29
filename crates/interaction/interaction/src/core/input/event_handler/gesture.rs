@@ -85,37 +85,37 @@ fn same_frame<'scope>(
 fn same_node(a: &Option<NodeRef>, b: &Option<NodeRef>) -> bool {
     SameOptionalNode(a.as_ref(), b.as_ref())
 }
-impl<'scope> EventHandler<'scope> {
+impl<'scope> EventHandler {
     // Source: event_handler.cc:1689-1704.
-    pub fn HandleGestureEvent(&self, event: &WebGestureEvent) -> WebInputEventResult {
-        debug_assert!(self.frame_.IsLocalRoot());
+    pub fn HandleGestureEvent(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebGestureEvent) -> WebInputEventResult {
+        debug_assert!(self.Frame(turn).IsLocalRoot());
         debug_assert_ne!(event.FrameScale(), 0.0);
         debug_assert!(!event.IsScrollEvent());
-        let targeted = self.TargetGestureEvent(event, false);
-        self.HandleTargetedGestureEvent(&targeted)
+        let targeted = self.TargetGestureEvent(turn, event, false);
+        self.HandleTargetedGestureEvent(turn, &targeted)
     }
     // Source: event_handler.cc:1706-1749.
     pub fn HandleTargetedGestureEvent(
-        &self,
+        &self, turn: &dyn EventHandlerTurn<'scope>,
         event: &GestureEventWithHitTestResults<HitTestResult>,
     ) -> WebInputEventResult {
-        if !self.frame_.HasPage() {
+        if !self.Frame(turn).HasPage() {
             return WebInputEventResult::kNotHandled;
         }
-        debug_assert!(self.frame_.IsLocalRoot());
+        debug_assert!(self.Frame(turn).IsLocalRoot());
         debug_assert!(!event.event.IsScrollEvent());
         if event.event.GetType() == Type::kGestureShowPress {
             self.last_show_press_timestamp_
-                .set(Some(self.gesture_targeting_.Now()));
+                .set(Some(self.GestureTargeting(turn).Now()));
         }
         if event.event.GetType() == Type::kGestureTap {
-            self.UpdateGestureTargetNodeForMouseEvent(event);
+            self.UpdateGestureTargetNodeForMouseEvent(turn, event);
         }
         if let Some(target) = self
-            .gesture_targeting_
+            .GestureTargeting(turn)
             .SubframeForActiveUnboundedElement(event.event.PositionInRootFrame())
         {
-            return target.frame.Handler().HandleGestureEventInFrame(
+            return target.frame.Handler().HandleGestureEventInFrame(turn, 
                 &GestureEventWithHitTestResults {
                     event: event.event.clone(),
                     location: target.location,
@@ -123,10 +123,10 @@ impl<'scope> EventHandler<'scope> {
                 },
             );
         }
-        if let Some(frame) = self.gesture_targeting_.InnerNodeFrame(&event.result) {
-            return frame.Handler().HandleGestureEventInFrame(event);
+        if let Some(frame) = self.GestureTargeting(turn).InnerNodeFrame(&event.result) {
+            return frame.Handler().HandleGestureEventInFrame(turn, event);
         }
-        self.gesture_manager_.HandleGestureEventInFrame(event)
+        self.GestureManager(turn).HandleGestureEventInFrame(event)
     }
     // Source: event_handler.cc:1782-1791.
     pub fn ShouldApplyTouchAdjustment(&self, event: &WebGestureEvent) -> bool {
@@ -147,19 +147,19 @@ impl<'scope> EventHandler<'scope> {
     }
     // Source: event_handler.cc:1826-1868.
     pub fn BestNodeForHitTestResult(
-        &self,
+        &self, turn: &dyn EventHandlerTurn<'scope>,
         candidate: TouchAdjustmentCandidateType,
         location: &HitTestLocation,
         result: &HitTestResult,
     ) -> Option<(touch_adjustment::NodeRef, gfx::Point)> {
         assert!(location.IsRectBasedTest());
         if candidate != TouchAdjustmentCandidateType::kContextMenu
-            && (result.GetScrollbar().is_some() || self.gesture_targeting_.IsOverResizer(result))
+            && (result.GetScrollbar().is_some() || self.GestureTargeting(turn).IsOverResizer(result))
         {
             return None;
         }
         let root = self
-            .frame_
+            .Frame(turn)
             .HitTesting()
             .ConvertLocationToRoot(location, false);
         let area = root.ToEnclosingRect();
@@ -176,28 +176,28 @@ impl<'scope> EventHandler<'scope> {
                 || (bounds.Right() == LayoutUnit::Max() && point.left == LayoutUnit::Max())
                 || (bounds.Bottom() == LayoutUnit::Max() && point.top == LayoutUnit::Max())
         );
-        self.gesture_targeting_
+        self.GestureTargeting(turn)
             .FindBestTouchAdjustmentCandidate(candidate, location, result)
     }
     // Source: event_handler.cc:1875-1933.
-    pub fn UpdateCrossFrameHoverActiveState(&self, active: bool, element: Option<NodeRef>) {
-        debug_assert!(self.frame_.IsLocalRoot());
+    pub fn UpdateCrossFrameHoverActiveState(&self, turn: &dyn EventHandlerTurn<'scope>, active: bool, element: Option<NodeRef>) {
+        debug_assert!(self.Frame(turn).IsLocalRoot());
         let mut new_chain = Vec::new();
         let mut new_frame = element
             .as_ref()
-            .and_then(|n| self.gesture_targeting_.NodeFrame(n));
+            .and_then(|n| self.GestureTargeting(turn).NodeFrame(n));
         while let Some(frame) = new_frame {
-            if same_frame(&frame, &self.frame_) {
+            if same_frame(&frame, &self.Frame(turn)) {
                 break;
             }
             new_chain.push(frame.clone());
-            new_frame = frame.Handler().gesture_targeting_.ParentLocalFrame();
+            new_frame = frame.Handler().GestureTargeting(turn).ParentLocalFrame();
         }
-        let mut old = self.gesture_targeting_.HoverElement();
+        let mut old = self.GestureTargeting(turn).HoverElement();
         if !same_node(&element, &old) {
             let mut index = new_chain.len();
             while let Some(node) = old {
-                let Some(old_frame) = self.gesture_targeting_.ContentFrameForOwner(&node) else {
+                let Some(old_frame) = self.GestureTargeting(turn).ContentFrameForOwner(&node) else {
                     break;
                 };
                 let new_frame = if index > 0 {
@@ -207,7 +207,7 @@ impl<'scope> EventHandler<'scope> {
                     None
                 };
                 let handler = old_frame.Handler();
-                old = handler.gesture_targeting_.HoverElement();
+                old = handler.GestureTargeting(turn).HoverElement();
                 if new_frame.is_none_or(|new| !same_frame(new, &old_frame)) {
                     old_frame
                         .HitTesting()
@@ -215,28 +215,28 @@ impl<'scope> EventHandler<'scope> {
                 }
             }
         }
-        self.frame_
+        self.Frame(turn)
             .HitTesting()
             .UpdateHoverActiveState(active, true, element);
     }
     // Source: event_handler.cc:1938-2026.
-    pub fn UpdateGestureTargetNodeForMouseEvent(&self, event: &GestureEventWithHitTestResults<HitTestResult>) {
-        debug_assert!(self.frame_.IsLocalRoot());
+    pub fn UpdateGestureTargetNodeForMouseEvent(&self, turn: &dyn EventHandlerTurn<'scope>, event: &GestureEventWithHitTestResults<HitTestResult>) {
+        debug_assert!(self.Frame(turn).IsLocalRoot());
         let mut entered = Vec::new();
-        let mut frame = self.gesture_targeting_.InnerNodeFrame(&event.result);
+        let mut frame = self.GestureTargeting(turn).InnerNodeFrame(&event.result);
         while let Some(current) = frame {
             entered.push(current.clone());
-            frame = current.Handler().gesture_targeting_.ParentLocalFrame();
+            frame = current.Handler().GestureTargeting(turn).ParentLocalFrame();
         }
         let mut index = entered.len();
         let mut exited = Vec::new();
-        let mut frame = Some(self.frame_.clone());
+        let mut frame = Some(self.Frame(turn).clone());
         while let Some(current) = frame {
             let handler = current.Handler();
-            let Some(node) = handler.mouse_event_manager_.GetElementUnderMouse() else {
+            let Some(node) = handler.MouseEventManager(turn).GetElementUnderMouse() else {
                 break;
             };
-            let next = handler.gesture_targeting_.ContentFrameForOwner(&node);
+            let next = handler.GestureTargeting(turn).ContentFrameForOwner(&node);
             if !exited.is_empty() {
                 exited.push(current.clone());
             } else if index == 0 || !same_frame(&current, &entered[index - 1]) {
@@ -258,15 +258,15 @@ impl<'scope> EventHandler<'scope> {
         for frame in exited.into_iter().rev() {
             frame
                 .Handler()
-                .mouse_event_manager_
-                .SetElementUnderMouse(self.EffectiveMouseEventTargetElement(None), &mouse);
+                .MouseEventManager(turn)
+                .SetElementUnderMouse(self.EffectiveMouseEventTargetElement(turn, None), &mouse);
         }
         while index != 0 {
             index -= 1;
             let target = entered[index].Handler();
-            if let Some(parent) = target.gesture_targeting_.ParentLocalFrame() {
-                parent.Handler().mouse_event_manager_.SetElementUnderMouse(
-                    self.EffectiveMouseEventTargetElement(target.gesture_targeting_.OwnerElement()),
+            if let Some(parent) = target.GestureTargeting(turn).ParentLocalFrame() {
+                parent.Handler().MouseEventManager(turn).SetElementUnderMouse(
+                    self.EffectiveMouseEventTargetElement(turn, target.GestureTargeting(turn).OwnerElement()),
                     &mouse,
                 );
             }
@@ -274,14 +274,14 @@ impl<'scope> EventHandler<'scope> {
     }
     // Source: event_handler.cc:2028-2075.
     pub fn TargetGestureEvent(
-        &self,
+        &self, turn: &dyn EventHandlerTurn<'scope>,
         event: &WebGestureEvent,
         read_only: bool,
     ) -> GestureEventWithHitTestResults<HitTestResult> {
-        debug_assert!(self.frame_.IsLocalRoot());
+        debug_assert!(self.Frame(turn).IsLocalRoot());
         debug_assert!(!event.IsScrollEvent());
         match crate::core::input::gesture_targeting::TargetGestureEvent(
-            &SourceGestureQuery(self),
+            &SourceGestureQuery(self, turn),
             event,
             read_only,
         ) {
@@ -291,12 +291,12 @@ impl<'scope> EventHandler<'scope> {
     }
     // Source: event_handler.cc:2077-2145.
     pub fn HitTestResultForGestureEvent(
-        &self,
+        &self, turn: &dyn EventHandlerTurn<'scope>,
         event: &WebGestureEvent,
         hit_type: u32,
     ) -> GestureEventWithHitTestResults<HitTestResult> {
         match crate::core::input::gesture_targeting::HitTestResultForGestureEvent(
-            &SourceGestureQuery(self),
+            &SourceGestureQuery(self, turn),
             event,
             hit_type,
         ) {
@@ -306,7 +306,7 @@ impl<'scope> EventHandler<'scope> {
     }
     // Source: event_handler.cc:2146-2182.
     pub fn ApplyTouchAdjustment(
-        &self,
+        &self, turn: &dyn EventHandlerTurn<'scope>,
         event: &mut WebGestureEvent,
         location: &mut HitTestLocation,
         result: &mut HitTestResult,
@@ -322,15 +322,15 @@ impl<'scope> EventHandler<'scope> {
             | Type::kGestureTwoFingerTap => TouchAdjustmentCandidateType::kContextMenu,
             _ => panic!("touch adjustment requires a tap or press gesture"),
         };
-        if let Some((node, point)) = self.BestNodeForHitTestResult(candidate, location, result) {
+        if let Some((node, point)) = self.BestNodeForHitTestResult(turn, candidate, location, result) {
             let local = self
-                .frame_
+                .Frame(turn)
                 .HitTesting()
                 .ConvertLocationFromRoot(&HitTestLocation::FromPoint(point));
             debug_assert!(location.ContainsPoint(*local.TransformedPoint()));
             debug_assert!(location.IsRectBasedTest());
             *location = self
-                .gesture_targeting_
+                .GestureTargeting(turn)
                 .ResolveRectBasedTest(result, &node, *local.Point());
             event.ApplyTouchAdjustment(gfx::PointF::new(point.x() as f32, point.y() as f32));
         }
@@ -341,17 +341,17 @@ impl<'scope>
     for SourceGestureQuery<'_, 'scope>
 {
     fn HitTypeForGesture(&self, kind: Type) -> u32 {
-        self.0.gesture_manager_.GetHitTypeForGestureType(kind)
+        self.0.GestureManager(self.1).GetHitTypeForGestureType(kind)
     }
     fn Now(&self) -> TimeTicks {
-        self.0.gesture_targeting_.Now()
+        self.0.GestureTargeting(self.1).Now()
     }
     fn LastShowPressTimestamp(&self) -> Option<TimeTicks> {
         self.0.last_show_press_timestamp_.get()
     }
     fn UpdateHoverActiveState(&self, active: bool, result: &HitTestResult) {
         self.0
-            .UpdateCrossFrameHoverActiveState(active, result.InnerPossiblyPseudoElement().cloned());
+            .UpdateCrossFrameHoverActiveState(self.1, active, result.InnerPossiblyPseudoElement().cloned());
     }
     fn DeferTapActiveState(&self, result: &HitTestResult, delay: u64) -> Result<(), Self::Error> {
         self.0
@@ -364,7 +364,7 @@ impl<'scope>
     }
 }
 
-struct SourceGestureQuery<'a, 'scope>(&'a EventHandler<'scope>);
+struct SourceGestureQuery<'a, 'scope>(&'a EventHandler, &'a dyn EventHandlerTurn<'scope>);
 impl<'scope> crate::core::input::gesture_targeting::GestureTargetQuery<HitTestResult>
     for SourceGestureQuery<'_, 'scope>
 {
@@ -379,7 +379,7 @@ impl<'scope> crate::core::input::gesture_targeting::GestureTargetQuery<HitTestRe
         self.0.cursor_state_.touch_adjustment_point_.get()
     }
     fn HitTestRectSize(&self, width: f32, height: f32) -> PhysicalSize {
-        let (device, inspector, page) = self.0.gesture_targeting_.AdjustmentScales();
+        let (device, inspector, page) = self.0.GestureTargeting(self.1).AdjustmentScales();
         touch_adjustment::GetHitTestRectForAdjustment(
             PhysicalSize::new(LayoutUnit::from_f32(width), LayoutUnit::from_f32(height)),
             device,
@@ -390,10 +390,10 @@ impl<'scope> crate::core::input::gesture_targeting::GestureTargetQuery<HitTestRe
     fn HitTest(&self, location: HitTestLocation, bits: u32) -> Result<HitTestResult, Self::Error> {
         Ok(self
             .0
-            .frame_
+            .Frame(self.1)
             .LocalFrameRoot()
             .Handler()
-            .HitTestResultAtLocation(&location, bits, false))
+            .HitTestResultAtLocation(self.1, &location, bits, false))
     }
     fn BestNodeForHitTestResult(
         &self,
@@ -403,7 +403,7 @@ impl<'scope> crate::core::input::gesture_targeting::GestureTargetQuery<HitTestRe
     ) -> Result<Option<gfx::Point>, Self::Error> {
         Ok(self
             .0
-            .BestNodeForHitTestResult(candidate, location, result)
+            .BestNodeForHitTestResult(self.1, candidate, location, result)
             .map(|(_, point)| point))
     }
 }

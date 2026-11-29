@@ -18,8 +18,8 @@ use super::{
 };
 use crate::{
     core::input::event_handler::{
-        EventHandler, EventHandlerFrame, EventHandlerHitTest, EventHandlerMembers,
-        EventHandlerScrollbar, EventHandlerState, HitTestResult, NodeRef,
+        EventHandler, EventHandlerFrame, EventHandlerHitTest, EventHandlerScrollbar,
+        HitTestResult, NodeRef,
     },
     ownership::InteractionDocument,
 };
@@ -35,7 +35,6 @@ use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_mouse_event::WebMouseEvent,
 };
 use std::{
-    cell::RefCell,
     rc::{Rc, Weak},
 };
 
@@ -75,6 +74,8 @@ pub trait PageEventHandlerFrameRegistry<'scope> {
     fn NodeForTarget(&self, target: &EventTargetRef) -> Option<NodeRef>;
     fn EventTarget(&self, node: &NodeRef) -> Option<EventTargetRef>;
     fn OwnerElementForFrame(&self, identity: &Rc<()>) -> Option<EventTargetRef>;
+    /// The input this registry binds frames for.
+    fn Turn(&self) -> &dyn crate::core::input::event_handler::EventHandlerTurn<'scope>;
 }
 /// Calls the source client, activation, AutoscrollController and FrameSelection
 /// owners. All leaves are required; a missing owner is an assembly error.
@@ -120,27 +121,20 @@ pub struct PageEventHandlerFrame<'scope> {
     hit: PageEventHandlerHitTest<'scope>,
     nodes: Rc<PageEventHandlerNodes>,
     document: InteractionDocument,
-    handler: RefCell<Weak<EventHandler<'scope>>>,
+    /// The frame's own EventHandler (its EventHandlingUnit entry).
+    handler: Rc<EventHandler>,
     self_: Weak<Self>,
 }
 impl<'scope> PageEventHandlerFrame<'scope> {
-    /// Returns only fully bound source owners: Handler() cannot observe an
-    /// uninitialized projection, and the handler/frame link is non-owning in
-    /// the reverse direction. The caller retains the handler for this input.
+    /// The frame's LocalFrame for one input, over the frame's own
+    /// EventHandler; every leaf is required.
     pub fn Assemble(
         services: PageEventHandlerFrameServices<'scope>,
         hit: PageEventHandlerHitTest<'scope>,
         nodes: Rc<PageEventHandlerNodes>,
         document: InteractionDocument,
-        members: EventHandlerMembers<'scope>,
-        state: Rc<EventHandlerState>,
-    ) -> Result<
-        (
-            Rc<Self>,
-            Rc<EventHandler<'scope>>,
-        ),
-        RequiredEventHandlerPort,
-    > {
+        handler: Rc<EventHandler>,
+    ) -> Result<Rc<Self>, RequiredEventHandlerPort> {
         let domain = services
             .domain
             .ok_or(RequiredEventHandlerPort::FrameDomain)?;
@@ -160,12 +154,10 @@ impl<'scope> PageEventHandlerFrame<'scope> {
             hit,
             nodes,
             document,
-            handler: RefCell::new(Weak::new()),
+            handler,
             self_: self_.clone(),
         });
-        let handler = Rc::new(EventHandler::WithState(frame.clone(), members, state));
-        *frame.handler.borrow_mut() = Rc::downgrade(&handler);
-        Ok((frame, handler))
+        Ok(frame)
     }
     fn Frame(
         &self,
@@ -216,11 +208,8 @@ impl<'scope> EventHandlerFrame<'scope>
         self.Frame(&self.domain.LocalFrameRootIdentity())
             .expect("assembly registers the source LocalFrameRoot binding")
     }
-    fn Handler(&self) -> Rc<EventHandler<'scope>> {
-        self.handler
-            .borrow()
-            .upgrade()
-            .expect("assembly retains its bound EventHandler")
+    fn Handler(&self) -> Rc<EventHandler> {
+        self.handler.clone()
     }
     fn HitTesting(&self) -> &dyn EventHandlerHitTest {
         &self.hit

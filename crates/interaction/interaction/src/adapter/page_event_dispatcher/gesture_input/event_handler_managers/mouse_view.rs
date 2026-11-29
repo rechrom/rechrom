@@ -113,7 +113,9 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_, '_> {
         }
         match self.registry.FrameForIdentity(&self.identity) {
             Some(frame) => {
-                frame.Handler().HandleMouseMoveEvent(event, &[], &[]);
+                frame
+                    .Handler()
+                    .HandleMouseMoveEvent(self.registry.Turn(), event, &[], &[]);
             }
             None => self.errors.Fault(PointerInputError::LocalFrameRouting),
         }

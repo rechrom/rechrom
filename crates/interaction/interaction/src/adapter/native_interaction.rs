@@ -42,7 +42,7 @@ use super::input_event::{
 };
 use super::interaction_contract::{InteractionOutputEmitter, InteractionResult, InteractionState};
 use crate::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
-use crate::core::input::event_handler::EventHandler;
+use crate::core::input::event_handler::{EventHandler, EventHandlerTurn};
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
 
 /// An absent source path is an integration error, never a successful no-op.
@@ -348,7 +348,9 @@ impl EventDispatchObserver for PropagationSnapshot {
 /// type (the retained translated Editor plus its small geometry query facade),
 /// never a copied selection state.
 pub struct InteractionAssembly<'scope, E: ?Sized> {
-    pub handler: Rc<EventHandler<'scope>>,
+    pub handler: Rc<EventHandler>,
+    /// The input's turn, which lends the frame's managers to the handler.
+    pub turn: std::rc::Weak<dyn EventHandlerTurn<'scope> + 'scope>,
     pub host: Rc<dyn InteractionHost + 'scope>,
     pub editor: Rc<E>,
     pub dom_events: Rc<dyn InteractionDOMEvents + 'scope>,
@@ -384,7 +386,7 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
         self.owners.dom_events.State()
     }
 
-    pub fn EventHandler(&self) -> &Rc<EventHandler<'scope>> {
+    pub fn EventHandler(&self) -> &Rc<EventHandler> {
         &self.owners.handler
     }
 
@@ -423,6 +425,7 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
         packet: Option<BorrowedInputPacket<'_>>,
     ) -> Result<InteractionInputResult, InteractionError> {
         let owners = self.owners.as_ref();
+        let turn = owners.turn.upgrade().ok_or(InteractionError::DetachedFrame)?;
         match input {
             InputEvent::Focus(event) => {
                 return owners
@@ -475,7 +478,7 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
                         "gesture scroll requires compositor routing".into(),
                     ));
                 }
-                owners.handler.HandleGestureEvent(&event)
+                owners.handler.HandleGestureEvent(&*turn, &event)
             }
             ConvertedWebInputEvent::Mouse(event) => {
                 owners.host.NotifyInput(&event)?;
@@ -502,22 +505,22 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
                 }
                 let event = owners.host.TransformMouseEvent(&event)?;
                 match event.GetType() {
-                    Type::kContextMenu => owners.handler.SendContextMenuEvent(&event, None),
+                    Type::kContextMenu => owners.handler.SendContextMenuEvent(&*turn, &event, None),
                     Type::kMouseDown => {
-                        owners.handler.HandleMousePressEvent(&event);
+                        owners.handler.HandleMousePressEvent(&*turn, &event);
                         WebInputEventResult::kHandledSystem
                     }
-                    Type::kMouseUp => owners.handler.HandleMouseReleaseEvent(&event),
+                    Type::kMouseUp => owners.handler.HandleMouseReleaseEvent(&*turn, &event),
                     Type::kMouseMove => {
                         let coalesced = MouseSamples(packet, true, owners.host.as_ref())?;
                         let predicted = MouseSamples(packet, false, owners.host.as_ref())?;
                         owners
                             .handler
-                            .HandleMouseMoveEvent(&event, &coalesced, &predicted);
+                            .HandleMouseMoveEvent(&*turn, &event, &coalesced, &predicted);
                         WebInputEventResult::kHandledSystem
                     }
                     Type::kMouseLeave => {
-                        owners.handler.HandleMouseLeaveEvent(&event);
+                        owners.handler.HandleMouseLeaveEvent(&*turn, &event);
                         WebInputEventResult::kHandledSystem
                     }
                     _ => unreachable!("mouse adapter only produces the checked source types"),
@@ -557,7 +560,7 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
                 };
                 owners
                     .handler
-                    .HandlePointerEvent(&event, &coalesced, &predicted)
+                    .HandlePointerEvent(&*turn, &event, &coalesced, &predicted)
             }
             ConvertedWebInputEvent::Touch(event) => {
                 // WidgetBaseInputHandler.cc:199-233. Touch packets do not enter
@@ -574,7 +577,7 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
                             WebInputEventResult::kNotHandled,
                         ));
                     }
-                    owners.handler.HandlePointerEvent(&pointer, &[], &[])
+                    owners.handler.HandlePointerEvent(&*turn, &pointer, &[], &[])
                 } else {
                     let InputEvent::Touch(host) = input else {
                         unreachable!()
@@ -645,9 +648,9 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
                         let pointer = owners.host.TransformPointerEvent(&pointer)?;
                         owners
                             .handler
-                            .HandlePointerEvent(&pointer, &coalesced, &predicted);
+                            .HandlePointerEvent(&*turn, &pointer, &coalesced, &predicted);
                     }
-                    owners.handler.DispatchBufferedTouchEvents()
+                    owners.handler.DispatchBufferedTouchEvents(&*turn, )
                 }
             }
             ConvertedWebInputEvent::Keyboard(event) => {
