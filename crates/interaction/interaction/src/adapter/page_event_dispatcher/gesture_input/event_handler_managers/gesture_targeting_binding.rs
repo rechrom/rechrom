@@ -16,7 +16,7 @@ use crate::core::input::{
 use foundation::{gfx, PhysicalOffset};
 use interaction_input::base::time::time::TimeTicks;
 
-type Frame<'scope> = Rc<dyn EventHandlerFrame<'scope, Hit> + 'scope>;
+type Frame<'scope> = Rc<dyn EventHandlerFrame<'scope> + 'scope>;
 pub struct PageEventHandlerGestureTargeting<'scope, 'listener, 'frame> {
     dispatcher: EventDispatcher<'listener, 'frame>,
     owners: ResidentCursorOwners,
@@ -67,15 +67,14 @@ impl<'scope, 'listener, 'frame> PageEventHandlerGestureTargeting<'scope, 'listen
         target
     }
 }
-impl<'scope> EventHandlerGestureTargeting<'scope, Hit>
+impl<'scope> EventHandlerGestureTargeting<'scope>
     for PageEventHandlerGestureTargeting<'scope, '_, '_>
 {
     fn Now(&self) -> TimeTicks {
         self.dispatcher.units.event_dispatch.clock.Now()
     }
     fn InnerNodeFrame(&self, result: &Hit) -> Option<Frame<'scope>> {
-        use crate::core::input::event_handler::EventHandlerHitResult;
-        self.NodeFrame(&result.InnerNode()?)
+        self.NodeFrame(result.InnerNode()?)
     }
     fn NodeFrame(&self, node: &NodeRef) -> Option<Frame<'scope>> {
         let target = self.Target(node)?;
@@ -114,7 +113,7 @@ impl<'scope> EventHandlerGestureTargeting<'scope, Hit>
     fn SubframeForActiveUnboundedElement(
         &self,
         _: gfx::PointF,
-    ) -> Option<UnboundedGestureTarget<'scope, Hit>> {
+    ) -> Option<UnboundedGestureTarget<'scope>> {
         // This source branch has no owner when the source runtime feature is
         // disabled. If enabled, expose the missing live overlay connection.
         if foundation::RuntimeEnabledFeatures::UnboundedElementEnabled() {
@@ -128,7 +127,7 @@ impl<'scope> EventHandlerGestureTargeting<'scope, Hit>
         self.domain.AdjustmentScales()
     }
     fn IsOverResizer(&self, result: &Hit) -> bool {
-        result.Native().IsOverResizer()
+        result.IsOverResizer()
     }
     fn FindBestTouchAdjustmentCandidate(
         &self,
@@ -150,7 +149,7 @@ impl<'scope> EventHandlerGestureTargeting<'scope, Hit>
                         candidate,
                         &crate::adapter::page_pointer_hit_test::PointerHit {
                             location: location.clone(),
-                            result: result.Native().clone(),
+                            result: result.clone(),
                         },
                         pointer,
                     )
@@ -159,7 +158,6 @@ impl<'scope> EventHandlerGestureTargeting<'scope, Hit>
                     return Ok(None);
                 };
                 let node = result
-                    .Native()
                     .ListBasedTestResult()
                     .iter()
                     .find(|node| node.DOMNodeId() == Some(id))
@@ -188,6 +186,6 @@ impl<'scope> EventHandlerGestureTargeting<'scope, Hit>
         node: &AdjustmentNode,
         point: PhysicalOffset,
     ) -> HitTestLocation {
-        result.NativeMut().ResolveRectBasedTest(node, point)
+        result.ResolveRectBasedTest(node, point)
     }
 }

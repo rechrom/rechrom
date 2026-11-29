@@ -2225,7 +2225,9 @@ dependencies = [
 name = "interaction_hit_testing"
 version = "0.0.1"
 dependencies = [
+ "dom",
  "foundation",
+ "image_resource",
  "interaction_input",
  "layout",
  "layout_geometry",

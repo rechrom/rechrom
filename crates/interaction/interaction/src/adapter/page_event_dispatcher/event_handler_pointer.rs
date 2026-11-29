@@ -10,12 +10,12 @@
 use super::{DispatchEventResult, EventDispatcher, PointerInputError};
 use crate::{
     adapter::{
-        page_event_handler_node::PageEventHandlerNodes, page_pointer_hit_test::PagePointerGeometry,
+        page_event_handler_frame::PageEventHandlerNodes, page_pointer_hit_test::PagePointerGeometry,
         page_pointer_scroll_controls::PagePointerScrollControlOwners,
         source_input_managers::ResidentCursorOwners,
     },
     core::input::{
-        event_handler::{EventHandlerFrame, EventHandlerHitResult, EventHandlerPointer, NodeRef},
+        event_handler::{EventHandlerFrame, EventHandlerPointer, NodeRef},
         pointer_event_manager::PointerEventManager,
     },
 };
@@ -131,7 +131,7 @@ impl<'listener, 'frame> PageEventHandlerPointer<'listener, 'frame> {
         }
     }
 }
-impl<'scope, R: EventHandlerHitResult> EventHandlerPointer<'scope, R>
+impl<'scope> EventHandlerPointer<'scope>
     for PageEventHandlerPointer<'_, '_>
 {
     fn Clear(&self) {
@@ -200,7 +200,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandlerPointer<'scope, R>
     fn IsPointerIdActiveOnFrame(
         &self,
         id: PointerId,
-        frame: &Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
+        frame: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
     ) -> bool {
         self.Run(false, |manager| {
             manager.IsPointerIdActiveOnFrame(id, &frame.Identity())

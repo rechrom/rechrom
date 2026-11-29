@@ -7,10 +7,9 @@ use crate::adapter::{
         PageEventHandlerFrameChrome, PageEventHandlerFrameDomain, PageEventHandlerFrameInput,
         PageEventHandlerFrameInputClient, PageEventHandlerFrameRegistry,
     },
-    page_event_handler_hit_test::{PageEventHandlerHitResult, PageEventHandlerHoverState},
-    page_event_handler_node::{PageEventHandlerNodes, RequiredEventHandlerPort},
+    page_event_handler_frame::{PageEventHandlerHoverState, PageEventHandlerNodes, RequiredEventHandlerPort},
 };
-use crate::core::input::event_handler::{EventHandlerState, EventHandlerTimer, NodeRef};
+use crate::core::input::event_handler::{EventHandlerState, EventHandlerTimer, HitTestResult, NodeRef};
 use interaction_default::core::page::autoscroll_controller::{
     AutoscrollController, AutoscrollControllerState, AutoscrollFrame,
 };
@@ -112,12 +111,12 @@ pub trait PageEventHandlerChromeClient {
     fn MouseDidMoveOverElement(
         &self,
         location: &HitTestLocation,
-        result: &PageEventHandlerHitResult,
+        result: &HitTestResult,
     );
     fn ClearToolTip(&self);
 }
 pub trait PageEventHandlerCursorClient {
-    fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &PageEventHandlerHitResult);
+    fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &HitTestResult);
     fn CursorUpdateTimerFired(&self);
 }
 pub struct PageEventHandlerChrome<'scope, 'listener, 'frame> {
@@ -148,7 +147,7 @@ impl PageEventHandlerFrameChrome for PageEventHandlerChrome<'_, '_, '_> {
     fn MouseDidMoveOverElement(
         &self,
         location: &HitTestLocation,
-        result: &PageEventHandlerHitResult,
+        result: &HitTestResult,
     ) {
         self.client.MouseDidMoveOverElement(location, result);
     }
@@ -166,7 +165,7 @@ impl PageEventHandlerFrameChrome for PageEventHandlerChrome<'_, '_, '_> {
             std::panic::panic_any(error);
         }
     }
-    fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &PageEventHandlerHitResult) {
+    fn SelectAndSetCursor(&self, location: &HitTestLocation, result: &HitTestResult) {
         self.cursor.SelectAndSetCursor(location, result);
     }
     fn CursorUpdateTimerFired(&self) {

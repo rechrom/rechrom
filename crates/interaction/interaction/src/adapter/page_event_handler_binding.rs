@@ -5,9 +5,10 @@ use std::{cell::RefCell, rc::Rc};
 
 use super::{
     native_interaction::InteractionHost,
-    page_event_handler_frame::{PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient},
-    page_event_handler_hit_test::{PageEventHandlerCoordinates, PageEventHandlerHitTestLifecycle},
-    page_event_handler_node::{PageEventHandlerAtomicMoveState, PageEventHandlerNodeGeometry},
+    page_event_handler_frame::{
+        PageEventHandlerCoordinates, PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
+        PageEventHandlerHitTestLifecycle,
+    },
     page_event_handler_services::EventHandlerTaskRunner,
 };
 
@@ -15,8 +16,6 @@ use super::{
 /// The per-call Domain view resolves only bindings in this input transaction;
 /// it must not keep a scoped EventHandler after the transaction returns.
 pub trait PageEventHandlerEmbedding {
-    fn NodeGeometry(&self) -> Rc<dyn PageEventHandlerNodeGeometry>;
-    fn AtomicMoveState(&self) -> Rc<dyn PageEventHandlerAtomicMoveState>;
     fn HitTestLifecycle(&self) -> Rc<dyn PageEventHandlerHitTestLifecycle>;
     fn Coordinates(&self) -> Rc<dyn PageEventHandlerCoordinates>;
     fn FrameDomain(&self) -> Rc<dyn PageEventHandlerFrameDomain>;
@@ -41,7 +40,6 @@ pub struct PageEventHandlerSource {
     pub(super) interaction: super::interaction::Interaction<'static>,
     pub(super) document: crate::InteractionDocument,
     pub(super) embedding: Rc<dyn PageEventHandlerEmbedding>,
-    pub(super) nodes: RefCell<Option<Rc<super::page_event_handler_node::PageEventHandlerNodes>>>,
 }
 
 use super::{
@@ -66,11 +64,7 @@ use super::{
     },
     page_event_handler_frame::{
         PageEventHandlerFrame, PageEventHandlerFrameRegistry, PageEventHandlerFrameServices,
-    },
-    page_event_handler_hit_test::{PageEventHandlerHitResult, PageEventHandlerHitTest},
-    page_event_handler_node::{PageEventHandlerNodes, RequiredEventHandlerPort},
-    page_event_handler_services::{
-        PageEventHandlerResizeCoordinates, PageEventHandlerScroll, PageEventHandlerWheel,
+        PageEventHandlerHitTest, PageEventHandlerNodes, RequiredEventHandlerPort,
     },
     page_keyboard_event_manager::PageEventHandlerKeyboard,
 };
@@ -242,18 +236,6 @@ impl InteractionWheelInput for WheelInput<'_> {
         Ok(input)
     }
 }
-struct ResizeCoordinates(Rc<dyn PageEventHandlerCoordinates>);
-impl PageEventHandlerResizeCoordinates for ResizeCoordinates {
-    fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::gfx::Point {
-        let converted = self
-            .0
-            .ConvertPointFromRootFrame(foundation::gfx::PointF::new(
-                point.x() as f32,
-                point.y() as f32,
-            ));
-        foundation::gfx::Point::new(converted.x().round() as i32, converted.y().round() as i32)
-    }
-}
 
 type Pointer<'scope> =
     super::page_event_dispatcher::event_handler_pointer::PageEventHandlerPointer<'scope, 'scope>;
@@ -284,12 +266,8 @@ impl InteractionInputCompletion for Completion<'_> {
 
 struct BoundFrame<'scope> {
     frame: Rc<PageEventHandlerFrame<'scope>>,
-    handler: Rc<EventHandler<'scope, PageEventHandlerHitResult>>,
-    input: NativeInteraction<
-        'scope,
-        PageEventHandlerHitResult,
-        super::page_editing_owners::PageEditingOwners,
-    >,
+    handler: Rc<EventHandler<'scope>>,
+    input: NativeInteraction<'scope, super::page_editing_owners::PageEditingOwners>,
     completion: Rc<Completion<'scope>>,
     nodes: Rc<PageEventHandlerNodes>,
     _state: super::interaction::EmitStateMutationAtExit,
@@ -345,19 +323,8 @@ impl<'scope> BindingRegistry<'scope> {
         let routing = stage.units.scrolling.native_wheel.borrow().clone().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler MouseWheelEventManager is not bound".into())
         })?;
-        let existing_nodes = source.nodes.borrow().clone();
-        let nodes = if let Some(nodes) = existing_nodes {
-            nodes
-        } else {
-            let nodes = PageEventHandlerNodes::new(
-                source.document.clone(),
-                dispatcher.KeyboardTargets(),
-                Some(source.embedding.NodeGeometry()),
-                Some(source.embedding.AtomicMoveState()),
-            )?;
-            *source.nodes.borrow_mut() = Some(nodes.clone());
-            nodes
-        };
+        let nodes =
+            PageEventHandlerNodes::new(dispatcher.KeyboardTargets(), pointer_binding.geometry.clone());
         let registry: Rc<dyn PageEventHandlerFrameRegistry<'scope> + 'scope> =
             self.self_.upgrade().expect("live input registry");
         // The frame's EventHandler identity and timers were constructed once
@@ -379,9 +346,7 @@ impl<'scope> BindingRegistry<'scope> {
             Some(source.embedding.HitTestLifecycle()),
             Some(source.embedding.Coordinates()),
             Some(hover),
-            nodes.clone(),
             Some(pointer_binding.controls.clone()),
-            Some(registry.clone()),
         )?;
         let pointer = Pointer::new(
             &dispatcher,
@@ -427,12 +392,6 @@ impl<'scope> BindingRegistry<'scope> {
             nodes.clone(),
             stage.units.focus.focus_navigation.borrow().clone(),
         );
-        let scroll_adapter = PageEventHandlerScroll::new(
-            &scroll,
-            pointer_binding.controls.clone(),
-            Rc::new(ResizeCoordinates(source.embedding.Coordinates())),
-        );
-        let wheel_adapter = PageEventHandlerWheel::new(routing.clone(), nodes.clone());
         let targeting = Targeting::new(
             &dispatcher,
             owners,
@@ -460,9 +419,9 @@ impl<'scope> BindingRegistry<'scope> {
             event_handler_registry: local_root_source
                 .interaction
                 .NativeDispatchState(&local_root_source.document),
-            scroll_manager: scroll_adapter,
+            scroll_manager: scroll.ScrollManager(),
             mouse_event_manager: managers.clone(),
-            mouse_wheel_event_manager: wheel_adapter,
+            scroll_routing: routing.clone(),
             keyboard_event_manager: keyboard.clone(),
             pointer_event_manager: pointer.clone(),
             gesture_manager: managers.clone(),
@@ -595,7 +554,7 @@ impl<'scope> PageEventHandlerFrameRegistry<'scope> for BindingRegistry<'scope> {
     fn FrameForIdentity(
         &self,
         identity: &Rc<()>,
-    ) -> Option<Rc<dyn EventHandlerFrame<'scope, PageEventHandlerHitResult> + 'scope>> {
+    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         match self.Bind(identity) {
             Ok(binding) => Some(binding.frame.clone()),
             Err(error) => {
@@ -627,15 +586,7 @@ impl<'scope> PageEventHandlerFrameRegistry<'scope> for BindingRegistry<'scope> {
         &self,
         node: &crate::core::input::event_handler::NodeRef,
     ) -> Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef> {
-        self.bindings
-            .borrow()
-            .values()
-            .find_map(|binding| binding.nodes.EventTarget(node))
-    }
-    fn NodeForHit(
-        &self,
-        node: &interaction_hit_testing::core::layout::hit_test_result::NodeRef,
-    ) -> Option<crate::core::input::event_handler::NodeRef> {
+        // The node's own frame names its EventTarget, binding that frame first.
         let identity = self
             .root
             .embedding
@@ -646,25 +597,7 @@ impl<'scope> PageEventHandlerFrameRegistry<'scope> for BindingRegistry<'scope> {
             .borrow()
             .get(&(Rc::as_ptr(&identity) as usize))?
             .nodes
-            .NodeForHit(node)
-    }
-    fn NodesForHit(
-        &self,
-        node: &interaction_hit_testing::core::layout::hit_test_result::NodeRef,
-    ) -> Option<Rc<PageEventHandlerNodes>> {
-        let identity = self
-            .root
-            .embedding
-            .FrameDomain()
-            .HitNodeFrameIdentity(node)?;
-        self.FrameForIdentity(&identity)?;
-        Some(
-            self.bindings
-                .borrow()
-                .get(&(Rc::as_ptr(&identity) as usize))?
-                .nodes
-                .clone(),
-        )
+            .EventTarget(node)
     }
     fn OwnerElementForFrame(
         &self,

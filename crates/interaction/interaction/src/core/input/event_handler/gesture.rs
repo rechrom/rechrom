@@ -39,57 +39,53 @@ use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_input_event::Modifiers,
 };
 
-type Frame<'scope, R> = Rc<dyn EventHandlerFrame<'scope, R> + 'scope>;
-pub struct UnboundedGestureTarget<'scope, R: EventHandlerHitResult> {
-    pub frame: Frame<'scope, R>,
+type Frame<'scope> = Rc<dyn EventHandlerFrame<'scope> + 'scope>;
+pub struct UnboundedGestureTarget<'scope> {
+    pub frame: Frame<'scope>,
     pub location: HitTestLocation,
-    pub result: R,
+    pub result: HitTestResult,
 }
 /// Only source leaf operations cross this interface. Frame-chain construction,
 /// adjustment policy and hover/mouse transitions are owned by EventHandler.
-pub trait EventHandlerGestureTargeting<'scope, R: EventHandlerHitResult> {
+pub trait EventHandlerGestureTargeting<'scope> {
     fn Now(&self) -> TimeTicks;
-    fn InnerNodeFrame(&self, result: &R) -> Option<Frame<'scope, R>>;
-    fn NodeFrame(&self, node: &NodeRef) -> Option<Frame<'scope, R>>;
-    fn ParentLocalFrame(&self) -> Option<Frame<'scope, R>>;
+    fn InnerNodeFrame(&self, result: &HitTestResult) -> Option<Frame<'scope>>;
+    fn NodeFrame(&self, node: &NodeRef) -> Option<Frame<'scope>>;
+    fn ParentLocalFrame(&self) -> Option<Frame<'scope>>;
     fn OwnerElement(&self) -> Option<NodeRef>;
     fn HoverElement(&self) -> Option<NodeRef>;
-    fn ContentFrameForOwner(&self, node: &NodeRef) -> Option<Frame<'scope, R>>;
+    fn ContentFrameForOwner(&self, node: &NodeRef) -> Option<Frame<'scope>>;
     fn SubframeForActiveUnboundedElement(
         &self,
         point: gfx::PointF,
-    ) -> Option<UnboundedGestureTarget<'scope, R>>;
+    ) -> Option<UnboundedGestureTarget<'scope>>;
     fn AdjustmentScales(&self) -> (f32, f32, f32);
-    fn IsOverResizer(&self, result: &R) -> bool;
+    fn IsOverResizer(&self, result: &HitTestResult) -> bool;
     /// Assembles the native candidate/geometry context for this query only.
     /// A Layout loan must not escape through the retained source binding.
     fn FindBestTouchAdjustmentCandidate(
         &self,
         candidate: TouchAdjustmentCandidateType,
         location: &HitTestLocation,
-        result: &R,
+        result: &HitTestResult,
     ) -> Option<(touch_adjustment::NodeRef, gfx::Point)>;
     fn ResolveRectBasedTest(
         &self,
-        result: &mut R,
+        result: &mut HitTestResult,
         node: &touch_adjustment::NodeRef,
         point: PhysicalOffset,
     ) -> HitTestLocation;
 }
-fn same_frame<'scope, R: EventHandlerHitResult>(
-    a: &Frame<'scope, R>,
-    b: &Frame<'scope, R>,
+fn same_frame<'scope>(
+    a: &Frame<'scope>,
+    b: &Frame<'scope>,
 ) -> bool {
     Rc::ptr_eq(&a.Identity(), &b.Identity())
 }
 fn same_node(a: &Option<NodeRef>, b: &Option<NodeRef>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-        (None, None) => true,
-        _ => false,
-    }
+    SameOptionalNode(a.as_ref(), b.as_ref())
 }
-impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
+impl<'scope> EventHandler<'scope> {
     // Source: event_handler.cc:1689-1704.
     pub fn HandleGestureEvent(&self, event: &WebGestureEvent) -> WebInputEventResult {
         debug_assert!(self.frame_.IsLocalRoot());
@@ -101,7 +97,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
     // Source: event_handler.cc:1706-1749.
     pub fn HandleTargetedGestureEvent(
         &self,
-        event: &GestureEventWithHitTestResults<R>,
+        event: &GestureEventWithHitTestResults<HitTestResult>,
     ) -> WebInputEventResult {
         if !self.frame_.HasPage() {
             return WebInputEventResult::kNotHandled;
@@ -154,7 +150,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         &self,
         candidate: TouchAdjustmentCandidateType,
         location: &HitTestLocation,
-        result: &R,
+        result: &HitTestResult,
     ) -> Option<(touch_adjustment::NodeRef, gfx::Point)> {
         assert!(location.IsRectBasedTest());
         if candidate != TouchAdjustmentCandidateType::kContextMenu
@@ -224,7 +220,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
             .UpdateHoverActiveState(active, true, element);
     }
     // Source: event_handler.cc:1938-2026.
-    pub fn UpdateGestureTargetNodeForMouseEvent(&self, event: &GestureEventWithHitTestResults<R>) {
+    pub fn UpdateGestureTargetNodeForMouseEvent(&self, event: &GestureEventWithHitTestResults<HitTestResult>) {
         debug_assert!(self.frame_.IsLocalRoot());
         let mut entered = Vec::new();
         let mut frame = self.gesture_targeting_.InnerNodeFrame(&event.result);
@@ -281,7 +277,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         &self,
         event: &WebGestureEvent,
         read_only: bool,
-    ) -> GestureEventWithHitTestResults<R> {
+    ) -> GestureEventWithHitTestResults<HitTestResult> {
         debug_assert!(self.frame_.IsLocalRoot());
         debug_assert!(!event.IsScrollEvent());
         match crate::core::input::gesture_targeting::TargetGestureEvent(
@@ -298,7 +294,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         &self,
         event: &WebGestureEvent,
         hit_type: u32,
-    ) -> GestureEventWithHitTestResults<R> {
+    ) -> GestureEventWithHitTestResults<HitTestResult> {
         match crate::core::input::gesture_targeting::HitTestResultForGestureEvent(
             &SourceGestureQuery(self),
             event,
@@ -313,7 +309,7 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         &self,
         event: &mut WebGestureEvent,
         location: &mut HitTestLocation,
-        result: &mut R,
+        result: &mut HitTestResult,
     ) {
         let candidate = match event.GetType() {
             Type::kGestureTap
@@ -340,9 +336,9 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
         }
     }
 }
-impl<'scope, R: EventHandlerHitResult>
-    crate::core::input::gesture_targeting::GestureTargetingQuery<R>
-    for SourceGestureQuery<'_, 'scope, R>
+impl<'scope>
+    crate::core::input::gesture_targeting::GestureTargetingQuery<HitTestResult>
+    for SourceGestureQuery<'_, 'scope>
 {
     fn HitTypeForGesture(&self, kind: Type) -> u32 {
         self.0.gesture_manager_.GetHitTypeForGestureType(kind)
@@ -353,14 +349,14 @@ impl<'scope, R: EventHandlerHitResult>
     fn LastShowPressTimestamp(&self) -> Option<TimeTicks> {
         self.0.last_show_press_timestamp_.get()
     }
-    fn UpdateHoverActiveState(&self, active: bool, result: &R) {
+    fn UpdateHoverActiveState(&self, active: bool, result: &HitTestResult) {
         self.0
-            .UpdateCrossFrameHoverActiveState(active, result.InnerPossiblyPseudoElement());
+            .UpdateCrossFrameHoverActiveState(active, result.InnerPossiblyPseudoElement().cloned());
     }
-    fn DeferTapActiveState(&self, result: &R, delay: u64) -> Result<(), Self::Error> {
+    fn DeferTapActiveState(&self, result: &HitTestResult, delay: u64) -> Result<(), Self::Error> {
         self.0
             .last_deferred_tap_element_
-            .replace(result.InnerElement());
+            .replace(result.InnerElement().cloned());
         self.0
             .active_interval_timer_
             .StartOneShotMicroseconds(delay);
@@ -368,9 +364,9 @@ impl<'scope, R: EventHandlerHitResult>
     }
 }
 
-struct SourceGestureQuery<'a, 'scope, R: EventHandlerHitResult>(&'a EventHandler<'scope, R>);
-impl<'scope, R: EventHandlerHitResult> crate::core::input::gesture_targeting::GestureTargetQuery<R>
-    for SourceGestureQuery<'_, 'scope, R>
+struct SourceGestureQuery<'a, 'scope>(&'a EventHandler<'scope>);
+impl<'scope> crate::core::input::gesture_targeting::GestureTargetQuery<HitTestResult>
+    for SourceGestureQuery<'_, 'scope>
 {
     type Error = std::convert::Infallible;
     fn ShouldApplyTouchAdjustment(&self, event: &WebGestureEvent) -> bool {
@@ -391,7 +387,7 @@ impl<'scope, R: EventHandlerHitResult> crate::core::input::gesture_targeting::Ge
             page,
         )
     }
-    fn HitTest(&self, location: HitTestLocation, bits: u32) -> Result<R, Self::Error> {
+    fn HitTest(&self, location: HitTestLocation, bits: u32) -> Result<HitTestResult, Self::Error> {
         Ok(self
             .0
             .frame_
@@ -403,7 +399,7 @@ impl<'scope, R: EventHandlerHitResult> crate::core::input::gesture_targeting::Ge
         &self,
         candidate: TouchAdjustmentCandidateType,
         location: &HitTestLocation,
-        result: &R,
+        result: &HitTestResult,
     ) -> Result<Option<gfx::Point>, Self::Error> {
         Ok(self
             .0
