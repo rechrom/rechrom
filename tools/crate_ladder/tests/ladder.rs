@@ -293,6 +293,8 @@ const ASSEMBLY: &[&str] = &[
     "devtools",
     "document",
     "document_loader",
+    "loader",
+    "script_loading",
     "open",
     "page_mutation",
     "crate_ladder",
