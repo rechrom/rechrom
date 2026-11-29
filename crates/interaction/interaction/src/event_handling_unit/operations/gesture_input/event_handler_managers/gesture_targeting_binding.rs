@@ -3,16 +3,13 @@
 //! EventHandler retains routing/order; resident touch adjustment borrows Layout
 //! only inside its existing native query, never in the handler's stored members.
 use super::*;
-use crate::event_handling_unit::event_handler_frame::{
-    PageEventHandlerFrameDomain, PageEventHandlerFrameRegistry, PageEventHandlerSubframe,
-};
+use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
 use crate::core::input::{
-    event_handler::{gesture::UnboundedGestureTarget, EventHandlerFrame},
+    event_handler::gesture::UnboundedGestureTarget,
     touch_adjustment::{NodeRef as AdjustmentNode, TouchAdjustmentCandidateType},
 };
 use foundation::gfx;
 
-type Frame<'scope> = Rc<dyn EventHandlerFrame<'scope> + 'scope>;
 /// EventHandler's gesture-targeting leaves for one frame, constructed once
 /// with its EventHandler members; each call binds the input's turn.
 pub struct PageGestureTargetingOperations {
@@ -23,11 +20,8 @@ pub struct PageGestureTargetingOperations {
 struct TargetingCall<'a, 'scope> {
     dispatcher: EventDispatcher<'scope, 'scope>,
     owners: &'a ResidentCursorOwners,
-    nodes: Rc<PageEventHandlerNodes>,
     geometry: Rc<dyn PagePointerGeometry>,
     controls: Rc<PagePointerScrollControlOwners>,
-    registry: &'a dyn PageEventHandlerFrameRegistry<'scope>,
-    domain: Rc<dyn PageEventHandlerFrameDomain>,
     errors: &'a InputErrors,
 }
 impl PageGestureTargetingOperations {
@@ -43,69 +37,16 @@ impl PageGestureTargetingOperations {
     }
     fn Call<'a, 'scope>(&'a self, turn: &'a dyn PageEventHandlerFrameRegistry<'scope>) -> TargetingCall<'a, 'scope> {
         let services = FrameCallServices::Bind(turn, &self.identity);
-        let registry = turn;
         TargetingCall {
             dispatcher: services.dispatcher,
             owners: &self.owners,
-            nodes: services.nodes,
             geometry: services.geometry,
             controls: services.controls,
-            registry,
-            domain: registry.FrameDomain(&self.identity),
             errors: &self.errors,
         }
     }
 }
-impl<'scope> TargetingCall<'_, 'scope> {
-    fn Frame(&self, identity: &Rc<()>) -> Option<Frame<'scope>> {
-        let frame = self.registry.FrameForIdentity(identity);
-        if frame.is_none() {
-            self.errors.Fault(PointerInputError::LocalFrameRouting);
-        }
-        frame
-    }
-    fn Target(&self, node: &NodeRef) -> Option<EventTargetRef> {
-        let target = self.registry.EventTarget(node);
-        if target.is_none() {
-            self.errors.Fault(PointerInputError::DetachedTarget);
-        }
-        target
-    }
-}
 impl PageGestureTargetingOperations {
-    pub fn InnerNodeFrame<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, result: &Hit) -> Option<Frame<'scope>> {
-        self.NodeFrame(turn, result.InnerNode()?)
-    }
-    pub fn NodeFrame<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: &NodeRef) -> Option<Frame<'scope>> {
-        let c = self.Call(turn);
-        let target = c.Target(node)?;
-        c.domain
-            .NodeFrameIdentity(&target)
-            .and_then(|identity| c.Frame(&identity))
-    }
-    pub fn ParentLocalFrame<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<Frame<'scope>> {
-        let c = self.Call(turn);
-        c.domain
-            .ParentLocalFrameIdentity()
-            .and_then(|identity| c.Frame(&identity))
-    }
-    pub fn OwnerElement<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<NodeRef> {
-        let c = self.Call(turn);
-        let target = c.domain.OwnerElement()?;
-        let node = c.registry.NodeForTarget(&target);
-        if node.is_none() {
-            c.errors.Fault(PointerInputError::DetachedTarget);
-        }
-        node
-    }
-    pub fn ContentFrameForOwner<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: &NodeRef) -> Option<Frame<'scope>> {
-        let c = self.Call(turn);
-        let target = c.Target(node)?;
-        match c.domain.SubframeForTarget(&target) {
-            PageEventHandlerSubframe::None | PageEventHandlerSubframe::Remote => None,
-            PageEventHandlerSubframe::Local(identity) => c.Frame(&identity),
-        }
-    }
     pub fn SubframeForActiveUnboundedElement<'scope>(
         &self,
         turn: &dyn PageEventHandlerFrameRegistry<'scope>,
@@ -120,10 +61,6 @@ impl PageGestureTargetingOperations {
             ));
         }
         None
-    }
-    pub fn AdjustmentScales<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> (f32, f32, f32) {
-        let c = self.Call(turn);
-        c.domain.AdjustmentScales()
     }
     pub fn FindBestTouchAdjustmentCandidate<'scope>(
         &self,

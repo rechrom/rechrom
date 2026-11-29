@@ -9,7 +9,7 @@ use super::BindingRegistry;
 use crate::event_dispatch_unit::dispatcher::EventDispatcher;
 use crate::event_handling_unit::operations::gesture_input::event_handler_managers::PageEventHandlerOperations;
 use crate::core::input::event_handler::{
-    gesture::UnboundedGestureTarget, EventHandlerFrame, HitTestResult as Hit,
+    gesture::UnboundedGestureTarget, HitTestResult as Hit,
     LocalFrameDOMDispatch, LocalFrameEventDispatch, MouseEventWithHitTestResults, NodeRef,
 };
 use crate::core::input::event_handler_managers::*;
@@ -73,6 +73,9 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     fn HasActiveElement(&self) -> bool {
         LocalFrameDOMDispatch::HasActiveElement(&self.dispatcher)
     }
+    fn NodeRelations(&self) -> &dyn crate::core::input::mouse_event_manager::MouseRemovalNodeRelations {
+        &self.dispatcher
+    }
 }
 impl<'scope> EventHandlerManagerDispatch<'scope> for BoundFrameDispatch<'scope> {}
 impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {}
@@ -102,15 +105,6 @@ impl<'scope> MouseEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn SetElementUnderMouse(&self, target: Option<NodeRef>, event: &WebMouseEvent) {
         self.operations.mouse_event_manager.SetElementUnderMouse(&*self.registry, target, event)
     }
-    fn NodeChildrenWillBeRemoved(&self, container: &NodeRef) {
-        self.operations.mouse_event_manager.NodeChildrenWillBeRemoved(&*self.registry, container)
-    }
-    fn NodeWillBeRemoved(&self, node: &NodeRef) {
-        self.operations.mouse_event_manager.NodeWillBeRemoved(&*self.registry, node)
-    }
-    fn HandlePseudoElementRemoval(&self, pseudo: &NodeRef) {
-        self.operations.mouse_event_manager.HandlePseudoElementRemoval(&*self.registry, pseudo)
-    }
     fn UpdateSelectionForMouseDrag(&self) {
         self.operations.mouse_event_manager.UpdateSelectionForMouseDrag(&*self.registry)
     }
@@ -134,9 +128,6 @@ impl<'scope> MouseEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     }
     fn RecomputeMouseHoverStateIfNeeded(&self) {
         self.operations.mouse_event_manager.RecomputeMouseHoverStateIfNeeded(&*self.registry)
-    }
-    fn MarkHoverStateDirty(&self) {
-        self.operations.mouse_event_manager.MarkHoverStateDirty(&*self.registry)
     }
     fn DispatchContextMenuEvent(&self, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult {
         self.operations.mouse_event_manager.DispatchContextMenuEvent(&*self.registry, target, event)
@@ -207,26 +198,8 @@ impl<'scope> GestureManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
 }
 
 impl<'scope> GestureTargetingDispatch<'scope> for BoundFrameDispatch<'scope> {
-    fn InnerNodeFrame(&self, result: &Hit) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        self.operations.gesture_targeting.InnerNodeFrame(&*self.registry, result)
-    }
-    fn NodeFrame(&self, node: &NodeRef) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        self.operations.gesture_targeting.NodeFrame(&*self.registry, node)
-    }
-    fn ParentLocalFrame(&self) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        self.operations.gesture_targeting.ParentLocalFrame(&*self.registry)
-    }
-    fn OwnerElement(&self) -> Option<NodeRef> {
-        self.operations.gesture_targeting.OwnerElement(&*self.registry)
-    }
-    fn ContentFrameForOwner(&self, node: &NodeRef) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        self.operations.gesture_targeting.ContentFrameForOwner(&*self.registry, node)
-    }
     fn SubframeForActiveUnboundedElement(&self, point: gfx::PointF) -> Option<UnboundedGestureTarget<'scope>> {
         self.operations.gesture_targeting.SubframeForActiveUnboundedElement(&*self.registry, point)
-    }
-    fn AdjustmentScales(&self) -> (f32, f32, f32) {
-        self.operations.gesture_targeting.AdjustmentScales(&*self.registry)
     }
     fn FindBestTouchAdjustmentCandidate(&self, candidate: TouchAdjustmentCandidateType, location: &HitTestLocation, result: &Hit) -> Option<(AdjustmentNode, gfx::Point)> {
         self.operations.gesture_targeting.FindBestTouchAdjustmentCandidate(&*self.registry, candidate, location, result)

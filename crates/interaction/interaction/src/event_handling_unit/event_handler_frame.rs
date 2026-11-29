@@ -256,6 +256,40 @@ impl<'scope> EventHandlerFrame<'scope>
     ) -> bool {
         self.domain.IsDescendantOf(&frame.Identity())
     }
+    fn NodeFrame(
+        &self,
+        node: &NodeRef,
+    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
+        let registry = self
+            .registry
+            .upgrade()
+            .expect("interaction binder retains the frame registry");
+        let target = registry.EventTarget(node)?;
+        let identity = self.domain.NodeFrameIdentity(&target)?;
+        self.Frame(&identity)
+    }
+    fn ParentLocalFrame(&self) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
+        self.Frame(&self.domain.ParentLocalFrameIdentity()?)
+    }
+    fn OwnerElement(&self) -> Option<NodeRef> {
+        let target = self.domain.OwnerElement()?;
+        self.registry
+            .upgrade()
+            .expect("interaction binder retains the frame registry")
+            .NodeForTarget(&target)
+    }
+    fn ContentFrameForOwner(
+        &self,
+        node: &NodeRef,
+    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
+        match self.Subframe(Some(node)) {
+            PageEventHandlerSubframe::None | PageEventHandlerSubframe::Remote => None,
+            PageEventHandlerSubframe::Local(identity) => self.Frame(&identity),
+        }
+    }
+    fn TouchAdjustmentScales(&self) -> (f32, f32, f32) {
+        self.domain.AdjustmentScales()
+    }
     fn HasClient(&self) -> bool {
         self.input.HasClient()
     }

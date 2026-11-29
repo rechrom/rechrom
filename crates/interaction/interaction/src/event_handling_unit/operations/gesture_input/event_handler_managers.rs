@@ -45,7 +45,7 @@ use interaction_input::public::common::input::{
 };
 use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 use crate::native_interaction::InteractionError;
-use crate::core::input::mouse_event_manager::{MouseFeatures, MouseFrameViewPort};
+use crate::core::input::mouse_event_manager::MouseFrameViewPort;
 use mouse_view::{PageEventHandlerMouseFeatures, PageEventHandlerMouseView};
 
 /// One member's input failure sink. The first failure of an input is kept
@@ -404,63 +404,6 @@ impl PageMouseEventManagerOperations {
             Ok(())
         });
     }
-    pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, container: &NodeRef) {
-        let c = self.0.Call(turn);
-        let Some(target) = c.Target(container) else {
-            return;
-        };
-        c.Run((), || {
-            let owner = c.dispatcher.document.borrow();
-            c.Mouse().NodeChildrenWillBeRemovedWithRelations(
-                &MouseRemovalRelations {
-                    document: owner.GetDocument(),
-                    targets: &c.dispatcher.targets,
-                },
-                c.features
-                    .BoundaryEventDispatchTracksNodeRemovalEnabled(),
-                &target,
-            );
-            Ok(())
-        });
-    }
-    pub fn NodeWillBeRemoved<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: &NodeRef) {
-        let c = self.0.Call(turn);
-        let Some(target) = c.Target(node) else {
-            return;
-        };
-        c.Run((), || {
-            let owner = c.dispatcher.document.borrow();
-            c.Mouse().NodeWillBeRemovedWithRelations(
-                &MouseRemovalRelations {
-                    document: owner.GetDocument(),
-                    targets: &c.dispatcher.targets,
-                },
-                c.features
-                    .BoundaryEventDispatchTracksNodeRemovalEnabled(),
-                &target,
-            );
-            Ok(())
-        });
-    }
-    pub fn HandlePseudoElementRemoval<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, pseudo: &NodeRef) {
-        let c = self.0.Call(turn);
-        let Some(target) = c.Target(pseudo) else {
-            return;
-        };
-        c.Run((), || {
-            let owner = c.dispatcher.document.borrow();
-            c.Mouse().HandlePseudoElementRemovalWithRelations(
-                &MouseRemovalRelations {
-                    document: owner.GetDocument(),
-                    targets: &c.dispatcher.targets,
-                },
-                c.features
-                    .BoundaryEventDispatchTracksNodeRemovalEnabled(),
-                &target,
-            );
-            Ok(())
-        });
-    }
     pub fn UpdateSelectionForMouseDrag<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithSelection((), |s| {
@@ -599,13 +542,6 @@ impl PageMouseEventManagerOperations {
                 &drag,
                 c.dispatcher.units.event_dispatch.clock.as_ref(),
             );
-            Ok(())
-        });
-    }
-    pub fn MarkHoverStateDirty<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.Mouse().MarkHoverStateDirty(&c.view);
             Ok(())
         });
     }

@@ -577,6 +577,20 @@ pub trait EventHandlerFrame<'scope> {
     fn IsAttached(&self) -> bool;
     fn IsOutermostMainFrame(&self) -> bool;
     fn IsDescendantOf(&self, frame: &Rc<dyn EventHandlerFrame<'scope> + 'scope>) -> bool;
+    /// node.GetDocument().GetFrame() for a node of any local frame.
+    fn NodeFrame(&self, node: &NodeRef) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
+    /// DynamicTo<LocalFrame>(Tree().Parent()).
+    fn ParentLocalFrame(&self) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
+    /// DeprecatedLocalOwner(): the frame's owner element in its parent.
+    fn OwnerElement(&self) -> Option<NodeRef>;
+    /// DynamicTo<LocalFrame>(To<HTMLFrameOwnerElement>(node).ContentFrame()).
+    fn ContentFrameForOwner(
+        &self,
+        node: &NodeRef,
+    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
+    /// The touch-adjustment scales (event_handler.cc:1706-1749): the device
+    /// scale factor, the inspector's emulation scale and the page scale.
+    fn TouchAdjustmentScales(&self) -> (f32, f32, f32);
     fn HasClient(&self) -> bool;
     fn SetMouseCapture(&self, capture: bool);
     fn SetSequentialFocusNavigationStartingPoint(&self, node: NodeRef);
@@ -927,6 +941,10 @@ pub trait LocalFrameDOMDispatch {
     fn HoverElement(&self) -> Option<NodeRef>;
     /// Document::GetActiveElement() is not null (document.h active_element_).
     fn HasActiveElement(&self) -> bool;
+    /// The Document's tree relations (Node::parentNode,
+    /// ParentOrShadowHostElement, IsShadowIncludingInclusiveAncestorOf) over
+    /// the EventTargets the managers retain.
+    fn NodeRelations(&self) -> &dyn super::mouse_event_manager::MouseRemovalNodeRelations;
 }
 
 /// The frame's dispatcher bound to the current input: its DOM dispatch and

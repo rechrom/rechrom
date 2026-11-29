@@ -2437,6 +2437,10 @@ fn Floored(point: PointF) -> PointF {
 pub(crate) use interaction_event_dispatch::core::events::pointer_event_factory::PointerTypeName;
 
 impl MouseEventManagerState {
+    // Source: mouse_event_manager.cc:432-435 (the caller asserts the local root).
+    pub fn MarkHoverStateDirty(&self) {
+        self.hover_state_dirty_.set(true);
+    }
     // Source: mouse_event_manager.cc:659-661
     pub fn IsMousePositionUnknown(&self) -> bool {
         self.is_mouse_position_unknown_.get()

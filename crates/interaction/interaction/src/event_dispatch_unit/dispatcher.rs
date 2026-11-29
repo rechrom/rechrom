@@ -575,6 +575,40 @@ impl crate::core::input::mouse_event_manager::MouseRemovalNodeRelations
     }
 }
 
+/// The frame Document's node relations the removal notifications read, each
+/// over the live Document at the call.
+impl crate::core::input::mouse_event_manager::MouseRemovalNodeRelations
+    for EventDispatcher<'_, '_>
+{
+    fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
+        self.WithNodeRelations(|relations| relations.ParentNode(node))
+    }
+    fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
+        self.WithNodeRelations(|relations| relations.ParentOrShadowHostElement(node))
+    }
+    fn IsElement(&self, node: &EventTargetRef) -> bool {
+        self.WithNodeRelations(|relations| relations.IsElement(node))
+    }
+    fn IsShadowIncludingInclusiveAncestorOf(
+        &self,
+        ancestor: &EventTargetRef,
+        node: &EventTargetRef,
+    ) -> bool {
+        self.WithNodeRelations(|relations| {
+            relations.IsShadowIncludingInclusiveAncestorOf(ancestor, node)
+        })
+    }
+}
+impl EventDispatcher<'_, '_> {
+    fn WithNodeRelations<T>(
+        &self,
+        read: impl FnOnce(&dyn crate::core::input::mouse_event_manager::MouseRemovalNodeRelations) -> T,
+    ) -> T {
+        let owner = self.document.borrow();
+        read(&MouseRemovalRelations { document: owner.GetDocument(), targets: &self.targets })
+    }
+}
+
 /// ◇ SynchronousMutationObserver of one frame's Document
 /// (core/dom/synchronous_mutation_observer.h): the Document's removal
 /// notifications fan out to the frame's units in Chromium's order. The frame
@@ -2537,6 +2571,9 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
     }
     fn HasActiveElement(&self) -> bool {
         self.units.state.borrow().pressed_node_id.is_some()
+    }
+    fn NodeRelations(&self) -> &dyn crate::core::input::mouse_event_manager::MouseRemovalNodeRelations {
+        self
     }
 }
 
