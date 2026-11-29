@@ -246,6 +246,9 @@ impl<'scope> EventHandlerFrame<'scope>
     fn SetMouseCapture(&self, capture: bool) {
         self.input.SetMouseCapture(capture);
     }
+    fn EventTarget(&self, node: &NodeRef) -> Option<EventTargetRef> {
+        self.nodes.EventTarget(node)
+    }
     fn SetSequentialFocusNavigationStartingPoint(&self, node: NodeRef) {
         let target = self
             .nodes
@@ -556,6 +559,18 @@ impl EventHandlerHitTest for PageEventHandlerHitTest<'_> {
         scrollbar: &Rc<dyn EventHandlerScrollbar>,
     ) -> Option<interaction_hit_testing::core::layout::hit_test_result::ScrollbarRef> {
         self.controls.HitTestScrollbar(scrollbar)
+    }
+    fn EnclosingLayerResizer(
+        &self,
+        node: &NodeRef,
+    ) -> Option<Rc<dyn crate::core::input::pointer_event_manager::PointerResizeArea>> {
+        self.controls.EnclosingLayerScrollableArea(node.DOMNodeId()?)
+    }
+    fn ConvertFromRootFrame(&self, point: gfx::Point) -> gfx::Point {
+        let converted = self
+            .coordinates
+            .ConvertPointFromRootFrame(gfx::PointF::new(point.x() as f32, point.y() as f32));
+        gfx::Point::new(converted.x().round() as i32, converted.y().round() as i32)
     }
     fn UpdateHoverActiveState(
         &self,

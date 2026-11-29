@@ -64,6 +64,10 @@ use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEve
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 use interaction_input::public::common::input::web_pointer_properties::Button;
+use interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting;
+use interaction_scrolling::core::input::scroll_manager::{
+    ResizePaintLayer, ResizeScrollableArea, ResizeScrollableAreaRef, ScrollManager,
+};
 
 /// Blink's Node (Member<Node>, Member<Element>) as EventHandler holds it:
 /// interaction_hit_testing's concrete node over the live DOM owner.
@@ -388,9 +392,11 @@ pub struct EventHandlerMembers<'scope> {
     pub selection_controller: Rc<dyn EventHandlerSelection + 'scope>,
     pub timers: Rc<EventHandlerTimers>,
     pub event_handler_registry: Rc<dyn EventHandlerRegistry + 'scope>,
-    pub scroll_manager: Rc<dyn EventHandlerScrollPort + 'scope>,
+    pub scroll_manager: Rc<ScrollManager>,
     pub mouse_event_manager: Rc<dyn EventHandlerMouse + 'scope>,
-    pub mouse_wheel_event_manager: Rc<dyn EventHandlerWheel + 'scope>,
+    /// EventHandler's scroll slice (interaction_scrolling), which owns
+    /// mouse_wheel_event_manager_ over the same ScrollManager.
+    pub scroll_routing: Rc<EventHandlerScrollRouting>,
     pub keyboard_event_manager: Rc<dyn EventHandlerKeyboard + 'scope>,
     pub pointer_event_manager: Rc<dyn EventHandlerPointer<'scope> + 'scope>,
     pub gesture_manager: Rc<dyn EventHandlerGesture + 'scope>,
@@ -413,22 +419,44 @@ pub trait EventHandlerGesture {
     fn GestureContextMenuDeferred(&self) -> bool;
     fn ResetLongTapContextMenuStates(&self);
 }
-pub trait EventHandlerWheel {
-    fn Clear(&self);
-    fn ElementRemoved(&self, target: &NodeRef);
+// ScrollManager::SetResizeScrollableArea takes the PaintLayer and its
+// ScrollableArea (scroll_manager.h); the hit node's enclosing layer resizer
+// (PointerResizeArea, the LayoutBox's PaintLayerScrollableArea) stands for both.
+struct ResizeLayer(ResizeScrollableAreaRef);
+impl ResizePaintLayer for ResizeLayer {
+    fn ScrollableArea(&self) -> Option<ResizeScrollableAreaRef> {
+        Some(self.0.clone())
+    }
 }
-
-// Source: event_handler.cc:339,935-940,985-986,1182-1183,1341.
-// Every operation forwards to the same source ScrollManager; scroll policy is
-// not duplicated in EventHandler.
-pub trait EventHandlerScrollPort {
-    fn Clear(&self);
-    fn MiddleClickAutoscrollInProgress(&self) -> bool;
-    fn StopMiddleClickAutoscroll(&self);
-    fn InResizeMode(&self) -> bool;
-    fn Resize(&self, event: &WebMouseEvent);
-    fn TrySetResizeScrollableArea(&self, result: &HitTestResult, event: &WebMouseEvent) -> bool;
-    fn ClearResizeScrollableArea(&self, destroyed: bool);
+struct ResizeArea(Rc<dyn super::pointer_event_manager::PointerResizeArea>);
+struct ResizeTransform(foundation::gfx::Transform);
+impl super::pointer_event_manager::PointerResizeTransform for ResizeTransform {
+    fn Transform(&self) -> &foundation::gfx::Transform {
+        &self.0
+    }
+}
+impl ResizeScrollableArea for ResizeArea {
+    fn InResizeMode(&self) -> bool {
+        self.0.InResizeMode()
+    }
+    fn SetInResizeMode(&self, value: bool) {
+        self.0.SetInResizeMode(value);
+    }
+    fn Resize(&self, position: foundation::gfx::Point, transform: &foundation::gfx::Transform) {
+        self.0.Resize(
+            foundation::gfx::PointF::new(position.x() as f32, position.y() as f32),
+            &ResizeTransform(transform.clone()),
+        );
+    }
+    fn InitializeResizeTransform(&self, position: foundation::gfx::Point) -> foundation::gfx::Transform {
+        self.0
+            .InitializeResizeTransform(foundation::gfx::PointF::new(
+                position.x() as f32,
+                position.y() as f32,
+            ))
+            .Transform()
+            .clone()
+    }
 }
 
 // Source: event_handler.cc:1000,1338-1339,2583.
@@ -639,6 +667,14 @@ pub trait EventHandlerHitTest {
         &self,
         scrollbar: &Rc<dyn EventHandlerScrollbar>,
     ) -> Option<interaction_hit_testing::core::layout::hit_test_result::ScrollbarRef>;
+    // Source: event_handler.cc:992-995: the node's LayoutObject's
+    // EnclosingLayer()'s ScrollableArea, for its resize control.
+    fn EnclosingLayerResizer(
+        &self,
+        node: &NodeRef,
+    ) -> Option<Rc<dyn super::pointer_event_manager::PointerResizeArea>>;
+    // LocalFrameView::ConvertFromRootFrame(gfx::Point).
+    fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::gfx::Point;
     fn UpdateHoverActiveState(
         &self,
         active: bool,
@@ -690,6 +726,8 @@ pub trait EventHandlerFrame<'scope> {
     fn HasClient(&self) -> bool;
     fn SetMouseCapture(&self, capture: bool);
     fn SetSequentialFocusNavigationStartingPoint(&self, node: NodeRef);
+    /// The EventTarget dispatch names for one of this frame's nodes.
+    fn EventTarget(&self, node: &NodeRef) -> Option<EventTargetRef>;
     fn ShouldDiscardEventTargetingFrame(&self, event: &WebMouseEvent) -> bool;
     fn ShouldDiscardGestureEventTargetingFrame(
         &self,
@@ -976,9 +1014,9 @@ pub struct EventHandler<'scope> {
     hover_timer_: Rc<EventHandlerTimer>,
     cursor_update_timer_: Rc<EventHandlerTimer>,
     event_handler_registry_: Rc<dyn EventHandlerRegistry + 'scope>,
-    scroll_manager_: Rc<dyn EventHandlerScrollPort + 'scope>,
+    scroll_manager_: Rc<ScrollManager>,
     mouse_event_manager_: Rc<dyn EventHandlerMouse + 'scope>,
-    mouse_wheel_event_manager_: Rc<dyn EventHandlerWheel + 'scope>,
+    scroll_routing_: Rc<EventHandlerScrollRouting>,
     keyboard_event_manager_: Rc<dyn EventHandlerKeyboard + 'scope>,
     pointer_event_manager_: Rc<dyn EventHandlerPointer<'scope> + 'scope>,
     gesture_manager_: Rc<dyn EventHandlerGesture + 'scope>,
@@ -1163,7 +1201,7 @@ impl<'scope> EventHandler<'scope> {
             event_handler_registry,
             scroll_manager,
             mouse_event_manager,
-            mouse_wheel_event_manager,
+            scroll_routing,
             keyboard_event_manager,
             pointer_event_manager,
             gesture_manager,
@@ -1178,7 +1216,7 @@ impl<'scope> EventHandler<'scope> {
             event_handler_registry_: event_handler_registry,
             scroll_manager_: scroll_manager,
             mouse_event_manager_: mouse_event_manager,
-            mouse_wheel_event_manager_: mouse_wheel_event_manager,
+            scroll_routing_: scroll_routing,
             keyboard_event_manager_: keyboard_event_manager,
             pointer_event_manager_: pointer_event_manager,
             gesture_manager_: gesture_manager,
@@ -1211,7 +1249,7 @@ impl<'scope> EventHandler<'scope> {
         self.scroll_manager_.Clear();
         self.gesture_manager_.Clear();
         self.mouse_event_manager_.Clear();
-        self.mouse_wheel_event_manager_.Clear();
+        self.scroll_routing_.ClearMouseWheelEventManager();
         self.state_.ClearAfterManagers();
     }
 
@@ -1401,9 +1439,7 @@ impl<'scope> EventHandler<'scope> {
             result,
             WebInputEventResult::kNotHandled | WebInputEventResult::kHandledSuppressed
         ) && self.frame_.HitTesting().HasView()
-            && self
-                .scroll_manager_
-                .TrySetResizeScrollableArea(&mev.result, event)
+            && self.TrySetResizeScrollableArea(&mev.result, event)
         {
             return WebInputEventResult::kHandledSystem;
         }
@@ -1447,6 +1483,34 @@ impl<'scope> EventHandler<'scope> {
             }
         }
         result
+    }
+
+    // Source: event_handler.cc:992-1000: a press over the enclosing layer's
+    // resizer starts a resize.
+    fn TrySetResizeScrollableArea(&self, result: &HitTestResult, event: &WebMouseEvent) -> bool {
+        let Some(node) = result.InnerNode() else {
+            return false;
+        };
+        let hit = self.frame_.HitTesting();
+        let Some(area) = hit.EnclosingLayerResizer(node) else {
+            return false;
+        };
+        let position = event.PositionInRootFrame();
+        let position = hit.ConvertFromRootFrame(foundation::gfx::Point::new(
+            position.x().floor() as i32,
+            position.y().floor() as i32,
+        ));
+        if !area.IsAbsolutePointInResizeControl(foundation::gfx::PointF::new(
+            position.x() as f32,
+            position.y() as f32,
+        )) {
+            return false;
+        }
+        self.scroll_manager_.SetResizeScrollableArea(
+            &ResizeLayer(Rc::new(ResizeArea(area))),
+            position,
+        );
+        true
     }
 
     // Source: event_handler.cc:1035-1060.
@@ -1857,7 +1921,11 @@ impl<'scope> EventHandler<'scope> {
         if !StatePreservingAtomicMoveInProgress(target) {
             self.pointer_event_manager_.ElementRemoved(target);
         }
-        self.mouse_wheel_event_manager_.ElementRemoved(target);
+        let target = self
+            .frame_
+            .EventTarget(target)
+            .expect("wheel removal retains canonical target identity");
+        self.scroll_routing_.WheelElementRemoved(Some(&target));
     }
 
     // Source: event_handler.cc:1650-1652.

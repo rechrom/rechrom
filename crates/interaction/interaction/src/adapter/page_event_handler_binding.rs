@@ -66,9 +66,6 @@ use super::{
         PageEventHandlerFrame, PageEventHandlerFrameRegistry, PageEventHandlerFrameServices,
         PageEventHandlerHitTest, PageEventHandlerNodes, RequiredEventHandlerPort,
     },
-    page_event_handler_services::{
-        PageEventHandlerResizeCoordinates, PageEventHandlerScroll, PageEventHandlerWheel,
-    },
     page_keyboard_event_manager::PageEventHandlerKeyboard,
 };
 use crate::core::frame::web_frame_widget_impl::{
@@ -239,18 +236,6 @@ impl InteractionWheelInput for WheelInput<'_> {
         Ok(input)
     }
 }
-struct ResizeCoordinates(Rc<dyn PageEventHandlerCoordinates>);
-impl PageEventHandlerResizeCoordinates for ResizeCoordinates {
-    fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::gfx::Point {
-        let converted = self
-            .0
-            .ConvertPointFromRootFrame(foundation::gfx::PointF::new(
-                point.x() as f32,
-                point.y() as f32,
-            ));
-        foundation::gfx::Point::new(converted.x().round() as i32, converted.y().round() as i32)
-    }
-}
 
 type Pointer<'scope> =
     super::page_event_dispatcher::event_handler_pointer::PageEventHandlerPointer<'scope, 'scope>;
@@ -407,12 +392,6 @@ impl<'scope> BindingRegistry<'scope> {
             nodes.clone(),
             stage.units.focus.focus_navigation.borrow().clone(),
         );
-        let scroll_adapter = PageEventHandlerScroll::new(
-            &scroll,
-            pointer_binding.controls.clone(),
-            Rc::new(ResizeCoordinates(source.embedding.Coordinates())),
-        );
-        let wheel_adapter = PageEventHandlerWheel::new(routing.clone(), nodes.clone());
         let targeting = Targeting::new(
             &dispatcher,
             owners,
@@ -440,9 +419,9 @@ impl<'scope> BindingRegistry<'scope> {
             event_handler_registry: local_root_source
                 .interaction
                 .NativeDispatchState(&local_root_source.document),
-            scroll_manager: scroll_adapter,
+            scroll_manager: scroll.ScrollManager(),
             mouse_event_manager: managers.clone(),
-            mouse_wheel_event_manager: wheel_adapter,
+            scroll_routing: routing.clone(),
             keyboard_event_manager: keyboard.clone(),
             pointer_event_manager: pointer.clone(),
             gesture_manager: managers.clone(),
