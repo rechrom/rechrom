@@ -47,7 +47,6 @@ pub(super) struct NativeEventHandlerHostState {
     pub layout_shift_trackers: RefCell<HashMap<u64, Rc<dyn LayoutShiftInputTracker>>>,
     pub accessibility_caches: RefCell<HashMap<u64, Rc<dyn TouchAccessibilityCache>>>,
     pub system_cursor_size_dip: Cell<Option<interaction::core::input::event_handler_cursor::SizeF>>,
-    pub cursor: RefCell<Cursor>,
     pub autofill_clients: RefCell<HashMap<u64, Rc<dyn AutofillInputClient>>>,
     pub record_replay_clients: RefCell<HashMap<u64, Rc<dyn RecordReplayInputClient>>>,
     pub prescient_networking: RefCell<HashMap<u64, Rc<dyn PrescientNetworking>>>,
@@ -683,10 +682,7 @@ impl NativeEventHandlerChrome {
             )))
         });
         if let Some(cursor) = cursor {
-            if *page.native_event_handler_host.cursor.borrow() != cursor {
-                *page.native_event_handler_host.cursor.borrow_mut() = cursor.clone();
-                page.client.borrow_mut().DidChangeCursor(cursor);
-            }
+            page.interaction_engine.HitTesting().SetCursor(cursor);
         }
     }
 }

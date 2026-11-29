@@ -93,8 +93,7 @@ impl AutoscrollFrame for MiddleClickFrame {
         };
         let page = self.Page();
         let cursor = interaction::Cursor::Standard(kind);
-        *page.native_event_handler_host.cursor.borrow_mut() = cursor.clone();
-        page.client.borrow_mut().DidChangeCursor(cursor);
+        page.interaction_engine.HitTesting().ForceCursor(cursor);
     }
     fn SystemAutoscrollStart(
         &self,

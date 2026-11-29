@@ -8,6 +8,7 @@
 pub mod adapter;
 pub mod core;
 pub mod engine;
+pub mod hit_testing_unit;
 
 pub use engine::{
     DispatchHost, InteractionEngine, InteractionFrameId, InteractionMutation, NoScriptDispatchHost,

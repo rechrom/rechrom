@@ -2932,6 +2932,16 @@ impl PageState {
             programmatic_scroll_animators: Default::default(),
         });
         state.InstallProgrammaticScroll();
+        // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
+        let cursor_state = Rc::downgrade(&state);
+        state
+            .interaction_engine
+            .HitTesting()
+            .SetCursorSink(Rc::new(move |cursor| {
+                if let Some(state) = cursor_state.upgrade() {
+                    state.client.borrow_mut().DidChangeCursor(cursor);
+                }
+            }));
         // ChromeClientImpl: the engine's ChromeClient effects reach the
         // embedder's PageClient as they are emitted.
         let chrome_state = Rc::downgrade(&state);
@@ -7301,7 +7311,7 @@ impl Page {
         }
     }
     pub fn Cursor(&self) -> Cursor {
-        self.state.native_event_handler_host.cursor.borrow().clone()
+        self.state.interaction_engine.HitTesting().CurrentCursor()
     }
     /// Platform/default-locale and WebPreferences inputs for the frame's
     /// editing behavior. Neither value is derived from author document state.
@@ -7606,10 +7616,7 @@ impl Page {
         // The embedding restores the active Page's current cursor when routing
         // changes between toolbar/content. Re-hit-testing a forced mouse move
         // must not turn an unchanged cursor value into another host event.
-        if cursor != *self.state.native_event_handler_host.cursor.borrow() {
-            *self.state.native_event_handler_host.cursor.borrow_mut() = cursor.clone();
-            self.state.client.borrow_mut().DidChangeCursor(cursor);
-        }
+        self.state.interaction_engine.HitTesting().SetCursor(cursor);
     }
     pub fn URL(&self) -> &str {
         self.loader_engine.CurrentURL()

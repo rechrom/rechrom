@@ -112,11 +112,17 @@ impl DispatchHost for NoScriptDispatchHost {
 pub struct InteractionEngine {
     frames: RefCell<Vec<(InteractionFrameId, Interaction<'static>)>>,
     output: interaction_output::OutputUnit,
+    hit_testing: crate::hit_testing_unit::HitTestingUnit,
 }
 
 impl InteractionEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// ◆ HitTestingUnit: what is under the pointer, and the cursor it shows.
+    pub fn HitTesting(&self) -> &crate::hit_testing_unit::HitTestingUnit {
+        &self.hit_testing
     }
 
     /// ◆ OutputUnit: everything that leaves the engine.
