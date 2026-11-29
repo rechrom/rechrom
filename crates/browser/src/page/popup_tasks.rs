@@ -12,7 +12,7 @@ use interaction::adapter::page_event_dispatcher::pointer_dom_effects::{
     InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices, PopupTask,
 };
 use interaction::adapter::page_event_handler_services::{
-    EventHandlerTimerKind, EventHandlerTimerTask, PageEventHandlerTimerServices,
+    EventHandlerTaskRunner, EventHandlerTimerKind, EventHandlerTimerTask,
 };
 use std::time::{Duration, Instant};
 
@@ -232,7 +232,7 @@ impl NativeEventHandlerTimerServices {
         }
     }
 }
-impl PageEventHandlerTimerServices for NativeEventHandlerTimerServices {
+impl EventHandlerTaskRunner for NativeEventHandlerTimerServices {
     fn Stop(&self, kind: EventHandlerTimerKind) {
         if let Some(task) = self.active[Self::Index(kind)].take() {
             if let Some(page) = self

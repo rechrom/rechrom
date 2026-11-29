@@ -8,7 +8,7 @@ use super::{
     page_event_handler_frame::{PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient},
     page_event_handler_hit_test::{PageEventHandlerCoordinates, PageEventHandlerHitTestLifecycle},
     page_event_handler_node::{PageEventHandlerAtomicMoveState, PageEventHandlerNodeGeometry},
-    page_event_handler_services::PageEventHandlerTimerServices,
+    page_event_handler_services::EventHandlerTaskRunner,
 };
 
 /// Durable scalar and geometry connections to the embedding's live frame.
@@ -27,7 +27,7 @@ pub trait PageEventHandlerEmbedding {
         &self,
     ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollFrame>>;
     fn Host(&self) -> Rc<dyn InteractionHost>;
-    fn Timers(&self) -> Rc<dyn PageEventHandlerTimerServices>;
+    fn Timers(&self) -> Rc<dyn EventHandlerTaskRunner>;
     fn InputWidgetScale(&self) -> f32;
     fn PageActive(&self) -> bool;
     fn CursorVisible(&self) -> Option<bool>;
@@ -42,7 +42,6 @@ pub struct PageEventHandlerSource {
     pub(super) document: crate::InteractionDocument,
     pub(super) embedding: Rc<dyn PageEventHandlerEmbedding>,
     pub(super) nodes: RefCell<Option<Rc<super::page_event_handler_node::PageEventHandlerNodes>>>,
-    pub(super) widget_keyboard: Rc<crate::core::frame::web_frame_widget_impl::WidgetKeyboardState>,
 }
 
 use super::{
@@ -65,22 +64,22 @@ use super::{
         },
         DispatchEventResult, EventDispatcher,
     },
-    page_event_handler_factory::{PageEventHandlerFactory, PageEventHandlerManagers},
     page_event_handler_frame::{
         PageEventHandlerFrame, PageEventHandlerFrameRegistry, PageEventHandlerFrameServices,
     },
     page_event_handler_hit_test::{PageEventHandlerHitResult, PageEventHandlerHitTest},
     page_event_handler_node::{PageEventHandlerNodes, RequiredEventHandlerPort},
     page_event_handler_services::{
-        EventHandlerTimerKind, PageEventHandlerResizeCoordinates, PageEventHandlerScroll,
-        PageEventHandlerTimer, PageEventHandlerWheel,
+        PageEventHandlerResizeCoordinates, PageEventHandlerScroll, PageEventHandlerWheel,
     },
     page_keyboard_event_manager::PageEventHandlerKeyboard,
 };
 use crate::core::frame::web_frame_widget_impl::{
     FocusedPluginKeyboardState, WidgetKeyboardContext, WidgetKeyboardState,
 };
-use crate::core::input::event_handler::{EventHandler, EventHandlerFrame, EventHandlerTimerTask};
+use crate::core::input::event_handler::{
+    EventHandler, EventHandlerFrame, EventHandlerMembers, EventHandlerTimerTask,
+};
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
 use interaction_input::public::common::input::web_mouse_wheel_event::WebMouseWheelEvent;
 use interaction_input::public::common::input::{
@@ -361,31 +360,17 @@ impl<'scope> BindingRegistry<'scope> {
         };
         let registry: Rc<dyn PageEventHandlerFrameRegistry<'scope> + 'scope> =
             self.self_.upgrade().expect("live input registry");
-        let timers = source.embedding.Timers();
+        // The frame's EventHandler identity and timers were constructed once
+        // with its EventHandlingUnit entry; this binding only lends them.
         let state = owners.EventHandlerState();
-        let hover_timer = PageEventHandlerTimer::new(
-            timers.clone(),
-            EventHandlerTimerKind::Hover,
-            state.clone(),
-            identity.clone(),
-        );
-        let cursor_timer = PageEventHandlerTimer::new(
-            timers.clone(),
-            EventHandlerTimerKind::CursorUpdate,
-            state.clone(),
-            identity.clone(),
-        );
-        let active_timer = PageEventHandlerTimer::new(
-            timers,
-            EventHandlerTimerKind::ActiveInterval,
-            state.clone(),
-            identity.clone(),
-        );
+        let timers = stage.units.event_handling.Timers().ok_or_else(|| {
+            InteractionError::SourceInput("EventHandler timers are not bound".into())
+        })?;
         let hover = Rc::new(PageEventHandlerDocumentState::new(
             dispatcher.clone(),
             nodes.clone(),
             state.clone(),
-            Some(active_timer.clone()),
+            Some(timers.active_interval.clone()),
             source.embedding.FrameDomain(),
             registry.clone(),
         )?);
@@ -466,28 +451,23 @@ impl<'scope> BindingRegistry<'scope> {
                 .NativeFrameSource(&local_root_identity)
                 .ok_or(InteractionError::DetachedFrame)?
         };
-        let factory = PageEventHandlerFactory::new(
-            PageEventHandlerManagers {
-                selection: managers.clone(),
-                hover_timer,
-                cursor_timer,
-                registry: local_root_source
-                    .interaction
-                    .NativeDispatchState(&local_root_source.document),
-                scroll: scroll_adapter,
-                mouse: managers.clone(),
-                wheel: wheel_adapter,
-                keyboard: keyboard.clone(),
-                pointer: pointer.clone(),
-                gesture: managers.clone(),
-                active_timer,
-                targeting: targeting.clone(),
-            },
-            Rc::ptr_eq(
-                identity,
-                &source.embedding.FrameDomain().LocalFrameRootIdentity(),
-            ),
-        );
+        // Source: event_handler.cc:269-302, in member order. A child frame
+        // shares its local root's EventHandlerRegistry (the constructor's
+        // IsLocalRoot() branch).
+        let members = EventHandlerMembers {
+            selection_controller: managers.clone(),
+            timers,
+            event_handler_registry: local_root_source
+                .interaction
+                .NativeDispatchState(&local_root_source.document),
+            scroll_manager: scroll_adapter,
+            mouse_event_manager: managers.clone(),
+            mouse_wheel_event_manager: wheel_adapter,
+            keyboard_event_manager: keyboard.clone(),
+            pointer_event_manager: pointer.clone(),
+            gesture_manager: managers.clone(),
+            gesture_targeting: targeting.clone(),
+        };
         let middle_click_frame = source.embedding.MiddleClickAutoscrollFrame();
         // Blink's middle-click controller belongs to Page, including events
         // entering a child Frame. Reuse the local-root's retained state.
@@ -517,7 +497,7 @@ impl<'scope> BindingRegistry<'scope> {
             hit,
             nodes.clone(),
             source.document.clone(),
-            &factory,
+            members,
             state,
         )?;
         if let Some(middle_click_frame) = middle_click_frame {
@@ -565,7 +545,12 @@ impl<'scope> BindingRegistry<'scope> {
                 registry: self.self_.clone(),
                 domain: source.embedding.FrameDomain(),
                 host: source.embedding.Host(),
-                state: local_root_source.widget_keyboard.clone(),
+                state: local_root_source
+                    .interaction
+                    .units
+                    .event_handling
+                    .widget_keyboard
+                    .clone(),
             }),
             wheel: Some(wheel.clone()),
             input_method: Some(Rc::new(NativeInputMethodBinding(dispatcher.clone()))),

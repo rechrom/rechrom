@@ -16,7 +16,6 @@ pub mod page_element_focusability;
 pub mod page_event;
 pub mod page_event_dispatcher;
 pub mod page_event_handler_binding;
-pub mod page_event_handler_factory;
 pub mod page_event_handler_frame;
 pub mod page_event_handler_hit_test;
 pub mod page_event_handler_node;

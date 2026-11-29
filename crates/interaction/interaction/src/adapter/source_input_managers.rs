@@ -77,12 +77,11 @@ use crate::core::input::{
 /// These are the original source state owners, not snapshots for cursor reads.
 /// Full source managers accept these same Rc values in their WithState
 /// constructors when their dispatch/default services are connected.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct ResidentCursorOwners {
-    /// The complete handler identity is initialized on first source binding and
-    /// retained alongside the original cursor-visible owner across events.
-    event_handler_state:
-        Rc<RefCell<Option<Rc<crate::core::input::event_handler::EventHandlerState>>>>,
+    /// EventHandler's retained identity, constructed with the frame's
+    /// EventHandlingUnit entry around the cursor-visible owner below.
+    event_handler_state: Rc<crate::core::input::event_handler::EventHandlerState>,
     pub drag_target: Rc<crate::core::input::event_handler_drag::EventHandlerDragState>,
     pub drag: Rc<interaction_default::core::page::drag_controller::DragController>,
     pub autoscroll:
@@ -100,16 +99,34 @@ pub struct ResidentCursorOwners {
     pub gesture_target: Rc<super::page_event_dispatcher::gesture_input::GestureTargetState>,
 }
 
+impl Default for ResidentCursorOwners {
+    fn default() -> Self {
+        let event_handler = Rc::new(EventHandlerCursorState::default());
+        Self {
+            event_handler_state:
+                crate::core::input::event_handler::EventHandlerState::WithCursorState(
+                    event_handler.clone(),
+                ),
+            drag_target: Default::default(),
+            drag: Default::default(),
+            autoscroll: Default::default(),
+            autoscroll_services: Default::default(),
+            event_handler,
+            mouse: Default::default(),
+            selection: Default::default(),
+            keyboard: Default::default(),
+            pointer: Default::default(),
+            touch: Default::default(),
+            pointer_frame: Default::default(),
+            gesture: Default::default(),
+            gesture_target: Default::default(),
+        }
+    }
+}
+
 impl ResidentCursorOwners {
     pub fn EventHandlerState(&self) -> Rc<crate::core::input::event_handler::EventHandlerState> {
-        let mut state = self.event_handler_state.borrow_mut();
-        state
-            .get_or_insert_with(|| {
-                crate::core::input::event_handler::EventHandlerState::WithCursorState(
-                    self.event_handler.clone(),
-                )
-            })
-            .clone()
+        self.event_handler_state.clone()
     }
 
     /// Scroll/autoscroll and capture facts must come from live source owners.

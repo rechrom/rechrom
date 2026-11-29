@@ -112,6 +112,7 @@ impl DispatchHost for NoScriptDispatchHost {
 pub struct InteractionEngine {
     frames: RefCell<Vec<(InteractionFrameId, Interaction<'static>)>>,
     output: interaction_output::OutputUnit,
+    event_handling: crate::event_handling_unit::EventHandlingUnit,
     hit_testing: crate::hit_testing_unit::HitTestingUnit,
     focus: crate::focus_unit::FocusUnit,
     editing: crate::editing_unit::EditingUnit,
@@ -121,6 +122,11 @@ pub struct InteractionEngine {
 impl InteractionEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// ◆ EventHandlingUnit: each frame's EventHandler owners.
+    pub fn EventHandling(&self) -> &crate::event_handling_unit::EventHandlingUnit {
+        &self.event_handling
     }
 
     /// ◆ ScrollingUnit: each frame's programmatic scroll animators.
@@ -152,6 +158,8 @@ impl InteractionEngine {
     /// LocalFrame::Init / DocumentLoader::InstallNewDocument: the frame's
     /// document is ready for input.
     pub fn AttachFrame(&self, frame: InteractionFrameId, interaction: Interaction<'static>) {
+        self.event_handling
+            .AttachFrame(frame, interaction.FrameEventHandling());
         self.editing.AttachFrame(frame, interaction.FrameEditing());
         let mut frames = self.frames.borrow_mut();
         frames.retain(|(id, _)| *id != frame);
@@ -161,6 +169,7 @@ impl InteractionEngine {
     /// LocalFrame::Detach.
     pub fn DetachFrame(&self, frame: &InteractionFrameId) {
         self.frames.borrow_mut().retain(|(id, _)| id != frame);
+        self.event_handling.DetachFrame(*frame);
         self.editing.DetachFrame(*frame);
         self.scrolling.DetachFrame(*frame);
     }

@@ -231,14 +231,92 @@ pub fn HandleLastScrollbarMouseMove(
     false
 }
 
-// Source: event_handler.cc:273-276,299-302,327-330,2384-2403.
-// The embedding supplies task-runner timers. No clock or event pump is owned
-// by the translated manager.
-pub trait EventHandlerTimer {
-    fn Stop(&self);
-    fn IsActive(&self) -> bool;
-    fn StartOneShotMilliseconds(&self, milliseconds: u32);
-    fn StartOneShotMicroseconds(&self, microseconds: u64);
+// Source: event_handler.h:441-443 (HeapTaskRunnerTimer<EventHandler>
+// hover_timer_, cursor_update_timer_, active_interval_timer_);
+// event_handler.cc:273-276,299-302,327-330,2384-2403.
+// LocalFrame::GetTaskRunner(TaskType::kUserInteraction) is the embedding's
+// ordered task runner: it holds the cancellable token and delivers the task
+// back as InteractionMutation::EventHandlerTimer. No clock or event pump is
+// owned by the translated EventHandler.
+pub trait EventHandlerTaskRunner {
+    fn Stop(&self, timer: EventHandlerTimerKind);
+    fn IsActive(&self, timer: EventHandlerTimerKind) -> bool;
+    fn StartOneShot(&self, task: EventHandlerTimerTask, delay: std::time::Duration);
+}
+
+/// One of EventHandler's three task-runner timers, constructed once with the
+/// frame's EventHandler owners. Stopping or restarting it advances the
+/// retained generation, so a delivery posted before is discarded.
+pub struct EventHandlerTimer {
+    task_runner: Rc<dyn EventHandlerTaskRunner>,
+    kind: EventHandlerTimerKind,
+    state: Rc<EventHandlerState>,
+    frame_identity: Rc<()>,
+}
+impl EventHandlerTimer {
+    pub fn new(
+        task_runner: Rc<dyn EventHandlerTaskRunner>,
+        kind: EventHandlerTimerKind,
+        state: Rc<EventHandlerState>,
+        frame_identity: Rc<()>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            task_runner,
+            kind,
+            state,
+            frame_identity,
+        })
+    }
+    pub fn Stop(&self) {
+        self.state.InvalidateTimer(self.kind);
+        self.task_runner.Stop(self.kind);
+    }
+    pub fn IsActive(&self) -> bool {
+        self.task_runner.IsActive(self.kind)
+    }
+    pub fn StartOneShotMilliseconds(&self, milliseconds: u32) {
+        self.task_runner.StartOneShot(
+            self.state
+                .NextTimerTask(self.frame_identity.clone(), self.kind),
+            std::time::Duration::from_millis(milliseconds.into()),
+        );
+    }
+    pub fn StartOneShotMicroseconds(&self, microseconds: u64) {
+        self.task_runner.StartOneShot(
+            self.state
+                .NextTimerTask(self.frame_identity.clone(), self.kind),
+            std::time::Duration::from_micros(microseconds),
+        );
+    }
+}
+
+/// EventHandler's timers in member order (event_handler.cc:273-276,299-302),
+/// constructed once per frame Document by the EventHandlingUnit.
+pub struct EventHandlerTimers {
+    pub hover: Rc<EventHandlerTimer>,
+    pub cursor_update: Rc<EventHandlerTimer>,
+    pub active_interval: Rc<EventHandlerTimer>,
+}
+impl EventHandlerTimers {
+    pub fn new(
+        task_runner: Rc<dyn EventHandlerTaskRunner>,
+        state: &Rc<EventHandlerState>,
+        frame_identity: &Rc<()>,
+    ) -> Self {
+        let timer = |kind| {
+            EventHandlerTimer::new(
+                task_runner.clone(),
+                kind,
+                state.clone(),
+                frame_identity.clone(),
+            )
+        };
+        Self {
+            hover: timer(EventHandlerTimerKind::Hover),
+            cursor_update: timer(EventHandlerTimerKind::CursorUpdate),
+            active_interval: timer(EventHandlerTimerKind::ActiveInterval),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -265,40 +343,21 @@ pub struct EventHandlerTimerTask {
     pub generation: u64,
 }
 
-// Source: event_handler.cc:269-302. This is construction, not an input
-// processing callback: each returned Rc is the original manager owner.
-pub trait EventHandlerFactory<'scope, R: EventHandlerHitResult> {
-    fn SelectionController(&self) -> Rc<dyn EventHandlerSelection<R> + 'scope>;
-    fn HoverTimer(&self) -> Rc<dyn EventHandlerTimer + 'scope>;
-    fn CursorUpdateTimer(&self) -> Rc<dyn EventHandlerTimer + 'scope>;
-    fn EventHandlerRegistry(&self, local_root: bool) -> Rc<dyn EventHandlerRegistry + 'scope>;
-    fn ScrollManager(&self) -> Rc<dyn EventHandlerScrollPort<R> + 'scope>;
-    fn MouseEventManager(
-        &self,
-        scroll: &Rc<dyn EventHandlerScrollPort<R> + 'scope>,
-    ) -> Rc<dyn EventHandlerMouse<R> + 'scope>;
-    fn MouseWheelEventManager(
-        &self,
-        scroll: &Rc<dyn EventHandlerScrollPort<R> + 'scope>,
-    ) -> Rc<dyn EventHandlerWheel + 'scope>;
-    fn KeyboardEventManager(
-        &self,
-        scroll: &Rc<dyn EventHandlerScrollPort<R> + 'scope>,
-    ) -> Rc<dyn EventHandlerKeyboard + 'scope>;
-    fn PointerEventManager(
-        &self,
-        mouse: &Rc<dyn EventHandlerMouse<R> + 'scope>,
-    ) -> Rc<dyn EventHandlerPointer<'scope, R> + 'scope>;
-    fn GestureManager(
-        &self,
-        scroll: &Rc<dyn EventHandlerScrollPort<R> + 'scope>,
-        mouse: &Rc<dyn EventHandlerMouse<R> + 'scope>,
-        pointer: &Rc<dyn EventHandlerPointer<'scope, R> + 'scope>,
-        selection: &Rc<dyn EventHandlerSelection<R> + 'scope>,
-    ) -> Rc<dyn EventHandlerGesture<R> + 'scope>;
-    fn ActiveIntervalTimer(&self) -> Rc<dyn EventHandlerTimer + 'scope>;
-    fn GestureTargeting(&self)
-        -> Rc<dyn gesture::EventHandlerGestureTargeting<'scope, R> + 'scope>;
+// Source: event_handler.cc:269-302: EventHandler's members, in the order its
+// constructor creates them. The frame's binding supplies each manager bound
+// to the frame's retained state; the timers are the frame's own, constructed
+// once (EventHandlerTimers).
+pub struct EventHandlerMembers<'scope, R: EventHandlerHitResult> {
+    pub selection_controller: Rc<dyn EventHandlerSelection<R> + 'scope>,
+    pub timers: Rc<EventHandlerTimers>,
+    pub event_handler_registry: Rc<dyn EventHandlerRegistry + 'scope>,
+    pub scroll_manager: Rc<dyn EventHandlerScrollPort<R> + 'scope>,
+    pub mouse_event_manager: Rc<dyn EventHandlerMouse<R> + 'scope>,
+    pub mouse_wheel_event_manager: Rc<dyn EventHandlerWheel + 'scope>,
+    pub keyboard_event_manager: Rc<dyn EventHandlerKeyboard + 'scope>,
+    pub pointer_event_manager: Rc<dyn EventHandlerPointer<'scope, R> + 'scope>,
+    pub gesture_manager: Rc<dyn EventHandlerGesture<R> + 'scope>,
+    pub gesture_targeting: Rc<dyn gesture::EventHandlerGestureTargeting<'scope, R> + 'scope>,
 }
 
 pub trait EventHandlerRegistry {}
@@ -831,7 +890,7 @@ impl EventHandlerState {
     }
     // Source: event_handler.cc:2452-2457. Document's activation notification
     // clears this same retained deferred target, including scoped bindings.
-    pub fn NotifyElementActivated(&self, active_interval_timer: &dyn EventHandlerTimer) {
+    pub fn NotifyElementActivated(&self, active_interval_timer: &EventHandlerTimer) {
         active_interval_timer.Stop();
         self.last_deferred_tap_element_.replace(None);
     }
@@ -857,8 +916,8 @@ pub struct EventHandler<'scope, R: EventHandlerHitResult> {
     state_: Rc<EventHandlerState>,
     frame_: Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
     selection_controller_: Rc<dyn EventHandlerSelection<R> + 'scope>,
-    hover_timer_: Rc<dyn EventHandlerTimer + 'scope>,
-    cursor_update_timer_: Rc<dyn EventHandlerTimer + 'scope>,
+    hover_timer_: Rc<EventHandlerTimer>,
+    cursor_update_timer_: Rc<EventHandlerTimer>,
     event_handler_registry_: Rc<dyn EventHandlerRegistry + 'scope>,
     scroll_manager_: Rc<dyn EventHandlerScrollPort<R> + 'scope>,
     mouse_event_manager_: Rc<dyn EventHandlerMouse<R> + 'scope>,
@@ -867,7 +926,7 @@ pub struct EventHandler<'scope, R: EventHandlerHitResult> {
     pointer_event_manager_: Rc<dyn EventHandlerPointer<'scope, R> + 'scope>,
     gesture_manager_: Rc<dyn EventHandlerGesture<R> + 'scope>,
     gesture_targeting_: Rc<dyn gesture::EventHandlerGestureTargeting<'scope, R> + 'scope>,
-    active_interval_timer_: Rc<dyn EventHandlerTimer + 'scope>,
+    active_interval_timer_: Rc<EventHandlerTimer>,
 }
 impl<R: EventHandlerHitResult> std::ops::Deref for EventHandler<'_, R> {
     type Target = EventHandlerState;
@@ -1032,57 +1091,32 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
 }
 
 impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
-    // Source: event_handler.cc:269-302.
-    pub fn new(
-        frame: Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
-        factory: &dyn EventHandlerFactory<'scope, R>,
-    ) -> Self {
-        Self::WithCursorState(frame, factory, Rc::new(EventHandlerCursorState::default()))
-    }
-
-    /// Constructs EventHandler around the original cursor-visible state owner.
-    /// Page-facing assembly uses the same Rc while the rest of EventHandler is
-    /// introduced incrementally; no cursor-only state mirror is created.
-    pub fn WithCursorState(
-        frame: Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
-        factory: &dyn EventHandlerFactory<'scope, R>,
-        cursor_state: Rc<EventHandlerCursorState>,
-    ) -> Self {
-        Self::WithState(
-            frame,
-            factory,
-            EventHandlerState::WithCursorState(cursor_state),
-        )
-    }
-
-    /// Bind live source ports to the same retained EventHandler identity.
+    // Source: event_handler.cc:269-302. Binds the frame's members to its
+    // retained EventHandler identity; `state` and `members.timers` are the
+    // frame's own, constructed once by the EventHandlingUnit.
     pub fn WithState(
         frame: Rc<dyn EventHandlerFrame<'scope, R> + 'scope>,
-        factory: &dyn EventHandlerFactory<'scope, R>,
+        members: EventHandlerMembers<'scope, R>,
         state: Rc<EventHandlerState>,
     ) -> Self {
-        let selection_controller = factory.SelectionController();
-        let hover_timer = factory.HoverTimer();
-        let cursor_update_timer = factory.CursorUpdateTimer();
-        let event_handler_registry = factory.EventHandlerRegistry(frame.IsLocalRoot());
-        let scroll_manager = factory.ScrollManager();
-        let mouse_event_manager = factory.MouseEventManager(&scroll_manager);
-        let mouse_wheel_event_manager = factory.MouseWheelEventManager(&scroll_manager);
-        let keyboard_event_manager = factory.KeyboardEventManager(&scroll_manager);
-        let pointer_event_manager = factory.PointerEventManager(&mouse_event_manager);
-        let gesture_manager = factory.GestureManager(
-            &scroll_manager,
-            &mouse_event_manager,
-            &pointer_event_manager,
-            &selection_controller,
-        );
-        let active_interval_timer = factory.ActiveIntervalTimer();
+        let EventHandlerMembers {
+            selection_controller,
+            timers,
+            event_handler_registry,
+            scroll_manager,
+            mouse_event_manager,
+            mouse_wheel_event_manager,
+            keyboard_event_manager,
+            pointer_event_manager,
+            gesture_manager,
+            gesture_targeting,
+        } = members;
         Self {
             state_: state,
             frame_: frame,
             selection_controller_: selection_controller,
-            hover_timer_: hover_timer,
-            cursor_update_timer_: cursor_update_timer,
+            hover_timer_: timers.hover.clone(),
+            cursor_update_timer_: timers.cursor_update.clone(),
             event_handler_registry_: event_handler_registry,
             scroll_manager_: scroll_manager,
             mouse_event_manager_: mouse_event_manager,
@@ -1090,8 +1124,8 @@ impl<'scope, R: EventHandlerHitResult> EventHandler<'scope, R> {
             keyboard_event_manager_: keyboard_event_manager,
             pointer_event_manager_: pointer_event_manager,
             gesture_manager_: gesture_manager,
-            gesture_targeting_: factory.GestureTargeting(),
-            active_interval_timer_: active_interval_timer,
+            gesture_targeting_: gesture_targeting,
+            active_interval_timer_: timers.active_interval.clone(),
         }
     }
 

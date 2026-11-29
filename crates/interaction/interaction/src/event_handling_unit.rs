@@ -1,0 +1,97 @@
+//! ◆ EventHandlingUnit (`crates/interaction/README.md`, "Units"), step C8b:
+//! each frame's EventHandler owners. Blink keeps them on LocalFrame
+//! (`local_frame.h`: `event_handler_`, created in `LocalFrame::LocalFrame`,
+//! local_frame.cc) and on its WebFrameWidgetImpl; here the unit keeps one
+//! [`FrameEventHandling`] per attached frame, and the frame's turn scope
+//! (`FrameUnits::event_handling`) shares it.
+//!
+//! Constructed once per frame: EventHandler's retained identity
+//! (`EventHandlerState`), the manager states it binds (mouse, keyboard,
+//! pointer, touch, gesture, selection, drag, autoscroll), its three
+//! task-runner timers and the widget's keyboard state. The managers' call
+//! bindings over the turn's dispatcher are still assembled per input
+//! (`page_event_handler_binding`); see the C8b row for what is left.
+
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
+
+use crate::adapter::interaction::PointerInputBinding;
+use crate::adapter::source_input_managers::ResidentCursorOwners;
+use crate::core::frame::web_frame_widget_impl::WidgetKeyboardState;
+use crate::core::input::event_handler::{EventHandlerTaskRunner, EventHandlerTimers};
+use crate::InteractionFrameId;
+
+/// One LocalFrame's EventHandler owners.
+pub(crate) struct FrameEventHandling {
+    /// EventHandler's retained state and the manager states it binds.
+    pub(crate) source_input: ResidentCursorOwners,
+    /// The frame's resident pointer geometry and scroll controls.
+    pub(crate) pointer_binding: Rc<RefCell<Option<PointerInputBinding>>>,
+    pub(crate) pointer_input_error:
+        Rc<RefCell<Option<crate::event_dispatcher::PointerInputError>>>,
+    pub(crate) mouse_frame_geometry:
+        Rc<RefCell<Option<crate::event_dispatcher::MouseFrameGeometryRef>>>,
+    pub(crate) widget_cursor_control: Rc<
+        RefCell<
+            interaction_input::platform::widget::input::cursor_control_handler::WidgetCursorControl,
+        >,
+    >,
+    /// WebFrameWidgetImpl's keyboard state (suppressed char events, the
+    /// edit-command context); the local root's is used for the widget.
+    pub(crate) widget_keyboard: Rc<WidgetKeyboardState>,
+    /// EventHandler's hover, cursor-update and active-interval timers
+    /// (event_handler.cc:273-276,299-302), bound to the frame's task runner
+    /// when its embedding binds.
+    timers: RefCell<Option<Rc<EventHandlerTimers>>>,
+}
+
+impl FrameEventHandling {
+    pub(crate) fn new() -> Self {
+        Self {
+            source_input: Default::default(),
+            pointer_binding: Rc::new(RefCell::new(None)),
+            pointer_input_error: Rc::new(RefCell::new(None)),
+            mouse_frame_geometry: Rc::new(RefCell::new(None)),
+            widget_cursor_control: Default::default(),
+            widget_keyboard: Default::default(),
+            timers: RefCell::new(None),
+        }
+    }
+
+    /// LocalFrame::GetTaskRunner(TaskType::kUserInteraction) became
+    /// available: construct EventHandler's timers over it, once.
+    pub(crate) fn BindTimers(&self, task_runner: Rc<dyn EventHandlerTaskRunner>) {
+        let state = self.source_input.EventHandlerState();
+        let timers = EventHandlerTimers::new(
+            task_runner,
+            &state,
+            &self.source_input.pointer_frame.identity,
+        );
+        *self.timers.borrow_mut() = Some(Rc::new(timers));
+    }
+
+    pub(crate) fn Timers(&self) -> Option<Rc<EventHandlerTimers>> {
+        self.timers.borrow().clone()
+    }
+}
+
+#[derive(Default)]
+pub struct EventHandlingUnit {
+    frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEventHandling>>>,
+}
+
+impl EventHandlingUnit {
+    /// LocalFrame::Init: the frame's EventHandler owners join the unit.
+    pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, handling: Rc<FrameEventHandling>) {
+        self.frames.borrow_mut().insert(frame, handling);
+    }
+
+    /// LocalFrame::Detach drops the frame's EventHandler owners.
+    pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
+        self.frames.borrow_mut().remove(&frame);
+    }
+
+    /// The attached frame's EventHandler owners.
+    pub(crate) fn Frame(&self, frame: InteractionFrameId) -> Option<Rc<FrameEventHandling>> {
+        self.frames.borrow().get(&frame).cloned()
+    }
+}

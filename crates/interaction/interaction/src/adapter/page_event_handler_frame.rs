@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     core::input::event_handler::{
-        EventHandler, EventHandlerFactory, EventHandlerFrame, EventHandlerHitResult,
+        EventHandler, EventHandlerFrame, EventHandlerHitResult, EventHandlerMembers,
         EventHandlerHitTest, EventHandlerState, NodeRef,
     },
     ownership::InteractionDocument,
@@ -130,7 +130,7 @@ impl<'scope> PageEventHandlerFrame<'scope> {
         hit: PageEventHandlerHitTest<'scope>,
         nodes: Rc<PageEventHandlerNodes>,
         document: InteractionDocument,
-        factory: &dyn EventHandlerFactory<'scope, PageEventHandlerHitResult>,
+        members: EventHandlerMembers<'scope, PageEventHandlerHitResult>,
         state: Rc<EventHandlerState>,
     ) -> Result<
         (
@@ -161,7 +161,7 @@ impl<'scope> PageEventHandlerFrame<'scope> {
             handler: RefCell::new(Weak::new()),
             self_: self_.clone(),
         });
-        let handler = Rc::new(EventHandler::WithState(frame.clone(), factory, state));
+        let handler = Rc::new(EventHandler::WithState(frame.clone(), members, state));
         *frame.handler.borrow_mut() = Rc::downgrade(&handler);
         Ok((frame, handler))
     }

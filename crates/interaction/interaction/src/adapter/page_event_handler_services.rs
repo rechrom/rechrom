@@ -1,6 +1,7 @@
-//! Timer, wheel and scroll leaves for the source EventHandler binding.
+//! Wheel and scroll leaves for the source EventHandler binding. The timers
+//! are core `EventHandlerTimer`s owned by the frame's EventHandlingUnit entry.
 //! Chromium: event_handler.cc:273-302,327-342,971-983,1646-1647,2384-2403.
-use std::{rc::Rc, time::Duration};
+use std::rc::Rc;
 
 use foundation::gfx;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
@@ -19,66 +20,15 @@ use super::{
 };
 use crate::core::input::{
     event_handler::{
-        EventHandlerHitResult, EventHandlerRegistry, EventHandlerScrollPort, EventHandlerTimer,
-        EventHandlerWheel, NodeRef,
+        EventHandlerHitResult, EventHandlerRegistry, EventHandlerScrollPort, EventHandlerWheel,
+        NodeRef,
     },
     pointer_event_manager::{PointerResizeArea, PointerResizeTransform},
 };
 
-use crate::core::input::event_handler::EventHandlerState;
-pub use crate::core::input::event_handler::{EventHandlerTimerKind, EventHandlerTimerTask};
-
-/// The Page task-runner owns tokens, cancellation, document-generation checks
-/// and callback delivery. The adapter owns neither a clock nor another timer.
-pub trait PageEventHandlerTimerServices {
-    fn Stop(&self, timer: EventHandlerTimerKind);
-    fn IsActive(&self, timer: EventHandlerTimerKind) -> bool;
-    fn StartOneShot(&self, task: EventHandlerTimerTask, delay: Duration);
-}
-pub struct PageEventHandlerTimer {
-    services: Rc<dyn PageEventHandlerTimerServices>,
-    kind: EventHandlerTimerKind,
-    state: Rc<EventHandlerState>,
-    frame_identity: Rc<()>,
-}
-impl PageEventHandlerTimer {
-    pub fn new(
-        services: Rc<dyn PageEventHandlerTimerServices>,
-        kind: EventHandlerTimerKind,
-        state: Rc<EventHandlerState>,
-        frame_identity: Rc<()>,
-    ) -> Rc<Self> {
-        Rc::new(Self {
-            services,
-            kind,
-            state,
-            frame_identity,
-        })
-    }
-}
-impl EventHandlerTimer for PageEventHandlerTimer {
-    fn Stop(&self) {
-        self.state.InvalidateTimer(self.kind);
-        self.services.Stop(self.kind);
-    }
-    fn IsActive(&self) -> bool {
-        self.services.IsActive(self.kind)
-    }
-    fn StartOneShotMilliseconds(&self, milliseconds: u32) {
-        self.services.StartOneShot(
-            self.state
-                .NextTimerTask(self.frame_identity.clone(), self.kind),
-            Duration::from_millis(milliseconds.into()),
-        );
-    }
-    fn StartOneShotMicroseconds(&self, microseconds: u64) {
-        self.services.StartOneShot(
-            self.state
-                .NextTimerTask(self.frame_identity.clone(), self.kind),
-            Duration::from_micros(microseconds),
-        );
-    }
-}
+pub use crate::core::input::event_handler::{
+    EventHandlerTaskRunner, EventHandlerTimerKind, EventHandlerTimerTask,
+};
 
 // The translated registry is an identity-only port; listener and path state
 // remain in the existing PageDispatchState, rather than another registry.

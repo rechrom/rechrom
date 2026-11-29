@@ -20,7 +20,7 @@ pub struct PageEventHandlerDocumentState<'scope, 'listener, 'frame> {
     dispatcher: EventDispatcher<'listener, 'frame>,
     nodes: Rc<PageEventHandlerNodes>,
     state: Rc<EventHandlerState>,
-    active_interval_timer: Rc<dyn EventHandlerTimer + 'scope>,
+    active_interval_timer: Rc<EventHandlerTimer>,
     domain: Rc<dyn PageEventHandlerFrameDomain + 'scope>,
     registry: std::rc::Weak<dyn PageEventHandlerFrameRegistry<'scope> + 'scope>,
 }
@@ -29,7 +29,7 @@ impl<'scope, 'listener, 'frame> PageEventHandlerDocumentState<'scope, 'listener,
         dispatcher: EventDispatcher<'listener, 'frame>,
         nodes: Rc<PageEventHandlerNodes>,
         state: Rc<EventHandlerState>,
-        active_interval_timer: Option<Rc<dyn EventHandlerTimer + 'scope>>,
+        active_interval_timer: Option<Rc<EventHandlerTimer>>,
         domain: Rc<dyn PageEventHandlerFrameDomain + 'scope>,
         registry: Rc<dyn PageEventHandlerFrameRegistry<'scope> + 'scope>,
     ) -> Result<Self, RequiredEventHandlerPort> {

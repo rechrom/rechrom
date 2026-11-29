@@ -403,7 +403,7 @@ use interaction::adapter::{
         PageEventHandlerCoordinates, PageEventHandlerHitResult, PageEventHandlerHitTestLifecycle,
     },
     page_event_handler_node::{PageEventHandlerNodeGeometry, PageEventHandlerResidentNodeGeometry},
-    page_event_handler_services::PageEventHandlerTimerServices,
+    page_event_handler_services::EventHandlerTaskRunner,
     page_pointer_hit_test::PagePointerGeometry,
 };
 use interaction::dispatch::core::dom::events::event::EventTargetRef;
@@ -417,7 +417,7 @@ pub(super) struct NativeEventHandlerEmbedding {
     frame: Rc<super::local_frame_event_handler::NativeEventHandlerFrame>,
     host: Rc<NativeEventHandlerHost>,
     geometry: Rc<dyn PagePointerGeometry>,
-    timers: Rc<dyn PageEventHandlerTimerServices>,
+    timers: Rc<dyn EventHandlerTaskRunner>,
 }
 impl NativeEventHandlerEmbedding {
     pub(super) fn new(domain: &Rc<LocalFrameDomain>, token: u64) -> Rc<Self> {
@@ -506,7 +506,7 @@ impl PageEventHandlerEmbedding for NativeEventHandlerEmbedding {
     fn Host(&self) -> Rc<dyn InteractionHost> {
         self.host.clone()
     }
-    fn Timers(&self) -> Rc<dyn PageEventHandlerTimerServices> {
+    fn Timers(&self) -> Rc<dyn EventHandlerTaskRunner> {
         self.timers.clone()
     }
     fn InputWidgetScale(&self) -> f32 {

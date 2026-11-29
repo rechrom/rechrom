@@ -20,7 +20,6 @@ use super::{
 pub struct Interaction<'listener> {
     stages: stages::Interaction<'listener>,
     source: Rc<RefCell<Option<Rc<PageEventHandlerSource>>>>,
-    widget_keyboard: Rc<crate::core::frame::web_frame_widget_impl::WidgetKeyboardState>,
 }
 
 impl<'listener> Deref for Interaction<'listener> {
@@ -47,7 +46,6 @@ impl<'listener> Interaction<'listener> {
         Self {
             stages: stages::Interaction::WithSelectionState(output, listeners, selections, clock),
             source: Default::default(),
-            widget_keyboard: Default::default(),
         }
     }
     pub fn WithDOMMutationEmitter(
@@ -58,7 +56,6 @@ impl<'listener> Interaction<'listener> {
         Self {
             stages: stages::Interaction::WithDOMMutationEmitter(output, listeners, clock),
             source: Default::default(),
-            widget_keyboard: Default::default(),
         }
     }
     pub fn WithScopedListeners<'scope>(
@@ -71,7 +68,6 @@ impl<'listener> Interaction<'listener> {
         Interaction {
             stages: self.stages.WithScopedListeners(listeners),
             source: self.source.clone(),
-            widget_keyboard: self.widget_keyboard.clone(),
         }
     }
     pub fn WithScriptInvocation<'scope>(
@@ -84,7 +80,6 @@ impl<'listener> Interaction<'listener> {
         Interaction {
             stages: self.stages.WithScriptInvocation(invocation),
             source: self.source.clone(),
-            widget_keyboard: self.widget_keyboard.clone(),
         }
     }
     pub fn NativeFrameSource(&self) -> Option<Rc<PageEventHandlerSource>> {
@@ -232,12 +227,15 @@ impl Interaction<'static> {
         document: &InteractionDocument,
         embedding: Rc<dyn PageEventHandlerEmbedding>,
     ) {
+        self.stages
+            .units
+            .event_handling
+            .BindTimers(embedding.Timers());
         *self.source.borrow_mut() = Some(Rc::new(PageEventHandlerSource {
             interaction: self.stages.clone(),
             document: document.clone(),
             embedding,
             nodes: Default::default(),
-            widget_keyboard: self.widget_keyboard.clone(),
         }));
     }
 }

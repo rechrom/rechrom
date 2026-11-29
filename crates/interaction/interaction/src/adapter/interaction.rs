@@ -53,21 +53,12 @@ pub struct Interaction<'a> {
 pub(crate) struct FrameUnits {
     pub(super) emit: InteractionOutputEmitter,
     pub(super) state: Rc<RefCell<InteractionState>>,
-    pub(super) event_handling: FrameEventHandling,
+    pub(super) event_handling: Rc<crate::event_handling_unit::FrameEventHandling>,
     pub(super) event_dispatch: FrameEventDispatch,
     pub(super) focus: FrameFocus,
     pub(super) editing: Rc<crate::editing_unit::FrameEditing>,
     pub(super) default_actions: FrameDefaultActions,
     pub(super) scrolling: FrameScrolling,
-}
-
-/// The frame's part of the EventHandlingUnit: input managers, pointer binding and mouse frame geometry.
-pub(crate) struct FrameEventHandling {
-    pub(super) source_input: super::source_input_managers::ResidentCursorOwners,
-    pub(super) pointer_binding: Rc<RefCell<Option<PointerInputBinding>>>,
-    pub(super) pointer_input_error: Rc<RefCell<Option<crate::event_dispatcher::PointerInputError>>>,
-    pub(super) mouse_frame_geometry: Rc<RefCell<Option<crate::event_dispatcher::MouseFrameGeometryRef>>>,
-    pub(super) widget_cursor_control: Rc<RefCell<interaction_input::platform::widget::input::cursor_control_handler::WidgetCursorControl>>,
 }
 
 /// The frame's part of the EventDispatchUnit: clock, event timing, listener interest and dispatch state.
@@ -171,9 +162,9 @@ pub enum FormDataCreation {
 }
 
 #[derive(Clone)]
-pub(super) struct PointerInputBinding {
-    pub(super) geometry: Rc<dyn super::page_pointer_hit_test::PagePointerGeometry>,
-    pub(super) controls: Rc<super::page_pointer_scroll_controls::PagePointerScrollControlOwners>,
+pub(crate) struct PointerInputBinding {
+    pub(crate) geometry: Rc<dyn super::page_pointer_hit_test::PagePointerGeometry>,
+    pub(crate) controls: Rc<super::page_pointer_scroll_controls::PagePointerScrollControlOwners>,
 }
 
 // Source: element.cc:10091-10131
@@ -218,13 +209,7 @@ impl<'a> Interaction<'a> {
             units: Rc::new(FrameUnits {
                 emit,
                 state: Rc::new(RefCell::new(InteractionState::default())),
-                event_handling: FrameEventHandling {
-                    source_input: Default::default(),
-                    pointer_binding: Rc::new(RefCell::new(None)),
-                    pointer_input_error: Rc::new(RefCell::new(None)),
-                    mouse_frame_geometry: Rc::new(RefCell::new(None)),
-                    widget_cursor_control: Default::default(),
-                },
+                event_handling: Rc::new(crate::event_handling_unit::FrameEventHandling::new()),
                 event_dispatch: FrameEventDispatch {
                     clock,
                     event_timing: Default::default(),
@@ -854,6 +839,9 @@ impl<'a> Interaction<'a> {
     /// when the frame attaches.
     pub(crate) fn FrameEditing(&self) -> Rc<crate::editing_unit::FrameEditing> {
         self.units.editing.clone()
+    }
+    pub(crate) fn FrameEventHandling(&self) -> Rc<crate::event_handling_unit::FrameEventHandling> {
+        self.units.event_handling.clone()
     }
     /// Script-facing Selection reads project the retained FrameSelection's
     /// original DOM positions.  WebAPI receives boundary values only; it does
