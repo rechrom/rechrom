@@ -222,6 +222,17 @@ impl DocumentEngine {
         &self,
         mutation: &DOMMutation,
     ) -> Result<DocumentEffects, DOMMutationError> {
+        self.ApplyDOMMutationInTurn(mutation, None)
+    }
+
+    /// `ApplyDOMMutation` for a caller that lends its script turn to the
+    /// mutation: a removal's synchronous focus step (blur, focusout) runs
+    /// with that turn's listeners (`dom::node_removal_observer::MutationFocusTurn`).
+    pub fn ApplyDOMMutationInTurn(
+        &self,
+        mutation: &DOMMutation,
+        turn: Option<&mut dyn dom::node_removal_observer::MutationFocusTurn>,
+    ) -> Result<DocumentEffects, DOMMutationError> {
         if mutation.mutation_type == DOMMutationType::kParseDocument {
             return Err(DOMException {
                 kind: DOMExceptionKind::InvalidArgument,
@@ -293,7 +304,7 @@ impl DocumentEngine {
                 | DOMMutationType::kSetControlValue
         );
         let changed_image_request = self.ChangedImageRequest(mutation);
-        dom::tree_mutation::ApplyMutation(&self.dom, mutation, ParseInnerHTMLFragment)?;
+        dom::tree_mutation::ApplyMutation(&self.dom, mutation, ParseInnerHTMLFragment, turn)?;
         if no_lifecycle_change {
             return Ok(DocumentEffects::default());
         }

@@ -762,6 +762,38 @@ impl PageInteraction {
         self.listeners.WithScriptRuntime(&self.engine, runtime, run)
     }
 
+    /// Document::RemoveFocusedElementOfSubtree (document.cc:5788-5822) for a
+    /// removal applied from this Document's script turn: ContainerNode::
+    /// RemoveChild runs it in the caller's script context, so the frame's
+    /// FocusUnit clears focus with this realm's listeners in scope and blur,
+    /// focusout and DOMFocusOut listeners run nested in the removal.
+    pub(crate) fn RemoveFocusedElementOfSubtree(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        node_id: u64,
+        among_children_only: bool,
+    ) {
+        self.WithScriptRuntime(runtime, |scoped| {
+            scoped.RemoveFocusedElementOfSubtree(&self.document, node_id, among_children_only)
+        });
+    }
+}
+
+/// A host invocation lent to one DOM mutation as its script turn
+/// (`dom::node_removal_observer::MutationFocusTurn`).
+pub(crate) struct HostRuntimeFocusTurn<'a, 'r> {
+    pub(crate) interaction: &'a PageInteraction,
+    pub(crate) runtime: &'a mut (dyn JavaScriptHostRuntime + 'r),
+}
+impl dom::node_removal_observer::MutationFocusTurn for HostRuntimeFocusTurn<'_, '_> {
+    fn RemoveFocusedElementOfSubtree(&mut self, node_id: u64, among_children_only: bool) {
+        self.interaction
+            .RemoveFocusedElementOfSubtree(&mut *self.runtime, node_id, among_children_only);
+    }
+}
+
+impl PageInteraction {
+
     pub(crate) fn ApplyPopupMutation(
         &self,
         mutation: &dom::dom_mutation::DOMMutation,

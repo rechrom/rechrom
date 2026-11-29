@@ -242,9 +242,22 @@ impl InteractionScrollOwner {
     pub(super) fn ApplyScroll(&self, mutation: page_mutation::ScrollMutation) {
         match self {
             Self::Root(page) => {
-                if let Some(page) = page.upgrade() {
-                    page.ApplyMutation(PageMutation::ScrollMutation(mutation));
+                let Some(page) = page.upgrade() else {
+                    return;
+                };
+                // A ProgrammaticScrollAnimator tick may outlive its node: the
+                // source animator dies with its ScrollableArea, so an offset
+                // for a removed node has no area to apply to.
+                if page
+                    .document
+                    .borrow()
+                    .GetDocument()
+                    .FindNodeById(mutation.target_node_id)
+                    .is_none()
+                {
+                    return;
                 }
+                page.ApplyMutation(PageMutation::ScrollMutation(mutation));
             }
             Self::Child { .. } => {
                 let Some((frame, runtime)) = self.ChildOwners() else {
@@ -329,15 +342,34 @@ impl InteractionScrollOwner {
             mouse: engine.SourceInputOwners().mouse.clone(),
             keyboard: engine.SourceInputOwners().keyboard.clone(),
         });
+        let owners = self
+            .Page()
+            .expect("frame scroll owners assemble in a live Page")
+            .interaction_engine
+            .Scrolling()
+            .AssembleFrameScroll(self.FrameIdentity(), host, self.ScrollEffects());
+        assert!(engine.BindNativeWheelEventHandler(
+            owners.clone(),
+            interaction::scroll::core::input::mouse_wheel_event_manager::MouseWheelFeatures {
+                fade_in_scrollbar_when_mouse_wheel_may_begin: cfg!(target_os = "macos"),
+                defer_fade_out_scrollbar_until_mouse_wheel_ended: true,
+            }
+        ));
+        owners
+    }
+    /// The frame's ScrollEffect sink: the frame's scroll owners and its
+    /// ProgrammaticScrollAnimators emit each effect where Blink performs it,
+    /// and the Page applies it at that moment.
+    pub(super) fn ScrollEffects(&self) -> ScrollEffectEmitter {
         let owner = self.clone();
-        let effects: ScrollEffectEmitter = Rc::new(move |effect| match effect {
+        Rc::new(move |effect| match effect {
             ScrollEffect::SetOffset(mutation) => owner.ApplyScroll(page_mutation::ScrollMutation {
                 target_node_id: mutation.node_id,
                 offset: Offset {
                     x: f64::from(mutation.offset.x()),
                     y: f64::from(mutation.offset.y()),
                 },
-                scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kUser,
+                scroll_type: mutation.scroll_type,
             }),
             ScrollEffect::ScrollFinished { .. } | ScrollEffect::MarkHoverStateDirty => {
                 if let Some(page) = owner.Page() {
@@ -368,21 +400,20 @@ impl InteractionScrollOwner {
                 }
             }
             ScrollEffect::AnimationCompleted { .. } => {}
-        });
-        let owners = self
-            .Page()
-            .expect("frame scroll owners assemble in a live Page")
-            .interaction_engine
-            .Scrolling()
-            .AssembleFrameScroll(self.FrameIdentity(), host, effects);
-        assert!(engine.BindNativeWheelEventHandler(
-            owners.clone(),
-            interaction::scroll::core::input::mouse_wheel_event_manager::MouseWheelFeatures {
-                fade_in_scrollbar_when_mouse_wheel_may_begin: cfg!(target_os = "macos"),
-                defer_fade_out_scrollbar_until_mouse_wheel_ended: true,
-            }
-        ));
-        owners
+        })
+    }
+}
+
+/// PaintLayerScrollableArea::ScheduleAnimation's GetChromeClient() check for
+/// the frame's ProgrammaticScrollAnimators: the root frame accepts while its
+/// Page has a BeginFrame source; a child frame additionally only while the
+/// animators' document is still the frame's current runtime.
+impl interaction::scroll::core::frame::local_frame_scroll::ProgrammaticScrollFrameHost
+    for InteractionScrollOwner
+{
+    fn CanScheduleAnimation(&self) -> bool {
+        self.Page()
+            .is_some_and(|page| page.has_begin_frame_source.get())
     }
 }
 

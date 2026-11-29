@@ -694,8 +694,11 @@ impl<'a> Interaction<'a> {
     /// moves to none through Document::ClearFocusedElement; blur, focusout
     /// and DOMFocusOut dispatch synchronously on the element
     /// (OmitBlurEventOnElementRemoval is test-only), and the state change
-    /// leaves as an output before the removal goes on.
-    pub(crate) fn RemoveFocusedElementOfSubtree(
+    /// leaves as an output before the removal goes on. The events reach the
+    /// listeners of this scope: the caller's script turn when the mutation
+    /// lends one (`dom::node_removal_observer::MutationFocusTurn`), none
+    /// when the frame's Document observer runs the step outside a turn.
+    pub fn RemoveFocusedElementOfSubtree(
         &self,
         document: &InteractionDocument,
         node: u64,

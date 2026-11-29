@@ -2714,6 +2714,17 @@ impl PageState {
         m: &dom::dom_mutation::DOMMutation,
         dispatch_image: &mut dyn FnMut(u64, bool),
     ) -> Result<(), dom::dom_mutation::DOMMutationError> {
+        self.TryApplyDOMMutationInTurn(m, dispatch_image, None)
+    }
+    /// `TryApplyDOMMutation` from a script turn: the turn is lent to the
+    /// DOM for the removal's synchronous focus step (container_node.cc:982,
+    /// document.cc:5788-5822), so blur and focusout reach its listeners.
+    fn TryApplyDOMMutationInTurn(
+        &self,
+        m: &dom::dom_mutation::DOMMutation,
+        dispatch_image: &mut dyn FnMut(u64, bool),
+        turn: Option<&mut dyn dom::node_removal_observer::MutationFocusTurn>,
+    ) -> Result<(), dom::dom_mutation::DOMMutationError> {
         if self.ApplyPopupMutationWithoutScript(m)? {
             self.DrainPopupLifecycleWithoutScript();
             return Ok(());
@@ -2723,7 +2734,7 @@ impl PageState {
         mutation_trace.set("node_id", m.target_node_id as f64);
         let result = {
             let _trace = browser_tracing::span("dom", "Page.DocumentApplyDOMMutation");
-            self.document.ApplyDOMMutation(m)
+            self.document.ApplyDOMMutationInTurn(m, turn)
         };
         {
             let _trace = browser_tracing::span("dom", "Page.ProcessRenderBlockingMutations");
