@@ -222,6 +222,42 @@ too and are open bugs, not regressions: clicking `<summary>` does not set
 `open` on its `<details>`, and clicking a submit button with an empty
 `required` field does not fire `invalid` (`validity.valueMissing` is true).
 
+### Script Events backed by Blink Events (webapi, part of C3b)
+
+Today a script-visible event is one of two kinds: a host-bound event (an
+Event the engine dispatched, a `BoundEvent` record whose members
+`GetBoundEvent` reads from the translated Event) or a JS-constructed event
+(`new Event()` and the ten subclasses in `dom_webidl.js` / `window_webidl.js`:
+plain JS objects with their state in JS fields and the `eventStates`
+WeakMap, which reach the host only at `dispatchEvent`). Blink has one kind:
+every Event is native.
+
+Target, following the pattern `EventTarget` already uses
+(`__eventTargetCreate`):
+
+1. Each JS event constructor calls `__eventCreate(interface, type, init)`.
+   The host builds the translated Event of that interface from the init
+   dictionary (the `*_init` structs and constructors in
+   `interaction_event_dispatch::core::events`), binds it
+   (`BindConstructedNative`) and returns its host object; the constructor sets
+   its prototype to `new.target.prototype` and returns it. No JS-side event
+   state remains (`eventStates` goes).
+2. Every member is answered by `GetBoundEvent` from the translated Event,
+   including the subclass members JS computes today (`detail`, `view`,
+   `screenX`, `pageX`, `offsetX`, `movementX`, `buttons`, `relatedTarget`,
+   `getModifierState`, `init*Event`).
+3. `dispatchEvent(event)` dispatches that native Event (the retained-wrapper
+   path), never a compatibility copy.
+4. Members holding script values (`CustomEvent.detail`, `MessageEvent.data`,
+   `PopStateEvent.state`, `ErrorEvent.error`) keep the value on the host
+   object, traced for GC like other host references.
+
+Phases: (a) Event, UIEvent, MouseEvent, InputEvent, the interfaces the
+engine's default actions and the interaction matrix exercise; (b)
+CustomEvent, ErrorEvent, MessageEvent, PopStateEvent, HashChangeEvent;
+(c) FormDataEvent, NavigateEvent, NavigationCurrentEntryChangeEvent. Each
+phase ends with every class it touches fully native.
+
 ### Verification after the first Event steps (`a64ee048`)
 
 Iteration build and the matrix extended to 15 cases (adds a click listener
