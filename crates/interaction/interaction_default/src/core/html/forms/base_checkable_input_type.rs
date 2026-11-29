@@ -31,40 +31,15 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/forms/base_checkable_input_type.h:1-85
 // Source: third_party/blink/renderer/core/html/forms/base_checkable_input_type.cc:1-139
-// Rust modules replace guards/includes; shared Rc element handles and Drop
-// replace the two GC bases without copying their retained element owner.
+// Rust modules replace guards/includes. The element is the live DOM node
+// (HTMLInputElement); is_in_click_handler_ lives as long as the type does,
+// which spans one dispatch's pre/run activation pair.
 
-use super::input_type::{
-    InputElementRef, InputType, TextControlSetValueSelection, TextFieldEventBehavior, Type,
-    ValueMode,
-};
-use super::input_type_view::InputTypeView;
-use interaction_event_dispatch::core::dom::events::event::EventRef;
-use interaction_event_dispatch::core::events::keyboard_event::KeyboardEvent;
+use super::html_input_element::HTMLInputElement;
+use super::input_type::{InputType, Type, ValueMode};
+use crate::default_actions_unit::DefaultEvent;
 use std::cell::Cell;
 use std::{ops::Deref, rc::Rc};
-
-// Source: base_checkable_input_type.cc:82-96 and radio_input_type.cc:117-193.
-// A short-lived scalar projection is captured before releasing the concrete
-// KeyboardEvent borrow. The EventRef retains the original event for dispatch.
-pub struct CheckableKeyboardEvent {
-    pub key: String,
-    pub char_code: i32,
-    pub ctrl_key: bool,
-    pub meta_key: bool,
-    pub alt_key: bool,
-}
-impl CheckableKeyboardEvent {
-    pub fn FromEvent(event: &KeyboardEvent) -> Self {
-        Self {
-            key: event.key().to_owned(),
-            char_code: event.charCode(),
-            ctrl_key: event.ctrlKey(),
-            meta_key: event.metaKey(),
-            alt_key: event.altKey(),
-        }
-    }
-}
 
 /// Source layout allocation branch, returned to the owning Layout adapter.
 /// Interaction chooses no Layout lifecycle and retains no LayoutObject.
@@ -77,24 +52,17 @@ pub enum CheckableLayoutObject {
 pub use super::input_type::InputTypeFormData as CheckableFormData;
 
 // Source: base_checkable_input_type.h:40-57.
-pub struct BaseCheckableInputType {
-    pub input_type: InputType,
-    pub view: InputTypeView,
+pub struct BaseCheckableInputType<'a> {
+    pub input_type: InputType<'a>,
     pub(crate) is_in_click_handler_: Cell<bool>,
 }
-impl BaseCheckableInputType {
+impl<'a> BaseCheckableInputType<'a> {
     // Source: base_checkable_input_type.h:50-53.
-    pub fn new(input_type: Type, element: InputElementRef) -> Self {
+    pub fn new(input_type: Type, element: HTMLInputElement<'a>) -> Self {
         Self {
-            input_type: InputType::new(input_type, element.clone()),
-            view: InputTypeView::new(element),
+            input_type: InputType::new(input_type, element),
             is_in_click_handler_: Cell::new(false),
         }
-    }
-    // Source: base_checkable_input_type.cc:48-55. Rc/Drop covers both Trace
-    // calls; CreateView returns this same object's UI base.
-    pub fn CreateView(&self) -> &Self {
-        self
     }
     // Source: base_checkable_input_type.cc:57-65. The embedding forwards this
     // allocation choice to Layout with its existing style owner.
@@ -111,9 +79,6 @@ impl BaseCheckableInputType {
     }
     // Source: base_checkable_input_type.cc:67-70. Only the source's single
     // saved control-state string is returned; the form controller owns storage.
-    pub fn SaveFormControlState(&self) -> String {
-        Self::SaveFormControlStateWithChecked(self.GetElement().Checked()).to_owned()
-    }
     pub fn SaveFormControlStateWithChecked(checked: bool) -> &'static str {
         if checked {
             "on"
@@ -121,27 +86,11 @@ impl BaseCheckableInputType {
             "off"
         }
     }
-    // Source: base_checkable_input_type.cc:72-75.
-    pub fn RestoreFormControlState(&self, state: &[Rc<[u16]>]) {
-        self.GetElement().SetChecked(
-            state[0].as_ref() == [111, 110],
-            TextFieldEventBehavior::kDispatchNoEvent,
-        );
-    }
-    // Source: base_checkable_input_type.cc:77-80.
-    pub fn AppendToFormData(&self, data: &mut dyn CheckableFormData) {
-        Self::AppendWithOperations(
-            self.GetElement().Checked(),
-            self.GetElement().NameForFormData(),
-            self.GetElement().ValueForFormData(),
-            data,
-        );
-    }
     // Source base_checkable_input_type.cc:77-80.
     pub fn AppendWithOperations(
         checked: bool,
-        name: std::rc::Rc<[u16]>,
-        value: std::rc::Rc<[u16]>,
+        name: Rc<[u16]>,
+        value: Rc<[u16]>,
         data: &mut dyn CheckableFormData,
     ) {
         if checked {
@@ -150,15 +99,15 @@ impl BaseCheckableInputType {
     }
     // Source: base_checkable_input_type.cc:82-89. Space intentionally does
     // not mark keydown handled: the source still dispatches keypress afterward.
-    pub fn HandleKeydownEvent(&self, keyboard: &CheckableKeyboardEvent) {
-        if keyboard.key == " " {
+    pub fn HandleKeydownEvent(&self, event: &DefaultEvent<'_>) {
+        if event.Key() == " " {
             self.GetElement().SetActive(true);
         }
     }
     // Source: base_checkable_input_type.cc:91-96.
-    pub fn HandleKeypressEvent(&self, event: &EventRef, keyboard: &CheckableKeyboardEvent) {
-        if keyboard.char_code == ' ' as i32 {
-            event.borrow_mut().BaseEventMut().SetDefaultHandled();
+    pub fn HandleKeypressEvent(&self, event: &DefaultEvent<'_>) {
+        if event.CharCode() == u32::from(' ') {
+            event.SetDefaultHandled();
         }
     }
     // Source: base_checkable_input_type.cc:98-108.
@@ -166,20 +115,14 @@ impl BaseCheckableInputType {
         false
     }
     pub fn MatchesDefaultPseudoClass(&self) -> bool {
-        self.GetElement().HasCheckedAttribute()
+        crate::default_actions_unit::HasAttribute(
+            &self.GetElement().Context().document,
+            self.GetElement().NodeId(),
+            "checked",
+        )
     }
     pub fn GetValueMode(&self) -> ValueMode {
         ValueMode::kDefaultOn
-    }
-    // Source: base_checkable_input_type.cc:110-116.
-    pub fn SetValue(
-        &self,
-        value: &str,
-        _changed: bool,
-        _behavior: TextFieldEventBehavior,
-        _selection: TextControlSetValueSelection,
-    ) {
-        self.GetElement().SetValueAttribute(value);
     }
     // Source: base_checkable_input_type.cc:118-123.
     pub fn ReadingChecked(&self) {
@@ -191,20 +134,14 @@ impl BaseCheckableInputType {
     pub fn IsCheckable(&self) -> bool {
         true
     }
-    // Source: base_checkable_input_type.cc:129-137.
-    pub fn HandleBlurEvent(&self) {
-        if !self.GetElement().HasActiveLabel() {
-            self.GetElement().SetActive(false);
-        }
-    }
     // Source: base_checkable_input_type.h:55.
     pub fn NeedsShadowSubtree(&self) -> bool {
         false
     }
 }
-impl Deref for BaseCheckableInputType {
-    type Target = InputType;
-    fn deref(&self) -> &InputType {
+impl<'a> Deref for BaseCheckableInputType<'a> {
+    type Target = InputType<'a>;
+    fn deref(&self) -> &InputType<'a> {
         &self.input_type
     }
 }

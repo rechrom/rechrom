@@ -1185,13 +1185,6 @@ impl RequestSubmitError {
     }
 }
 
-// HTMLInputElement retains the same form across its change-event reentry point.
-impl super::html_input_element::HTMLInputFormSubmission for HTMLFormElement {
-    fn SubmitImplicitly(&self, event: &EventRef, can_trigger: bool) {
-        HTMLFormElement::SubmitImplicitly(self, event, can_trigger);
-    }
-}
-
 struct SourceImplicitSubmission<'a> {
     form: &'a HTMLFormElement,
     event: &'a EventRef,

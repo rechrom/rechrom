@@ -32,34 +32,20 @@
 // Source: third_party/blink/renderer/core/html/forms/checkbox_input_type.h:1-67
 // Source: third_party/blink/renderer/core/html/forms/checkbox_input_type.cc:1-139
 
-use super::base_checkable_input_type::{BaseCheckableInputType, CheckableKeyboardEvent};
-use super::input_type::{
-    BaseAppearanceValue, CheckableLocale, InputElementRef, TextFieldEventBehavior, Type,
-};
-use super::input_type_view::ClickHandlingState;
-use interaction_event_dispatch::core::dom::events::event::EventRef;
+use super::base_checkable_input_type::BaseCheckableInputType;
+use super::html_input_element::HTMLInputElement;
+use super::input_type::{BaseAppearanceValue, CheckableLocale, TextFieldEventBehavior, Type};
+use super::input_type_view::{ClickHandlingState, InputTypeView};
+use crate::default_actions_unit::DefaultEvent;
 use std::ops::Deref;
 
-/// The exact operations used by the source activation transaction. Borrowing
-/// these operations permits an opaque DOM identity without a second control
-/// model or a retained embedding callback.
-pub trait CheckboxActivationOperations {
-    fn Checked(&self) -> bool;
-    fn Indeterminate(&self) -> bool;
-    fn SetChecked(&self, checked: bool, behavior: TextFieldEventBehavior);
-    fn SetIndeterminate(&self, indeterminate: bool);
-    fn SetInClickHandler(&self, in_handler: bool);
-    fn SetUserHasEditedTheField(&self);
-    fn DispatchInputAndChangeEventIfNeeded(&self);
-}
-
 // Source: checkbox_input_type.h:38-56.
-pub struct CheckboxInputType {
-    pub base: BaseCheckableInputType,
+pub struct CheckboxInputType<'a> {
+    pub base: BaseCheckableInputType<'a>,
 }
-impl CheckboxInputType {
+impl<'a> CheckboxInputType<'a> {
     // Source: checkbox_input_type.h:40-41.
-    pub fn new(element: InputElementRef) -> Self {
+    pub fn new(element: HTMLInputElement<'a>) -> Self {
         Self {
             base: BaseCheckableInputType::new(Type::kCheckbox, element),
         }
@@ -72,74 +58,12 @@ impl CheckboxInputType {
         CheckableAppearance::kCheckbox
     }
     // Source: checkbox_input_type.cc:55-57.
-    pub fn ValueMissing(&self, _value: &str) -> bool {
-        Self::ValueMissingWithState(self.GetElement().IsRequired(), self.GetElement().Checked())
-    }
     pub fn ValueMissingWithState(required: bool, checked: bool) -> bool {
         required && !checked
     }
     // Source: checkbox_input_type.cc:59-61; input_type.cc:745-747.
     pub fn ValueMissingText(&self, locale: &dyn CheckableLocale) -> String {
         locale.ValueMissingCheckbox()
-    }
-    // Source: checkbox_input_type.cc:63-71.
-    pub fn HandleKeyupEvent(
-        &self,
-        event: &EventRef,
-        keyboard: &CheckableKeyboardEvent,
-        spatial_navigation: bool,
-    ) {
-        if keyboard.key == " " || (spatial_navigation && keyboard.key == "Enter") {
-            self.base.view.DispatchSimulatedClickIfActive(event);
-        }
-    }
-    // Source: checkbox_input_type.cc:73-97.
-    pub fn LegacyPreActivationBehavior(&self) -> ClickHandlingState {
-        Self::LegacyPreActivationWithOperations(self)
-    }
-    // Source: checkbox_input_type.cc:73-97. Same source body for retained
-    // element owners and per-call borrowed DOM operations.
-    pub fn LegacyPreActivationWithOperations<E>(
-        element: &dyn CheckboxActivationOperations,
-    ) -> ClickHandlingState<E> {
-        let state = ClickHandlingState {
-            checked: element.Checked(),
-            indeterminate: element.Indeterminate(),
-            checked_radio_button: None,
-        };
-        element.SetChecked(!state.checked, TextFieldEventBehavior::kDispatchChangeEvent);
-        element.SetIndeterminate(false);
-        element.SetInClickHandler(true);
-        state
-    }
-    // Source: checkbox_input_type.cc:99-125. No Event borrow crosses effects.
-    pub fn RunInputActivationBehavior(&self, event: &EventRef, state: &ClickHandlingState) {
-        let (canceled, trusted) = {
-            let event = event.borrow();
-            (
-                event.BaseEvent().defaultPrevented() || event.BaseEvent().DefaultHandled(),
-                event.BaseEvent().isTrusted(),
-            )
-        };
-        Self::RunActivationWithOperations(self, canceled, trusted, state);
-        event.borrow_mut().BaseEventMut().SetDefaultHandled();
-    }
-    pub fn RunActivationWithOperations<E>(
-        element: &dyn CheckboxActivationOperations,
-        canceled: bool,
-        trusted: bool,
-        state: &ClickHandlingState<E>,
-    ) {
-        if canceled {
-            element.SetIndeterminate(state.indeterminate);
-            element.SetChecked(state.checked, TextFieldEventBehavior::kDispatchNoEvent);
-        } else {
-            if trusted {
-                element.SetUserHasEditedTheField();
-            }
-            element.DispatchInputAndChangeEventIfNeeded();
-        }
-        element.SetInClickHandler(false);
     }
     // Source: checkbox_input_type.cc:127-129.
     pub fn ShouldAppearIndeterminate(&self) -> bool {
@@ -157,6 +81,57 @@ impl CheckboxInputType {
         value == BaseAppearanceValue::kBase
     }
 }
+impl<'a> InputTypeView<'a> for CheckboxInputType<'a> {
+    fn GetElement(&self) -> &HTMLInputElement<'a> {
+        self.base.GetElement()
+    }
+    fn HasActivationBehavior(&self) -> bool {
+        true
+    }
+    fn HandleKeydownEvent(&self, event: &DefaultEvent<'_>) {
+        self.base.HandleKeydownEvent(event);
+    }
+    fn HandleKeypressEvent(&self, event: &DefaultEvent<'_>) {
+        self.base.HandleKeypressEvent(event);
+    }
+    // Source: checkbox_input_type.cc:63-71. Spatial navigation is off, so
+    // Enter does not click.
+    fn HandleKeyupEvent(&self, event: &DefaultEvent<'_>) {
+        if event.Key() == " " {
+            super::input_type_view::DispatchSimulatedClickIfActive(self.GetElement(), event);
+        }
+    }
+    // Source: checkbox_input_type.cc:73-97 (WillDispatchClick).
+    fn LegacyPreActivationBehavior(&self) -> Option<ClickHandlingState> {
+        let element = self.GetElement();
+        let state = ClickHandlingState {
+            checked: element.Checked(),
+            indeterminate: element.indeterminate(),
+            checked_radio_button: None,
+        };
+        element.SetChecked(!state.checked, TextFieldEventBehavior::kDispatchChangeEvent);
+        element.setIndeterminate(false);
+        self.base.is_in_click_handler_.set(true);
+        Some(state)
+    }
+    // Source: checkbox_input_type.cc:99-125 (DidDispatchClick). No Event
+    // borrow crosses the effects.
+    fn RunInputActivationBehavior(&self, event: &DefaultEvent<'_>, state: &ClickHandlingState) {
+        let element = self.GetElement();
+        if event.DefaultPrevented() || event.DefaultHandled() {
+            element.setIndeterminate(state.indeterminate);
+            element.SetChecked(state.checked, TextFieldEventBehavior::kDispatchNoEvent);
+        } else {
+            if event.Trusted() {
+                element.SetUserHasEditedTheField();
+            }
+            element.DispatchInputAndChangeEventIfNeeded();
+        }
+        self.base.is_in_click_handler_.set(false);
+        // The work we did in WillDispatchClick() was default handling.
+        event.SetDefaultHandled();
+    }
+}
 // Source: checkbox_input_type.cc:51-53 and radio_input_type.cc:61-63. This
 // narrow output carries only the source appearance choice to Style's owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,33 +139,9 @@ pub enum CheckableAppearance {
     kCheckbox,
     kRadio,
 }
-impl Deref for CheckboxInputType {
-    type Target = BaseCheckableInputType;
+impl<'a> Deref for CheckboxInputType<'a> {
+    type Target = BaseCheckableInputType<'a>;
     fn deref(&self) -> &Self::Target {
         &self.base
-    }
-}
-
-impl CheckboxActivationOperations for CheckboxInputType {
-    fn Checked(&self) -> bool {
-        self.GetElement().Checked()
-    }
-    fn Indeterminate(&self) -> bool {
-        self.GetElement().indeterminate()
-    }
-    fn SetChecked(&self, checked: bool, behavior: TextFieldEventBehavior) {
-        self.GetElement().SetChecked(checked, behavior);
-    }
-    fn SetIndeterminate(&self, value: bool) {
-        self.GetElement().setIndeterminate(value);
-    }
-    fn SetInClickHandler(&self, value: bool) {
-        self.base.is_in_click_handler_.set(value);
-    }
-    fn SetUserHasEditedTheField(&self) {
-        self.GetElement().SetUserHasEditedTheField();
-    }
-    fn DispatchInputAndChangeEventIfNeeded(&self) {
-        self.GetElement().DispatchInputAndChangeEventIfNeeded();
     }
 }

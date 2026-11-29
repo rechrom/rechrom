@@ -1,10 +1,11 @@
-//! The DefaultActionsUnit's InputType model over the live DOM owner
-//! (moved from the facade's `page_input_type`; C6b).
+//! The DefaultActionsUnit's form owners over the live DOM owner (moved from
+//! the facade's `page_input_type`; C6b): form submission, reset, implicit
+//! submission, entry lists and control state, and the `<select>` default
+//! actions over the retained list-box / type-ahead owners.
 //!
-//! Checkable activation, radio navigation, range stepping, select decisions,
-//! form reset and implicit submission execute in translated child owners.
-//! Direct form preparation and the post-first-cut image-input submission
-//! bridge preserve Page's existing callback contract and stay explicit below.
+//! The InputTypes themselves are the translated classes in
+//! `core/html/forms` (InputType::CreateView, HTMLInputElement); this module
+//! keeps only the form-side ports those classes and the Page call.
 
 use super::default_event::DefaultEvent;
 use interaction_event_dispatch::core::dom::events::{
@@ -18,8 +19,6 @@ use super::{
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 pub use crate::core::html::forms::html_form_element::RequestSubmitError;
 use crate::core::html::forms::{
-    base_checkable_input_type::CheckableKeyboardEvent,
-    checkbox_input_type::{CheckboxActivationOperations, CheckboxInputType},
     html_form_element::{
         FormEntryListOperations, FormResetOperations, FormResetState, FormSubmissionState,
         HTMLFormElement, ImplicitSubmissionOperations, RequestSubmitOperations,
@@ -30,29 +29,18 @@ use crate::core::html::forms::{
         SelectResetOperations, SelectTypeAheadOperations,
     },
     html_text_area_element::{HTMLTextAreaElement, TextAreaResetOperations},
-    input_type::TextFieldEventBehavior,
     input_type::{
         TextControlSetValueSelection, Type as SourceInputType, ValueMode, ValueModeForType,
     },
-    input_type_view::ClickHandlingState,
     menu_list_popup::MenuListPopup,
-    radio_input_type::{RadioActivationOperations, RadioInputType, RadioKeyboardOperations},
-    range_input_type::{
-        EventQueueScope, RangeInputType as SourceRangeInputType, RangeKeyboardOperations,
-        RangeWritingDirection,
-    },
     select_type::{
         ListBoxSelectionState, SelectEvent, SelectKeyboardOperations, SelectOptionStateOperations,
     },
     step_range::NumberTypeParser,
     type_ahead::{TypeAhead, TypeAheadDataSource},
 };
-use crate::{
-    core::html::parser::html_parser_idioms::NumberTypeParser as HTMLNumberParser,
-    platform::wtf::decimal::Decimal,
-};
+use crate::core::html::parser::html_parser_idioms::NumberTypeParser as HTMLNumberParser;
 use std::{
-    any::Any,
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
@@ -84,9 +72,9 @@ pub struct DefaultActionState {
     >,
 }
 #[derive(Default)]
-struct RetainedFormControlSubmission {
-    activated: Rc<Cell<bool>>,
-    image_point: Cell<(i32, i32)>,
+pub(crate) struct RetainedFormControlSubmission {
+    pub(crate) activated: Rc<Cell<bool>>,
+    pub(crate) image_point: Cell<(i32, i32)>,
 }
 // HTMLSelectElement owns TypeAhead across SelectType changes. Only the
 // subtype's original list-box state is replaced when rendering type changes.
@@ -176,7 +164,7 @@ impl DefaultActionState {
         .flatten()?;
         Some(self.forms.borrow_mut().entry(identity).or_default().clone())
     }
-    fn FormControl(
+    pub(crate) fn FormControl(
         &self,
         document: &InteractionDocument,
         id: u64,
@@ -209,31 +197,6 @@ impl DefaultActionState {
     }
 }
 
-// cpp: interaction/input_type.h:19-30
-pub trait ActivationState: Any {
-    fn AsAny(&self) -> &dyn Any;
-}
-// cpp: interaction/input_type.h:35-47
-// cpp: interaction/input_type.cc:475-483
-pub trait InputType {
-    fn HasActivationBehavior(&self) -> bool {
-        false
-    }
-    fn LegacyPreActivationBehavior(&self, _: &DefaultEvent<'_>) -> Option<Box<dyn ActivationState>> {
-        None
-    }
-    fn RunActivationBehavior(&self, _: &DefaultEvent<'_>, _: Option<&dyn ActivationState>) {}
-    fn HandleDefaultEvent(&self, _: &DefaultEvent<'_>) {}
-}
-struct BaseInputType<'a> {
-    _node: u64,
-    _context: InputTypeContext<'a>,
-}
-impl<'a> InputType for BaseInputType<'a> {}
-// cpp: interaction/input_type.cc:18-30
-fn LowerASCII(v: &str) -> String {
-    v.to_ascii_lowercase()
-}
 fn AttributeValue(c: &InputTypeContext<'_>, id: u64, name: &str) -> String {
     Attribute(&c.document, id, name)
 }
@@ -255,17 +218,6 @@ pub fn ElementClass(
     })
     .unwrap_or(HTMLElementClass::Other)
 }
-// HTMLInputElement::DispatchInputAndChangeEventIfNeeded
-// (html_input_element.cc): input, then change.
-//
-// No keypress is synthesized from a keydown here: KeyboardEventManager::KeyEvent
-// (core/input/keyboard_event_manager.rs, keyboard_event_manager.cc:386-411)
-// dispatches the keypress itself after an uncanceled keydown with text, and
-// the input types handle that keypress, as Blink's do.
-fn DispatchInputAndChange(c: &InputTypeContext<'_>, id: u64) {
-    c.DispatchInputEvent(id);
-    c.DispatchChangeEvent(id);
-}
 // cpp: interaction/input_type.cc:66-90
 fn FormOwner(c: &InputTypeContext<'_>, id: u64) -> Option<u64> {
     ReadNode(&c.document, id, |document, _, index| {
@@ -275,20 +227,6 @@ fn FormOwner(c: &InputTypeContext<'_>, id: u64) -> Option<u64> {
     })
     .flatten()
 }
-// cpp: interaction/input_type.cc:92-110
-fn NodeText(c: &InputTypeContext<'_>, id: u64) -> String {
-    ReadNode(&c.document, id, |document, _, index| {
-        String::from_utf16_lossy(&document.TextContentUTF16(index))
-    })
-    .unwrap_or_default()
-}
-fn OptionValue(c: &InputTypeContext<'_>, id: u64) -> String {
-    if HasAttribute(&c.document, id, "value") {
-        AttributeValue(c, id, "value")
-    } else {
-        NodeText(c, id)
-    }
-}
 fn SetUserEdited(c: &InputTypeContext<'_>, id: u64) {
     (c.emit_mutation)(&DOMMutation {
         mutation_type: DOMMutationType::kSetControlUserEdited,
@@ -296,14 +234,6 @@ fn SetUserEdited(c: &InputTypeContext<'_>, id: u64) {
         bool_value: true,
         ..Default::default()
     });
-}
-fn SetValue(c: &InputTypeContext<'_>, id: u64, value: String) {
-    (c.emit_mutation)(&DOMMutation {
-        mutation_type: DOMMutationType::kSetControlValue,
-        target_node_id: id,
-        value,
-        ..Default::default()
-    })
 }
 fn SetChecked(c: &InputTypeContext<'_>, id: u64, checked: bool) {
     (c.emit_mutation)(&DOMMutation {
@@ -313,28 +243,11 @@ fn SetChecked(c: &InputTypeContext<'_>, id: u64, checked: bool) {
         ..Default::default()
     })
 }
-fn SetIndeterminate(c: &InputTypeContext<'_>, id: u64, indeterminate: bool) {
-    (c.emit_mutation)(&DOMMutation {
-        mutation_type: DOMMutationType::kSetControlIndeterminate,
-        target_node_id: id,
-        bool_value: indeterminate,
-        ..Default::default()
-    })
-}
 fn Checked(c: &InputTypeContext<'_>, id: u64) -> bool {
     ReadNode(&c.document, id, |d, _, i| d.ControlChecked(i)).unwrap_or(false)
 }
-fn Indeterminate(c: &InputTypeContext<'_>, id: u64) -> bool {
-    ReadNode(&c.document, id, |d, _, i| d.ControlIndeterminate(i)).unwrap_or(false)
-}
-fn RadioGroup(c: &InputTypeContext<'_>, id: u64) -> Vec<u64> {
-    ReadNode(&c.document, id, |d, _, i| d.RadioGroupNodeIds(i)).unwrap_or_default()
-}
-fn Value(c: &InputTypeContext<'_>, id: u64) -> String {
-    ReadNode(&c.document, id, |d, _, i| d.ControlValue(i)).unwrap_or_default()
-}
-// cpp: interaction/input_type.cc:134-175
-fn ResetForm(form: u64, c: &InputTypeContext<'_>) {
+/// HTMLFormElement::reset() over the form's retained reset state.
+pub fn ResetForm(form: u64, c: &InputTypeContext<'_>) {
     let state = c.default_action_state.FormReset(form);
     HTMLFormElement::ResetWithOperations(&state, &PageFormReset { c, form });
 }
@@ -584,538 +497,6 @@ pub fn CloseFormDialog(c: &InputTypeContext<'_>, form: u64, submitter: Option<u6
     c.host.CloseDialog(dialog, result);
 }
 
-// Source owners choose submit/reset behavior only after Node dispatches the
-// canonical DOMActivate event. This adapter supplies live element/form facts.
-fn ActivateButton(id: u64, event: &DefaultEvent<'_>, c: &InputTypeContext<'_>) {
-    use crate::core::html::forms::{
-        html_button_element::{ButtonFormDefaultResult, HTMLButtonElement},
-        reset_input_type::ResetInputType,
-        submit_input_type::SubmitInputType,
-    };
-    let operations = PageButtonActivation { c, node: id };
-    if ElementClass(c, id) == crate::core::html::html_element_class::HTMLElementClass::Button {
-        if HTMLButtonElement::HandleFormDOMActivateWithOperations(&operations)
-            == ButtonFormDefaultResult::Handled {
-            event.SetDefaultHandled();
-        };
-    } else {
-        match AttributeValue(c, id, "type").to_ascii_lowercase().as_str() {
-            "reset" => {
-                if ResetInputType::HandleDOMActivateWithOperations(&operations) {
-                    event.SetDefaultHandled();
-                }
-            }
-            "submit" => {
-                if SubmitInputType::HandleDOMActivateWithOperations(&operations) {
-                    event.SetDefaultHandled();
-                }
-            }
-            // ImageInputType is outside README's first cut. Preserve its old
-            // Page submission bridge until the effect can carry its source
-            // image-submit point; do not misclassify it as SubmitInputType.
-            "image" => {
-                if let Some(form) = FormOwner(c, id) {
-                    if let Some(state) = c.default_action_state.FormControl(&c.document, id) {
-                        // ImageInputType::ExtractClickLocation, cc:82-92. The
-                        // canonical MouseEvent already owns offset conversion.
-                        let point = Some(event.Native())
-                            .and_then(|event| event.borrow().BaseEvent().UnderlyingEvent())
-                            .and_then(|event| {
-                                let event = event.borrow();
-                                let mouse = event.AsMouseEvent()?;
-                                mouse
-                                    .HasPosition()
-                                    .then(|| (mouse.offsetX() as i32, mouse.offsetY() as i32))
-                            })
-                            .unwrap_or_default();
-                        state.image_point.set(point);
-                    }
-                    SubmitForm(c, form, Some(id), true);
-                    event.SetDefaultHandled();
-                }
-            }
-            _ => {}
-        }
-    }
-}
-struct PageButtonActivation<'a, 'b> {
-    c: &'a InputTypeContext<'b>,
-    node: u64,
-}
-impl
-    crate::core::html::forms::base_button_input_type::ButtonFormActivationOperations<
-        u64,
-    > for PageButtonActivation<'_, '_>
-{
-    fn Form(&self) -> Option<u64> {
-        FormOwner(self.c, self.node)
-    }
-    fn IsDisabledFormControl(&self) -> bool {
-        IsDisabledFormControl(&self.c.document, self.node)
-    }
-    fn PrepareForSubmission(&self, form: &u64) {
-        SubmitForm(self.c, *form, Some(self.node), true);
-    }
-    fn ResetForm(&self, form: &u64) {
-        ResetForm(*form, self.c);
-    }
-}
-impl crate::core::html::forms::html_button_element::ButtonFormDefaultOperations<u64>
-    for PageButtonActivation<'_, '_>
-{
-    fn ControlType(&self) -> crate::core::html::forms::html_button_element::Type {
-        crate::core::html::forms::html_button_element::HTMLButtonElement::TypeForAttributes(&AttributeValue(self.c,self.node,"type"), self.HasCommandOrCommandForAttribute())
-    }
-    fn TypeAttribute(&self) -> String {
-        AttributeValue(self.c, self.node, "type")
-    }
-    fn HasCommandOrCommandForAttribute(&self) -> bool {
-        HasAttribute(&self.c.document, self.node, "command")
-            || HasAttribute(&self.c.document, self.node, "commandfor")
-    }
-}
-// cpp: interaction/input_type.cc:197-202
-struct CheckableActivationState(ClickHandlingState<u64>);
-impl ActivationState for CheckableActivationState {
-    fn AsAny(&self) -> &dyn Any {
-        self
-    }
-}
-struct CheckableInputType<'a> {
-    node: u64,
-    radio: bool,
-    c: InputTypeContext<'a>,
-    // This owner is retained through the complete pre/activation transaction.
-    in_click_handler: Cell<bool>,
-    // The keydown RadioInputType::HandleKeydownEvent is handling; it is the
-    // underlying event of the radio it clicks (radio_input_type.cc:166-170).
-    current_event: RefCell<Option<EventRef>>,
-}
-impl CheckboxActivationOperations for CheckableInputType<'_> {
-    fn Checked(&self) -> bool {
-        Checked(&self.c, self.node)
-    }
-    fn Indeterminate(&self) -> bool {
-        Indeterminate(&self.c, self.node)
-    }
-    fn SetChecked(&self, checked: bool, _: TextFieldEventBehavior) {
-        SetChecked(&self.c, self.node, checked);
-    }
-    fn SetIndeterminate(&self, value: bool) {
-        SetIndeterminate(&self.c, self.node, value);
-    }
-    fn SetInClickHandler(&self, value: bool) {
-        self.in_click_handler.set(value);
-    }
-    fn SetUserHasEditedTheField(&self) {
-        SetUserEdited(&self.c, self.node);
-    }
-    fn DispatchInputAndChangeEventIfNeeded(&self) {
-        DispatchInputAndChange(&self.c, self.node);
-    }
-}
-impl RadioActivationOperations<u64> for CheckableInputType<'_> {
-    fn Checked(&self) -> bool {
-        Checked(&self.c, self.node)
-    }
-    fn CheckedRadioButtonForGroup(&self) -> Option<u64> {
-        RadioGroup(&self.c, self.node)
-            .into_iter()
-            .find(|&id| Checked(&self.c, id))
-    }
-    fn SetChecked(&self, checked: bool, _: TextFieldEventBehavior) {
-        SetChecked(&self.c, self.node, checked);
-    }
-    fn IsSameRadioGroup(&self, checked: &u64) -> bool {
-        RadioGroup(&self.c, self.node).contains(checked)
-    }
-    fn SetRadioChecked(&self, checked: &u64, _: TextFieldEventBehavior) {
-        SetChecked(&self.c, *checked, true);
-    }
-    fn SetInClickHandler(&self, value: bool) {
-        self.in_click_handler.set(value);
-    }
-    fn CSSUserValidAndUserInvalidForRadioEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::CSSUserValidAndUserInvalidForRadioEnabled()
-    }
-    fn SetUserHasEditedTheField(&self) {
-        SetUserEdited(&self.c, self.node);
-    }
-    fn DispatchInputAndChangeEventIfNeeded(&self) {
-        DispatchInputAndChange(&self.c, self.node);
-    }
-}
-impl RadioKeyboardOperations<u64> for CheckableInputType<'_> {
-    fn Current(&self) -> u64 {
-        self.node
-    }
-    fn HasLayoutObject(&self) -> bool {
-        self.c.host.HasLayoutObject(self.node)
-    }
-    fn SetActive(&self, active: bool) {
-        self.c.interaction_state.borrow_mut().pressed_node_id = active.then_some(self.node);
-    }
-    fn IsRightToLeft(&self) -> bool {
-        ReadNode(&self.c.document, self.node, |document, _, index| {
-            document
-                .ResolvedStyleFor(index)
-                .and_then(|style| style.ComputedStyle())
-                .is_some_and(|style| style.Direction() == foundation::TextDirection::kRtl)
-        })
-        .unwrap_or(false)
-    }
-    fn SpatialNavigationEnabled(&self) -> bool {
-        false
-    }
-    fn NextRadioButtonInGroup(&self, current: &u64, forward: bool) -> Option<u64> {
-        let group = RadioGroup(&self.c, *current);
-        let index = group.iter().position(|id| id == current)?;
-        if forward {
-            group.get(index + 1).copied()
-        } else {
-            index
-                .checked_sub(1)
-                .and_then(|index| group.get(index).copied())
-        }
-    }
-    fn IsFocusable(&self, input: &u64) -> bool {
-        !IsDisabledFormControl(&self.c.document, *input)
-            && self.c.host.HasLayoutObject(*input)
-            && ReadNode(&self.c.document, *input, |document, _, index| {
-                document
-                    .ResolvedStyleFor(index)
-                    .and_then(|style| style.ComputedStyle())
-                    .is_none_or(|style| {
-                        style.Visibility() == foundation::style_constants::EVisibility::kVisible
-                    })
-            })
-            .unwrap_or(false)
-    }
-    fn FocusRestoringSelection(&self, input: &u64) {
-        self.c.host.Focus(*input, true);
-    }
-    fn DispatchSimulatedClick(&self, input: &u64) {
-        // Source radio_input_type.cc:166-170: the arrow-key keydown is the
-        // simulated click's underlying event.
-        let event = self.current_event.borrow().clone();
-        match event {
-            Some(event) => self.c.host.DispatchSimulatedClick(*input, &event),
-            None => self.c.host.DispatchSimulatedClickWithoutEvent(*input),
-        }
-    }
-}
-impl CheckableInputType<'_> {
-    fn IsActive(&self) -> bool {
-        self.c.interaction_state.borrow().pressed_node_id == Some(self.node)
-    }
-    // Source input_type_view.cc:73-77, InputTypeView::DispatchSimulatedClickIfActive.
-    fn DispatchSimulatedClickIfActive(&self, event: &DefaultEvent<'_>) {
-        if self.IsActive() {
-            self.c.host.DispatchSimulatedClick(self.node, event.Native());
-        }
-        event.SetDefaultHandled();
-    }
-}
-impl InputType for CheckableInputType<'_> {
-    fn HasActivationBehavior(&self) -> bool {
-        true
-    }
-    fn LegacyPreActivationBehavior(&self, _: &DefaultEvent<'_>) -> Option<Box<dyn ActivationState>> {
-        let state = if self.radio {
-            RadioInputType::LegacyPreActivationWithOperations(self)
-        } else {
-            CheckboxInputType::LegacyPreActivationWithOperations(self)
-        };
-        Some(Box::new(CheckableActivationState(state)))
-    }
-    fn RunActivationBehavior(&self, event: &DefaultEvent<'_>, base: Option<&dyn ActivationState>) {
-        let Some(state) = base.and_then(|s| s.AsAny().downcast_ref::<CheckableActivationState>())
-        else {
-            return;
-        };
-        let canceled = event.DefaultPrevented() || event.DefaultHandled();
-        if self.radio {
-            RadioInputType::RunActivationWithOperations(self, canceled, event.Trusted(), &state.0);
-        } else {
-            CheckboxInputType::RunActivationWithOperations(self, canceled, event.Trusted(), &state.0);
-        }
-        event.SetDefaultHandled();
-    }
-    // HTMLInputElement::DefaultEventHandler hands keydown, keypress and keyup
-    // to the InputTypeView (html_input_element.cc); the checkable types are
-    // their own views.
-    fn HandleDefaultEvent(&self, event: &DefaultEvent<'_>) {
-        let c = &self.c;
-        let id = self.node;
-        match event.TypeName().as_str() {
-            "keydown" => {
-                if self.radio {
-                    // RadioInputType::HandleKeydownEvent, radio_input_type.cc:117-173
-                    // (its Space branch is BaseCheckableInputType's).
-                    let keyboard = CheckableKeyboardEvent {
-                        key: event.Key().clone(),
-                        char_code: event.CharCode() as i32,
-                        ctrl_key: event.Modifiers().control,
-                        meta_key: event.Modifiers().meta,
-                        alt_key: event.Modifiers().alt,
-                    };
-                    *self.current_event.borrow_mut() = Some(event.Native().clone());
-                    let handled = RadioInputType::HandleKeydownWithOperations(
-                        self,
-                        &keyboard,
-                        event.DefaultHandled(),
-                    );
-                    *self.current_event.borrow_mut() = None;
-                    if handled {
-                        event.SetDefaultHandled();
-                    }
-                } else if event.Key() == " " {
-                    // BaseCheckableInputType::HandleKeydownEvent, cc:82-89.
-                    c.interaction_state.borrow_mut().pressed_node_id = Some(id);
-                }
-            }
-            // BaseCheckableInputType::HandleKeypressEvent, cc:91-96.
-            "keypress" => {
-                if event.CharCode() == u32::from(' ') {
-                    event.SetDefaultHandled();
-                }
-            }
-            // CheckboxInputType::HandleKeyupEvent (checkbox_input_type.cc) and
-            // RadioInputType::HandleKeyupEvent (radio_input_type.cc:175-193);
-            // spatial navigation is off, so Enter does not click.
-            "keyup" if event.Key() == " " => {
-                if self.radio && Checked(c, id) {
-                    RadioKeyboardOperations::SetActive(self, false);
-                } else {
-                    self.DispatchSimulatedClickIfActive(event);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-// cpp: interaction/input_type.cc:292-334
-struct TextFieldInputType<'a> {
-    node: u64,
-    c: InputTypeContext<'a>,
-}
-impl<'a> InputType for TextFieldInputType<'a> {
-    fn HandleDefaultEvent(&self, event: &DefaultEvent<'_>) {
-        let c = &self.c;
-        let id = self.node;
-        // HTMLInputElement::DefaultEventHandler (html_input_element.cc): an
-        // event the input type says submits implicitly submits the form owner
-        // and is default-handled. TextFieldInputType::ShouldSubmitImplicitly
-        // (text_field_input_type.cc) accepts the editor's textInput "\n" and
-        // InputType::ShouldSubmitImplicitly (input_type.cc) a keypress whose
-        // charCode is '\r'. A textarea is not an HTMLInputElement.
-        // TODO: the search type's OnSearch task and the pending
-        // DispatchFormControlChangeEvent that precede SubmitImplicitly.
-        let submits_implicitly = match event.TypeName().as_str() {
-            "keypress" => event.CharCode() == u32::from('\r'),
-            "textInput" => event.Text() == "\n",
-            _ => false,
-        };
-        if submits_implicitly
-            && ElementClass(c, id) != crate::core::html::html_element_class::HTMLElementClass::TextArea
-        {
-            if let Some(form) = FormOwner(c, id) {
-                HTMLFormElement::SubmitImplicitlyWithOperations(
-                    &PageImplicitSubmission {
-                        c,
-                        form,
-                        event: Some(event.Native().clone()),
-                    },
-                    true,
-                );
-            }
-            event.SetDefaultHandled();
-            return;
-        }
-        // Text insertion, deletion and selection movement are owned by the
-        // translated KeyboardEventManager/Editor/InputMethodController path.
-        // InputType handles only its element-specific Enter/form behavior.
-    }
-}
-// cpp: interaction/input_type.cc:336-369
-struct ButtonInputType<'a> {
-    node: u64,
-    c: InputTypeContext<'a>,
-}
-struct PageButtonKeyboard<'a, 'b> {
-    c: &'a InputTypeContext<'b>,
-    node: u64,
-    event: DefaultEvent<'a>,
-}
-impl crate::core::html::forms::keyboard_clickable_input_type_view::KeyboardClickableOperations for PageButtonKeyboard<'_, '_> {
-    fn SetActive(&self, active: bool) {
-        let mut state=self.c.interaction_state.borrow_mut();
-        if active { state.pressed_node_id=Some(self.node); }
-        else if state.pressed_node_id==Some(self.node) { state.pressed_node_id=None; }
-    }
-    fn IsActive(&self)->bool { self.c.interaction_state.borrow().pressed_node_id==Some(self.node) }
-    fn DispatchSimulatedClick(&self) { self.c.host.DispatchSimulatedClick(self.node,self.event.Native()); }
-}
-impl crate::core::html::html_element::HTMLElementKeyboardActivationOperations
-    for PageButtonKeyboard<'_, '_>
-{
-    fn SetActive(&self, active: bool) {
-        crate::core::html::forms::keyboard_clickable_input_type_view::KeyboardClickableOperations::SetActive(self,active);
-    }
-    fn IsActive(&self) -> bool {
-        crate::core::html::forms::keyboard_clickable_input_type_view::KeyboardClickableOperations::IsActive(self)
-    }
-    fn DispatchSimulatedClick(&self) {
-        self.c.host.DispatchSimulatedClick(self.node, self.event.Native());
-    }
-}
-impl InputType for ButtonInputType<'_> {
-    fn HasActivationBehavior(&self) -> bool {
-        true
-    }
-    fn HandleDefaultEvent(&self, event: &DefaultEvent<'_>) {
-        use crate::core::html::{
-            forms::keyboard_clickable_input_type_view::KeyboardClickableInputTypeView as View,
-            html_element::HTMLElement,
-        };
-        if event.IsType("DOMActivate") {
-            ActivateButton(self.node, event, &self.c);
-            return;
-        }
-        let operations = PageButtonKeyboard {
-            c: &self.c,
-            node: self.node,
-            event: *event,
-        };
-        let handled = if ElementClass(&self.c, self.node) == crate::core::html::html_element_class::HTMLElementClass::Button {
-            HTMLElement::HandleKeyboardActivationWithOperations(
-                &event.TypeName(),
-                &event.Key(),
-                event.CharCode() as i32,
-                &operations,
-            )
-            .default_handled
-        } else {
-            match event.TypeName().as_str() {
-                "keydown" => {
-                    View::HandleKeydownWithOperations(&event.Key(), &operations);
-                    false
-                }
-                "keypress" => View::HandleKeypressWithOperations(&event.Key(), &operations),
-                "keyup" => View::HandleKeyupWithOperations(&event.Key(), &operations),
-                _ => false,
-            }
-        };
-        if handled {
-            event.SetDefaultHandled();
-        };
-    }
-}
-// cpp: interaction/input_type.cc:371-404
-struct RangeInputType<'a> {
-    node: u64,
-    c: InputTypeContext<'a>,
-}
-impl NumberTypeParser<Decimal> for RangeInputType<'_> {
-    fn ParseToDecimalForNumberType(&self, value: &str, default: Decimal) -> Decimal {
-        self.c
-            .default_action_state
-            .numbers
-            .ParseToDecimalForNumberType(value, default)
-    }
-    fn ParseToDoubleForNumberType(&self, value: &str) -> f64 {
-        self.c
-            .default_action_state
-            .numbers
-            .ParseToDoubleForNumberType(value)
-    }
-    fn SerializeForNumberType(&self, value: Decimal) -> String {
-        self.c
-            .default_action_state
-            .numbers
-            .SerializeForNumberType(value)
-    }
-}
-impl RangeKeyboardOperations<Decimal> for RangeInputType<'_> {
-    fn Value(&self) -> String {
-        Value(&self.c, self.node)
-    }
-    fn Attribute(&self, name: &'static str) -> String {
-        AttributeValue(&self.c, self.node, name)
-    }
-    fn FindStepBase(&self, default_base: Decimal) -> Decimal {
-        crate::core::html::forms::input_type::FindStepBase(
-            &AttributeValue(&self.c, self.node, "min"),
-            &AttributeValue(&self.c, self.node, "value"),
-            default_base,
-            self,
-        )
-    }
-    fn SetValueAsDecimal(&self, value: Decimal, _: TextFieldEventBehavior) {
-        SetValue(&self.c, self.node, self.SerializeForNumberType(value));
-        // Source range_input_type.cc HandleKeydownEvent: SetValueAsDecimal
-        // with kDispatchAllEvents dispatches input, then change, through
-        // Node::DispatchScopedEvent.
-        self.c.DispatchInputEvent(self.node);
-        self.c.DispatchChangeEvent(self.node);
-    }
-    fn IsDisabledFormControl(&self) -> bool {
-        IsDisabledFormControl(&self.c.document, self.node)
-    }
-    fn WritingDirection(&self) -> Option<RangeWritingDirection> {
-        ReadNode(&self.c.document, self.node, |document, _, index| {
-            let style = document.ResolvedStyleFor(index)?.ComputedStyle()?;
-            let direction = style.GetWritingDirection();
-            let mapper = foundation::PhysicalToLogical::new(
-                direction,
-                "ArrowUp",
-                "ArrowRight",
-                "ArrowDown",
-                "ArrowLeft",
-            );
-            Some(RangeWritingDirection {
-                inline_end: mapper.InlineEnd(),
-                line_over: mapper.LineOver(),
-                inline_start: mapper.InlineStart(),
-                line_under: mapper.LineUnder(),
-                horizontal: direction.IsHorizontal(),
-                slider_vertical_appearance: style.EffectiveAppearance()
-                    == foundation::AppearanceValue::kSliderVertical,
-            })
-        })
-        .flatten()
-    }
-    fn NonStandardSliderVerticalEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::NonStandardAppearanceValueSliderVerticalEnabled()
-    }
-    fn BeginEventQueueScope(&self) -> Box<dyn EventQueueScope + '_> {
-        self.c.host.BeginEventQueueScope()
-    }
-    fn NotifyAccessibilityValueChanged(&self) {
-        if self.c.HasExistingAXObjectCache() {
-            self.c.EmitOutput(interaction_output::ChromeEffect::ControlAccessibility {
-                document: self.c.DocumentIdentity(),
-                notification: super::select_control::SelectAccessibilityNotification::ControlValueChanged {
-                    control: self.node,
-                },
-            });
-        }
-    }
-}
-impl InputType for RangeInputType<'_> {
-    fn HandleDefaultEvent(&self, event: &DefaultEvent<'_>) {
-        if event.IsType("keydown") {
-            if SourceRangeInputType::<Decimal>::HandleKeydownWithOperations(self, &event.Key()) {
-            event.SetDefaultHandled();
-        };
-        }
-    }
-}
-// cpp: interaction/input_type.cc:406-438
-struct SelectInputType<'a> {
-    node: u64,
-    c: InputTypeContext<'a>,
-}
 /// The DOM collection is borrowed from its existing retained owner at each
 /// operation. This adapter carries identity and transaction capabilities only.
 struct PageSelectOperations<'a, 'b> {
@@ -1722,57 +1103,57 @@ impl SelectTypeAheadOperations<u64> for PageSelectOperations<'_, '_> {
         }
     }
 }
-impl InputType for SelectInputType<'_> {
-    fn HandleDefaultEvent(&self, event: &DefaultEvent<'_>) {
-        let multiple_menu = ReadNode(&self.c.document, self.node, |d, _, i| {
-            d.SelectUsesMenuList(i)
-        })
+/// HTMLSelectElement::DefaultEventHandler (html_select_element.cc) ->
+/// SelectType::DefaultEventHandler for the keyboard events, over the
+/// select's retained list-box / type-ahead owners. A `<select>` is not an
+/// HTMLInputElement and has no InputType.
+pub fn SelectDefaultEventHandler(c: &InputTypeContext<'_>, node: u64, event: &DefaultEvent<'_>) {
+    let multiple_menu = ReadNode(&c.document, node, |d, _, i| d.SelectUsesMenuList(i))
         .unwrap_or(true);
-        let (state, type_ahead) = self.c.default_action_state.Select(self.node, multiple_menu);
-        let operations = PageSelectOperations {
-            c: &self.c,
-            node: self.node,
-            state: state.clone(),
-        };
-        state.ForgetRemovedOptions(&operations);
-        let input = SelectEvent {
-            kind: match event.TypeName().as_str() {
-                "keydown" => "keydown",
-                "keypress" => "keypress",
-                _ => return,
-            }
-            .into(),
-            keyboard: true,
-            key: event.Key().clone(),
-            key_code: event.KeyCode() as i32,
-            char_code: event.CharCode() as i32,
-            repeat: event.Repeat(),
-            platform_time_us: Some(event.Native()).map_or(0, |native| {
-                native
-                    .borrow()
-                    .BaseEvent()
-                    .PlatformTimeStamp()
-                    .ToInternalValue()
-            }),
-            shift: event.Modifiers().shift,
-            ctrl: event.Modifiers().control,
-            alt: event.Modifiers().alt,
-            meta: event.Modifiers().meta,
-            modifiers: i32::from(event.Modifiers().shift)
-                | i32::from(event.Modifiers().control) << 1
-                | i32::from(event.Modifiers().alt) << 2
-                | i32::from(event.Modifiers().meta) << 3,
-            ..Default::default()
-        };
-        if HTMLSelectElement::HandleKeyboardWithOperations(
-            &operations,
-            state.as_ref(),
-            type_ahead.as_ref(),
-            &input,
-        ) {
-            event.SetDefaultHandled();
-        };
-    }
+    let (state, type_ahead) = c.default_action_state.Select(node, multiple_menu);
+    let operations = PageSelectOperations {
+        c,
+        node,
+        state: state.clone(),
+    };
+    state.ForgetRemovedOptions(&operations);
+    let input = SelectEvent {
+        kind: match event.TypeName().as_str() {
+            "keydown" => "keydown",
+            "keypress" => "keypress",
+            _ => return,
+        }
+        .into(),
+        keyboard: true,
+        key: event.Key().clone(),
+        key_code: event.KeyCode() as i32,
+        char_code: event.CharCode() as i32,
+        repeat: event.Repeat(),
+        platform_time_us: Some(event.Native()).map_or(0, |native| {
+            native
+                .borrow()
+                .BaseEvent()
+                .PlatformTimeStamp()
+                .ToInternalValue()
+        }),
+        shift: event.Modifiers().shift,
+        ctrl: event.Modifiers().control,
+        alt: event.Modifiers().alt,
+        meta: event.Modifiers().meta,
+        modifiers: i32::from(event.Modifiers().shift)
+            | i32::from(event.Modifiers().control) << 1
+            | i32::from(event.Modifiers().alt) << 2
+            | i32::from(event.Modifiers().meta) << 3,
+        ..Default::default()
+    };
+    if HTMLSelectElement::HandleKeyboardWithOperations(
+        &operations,
+        state.as_ref(),
+        type_ahead.as_ref(),
+        &input,
+    ) {
+        event.SetDefaultHandled();
+    };
 }
 pub fn RefreshSelectTextStyleAndContent(c: &InputTypeContext<'_>, id: u64) {
     let Some(menu) = ReadNode(&c.document, id, |document, node, index| {
@@ -1871,42 +1252,19 @@ pub fn IsTextField(document: &InteractionDocument, id: u64) -> bool {
     })
     .unwrap_or(false)
 }
-// cpp: interaction/input_type.cc:485-503
-pub fn CreateInputType<'a>(id: u64, c: InputTypeContext<'a>) -> Box<dyn InputType + 'a> {
-    if let Some(temporal) = super::form_validation::TemporalInput(id, c.clone()) {
-        return temporal;
-    }
-    if IsTextField(&c.document, id) {
-        return Box::new(TextFieldInputType { node: id, c });
-    }
-    if ElementClass(&c, id) == crate::core::html::html_element_class::HTMLElementClass::Input {
-        let ty = LowerASCII(&AttributeValue(&c, id, "type"));
-        if ty == "checkbox" || ty == "radio" {
-            return Box::new(CheckableInputType {
-                node: id,
-                radio: ty == "radio",
-                c,
-                in_click_handler: Cell::new(false),
-                current_event: RefCell::new(None),
-            });
-        }
-        if ty == "range" {
-            return Box::new(RangeInputType { node: id, c });
-        }
-        if matches!(ty.as_str(), "button" | "submit" | "reset" | "image") {
-            return Box::new(ButtonInputType { node: id, c });
-        }
-    }
-    if ElementClass(&c, id) == crate::core::html::html_element_class::HTMLElementClass::Select {
-        return Box::new(SelectInputType { node: id, c });
-    }
-    if ElementClass(&c, id) == crate::core::html::html_element_class::HTMLElementClass::Button {
-        return Box::new(ButtonInputType { node: id, c });
-    }
-    Box::new(BaseInputType {
-        _node: id,
-        _context: c,
-    })
+
+/// HTMLFormElement::SubmitImplicitly(event, from_implicit_submission_trigger)
+/// for `form`; `event` is the event the control's default handler received.
+pub fn SubmitImplicitly(
+    c: &InputTypeContext<'_>,
+    form: u64,
+    event: Option<EventRef>,
+    from_implicit_submission_trigger: bool,
+) {
+    HTMLFormElement::SubmitImplicitlyWithOperations(
+        &PageImplicitSubmission { c, form, event },
+        from_implicit_submission_trigger,
+    );
 }
 
 struct PageImplicitSubmission<'a, 'b> {
@@ -2794,7 +2152,7 @@ pub fn SaveFormControlState(c: &InputTypeContext<'_>, node: u64) -> Vec<Rc<[u16]
     }
     use crate::core::html::forms::{
         base_checkable_input_type::BaseCheckableInputType, file_input_type,
-        input_type_view::InputTypeView,
+        input_type_view::SaveFormControlStateWithValues,
     };
     let class = ReadNode(&c.document, node, |document, _, index| {
         document.FormControlClass(index)
@@ -2840,7 +2198,7 @@ pub fn SaveFormControlState(c: &InputTypeContext<'_>, node: u64) -> Vec<Rc<[u16]
                             .as_ref(),
                         document.FormControllerDropReferencedFilePaths(),
                     ),
-                    _ => InputTypeView::SaveFormControlStateWithValues(
+                    _ => SaveFormControlStateWithValues(
                         document.ControlValueUTF16(index),
                         document
                             .InputValueAttributeUTF16(index)

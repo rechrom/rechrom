@@ -3,6 +3,9 @@
 use super::default_event::DefaultEvent;
 use super::temporal_input_locale::TemporalFieldLayout;
 use super::{DefaultActionState, InputTypeContext, InteractionDocument, ReadNode};
+use crate::core::html::forms::{
+    html_input_element::HTMLInputElement, input_type_view::InputTypeView,
+};
 use dom::{DOMFormControlClass as C, DOMInputType as T};
 pub use input_validation::{ValidationPatternEngine, ValidationRequired};
 pub use crate::core::html::forms::constraint_validation_message::{
@@ -684,22 +687,38 @@ fn TemporalOwner(
     );
     owner
 }
-pub fn TemporalInput<'a>(
-    id: u64,
-    c: InputTypeContext<'a>,
-) -> Option<Box<dyn super::input_types::InputType + 'a>> {
-    ReadNode(&c.document, id, |d, _, i| {
-        d.InputType(i).is_some_and(IsTemporal)
+/// The InputTypeView of a date, datetime-local, month, time or week input
+/// (MultipleFieldsTemporalInputTypeBase over its DateTimeEditElement fields;
+/// InputType::CreateView).
+pub fn CreateTemporalInputTypeView<'a>(
+    element: HTMLInputElement<'a>,
+) -> Box<dyn InputTypeView<'a> + 'a> {
+    Box::new(PageTemporalInput {
+        id: element.NodeId(),
+        c: element.Context().clone(),
+        element,
     })
-    .unwrap_or(false)
-    .then(|| Box::new(PageTemporalInput { id, c }) as Box<dyn super::input_types::InputType + 'a>)
 }
 struct PageTemporalInput<'a> {
     id: u64,
     c: InputTypeContext<'a>,
+    element: HTMLInputElement<'a>,
 }
-impl super::input_types::InputType for PageTemporalInput<'_> {
-    fn HandleDefaultEvent(&self, event: &DefaultEvent<'_>) {
+impl<'a> InputTypeView<'a> for PageTemporalInput<'a> {
+    fn GetElement(&self) -> &HTMLInputElement<'a> {
+        &self.element
+    }
+    fn HandleKeydownEvent(&self, event: &DefaultEvent<'_>) {
+        self.HandleFieldKeyboardEvent(event);
+    }
+    fn HandleKeypressEvent(&self, event: &DefaultEvent<'_>) {
+        self.HandleFieldKeyboardEvent(event);
+    }
+}
+impl PageTemporalInput<'_> {
+    // The focused DateTimeEditElement field's keydown / keypress default
+    // (DateTimeFieldElement::DefaultKeyboardEventHandler).
+    fn HandleFieldKeyboardEvent(&self, event: &DefaultEvent<'_>) {
         if !(event.IsType("keydown") || event.IsType("keypress")) {
             return;
         }

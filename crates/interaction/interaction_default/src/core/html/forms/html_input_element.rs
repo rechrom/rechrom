@@ -10,246 +10,331 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/forms/html_input_element.h:423-425
 // Source: third_party/blink/renderer/core/html/forms/html_input_element.cc:1566-1701
+// Source: third_party/blink/renderer/core/html/forms/html_input_element.cc
+// SetChecked, DispatchInputAndChangeEventIfNeeded, IsTextField,
+// CanTriggerImplicitSubmission (the element accessors the input types call).
+//
+// `HTMLInputElement` is Blink's `Member<HTMLInputElement>` for one dispatch
+// turn: the frame's live DOM owner and the element's node id, with the
+// turn's default-action context for the effects DOM does not own (the
+// frame's dispatcher through `DefaultActionsHost`). Every read goes to the
+// live Document; every write is the DOM owner's mutation or a host edge.
 
 use std::rc::Rc;
 
-use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
+use dom::dom_mutation::{DOMMutation, DOMMutationType};
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 
-use super::input_type_view::ClickHandlingState;
-use crate::public::mojom::forms::form_control_type::FormControlType;
+use super::input_type::{InputType, Type};
+use super::input_type_view::{ClickHandlingState, InputTypeView};
+use crate::default_actions_unit::{DefaultEvent, InputTypeContext, ReadNode};
 
-// Source: html_input_element.cc:1576-1579,1608-1612. DynamicTo remains with
-// the concrete DOM event owner; this projection only exposes the source value.
-pub trait HTMLInputEventProjection {
-    fn MouseButton(&self, event: &EventRef) -> Option<i16>;
-}
-
-// Source: html_input_element.cc:1674-1680. This retains the same form owner
-// across the change-event reentry point rather than looking it up a second
-// time through a copied DOM model.
-pub trait HTMLInputFormSubmission {
-    fn SubmitImplicitly(&self, event: &EventRef, can_trigger: bool);
-}
-pub type HTMLInputFormRef = Rc<dyn HTMLInputFormSubmission>;
-
-// Source: html_input_element.cc:1566-1600,1608-1697. Concrete InputTypeView
-// subclasses implement these calls on their existing owner. The trait is a
-// package boundary, not a replacement view hierarchy.
-pub trait HTMLInputTypeViewOperations {
-    fn AccessKeyAction(
-        &self,
-        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
-    );
-    fn HandleFocusInEvent(&self, old: Option<EventTargetRef>, focus_type: foundation::FocusType);
-    fn HandleBlurEvent(&self);
-
-    fn ShouldSubmitImplicitly(&self, event: &EventRef) -> bool;
-    fn LegacyPreActivationBehavior(&self) -> Option<ClickHandlingState>;
-    fn RunInputActivationBehavior(&self, event: &EventRef, state: &ClickHandlingState);
-    fn HandleClickEvent(&self, event: &EventRef);
-    fn HandleKeydownEvent(&self, event: &EventRef);
-    fn HandleDOMActivateEvent(&self, event: &EventRef);
-    fn HandleKeypressEvent(&self, event: &EventRef);
-    fn HandleKeyupEvent(&self, event: &EventRef);
-    fn FormForSubmission(&self) -> Option<HTMLInputFormRef>;
-    fn HandleBeforeTextInsertedEvent(&self, event: &EventRef);
-    fn HandleMouseDownEvent(&self, event: &EventRef);
-    fn ForwardEvent(&self, event: &EventRef);
-}
-
-// Source: html_input_element.cc:1603-1700. These operations are dispatched to
-// the resident HTMLInputElement/TextControlElement and document task runner.
-// No DOM state or queued task is retained by this translated method object.
-pub trait HTMLInputElementOperations {
-    fn SupportsPlaceholder(&self) -> bool;
-    fn UpdatePlaceholderVisibility(&self);
-
-    fn ResetImpl(&self);
-    fn InputDisabledHandlerFixEnabled(&self) -> bool;
-    fn IsDisabledFormControl(&self) -> bool;
-    fn IsTextField(&self) -> bool;
-    fn IsSteppable(&self) -> bool;
-    fn FormControlType(&self) -> FormControlType;
-    fn PostSearchTask(&self);
-    fn DispatchFormControlChangeEvent(&self);
-    fn CanTriggerImplicitSubmission(&self) -> bool;
-    fn TextControlDefaultEventHandler(&self, event: &EventRef);
-}
-
+#[derive(Clone)]
 pub struct HTMLInputElement<'a> {
-    element_: &'a dyn HTMLInputElementOperations,
-    input_type_view_: &'a dyn HTMLInputTypeViewOperations,
-    event_projection_: &'a dyn HTMLInputEventProjection,
+    context: InputTypeContext<'a>,
+    node: u64,
 }
 
 impl<'a> HTMLInputElement<'a> {
-    // Source: html_input_element.cc:837-840.
-    pub fn AccessKeyAction(
-        &self,
-        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
-    ) {
-        self.input_type_view_.AccessKeyAction(scope);
+    pub fn new(context: InputTypeContext<'a>, node: u64) -> Self {
+        Self { context, node }
+    }
+    pub fn NodeId(&self) -> u64 {
+        self.node
+    }
+    /// The turn's default-action context the element's effects go through.
+    pub fn Context(&self) -> &InputTypeContext<'a> {
+        &self.context
+    }
+    fn Read<T>(&self, read: impl FnOnce(&dom::Document, usize) -> T) -> Option<T> {
+        ReadNode(&self.context.document, self.node, |document, _, index| {
+            read(document, index)
+        })
+    }
+    fn EmitFlag(&self, mutation_type: DOMMutationType, value: bool) {
+        (self.context.emit_mutation)(&DOMMutation {
+            mutation_type,
+            target_node_id: self.node,
+            bool_value: value,
+            ..Default::default()
+        });
     }
 
-    // Source: html_input_element.cc:1713-1720. The disabled class still
-    // consults its real inherited Node listener/editability virtual.
-    pub fn WillRespondToMouseClickEvents(&self, base: impl FnOnce() -> bool) -> bool {
-        !self.element_.IsDisabledFormControl() || base()
+    // HTMLInputElement::FormControlType(): the type the DOM parsed from the
+    // type attribute (input_type_names; unknown values are text).
+    pub fn FormControlType(&self) -> Option<Type> {
+        self.Read(|document, index| document.InputType(index))
+            .flatten()
+            .map(crate::default_actions_unit::input_types::SourceType)
     }
-
-    // Source: html_input_element.cc:2559-2569.
-    pub fn NativeArrowKeyAxes(
-        &self,
-        base: &dyn crate::core::html::html_element::HTMLElementNativeArrowKeyState,
-    ) -> foundation::focusgroup_flags::FocusgroupFlags {
-        NativeArrowKeyAxes(
-            self.element_.IsTextField(),
-            self.element_.IsSteppable(),
-            self.element_.FormControlType() == FormControlType::kInputRadio,
-            base,
+    pub fn FastGetAttribute(&self, name: &str) -> String {
+        crate::default_actions_unit::Attribute(&self.context.document, self.node, name)
+    }
+    pub fn Value(&self) -> String {
+        self.Read(|document, index| document.ControlValue(index))
+            .unwrap_or_default()
+    }
+    pub fn isConnected(&self) -> bool {
+        self.Read(|document, index| document.IsConnectedToDocument(index))
+            .unwrap_or(false)
+    }
+    pub fn IsDisabledFormControl(&self) -> bool {
+        crate::default_actions_unit::input_types::IsDisabledFormControl(
+            &self.context.document,
+            self.node,
         )
     }
-    pub fn new(
-        element: &'a dyn HTMLInputElementOperations,
-        input_type_view: &'a dyn HTMLInputTypeViewOperations,
-        event_projection: &'a dyn HTMLInputEventProjection,
-    ) -> Self {
-        Self {
-            element_: element,
-            input_type_view_: input_type_view,
-            event_projection_: event_projection,
-        }
+    // HTMLInputElement::IsTextField: input_type_->IsTextField().
+    pub fn IsTextField(&self) -> bool {
+        self.Read(|document, index| {
+            document
+                .InputType(index)
+                .is_some_and(dom::persistent_document::DOMInputType::IsTextFieldInputType)
+        })
+        .unwrap_or(false)
+    }
+    // HTMLInputElement::CanTriggerImplicitSubmission:
+    // input_type_->CanTriggerImplicitSubmission(), true for the text-field
+    // types (TextFieldInputType) and false in InputType.
+    pub fn CanTriggerImplicitSubmission(&self) -> bool {
+        self.IsTextField()
+    }
+    // ListedElement::Form(): the form owner.
+    pub fn Form(&self) -> Option<u64> {
+        self.Read(|document, index| {
+            document
+                .FormOwner(index)
+                .map(|form| document.Node(form).Id())
+        })
+        .flatten()
     }
 
-    // Source: html_input_element.cc:402-410. Only DOMFocusIn invokes the
-    // selected InputTypeView; focusin and DOMFocusIn remain separate events.
-    pub fn PrepareFocusInEvent(
+    // Checkedness (html_input_element.cc checked / SetChecked / indeterminate).
+    pub fn Checked(&self) -> bool {
+        self.Read(|document, index| document.ControlChecked(index))
+            .unwrap_or(false)
+    }
+    /// HTMLInputElement::SetChecked. The DOM owner applies the checkedness,
+    /// the dirty flag and the radio group's exclusivity; with the behaviours
+    /// the default actions pass (kDispatchNoEvent, kDispatchChangeEvent)
+    /// SetChecked dispatches nothing itself: the change event follows from
+    /// DispatchInputAndChangeEventIfNeeded after the click.
+    pub fn SetChecked(&self, checked: bool, _behavior: TextFieldEventBehavior) {
+        self.EmitFlag(DOMMutationType::kSetControlChecked, checked);
+    }
+    pub fn indeterminate(&self) -> bool {
+        self.Read(|document, index| document.ControlIndeterminate(index))
+            .unwrap_or(false)
+    }
+    pub fn setIndeterminate(&self, value: bool) {
+        self.EmitFlag(DOMMutationType::kSetControlIndeterminate, value);
+    }
+    pub fn SetUserHasEditedTheField(&self) {
+        self.EmitFlag(DOMMutationType::kSetControlUserEdited, true);
+    }
+    // InputType::ShouldSendChangeEventAfterCheckedChanged (input_type.cc:
+    // 841-843) and RadioInputType's override (radio_input_type.cc:245-249).
+    fn ShouldSendChangeEventAfterCheckedChanged(&self) -> bool {
+        self.FormControlType() != Some(Type::kRadio) || self.Checked()
+    }
+    // HTMLInputElement::DispatchInputAndChangeEventIfNeeded: input, then
+    // change, while the element stays connected.
+    pub fn DispatchInputAndChangeEventIfNeeded(&self) {
+        if self.isConnected() && self.ShouldSendChangeEventAfterCheckedChanged() {
+            self.context.DispatchInputEvent(self.node);
+            self.context.DispatchChangeEvent(self.node);
+        }
+    }
+    /// The radio button group the DOM owner keeps for this element
+    /// (RadioButtonGroupScope), in tree order; empty for a non-radio.
+    pub fn RadioButtonGroup(&self) -> Vec<u64> {
+        self.Read(|document, index| document.RadioGroupNodeIds(index))
+            .unwrap_or_default()
+    }
+
+    // Element::IsActive / SetActive: the Document's active (pressed) element.
+    pub fn IsActive(&self) -> bool {
+        self.context.interaction_state.borrow().pressed_node_id == Some(self.node)
+    }
+    pub fn SetActive(&self, active: bool) {
+        let mut state = self.context.interaction_state.borrow_mut();
+        if active {
+            state.pressed_node_id = Some(self.node);
+        } else if state.pressed_node_id == Some(self.node) {
+            state.pressed_node_id = None;
+        }
+    }
+    /// HTMLElement::DispatchSimulatedClick(underlying_event).
+    pub fn DispatchSimulatedClick(&self, underlying: Option<&EventRef>) {
+        match underlying {
+            Some(event) => self.context.host.DispatchSimulatedClick(self.node, event),
+            None => self.context.host.DispatchSimulatedClickWithoutEvent(self.node),
+        }
+    }
+    /// Node::GetLayoutObject() is not null (the turn's resident Layout).
+    pub fn GetLayoutObject(&self) -> bool {
+        self.context.host.HasLayoutObject(self.node)
+    }
+    /// The element's computed direction is rtl
+    /// (InputTypeView::ComputedTextDirectionIsRtl).
+    pub fn IsRightToLeft(&self) -> bool {
+        self.Read(|document, index| {
+            document
+                .ResolvedStyleFor(index)
+                .and_then(|style| style.ComputedStyle())
+                .is_some_and(|style| style.Direction() == foundation::TextDirection::kRtl)
+        })
+        .unwrap_or(false)
+    }
+    /// Element::IsFocusable() for a form control: enabled, rendered and
+    /// visible (the facts the turn's resident Layout and Style provide).
+    pub fn IsFocusable(&self) -> bool {
+        !self.IsDisabledFormControl()
+            && self.GetLayoutObject()
+            && self
+                .Read(|document, index| {
+                    document
+                        .ResolvedStyleFor(index)
+                        .and_then(|style| style.ComputedStyle())
+                        .is_none_or(|style| {
+                            style.Visibility() == foundation::style_constants::EVisibility::kVisible
+                        })
+                })
+                .unwrap_or(false)
+    }
+    /// Element::Focus(FocusParams(SelectionBehaviorOnFocus::kRestore,
+    /// mojom::blink::FocusType::kNone, nullptr)), radio_input_type.cc:166-168.
+    pub fn FocusRestoringSelection(&self) {
+        self.context.host.Focus(self.node, true);
+    }
+
+    /// The element's InputTypeView: InputType::Create over the DOM's type,
+    /// whose concrete types are their own views.
+    pub fn CreateInputTypeView(&self) -> Box<dyn InputTypeView<'a> + 'a> {
+        InputType::CreateView(self.clone())
+    }
+
+    /// Node::HasActivationBehavior for this element (see
+    /// InputTypeView::HasActivationBehavior).
+    pub fn HasActivationBehavior(&self) -> bool {
+        self.CreateInputTypeView().HasActivationBehavior()
+    }
+
+    // Source: html_input_element.cc:1566-1582 (PreDispatchEventHandler).
+    pub fn LegacyPreActivationBehavior(
         &self,
-        event_type: &str,
-        old: Option<EventTargetRef>,
-        focus_type: foundation::FocusType,
+        view: &dyn InputTypeView<'a>,
+        event: &DefaultEvent<'_>,
+    ) -> Option<ClickHandlingState> {
+        if event.IsType("textInput") && view.ShouldSubmitImplicitly(event) {
+            event.Native().borrow_mut().BaseEventMut().stopPropagation();
+            return None;
+        }
+        if !event.IsType("click") {
+            return None;
+        }
+        if !event.Native().borrow().IsMouseEvent() || event.Button() != Some(0) {
+            return None;
+        }
+        view.LegacyPreActivationBehavior()
+    }
+
+    // Source: html_input_element.cc:1584-1600 (PostDispatchEventHandler).
+    pub fn RunActivationBehavior(
+        &self,
+        view: &dyn InputTypeView<'a>,
+        event: &DefaultEvent<'_>,
+        state: Option<&ClickHandlingState>,
     ) {
-        if event_type == "DOMFocusIn" {
-            self.input_type_view_.HandleFocusInEvent(old, focus_type);
-        }
-    }
-    // Source: html_input_element.cc:413-415.
-    pub fn HandleBlurEvent(&self) {
-        self.input_type_view_.HandleBlurEvent();
-    }
-
-    // Source: html_input_element.cc:1566-1582.
-    pub fn LegacyPreActivationBehavior(&self, event: &EventRef) -> Option<ClickHandlingState> {
-        let event_type = event.borrow().BaseEvent().r#type().to_owned();
-        if event_type == "textInput" && self.input_type_view_.ShouldSubmitImplicitly(event) {
-            event.borrow_mut().BaseEventMut().stopPropagation();
-            return None;
-        }
-        if event_type != "click" {
-            return None;
-        }
-        if self.event_projection_.MouseButton(event) != Some(0) {
-            return None;
-        }
-        self.input_type_view_.LegacyPreActivationBehavior()
-    }
-
-    // Source: html_input_element.cc:1584-1600.
-    pub fn RunActivationBehavior(&self, event: &EventRef, state: Option<&ClickHandlingState>) {
-        let Some(state) = state else { return };
-        self.input_type_view_
-            .RunInputActivationBehavior(event, state);
-    }
-
-    // Source: html_input_element.h:423-425;
-    // html_input_element.cc:1603-1701.
-    pub fn DefaultEventHandler(&self, event: &EventRef) {
-        if self.element_.InputDisabledHandlerFixEnabled() && self.element_.IsDisabledFormControl() {
+        let Some(state) = state else {
             return;
-        }
+        };
+        view.RunInputActivationBehavior(event, state);
+    }
 
-        let (event_type, is_mouse, is_keyboard, is_before_text_inserted) = {
-            let event = event.borrow();
+    // Source: html_input_element.h:423-425; html_input_element.cc:1603-1701.
+    // The disabled-control return (InputDisabledHandlerFix) is the class
+    // dispatch's, before this runs.
+    pub fn DefaultEventHandler(&self, event: &DefaultEvent<'_>) {
+        let view = self.CreateInputTypeView();
+        let (is_mouse, is_keyboard, is_before_text_inserted) = {
+            let native = event.Native().borrow();
             (
-                event.BaseEvent().r#type().to_owned(),
-                event.IsMouseEvent(),
-                event.IsKeyboardEvent(),
-                event.IsBeforeTextInsertedEvent(),
+                native.IsMouseEvent(),
+                native.IsKeyboardEvent(),
+                native.IsBeforeTextInsertedEvent(),
             )
         };
 
-        if is_mouse && event_type == "click" && self.event_projection_.MouseButton(event) == Some(0)
-        {
-            self.input_type_view_.HandleClickEvent(event);
-            if event.borrow().BaseEvent().DefaultHandled() {
+        if is_mouse && event.IsType("click") && event.Button() == Some(0) {
+            view.HandleClickEvent(event);
+            if event.DefaultHandled() {
                 return;
             }
         }
 
-        if is_keyboard && event_type == "keydown" {
-            self.input_type_view_.HandleKeydownEvent(event);
-            if event.borrow().BaseEvent().DefaultHandled() {
+        if is_keyboard && event.IsType("keydown") {
+            view.HandleKeydownEvent(event);
+            if event.DefaultHandled() {
                 return;
             }
         }
 
-        let call_base_class_early =
-            self.element_.IsTextField() && matches!(event_type.as_str(), "keydown" | "keypress");
-        if call_base_class_early {
-            self.element_.TextControlDefaultEventHandler(event);
-            if event.borrow().BaseEvent().DefaultHandled() {
+        // cc:1626-1634 calls TextControlElement::DefaultEventHandler early for
+        // a text field's keydown / keypress. Its body (HTMLFormControlElement /
+        // HTMLElement / Node defaults) is the Node default tail
+        // DefaultActions::DefaultEventHandler runs after this element's.
+
+        if event.IsType("DOMActivate") {
+            view.HandleDOMActivateEvent(event);
+            if event.DefaultHandled() {
                 return;
             }
         }
 
-        if event_type == "DOMActivate" {
-            self.input_type_view_.HandleDOMActivateEvent(event);
-            if event.borrow().BaseEvent().DefaultHandled() {
+        if is_keyboard && event.IsType("keypress") {
+            view.HandleKeypressEvent(event);
+            if event.DefaultHandled() {
                 return;
             }
         }
 
-        if is_keyboard && event_type == "keypress" {
-            self.input_type_view_.HandleKeypressEvent(event);
-            if event.borrow().BaseEvent().DefaultHandled() {
+        if is_keyboard && event.IsType("keyup") {
+            view.HandleKeyupEvent(event);
+            if event.DefaultHandled() {
                 return;
             }
         }
 
-        if is_keyboard && event_type == "keyup" {
-            self.input_type_view_.HandleKeyupEvent(event);
-            if event.borrow().BaseEvent().DefaultHandled() {
-                return;
+        if view.ShouldSubmitImplicitly(event) {
+            // TODO(C6b): the search type's OnSearch task (kUserInteraction)
+            // and DispatchFormControlChangeEvent ("form submission finishes
+            // editing"), whose value-before-first-user-edit owner the DOM
+            // does not keep yet.
+            if let Some(form) = view.FormForSubmission() {
+                crate::default_actions_unit::input_types::SubmitImplicitly(
+                    &self.context,
+                    form,
+                    Some(event.Native().clone()),
+                    self.CanTriggerImplicitSubmission(),
+                );
             }
-        }
-
-        if self.input_type_view_.ShouldSubmitImplicitly(event) {
-            if self.element_.FormControlType() == FormControlType::kInputSearch {
-                self.element_.PostSearchTask();
-            }
-            self.element_.DispatchFormControlChangeEvent();
-            if let Some(form) = self.input_type_view_.FormForSubmission() {
-                form.SubmitImplicitly(event, self.element_.CanTriggerImplicitSubmission());
-            }
-            event.borrow_mut().BaseEventMut().SetDefaultHandled();
+            event.SetDefaultHandled();
             return;
         }
 
         if is_before_text_inserted {
-            self.input_type_view_.HandleBeforeTextInsertedEvent(event);
+            view.HandleBeforeTextInsertedEvent(event);
         }
 
-        if is_mouse && event_type == "mousedown" {
-            self.input_type_view_.HandleMouseDownEvent(event);
-            if event.borrow().BaseEvent().DefaultHandled() {
+        if is_mouse && event.IsType("mousedown") {
+            view.HandleMouseDownEvent(event);
+            if event.DefaultHandled() {
                 return;
             }
         }
 
-        self.input_type_view_.ForwardEvent(event);
-        if !call_base_class_early && !event.borrow().BaseEvent().DefaultHandled() {
-            self.element_.TextControlDefaultEventHandler(event);
-        }
+        view.ForwardEvent(event);
     }
 }
 
@@ -887,21 +972,6 @@ pub fn EndInputEditing(element: &dyn HTMLInputEndEditingOperations) {
     }
     element.SpellCheckerDidEndEditing();
     element.ChromeClientDidEndEditing();
-}
-
-impl super::text_control_element::TextControlFocusEventOperations for HTMLInputElement<'_> {
-    fn SupportsPlaceholder(&self) -> bool {
-        self.element_.SupportsPlaceholder()
-    }
-    fn UpdatePlaceholderVisibility(&self) {
-        self.element_.UpdatePlaceholderVisibility();
-    }
-    fn HandleFocusEvent(&self, old: Option<EventTargetRef>, focus_type: foundation::FocusType) {
-        super::text_control_element::TextControlElement::BaseHandleFocusEvent(old, focus_type);
-    }
-    fn HandleBlurEvent(&self) {
-        HTMLInputElement::HandleBlurEvent(self);
-    }
 }
 
 /// HTMLInputElement::HasValidDataListOptions, cc2100-2110. This query checks

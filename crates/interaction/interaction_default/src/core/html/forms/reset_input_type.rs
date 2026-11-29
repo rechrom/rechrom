@@ -31,18 +31,17 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/forms/reset_input_type.h:1-60
 // Source: third_party/blink/renderer/core/html/forms/reset_input_type.cc:1-70
-use super::base_button_input_type::{
-    BaseButtonInputType, ButtonInputElementRef, ButtonStyleAdjustment,
-};
+use super::base_button_input_type::{BaseButtonInputType, ButtonStyleAdjustment};
+use super::html_input_element::HTMLInputElement;
 use super::input_type::Type;
-use interaction_event_dispatch::core::dom::events::event::EventRef;
+use crate::default_actions_unit::DefaultEvent;
 use std::ops::Deref;
 // Source: reset_input_type.h:38-55.
-pub struct ResetInputType {
-    pub base: BaseButtonInputType,
+pub struct ResetInputType<'a> {
+    pub base: BaseButtonInputType<'a>,
 }
-impl ResetInputType {
-    pub fn new(element: ButtonInputElementRef) -> Self {
+impl<'a> ResetInputType<'a> {
+    pub fn new(element: HTMLInputElement<'a>) -> Self {
         Self {
             base: BaseButtonInputType::new(Type::kReset, element),
         }
@@ -57,40 +56,28 @@ impl ResetInputType {
         false
     }
     // Source: reset_input_type.cc:53-58.
-    pub fn HandleDOMActivateEvent(&self, event: &EventRef) {
-        if Self::HandleDOMActivateWithOperations(
-            &super::base_button_input_type::SourceButtonFormActivation {
-                element: &self.element,
-                event,
-            },
-        ) {
-            event.borrow_mut().BaseEventMut().SetDefaultHandled();
+    pub fn HandleDOMActivateEvent(&self, event: &DefaultEvent<'_>) {
+        let element = self.base.GetElement();
+        if element.IsDisabledFormControl() {
+            return;
         }
-    }
-    pub fn HandleDOMActivateWithOperations<F>(
-        operations: &dyn super::base_button_input_type::ButtonFormActivationOperations<F>,
-    ) -> bool {
-        if operations.IsDisabledFormControl() {
-            return false;
-        }
-        let Some(form) = operations.Form() else {
-            return false;
+        let Some(form) = element.Form() else {
+            return;
         };
-        operations.ResetForm(&form);
-        true
+        // HTMLFormElement::reset().
+        crate::default_actions_unit::input_types::ResetForm(form, element.Context());
+        event.SetDefaultHandled();
     }
     // Source: reset_input_type.cc:60-68.
-    pub fn DefaultLabel(&self) -> String {
-        self.element.ResetLabel()
-    }
     pub fn AdjustStyle(&self, style: &mut dyn ButtonStyleAdjustment) {
         style.SetShouldIgnoreOverflowPropertyForInlineBlockBaseline();
         style.SetInlineBlockBaselineEdgeContentBox();
         style.BaseInputAdjustStyle();
     }
 }
-impl Deref for ResetInputType {
-    type Target = BaseButtonInputType;
+super::base_button_input_type::button_input_type_view!(ResetInputType);
+impl<'a> Deref for ResetInputType<'a> {
+    type Target = BaseButtonInputType<'a>;
     fn deref(&self) -> &Self::Target {
         &self.base
     }

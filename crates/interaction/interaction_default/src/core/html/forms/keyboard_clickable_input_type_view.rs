@@ -31,113 +31,69 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/forms/keyboard_clickable_input_type_view.h:1-54
 // Source: third_party/blink/renderer/core/html/forms/keyboard_clickable_input_type_view.cc:1-70
+// The three key handlers are the view's; the types deriving from it
+// (BaseButtonInputType, FileInputType, ColorInputType) call them from their
+// InputTypeView overrides. A file or color input whose own type is not
+// translated further is this view alone.
 
-use super::input_type::InputElementRef;
+use super::html_input_element::HTMLInputElement;
+use super::input_type::{InputType, Type};
 use super::input_type_view::InputTypeView;
-use interaction_event_dispatch::core::dom::events::event::EventRef;
-use std::ops::Deref;
-
-pub trait KeyboardClickableOperations {
-    fn SetActive(&self, active: bool);
-    fn IsActive(&self) -> bool;
-    fn DispatchSimulatedClick(&self);
-}
+use crate::default_actions_unit::DefaultEvent;
 
 // Source: keyboard_clickable_input_type_view.h:40-49.
-pub struct KeyboardClickableInputTypeView {
-    pub view: InputTypeView,
+pub struct KeyboardClickableInputTypeView<'a> {
+    input_type: InputType<'a>,
 }
-impl KeyboardClickableInputTypeView {
+impl<'a> KeyboardClickableInputTypeView<'a> {
     // Source: keyboard_clickable_input_type_view.h:43-44.
-    pub fn new(element: InputElementRef) -> Self {
+    pub fn new(input_type: Type, element: HTMLInputElement<'a>) -> Self {
         Self {
-            view: InputTypeView::new(element),
+            input_type: InputType::new(input_type, element),
         }
     }
     // Source: keyboard_clickable_input_type_view.cc:41-48.
-    pub fn HandleKeydownEvent(&self, key: &str) {
-        Self::HandleKeydownWithOperations(
-            key,
-            &SourceKeyboardClickable {
-                view: self,
-                event: None,
-            },
-        );
-    }
-    pub fn HandleKeydownWithOperations(key: &str, operations: &dyn KeyboardClickableOperations) {
-        if key == " " {
-            operations.SetActive(true);
+    pub fn HandleKeydownEventFor(element: &HTMLInputElement<'_>, event: &DefaultEvent<'_>) {
+        if event.Key() == " " {
+            element.SetActive(true);
+            // No setDefaultHandled(), because IE dispatches a keypress in
+            // this case and the caller will only dispatch a keypress if we
+            // don't call setDefaultHandled().
         }
     }
     // Source: keyboard_clickable_input_type_view.cc:50-61.
-    pub fn HandleKeypressEvent(&self, event: &EventRef, key: &str) {
-        if Self::HandleKeypressWithOperations(
-            key,
-            &SourceKeyboardClickable {
-                view: self,
-                event: Some(event),
-            },
-        ) {
-            event.borrow_mut().BaseEventMut().SetDefaultHandled();
-        }
-    }
-    pub fn HandleKeypressWithOperations(
-        key: &str,
-        operations: &dyn KeyboardClickableOperations,
-    ) -> bool {
+    pub fn HandleKeypressEventFor(element: &HTMLInputElement<'_>, event: &DefaultEvent<'_>) {
+        let key = event.Key();
         if key == "Enter" {
-            operations.DispatchSimulatedClick();
-            return true;
+            element.DispatchSimulatedClick(Some(event.Native()));
+            event.SetDefaultHandled();
+            return;
         }
-        key == " "
-    }
-    // Source: keyboard_clickable_input_type_view.cc:63-68;
-    // input_type_view.cc:73-77 supplies the inherited active/default-handled body.
-    pub fn HandleKeyupEvent(&self, event: &EventRef, key: &str) {
-        if Self::HandleKeyupWithOperations(
-            key,
-            &SourceKeyboardClickable {
-                view: self,
-                event: Some(event),
-            },
-        ) {
-            event.borrow_mut().BaseEventMut().SetDefaultHandled();
+        if key == " " {
+            // Prevent scrolling down the page.
+            event.SetDefaultHandled();
         }
     }
-    pub fn HandleKeyupWithOperations(
-        key: &str,
-        operations: &dyn KeyboardClickableOperations,
-    ) -> bool {
-        if key != " " {
-            return false;
+    // Source: keyboard_clickable_input_type_view.cc:63-68.
+    pub fn HandleKeyupEventFor(element: &HTMLInputElement<'_>, event: &DefaultEvent<'_>) {
+        if event.Key() != " " {
+            return;
         }
-        if operations.IsActive() {
-            operations.DispatchSimulatedClick();
-        }
-        true
+        // Simulate mouse click for spacebar for button types.
+        super::input_type_view::DispatchSimulatedClickIfActive(element, event);
     }
 }
-impl Deref for KeyboardClickableInputTypeView {
-    type Target = InputTypeView;
-    fn deref(&self) -> &Self::Target {
-        &self.view
+impl<'a> InputTypeView<'a> for KeyboardClickableInputTypeView<'a> {
+    fn GetElement(&self) -> &HTMLInputElement<'a> {
+        self.input_type.GetElement()
     }
-}
-
-struct SourceKeyboardClickable<'a> {
-    view: &'a KeyboardClickableInputTypeView,
-    event: Option<&'a EventRef>,
-}
-impl KeyboardClickableOperations for SourceKeyboardClickable<'_> {
-    fn SetActive(&self, active: bool) {
-        self.view.GetElement().SetActive(active);
+    fn HandleKeydownEvent(&self, event: &DefaultEvent<'_>) {
+        Self::HandleKeydownEventFor(self.GetElement(), event);
     }
-    fn IsActive(&self) -> bool {
-        self.view.GetElement().IsActive()
+    fn HandleKeypressEvent(&self, event: &DefaultEvent<'_>) {
+        Self::HandleKeypressEventFor(self.GetElement(), event);
     }
-    fn DispatchSimulatedClick(&self) {
-        self.view
-            .GetElement()
-            .DispatchSimulatedClick(self.event.expect("keypress/keyup retains its source event"));
+    fn HandleKeyupEvent(&self, event: &DefaultEvent<'_>) {
+        Self::HandleKeyupEventFor(self.GetElement(), event);
     }
 }

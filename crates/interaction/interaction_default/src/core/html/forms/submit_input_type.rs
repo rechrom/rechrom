@@ -31,20 +31,19 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/forms/submit_input_type.h:1-61
 // Source: third_party/blink/renderer/core/html/forms/submit_input_type.cc:1-93
-use super::base_button_input_type::{
-    BaseButtonInputType, ButtonFormData, ButtonInputElementRef, ButtonStyleAdjustment,
-};
+use super::base_button_input_type::{BaseButtonInputType, ButtonFormData, ButtonStyleAdjustment};
+use super::html_input_element::HTMLInputElement;
 use super::input_type::Type;
-use interaction_event_dispatch::core::dom::events::event::EventRef;
+use crate::default_actions_unit::DefaultEvent;
 use std::ops::Deref;
 use std::rc::Rc;
 // Source: submit_input_type.h:38-56.
-pub struct SubmitInputType {
-    pub base: BaseButtonInputType,
+pub struct SubmitInputType<'a> {
+    pub base: BaseButtonInputType<'a>,
 }
-impl SubmitInputType {
+impl<'a> SubmitInputType<'a> {
     // Source: submit_input_type.cc:48-51.
-    pub fn new(element: ButtonInputElementRef) -> Self {
+    pub fn new(element: HTMLInputElement<'a>) -> Self {
         // TODO: cc:50 UseCounter.
         Self {
             base: BaseButtonInputType::new(Type::kSubmit, element),
@@ -52,17 +51,6 @@ impl SubmitInputType {
     }
     pub fn AllowFrom(input_type: Type) -> bool {
         input_type == Type::kSubmit
-    }
-    // Source: submit_input_type.cc:53-59.
-    pub fn AppendToFormData(&self, data: &mut dyn ButtonFormData) {
-        self.input_type
-            .AppendToFormData(data, self.element.DirnameAndDirectionForFormData());
-        Self::AppendActivatedValue(
-            self.element.IsActivatedSubmit(),
-            self.element.NameForFormData(),
-            self.element.ValueOrDefaultLabelForFormData(),
-            data,
-        );
     }
     // Source submit_input_type.cc:55-58. Base InputType append precedes this.
     pub fn AppendActivatedValue(
@@ -79,38 +67,26 @@ impl SubmitInputType {
     pub fn SupportsRequired(&self) -> bool {
         false
     }
-    pub fn HandleDOMActivateEvent(&self, event: &EventRef) {
-        if Self::HandleDOMActivateWithOperations(
-            &super::base_button_input_type::SourceButtonFormActivation {
-                element: &self.element,
-                event,
-            },
-        ) {
-            event.borrow_mut().BaseEventMut().SetDefaultHandled();
+    pub fn HandleDOMActivateEvent(&self, event: &DefaultEvent<'_>) {
+        let element = self.base.GetElement();
+        if element.IsDisabledFormControl() {
+            return;
         }
-    }
-    pub fn HandleDOMActivateWithOperations<F>(
-        operations: &dyn super::base_button_input_type::ButtonFormActivationOperations<F>,
-    ) -> bool {
-        if operations.IsDisabledFormControl() {
-            return false;
-        }
-        let Some(form) = operations.Form() else {
-            return false;
+        let Some(form) = element.Form() else {
+            return;
         };
-        operations.PrepareForSubmission(&form);
-        true
+        // Event handlers can run.
+        // HTMLFormElement::PrepareForSubmission(&event, &GetElement()).
+        crate::default_actions_unit::input_types::SubmitForm(
+            element.Context(),
+            form,
+            Some(element.NodeId()),
+            true,
+        );
+        event.SetDefaultHandled();
     }
     pub fn CanBeSuccessfulSubmitButton(&self) -> bool {
         true
-    }
-    pub fn DefaultLabel(&self) -> String {
-        self.element.SubmitLabel()
-    }
-    // Source: submit_input_type.cc:81-91.
-    pub fn ValueAttributeChanged(&self) {
-        // TODO: cc:82-83 UseCounter.
-        self.base.ValueAttributeChanged();
     }
     pub fn AdjustStyle(&self, style: &mut dyn ButtonStyleAdjustment) {
         style.SetShouldIgnoreOverflowPropertyForInlineBlockBaseline();
@@ -118,8 +94,9 @@ impl SubmitInputType {
         style.BaseInputAdjustStyle();
     }
 }
-impl Deref for SubmitInputType {
-    type Target = BaseButtonInputType;
+super::base_button_input_type::button_input_type_view!(SubmitInputType);
+impl<'a> Deref for SubmitInputType<'a> {
+    type Target = BaseButtonInputType<'a>;
     fn deref(&self) -> &Self::Target {
         &self.base
     }

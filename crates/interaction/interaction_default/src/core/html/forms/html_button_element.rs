@@ -41,9 +41,15 @@ pub enum Type {
     kReset = FormControlType::kButtonReset as i32,
     kButton = FormControlType::kButtonButton as i32,
 }
-pub trait ButtonFormDefaultOperations<F>:
-    super::base_button_input_type::ButtonFormActivationOperations<F>
-{
+/// The form-activation facts of HTMLButtonElement::DefaultEventHandler
+/// (html_button_element.cc:230-273) over an element identity.
+pub trait ButtonFormActivationOperations<F> {
+    fn Form(&self) -> Option<F>;
+    fn IsDisabledFormControl(&self) -> bool;
+    fn PrepareForSubmission(&self, form: &F);
+    fn ResetForm(&self, form: &F);
+}
+pub trait ButtonFormDefaultOperations<F>: ButtonFormActivationOperations<F> {
     fn ControlType(&self) -> Type;
     fn TypeAttribute(&self) -> String;
     fn HasCommandOrCommandForAttribute(&self) -> bool;
@@ -257,7 +263,7 @@ struct SourceButtonDefault<'a> {
     button: &'a HTMLButtonElement,
     event: &'a EventRef,
 }
-impl super::base_button_input_type::ButtonFormActivationOperations<Rc<HTMLFormElement>>
+impl ButtonFormActivationOperations<Rc<HTMLFormElement>>
     for SourceButtonDefault<'_>
 {
     fn Form(&self) -> Option<Rc<HTMLFormElement>> {
