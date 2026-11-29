@@ -121,6 +121,11 @@ pub struct ScrollableAreaFacts {
 pub struct ScrollOffsetMutation {
     pub node_id: u64,
     pub offset: ScrollOffset,
+    /// ScrollableArea::SetScrollOffset's ScrollType: kUser from user scrolls
+    /// and the user ScrollAnimator, kProgrammatic from the
+    /// ProgrammaticScrollAnimator (programmatic_scroll_animator.cc, its
+    /// ScrollOffsetChanged calls with mojom::blink::ScrollType::kProgrammatic).
+    pub scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum ScrollEffect {
