@@ -2,8 +2,9 @@
 //! Chromium: html_anchor_element.cc:137-206,366-430,441-531; node.cc:3407-3426.
 //! Live DOM facts, canonical EventRef, resident Layout and retained loader host
 //! reach the translated source directly. This adapter makes no navigation policy.
+use crate::adapter::default_event::DefaultEvent;
 use super::*;
-use crate::adapter::event::{EventProjection, EventTargetResolver};
+use crate::adapter::event::EventTargetResolver;
 use interaction_default::core::{
     html::{
         anchor_element_utils::{ParseRelAttribute, ReferrerPolicyForAttribute},
@@ -31,7 +32,7 @@ pub(super) fn IsLink(context: &InputTypeContext<'_>, node: u64) -> bool {
 pub(super) fn HandleDefaultEvent(
     context: &InputTypeContext<'_>,
     node: u64,
-    event: &mut Event,
+    event: &DefaultEvent<'_>,
 ) -> bool {
     let owner = ReadNode(&context.document, node, |document, element, index| {
         (element.IsHTMLElement("a") || element.IsHTMLElement("area"))
@@ -57,37 +58,33 @@ pub(super) fn HandleDefaultEvent(
             host,
         }))
     });
-    let native = event
-        .canonical
-        .clone()
-        .expect("anchor defaults retain the canonical dispatch Event");
+    let native = event.Native().clone();
     anchor.DefaultEventHandler(
         &native,
         context.script_invocation,
         &DefaultActions {
             context,
             node,
-            event,
+            event: *event,
         },
     );
-    EventProjection::FromCanonical(native, context.event_targets.clone()).SyncTo(event);
     true
 }
 
 struct DefaultActions<'a, 'scope> {
     context: &'a InputTypeContext<'scope>,
     node: u64,
-    event: &'a Event,
+    event: DefaultEvent<'a>,
 }
 impl AnchorDefaultActions for DefaultActions<'_, '_> {
     fn DispatchSimulatedClick(&self, _: &EventRef) {
-        (self.context.dispatch_simulated_click)(self.node, self.event);
+        (self.context.dispatch_simulated_click)(self.node, self.event.Native());
     }
     fn BaseDefaultEventHandler(&self, event: &EventRef) {
         // Node::DefaultEventHandler only runs the click default for RawTarget.
-        if self.event.r#type == EventType::kClick && self.event.target_node_id == self.node {
+        if self.event.Type() == EventType::kClick && self.event.TargetNodeId() == self.node {
             if Node::HandleClickDefaultAction(|| {
-                (self.context.dispatch_dom_activate)(self.node, self.event)
+                (self.context.dispatch_dom_activate)(self.node, self.event.Native())
             }) {
                 event.borrow_mut().BaseEventMut().SetDefaultHandled();
             }

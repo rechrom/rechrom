@@ -4,11 +4,12 @@
 //! WebAPI retains its listener map; the callback receives the phase already
 //! selected by EventDispatcher, NodeEventContext, or WindowEventContext.
 
+use crate::adapter::default_event::DefaultEvent;
 use super::{DispatchEventResult, EventDispatcher as PageEventDispatcher};
 use crate::{
     adapter::event::{EventProjection, EventProjectionOptions, EventTargetResolver},
     default_event_handler::{DefaultActivationState, DefaultEventHandler},
-    event::{Event, EventListenerInvocation, EventListenerResult, EventType},
+    event::{Event, EventListenerInvocation, EventType},
     ownership::{IsElement, ReadNode},
     InteractionEffect, InteractionOutput,
 };
@@ -319,22 +320,19 @@ pub(super) fn DispatchCanonicalWithResult(
 pub(super) fn DispatchSimulated(
     dispatcher: &PageEventDispatcher<'_, '_>,
     target: u64,
-    underlying: &Event,
+    underlying: &EventRef,
 ) -> Result<(), interaction_event_dispatch::core::events::simulated_event_util::RequiredSimulatedEventInput>
 {
     use interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
     let Some(node) = dispatcher.targets.ResolveTarget(target) else {
         return Ok(());
     };
-    let native = underlying
-        .canonical
-        .clone()
-        .expect("button default actions retain their canonical triggering Event");
+    let native = underlying.clone();
     let projection = EventProjection::FromCanonical(native.clone(), dispatcher.targets.clone());
     let ports = PageDispatchPorts {
         dispatcher,
         projection: &projection,
-        compatibility: underlying.clone(),
+        compatibility: projection.BindingEvent(),
         handler: DefaultEventHandler::new(dispatcher.Context()),
         activation: RefCell::new(None),
         propagation_stopped: Cell::new(false),
@@ -376,15 +374,12 @@ pub(super) fn DispatchSimulatedWithoutUnderlying(
 pub(super) fn DispatchDOMActivate(
     dispatcher: &PageEventDispatcher<'_, '_>,
     target: u64,
-    underlying: &Event,
+    underlying: &EventRef,
 ) -> NativeResult {
     let Some(node) = dispatcher.targets.ResolveTarget(target) else {
         return NativeResult::kNotCanceled;
     };
-    let native = underlying
-        .canonical
-        .as_ref()
-        .expect("DOMActivate retains its canonical underlying event");
+    let native = underlying;
     let detail = native
         .borrow()
         .AsUIEventWithKeyState()
@@ -429,20 +424,6 @@ impl PageDispatchPorts<'_, '_, '_> {
         let mut event = self.compatibility.clone();
         self.projection.SyncTo(&mut event);
         event
-    }
-    fn Apply(&self, event: &Event) {
-        self.projection.ApplyListenerResult(EventListenerResult {
-            prevent_default: event.default_prevented,
-            stop_propagation: event.propagation_stopped,
-            stop_immediate_propagation: event.immediate_propagation_stopped,
-        });
-        if event.default_handled {
-            self.projection
-                .EventRef()
-                .borrow_mut()
-                .BaseEventMut()
-                .SetDefaultHandled();
-        }
     }
     fn Invoke(&self) {
         // Clone the callback before entering it; no listener slot, DOM, Event,
@@ -527,13 +508,12 @@ impl NodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
     fn LegacyPreActivationBehavior(
         &self,
         node: &EventTargetRef,
-        _: &EventRef,
+        native: &EventRef,
     ) -> Option<EventDispatchHandlingStateRef> {
-        let mut event = self.Event();
+        let event = DefaultEvent::new(native, &self.dispatcher.targets);
         let state = self
             .handler
-            .LegacyPreActivationBehavior(self.NodeId(node), &mut event);
-        self.Apply(&event);
+            .LegacyPreActivationBehavior(self.NodeId(node), &event);
         let token = state
             .as_ref()
             .map(|_| Rc::new(ActivationToken) as EventDispatchHandlingStateRef);
@@ -543,15 +523,14 @@ impl NodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
     fn RunActivationBehavior(
         &self,
         node: &EventTargetRef,
-        _: &EventRef,
+        native: &EventRef,
         _: Option<&EventDispatchHandlingStateRef>,
     ) {
-        let mut event = self.Event();
+        let event = DefaultEvent::new(native, &self.dispatcher.targets);
         // Take the state out before default actions can reenter this facade.
         let state = self.activation.borrow_mut().take();
         self.handler
-            .RunActivationBehavior(self.NodeId(node), &mut event, state.as_ref());
-        self.Apply(&event);
+            .RunActivationBehavior(self.NodeId(node), &event, state.as_ref());
     }
     fn DefaultEventHandler(
         &self,
@@ -559,10 +538,9 @@ impl NodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
         native: &EventRef,
         _: Option<&dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
     ) {
-        let mut event = self.Event();
-        self.handler.Handle(self.NodeId(node), &mut event);
-        self.Apply(&event);
-        if event.default_handled || event.default_prevented {
+        let event = DefaultEvent::new(native, &self.dispatcher.targets);
+        self.handler.Handle(self.NodeId(node), &event);
+        if event.DefaultHandled() || event.DefaultPrevented() {
             return;
         }
         let raw_target = native

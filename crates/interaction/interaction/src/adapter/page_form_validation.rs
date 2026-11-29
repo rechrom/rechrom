@@ -1,5 +1,6 @@
 //! Live DOM projection into Chromium's ListedElement and InputType validity.
 //! No value, checkedness, custom error or validity result is owned by bindings.
+use crate::adapter::default_event::DefaultEvent;
 use super::temporal_input_locale::TemporalFieldLayout;
 use crate::{
     event::{EventType, MakeSyntheticEvent},
@@ -426,12 +427,12 @@ impl ListedElementValidationOperations for Control<'_, '_> {
         self.value.validity.valid()
     }
     fn DispatchInvalid(&self) -> bool {
-        let mut event = MakeSyntheticEvent(EventType::kCustom, self.id);
-        event.custom_type = "invalid".into();
-        event.bubbles = false;
-        event.cancelable = true;
-        (self.c.dispatch_synthetic)(&mut event, self.id);
-        event.default_prevented
+        let mut synthetic = MakeSyntheticEvent(EventType::kCustom, self.id);
+        synthetic.custom_type = "invalid".into();
+        synthetic.bubbles = false;
+        synthetic.cancelable = true;
+        (self.c.dispatch_synthetic)(&mut synthetic, self.id);
+        synthetic.default_prevented
     }
     fn IsConnected(&self) -> bool {
         ReadNode(&self.c.document, self.id, |d, _, i| {
@@ -711,8 +712,8 @@ struct PageTemporalInput<'a> {
     c: InputTypeContext<'a>,
 }
 impl crate::input_type::InputType for PageTemporalInput<'_> {
-    fn HandleDefaultEvent(&self, event: &mut crate::event::Event) {
-        if !matches!(event.r#type, EventType::kKeyDown | EventType::kKeyPress) {
+    fn HandleDefaultEvent(&self, event: &DefaultEvent<'_>) {
+        if !matches!(event.Type(), EventType::kKeyDown | EventType::kKeyPress) {
             return;
         }
         let Some((owner, readonly, old_value)) = ReadNode(&self.c.document, self.id, |d, n, i| {
@@ -728,14 +729,14 @@ impl crate::input_type::InputType for PageTemporalInput<'_> {
         .flatten() else {
             return;
         };
-        let handled = if event.r#type == EventType::kKeyDown {
+        let handled = if event.Type() == EventType::kKeyDown {
             owner
                 .borrow_mut()
-                .HandleKeydown(&event.key, event.modifiers.alt, readonly)
+                .HandleKeydown(&event.Key(), event.Modifiers().alt, readonly)
         } else if !readonly
-            && !event.modifiers.control
-            && !event.modifiers.meta
-            && !event.modifiers.alt
+            && !event.Modifiers().control
+            && !event.Modifiers().meta
+            && !event.Modifiers().alt
         {
             let locale = self
                 .c
@@ -745,14 +746,14 @@ impl crate::input_type::InputType for PageTemporalInput<'_> {
                 .borrow()
                 .clone();
             let digit = if let Some(locale) = locale {
-                locale.ConvertFromLocalizedDigit(event.char_code)
+                locale.ConvertFromLocalizedDigit(event.CharCode())
             } else {
                 event
-                    .char_code
+                    .CharCode()
                     .checked_sub('0' as u32)
                     .filter(|digit| *digit <= 9)
             };
-            let timestamp = event.canonical.as_ref().map_or(0, |native| {
+            let timestamp = Some(event.Native()).map_or(0, |native| {
                 native
                     .borrow()
                     .BaseEvent()
@@ -760,13 +761,13 @@ impl crate::input_type::InputType for PageTemporalInput<'_> {
                     .ToInternalValue()
             });
             let mut editor = owner.borrow_mut();
-            editor.HandleSymbol(event.char_code, timestamp)
+            editor.HandleSymbol(event.CharCode(), timestamp)
                 || digit.is_some_and(|digit| editor.HandleDigit(digit))
         } else {
             false
         };
         if !handled {
-            if event.r#type == EventType::kKeyDown {
+            if event.Type() == EventType::kKeyDown {
                 super::page_input_type::DispatchKeyPress(
                     event,
                     self.id,
@@ -775,7 +776,7 @@ impl crate::input_type::InputType for PageTemporalInput<'_> {
             }
             return;
         }
-        event.default_handled = true;
+        event.SetDefaultHandled();
         let new_value = owner.borrow().Value();
         let changed = old_value.as_ref() != new_value.as_slice();
         {

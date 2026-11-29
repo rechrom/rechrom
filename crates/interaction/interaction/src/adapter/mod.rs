@@ -1,5 +1,6 @@
 pub mod dom_event;
 pub mod event;
+pub mod default_event;
 pub mod frame_aligned_input_queue;
 pub mod generated_fling_input;
 pub mod host_event_clock;

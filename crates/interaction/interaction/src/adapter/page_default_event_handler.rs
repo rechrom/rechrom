@@ -1,8 +1,9 @@
 //! Page-facing default-action adapters over the live DOM and source owners.
+use crate::adapter::default_event::DefaultEvent;
 mod anchor;
 
 use crate::{
-    event::{Event, EventType, MakeSyntheticEvent},
+    event::{EventType, MakeSyntheticEvent},
     input_event::MouseButton,
     input_type::{
         ActivationState, CreateInputType, InputType, InputTypeContext, IsDisabledFormControl,
@@ -153,7 +154,7 @@ impl<'a> DefaultEventHandler<'a> {
     pub fn LegacyPreActivationBehavior(
         &self,
         node: u64,
-        event: &mut Event,
+        event: &DefaultEvent<'_>,
     ) -> Option<DefaultActivationState<'a>> {
         match self.ClassOf(node) {
             HTMLElementClass::Label => return None,
@@ -173,7 +174,7 @@ impl<'a> DefaultEventHandler<'a> {
     pub fn RunActivationBehavior(
         &self,
         node: u64,
-        event: &mut Event,
+        event: &DefaultEvent<'_>,
         state: Option<&DefaultActivationState<'a>>,
     ) {
         match self.ClassOf(node) {
@@ -188,8 +189,8 @@ impl<'a> DefaultEventHandler<'a> {
         }
     }
     // cpp: interaction/default_event_handler.cc:101-120
-    pub fn Handle(&self, node: u64, event: &mut Event) {
-        if event.default_handled || event.default_prevented {
+    pub fn Handle(&self, node: u64, event: &DefaultEvent<'_>) {
+        if event.DefaultHandled() || event.DefaultPrevented() {
             return;
         }
         // Each arm is that class's DefaultEventHandler; an arm that does not
@@ -203,10 +204,10 @@ impl<'a> DefaultEventHandler<'a> {
             }
             HTMLElementClass::Summary => {
                 if let Some((details, open)) = self.MainDetailsForSummary(node) {
-                    event.default_handled = HTMLSummaryElement::HandleDOMActivate(
+                    if HTMLSummaryElement::HandleDOMActivate(
                         true,
-                        event.r#type == EventType::kCustom && event.custom_type == "DOMActivate",
-                        || self.ClickTargetIsControlInsideSummary(event.target_node_id, node),
+                        event.Type() == EventType::kCustom && event.CustomType() == "DOMActivate",
+                        || self.ClickTargetIsControlInsideSummary(event.TargetNodeId(), node),
                         || {
                             (self.context.emit_mutation)(&DOMMutation {
                                 mutation_type: if open {
@@ -219,25 +220,29 @@ impl<'a> DefaultEventHandler<'a> {
                                 ..Default::default()
                             })
                         },
-                    );
-                    if event.default_handled {
+                    ) {
+            event.SetDefaultHandled();
+        };
+                    if event.DefaultHandled() {
                         return;
                     }
                 }
             }
             HTMLElementClass::Label => {
                 let state = self.context.default_action_state.Label(node);
-                event.default_handled = HTMLLabelElement::HandleDefaultEventWithOperations(
+                if HTMLLabelElement::HandleDefaultEventWithOperations(
                     &state,
                     &PageLabelDefault {
                         handler: self,
                         label: node,
-                        event,
+                        event: *event,
                     },
-                    event.r#type == EventType::kClick,
-                    event.trusted,
-                );
-                if event.default_handled {
+                    event.Type() == EventType::kClick,
+                    event.Trusted(),
+                ) {
+            event.SetDefaultHandled();
+        };
+                if event.DefaultHandled() {
                     return;
                 }
             }
@@ -252,33 +257,37 @@ impl<'a> DefaultEventHandler<'a> {
                 // retained UA-shadow cancel button of <input type=search> clears
                 // its host on a primary click, dispatches the SetValueForUser
                 // change event, then the search event.
-                if event.r#type == EventType::kClick
-                    && event.target_node_id == node
-                    && event.button == MouseButton::kPrimary
+                if event.Type() == EventType::kClick
+                    && event.TargetNodeId() == node
+                    && event.Button() == MouseButton::kPrimary
                 {
                     if let Some(host) = self.SearchCancelButtonHost(node) {
                         let input = SearchCancelHost {
                             context: &self.context,
                             host,
                         };
-                        event.default_handled = SearchFieldCancelButtonElement::HandleDefaultEventWithInput(
+                        if SearchFieldCancelButtonElement::HandleDefaultEventWithInput(
                             &input,
                             true,
                             Some(0),
-                        );
+                        ) {
+            event.SetDefaultHandled();
+        };
                         return;
                     }
                 }
             }
             _ => {}
         }
-        if !event.default_handled
-            && event.r#type == EventType::kClick
-            && event.target_node_id == node
+        if !event.DefaultHandled()
+            && event.Type() == EventType::kClick
+            && event.TargetNodeId() == node
         {
-            event.default_handled = Node::HandleClickDefaultAction(|| {
-                (self.context.dispatch_dom_activate)(node, event)
-            });
+            if Node::HandleClickDefaultAction(|| {
+                (self.context.dispatch_dom_activate)(node, event.Native())
+            }) {
+            event.SetDefaultHandled();
+        };
         }
     }
 }
@@ -286,14 +295,14 @@ impl<'a> DefaultEventHandler<'a> {
 struct PageLabelDefault<'a, 'b> {
     handler: &'a DefaultEventHandler<'b>,
     label: u64,
-    event: &'a Event,
+    event: DefaultEvent<'a>,
 }
 impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
     fn Control(&self) -> Option<u64> {
         self.handler.LabelControl(self.label)
     }
     fn RawTarget(&self) -> Option<u64> {
-        Some(self.event.target_node_id)
+        Some(self.event.TargetNodeId())
     }
     fn ControlContains(&self, control: &u64, target: &u64) -> bool {
         ReadNode(
@@ -308,12 +317,11 @@ impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
         .unwrap_or(false)
     }
     fn TargetIsInteractiveContent(&self, _: &u64) -> bool {
-        let path = self.event.dispatch_state.borrow().path.clone();
-        let Some(path) = path else {
+        let Some(path) = self.event.PathNodeIds() else {
             return false;
         };
         HTMLLabelElement::IsInteractiveContentInPath(
-            path.Nodes(),
+            path.into_iter(),
             &self.label,
             |left, right| left == right,
             |id| {
@@ -348,21 +356,13 @@ impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
         }
     }
     fn MouseClickValues(&self) -> Option<LabelClickValues> {
-        self.event
-            .underlying_event
-            .as_ref()
-            .and_then(|event| match event {
-                crate::input_event::InputEvent::Mouse(mouse) => Some(LabelClickValues {
-                    has_position: true,
-                    click_count: if mouse.r#type == crate::input_event::MouseEventType::kDoubleClick
-                    {
-                        2
-                    } else {
-                        1
-                    },
-                }),
-                _ => None,
-            })
+        // HTMLLabelElement::DefaultEventHandler reads the click's MouseEvent.
+        let owner = self.event.Native().borrow();
+        let mouse = owner.AsMouseEvent()?;
+        Some(LabelClickValues {
+            has_position: mouse.HasPosition(),
+            click_count: mouse.ClickCount().max(1) as _,
+        })
     }
     fn TargetCanStartSelection(&self, target: &u64) -> bool {
         self.handler
@@ -383,7 +383,7 @@ impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
     fn DispatchSimulatedClick(&self, control: &u64) {
         // Source html_label_element.cc:274-275: keep the original event and
         // source node guard/active-state lifecycle for the control click.
-        (self.handler.context.dispatch_simulated_click)(*control, self.event);
+        (self.handler.context.dispatch_simulated_click)(*control, self.event.Native());
     }
 }
 
