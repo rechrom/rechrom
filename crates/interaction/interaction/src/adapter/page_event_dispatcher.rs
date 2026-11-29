@@ -38,7 +38,7 @@ use crate::{
     ownership::{InteractionDOMMutationEmitter, InteractionDocument},
 };
 
-impl interaction_default::core::page::focus_controller::FocusEventDispatch
+impl interaction_focus::core::page::focus_controller::FocusEventDispatch
     for EventDispatcher<'_, '_>
 {
     fn DispatchElementFocusEvent(
@@ -1768,7 +1768,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     pub(crate) fn FocusKeyboardTarget(
         &self,
         target: &EventTargetRef,
-        params: &interaction_default::core::dom::focus_params::FocusParams,
+        params: &interaction_focus::core::dom::focus_params::FocusParams,
     ) {
         let Some(id) = self.targets.NodeId(target) else {
             return;

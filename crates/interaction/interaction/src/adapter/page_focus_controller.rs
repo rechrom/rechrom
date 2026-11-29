@@ -12,11 +12,12 @@ use crate::{
 use dom::UserInteractionState;
 use interaction_default::core::editing::frame_selection::{RevealExtentOption, SelectionAlignment};
 use interaction_default::core::editing::set_selection_options::SetSelectionOptions;
-use interaction_default::{
+use interaction_default::core::dom::element::{self, ElementSelectionOnFocus};
+use interaction_focus::{
     core::{
         dom::{
             document_focus::{self, DocumentFocusElement, DocumentFocusOwner},
-            element::{self, ElementSelectionOnFocus, SelectionBehaviorOnFocus},
+            element::SelectionBehaviorOnFocus,
             focus_params::{FocusParams, FocusTrigger},
         },
         page::focus_controller::FocusDispatchScope,
@@ -44,9 +45,9 @@ pub trait DocumentFocusLifecycle {
         &self,
         _node: u64,
     ) -> Option<(
-        Rc<interaction_default::core::page::focus_controller::FocusController>,
-        interaction_default::core::page::focus_controller::FocusFrameRef,
-        interaction_default::core::page::focus_controller::FocusElementRef,
+        Rc<interaction_focus::core::page::focus_controller::FocusController>,
+        interaction_focus::core::page::focus_controller::FocusFrameRef,
+        interaction_focus::core::page::focus_controller::FocusElementRef,
     )> {
         None
     }
@@ -180,7 +181,7 @@ pub struct FocusController<'a> {
     editor: Rc<PageEditingOwners>,
     dispatch: Option<SyntheticEventDispatcher<'a>>,
     focus_dispatch:
-        Option<Rc<dyn interaction_default::core::page::focus_controller::FocusEventDispatch + 'a>>,
+        Option<Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a>>,
     default_action_state: Rc<crate::input_type::DefaultActionState>,
     services: Rc<DocumentFocusServices>,
 }
@@ -320,7 +321,7 @@ impl<'a> FocusController<'a> {
     pub(crate) fn WithFocusDispatch(
         mut self,
         dispatch: Rc<
-            dyn interaction_default::core::page::focus_controller::FocusEventDispatch + 'a,
+            dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a,
         >,
     ) -> Self {
         self.focus_dispatch = Some(dispatch);

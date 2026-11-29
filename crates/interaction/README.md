@@ -162,7 +162,7 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 | **C3a** | The per-frame `Interaction` splits into the frame's persistent entity and its turn scope: `units: Rc<FrameUnits>` holds the state grouped by owning unit (`event_handling`, `event_dispatch`, `focus`, `editing`, `default_actions`, `scrolling`, plus `emit` and `state`); only `listeners` and `script_invocation` vary between scoped copies | done |
 | **C3b** | `EventDispatchUnit`: one `EventDispatcher` with its in-flight stack; delete `PageDispatchPorts`, `PageSimulatedClickPorts`, `SyntheticEventDispatcher` closures | |
 | **C4a** | `FocusUnit`, owned by `InteractionEngine`, holds the Page's one Blink `FocusController` (Page-level in Blink); the Page-side `LocalFrameDomain::focus_controller` slot and its nine readers go through the unit | done |
-| **C4b** | `FocusUnit` (split crate `interaction_focus`): the adapter's per-call `page_focus_controller::FocusController` wrapper (built at five call sites with different ports) becomes a borrow of the unit; the `FocusPage` / `FocusFrame` / `FocusDocument` / `FocusElement` port model gives way to concrete DOM; delete `page_focus_*`, `page_mouse_focus`, Page `FocusNavigationLayout` | |
+| **C4b** | `FocusUnit` (split crate `interaction_focus`): the adapter's per-call `page_focus_controller::FocusController` wrapper (built at five call sites with different ports) becomes a borrow of the unit; the `FocusPage` / `FocusFrame` / `FocusDocument` / `FocusElement` port model gives way to concrete DOM; delete `page_focus_*`, `page_mouse_focus`, Page `FocusNavigationLayout` | split done (not yet `cargo check`ed): `interaction_focus` holds FocusController, focus navigation, focusgroups, FocusParams, Document's focus transaction (`document_focus`), `focus_delegate` and `SelectionBehaviorOnFocus` at their Blink paths; `interaction_default` and the facade depend on it, and it depends only on `foundation` and `interaction_event_dispatch`. Still open: the port model and the five wrappers. The adapter wrapper is Document's `SetFocusedElement` owner, and it carries the dispatcher's `SyntheticEventDispatcher` closure, so it can only become a borrow once C3b has removed that closure. `FocusFrame` is the Page's FrameTree, which DOM does not own, so it stays a frame interface until C8b; only `FocusDocument` / `FocusElement` can move to (document, node) DOM access |
 | **C5a** | `EditingUnit`, owned by `InteractionEngine`, names the root frame's FrameSelection; the Page-side `resident_frame_selection` slot goes | done |
 | **C5b** | `EditingUnit` (split crate `interaction_editing`): `FrameSelection`, `SelectionController`, `Editor`, `InputMethodController` owned by the unit per frame; delete `page_frame_selection`, `page_editing_*`, `page_input_method_*`, `resident_editing_positions` | |
 | **C6a** | Default-action dispatch by element class: `HTMLElementClass` (Blink's HTMLElementFactory classes, `html_tag_names.json5`) names each element once, and `HasActivationBehavior`, `LegacyPreActivationBehavior`, `RunActivationBehavior` and `DefaultEventHandler` match on it in place of the tag-string chain; each arm falls through to the HTMLElement / Node defaults as Blink's overrides call their base | done |
@@ -461,16 +461,31 @@ Shared-source translated ranges, kept as modules with the same Chromium name:
 Any required non-hit-test painter code stays in `paint`; this crate calls it
 through borrowed canonical values rather than duplicating it.
 
-### `interaction_default`
+### `interaction_focus`
 
-Owns focus transitions and source default actions for controls, activation,
-text editing, selection, and form submission.
-
-Focus and editing sources:
+FocusUnit's Chromium classes (step C4b split them out of
+`interaction_default`). Depends on `foundation` and
+`interaction_event_dispatch` only.
 
 | Rust module | Chromium sources |
 | --- | --- |
 | `core/page/focus_controller.rs` | `core/page/focus_controller.{h,cc}` focus-transition ranges |
+| `core/page/focus_navigation.rs` | `core/page/focus_controller.cc` scope / tabindex traversal |
+| `core/page/focusgroup_controller.rs`, `focusgroup_controller_utils.rs`, `grid_focusgroup_structure_info.rs` | `core/page/focusgroup_controller*.{h,cc}`, `grid_focusgroup_structure_info.{h,cc}` |
+| `core/dom/document_focus.rs` | `core/dom/document.cc` `SetFocusedElement` / `ClearFocusedElement` |
+| `core/dom/focus_params.rs` | `core/dom/focus_params.h` |
+| `core/dom/focus_delegate.rs` | `core/dom/element.cc` focus delegate, `container_node.cc`, `html_dialog_element.cc` focusing steps |
+| `core/dom/element.rs` | `core/dom/element.h` `SelectionBehaviorOnFocus` |
+
+### `interaction_default`
+
+Owns source default actions for controls, activation,
+text editing, selection, and form submission.
+
+Editing sources:
+
+| Rust module | Chromium sources |
+| --- | --- |
 | `core/editing/editor.rs` | `core/editing/editor.{h,cc}` keyboard/text default-action ranges |
 | `core/editing/frame_selection.rs` | `core/editing/frame_selection.{h,cc}` selection mutation ranges |
 | `core/editing/selection_controller.rs` | `core/editing/selection_controller.{h,cc}` pointer-selection ranges |

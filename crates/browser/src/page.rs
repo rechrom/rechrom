@@ -2017,7 +2017,7 @@ impl interaction::adapter::page_focus_navigation::FocusNavigationFramePort
 
     fn StopAutoscroll(
         &self,
-        scope: &interaction::default::core::page::focus_controller::FocusDispatchScope<'_>,
+        scope: &interaction::focus::core::page::focus_controller::FocusDispatchScope<'_>,
     ) {
         if let Some(state) = self.0.upgrade() {
             if let Some(owner) = state.mouse_autoscroll.borrow().upgrade() {
@@ -2143,9 +2143,9 @@ impl interaction::adapter::page_focus_controller::DocumentFocusLifecycle
         &self,
         node: u64,
     ) -> Option<(
-        Rc<interaction::default::core::page::focus_controller::FocusController>,
-        interaction::default::core::page::focus_controller::FocusFrameRef,
-        interaction::default::core::page::focus_controller::FocusElementRef,
+        Rc<interaction::focus::core::page::focus_controller::FocusController>,
+        interaction::focus::core::page::focus_controller::FocusFrameRef,
+        interaction::focus::core::page::focus_controller::FocusElementRef,
     )> {
         let page = self.0.upgrade()?;
         let domain = page.local_frames.get()?;

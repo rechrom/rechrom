@@ -5,7 +5,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use interaction_default::core::page::focus_controller::FocusController;
+use interaction_focus::core::page::focus_controller::FocusController;
 
 #[derive(Default)]
 pub struct FocusUnit {

@@ -22,7 +22,7 @@ use dom::{
     persistent_document::DOMShadowRootMode, DOMNamespace, DOMNodeType, Document,
     UserInteractionState,
 };
-use interaction_default::{
+use interaction_focus::{
     core::{
         dom::focus_params::FocusParams,
         page::{
@@ -54,7 +54,7 @@ use super::{
 
 mod focusgroup;
 pub use focusgroup::QueryGridFocusgroup;
-pub use interaction_default::core::page::grid_focusgroup_structure_info::{
+pub use interaction_focus::core::page::grid_focusgroup_structure_info::{
     GridQuery as FocusgroupGridQuery, GridResult as FocusgroupGridResult,
 };
 
@@ -198,7 +198,7 @@ pub trait FocusDocumentEventTarget {
     /// event-time Layout loan or a previous listener invocation.
     fn FocusEvents(
         &self,
-    ) -> Rc<dyn interaction_default::core::page::focus_controller::FocusEventDispatch>;
+    ) -> Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch>;
     fn Dispatch(
         &self,
         event: &mut crate::event::Event,
@@ -285,7 +285,7 @@ impl PageFocusNavigationActions {
     }
     fn SelectionFocusEvents(
         &self,
-    ) -> Rc<dyn interaction_default::core::page::focus_controller::FocusEventDispatch> {
+    ) -> Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch> {
         let identity = self.document.borrow().GetDocument().RootHandle().Identity();
         self.frame
             .FrameTree()
@@ -353,7 +353,7 @@ impl interaction_default::core::editing::selection_focus::FocusedNodeSelectionSo
         {
             controller.SetFocusedElementWithScope(Some(element), Some(frame), &scope);
         } else {
-            use interaction_default::core::dom::element::SelectionBehaviorOnFocus;
+            use interaction_focus::core::dom::element::SelectionBehaviorOnFocus;
             self.Controller().SetFocusedElementWithScope(
                 Some(target),
                 &FocusParams {
@@ -776,7 +776,7 @@ impl PageFocusNavigation {
         &self.controller
     }
     pub(crate) fn AdjustedTabIndex(&self, node: u64) -> i32 {
-        interaction_default::core::page::focus_navigation::AdjustedTabIndex(
+        interaction_focus::core::page::focus_navigation::AdjustedTabIndex(
             self.owner.as_ref(),
             Node(node),
         )

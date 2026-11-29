@@ -10,6 +10,7 @@ resize_observer = { path = "../../webapi/resize_observer" }
 url = "2"
 navigation_history = { path = "../../document/navigation_history" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
+interaction_focus = { path = "../interaction_focus" }
 interaction_input = { path = "../interaction_input" }
 
 foundation = { path = "../../foundation" }

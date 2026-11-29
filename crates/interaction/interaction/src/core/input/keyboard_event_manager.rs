@@ -14,10 +14,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use interaction_default::core::dom::element::SelectionBehaviorOnFocus;
-use interaction_default::core::dom::focus_params::{FocusParams, FocusTrigger};
+use interaction_focus::core::dom::element::SelectionBehaviorOnFocus;
+use interaction_focus::core::dom::focus_params::{FocusParams, FocusTrigger};
 use interaction_default::core::html::focus_options::FocusOptions;
-use interaction_default::core::page::focus_controller::FocusDispatchScope;
+use interaction_focus::core::page::focus_controller::FocusDispatchScope;
 use interaction_default::public::mojom::input::focus_type::FocusType;
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;

@@ -2156,6 +2156,7 @@ dependencies = [
  "image_resource",
  "interaction_default",
  "interaction_event_dispatch",
+ "interaction_focus",
  "interaction_hit_testing",
  "interaction_input",
  "interaction_output",
@@ -2176,6 +2177,7 @@ dependencies = [
  "icu_bidi",
  "image_resource",
  "interaction_event_dispatch",
+ "interaction_focus",
  "interaction_input",
  "intersection_observer",
  "layout_geometry",
@@ -2196,6 +2198,14 @@ dependencies = [
  "interaction_input",
  "navigation_history",
  "url",
+]
+
+[[package]]
+name = "interaction_focus"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_event_dispatch",
 ]
 
 [[package]]

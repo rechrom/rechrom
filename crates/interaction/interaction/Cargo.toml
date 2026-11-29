@@ -15,6 +15,7 @@ dom = { path = "../../dom" }
 cssom = { path = "../../cssom" }
 interaction_default = { path = "../interaction_default" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
+interaction_focus = { path = "../interaction_focus" }
 interaction_hit_testing = { path = "../interaction_hit_testing" }
 interaction_input = { path = "../interaction_input" }
 interaction_scrolling = { path = "../interaction_scrolling" }
