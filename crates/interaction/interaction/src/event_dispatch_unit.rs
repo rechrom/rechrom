@@ -15,6 +15,9 @@
 /// `EventDispatcher`) and its ports; re-exported as
 /// `interaction::event_dispatcher`.
 pub mod dispatcher;
+/// The dispatcher as the frame's editing services (`interaction_editing`'s
+/// `EditingEventDispatch`).
+pub mod editing_dispatch;
 /// Node and Window EventTargets over the live DOM owner.
 pub mod dom_event;
 /// Event names and the listener-invocation boundary; re-exported as

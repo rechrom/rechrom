@@ -5,6 +5,9 @@ edition = "2021"
 publish = false
 
 [dependencies]
+# ClipboardCommands' PNG paste builds Blink's data: image markup
+# (clipboard_utilities.cc PNGToImageMarkup).
+base64 = "0.22"
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_input = { path = "../interaction_input" }
 

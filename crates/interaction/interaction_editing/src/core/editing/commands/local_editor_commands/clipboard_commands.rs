@@ -1,8 +1,10 @@
 //! ClipboardCommands' menu/keybinding ports borrow live selection and dispatch
 //! owners. Native clipboard bytes cross the host boundary only as values.
-use crate::event_dispatch_unit::dispatcher::*;
-use crate::editing_unit::frame_selection::{CompositionTextQuery as Q, CompositionTextResult as V};
-use interaction_editing::core::editing::commands::{
+use crate::core::editing::editing_event_dispatch::EditingEventDispatch;
+use interaction_event_dispatch::core::dom::events::event::{EventInterface, EventRef, EventTargetRef};
+use std::{cell::RefCell, rc::Rc};
+use crate::core::editing::local_frame_selection::{CompositionTextQuery as Q, CompositionTextResult as V};
+use crate::core::editing::commands::{
     clipboard_commands::{
         self as commands, ClipboardHtml, CopyCutCommands, PasteCommands, PrimaryClipboardSnapshot,
     },
@@ -16,16 +18,16 @@ use interaction_event_dispatch::core::{
     },
 };
 
-pub(crate) fn Execute(
-    dispatcher: &EventDispatcher<'_, '_>,
+pub fn Execute(
+    dispatcher: &dyn EditingEventDispatch,
     command: F,
 ) -> Option<Result<bool, &'static str>> {
     ExecuteFromSource(dispatcher, command, Source::kMenuOrKeyBinding)
 }
-pub(crate) fn CanReadClipboard(dispatcher: &EventDispatcher<'_, '_>, source: Source) -> bool {
+pub fn CanReadClipboard(dispatcher: &dyn EditingEventDispatch, source: Source) -> bool {
     commands::CanReadClipboard(dispatcher.FrameSelection().ClipboardAccessPolicy(), source)
 }
-pub(crate) fn CanWriteClipboard(dispatcher: &EventDispatcher<'_, '_>, source: Source) -> bool {
+pub fn CanWriteClipboard(dispatcher: &dyn EditingEventDispatch, source: Source) -> bool {
     let policy = dispatcher.FrameSelection().ClipboardAccessPolicy();
     if commands::CanWriteClipboard(policy, source, false) {
         return true;
@@ -33,17 +35,11 @@ pub(crate) fn CanWriteClipboard(dispatcher: &EventDispatcher<'_, '_>, source: So
     // Source clipboard_commands.cc:135-148. KeyboardEventManager activates the
     // frame before dispatch; listeners can also consume that activation. Read
     // its live state here rather than retaining a pre-dispatch permission bit.
-    let frame = dispatcher
-        .InputFrame()
-        .expect("clipboard activation permission requires its LocalFrame input owner");
-    let active = frame
-        .activation
-        .borrow()
-        .IsActive(dispatcher.EventClock().Now());
+    let active = dispatcher.HasTransientUserActivation();
     commands::CanWriteClipboard(policy, source, active)
 }
-pub(crate) fn IsEnabled(
-    dispatcher: &EventDispatcher<'_, '_>,
+pub fn IsEnabled(
+    dispatcher: &dyn EditingEventDispatch,
     function: EnabledFunction,
     source: Source,
 ) -> Result<bool, &'static str> {
@@ -73,8 +69,8 @@ pub(crate) fn IsEnabled(
         _ => Ok(false),
     }
 }
-pub(crate) fn ExecuteFromSource(
-    dispatcher: &EventDispatcher<'_, '_>,
+pub fn ExecuteFromSource(
+    dispatcher: &dyn EditingEventDispatch,
     command: F,
     source: Source,
 ) -> Option<Result<bool, &'static str>> {
@@ -102,18 +98,18 @@ pub(crate) fn ExecuteFromSource(
         _ => unreachable!(),
     })
 }
-struct ClipboardCommandsOwner<'a, 'listener, 'frame> {
-    dispatcher: &'a EventDispatcher<'listener, 'frame>,
+struct ClipboardCommandsOwner<'a> {
+    dispatcher: &'a dyn EditingEventDispatch,
     identity: u128,
     transfer: RefCell<Option<Rc<DataTransfer>>>,
     source: Source,
 }
-impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
-    fn New(dispatcher: &'a EventDispatcher<'listener, 'frame>, source: Source) -> Self {
+impl<'a> ClipboardCommandsOwner<'a> {
+    fn New(dispatcher: &'a dyn EditingEventDispatch, source: Source) -> Self {
         Self {
             dispatcher,
             identity: dispatcher
-                .document
+                .Document()
                 .borrow()
                 .GetDocument()
                 .RootHandle()
@@ -131,12 +127,12 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
         };
         let transfer = DataTransfer::Create();
         let mut event =
-            ClipboardEvent::new(kind, Some(transfer.clone()), self.dispatcher.units.event_dispatch.clock.as_ref());
+            ClipboardEvent::new(kind, Some(transfer.clone()), self.dispatcher.EventClock());
         event.BaseEventMut().SetTrusted(true);
         let result = self
             .dispatcher
-            .DispatchCanonicalEventTarget(&target, EventRef::new(event))
-            .0;
+            .DispatchEvent(&target, EventRef::new(event))
+            ;
         let cancelled = result != interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult::kNotCanceled;
         // Read the writable object before invalidating listener access, including
         // an intentionally empty object when the listener cancelled the event.
@@ -188,7 +184,7 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
         self.dispatcher.FrameSelection().IsAvailable()
             && self
                 .dispatcher
-                .document
+                .Document()
                 .borrow()
                 .GetDocument()
                 .RootHandle()
@@ -200,27 +196,27 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
         matches!(
             frame.CompositionText(Q::SelectionFocus {
                 selection: frame.Current(),
-                focused: self.dispatcher.units.state.borrow().focused_node_id,
+                focused: self.dispatcher.KeyboardState().borrow().focused_node_id,
             }),
             Some(V::SelectionFocus(true))
         )
     }
     fn Target(&self) -> Option<EventTargetRef> {
         self.dispatcher.FrameSelection().PrepareEditing();
-        crate::editing_unit::input_method_controller::PasteEventTarget(
+        crate::core::editing::ime::local_input_method_controller::PasteEventTarget(
             self.dispatcher,
             self.source == Source::kDom || self.Focus(),
         )
     }
     fn Control(&self) -> Option<u64> {
-        let document = self.dispatcher.document.borrow();
-        interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
+        let document = self.dispatcher.Document().borrow();
+        crate::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
             document.GetDocument(),
             self.dispatcher.FrameSelection().Current(),
         )
     }
     fn Password(&self) -> bool {
-        let document = self.dispatcher.document.borrow();
+        let document = self.dispatcher.Document().borrow();
         let d = document.GetDocument();
         self.Control()
             .and_then(|id| d.FindNodeById(id))
@@ -243,7 +239,7 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
             .InteractionTextSettings()
             .is_some_and(|s| s.smart_insert_delete_enabled)
             && frame.SelectionControllerFlags().0
-                == interaction_editing::core::editing::text_granularity::TextGranularity::kWord
+                == crate::core::editing::text_granularity::TextGranularity::kWord
     }
     fn ClipboardSnapshot(
         &self,
@@ -302,10 +298,10 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
             transfer,
             EventIsComposing::kNotComposing,
             None,
-            self.dispatcher.units.event_dispatch.clock.as_ref(),
+            self.dispatcher.EventClock(),
         );
         event.BaseEventMut().SetTrusted(true);
-        self.dispatcher.DispatchCanonicalEventTarget(&target, EventRef::new(event)).0 == interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult::kNotCanceled
+        self.dispatcher.DispatchEvent(&target, EventRef::new(event)) == interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult::kNotCanceled
     }
     fn ActiveEditContext(&self) -> bool {
         self.dispatcher
@@ -314,7 +310,7 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
             .is_some_and(|s| s.GetActiveEditContext().is_some())
     }
 }
-impl PasteCommands for ClipboardCommandsOwner<'_, '_, '_> {
+impl PasteCommands for ClipboardCommandsOwner<'_> {
     type Error = &'static str;
     fn Source(&self) -> Source {
         self.source
@@ -322,7 +318,7 @@ impl PasteCommands for ClipboardCommandsOwner<'_, '_, '_> {
     fn Behavior(
         &self,
     ) -> Result<
-        interaction_editing::core::editing::editing_behavior::EditingBehaviorType,
+        crate::core::editing::editing_behavior::EditingBehaviorType,
         Self::Error,
     > {
         self.dispatcher
@@ -353,13 +349,13 @@ impl PasteCommands for ClipboardCommandsOwner<'_, '_, '_> {
         let mut event = ClipboardEvent::new(
             "paste",
             Some(transfer.clone()),
-            self.dispatcher.units.event_dispatch.clock.as_ref(),
+            self.dispatcher.EventClock(),
         );
         event.BaseEventMut().SetTrusted(true);
         let result = self
             .dispatcher
-            .DispatchCanonicalEventTarget(&target, EventRef::new(event))
-            .0;
+            .DispatchEvent(&target, EventRef::new(event))
+            ;
         transfer.SetAccessPolicyNumb();
         Ok(result == interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult::kNotCanceled)
     }
@@ -381,7 +377,7 @@ impl PasteCommands for ClipboardCommandsOwner<'_, '_, '_> {
         self.Focus()
     }
     fn CanEditRichly(&self) -> bool {
-        crate::editing_unit::input_method_controller::PasteCanEditRichly(self.dispatcher)
+        crate::core::editing::ime::local_input_method_controller::PasteCanEditRichly(self.dispatcher)
     }
     fn DispatchBeforeInput(
         &self,
@@ -396,17 +392,17 @@ impl PasteCommands for ClipboardCommandsOwner<'_, '_, '_> {
         self.ActiveEditContext()
     }
     fn PasteFromClipboard(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<(), Self::Error> {
-        crate::editing_unit::input_method_controller::PasteFromClipboard(
+        crate::core::editing::ime::local_input_method_controller::PasteFromClipboard(
             self.dispatcher,
             snapshot,
             self.transfer.borrow_mut().take(),
         )
     }
     fn PasteAsPlainText(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<(), Self::Error> {
-        crate::editing_unit::input_method_controller::PastePlainText(self.dispatcher, snapshot)
+        crate::core::editing::ime::local_input_method_controller::PastePlainText(self.dispatcher, snapshot)
     }
 }
-impl CopyCutCommands for ClipboardCommandsOwner<'_, '_, '_> {
+impl CopyCutCommands for ClipboardCommandsOwner<'_> {
     type Error = &'static str;
     fn Source(&self) -> Source {
         self.source
@@ -432,7 +428,7 @@ impl CopyCutCommands for ClipboardCommandsOwner<'_, '_, '_> {
         let Some(selection) = self.dispatcher.FrameSelection().Current() else {
             return false;
         };
-        let owner = self.dispatcher.document.borrow();
+        let owner = self.dispatcher.Document().borrow();
         let facts = dom::persistent_document::DOMEditableFacts(owner.GetDocument());
         [selection.anchor.node_id, selection.focus.node_id]
             .into_iter()
@@ -474,7 +470,7 @@ impl CopyCutCommands for ClipboardCommandsOwner<'_, '_, '_> {
                 markup,
                 source_url: self
                     .dispatcher
-                    .document
+                    .Document()
                     .borrow()
                     .GetDocument()
                     .DocumentURL()
@@ -502,7 +498,7 @@ impl CopyCutCommands for ClipboardCommandsOwner<'_, '_, '_> {
         self.ActiveEditContext()
     }
     fn DeleteSelection(&self) -> Result<(), Self::Error> {
-        crate::editing_unit::input_method_controller::DeleteCutSelection(
+        crate::core::editing::ime::local_input_method_controller::DeleteCutSelection(
             self.dispatcher,
             self.Smart(),
         )

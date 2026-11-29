@@ -1,11 +1,11 @@
 //! EditorCommand queries use the descriptor and the live FrameSelection/Editor.
-use crate::event_dispatch_unit::dispatcher::{EditorCommandError, EventDispatcher};
-use crate::editing_unit::frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R};
+use crate::core::editing::editing_event_dispatch::{EditorCommandError, EditingEventDispatch};
+use crate::core::editing::local_frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R};
 use cssom::editing_style::{
     ApplyStyleOperation as Op, ApplyStyleResult as Out, EditingStylePropertyValue,
 };
 use foundation::{CSSPropertyID as P, CSSValueID as V};
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     commands::{
         editor_command_table::*,
         paragraph_editing_context::{EditResult, EditingAborted},
@@ -14,8 +14,8 @@ use interaction_editing::core::editing::{
     frame_selection::SelectionRevealSource,
 };
 
-pub struct CommandQuery<'a, 'listener, 'frame>(pub &'a EventDispatcher<'listener, 'frame>);
-impl CommandQuery<'_, '_, '_> {
+pub struct CommandQuery<'a>(pub &'a dyn EditingEventDispatch);
+impl CommandQuery<'_> {
     fn Typing(&self) -> Option<cssom::CSSInlineStyle> {
         self.0
             .EditingOwners()
@@ -31,18 +31,18 @@ impl CommandQuery<'_, '_, '_> {
             .map_err(|_| EditingAborted)
     }
 }
-impl DocumentCommandContext for CommandQuery<'_, '_, '_> {
+impl DocumentCommandContext for CommandQuery<'_> {
     fn DocumentNode(&self) -> u64 {
-        self.0.document.borrow().GetDocument().RootHandle().Id()
+        self.0.Document().borrow().GetDocument().RootHandle().Id()
     }
     fn DocumentElement(&self) -> Option<u64> {
-        let owner = self.0.document.borrow();
+        let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         Some(d.Node(d.DocumentElement()?).Id())
     }
     fn IsEditable(&self, node: u64) -> bool {
         foundation::editable::IsEditable(
-            &dom::persistent_document::DOMEditableFacts(self.0.document.borrow().GetDocument()),
+            &dom::persistent_document::DOMEditableFacts(self.0.Document().borrow().GetDocument()),
             node,
             Default::default(),
         )
@@ -51,7 +51,7 @@ impl DocumentCommandContext for CommandQuery<'_, '_, '_> {
         self.IsTag(node, tag)
     }
     fn CreateHTMLElement(&self, tag: &str) -> Result<u64, &'static str> {
-        let node = self.0.document.borrow().GetDocument().NextNodeId();
+        let node = self.0.Document().borrow().GetDocument().NextNodeId();
         let name = foundation::QualifiedName::new(
             Default::default(),
             foundation::AtomicString::from_str(tag),
@@ -67,7 +67,7 @@ impl DocumentCommandContext for CommandQuery<'_, '_, '_> {
             ..Default::default()
         });
         self.0
-            .document
+            .Document()
             .borrow()
             .GetDocument()
             .FindNodeById(node)
@@ -88,16 +88,16 @@ impl DocumentCommandContext for CommandQuery<'_, '_, '_> {
         }
     }
 }
-impl StyleCommandQueryContext for CommandQuery<'_, '_, '_> {
+impl StyleCommandQueryContext for CommandQuery<'_> {
     fn IsTag(&self, node: u64, tag: &str) -> bool {
-        let owner = self.0.document.borrow();
+        let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         d.FindNodeById(node)
             .is_some_and(|i| d.Node(i).IsHTMLElement(tag))
     }
     fn RootEditableElement(&self, node: u64) -> Option<u64> {
         foundation::editable::RootEditableElement(
-            &dom::persistent_document::DOMEditableFacts(self.0.document.borrow().GetDocument()),
+            &dom::persistent_document::DOMEditableFacts(self.0.Document().borrow().GetDocument()),
             node,
             Default::default(),
         )
@@ -137,7 +137,7 @@ impl StyleCommandQueryContext for CommandQuery<'_, '_, '_> {
             node_id: selection.focus.node_id?,
             offset: selection.focus.offset,
         };
-        let owner = self.0.document.borrow();
+        let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         if d.CompareBoundaryPoints(start, end).ok()? == std::cmp::Ordering::Greater {
             std::mem::swap(&mut start, &mut end);
@@ -148,13 +148,13 @@ impl StyleCommandQueryContext for CommandQuery<'_, '_, '_> {
             .0
             .FrameSelection()
             .VisibleSelectionStartAnchor(
-                &crate::editing_unit::frame_selection::FrameSelectionValue(Some(selection)),
+                &crate::core::editing::local_frame_selection::FrameSelectionValue(Some(selection)),
             )
             .unwrap_or(start.node_id);
         Some((start_node, end.node_id, selection.anchor == selection.focus))
     }
     fn NextNode(&self, node: u64) -> Option<u64> {
-        let owner = self.0.document.borrow();
+        let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         let mut index = d.FindNodeById(node)?;
         if let Some(child) = d.Node(index).Children().first() {
@@ -174,18 +174,18 @@ impl StyleCommandQueryContext for CommandQuery<'_, '_, '_> {
         None
     }
     fn Parent(&self, node: u64) -> Option<u64> {
-        let owner = self.0.document.borrow();
+        let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         Some(d.Node(d.Node(d.FindNodeById(node)?).Parent()?).Id())
     }
     fn IsText(&self, node: u64) -> bool {
-        let owner = self.0.document.borrow();
+        let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         d.FindNodeById(node)
             .is_some_and(|i| d.Node(i).Type() == dom::DOMNodeType::kText)
     }
     fn IsStyledElement(&self, node: u64) -> bool {
-        let owner = self.0.document.borrow();
+        let owner = self.0.Document().borrow();
         let d = owner.GetDocument();
         d.FindNodeById(node).is_some_and(|i| {
             d.Node(i).Type() == dom::DOMNodeType::kElement && d.ResolvedStyleFor(i).is_some()
@@ -194,7 +194,7 @@ impl StyleCommandQueryContext for CommandQuery<'_, '_, '_> {
     fn HasEditableLayout(&self, node: u64) -> bool {
         self.0.FrameSelection().HasLayoutObject(node)
             && foundation::editable::IsEditable(
-                &dom::persistent_document::DOMEditableFacts(self.0.document.borrow().GetDocument()),
+                &dom::persistent_document::DOMEditableFacts(self.0.Document().borrow().GetDocument()),
                 node,
                 Default::default(),
             )
@@ -247,7 +247,7 @@ impl StyleCommandQueryContext for CommandQuery<'_, '_, '_> {
         }
     }
 }
-impl EditorCommandQueryContext for CommandQuery<'_, '_, '_> {
+impl EditorCommandQueryContext for CommandQuery<'_> {
     fn PasteSupported(&self) -> bool {
         super::clipboard_commands::CanReadClipboard(self.0, EditorCommandSource::kDom)
     }
@@ -295,7 +295,7 @@ impl EditorCommandQueryContext for CommandQuery<'_, '_, '_> {
             .is_some()
     }
     fn CanEditRichly(&self) -> bool {
-        self.CanEdit() && crate::editing_unit::input_method_controller::PasteCanEditRichly(self.0)
+        self.CanEdit() && crate::core::editing::ime::local_input_method_controller::PasteCanEditRichly(self.0)
     }
     fn HasMark(&self) -> bool {
         self.0.EditingOwners().ime_typing.editor.Mark().is_some()
@@ -318,17 +318,17 @@ impl EditorCommandQueryContext for CommandQuery<'_, '_, '_> {
     }
     fn SelectAllEnabled(&self, source: EditorCommandSource) -> Result<bool, &'static str> {
         match self.0.FrameSelection().CompositionText(Q::SelectAllFacts { selection: self.0.FrameSelection().Current(), focused: self.0.KeyboardState().borrow().focused_node_id }) {
-            Some(R::SelectAllFacts(facts)) => Ok(interaction_editing::core::editing::frame_selection_select_all::EnabledSelectAllForSource(&facts, if source == EditorCommandSource::kDom { interaction_editing::core::editing::set_selection_options::SetSelectionBy::kSystem } else { interaction_editing::core::editing::set_selection_options::SetSelectionBy::kUser })),
+            Some(R::SelectAllFacts(facts)) => Ok(crate::core::editing::frame_selection_select_all::EnabledSelectAllForSource(&facts, if source == EditorCommandSource::kDom { crate::core::editing::set_selection_options::SetSelectionBy::kSystem } else { crate::core::editing::set_selection_options::SetSelectionBy::kUser })),
             _ => Err("resident SelectAll geometry"),
         }
     }
 }
-impl EventDispatcher<'_, '_> {
-    pub(crate) fn TidyUpHtmlStructure(&self) -> Result<(), EditorCommandError> {
+impl<'d> dyn EditingEventDispatch + 'd {
+    pub fn TidyUpHtmlStructure(&self) -> Result<(), EditorCommandError> {
         self.FrameSelection().PrepareEditing();
         TidyUpHtmlStructure(&CommandQuery(self)).map_err(EditorCommandError::RequiredPort)
     }
-    pub(crate) fn EditorCommandSupported(
+    pub fn EditorCommandSupported(
         &self,
         command: EditingCommandType,
         source: EditorCommandSource,
@@ -337,7 +337,7 @@ impl EventDispatcher<'_, '_> {
             .Descriptor()
             .is_some_and(|d| d.IsSupported(&CommandQuery(self), source))
     }
-    pub(crate) fn EditorCommandEnabled(
+    pub fn EditorCommandEnabled(
         &self,
         command: EditingCommandType,
         source: EditorCommandSource,
@@ -348,7 +348,7 @@ impl EventDispatcher<'_, '_> {
                 .map_err(EditorCommandError::RequiredPort)
         })
     }
-    pub(crate) fn EditorCommandState(
+    pub fn EditorCommandState(
         &self,
         command: EditingCommandType,
         source: EditorCommandSource,
@@ -365,7 +365,7 @@ impl EventDispatcher<'_, '_> {
             .unwrap_or(Err(EditingAborted))
             .map_err(EditorCommandError::Aborted)
     }
-    pub(crate) fn EditorCommandValue(
+    pub fn EditorCommandValue(
         &self,
         command: EditingCommandType,
         source: EditorCommandSource,
@@ -395,7 +395,7 @@ impl EventDispatcher<'_, '_> {
                 .editor
                 .DefaultParagraphSeparator()
             {
-                interaction_editing::core::editing::editor::EditorParagraphSeparator::kIsDiv => {
+                crate::core::editing::editor::EditorParagraphSeparator::kIsDiv => {
                     "div".into()
                 }
                 _ => "p".into(),

@@ -1,7 +1,7 @@
 //! DOM ownership adapter for InputEvent's source StaticRange -> Range ->
 //! StaticRange lifecycle. Geometry remains in the resident editing query.
-use crate::event_dispatch_unit::dispatcher::{EditorCommandError, EventDispatcher};
-use crate::ownership::InteractionDocument;
+use crate::core::editing::editing_event_dispatch::{EditorCommandError, EditingEventDispatch};
+use crate::core::editing::editing_owners::InteractionDocument;
 use dom::{DOMRangeHandle, DOMStaticRange};
 use interaction_event_dispatch::core::events::input_event_range::{
     LiveRange, LiveRangeRef, RangeConversionError, RangeExceptionState, StaticRange,
@@ -110,23 +110,23 @@ pub fn StaticRangeForInputEvent(
         snapshot: Some(snapshot),
     }))
 }
-impl EventDispatcher<'_, '_> {
-    pub(crate) fn EditorCommandTargetRanges(
+impl<'d> dyn EditingEventDispatch + 'd {
+    pub fn EditorCommandTargetRanges(
         &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
+        command: crate::core::editing::commands::editor_command_table::EditingCommandType,
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
         if command.Descriptor().is_none() || !self.FrameSelection().IsAvailable() {
             return Ok(None);
         }
         let Some(target) = self
-            .targets
-            .EventTargetNodeForDocument(self.units.state.borrow().focused_node_id)
+            .KeyboardTargets()
+            .EventTargetNodeForDocument(self.KeyboardState().borrow().focused_node_id)
         else {
             return Ok(None);
         };
         self.TargetRangesForEditingCommand(command, &target, false)
     }
-    pub(crate) fn TextInputTargetRanges(
+    pub fn TextInputTargetRanges(
         &self,
         target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
@@ -134,26 +134,26 @@ impl EventDispatcher<'_, '_> {
         // original target is a plain text control and yields no ranges.
         self.FrameSelection().PrepareEditing();
         self.TargetRangesForEditingCommand(
-            interaction_editing::core::editing::commands::editor_command_table::EditingCommandType::InsertText,
+            crate::core::editing::commands::editor_command_table::EditingCommandType::InsertText,
             target,
             true,
         )
     }
     fn TargetRangesForEditingCommand(
         &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
+        command: crate::core::editing::commands::editor_command_table::EditingCommandType,
         target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
         prepared: bool,
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
-        use crate::editing_unit::frame_selection::{CompositionTextQuery, CompositionTextResult};
-        use interaction_editing::core::editing::commands::editor_command_input_type::DeletionTargetGranularity;
+        use crate::core::editing::local_frame_selection::{CompositionTextQuery, CompositionTextResult};
+        use crate::core::editing::commands::editor_command_input_type::DeletionTargetGranularity;
         let Some(node) = target.NodeId() else {
             return Ok(None);
         };
         let identity = {
-            let owner = self.document.borrow();
+            let owner = self.Document().borrow();
             let document = owner.GetDocument();
-            if self.targets.OwnerDocumentHandle(&target) != Some(document.RootHandle())
+            if self.KeyboardTargets().OwnerDocumentHandle(&target) != Some(document.RootHandle())
                 || !document.IsActive()
                 || !document
                     .FindNodeById(node)
@@ -184,7 +184,7 @@ impl EventDispatcher<'_, '_> {
             self.FrameSelection().PrepareEditing();
         }
         if !self.FrameSelection().IsAvailable()
-            || self.document.borrow().GetDocument().RootHandle().Identity() != identity
+            || self.Document().borrow().GetDocument().RootHandle().Identity() != identity
         {
             return Ok(None);
         }
@@ -207,11 +207,11 @@ impl EventDispatcher<'_, '_> {
         };
         match range {
             Some(range) => {
-                if self.document.borrow().GetDocument().RootHandle().Identity() != identity {
+                if self.Document().borrow().GetDocument().RootHandle().Identity() != identity {
                     return Ok(None);
                 }
                 let range =
-                    StaticRangeForInputEvent(self.document.clone(), range).map_err(|_| {
+                    StaticRangeForInputEvent(self.Document().clone(), range).map_err(|_| {
                         EditorCommandError::RequiredPort(
                             "invalid DOM target range from resident editing geometry",
                         )

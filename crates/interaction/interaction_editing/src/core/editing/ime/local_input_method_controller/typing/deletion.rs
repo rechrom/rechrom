@@ -1,11 +1,11 @@
 //! Call-scoped TypingCommand deletion ports. Geometry is queried against the
 //! current resident owner; every elementary mutation is applied synchronously
 //! through the existing StructuralCommand and CompositeEditCommand undo owner.
-use crate::editing_unit::frame_selection::{
+use crate::core::editing::local_frame_selection::{
     TypingDeletionGeometryQuery as GeometryQuery, TypingDeletionGeometryResult as GeometryResult,
 };
 use super::*;
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     commands::{
         paragraph_editing_context::{EditResult, EditingAborted},
         typing_command::{kKillRing, kSmartDelete},
@@ -18,7 +18,7 @@ use interaction_editing::core::editing::{
     visible_selection::VisibleSelection,
 };
 
-impl Host<'_, '_, '_, '_> {
+impl Host<'_, '_> {
     fn DeletionGeometry(&self, query: GeometryQuery) -> EditResult<GeometryResult> {
         let settings = self
             .Frame()
@@ -55,7 +55,7 @@ impl Host<'_, '_, '_, '_> {
         }
     }
 }
-impl EditorKillRingContext<ImeTypingSelection> for Host<'_, '_, '_, '_> {
+impl EditorKillRingContext<ImeTypingSelection> for Host<'_, '_> {
     fn NeedsLayoutTreeUpdate(&self) -> bool {
         self.commands
             .document
@@ -78,7 +78,7 @@ impl EditorKillRingContext<ImeTypingSelection> for Host<'_, '_, '_, '_> {
         }
     }
 }
-impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_, '_, '_> {
+impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_> {
     type Node = u64;
     type ScrollAnchorSuppression = layout::scroll::SuppressScrollAnchorScope;
     fn HasFrame(&self) -> bool {
@@ -233,8 +233,8 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_, '_, '_> {
     }
 }
 
-pub(in crate::editing_unit::input_method_controller) fn Delete(
-    commands: &PageCompositionCommands<'_, '_, '_>,
+pub(in crate::core::editing::ime::local_input_method_controller) fn Delete(
+    commands: &PageCompositionCommands<'_>,
     granularity: TextGranularity,
     forward: bool,
     kill_ring: bool,
@@ -269,8 +269,8 @@ pub(in crate::editing_unit::input_method_controller) fn Delete(
         )
 }
 
-pub(in crate::editing_unit::input_method_controller) fn DeleteRange(
-    commands: &PageCompositionCommands<'_, '_, '_>,
+pub(in crate::core::editing::ime::local_input_method_controller) fn DeleteRange(
+    commands: &PageCompositionCommands<'_>,
     forward: bool,
     kill_ring: bool,
 ) -> EditResult {

@@ -1,13 +1,13 @@
 //! ApplyStyleCommand's native leaves share the existing elementary command,
 //! compiled CSS declaration and CompositeEditCommand undo owners.
 use super::*;
-use interaction_editing::core::editing::editing_position_context::apply_style_geometry::{
+use crate::core::editing::editing_position_context::apply_style_geometry::{
     ApplyStyleGeometryQuery as GQ, ApplyStyleGeometryResult as GR,
 };
 use cssom::editing_style::{
     ApplyStyleExtraction as Extraction, ApplyStyleOperation as Op, ApplyStyleResult as Out,
 };
-use interaction_editing::core::editing::commands::{
+use crate::core::editing::commands::{
     apply_style_command::{
         ApplyStyleContext, ApplyStyleQuery as Q, ApplyStyleResult as R, StyleChange, StyleConflict,
         StyleExtraction,
@@ -273,7 +273,7 @@ impl ApplyStyleContext for StructuralCommand {
         self.dom.Read(node, |_, _, _| node).ok_or(EditingAborted)
     }
     fn SetApplyStyleSelection(&self, start: &Position<u64>, end: &Position<u64>) {
-        interaction_editing::core::editing::commands::replace_selection_command::TrivialReplacementContext::SetEndingReplacementSelection(self,start,end)
+        crate::core::editing::commands::replace_selection_command::TrivialReplacementContext::SetEndingReplacementSelection(self,start,end)
     }
     fn ApplyTextIndex(&self, root: u64, p: &Position<u64>) -> EditResult<usize> {
         match self.ApplyGeometry(GQ::TextIndex {
@@ -320,7 +320,7 @@ impl ApplyStyleContext for StructuralCommand {
     }
     fn CreateApplyDefaultParagraph(&self) -> EditResult<u64> {
         self.CreateElement(
-            interaction_editing::core::editing::editor::DefaultParagraphElementTag(
+            crate::core::editing::editor::DefaultParagraphElementTag(
                 self.dom.editor.DefaultParagraphSeparator(),
             ),
         )
