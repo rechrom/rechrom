@@ -91,20 +91,23 @@ impl NonLocatedContextMenuSource for Source<'_, '_, '_> {
     }
 }
 
-impl PageEventHandlerInputManagers<'_, '_, '_> {
-    pub fn ShowKeyboardContextMenu(
+impl FrameMouseEventManager {
+    // Source: event_handler.cc:2226-2382 (EventHandler::ShowNonLocatedContextMenu
+    // for WebFrameWidgetImpl::ShowContextMenu from the keyboard).
+    pub fn ShowKeyboardContextMenu<'scope>(
         &self,
         handler: &EventHandler,
-        turn: &dyn EventHandlerTurn<'_>,
+        turn: &dyn EventHandlerTurn<'scope>,
     ) -> Result<(), PointerInputError> {
+        let c = self.0.Call(turn);
         let source = Source {
             source: PageMouseSelectionServicesOwner::new(
-                &self.dispatcher,
-                &self.owners,
-                self.geometry.clone(),
-                self.controls.clone(),
+                &c.dispatcher,
+                c.owners,
+                c.geometry.clone(),
+                c.controls.clone(),
             ),
-            nodes: self.nodes.as_ref(),
+            nodes: c.nodes.as_ref(),
         };
         handler.ShowNonLocatedContextMenu(turn, None, MenuSourceType::kKeyboard, &source);
         source

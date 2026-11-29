@@ -76,6 +76,27 @@ pub trait PageEventHandlerFrameRegistry<'scope> {
     fn OwnerElementForFrame(&self, identity: &Rc<()>) -> Option<EventTargetRef>;
     /// The input this registry binds frames for.
     fn Turn(&self) -> &dyn crate::core::input::event_handler::EventHandlerTurn<'scope>;
+    /// The frame's facade dispatcher bound to this input (the frame is
+    /// bound first; a frame that cannot be bound ends the input).
+    fn InputDispatcher(
+        &self,
+        identity: &Rc<()>,
+    ) -> super::page_event_dispatcher::EventDispatcher<'scope, 'scope>;
+    /// The input's modifier state (WebInputEvent::GetModifiers), 0 without one.
+    fn Modifiers(&self) -> i32;
+    /// The input's host key and its converted WebKeyboardEvent, for a key.
+    fn CurrentKey(
+        &self,
+    ) -> Option<(
+        &super::input_event::KeyEvent,
+        &interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent,
+    )>;
+    /// The frame's Page activity (Page::GetFocusController().IsActive()).
+    fn PageActive(&self, identity: &Rc<()>) -> bool;
+    /// ChromeClient::IsCursorVisible for the frame; None without a client.
+    fn CursorVisible(&self, identity: &Rc<()>) -> Option<bool>;
+    /// The frame's LocalFrame domain leaves.
+    fn FrameDomain(&self, identity: &Rc<()>) -> Rc<dyn PageEventHandlerFrameDomain>;
 }
 /// Calls the source client, activation, AutoscrollController and FrameSelection
 /// owners. All leaves are required; a missing owner is an assembly error.

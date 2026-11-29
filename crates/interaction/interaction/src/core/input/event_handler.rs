@@ -388,8 +388,10 @@ pub struct EventHandlerTimerTask {
 // constructor creates them. The frame's binding supplies each manager bound
 // to the frame's retained state; the timers are the frame's own, constructed
 // once (EventHandlerTimers).
-// The managers bound to an input's dispatcher (selection, mouse, keyboard,
-// pointer, gesture, gesture targeting) are lent by the turn.
+// The managers (selection, mouse, keyboard, pointer with its touch manager,
+// gesture, and EventHandler's gesture-targeting leaves) are the frame's own,
+// constructed once with its EventHandlingUnit entry ([`EventHandlerManagers`]);
+// each call takes the input's turn.
 pub struct EventHandlerMembers {
     pub frame_identity: Rc<()>,
     pub timers: Rc<EventHandlerTimers>,
@@ -398,24 +400,32 @@ pub struct EventHandlerMembers {
     /// EventHandler's scroll slice (interaction_scrolling), which owns
     /// mouse_wheel_event_manager_ over the same ScrollManager.
     pub scroll_routing: Rc<EventHandlerScrollRouting>,
+    pub managers: EventHandlerManagers,
 }
 
-pub trait EventHandlerRegistry {}
-pub trait EventHandlerGesture {
-    fn HandleTouchDragEnd(&self, event: &WebMouseEvent, operation_is_none: bool);
-    fn GetPointerIdFromWebGestureEvent(
-        &self,
-        event: &interaction_input::public::common::input::web_gesture_event::WebGestureEvent,
-    ) -> i32;
-    fn Clear(&self);
-    fn GetHitTypeForGestureType(&self, event_type: Type) -> u32;
-    fn HandleGestureEventInFrame(
-        &self,
-        event: &super::gesture_manager::GestureEventWithHitTestResults<HitTestResult>,
-    ) -> WebInputEventResult;
-    fn GestureContextMenuDeferred(&self) -> bool;
-    fn ResetLongTapContextMenuStates(&self);
+/// EventHandler's manager members (event_handler.h:424-461: Member<
+/// SelectionController>, Member<MouseEventManager>, Member<KeyboardEventManager>,
+/// Member<PointerEventManager>, Member<GestureManager>), constructed once per
+/// frame (event_handler.cc:269-302) and holding their own retained state.
+/// Their bodies still run on the frame's facade dispatcher, which each call
+/// reaches through the turn ([`EventHandlerTurn::Binding`]); they move below
+/// the facade with the crate split (C8b (d)).
+#[derive(Clone)]
+pub struct EventHandlerManagers {
+    pub selection_controller: Rc<FrameSelectionController>,
+    pub mouse_event_manager: Rc<FrameMouseEventManager>,
+    pub keyboard_event_manager: Rc<FrameKeyboardEventManager>,
+    pub pointer_event_manager: Rc<FramePointerEventManager>,
+    pub gesture_manager: Rc<FrameGestureManager>,
+    /// EventHandler's own gesture-targeting leaves (event_handler.cc:1826-2182).
+    pub gesture_targeting: Rc<FrameGestureTargeting>,
 }
+pub use crate::adapter::event_handler_managers::{
+    FrameGestureManager, FrameGestureTargeting, FrameKeyboardEventManager,
+    FrameMouseEventManager, FramePointerEventManager, FrameSelectionController,
+};
+
+pub trait EventHandlerRegistry {}
 // ScrollManager::SetResizeScrollableArea takes the PaintLayer and its
 // ScrollableArea (scroll_manager.h); the hit node's enclosing layer resizer
 // (PointerResizeArea, the LayoutBox's PaintLayerScrollableArea) stands for both.
@@ -454,144 +464,6 @@ impl ResizeScrollableArea for ResizeArea {
             .Transform()
             .clone()
     }
-}
-
-// Source: event_handler.cc:1000,1338-1339,2583.
-pub trait EventHandlerSelection {
-    /// The retained SelectionController's source mouse-down state.
-    fn MouseDownWasSingleClickInSelection(&self) -> bool;
-    fn InitializeSelectionState(&self);
-    fn NotifySelectionChanged(&self);
-    fn HasExtendedSelection(&self) -> bool;
-    fn IsSelectionOverLink(&self, result: &HitTestResult, event: &WebMouseEvent) -> bool;
-    fn PassMousePressEventToSubframe(&self, event: &MouseEventWithHitTestResults);
-}
-
-// Source: event_handler.cc:349,856-1356,1525-1553,1684,2470,2599,2696.
-pub trait EventHandlerMouse {
-    fn DragSourceEndedAt(
-        &self,
-        event: &WebMouseEvent,
-        operation: interaction_event_dispatch::core::clipboard::data_transfer::DragOperation,
-    );
-    fn Clear(&self);
-    fn SetElementUnderMouse(&self, target: Option<NodeRef>, event: &WebMouseEvent);
-    fn NodeChildrenWillBeRemoved(&self, container: &NodeRef);
-    fn NodeWillBeRemoved(&self, node: &NodeRef);
-    fn HandlePseudoElementRemoval(&self, pseudo: &NodeRef);
-    fn UpdateSelectionForMouseDrag(&self);
-    fn HandleMousePressEventUpdateStates(&self, event: &WebMouseEvent);
-    fn SetMousePressNode(&self, node: NodeRef);
-    fn MousePressNode(&self) -> Option<NodeRef>;
-    fn MousePressed(&self) -> bool;
-    fn SetClickCount(&self, count: i32);
-    fn SetMouseDownElement(&self, node: Option<NodeRef>);
-    fn InvalidateClick(&self);
-    fn HandleMouseFocus(
-        &self,
-        result: &HitTestResult,
-        capabilities: &InputDeviceCapabilitiesRef,
-    ) -> WebInputEventResult;
-    fn HandleMousePressEvent(&self, event: &MouseEventWithHitTestResults)
-        -> WebInputEventResult;
-    fn SetLastKnownMousePosition(&self, event: &WebMouseEvent);
-    fn HandleSvgPanIfNeeded(&self, release: bool);
-    fn ClearDragHeuristicState(&self);
-    fn HandleMouseDraggedEvent(
-        &self,
-        event: &MouseEventWithHitTestResults,
-    ) -> WebInputEventResult;
-    fn ReleaseMousePress(&self);
-    fn HandleMouseReleaseEvent(
-        &self,
-        event: &MouseEventWithHitTestResults,
-    ) -> WebInputEventResult;
-    fn HandleMouseReleaseEventUpdateStates(&self);
-    fn SetElementUnderMouseAndDispatchMouseUp(
-        &self,
-        target: Option<NodeRef>,
-        event: &WebMouseEvent,
-    ) -> WebInputEventResult;
-    fn GetElementUnderMouse(&self) -> Option<NodeRef>;
-    fn MouseDownMayStartDrag(&self) -> bool;
-    fn SetMouseDownMayStartAutoscroll(&self);
-    fn RecomputeMouseHoverStateIfNeeded(&self);
-    fn MarkHoverStateDirty(&self);
-    fn IsMousePositionUnknown(&self) -> bool;
-    fn SetLastMousePositionAsUnknown(&self);
-    fn LastKnownMousePositionInViewport(&self) -> HitTestLocation;
-    fn LastKnownMouseScreenPosition(
-        &self,
-    ) -> interaction_input::public::common::input::web_pointer_properties::PointF;
-    fn DispatchContextMenuEvent(
-        &self,
-        target: Option<NodeRef>,
-        event: &WebMouseEvent,
-    ) -> WebInputEventResult;
-}
-
-// Source: event_handler.cc:856-866,1149-1151,1218-1220,1239-1241,1563-1687,2688.
-pub trait EventHandlerPointer<'scope> {
-    fn Clear(&self);
-    fn NodeChildrenWillBeRemoved(&self, container: &NodeRef);
-    fn NodeWillBeRemoved(&self, node: &NodeRef);
-    fn HandlePseudoElementRemoval(&self, pseudo: &NodeRef);
-    fn CurrentTouchDownElement(&self) -> Option<NodeRef>;
-    fn FlushEvents(&self) -> WebInputEventResult;
-    fn HandlePointerEvent(
-        &self,
-        event: &WebPointerEvent,
-        coalesced: &[WebPointerEvent],
-        predicted: &[WebPointerEvent],
-    ) -> WebInputEventResult;
-    fn GetMouseCaptureTarget(&self) -> Option<NodeRef>;
-    fn IsAnyTouchActive(&self) -> bool;
-    fn SendMouseAndPointerBoundaryEvents(&self, target: Option<NodeRef>, event: &WebMouseEvent);
-    fn SendEffectivePanActionAtPointer(&self, event: &WebMouseEvent, node: Option<NodeRef>);
-    fn RemoveLastMousePosition(&self);
-    fn IsPointerIdActiveOnFrame(
-        &self,
-        id: PointerId,
-        frame: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
-    ) -> bool;
-    fn AppendTouchIdForCanceledPointerDown(&self, unique_touch_event_id: u32);
-    fn IsActive(&self, id: PointerId) -> bool;
-    fn SetPointerCapture(&self, id: PointerId, target: &NodeRef) -> bool;
-    fn ReleasePointerCapture(&self, id: PointerId, target: &NodeRef) -> bool;
-    fn HasPointerCapture(&self, id: PointerId, target: &NodeRef) -> bool;
-    fn ElementRemoved(&self, target: &NodeRef);
-    fn SendMousePointerEvent(
-        &self,
-        target: Option<NodeRef>,
-        event_type: Type,
-        event: &WebMouseEvent,
-        coalesced: &[WebMouseEvent],
-        predicted: &[WebMouseEvent],
-        skip_click: bool,
-    ) -> WebInputEventResult;
-    fn DirectDispatchMousePointerEvent(
-        &self,
-        target: NodeRef,
-        event: &WebMouseEvent,
-        event_type: &str,
-        coalesced: &[WebMouseEvent],
-        predicted: &[WebMouseEvent],
-    ) -> WebInputEventResult;
-    fn ReleaseMousePointerCapture(&self);
-}
-
-// Source: event_handler.cc:2405-2407,2459-2475,2537-2539.
-pub trait EventHandlerKeyboard {
-    fn IsHandlingKeyEvent(&self) -> bool;
-    fn HandleAccessKey(&self, event: &WebKeyboardEvent) -> bool;
-    fn KeyEvent(&self, event: &WebKeyboardEvent) -> WebInputEventResult;
-    fn DefaultKeyboardEventHandler(
-        &self,
-        event: &KeyboardEventRef,
-        mouse_press_node: Option<NodeRef>,
-    );
-    fn DefaultTabEventHandler(&self, event: &KeyboardEventRef) -> bool;
-    fn CapsLockStateMayHaveChanged(&self);
 }
 
 // Source: event_handler.cc:2504-2535. TextEvent's concrete source type and
@@ -1005,19 +877,26 @@ impl EventHandlerState {
     }
 }
 /// One LocalFrame's EventHandler, constructed once with the frame's
-/// EventHandlingUnit entry. Its LocalFrame and the managers bound to the
-/// current input's dispatcher are lent by the turn
-/// (`EventHandlerTurn::Frame`, `MouseEventManager`, ...), keyed by this frame's
-/// identity; the retained state, timers and scroll owners are its own.
+/// EventHandlingUnit entry. Its LocalFrame and dispatcher for the current
+/// input are lent by the turn (`EventHandlerTurn::Frame`, `Dispatcher`), keyed
+/// by this frame's identity; the retained state, timers, scroll owners and
+/// manager members (Blink's Member<MouseEventManager> etc.) are its own, and
+/// each manager call takes the turn.
 pub struct EventHandler {
     state_: Rc<EventHandlerState>,
     /// LocalFrame identity (Blink's Member<LocalFrame> frame_).
     frame_identity_: Rc<()>,
+    selection_controller_: Rc<FrameSelectionController>,
     hover_timer_: Rc<EventHandlerTimer>,
     cursor_update_timer_: Rc<EventHandlerTimer>,
     event_handler_registry_: Rc<dyn EventHandlerRegistry>,
     scroll_manager_: Rc<ScrollManager>,
+    mouse_event_manager_: Rc<FrameMouseEventManager>,
     scroll_routing_: Rc<EventHandlerScrollRouting>,
+    keyboard_event_manager_: Rc<FrameKeyboardEventManager>,
+    pointer_event_manager_: Rc<FramePointerEventManager>,
+    gesture_manager_: Rc<FrameGestureManager>,
+    gesture_targeting_: Rc<FrameGestureTargeting>,
     active_interval_timer_: Rc<EventHandlerTimer>,
 }
 
@@ -1049,22 +928,19 @@ pub trait LocalFrameEventDispatch {
 /// One input's borrows (Blink's call stack below WebFrameWidgetImpl::
 /// HandleInputEvent: each frame's listener scope and dispatcher, the input
 /// and its resident fragments). Passed to every EventHandler entry point,
-/// never stored. It lends each frame's LocalFrame and managers bound to this
-/// input, by the frame's identity.
+/// never stored. It lends each frame's LocalFrame and dispatcher bound to
+/// this input, by the frame's identity; the frame's managers are
+/// EventHandler's own members and take the turn per call.
 pub trait EventHandlerTurn<'scope> {
     fn Frame(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerFrame<'scope> + 'scope>;
-    fn SelectionController(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerSelection + 'scope>;
-    fn MouseEventManager(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerMouse + 'scope>;
-    fn KeyboardEventManager(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerKeyboard + 'scope>;
-    fn PointerEventManager(&self, frame: &Rc<()>)
-        -> Rc<dyn EventHandlerPointer<'scope> + 'scope>;
-    fn GestureManager(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerGesture + 'scope>;
-    fn GestureTargeting(
-        &self,
-        frame: &Rc<()>,
-    ) -> Rc<dyn gesture::EventHandlerGestureTargeting<'scope> + 'scope>;
     /// The frame's one dispatcher (EventDispatchUnit) bound to this input.
     fn Dispatcher(&self, frame: &Rc<()>) -> Rc<dyn LocalFrameEventDispatch + 'scope>;
+    /// The facade's binding of this input, through which the manager members
+    /// reach the input's facade dispatcher, frames and nodes until their
+    /// bodies move below the facade (C8b (d)).
+    fn Binding(
+        &self,
+    ) -> &dyn crate::adapter::page_event_handler_frame::PageEventHandlerFrameRegistry<'scope>;
 }
 
 impl EventHandler {
@@ -1075,41 +951,23 @@ impl EventHandler {
     ) -> Rc<dyn EventHandlerFrame<'scope> + 'scope> {
         turn.Frame(&self.frame_identity_)
     }
-    fn SelectionController<'scope>(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-    ) -> Rc<dyn EventHandlerSelection + 'scope> {
-        turn.SelectionController(&self.frame_identity_)
+    fn SelectionController(&self) -> &FrameSelectionController {
+        &self.selection_controller_
     }
-    fn MouseEventManager<'scope>(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-    ) -> Rc<dyn EventHandlerMouse + 'scope> {
-        turn.MouseEventManager(&self.frame_identity_)
+    fn MouseEventManager(&self) -> &FrameMouseEventManager {
+        &self.mouse_event_manager_
     }
-    fn KeyboardEventManager<'scope>(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-    ) -> Rc<dyn EventHandlerKeyboard + 'scope> {
-        turn.KeyboardEventManager(&self.frame_identity_)
+    fn KeyboardEventManager(&self) -> &FrameKeyboardEventManager {
+        &self.keyboard_event_manager_
     }
-    fn PointerEventManager<'scope>(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-    ) -> Rc<dyn EventHandlerPointer<'scope> + 'scope> {
-        turn.PointerEventManager(&self.frame_identity_)
+    fn PointerEventManager(&self) -> &FramePointerEventManager {
+        &self.pointer_event_manager_
     }
-    fn GestureManager<'scope>(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-    ) -> Rc<dyn EventHandlerGesture + 'scope> {
-        turn.GestureManager(&self.frame_identity_)
+    fn GestureManager(&self) -> &FrameGestureManager {
+        &self.gesture_manager_
     }
-    fn GestureTargeting<'scope>(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-    ) -> Rc<dyn gesture::EventHandlerGestureTargeting<'scope> + 'scope> {
-        turn.GestureTargeting(&self.frame_identity_)
+    pub(crate) fn GestureTargeting(&self) -> &FrameGestureTargeting {
+        &self.gesture_targeting_
     }
     /// The frame's dispatcher bound to this input.
     pub fn Dispatcher<'scope>(
@@ -1128,6 +986,7 @@ impl EventHandler {
             && Rc::ptr_eq(&self.scroll_manager_, &members.scroll_manager)
             && Rc::ptr_eq(&self.scroll_routing_, &members.scroll_routing)
             && Rc::ptr_eq(&self.event_handler_registry_, &members.event_handler_registry)
+            && Rc::ptr_eq(&self.mouse_event_manager_, &members.managers.mouse_event_manager)
     }
 }
 impl std::ops::Deref for EventHandler {
@@ -1151,23 +1010,23 @@ pub struct MouseEventWithHitTestResults {
 impl<'scope> EventHandler {
     // Source: event_handler.h:87-90.
     pub fn NodeChildrenWillBeRemoved(&self, turn: &dyn EventHandlerTurn<'scope>, container: &NodeRef) {
-        self.MouseEventManager(turn)
-            .NodeChildrenWillBeRemoved(container);
-        self.PointerEventManager(turn)
-            .NodeChildrenWillBeRemoved(container);
+        self.MouseEventManager()
+            .NodeChildrenWillBeRemoved(turn, container);
+        self.PointerEventManager()
+            .NodeChildrenWillBeRemoved(turn, container);
     }
 
     // Source: event_handler.h:92-95.
     pub fn NodeWillBeRemoved(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) {
-        self.MouseEventManager(turn).NodeWillBeRemoved(node);
-        self.PointerEventManager(turn).NodeWillBeRemoved(node);
+        self.MouseEventManager().NodeWillBeRemoved(turn, node);
+        self.PointerEventManager().NodeWillBeRemoved(turn, node);
     }
 
     // Source: event_handler.h:96-99.
     pub fn HandlePseudoElementRemoval(&self, turn: &dyn EventHandlerTurn<'scope>, pseudo: &NodeRef) {
-        self.MouseEventManager(turn).HandlePseudoElementRemoval(pseudo);
-        self.PointerEventManager(turn)
-            .HandlePseudoElementRemoval(pseudo);
+        self.MouseEventManager().HandlePseudoElementRemoval(turn, pseudo);
+        self.PointerEventManager()
+            .HandlePseudoElementRemoval(turn, pseudo);
     }
 
     // Source: event_handler.cc:2477-2493. Release hit testing updates the
@@ -1188,9 +1047,9 @@ impl<'scope> EventHandler {
             frame.Handler().DragSourceEndedAt(turn, event, operation);
             return;
         }
-        self.MouseEventManager(turn)
-            .DragSourceEndedAt(event, operation);
-        self.GestureManager(turn).HandleTouchDragEnd(
+        self.MouseEventManager()
+            .DragSourceEndedAt(turn, event, operation);
+        self.GestureManager().HandleTouchDragEnd(turn, 
             event,
             operation == interaction_event_dispatch::core::clipboard::data_transfer::DragOperation::None,
         );
@@ -1198,7 +1057,7 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.h:119.
     pub fn MousePressed(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.MouseEventManager(turn).MousePressed()
+        self.MouseEventManager().MousePressed(turn)
     }
     // Source: event_handler.cc:468-471. At the local FrameRoot the visual
     // viewport-to-frame conversion is its viewport-to-root conversion.
@@ -1206,7 +1065,7 @@ impl<'scope> EventHandler {
         *self
             .Frame(turn)
             .HitTesting()
-            .ViewportToFrame(&self.MouseEventManager(turn).LastKnownMousePositionInViewport())
+            .ViewportToFrame(&self.MouseEventManager().LastKnownMousePositionInViewport(turn))
             .TransformedPoint()
     }
     // Source: event_handler.cc:353-369. Layout and controller are aliases of
@@ -1234,9 +1093,9 @@ impl<'scope> EventHandler {
                 position.x(),
                 position.y(),
             ),
-            self.MouseEventManager(turn).LastKnownMouseScreenPosition(),
+            self.MouseEventManager().LastKnownMouseScreenPosition(turn),
         );
-        self.MouseEventManager(turn).InvalidateClick();
+        self.MouseEventManager().InvalidateClick(turn);
     }
 
     /// The cursor facade reads EventHandler's original capture slot. Native
@@ -1258,27 +1117,24 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.h:120-122.
     pub fn IsMousePositionUnknown(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.MouseEventManager(turn).IsMousePositionUnknown()
+        self.MouseEventManager().IsMousePositionUnknown(turn)
     }
 
     // Source: event_handler.h:124.
     // Source event_handler.cc:1778-1780; event_handler.h:235.
     pub fn SetMouseDownMayStartAutoscroll(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        self.MouseEventManager(turn).SetMouseDownMayStartAutoscroll();
+        self.MouseEventManager().SetMouseDownMayStartAutoscroll(turn);
     }
     pub fn InResizeMode(&self) -> bool {
         self.scroll_manager_.InResizeMode()
     }
     pub fn ClearMouseEventManager(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        self.MouseEventManager(turn).Clear();
+        self.MouseEventManager().Clear(turn);
     }
 
     // Source: event_handler.h:255-257.
-    pub fn GetSelectionController(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-    ) -> Rc<dyn EventHandlerSelection + 'scope> {
-        self.SelectionController(turn)
+    pub fn GetSelectionController(&self) -> &Rc<FrameSelectionController> {
+        &self.selection_controller_
     }
 
     // Source: event_handler.h:268-270.
@@ -1287,19 +1143,13 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.h:272.
-    pub fn GetGestureManager(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-    ) -> Rc<dyn EventHandlerGesture + 'scope> {
-        self.GestureManager(turn)
+    pub fn GetGestureManager(&self) -> &Rc<FrameGestureManager> {
+        &self.gesture_manager_
     }
 
     // Source: event_handler.h:274-276.
-    pub fn GetKeyboardEventManager(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-    ) -> Rc<dyn EventHandlerKeyboard + 'scope> {
-        self.KeyboardEventManager(turn)
+    pub fn GetKeyboardEventManager(&self) -> &Rc<FrameKeyboardEventManager> {
+        &self.keyboard_event_manager_
     }
 }
 
@@ -1314,15 +1164,22 @@ impl<'scope> EventHandler {
             event_handler_registry,
             scroll_manager,
             scroll_routing,
+            managers,
         } = members;
         Self {
             state_: state,
             frame_identity_: frame_identity,
+            selection_controller_: managers.selection_controller,
             hover_timer_: timers.hover.clone(),
             cursor_update_timer_: timers.cursor_update.clone(),
             event_handler_registry_: event_handler_registry,
             scroll_manager_: scroll_manager,
+            mouse_event_manager_: managers.mouse_event_manager,
             scroll_routing_: scroll_routing,
+            keyboard_event_manager_: managers.keyboard_event_manager,
+            pointer_event_manager_: managers.pointer_event_manager,
+            gesture_manager_: managers.gesture_manager,
+            gesture_targeting_: managers.gesture_targeting,
             active_interval_timer_: timers.active_interval.clone(),
         }
     }
@@ -1347,10 +1204,10 @@ impl<'scope> EventHandler {
         self.cursor_update_timer_.Stop();
         self.active_interval_timer_.Stop();
         self.state_.ClearBeforeManagers();
-        self.PointerEventManager(turn).Clear();
+        self.PointerEventManager().Clear(turn);
         self.scroll_manager_.Clear();
-        self.GestureManager(turn).Clear();
-        self.MouseEventManager(turn).Clear();
+        self.GestureManager().Clear(turn);
+        self.MouseEventManager().Clear(turn);
         self.scroll_routing_.ClearMouseWheelEventManager();
         self.state_.ClearAfterManagers();
     }
@@ -1374,7 +1231,7 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.cc:349-351.
     pub fn UpdateSelectionForMouseDrag(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        self.MouseEventManager(turn).UpdateSelectionForMouseDrag();
+        self.MouseEventManager().UpdateSelectionForMouseDrag(turn);
     }
 
     // Source: event_handler.cc:371-399.
@@ -1441,7 +1298,7 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.cc:856-858.
     pub fn DispatchBufferedTouchEvents(&self, turn: &dyn EventHandlerTurn<'scope>) -> WebInputEventResult {
-        self.PointerEventManager(turn).FlushEvents()
+        self.PointerEventManager().FlushEvents(turn)
     }
 
     // Source: event_handler.h:207-214; event_handler.cc:2184-2223.
@@ -1460,8 +1317,8 @@ impl<'scope> EventHandler {
         coalesced: &[WebPointerEvent],
         predicted: &[WebPointerEvent],
     ) -> WebInputEventResult {
-        self.PointerEventManager(turn)
-            .HandlePointerEvent(event, coalesced, predicted)
+        self.PointerEventManager()
+            .HandlePointerEvent(turn, event, coalesced, predicted)
     }
 
     // Source: event_handler.cc:868-1033.
@@ -1470,8 +1327,8 @@ impl<'scope> EventHandler {
             return WebInputEventResult::kHandledSuppressed;
         }
         self.cursor_state_.ClearMouseCapture();
-        self.MouseEventManager(turn)
-            .HandleMousePressEventUpdateStates(event);
+        self.MouseEventManager()
+            .HandleMousePressEventUpdateStates(turn, event);
         if !self.Frame(turn).HitTesting().HasView() {
             return WebInputEventResult::kNotHandled;
         }
@@ -1481,22 +1338,22 @@ impl<'scope> EventHandler {
             if self.PassMousePressEventToScrollbar(turn, &mev) {
                 return WebInputEventResult::kHandledSystem;
             }
-            self.MouseEventManager(turn).InvalidateClick();
+            self.MouseEventManager().InvalidateClick(turn);
             return WebInputEventResult::kNotHandled;
         };
-        self.MouseEventManager(turn)
-            .SetMousePressNode(Rc::clone(&node));
+        self.MouseEventManager()
+            .SetMousePressNode(turn, Rc::clone(&node));
         self.Frame(turn)
             .SetSequentialFocusNavigationStartingPoint(Rc::clone(&node));
         if let Some(subframe) = self.Frame(turn).TargetSubframe(&mev.result).0 {
             let result = self.PassMousePressEventToSubframe(turn, &mev, &subframe);
-            if self.MouseEventManager(turn).MousePressed() {
+            if self.MouseEventManager().MousePressed(turn) {
                 self.cursor_state_
                     .SetMouseCapture(mev.result.InnerElement().cloned());
                 self.capturing_subframe_element_
                     .replace(mev.result.InnerElement().cloned());
             }
-            self.MouseEventManager(turn).InvalidateClick();
+            self.MouseEventManager().InvalidateClick(turn);
             return result;
         }
         // Source: event_handler.cc:913-920. TODO(instrumentation): count
@@ -1513,13 +1370,13 @@ impl<'scope> EventHandler {
             let in_progress = self.scroll_manager_.MiddleClickAutoscrollInProgress();
             self.scroll_manager_.StopMiddleClickAutoscroll();
             if in_progress {
-                self.MouseEventManager(turn).InvalidateClick();
+                self.MouseEventManager().InvalidateClick(turn);
                 return WebInputEventResult::kHandledSuppressed;
             }
         }
-        self.MouseEventManager(turn).SetClickCount(event.click_count);
-        self.MouseEventManager(turn)
-            .SetMouseDownElement(mev.result.InnerPossiblyPseudoElement().cloned());
+        self.MouseEventManager().SetClickCount(turn, event.click_count);
+        self.MouseEventManager()
+            .SetMouseDownElement(turn, mev.result.InnerPossiblyPseudoElement().cloned());
         if !event.FromTouch() {
             self.Frame(turn).SetCaretBlinkingSuspended(true);
         }
@@ -1546,7 +1403,7 @@ impl<'scope> EventHandler {
         {
             return WebInputEventResult::kHandledSystem;
         }
-        self.SelectionController(turn).InitializeSelectionState();
+        self.SelectionController().InitializeSelectionState(turn);
         let hit = self
             .Frame(turn)
             .HitTesting()
@@ -1554,8 +1411,8 @@ impl<'scope> EventHandler {
         let capabilities = self.Frame(turn).FiresTouchEvents(event.FromTouch());
         if result == WebInputEventResult::kNotHandled {
             result = self
-                .MouseEventManager(turn)
-                .HandleMouseFocus(&hit, &capabilities);
+                .MouseEventManager()
+                .HandleMouseFocus(turn, &hit, &capabilities);
         }
         if (result == WebInputEventResult::kNotHandled || mev.result.GetScrollbar().is_some())
             && self.Frame(turn).IsAttached()
@@ -1575,7 +1432,7 @@ impl<'scope> EventHandler {
                 );
                 mev.location = document_point;
             }
-            result = self.MouseEventManager(turn).HandleMousePressEvent(&mev);
+            result = self.MouseEventManager().HandleMousePressEvent(turn, &mev);
         }
         if event.pointer_properties.button == Button::kLeft && mev.result.InnerNode().cloned().is_some() {
             debug_assert_eq!(event.GetType(), Type::kMouseDown);
@@ -1653,7 +1510,7 @@ impl<'scope> EventHandler {
             self.Frame(turn).ClearToolTip();
         }
         self.HandleMouseMoveOrLeaveEvent(turn, event, &[], &[], None);
-        self.PointerEventManager(turn).RemoveLastMousePosition();
+        self.PointerEventManager().RemoveLastMousePosition(turn);
     }
 
     // Source: event_handler.cc:1075-1263.
@@ -1669,10 +1526,10 @@ impl<'scope> EventHandler {
             event.GetType(),
             Type::kMouseMove | Type::kMouseLeave
         ));
-        self.MouseEventManager(turn).SetLastKnownMousePosition(event);
+        self.MouseEventManager().SetLastKnownMousePosition(turn, event);
         self.hover_timer_.Stop();
         self.cursor_update_timer_.Stop();
-        self.MouseEventManager(turn).HandleSvgPanIfNeeded(false);
+        self.MouseEventManager().HandleSvgPanIfNeeded(turn, false);
         if event.GetType() == Type::kMouseMove {
             self.Frame(turn).AnchorTrackerOnMouseMove(event);
             self.Frame(turn).RecheckMenuSafeTriangle();
@@ -1680,7 +1537,7 @@ impl<'scope> EventHandler {
         ResetMouseMoveWithNoButton(
             &self.cursor_state_,
             event,
-            || self.MouseEventManager(turn).ClearDragHeuristicState(),
+            || self.MouseEventManager().ClearDragHeuristicState(turn),
             || self.ReleaseMouseCaptureFromLocalRoot(turn),
         );
         if self.Frame(turn).MiddleClickAutoscrollEnabled() && self.Frame(turn).HasPage() {
@@ -1700,15 +1557,15 @@ impl<'scope> EventHandler {
         if HandleLastScrollbarMouseMove(
             &self.cursor_state_,
             event,
-            self.MouseEventManager(turn).MousePressed(),
+            self.MouseEventManager().MousePressed(turn),
         ) {
             return WebInputEventResult::kHandledSystem;
         }
         let mut hit_type = RequestType::kMove as u32;
-        if self.MouseEventManager(turn).MousePressed() {
+        if self.MouseEventManager().MousePressed(turn) {
             hit_type |= RequestType::kActive as u32;
         }
-        if self.PointerEventManager(turn).IsAnyTouchActive() && event.GetType() == Type::kMouseMove {
+        if self.PointerEventManager().IsAnyTouchActive(turn) && event.GetType() == Type::kMouseMove {
             hit_type |= RequestType::kActive as u32 | RequestType::kReadOnly as u32;
         }
         let mev = if event.GetType() == Type::kMouseLeave {
@@ -1736,7 +1593,7 @@ impl<'scope> EventHandler {
         } else {
             scrollbar = self.Frame(turn).HitTesting().Scrollbar(&mev.result);
             self.UpdateLastScrollbarUnderMouse(scrollbar.clone(),
-                !self.MouseEventManager(turn).MousePressed(),
+                !self.MouseEventManager().MousePressed(turn),
             );
         }
         let mut result = WebInputEventResult::kNotHandled;
@@ -1754,13 +1611,13 @@ impl<'scope> EventHandler {
                 leave.SetType(Type::kMouseLeave);
                 last.Handler().HandleMouseLeaveEvent(turn, &leave);
                 last.Handler()
-                    .MouseEventManager(turn)
-                    .SetLastMousePositionAsUnknown();
+                    .MouseEventManager()
+                    .SetLastMousePositionAsUnknown(turn);
             }
         }
         if let Some(subframe) = current_subframe.as_ref() {
-            self.PointerEventManager(turn)
-                .SendMouseAndPointerBoundaryEvents(
+            self.PointerEventManager()
+                .SendMouseAndPointerBoundaryEvents(turn, 
                     self.EffectiveMouseEventTargetElement(turn, mev.result.InnerPossiblyPseudoElement().cloned()),
                     &mev.event,
                 );
@@ -1770,12 +1627,12 @@ impl<'scope> EventHandler {
             }
         } else {
             if let Some(scrollbar) = scrollbar {
-                if !self.MouseEventManager(turn).MousePressed() {
+                if !self.MouseEventManager().MousePressed(turn) {
                     scrollbar.MouseMoved(&mev.event);
                 }
             }
-            self.PointerEventManager(turn)
-                .SendEffectivePanActionAtPointer(&mev.event, mev.result.InnerNode().cloned());
+            self.PointerEventManager()
+                .SendEffectivePanActionAtPointer(turn, &mev.event, mev.result.InnerNode().cloned());
             if !remote && self.Frame(turn).HitTesting().HasView() {
                 self.Frame(turn).SelectAndSetCursor(&mev.location, &mev.result);
             }
@@ -1797,7 +1654,7 @@ impl<'scope> EventHandler {
             result,
             WebInputEventResult::kNotHandled | WebInputEventResult::kHandledApplication
         ) {
-            result = self.MouseEventManager(turn).HandleMouseDraggedEvent(&mev);
+            result = self.MouseEventManager().HandleMouseDraggedEvent(turn, &mev);
         }
         result
     }
@@ -1815,14 +1672,14 @@ impl<'scope> EventHandler {
                 event.pointer_properties.button == Button::kMiddle,
             );
         }
-        self.MouseEventManager(turn).ReleaseMousePress();
-        self.MouseEventManager(turn).SetLastKnownMousePosition(event);
-        self.MouseEventManager(turn).HandleSvgPanIfNeeded(true);
+        self.MouseEventManager().ReleaseMousePress(turn);
+        self.MouseEventManager().SetLastKnownMousePosition(turn, event);
+        self.MouseEventManager().HandleSvgPanIfNeeded(turn, true);
         let frame_set = self.frame_set_being_resized_.borrow().clone();
         if let Some(frame_set) = frame_set {
             let result = self
-                .MouseEventManager(turn)
-                .SetElementUnderMouseAndDispatchMouseUp(
+                .MouseEventManager()
+                .SetElementUnderMouseAndDispatchMouseUp(turn, 
                     self.EffectiveMouseEventTargetElement(turn, Some(frame_set)),
                     event,
                 );
@@ -1834,12 +1691,12 @@ impl<'scope> EventHandler {
         if HandleLastScrollbarMouseUp(
             self.cursor_state_.as_ref(),
             event,
-            || self.MouseEventManager(turn).InvalidateClick(),
+            || self.MouseEventManager().InvalidateClick(turn),
             || self.ReleaseMouseCaptureFromLocalRoot(turn),
         ) {
             return self.DispatchMousePointerEvent(turn, 
                 Type::kPointerUp,
-                self.MouseEventManager(turn).GetElementUnderMouse(),
+                self.MouseEventManager().GetElementUnderMouse(turn),
                 event,
                 &[],
                 &[],
@@ -1862,18 +1719,18 @@ impl<'scope> EventHandler {
                 &mev.event,
                 &[],
                 &[],
-                self.SelectionController(turn).HasExtendedSelection()
+                self.SelectionController().HasExtendedSelection(turn)
                     && self
-                        .SelectionController(turn)
-                        .IsSelectionOverLink(&mev.result, &mev.event),
+                        .SelectionController()
+                        .IsSelectionOverLink(turn, &mev.result, &mev.event),
             )
         };
         self.scroll_manager_.ClearResizeScrollableArea(false);
         if result == WebInputEventResult::kNotHandled {
-            result = self.MouseEventManager(turn).HandleMouseReleaseEvent(&mev);
+            result = self.MouseEventManager().HandleMouseReleaseEvent(turn, &mev);
         }
-        self.MouseEventManager(turn)
-            .HandleMouseReleaseEventUpdateStates();
+        self.MouseEventManager()
+            .HandleMouseReleaseEventUpdateStates(turn);
         if MouseEvent::WebInputEventModifiersToButtons(event.GetModifiers() as u32) == 0 {
             self.ReleaseMouseCaptureFromLocalRoot(turn);
         }
@@ -1882,18 +1739,18 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.cc:1525-1527.
     pub fn RecomputeMouseHoverStateIfNeeded(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        self.MouseEventManager(turn).RecomputeMouseHoverStateIfNeeded();
+        self.MouseEventManager().RecomputeMouseHoverStateIfNeeded(turn);
     }
 
     // Source: event_handler.cc:1529-1531.
     pub fn MarkHoverStateDirty(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        self.MouseEventManager(turn).MarkHoverStateDirty();
+        self.MouseEventManager().MarkHoverStateDirty(turn);
     }
 
     // Source: event_handler.cc:1533-1539.
     pub fn EffectiveMouseEventTargetElement(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>) -> Option<NodeRef> {
-        self.PointerEventManager(turn)
-            .GetMouseCaptureTarget()
+        self.PointerEventManager()
+            .GetMouseCaptureTarget(turn)
             .or(target)
     }
 
@@ -1914,12 +1771,12 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.cc:1547-1549.
     pub fn GetElementUnderMouse(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
-        self.MouseEventManager(turn).GetElementUnderMouse()
+        self.MouseEventManager().GetElementUnderMouse(turn)
     }
 
     // Source: event_handler.cc:1551-1553.
     pub fn CurrentTouchDownElement(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
-        self.PointerEventManager(turn).CurrentTouchDownElement()
+        self.PointerEventManager().CurrentTouchDownElement(turn)
     }
 
     // Source: event_handler.cc:1563-1567.
@@ -1931,8 +1788,8 @@ impl<'scope> EventHandler {
         debug_assert!(
             self.Frame(turn).IsLocalRoot() || Rc::ptr_eq(&self.frame_identity_, &frame.Identity())
         );
-        self.PointerEventManager(turn)
-            .IsPointerIdActiveOnFrame(id, frame)
+        self.PointerEventManager()
+            .IsPointerIdActiveOnFrame(turn, id, frame)
     }
 
     // Source: event_handler.cc:1569-1574.
@@ -1947,13 +1804,13 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.cc:1576-1580.
     pub fn AppendTouchIdForCanceledPointerDown(&self, turn: &dyn EventHandlerTurn<'scope>, unique_touch_event_id: u32) {
-        self.PointerEventManager(turn)
-            .AppendTouchIdForCanceledPointerDown(unique_touch_event_id);
+        self.PointerEventManager()
+            .AppendTouchIdForCanceledPointerDown(turn, unique_touch_event_id);
     }
 
     // Source: event_handler.cc:1582-1585.
     pub fn IsPointerEventActive(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId) -> bool {
-        self.PointerEventManager(turn).IsActive(id)
+        self.PointerEventManager().IsActive(turn, id)
             || self.RootFrameTrackedActivePointerInCurrentFrame(turn, id)
     }
 
@@ -1978,8 +1835,8 @@ impl<'scope> EventHandler {
             .is_some_and(|frame| {
                 frame
                     .Handler()
-                    .PointerEventManager(turn)
-                    .SetPointerCapture(id, target)
+                    .PointerEventManager()
+                    .SetPointerCapture(turn, id, target)
             });
         // Source: core/events/pointer_event_factory.cc:235 (kMouseId).
         if captured && id == 1 {
@@ -1994,8 +1851,8 @@ impl<'scope> EventHandler {
             .is_some_and(|frame| {
                 frame
                     .Handler()
-                    .PointerEventManager(turn)
-                    .ReleasePointerCapture(id, target)
+                    .PointerEventManager()
+                    .ReleasePointerCapture(turn, id, target)
             });
         // Source: core/events/pointer_event_factory.cc:235 (kMouseId).
         if released && id == 1 {
@@ -2014,15 +1871,15 @@ impl<'scope> EventHandler {
             .is_some_and(|frame| {
                 frame
                     .Handler()
-                    .PointerEventManager(turn)
-                    .HasPointerCapture(id, target)
+                    .PointerEventManager()
+                    .HasPointerCapture(turn, id, target)
             })
     }
 
     // Source: event_handler.cc:1642-1648.
     pub fn ElementRemoved(&self, turn: &dyn EventHandlerTurn<'scope>, target: &NodeRef) {
         if !StatePreservingAtomicMoveInProgress(target) {
-            self.PointerEventManager(turn).ElementRemoved(target);
+            self.PointerEventManager().ElementRemoved(turn, target);
         }
         let target = self
             .Frame(turn)
@@ -2033,7 +1890,7 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.cc:1650-1652.
     pub fn ResetMousePositionForPointerUnlock(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        self.PointerEventManager(turn).RemoveLastMousePosition();
+        self.PointerEventManager().RemoveLastMousePosition(turn);
     }
 
     // Source: event_handler.cc:1658-1668.
@@ -2046,7 +1903,7 @@ impl<'scope> EventHandler {
         predicted: &[WebMouseEvent],
         skip_click_dispatch: bool,
     ) -> WebInputEventResult {
-        self.PointerEventManager(turn).SendMousePointerEvent(
+        self.PointerEventManager().SendMousePointerEvent(turn, 
             self.EffectiveMouseEventTargetElement(turn, target),
             event_type,
             event,
@@ -2065,9 +1922,9 @@ impl<'scope> EventHandler {
         coalesced: &[WebMouseEvent],
         predicted: &[WebMouseEvent],
     ) -> WebInputEventResult {
-        self.MouseEventManager(turn).SetClickCount(event.click_count);
-        self.PointerEventManager(turn)
-            .DirectDispatchMousePointerEvent(target, event, event_type, coalesced, predicted)
+        self.MouseEventManager().SetClickCount(turn, event.click_count);
+        self.PointerEventManager()
+            .DirectDispatchMousePointerEvent(turn, target, event, event_type, coalesced, predicted)
     }
 
     // Source: event_handler.cc:1751-1775. Targeting and cross-frame routing
@@ -2100,12 +1957,12 @@ impl<'scope> EventHandler {
         if is_tap {
             self.discarded_tap_.set(None);
         }
-        self.GestureManager(turn).HandleGestureEventInFrame(event)
+        self.GestureManager().HandleGestureEventInFrame(turn, event)
     }
 
     // Source: event_handler.cc:2384-2389.
     pub fn ScheduleHoverStateUpdate(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        if !self.hover_timer_.IsActive() && !self.MouseEventManager(turn).IsMousePositionUnknown() {
+        if !self.hover_timer_.IsActive() && !self.MouseEventManager().IsMousePositionUnknown(turn) {
             self.hover_timer_.StartOneShotMilliseconds(0);
         }
     }
@@ -2125,7 +1982,7 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.cc:2405-2407.
     pub fn IsHandlingKeyEvent(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.KeyboardEventManager(turn).IsHandlingKeyEvent()
+        self.KeyboardEventManager().IsHandlingKeyEvent(turn)
     }
 
     // Source: event_handler.cc:2409-2412.
@@ -2141,7 +1998,7 @@ impl<'scope> EventHandler {
         if hit.HasContentLayoutObject() && hit.HasView() {
             let hit_type = RequestType::kMove as u32;
             let location =
-                hit.ViewportToFrame(&self.MouseEventManager(turn).LastKnownMousePositionInViewport());
+                hit.ViewportToFrame(&self.MouseEventManager().LastKnownMousePositionInViewport(turn));
             let mut result = NewHitTestResult(hit_type, &location);
             hit.HitTest(&location, &mut result, false);
             hit.UpdateHoverActiveState(false, false, result.InnerPossiblyPseudoElement().cloned());
@@ -2167,23 +2024,23 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.cc:2459-2461.
     pub fn HandleAccessKey(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebKeyboardEvent) -> bool {
-        self.KeyboardEventManager(turn).HandleAccessKey(event)
+        self.KeyboardEventManager().HandleAccessKey(turn, event)
     }
 
     // Source: event_handler.cc:2463-2466.
     pub fn KeyEvent(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebKeyboardEvent) -> WebInputEventResult {
-        self.KeyboardEventManager(turn).KeyEvent(event)
+        self.KeyboardEventManager().KeyEvent(turn, event)
     }
 
     // Source: event_handler.cc:2468-2471.
     pub fn DefaultKeyboardEventHandler(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef) {
-        self.KeyboardEventManager(turn)
-            .DefaultKeyboardEventHandler(event, self.MouseEventManager(turn).MousePressNode());
+        self.KeyboardEventManager()
+            .DefaultKeyboardEventHandler(turn, event, self.MouseEventManager().MousePressNode(turn));
     }
 
     // Source: event_handler.cc:2473-2475.
     pub fn DefaultTabEventHandler(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef) -> bool {
-        self.KeyboardEventManager(turn).DefaultTabEventHandler(event)
+        self.KeyboardEventManager().DefaultTabEventHandler(turn, event)
     }
 
     // Source: event_handler.cc:2504-2530.
@@ -2208,7 +2065,7 @@ impl<'scope> EventHandler {
 
     // Source: event_handler.cc:2537-2539.
     pub fn CapsLockStateMayHaveChanged(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        self.KeyboardEventManager(turn).CapsLockStateMayHaveChanged();
+        self.KeyboardEventManager().CapsLockStateMayHaveChanged(turn);
     }
 
     // Source: event_handler.cc:2541-2563.
@@ -2237,8 +2094,8 @@ impl<'scope> EventHandler {
         event: &MouseEventWithHitTestResults,
         subframe: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
     ) -> WebInputEventResult {
-        self.SelectionController(turn)
-            .PassMousePressEventToSubframe(event);
+        self.SelectionController()
+            .PassMousePressEventToSubframe(turn, event);
         let result = subframe.Handler().HandleMousePressEvent(turn, &event.event);
         if result != WebInputEventResult::kNotHandled {
             result
@@ -2256,7 +2113,7 @@ impl<'scope> EventHandler {
         subframe: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
         hovered: Option<&mut (HitTestLocation, HitTestResult)>,
     ) -> WebInputEventResult {
-        if self.MouseEventManager(turn).MouseDownMayStartDrag() {
+        if self.MouseEventManager().MouseDownMayStartDrag(turn) {
             return WebInputEventResult::kNotHandled;
         }
         let result = subframe.Handler().HandleMouseMoveOrLeaveEvent(turn, 
@@ -2317,7 +2174,7 @@ impl<'scope> EventHandler {
                 result.SetIsOverEmbeddedContentView(true);
                 capturing
             } else {
-                self.PointerEventManager(turn).GetMouseCaptureTarget()
+                self.PointerEventManager().GetMouseCaptureTarget(turn)
             };
             if let Some(target) = capture_target {
                 let local_point = hit.AbsoluteToLocalPoint(&target, &location);
@@ -2364,13 +2221,13 @@ impl<'scope> EventHandler {
         if let Some(subframe) = self.Frame(turn).SubframeForTargetNode(capturing.as_ref()) {
             subframe.Handler().ReleaseMouseCaptureFromCurrentFrame(turn);
         }
-        self.PointerEventManager(turn).ReleaseMousePointerCapture();
+        self.PointerEventManager().ReleaseMousePointerCapture(turn);
         self.capturing_subframe_element_.replace(None);
     }
 
     // Source: event_handler.cc:2692-2698.
     pub fn ResetLastMousePositionForWebTest(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        self.MouseEventManager(turn).SetLastMousePositionAsUnknown();
+        self.MouseEventManager().SetLastMousePositionAsUnknown(turn);
     }
 }
 
@@ -2397,7 +2254,7 @@ impl<'scope> LocatedContextMenuSource for LocatedContextMenu<'_, 'scope> {
         self.handler.Frame(self.turn).HitTesting().HasView()
     }
     fn ReleaseMousePress(&self) {
-        self.handler.MouseEventManager(self.turn).ReleaseMousePress();
+        self.handler.MouseEventManager().ReleaseMousePress(self.turn);
     }
     fn LastScrollbarMouseUp(&self, event: &WebMouseEvent) {
         if let Some(scrollbar) = self.handler.cursor_state_.LastScrollbarUnderMouse() {
@@ -2423,8 +2280,8 @@ impl<'scope> LocatedContextMenuSource for LocatedContextMenu<'_, 'scope> {
         target: Option<NodeRef>,
         event: &WebMouseEvent,
     ) -> WebInputEventResult {
-        self.handler.MouseEventManager(self.turn)
-            .DispatchContextMenuEvent(target, event)
+        self.handler.MouseEventManager()
+            .DispatchContextMenuEvent(self.turn, target, event)
     }
 }
 

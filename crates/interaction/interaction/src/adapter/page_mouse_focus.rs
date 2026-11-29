@@ -63,9 +63,6 @@ impl<'a> PageMouseFocus<'a> {
         state: Rc<RefCell<dom::UserInteractionState>>,
         editor: Rc<PageEditingOwners>,
         selections: Rc<SelectionState>,
-        // The Document's control state is reached through its focus owner;
-        // the parameter goes when the EventHandler call site does (C8b).
-        _default_action_state: Rc<crate::input_type::DefaultActionState>,
         frame: Option<MouseFrameGeometryRef>,
         focus_services: Rc<DocumentFocus>,
         focus_document_view: Rc<dyn Fn() + 'a>,
