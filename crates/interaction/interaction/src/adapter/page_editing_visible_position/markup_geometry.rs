@@ -1,13 +1,12 @@
-//! Borrowed native ports for source StyledMarkupSerializer. The existing
+//! Layout and style reads for source StyledMarkupSerializer. The existing
 //! Position/VisiblePosition, TextIterator and paragraph owners prepare the range.
-use super::super::page_selection_markup::{MarkupStyleQueries, NativeMarkupDocument};
+use super::super::page_selection_markup::MarkupStyleQueries;
 use super::*;
 use cssom::editing_style::SerializationStyleOperation as StyleOp;
 use interaction_editing::core::editing::{
     iterators::{text_iterator, text_iterator_behavior::TextIteratorBehavior},
     serializers::{
-        markup_accumulator::{MarkupAttribute, MarkupDocument, MarkupNodeKind},
-        markup_formatter::ResolveUrls,
+        markup_accumulator::MarkupDocument,
         serialization,
         styled_markup_accumulator::{CreateMarkupOptions, TextOffset},
         styled_markup_serializer::{
@@ -17,77 +16,10 @@ use interaction_editing::core::editing::{
     },
 };
 struct NativeStyledMarkup<'a> {
-    native: NativeMarkupDocument<'a>,
     context: EditingPositionContext<'a>,
     styles: &'a dyn MarkupStyleQueries,
 }
-impl MarkupDocument for NativeStyledMarkup<'_> {
-    type Node = usize;
-    fn SerializationType(
-        &self,
-    ) -> interaction_editing::core::editing::serializers::markup_formatter::SerializationType {
-        self.native.SerializationType()
-    }
-    fn ElementNamespace(&self, n: usize) -> &[u16] {
-        self.native.ElementNamespace(n)
-    }
-    fn IsHTMLElement(&self, n: usize) -> bool {
-        self.native.IsHTMLElement(n)
-    }
-    fn IsCDATASection(&self, n: usize) -> bool {
-        self.native.IsCDATASection(n)
-    }
-    fn XMLDeclaration(&self) -> Option<(&[u16], &[u16], Option<bool>)> {
-        self.native.XMLDeclaration()
-    }
-    fn DocumentTypeIdentifiers(&self, n: usize) -> (&[u16], &[u16]) {
-        self.native.DocumentTypeIdentifiers(n)
-    }
-    fn Kind(&self, n: usize) -> MarkupNodeKind {
-        self.native.Kind(n)
-    }
-    fn QualifiedName(&self, n: usize) -> Vec<u16> {
-        self.native.QualifiedName(n)
-    }
-    fn Data(&self, n: usize) -> &[u16] {
-        self.native.Data(n)
-    }
-    fn ChildCount(&self, n: usize) -> usize {
-        self.native.ChildCount(n)
-    }
-    fn ChildAt(&self, n: usize, i: usize) -> usize {
-        self.native.ChildAt(n, i)
-    }
-    fn TemplateContents(&self, n: usize) -> Option<usize> {
-        self.native.TemplateContents(n)
-    }
-    fn IsHTMLVoidElement(&self, n: usize) -> bool {
-        self.native.IsHTMLVoidElement(n)
-    }
-    fn TextIsRaw(&self, n: usize) -> bool {
-        self.native.TextIsRaw(n)
-    }
-    fn AttributeCount(&self, n: usize) -> usize {
-        self.native.AttributeCount(n)
-    }
-    fn Attribute(&self, n: usize, i: usize) -> MarkupAttribute<'_> {
-        self.native.Attribute(n, i)
-    }
-    fn ResolvedAttributeValue(&self, n: usize, i: usize, r: ResolveUrls) -> Option<Vec<u16>> {
-        self.native.ResolvedAttributeValue(n, i, r)
-    }
-    fn ElementIsValue(&self, n: usize) -> Option<&[u16]> {
-        self.native.ElementIsValue(n)
-    }
-}
 impl NativeStyledMarkup<'_> {
-    fn Tree(&self, tree: MarkupTree) -> EditingPositionContext<'_> {
-        if tree == MarkupTree::Flat {
-            self.context.Flat()
-        } else {
-            self.context.Dom()
-        }
-    }
     fn Style(&self, op: StyleOp) -> Result<cssom::CSSInlineStyle, SerializationError> {
         self.styles.Query(op).map_err(|error| match error {
             cssom::editing_style::EditingStyleError::UnsupportedResource => {
@@ -101,19 +33,10 @@ impl NativeStyledMarkup<'_> {
     }
 }
 impl StyledMarkupDocument for NativeStyledMarkup<'_> {
+    fn GetDocument(&self) -> &dom::Document {
+        self.context.document
+    }
     type Style = cssom::CSSInlineStyle;
-    fn Parent(&self, n: usize, tree: MarkupTree) -> Option<usize> {
-        self.context
-            .Index(&PositionTree::Parent(&self.Tree(tree), &self.Id(n))?)
-    }
-    fn FirstChild(&self, n: usize, tree: MarkupTree) -> Option<usize> {
-        self.context
-            .Index(&PositionTree::ChildAt(&self.Tree(tree), &self.Id(n), 0)?)
-    }
-    fn NextSibling(&self, n: usize, tree: MarkupTree) -> Option<usize> {
-        self.context
-            .Index(&PositionTree::NextSibling(&self.Tree(tree), &self.Id(n))?)
-    }
     fn Facts(&self, n: usize) -> SerializationNodeFacts {
         let node = self.context.document.Node(n);
         let layout = self.context.Layout(&node.Id());
@@ -386,7 +309,7 @@ fn SerializePrepared(
     mut options: CreateMarkupOptions,
     constraining_ancestor: Option<u64>,
 ) -> Result<Vec<u16>, SerializationError> {
-    options.serialization = NativeMarkupDocument(context.document).SerializationType();
+    options.serialization = MarkupDocument(context.document).SerializationType();
     if constraining_ancestor.is_some_and(|node| context.document.FindNodeById(node).is_none()) {
         return Err(SerializationError::InvalidRange);
     }
@@ -399,7 +322,6 @@ fn SerializePrepared(
     )
     .ok_or(SerializationError::InvalidRange)?;
     let native = NativeStyledMarkup {
-        native: NativeMarkupDocument(context.document),
         context: *context,
         styles,
     };

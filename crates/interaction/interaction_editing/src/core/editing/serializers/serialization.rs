@@ -14,33 +14,57 @@ pub struct TextFragmentContext<N> {
     pub enclosing_block_to_clone: Option<N>,
     pub default_paragraph_separator: super::super::editor::EditorParagraphSeparator,
 }
-pub trait FragmentDocument {
-    type Node: Clone;
-    fn CreateDocumentFragment(&mut self) -> Self::Node;
-    fn CreateText(&mut self, text: &[u16]) -> Self::Node;
-    fn CreateElement(&mut self, name: &str) -> Self::Node;
-    fn CloneElementWithoutChildren(&mut self, node: &Self::Node) -> Self::Node;
-    fn SetAttribute(&mut self, node: &Self::Node, name: &str, value: &str);
-    fn AppendChild(&mut self, parent: &Self::Node, child: &Self::Node);
+/// The destination Document's node factory (Document::CreateDocumentFragment,
+/// createTextNode, CreateRawElement, Element::CloneWithoutChildren) and the
+/// detached-fragment tree edits serialization.cc makes on it. Nodes are the
+/// Document's arena indices.
+struct FragmentDocument<'a>(&'a mut dom::Document);
+impl FragmentDocument<'_> {
+    fn CreateDocumentFragment(&mut self) -> usize {
+        self.0.CreateDocumentFragment()
+    }
+    fn CreateText(&mut self, text: &[u16]) -> usize {
+        self.0.CreateTextUTF16(text)
+    }
+    fn CreateElement(&mut self, name: &str) -> usize {
+        self.0
+            .CreateElement(dom::DOMNamespace::kHTML, name.into(), Vec::new())
+    }
+    fn CloneElementWithoutChildren(&mut self, node: &usize) -> usize {
+        self.0.CloneNode(*node, false)
+    }
+    fn SetAttribute(&mut self, node: &usize, name: &str, value: &str) {
+        self.0.SetAttribute(
+            *node,
+            dom::persistent_document::DOMAttribute {
+                local_name: name.into(),
+                value: value.into(),
+                ..Default::default()
+            },
+        );
+    }
+    fn AppendChild(&mut self, parent: &usize, child: &usize) {
+        self.0.AppendChild(*parent, *child);
+    }
 }
-fn InterchangeNewline<D: FragmentDocument>(document: &mut D) -> D::Node {
+fn InterchangeNewline(document: &mut FragmentDocument<'_>) -> usize {
     let br = document.CreateElement("br");
     document.SetAttribute(&br, "class", APPLE_INTERCHANGE_NEWLINE);
     br
 }
-fn AppendText<D: FragmentDocument>(document: &mut D, parent: &D::Node, text: &[u16]) {
+fn AppendText(document: &mut FragmentDocument<'_>, parent: &usize, text: &[u16]) {
     let text = document.CreateText(text);
     document.AppendChild(parent, &text);
 }
-fn AppendTabs<D: FragmentDocument>(document: &mut D, parent: &D::Node, count: usize) {
+fn AppendTabs(document: &mut FragmentDocument<'_>, parent: &usize, count: usize) {
     let span = document.CreateElement("span");
     document.SetAttribute(&span, "style", "white-space:pre");
     AppendText(document, &span, &vec![9; count]);
     document.AppendChild(parent, &span);
 }
-fn FillContainerFromString<D: FragmentDocument>(
-    document: &mut D,
-    paragraph: &D::Node,
+fn FillContainerFromString(
+    document: &mut FragmentDocument<'_>,
+    paragraph: &usize,
     text: &[u16],
 ) {
     if text.is_empty() {
@@ -86,11 +110,14 @@ fn NormalizeLineEndingsToLf(text: &[u16]) -> Vec<u16> {
     }
     result
 }
-pub fn CreateFragmentFromText<D: FragmentDocument>(
-    document: &mut D,
-    context: &TextFragmentContext<D::Node>,
+/// serialization.cc CreateFragmentFromText: builds a detached
+/// DocumentFragment in `document`, the destination Document, and returns it.
+pub fn CreateFragmentFromText(
+    document: &mut dom::Document,
+    context: &TextFragmentContext<usize>,
     text: &[u16],
-) -> D::Node {
+) -> usize {
+    let document = &mut FragmentDocument(document);
     let fragment = document.CreateDocumentFragment();
     if text.is_empty() {
         return fragment;

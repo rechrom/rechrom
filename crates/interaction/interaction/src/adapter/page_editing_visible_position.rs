@@ -123,6 +123,12 @@ impl<'a> EditingPositionContext<'a> {
     fn Index(&self, node: &u64) -> Option<usize> {
         self.document.FindNodeById(*node)
     }
+    fn Tree(&self) -> interaction_editing::core::editing::editing_strategy::DocumentTree<'a> {
+        interaction_editing::core::editing::editing_strategy::DocumentTree {
+            document: self.document,
+            flat: self.flat,
+        }
+    }
     fn Layout(&self, node: &u64) -> Option<LayoutNode<'a>> {
         self.layout?.Node(*node)
     }
@@ -187,75 +193,33 @@ fn SourcePosition(p: EditingPositionWithAffinity) -> PositionWithAffinity<u64> {
         },
     }
 }
+/// The context's Strategy is the editing crate's EditingStrategy /
+/// EditingInFlatTreeStrategy over the same borrowed Document.
 impl PositionTree for EditingPositionContext<'_> {
     type Node = u64;
     fn Parent(&self, node: &u64) -> Option<u64> {
-        let i = self.Index(node)?;
-        let parent = if self.flat {
-            self.document.FlatTreeParent(i)
-        } else {
-            self.document.Node(i).Parent()
-        }?;
-        Some(self.document.Node(parent).Id())
+        self.Tree().Parent(node)
     }
     fn ChildAt(&self, node: &u64, index: usize) -> Option<u64> {
-        let i = self.Index(node)?;
-        let child = if self.flat {
-            *self.document.FlatTreeChildren(i).get(index)?
-        } else {
-            *self.document.Node(i).Children().get(index)?
-        };
-        Some(self.document.Node(child).Id())
+        self.Tree().ChildAt(node, index)
     }
     fn ChildCount(&self, node: &u64) -> usize {
-        self.Index(node).map_or(0, |i| {
-            if self.flat {
-                self.document.FlatTreeChildren(i).len()
-            } else {
-                self.document.Node(i).Children().len()
-            }
-        })
+        self.Tree().ChildCount(node)
     }
     fn NodeIndex(&self, node: &u64) -> usize {
-        let Some(parent) = self.Parent(node) else {
-            return 0;
-        };
-        let i = self.Index(node).expect("live child identity");
-        let p = self.Index(&parent).expect("live parent identity");
-        if self.flat {
-            self.document
-                .FlatTreeChildren(p)
-                .iter()
-                .position(|c| *c == i)
-        } else {
-            self.document
-                .Node(p)
-                .Children()
-                .iter()
-                .position(|c| *c == i)
-        }
-        .expect("source traversal child belongs to parent")
+        self.Tree().NodeIndex(node)
     }
     fn PreviousSibling(&self, node: &u64) -> Option<u64> {
-        let parent = self.Parent(node)?;
-        self.NodeIndex(node)
-            .checked_sub(1)
-            .and_then(|i| self.ChildAt(&parent, i))
+        self.Tree().PreviousSibling(node)
     }
     fn NextSibling(&self, node: &u64) -> Option<u64> {
-        self.ChildAt(&self.Parent(node)?, self.NodeIndex(node) + 1)
+        self.Tree().NextSibling(node)
     }
     fn IsText(&self, node: &u64) -> bool {
-        self.Index(node)
-            .is_some_and(|i| self.document.Node(i).Type() == DOMNodeType::kText)
+        self.Tree().IsText(node)
     }
     fn CharacterDataLength(&self, node: &u64) -> Option<usize> {
-        let i = self.Index(node)?;
-        matches!(
-            self.document.Node(i).Type(),
-            DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
-        )
-        .then(|| self.document.CharacterDataUTF16(i).len())
+        self.Tree().CharacterDataLength(node)
     }
 }
 impl PositionDOM for EditingPositionContext<'_> {
@@ -1341,18 +1305,17 @@ impl CaretSelectionFocus<'_> {
 impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
     for CaretSelectionFocus<'_>
 {
-    type Node = u64;
-    type Scope = u64;
-    type Position = Position<u64>;
+    fn GetDocument(&self) -> &Document {
+        self.context.document
+    }
     fn UpdateStyleAndLayoutForSelection(&self) {
         // The caller prepared the resident LayoutOutput before taking this borrow.
         assert!(self.context.layout.unwrap().FragmentRoot().is_some());
     }
     fn VisibleFlatSelection(
         &self,
-    ) -> Option<
-        interaction_editing::core::editing::selection_focus::SelectionFocusRange<Self::Position>,
-    > {
+    ) -> Option<interaction_editing::core::editing::selection_focus::SelectionFocusRange<Position<u64>>>
+    {
         let flat = position_conversion::ToPositionInFlatTree(
             &self.context.Dom(),
             &self.context.Flat(),
@@ -1372,60 +1335,13 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
             }
         })
     }
-    fn ContainerNode(&self, position: &Self::Position) -> Option<u64> {
-        position.ComputeContainerNode(&self.context.Flat())
-    }
     fn FocusedElement(&self) -> Option<u64> {
         Some(self.focused)
-    }
-    fn DocumentElement(&self) -> Option<u64> {
-        self.context
-            .document
-            .DocumentElement()
-            .map(|i| self.context.document.Node(i).Id())
     }
     fn IsScrollControlOrMarkerGroupPseudo(&self, node: u64) -> bool {
         self.context
             .Index(&node)
             .is_some_and(|i| self.Focusability().IsScrollControlPseudoElement(i))
-    }
-    fn IsTextControl(&self, node: u64) -> bool {
-        self.context.Index(&node).is_some_and(|i| {
-            matches!(
-                self.context.document.FormControlClass(i),
-                Some(DOMFormControlClass::Input | DOMFormControlClass::TextArea)
-            )
-        })
-    }
-    fn ContainsIncludingHostElements(&self, ancestor: u64, mut node: u64) -> bool {
-        loop {
-            if node == ancestor {
-                return true;
-            }
-            let Some(index) = self.context.Index(&node) else {
-                return false;
-            };
-            let Some(parent) = self
-                .context
-                .document
-                .Node(index)
-                .Parent()
-                .or_else(|| self.context.document.ShadowHost(index))
-            else {
-                return false;
-            };
-            node = self.context.document.Node(parent).Id();
-        }
-    }
-    fn FirstPositionInNode(&self, node: u64) -> Self::Position {
-        Position::FirstPositionInNode(node)
-    }
-    fn ComparePositions(
-        &self,
-        first: &Self::Position,
-        second: &Self::Position,
-    ) -> Option<Ordering> {
-        compare_positions::CompareFlatPositions(&self.context.Flat(), first, second)
     }
     fn SelectionAndFocusedVisiblePositionMatchEnabled(&self) -> bool {
         // runtime_enabled_features.json5: SelectionAndFocusedVisiblePositionMatch
@@ -1437,10 +1353,7 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
             .Index(&node)
             .is_some_and(|i| self.Focusability().IsFocusable(i))
     }
-    fn IsEditable(&self, node: u64) -> bool {
-        self.context.IsEditableNodeValue(&node)
-    }
-    fn VisiblePositionDeepEquivalent(&self, position: &Self::Position) -> Option<Self::Position> {
+    fn VisiblePositionDeepEquivalent(&self, position: &Position<u64>) -> Option<Position<u64>> {
         let visible = VisiblePosition::Create(
             &self.context.Flat(),
             PositionWithAffinity {
@@ -1450,59 +1363,25 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
         );
         (!visible.IsNull()).then(|| visible.DeepEquivalent().clone())
     }
-    fn TreeScope(&self, node: u64) -> u64 {
-        PositionTreeScope::TreeScopeRoot(&self.context, &node)
-    }
-    fn IsElement(&self, node: u64) -> bool {
-        self.context
-            .Index(&node)
-            .is_some_and(|i| self.context.document.Node(i).Type() == DOMNodeType::kElement)
-    }
-    fn DelegatesFocus(&self, node: u64) -> bool {
-        self.context
-            .Index(&node)
-            .is_some_and(|i| self.context.document.ShadowRootDelegatesFocus(i))
-    }
     fn GetFocusableArea(&self, node: u64) -> Option<u64> {
-        let root = self
-            .context
-            .document
-            .ShadowRoot(self.context.Index(&node)?)?;
-        let root_id = self.context.document.Node(root).Id();
-        if self.ContainsIncludingHostElements(root_id, self.focused) {
+        let document = self.context.document;
+        let root = document.ShadowRoot(self.context.Index(&node)?)?;
+        let root_id = document.Node(root).Id();
+        if interaction_editing::core::editing::selection_focus::ContainsIncludingHostElements(
+            document,
+            root_id,
+            self.focused,
+        ) {
             return Some(self.focused);
         }
-        let mut stack: Vec<_> = self
-            .context
-            .document
-            .Node(root)
-            .Children()
-            .iter()
-            .rev()
-            .copied()
-            .collect();
+        let mut stack: Vec<_> = document.Node(root).Children().iter().rev().copied().collect();
         while let Some(index) = stack.pop() {
             if self.Focusability().IsFocusable(index) {
-                return Some(self.context.document.Node(index).Id());
+                return Some(document.Node(index).Id());
             }
-            stack.extend(
-                self.context
-                    .document
-                    .Node(index)
-                    .Children()
-                    .iter()
-                    .rev()
-                    .copied(),
-            );
+            stack.extend(document.Node(index).Children().iter().rev().copied());
         }
         None
-    }
-    fn ParentIsShadowRoot(&self, node: u64) -> bool {
-        PositionTree::Parent(&self.context.Dom(), &node)
-            .is_some_and(|parent| PositionTreeScope::IsShadowRoot(&self.context, &parent))
-    }
-    fn FlatTreeParent(&self, node: u64) -> Option<u64> {
-        PositionTree::Parent(&self.context.Flat(), &node)
     }
 }
 

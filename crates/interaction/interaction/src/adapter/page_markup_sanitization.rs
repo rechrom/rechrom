@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! serialization.cc:783–949. A private inert Document owns the staging tree;
 //! the embedding lends only its Style/Layout lifecycle, never another Page.
-use super::page_selection_markup::{FragmentError, NativeMarkupDocument, RetainedFragment};
+use super::page_selection_markup::{FragmentError, RetainedFragment};
 use crate::ownership::InteractionDocument;
 use dom::{persistent_document::DOMNamespace, Document, DOM};
 use html::{markup_fragment, parser::parser_content_policy::ParserContentPolicy};
@@ -139,7 +139,7 @@ impl MarkupSanitizationContext for StagingDocument {
     ) -> Result<Vec<u16>, FragmentError> {
         if !inline_styles {
             return Ok(markup_accumulator::CreateMarkup(
-                &NativeMarkupDocument(self.document.GetDocument()),
+                &markup_accumulator::MarkupDocument(self.document.GetDocument()),
                 *fragment,
                 false,
                 ResolveUrls::None,
@@ -181,7 +181,7 @@ impl MarkupSanitizationContext for StagingDocument {
             true,
         );
         Ok(markup_accumulator::CreateMarkup(
-            &NativeMarkupDocument(self.document.GetDocument()),
+            &markup_accumulator::MarkupDocument(self.document.GetDocument()),
             fragment,
             false,
             ResolveUrls::None,

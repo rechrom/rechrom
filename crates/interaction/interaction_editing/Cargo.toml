@@ -8,5 +8,10 @@ publish = false
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_input = { path = "../interaction_input" }
 
+# Blink editing reads and edits the live DOM arena directly (markup
+# serialization, fragment creation); Layout facts stay behind the remaining
+# editing interfaces.
+dom = { path = "../../dom" }
+
 foundation = { path = "../../foundation" }
 font_engine = { path = "../../font_engine" }
