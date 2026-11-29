@@ -159,11 +159,10 @@ pub(super) fn InstallRootDocumentInteraction(
                 state.dirty.set(true);
             }
         });
+    let focus_services = local_frame_focus::LocalFrameFocusServices::Root(Rc::downgrade(&state));
     assert!(interaction.BindFocusNavigation(
-        interaction_geometry.clone(),
-        interaction_geometry.clone(),
-        interaction_geometry.clone(),
-        interaction_geometry,
+        focus_services.clone(),
+        focus_services,
         interaction::focus::core::page::focus_navigation_owner::FocusNavigationPolicy {
             tabs_to_links: true,
             spatial_navigation_enabled: false,

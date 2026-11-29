@@ -8,7 +8,8 @@ use foundation::focusgroup_flags::{FocusgroupData, FocusgroupFlags as Flags, Nat
 use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
 use layout::output::{LayoutOutput, TableFocusgroupCursor};
 
-use super::{FocusNavigationLayout, FocusNavigationPolicy, FocusgroupKeyboardTurn};
+use super::{FocusNavigationPolicy, FocusgroupKeyboardTurn};
+use crate::core::frame::local_frame_focus::LocalFrameFocus;
 use crate::core::{
     dom::{
         element::{self, ElementNativeArrowKeyState},
@@ -33,7 +34,7 @@ use crate::public::mojom::input::focus_type::FocusType;
 
 pub(super) struct PageFocusgroup<'a> {
     document: &'a Document,
-    layout: &'a dyn FocusNavigationLayout,
+    layout: &'a LocalFrameFocus,
     focused: Option<u64>,
     policy: FocusNavigationPolicy,
     focusability: ElementFocusability<'a>,
@@ -42,7 +43,7 @@ pub(super) struct PageFocusgroup<'a> {
 impl<'a> PageFocusgroup<'a> {
     pub(super) fn new(
         document: &'a Document,
-        layout: &'a dyn FocusNavigationLayout,
+        layout: &'a LocalFrameFocus,
         focused: Option<u64>,
         policy: FocusNavigationPolicy,
     ) -> Self {
