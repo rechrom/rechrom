@@ -229,7 +229,7 @@ impl TextSelection<'_, '_> {
     fn Control(&self, selection: &ImeTypingSelection) -> Option<u64> {
         let document = self.dispatcher.KeyboardTargets().DocumentOwner();
         let owner = document.borrow();
-        super::super::page_focus_controller::EnclosingTextControlForSelectionForFocus(
+        interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
             owner.GetDocument(),
             Some(selection.0),
         )

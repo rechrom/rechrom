@@ -601,11 +601,9 @@ impl HTMLSelectElement {
     }
 }
 
-// Source: html_select_element.cc:1576-1580.
-pub fn NativeArrowKeyAxes() -> foundation::focusgroup_flags::FocusgroupFlags {
-    use foundation::focusgroup_flags::FocusgroupFlags as F;
-    F::kInline | F::kBlock
-}
+// Source: html_select_element.cc:1576-1580: FocusUnit code
+// (interaction_focus core/html/forms/html_select_element.rs).
+pub use interaction_focus::core::html::forms::html_select_element::NativeArrowKeyAxes;
 
 /// Borrowed HTMLSelectElement control facts. Persistent keyboard selection
 /// fields remain in ListBoxSelectionState, and last-on-change identity remains

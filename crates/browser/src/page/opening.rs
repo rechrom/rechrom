@@ -162,8 +162,9 @@ pub(super) fn InstallRootDocumentInteraction(
     assert!(interaction.BindFocusNavigation(
         interaction_geometry.clone(),
         interaction_geometry.clone(),
+        interaction_geometry.clone(),
         interaction_geometry,
-        interaction::adapter::page_focus_navigation::FocusNavigationPolicy {
+        interaction::focus::core::page::focus_navigation_owner::FocusNavigationPolicy {
             tabs_to_links: true,
             spatial_navigation_enabled: false,
         },

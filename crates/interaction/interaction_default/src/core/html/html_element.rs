@@ -111,21 +111,11 @@ pub struct HTMLElement {
     environment: Rc<dyn HTMLElementEnvironment>,
 }
 
-pub trait HTMLElementNativeArrowKeyState {
-    fn IsContentEditableForBinding(&self) -> bool;
-    fn ElementNativeArrowKeyAxes(&self) -> foundation::focusgroup_flags::FocusgroupFlags;
-}
-// Source: html_element.cc:4163-4169.
-pub fn NativeArrowKeyAxes(
-    state: &dyn HTMLElementNativeArrowKeyState,
-) -> foundation::focusgroup_flags::FocusgroupFlags {
-    use foundation::focusgroup_flags::FocusgroupFlags as F;
-    if state.IsContentEditableForBinding() {
-        F::kInline | F::kBlock
-    } else {
-        state.ElementNativeArrowKeyAxes()
-    }
-}
+// HTMLElement's native arrow-key virtual (html_element.cc:4163-4169) is
+// FocusUnit code: interaction_focus core/html/html_element.rs.
+pub use interaction_focus::core::html::html_element::{
+    HTMLElementNativeArrowKeyState, NativeArrowKeyAxes,
+};
 
 impl HTMLElement {
     // Source: html_element.cc:3697-3699. The inherited action does not focus.

@@ -44,7 +44,7 @@ impl PagePointerGeometryProvider {
         if pending_selection {
             let selection = PageMouseFrameGeometry::CurrentSelection(&state);
             let document = state.document.borrow();
-            interaction::adapter::page_focus_controller::CommitLayoutSelectionForFocus(
+            interaction::editing::core::editing::editing_position_context::CommitLayoutSelectionForFocus(
                 document.GetDocument(),
                 &mut state.layout_engine.borrow_mut(),
                 selection,

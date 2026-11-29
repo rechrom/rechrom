@@ -705,10 +705,11 @@ impl<'a> Interaction<'a> {
     /// Interaction. Source: focus_controller.cc:2043-2274.
     pub fn BindFocusNavigation(
         &self,
-        layout: Rc<dyn super::page_focus_navigation::FocusNavigationLayout>,
-        frame: Rc<dyn super::page_focus_navigation::FocusNavigationFramePort>,
-        lifecycle: Rc<dyn super::page_focus_controller::DocumentFocusLifecycle>,
-        policy: super::page_focus_navigation::FocusNavigationPolicy,
+        layout: Rc<dyn interaction_focus::core::page::focus_navigation_owner::FocusNavigationLayout>,
+        frame: Rc<dyn interaction_focus::core::page::focus_navigation_owner::FocusNavigationFramePort>,
+        lifecycle: Rc<dyn interaction_focus::core::dom::document_focus::DocumentFocusLifecycle>,
+        embedder: Rc<dyn crate::focus_unit::FrameFocusEmbedder>,
+        policy: interaction_focus::core::page::focus_navigation_owner::FocusNavigationPolicy,
         effects: interaction_focus::core::page::focus_controller::FocusEffectEmitter,
     ) -> bool {
         let Some(dispatch_state) = self.units.event_dispatch.dispatch_state.borrow().as_ref().cloned() else {
@@ -720,30 +721,42 @@ impl<'a> Interaction<'a> {
             document.clone(),
             self.units.editing.selections.clone(),
             self.units.editing.editor.clone(),
-            lifecycle.FrameSelectionHost(),
+            embedder.FrameSelectionHost(),
         );
         self.units.editing.BindFrameSelection(selection.clone());
+        // The Editor / FrameSelection / control-state leaves of the
+        // Document's focus transaction (◇ DocumentFocusClient).
+        let client = crate::focus_unit::FrameFocusClient::new(
+            document.clone(),
+            self.units.editing.editor.clone(),
+            self.units.default_actions.default_action_state.clone(),
+            selection.clone(),
+            layout.clone(),
+            lifecycle.clone(),
+        );
         // ◆ FocusUnit: the Document's one focus transaction owner, built
         // once for this Document; every focus entry lends it the turn's
         // focus event dispatcher.
-        let document_focus = super::page_focus_controller::DocumentFocus::new(
+        let document_focus = interaction_focus::core::dom::document_focus::DocumentFocus::new(
             document.clone(),
             self.units.state.clone(),
-            self.units.editing.editor.clone(),
-            self.units.default_actions.default_action_state.clone(),
+            client,
             layout.clone(),
             lifecycle,
-            selection,
         );
         let frame_tree = frame.FrameTree();
-        let actions = super::page_focus_navigation::PageFocusNavigationActions::new(
+        let actions = interaction_focus::core::page::focus_navigation_owner::PageFocusNavigationActions::new(
             document.clone(),
             self.units.state.clone(),
             layout.clone(),
             frame,
             document_focus.clone(),
         );
-        let special = super::page_focus_navigation::PageFocusNavigationSpecialOwners::new(
+        // FrameSelection::SetFocusedNodeIfNeeded's focus owner, bound to the
+        // Document's FrameSelection (which keeps it weakly).
+        let selection_focus =
+            crate::focus_unit::SelectionFocusActions::new(actions.clone(), selection, embedder.clone());
+        let special = interaction_focus::core::page::focus_navigation_owner::PageFocusNavigationSpecialOwners::new(
             document.clone(),
             self.units.state.clone(),
             targets.clone(),
@@ -751,7 +764,7 @@ impl<'a> Interaction<'a> {
             policy,
             frame_tree.clone(),
         );
-        let navigation = Rc::new(super::page_focus_navigation::PageFocusNavigation::new(
+        let navigation = Rc::new(interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation::new(
             document,
             self.units.state.clone(),
             targets,
@@ -761,12 +774,12 @@ impl<'a> Interaction<'a> {
             effects,
             frame_tree,
         ));
-        self.units.focus.Bind(document_focus, navigation);
+        self.units.focus.Bind(document_focus, navigation, embedder, selection_focus);
         true
     }
     pub fn FocusDocumentEventTarget(
         &self,
-    ) -> Option<Rc<dyn super::page_focus_navigation::FocusDocumentEventTarget>>
+    ) -> Option<Rc<dyn crate::focus_unit::FocusDocumentEventTarget>>
     where
         'a: 'static,
     {
@@ -1967,7 +1980,7 @@ struct FocusDocumentEvents {
     engine: Interaction<'static>,
     document: InteractionDocument,
 }
-impl super::page_focus_navigation::FocusDocumentEventTarget for FocusDocumentEvents {
+impl crate::focus_unit::FocusDocumentEventTarget for FocusDocumentEvents {
     fn FocusEvents(
         &self,
     ) -> Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch> {

@@ -338,21 +338,9 @@ impl<'a> HTMLInputElement<'a> {
     }
 }
 
-// Source: html_input_element.cc:2559-2569. Scalar leaf also used by live DOM
-// focus navigation, without constructing unrelated event-handler adapters.
-pub fn NativeArrowKeyAxes(
-    is_text_field: bool,
-    is_steppable: bool,
-    is_radio: bool,
-    base: &dyn crate::core::html::html_element::HTMLElementNativeArrowKeyState,
-) -> foundation::focusgroup_flags::FocusgroupFlags {
-    use foundation::focusgroup_flags::FocusgroupFlags as F;
-    if is_text_field || is_steppable || is_radio {
-        F::kInline | F::kBlock
-    } else {
-        crate::core::html::html_element::NativeArrowKeyAxes(base)
-    }
-}
+// Source: html_input_element.cc:2559-2569: FocusUnit code
+// (interaction_focus core/html/forms/html_input_element.rs).
+pub use interaction_focus::core::html::forms::html_input_element::NativeArrowKeyAxes;
 
 // Source: html_input_element.cc:1192-1198,1216-1260. The DOM owner performs
 // its resident checkedness/group/invalidation mutation; all reentrant event

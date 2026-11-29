@@ -1,29 +1,42 @@
+// Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 //! Live DOM/Layout leaves for the translated focusgroup controller utilities.
 //! Native virtual dispatch follows the canonical DOM allocation class; no
 //! focusgroup attributes are reparsed and no document/geometry tree is copied.
 
 use dom::{DOMInputType, Document};
 use foundation::focusgroup_flags::{FocusgroupData, FocusgroupFlags as Flags, NativeArrowKeyClass};
-use interaction_default::core::{
-    dom::element::{self, ElementNativeArrowKeyState},
+use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
+use layout::output::{LayoutOutput, TableFocusgroupCursor};
+
+use super::{FocusNavigationLayout, FocusNavigationPolicy, FocusgroupKeyboardTurn};
+use crate::core::{
+    dom::{
+        element::{self, ElementNativeArrowKeyState},
+        element_focusability::ElementFocusability,
+    },
     html::{
         forms::{html_input_element, html_select_element, html_text_area_element},
         html_element::{self, HTMLElementNativeArrowKeyState},
     },
+    page::{
+        focus_navigation::FocusNavigationNode as Node,
+        focusgroup_controller::{self, FocusgroupContext},
+        focusgroup_controller_utils::{
+            DirectionalFocusgroupTree, FocusgroupDirection, FocusgroupTree,
+        },
+        grid_focusgroup_structure_info::{
+            AutomaticGridFocusgroupStructureInfo, GridLayout, GridQuery, GridResult,
+        },
+    },
 };
-use interaction_focus::core::page::{
-    focus_navigation::FocusNavigationNode as Node, focusgroup_controller_utils::FocusgroupTree,
-};
-
-use super::{FocusNavigationLayout, FocusNavigationPolicy};
-use crate::adapter::page_element_focusability::PageElementFocusability;
+use crate::public::mojom::input::focus_type::FocusType;
 
 pub(super) struct PageFocusgroup<'a> {
     document: &'a Document,
     layout: &'a dyn FocusNavigationLayout,
     focused: Option<u64>,
     policy: FocusNavigationPolicy,
-    focusability: PageElementFocusability<'a>,
+    focusability: ElementFocusability<'a>,
 }
 
 impl<'a> PageFocusgroup<'a> {
@@ -38,7 +51,7 @@ impl<'a> PageFocusgroup<'a> {
             layout,
             focused,
             policy,
-            focusability: PageElementFocusability::new(document, layout, focused),
+            focusability: ElementFocusability::new(document, layout, focused),
         }
     }
     fn Index(&self, node: Node) -> usize {
@@ -62,7 +75,7 @@ impl<'a> PageFocusgroup<'a> {
                     .expect("HTMLInputElement owns its InputType");
                 html_input_element::NativeArrowKeyAxes(
                     input_type.IsTextFieldInputType(),
-                    crate::adapter::page_input_type::SourceType(input_type).IsSteppable(),
+                    input_type.IsSteppable(),
                     input_type == DOMInputType::kRadio,
                     &base,
                 )
@@ -215,17 +228,6 @@ impl HTMLElementNativeArrowKeyState for NativeArrowKeyElement<'_, '_> {
     }
 }
 
-use crate::adapter::{event::EventTargetResolver, page_event_dispatcher::EventDispatcher};
-use interaction_focus::core::page::{
-    focusgroup_controller::{self, FocusgroupContext},
-    focusgroup_controller_utils::{DirectionalFocusgroupTree, FocusgroupDirection},
-    grid_focusgroup_structure_info::{
-        AutomaticGridFocusgroupStructureInfo, GridLayout, GridQuery, GridResult,
-    },
-};
-use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
-use layout::output::{LayoutOutput, TableFocusgroupCursor};
-
 struct BorrowedGrid<'a> {
     document: &'a Document,
     output: LayoutOutput<'a>,
@@ -272,11 +274,11 @@ pub fn QueryGridFocusgroup(
     Some(AutomaticGridFocusgroupStructureInfo::new(&layout, Node(root))?.Query(query))
 }
 
-struct KeyboardFocusgroup<'a, 'listener, 'frame> {
+struct KeyboardFocusgroup<'a, 't> {
     navigation: &'a super::PageFocusNavigation,
-    dispatcher: &'a EventDispatcher<'listener, 'frame>,
+    turn: &'a (dyn FocusgroupKeyboardTurn + 't),
 }
-impl KeyboardFocusgroup<'_, '_, '_> {
+impl KeyboardFocusgroup<'_, '_> {
     fn Read<T>(&self, read: impl FnOnce(&PageFocusgroup<'_>) -> T) -> T {
         let owner = &self.navigation.owner;
         let document = owner.document.borrow();
@@ -288,7 +290,7 @@ impl KeyboardFocusgroup<'_, '_, '_> {
         ))
     }
 }
-impl FocusgroupTree for KeyboardFocusgroup<'_, '_, '_> {
+impl FocusgroupTree for KeyboardFocusgroup<'_, '_> {
     fn Enabled(&self) -> bool {
         self.Read(|tree| tree.Enabled())
     }
@@ -332,7 +334,7 @@ impl FocusgroupTree for KeyboardFocusgroup<'_, '_, '_> {
         self.Read(|tree| tree.ReadingFlowElements(node))
     }
 }
-impl DirectionalFocusgroupTree for KeyboardFocusgroup<'_, '_, '_> {
+impl DirectionalFocusgroupTree for KeyboardFocusgroup<'_, '_> {
     fn V2Enabled(&self) -> bool {
         self.navigation
             .owner
@@ -367,22 +369,12 @@ impl DirectionalFocusgroupTree for KeyboardFocusgroup<'_, '_, '_> {
             .is_some_and(|facts| facts.is_table_cell)
     }
 }
-impl FocusgroupContext for KeyboardFocusgroup<'_, '_, '_> {
+impl FocusgroupContext for KeyboardFocusgroup<'_, '_> {
     fn CaretBrowsingEnabled(&self) -> bool {
-        self.dispatcher
-            .InputFrame()
-            .as_ref()
-            .expect("keyboard LocalFrame input owner")
-            .caret_browsing_enabled
-            .get()
+        self.turn.CaretBrowsingEnabled()
     }
     fn HasEditContext(&self, node: Node) -> bool {
-        self.FocusedElement() == Some(node)
-            && self
-                .dispatcher
-                .InputMethodState()
-                .as_ref()
-                .is_some_and(|state| state.GetActiveEditContext().is_some())
+        self.FocusedElement() == Some(node) && self.turn.HasActiveEditContext()
     }
     fn IsEditable(&self, node: Node) -> bool {
         let owner = self.navigation.owner.document.borrow();
@@ -405,29 +397,30 @@ impl FocusgroupContext for KeyboardFocusgroup<'_, '_, '_> {
             .expect("prepared grid focusgroup native LayoutTable owner")
     }
     fn Focus(&self, node: Node, direction: FocusgroupDirection) {
-        use interaction_focus::core::dom::{
-            element::SelectionBehaviorOnFocus, focus_params::FocusParams,
-        };
+        use crate::core::dom::{element::SelectionBehaviorOnFocus, focus_params::FocusParams};
         let Some(target) = self.navigation.owner.targets.ResolveTarget(node.0) else {
             return;
         };
-        self.dispatcher.FocusKeyboardTarget(&target, &FocusParams {
-            selection_behavior: SelectionBehaviorOnFocus::kReset,
-            r#type: if interaction_focus::core::page::focusgroup_controller_utils::IsDirectionForward(direction) { interaction_default::public::mojom::input::focus_type::FocusType::kForward } else { interaction_default::public::mojom::input::focus_type::FocusType::kBackward },
-            ..Default::default()
-        });
+        self.turn.FocusKeyboardTarget(
+            &target,
+            &FocusParams {
+                selection_behavior: SelectionBehaviorOnFocus::kReset,
+                r#type: if crate::core::page::focusgroup_controller_utils::IsDirectionForward(
+                    direction,
+                ) {
+                    FocusType::kForward
+                } else {
+                    FocusType::kBackward
+                },
+                ..Default::default()
+            },
+        );
     }
 }
 pub(super) fn HandleKeyboardEvent(
     navigation: &super::PageFocusNavigation,
-    dispatcher: &EventDispatcher<'_, '_>,
+    turn: &dyn FocusgroupKeyboardTurn,
     event: &KeyboardEventRef,
 ) -> bool {
-    focusgroup_controller::HandleKeyboardEvent(
-        &KeyboardFocusgroup {
-            navigation,
-            dispatcher,
-        },
-        event,
-    )
+    focusgroup_controller::HandleKeyboardEvent(&KeyboardFocusgroup { navigation, turn }, event)
 }

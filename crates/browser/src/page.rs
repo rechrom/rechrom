@@ -1480,7 +1480,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
     }
 }
 
-impl interaction::adapter::page_element_focusability::PageElementFocusLayout
+impl interaction::focus::core::dom::element_focusability::ElementFocusLayout
     for PageMouseFrameGeometry
 {
     fn HasLayoutObject(&self, node_id: u64) -> bool {
@@ -1496,16 +1496,16 @@ impl interaction::adapter::page_element_focusability::PageElementFocusLayout
     }
 }
 
-impl interaction::adapter::page_focus_navigation::FocusNavigationLayout for PageMouseFrameGeometry {
+impl interaction::focus::core::page::focus_navigation_owner::FocusNavigationLayout for PageMouseFrameGeometry {
     fn GridFocusgroup(
         &self,
         root: u64,
-        query: interaction::adapter::page_focus_navigation::FocusgroupGridQuery,
-    ) -> Option<interaction::adapter::page_focus_navigation::FocusgroupGridResult> {
+        query: interaction::focus::core::page::focus_navigation_owner::FocusgroupGridQuery,
+    ) -> Option<interaction::focus::core::page::focus_navigation_owner::FocusgroupGridResult> {
         let state = self.0.upgrade()?;
         let layout = state.layout_engine.borrow();
         let document = state.document.borrow();
-        interaction::adapter::page_focus_navigation::QueryGridFocusgroup(
+        interaction::focus::core::page::focus_navigation_owner::QueryGridFocusgroup(
             document.GetDocument(),
             layout.Output()?,
             root,
@@ -1542,12 +1542,12 @@ impl interaction::adapter::page_focus_navigation::FocusNavigationLayout for Page
     }
 }
 
-impl interaction::adapter::page_focus_navigation::FocusNavigationFramePort
+impl interaction::focus::core::page::focus_navigation_owner::FocusNavigationFramePort
     for PageMouseFrameGeometry
 {
     fn FrameTree(
         &self,
-    ) -> Option<Rc<dyn interaction::adapter::page_focus_navigation::FocusNavigationFrameTree>> {
+    ) -> Option<Rc<dyn interaction::focus::core::page::focus_navigation_owner::FocusNavigationFrameTree>> {
         let page = self.0.upgrade()?;
         Some(local_frame_focus::NativeFocusFrameTree::Root(
             page.local_frames.get()?,
@@ -1595,25 +1595,25 @@ impl interaction::adapter::page_focus_navigation::FocusNavigationFramePort
     }
     fn FrameEffect(
         &self,
-        effect: interaction::adapter::page_focus_navigation::FocusNavigationFrameEffect,
+        effect: interaction::focus::core::page::focus_navigation_owner::FocusNavigationFrameEffect,
     ) {
         let Some(state) = self.0.upgrade() else {
             return;
         };
         match effect {
-            interaction::adapter::page_focus_navigation::FocusNavigationFrameEffect::SelectionFrameIsFocused(_)
-            | interaction::adapter::page_focus_navigation::FocusNavigationFrameEffect::DidFocus
-            | interaction::adapter::page_focus_navigation::FocusNavigationFrameEffect::WillChangeInputMethodFocus => {
+            interaction::focus::core::page::focus_navigation_owner::FocusNavigationFrameEffect::SelectionFrameIsFocused(_)
+            | interaction::focus::core::page::focus_navigation_owner::FocusNavigationFrameEffect::DidFocus
+            | interaction::focus::core::page::focus_navigation_owner::FocusNavigationFrameEffect::WillChangeInputMethodFocus => {
                 // These source notifications have no separate embedder owner in
                 // the current single-frame Page; DOM focus state is canonical.
             }
-            interaction::adapter::page_focus_navigation::FocusNavigationFrameEffect::StopAutoscroll => {
+            interaction::focus::core::page::focus_navigation_owner::FocusNavigationFrameEffect::StopAutoscroll => {
                 if let Some(owner) = state.mouse_autoscroll.borrow().upgrade() {
                     use interaction::scroll::core::input::scroll_manager::ScrollAutoscrollController;
                     owner.StopAutoscroll();
                 }
             }
-            interaction::adapter::page_focus_navigation::FocusNavigationFrameEffect::SelectionPageActivationChanged => {
+            interaction::focus::core::page::focus_navigation_owner::FocusNavigationFrameEffect::SelectionPageActivationChanged => {
                 state.dirty.set(true);
             }
         }
@@ -1625,7 +1625,7 @@ impl interaction::adapter::page_focus_navigation::FocusNavigationFramePort
 
     fn UpdateFocusDataForSnapAreas(
         &self,
-        update: interaction::adapter::page_focus_controller::FocusWithinSnapUpdate,
+        update: interaction::focus::core::dom::element::FocusWithinSnapUpdate,
     ) {
         self.ApplyFocusWithinSnapUpdate(update);
     }
@@ -1634,7 +1634,7 @@ impl interaction::adapter::page_focus_navigation::FocusNavigationFramePort
 impl PageMouseFrameGeometry {
     fn ApplyFocusWithinSnapUpdate(
         &self,
-        update: interaction::adapter::page_focus_controller::FocusWithinSnapUpdate,
+        update: interaction::focus::core::dom::element::FocusWithinSnapUpdate,
     ) {
         let Some(state) = self.0.upgrade() else {
             return;
@@ -1689,7 +1689,7 @@ impl PageMouseFrameGeometry {
             return Default::default();
         };
         let owner = state.document.borrow();
-        interaction::adapter::page_focus_controller::CaretBoundsForSelectionForFocus(
+        interaction::editing::core::editing::editing_position_context::CaretBoundsForSelectionForFocus(
             owner.GetDocument(),
             output,
             selection,
@@ -1700,7 +1700,24 @@ impl PageMouseFrameGeometry {
     }
 }
 
-impl interaction::adapter::page_focus_controller::DocumentFocusLifecycle
+impl interaction::focus_unit::FrameFocusEmbedder for PageMouseFrameGeometry {
+    fn FrameSelectionHost(
+        &self,
+    ) -> Rc<dyn interaction::adapter::page_frame_selection::PageFrameSelectionHost> {
+        frame_selection_host::ResidentFrameSelectionHost::Root(self.0.clone())
+    }
+
+    fn DocumentEvents(
+        &self,
+        identity: u128,
+    ) -> Option<Rc<dyn interaction::focus_unit::FocusDocumentEventTarget>> {
+        let page = self.0.upgrade()?;
+        local_frame_focus::NativeFocusFrameTree::Root(page.local_frames.get()?)
+            .DocumentEvents(identity)
+    }
+}
+
+impl interaction::focus::core::dom::document_focus::DocumentFocusLifecycle
     for PageMouseFrameGeometry
 {
     fn PageFocusTarget(
@@ -1759,12 +1776,6 @@ impl interaction::adapter::page_focus_controller::DocumentFocusLifecycle
         }
     }
 
-    fn FrameSelectionHost(
-        &self,
-    ) -> Rc<dyn interaction::adapter::page_frame_selection::PageFrameSelectionHost> {
-        frame_selection_host::ResidentFrameSelectionHost::Root(self.0.clone())
-    }
-
     fn IsLayoutEmbeddedContent(&self, node_id: u64) -> bool {
         self.0.upgrade().is_some_and(|state| {
             state.EnsureLayoutOutput();
@@ -1795,7 +1806,7 @@ impl interaction::adapter::page_focus_controller::DocumentFocusLifecycle
 
     fn UpdateFocusDataForSnapAreas(
         &self,
-        update: interaction::adapter::page_focus_controller::FocusWithinSnapUpdate,
+        update: interaction::focus::core::dom::element::FocusWithinSnapUpdate,
     ) {
         self.ApplyFocusWithinSnapUpdate(update);
     }
@@ -8235,7 +8246,7 @@ impl Page {
             let selection = PageMouseFrameGeometry::CurrentSelection(&self.state);
             let document = self.state.document.borrow();
             let committed =
-                interaction::adapter::page_focus_controller::CommitLayoutSelectionForFocus(
+                interaction::editing::core::editing::editing_position_context::CommitLayoutSelectionForFocus(
                     document.GetDocument(),
                     &mut self.state.layout_engine.borrow_mut(),
                     selection,

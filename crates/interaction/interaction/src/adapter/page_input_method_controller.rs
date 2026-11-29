@@ -409,7 +409,7 @@ impl PageCompositionSelection {
         let frame = self.frame.as_ref()?;
         let control = {
             let owner = self.document.borrow();
-            super::page_focus_controller::EnclosingTextControlForSelectionForFocus(
+            interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
                 owner.GetDocument(),
                 frame.Current(),
             )

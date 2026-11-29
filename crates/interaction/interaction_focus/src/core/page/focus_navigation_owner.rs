@@ -1,68 +1,63 @@
-//! Single-local-frame assembly of Chromium's retained sequential focus owner.
+// Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
+//! ◆ FocusUnit: one LocalFrame's retained sequential focus owner.
 //!
 //! Source: core/page/focus_controller.cc:2043-2062,2100-2274 and
 //! core/dom/document.cc:6257-6351. Navigation runs in the translated
 //! FocusController/ScopedFocusNavigation, over the original DOM and Layout.
-//! No tree, ComputedStyle, or layout owner is copied into this adapter.
+//! No tree, ComputedStyle, or layout owner is copied here.
 //!
-//! Interaction must retain one assembly per Document/LocalFrame lifetime; a new
-//! assembly on each key would lose FocusController's focused-frame state. Its
-//! Rc views are stable during listener reentry, while the caller supplies the
-//! current call-scoped FocusDispatchScope at each entry. Missing
-//! element, focusgroup, pseudo-element and embedder operations are required
-//! ports, rather than feature guesses or successful no-op default handlers.
+//! The facade's FocusUnit retains one assembly per Document/LocalFrame
+//! lifetime (`FrameFocus`); a new assembly on each key would lose
+//! FocusController's focused-frame state. Its Rc views are stable during
+//! listener reentry, while the caller supplies the current call-scoped
+//! FocusDispatchScope at each entry. Missing element, focusgroup,
+//! pseudo-element and embedder operations are required ports, rather than
+//! feature guesses or successful no-op default handlers.
+//!
+//! The Page / Frame views stay interfaces (`FocusPage`, `FocusFrame`) over the
+//! Page's FrameTree, which DOM does not own; the Document view's leaves
+//! (`DocumentFocusHost`) and its traversal (`FocusNavigationTree`) are the
+//! concrete `PageFocusNavigationOwner` and `FocusNavigationTree` below.
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
     rc::{Rc, Weak},
 };
 
-use dom::{
-    persistent_document::DOMShadowRootMode, DOMNamespace, DOMNodeType, Document,
-    UserInteractionState,
-};
-use interaction_focus::{
-    core::{
-        dom::{
-            document::{self as focus_document, DocumentFocusHost},
-            focus_params::FocusParams,
-        },
-        page::{
-            focus_controller::{
-                FocusController, FocusDispatchScope, FocusDocumentRef, FocusEffectEmitter,
-                FocusElementRef, FocusFrame, FocusFrameRef, FocusPage, FocusPageRef,
-            },
-            focus_navigation::{
-                FocusNavigationFacts, FocusNavigationNode as Node, FocusNavigationTree,
-                FocusgroupSegment,
-            },
-            focusgroup_controller_utils,
-        },
-    },
-    public::mojom::input::focus_type::FocusType,
-};
+use dom::{persistent_document::DOMShadowRootMode, DOMNamespace, DOMNodeType, Document, UserInteractionState};
 use interaction_event_dispatch::core::{
-    dom::events::event::EventTargetRef, events::ui_event::InputDeviceCapabilitiesRef,
+    dom::events::{event::EventTargetRef, node_event_targets::DomEventTargets},
+    events::{keyboard_event::KeyboardEventRef, ui_event::InputDeviceCapabilitiesRef},
 };
 use layout::output::LayoutFocusNavigationFacts;
 use layout_style::style::computed_style_constants::PseudoId;
 
 use super::{
-    dom_event::DomEventTargets, event::EventTargetResolver,
-    interaction_contract::InteractionDocument,
-    page_focus_controller,
+    focus_controller::{
+        FocusController, FocusDispatchScope, FocusDocumentRef, FocusEffectEmitter,
+        FocusElementRef, FocusFrame, FocusFrameRef, FocusPage, FocusPageRef,
+    },
+    focus_navigation::{FocusNavigationFacts, FocusNavigationNode as Node, FocusgroupSegment},
+    focusgroup_controller_utils,
 };
+use crate::core::dom::{
+    document::{self as focus_document, DOMOwner},
+    document_focus::DocumentFocus,
+    element::FocusWithinSnapUpdate,
+    element_focusability::{ElementFocusLayout, ElementFocusability},
+    focus_params::FocusParams,
+};
+use crate::public::mojom::input::focus_type::FocusType;
 
 mod focusgroup;
 pub use focusgroup::QueryGridFocusgroup;
-pub use interaction_focus::core::page::grid_focusgroup_structure_info::{
+pub use super::grid_focusgroup_structure_info::{
     GridQuery as FocusgroupGridQuery, GridResult as FocusgroupGridResult,
 };
 
 /// Borrowed resident Layout queries at the synchronous focus lifecycle barrier.
 /// The embedding retains its Layout owner; no engine or object crosses this port.
-pub trait FocusNavigationLayout: super::page_element_focusability::PageElementFocusLayout {
+pub trait FocusNavigationLayout: ElementFocusLayout {
     fn UpdateStyleAndLayoutForFocus(&self);
     fn Facts(&self, node_id: u64) -> Option<LayoutFocusNavigationFacts>;
     fn ReadingFlowNodes(&self, node_id: u64) -> Vec<u64>;
@@ -105,9 +100,6 @@ pub enum FocusNavigationFrameEffect {
     SelectionPageActivationChanged,
 }
 
-/// Frame/embedder effects which are outside DOM's focus transaction. Browser
-/// projects only these typed host facts; focus traversal and DOM state remain
-/// in Interaction.
 /// Native FrameTree relations and the Page-owned focus controller. Only retained
 /// Interaction identities cross this port; DOM nodes remain in their Document.
 pub trait FocusNavigationFrameTree {
@@ -119,36 +111,11 @@ pub trait FocusNavigationFrameTree {
     fn TraverseNext(&self) -> Option<FocusFrameRef>;
     fn ContentFrame(&self, owner_node: u64) -> Option<FocusFrameRef>;
     fn Controller(&self) -> Option<Rc<FocusController>>;
-    fn DocumentEvents(&self, document: u128) -> Option<Rc<dyn FocusDocumentEventTarget>>;
-}
-/// A narrow retained destination for a call-scoped focus event. The listener
-/// invoker is lent by the current script call, while the original destination
-/// owns event paths, default actions and its Document identity.
-pub trait FocusDocumentEventTarget {
-    /// Borrow-free dispatcher over this original Document. Native selection
-    /// focus creates it for the current synchronous call, never retaining an
-    /// event-time Layout loan or a previous listener invocation.
-    fn FocusEvents(
-        &self,
-    ) -> Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch>;
-    /// The destination Document creates and dispatches the Blink FocusEvent
-    /// (its own targets resolve `target` and `related_target`), with the
-    /// current script call's listener invoker when one is lent.
-    fn DispatchElementFocusEvent(
-        &self,
-        target: u64,
-        event_type: &'static str,
-        related_target: Option<u64>,
-        focus_type: interaction_focus::public::mojom::input::focus_type::FocusType,
-        listeners: Option<crate::event::EventListenerDispatcher<'_>>,
-    );
-    fn DispatchWindowFocusEvent(
-        &self,
-        event_type: &'static str,
-        listeners: Option<crate::event::EventListenerDispatcher<'_>>,
-    );
 }
 
+/// Frame/embedder effects which are outside DOM's focus transaction. Browser
+/// projects only these typed host facts; focus traversal and DOM state remain
+/// in Interaction.
 pub trait FocusNavigationFramePort {
     fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>> {
         None
@@ -163,141 +130,70 @@ pub trait FocusNavigationFramePort {
         self.FrameEffect(FocusNavigationFrameEffect::StopAutoscroll);
     }
     fn HandleInterestForHoverOrFocus(&self, node_id: u64, focused: bool);
-    fn UpdateFocusDataForSnapAreas(&self, update: page_focus_controller::FocusWithinSnapUpdate);
+    fn UpdateFocusDataForSnapAreas(&self, update: FocusWithinSnapUpdate);
+}
+
+/// The keyboard event's LocalFrame leaves FocusgroupController reads
+/// (focusgroup_controller.cc HandleArrowKeyboardEvent): caret browsing, the
+/// active EditContext, and the keyboard focus transaction of the turn's
+/// dispatcher. Implemented by the facade's event dispatcher for one turn.
+pub trait FocusgroupKeyboardTurn {
+    fn CaretBrowsingEnabled(&self) -> bool;
+    fn HasActiveEditContext(&self) -> bool;
+    fn FocusKeyboardTarget(&self, target: &EventTargetRef, params: &FocusParams);
 }
 
 /// Synchronous source focus actions of retained navigation: the frame and
 /// Document transaction leaves. Scope carries the current listener binding,
 /// so none of these retains a dispatcher borrowed from a previous event. The
 /// Document focus transaction is the Document's one focus owner
-/// (`DocumentFocus`, kept by the frame's FocusUnit); navigation never edits
-/// focused_node_id itself. Element state and focus event dispatch are
-/// interaction_focus's `Element` over the live DOM.
+/// (`DocumentFocus`); navigation never edits focused_node_id itself.
 pub struct PageFocusNavigationActions {
-    document: InteractionDocument,
+    document: DOMOwner,
     state: Rc<RefCell<UserInteractionState>>,
     /// ◆ FocusUnit: the Document's one focus owner.
-    focus: Rc<page_focus_controller::DocumentFocus>,
+    focus: Rc<DocumentFocus>,
     layout: Rc<dyn FocusNavigationLayout>,
     frame: Rc<dyn FocusNavigationFramePort>,
 }
 
 impl PageFocusNavigationActions {
     pub fn new(
-        document: InteractionDocument,
+        document: DOMOwner,
         state: Rc<RefCell<UserInteractionState>>,
         layout: Rc<dyn FocusNavigationLayout>,
         frame: Rc<dyn FocusNavigationFramePort>,
-        focus: Rc<page_focus_controller::DocumentFocus>,
+        focus: Rc<DocumentFocus>,
     ) -> Rc<Self> {
-        let owner = Rc::new(Self {
+        Rc::new(Self {
             document,
             state,
             focus,
             layout,
             frame,
-        });
-        owner.focus.selection.BindFocusActions(&owner);
-        owner
-    }
-
-    /// FrameSelection::SetFocusedNodeIfNeeded, frame_selection.cc:1283-1313.
-    /// Query the native visible selection and flat parent at each source call;
-    /// release all owner borrows before the synchronous focus transaction.
-    pub(crate) fn SetFocusedNodeForSelection(&self) {
-        interaction_editing::core::editing::selection_focus::SetFocusedNodeIfNeeded(self);
-    }
-
-    fn SelectionFocusEvents(
-        &self,
-    ) -> Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch> {
-        let identity = self.document.borrow().GetDocument().RootHandle().Identity();
-        self.frame
-            .FrameTree()
-            .and_then(|tree| tree.DocumentEvents(identity))
-            .expect("native selection focus has its live Document event owner")
-            .FocusEvents()
-    }
-}
-
-impl interaction_editing::core::editing::selection_focus::FocusedNodeSelectionSource
-    for PageFocusNavigationActions
-{
-    fn DocumentOwner(&self) -> &InteractionDocument {
-        &self.document
-    }
-    fn UpdateStyleAndLayoutForSelection(&self) {
-        self.focus.selection.PrepareEditing();
-    }
-    fn VisibleSelectionIsNone(&self) -> bool {
-        let selection = &self.focus.selection;
-        selection
-            .CreateVisibleSelection(selection.Current())
-            .is_none()
-    }
-    fn FrameIsFocused(&self) -> bool {
-        self.focus.selection.FrameIsFocused()
-    }
-    fn VisibleSelectionRootEditableElement(&self) -> Option<u64> {
-        self.focus
-            .selection
-            .VisibleSelectionRootEditableElement()
-    }
-    fn UpdateStyleAndLayoutTree(&self) {
-        self.focus.lifecycle.UpdateStyleAndLayoutTree();
-    }
-    fn IsFocusable(&self, target: u64) -> bool {
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        document.FindNodeById(target).is_some_and(|index| {
-            super::page_element_focusability::PageElementFocusability::new(
-                document,
-                self.layout.as_ref(),
-                self.state.borrow().focused_node_id,
-            )
-            .IsFocusable(index)
         })
     }
-    fn IsFrameElement(&self, target: u64) -> bool {
-        self.layout
-            .Facts(target)
-            .is_some_and(|facts| facts.is_embedded_content)
-    }
-    fn SetFocusedElement(&self, target: u64) {
-        let events = self.SelectionFocusEvents();
-        let scope = FocusDispatchScope {
-            focus_events: Some(events.as_ref()),
-            ..Default::default()
-        };
-        if let Some((controller, frame, element)) =
-            self.focus.lifecycle.PageFocusTarget(target)
-        {
-            controller.SetFocusedElementWithScope(Some(element), Some(frame), &scope);
-        } else {
-            use interaction_focus::core::dom::element::SelectionBehaviorOnFocus;
-            self.focus.SetFocusedElementWithScope(
-                Some(target),
-                &FocusParams {
-                    selection_behavior: SelectionBehaviorOnFocus::kNone,
-                    ..Default::default()
-                },
-                &scope,
-            );
-        }
-    }
-    fn ClearFocusedElement(&self) {
-        let events = self.SelectionFocusEvents();
-        let scope = FocusDispatchScope {
-            focus_events: Some(events.as_ref()),
-            ..Default::default()
-        };
-        self.focus.ClearFocusedElementWithScope(&scope);
-    }
-}
 
-// The navigation's frame and transaction leaves (one implementation, so
-// inherent; PageFocusNavigationOwner calls them).
-impl PageFocusNavigationActions {
+    pub fn DOMOwner(&self) -> &DOMOwner {
+        &self.document
+    }
+    pub fn DocumentFocus(&self) -> &Rc<DocumentFocus> {
+        &self.focus
+    }
+    pub fn Layout(&self) -> &Rc<dyn FocusNavigationLayout> {
+        &self.layout
+    }
+
+    /// Element::IsFocusable over the live DOM and the current focus identity.
+    pub fn IsFocusable(&self, node_id: u64) -> bool {
+        let owner = self.document.borrow();
+        let document = owner.GetDocument();
+        let focused = self.state.borrow().focused_node_id;
+        document.FindNodeById(node_id).is_some_and(|index| {
+            ElementFocusability::new(document, self.layout.as_ref(), focused).IsFocusable(index)
+        })
+    }
+
     fn FrameState(&self) -> FocusNavigationFrameState {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
@@ -318,24 +214,8 @@ impl PageFocusNavigationActions {
     }
 
     fn Focus(&self, node_id: u64, params: &FocusParams, scope: &FocusDispatchScope<'_>) {
-        {
-            let id = node_id;
-            let focusable = {
-                let owner = self.document.borrow();
-                let document = owner.GetDocument();
-                let focused = self.state.borrow().focused_node_id;
-                document.FindNodeById(id).is_some_and(|index| {
-                    super::page_element_focusability::PageElementFocusability::new(
-                        document,
-                        self.layout.as_ref(),
-                        focused,
-                    )
-                    .IsFocusable(index)
-                })
-            };
-            if focusable {
-                self.focus.FocusWithParamsAndScope(id, params, scope);
-            }
+        if self.IsFocusable(node_id) {
+            self.focus.FocusWithParamsAndScope(node_id, params, scope);
         }
     }
 
@@ -345,8 +225,7 @@ impl PageFocusNavigationActions {
         params: &FocusParams,
         scope: &FocusDispatchScope<'_>,
     ) -> bool {
-        self.focus
-            .SetFocusedElementWithScope(node_id, params, scope)
+        self.focus.SetFocusedElementWithScope(node_id, params, scope)
     }
 
     fn ClearFocusedElement(&self, scope: &FocusDispatchScope<'_>) {
@@ -359,10 +238,10 @@ impl PageFocusNavigationActions {
     fn FrameEffect(&self, effect: FocusNavigationFrameEffect) {
         match effect {
             FocusNavigationFrameEffect::SelectionFrameIsFocused(focused) => {
-                self.focus.selection.SetFrameIsFocused(focused);
+                self.focus.Client().SetSelectionFrameIsFocused(focused);
             }
             FocusNavigationFrameEffect::SelectionPageActivationChanged => {
-                self.focus.selection.PageActivationChanged();
+                self.focus.Client().SelectionPageActivationChanged();
             }
             _ => {}
         }
@@ -373,7 +252,7 @@ impl PageFocusNavigationActions {
         self.frame.HandleInterestForHoverOrFocus(node_id, focused)
     }
 
-    fn UpdateFocusDataForSnapAreas(&self, update: page_focus_controller::FocusWithinSnapUpdate) {
+    fn UpdateFocusDataForSnapAreas(&self, update: FocusWithinSnapUpdate) {
         self.frame.UpdateFocusDataForSnapAreas(update)
     }
 
@@ -389,7 +268,7 @@ impl PageFocusNavigationActions {
 /// DOM-owned virtuals used by the retained traversal. Only scalar Layout facts
 /// cross the package boundary; focusgroup and pseudo identity stay canonical.
 pub struct PageFocusNavigationSpecialOwners {
-    document: InteractionDocument,
+    document: DOMOwner,
     state: Rc<RefCell<UserInteractionState>>,
     targets: Rc<DomEventTargets>,
     layout: Rc<dyn FocusNavigationLayout>,
@@ -399,7 +278,7 @@ pub struct PageFocusNavigationSpecialOwners {
 
 impl PageFocusNavigationSpecialOwners {
     pub fn new(
-        document: InteractionDocument,
+        document: DOMOwner,
         state: Rc<RefCell<UserInteractionState>>,
         targets: Rc<DomEventTargets>,
         layout: Rc<dyn FocusNavigationLayout>,
@@ -417,7 +296,7 @@ impl PageFocusNavigationSpecialOwners {
     }
 
     fn NodeId(&self, target: &EventTargetRef) -> Option<u64> {
-        self.targets.NodeId(target)
+        self.targets.TargetNodeId(target)
     }
 
     fn Read<T>(&self, node_id: u64, read: impl FnOnce(&Document, usize) -> T) -> Option<T> {
@@ -429,18 +308,14 @@ impl PageFocusNavigationSpecialOwners {
     fn Focusability<T>(
         &self,
         target: &EventTargetRef,
-        read: impl FnOnce(&super::page_element_focusability::PageElementFocusability<'_>, usize) -> T,
+        read: impl FnOnce(&ElementFocusability<'_>, usize) -> T,
     ) -> Option<T> {
         let id = self.NodeId(target)?;
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         let index = document.FindNodeById(id)?;
         let focused = self.state.borrow().focused_node_id;
-        let focusability = super::page_element_focusability::PageElementFocusability::new(
-            document,
-            self.layout.as_ref(),
-            focused,
-        );
+        let focusability = ElementFocusability::new(document, self.layout.as_ref(), focused);
         Some(read(&focusability, index))
     }
 
@@ -596,15 +471,17 @@ pub struct PageFocusNavigation {
 }
 
 impl PageFocusNavigation {
-    pub(crate) fn HandleFocusgroupKeyboardEvent(
+    /// FocusgroupController::HandleArrowKeyboardEvent for the turn's keyboard
+    /// event (keyboard_event_manager.cc DefaultKeyboardEventHandler).
+    pub fn HandleFocusgroupKeyboardEvent(
         &self,
-        dispatcher: &super::page_event_dispatcher::EventDispatcher<'_, '_>,
-        event: &interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef,
+        turn: &dyn FocusgroupKeyboardTurn,
+        event: &KeyboardEventRef,
     ) -> bool {
-        focusgroup::HandleKeyboardEvent(self, dispatcher, event)
+        focusgroup::HandleKeyboardEvent(self, turn, event)
     }
     pub fn new(
-        document: InteractionDocument,
+        document: DOMOwner,
         state: Rc<RefCell<UserInteractionState>>,
         targets: Rc<DomEventTargets>,
         layout: Rc<dyn FocusNavigationLayout>,
@@ -618,15 +495,21 @@ impl PageFocusNavigation {
             "focus navigation and dispatch must retain the same Document owner"
         );
         let owner = Rc::new_cyclic(|weak: &Weak<PageFocusNavigationOwner>| {
-            let host: Weak<dyn DocumentFocusHost> = weak.clone();
+            let focus_document =
+                focus_document::Document::new(document.clone(), state.clone(), weak.clone());
+            let tree = Rc::new(FocusNavigationTree {
+                document: document.clone(),
+                targets: targets.clone(),
+                layout: layout.clone(),
+                special: special.clone(),
+                frame_tree: frame_tree.clone(),
+                focus_document: focus_document.clone(),
+            });
             PageFocusNavigationOwner {
                 self_: weak.clone(),
                 identity: Rc::new(()),
-                focus_document: focus_document::Document::new(
-                    document.clone(),
-                    state.clone(),
-                    host,
-                ),
+                focus_document,
+                tree,
                 document,
                 state,
                 targets,
@@ -639,7 +522,10 @@ impl PageFocusNavigation {
         let controller = frame_tree
             .as_ref()
             .and_then(|tree| tree.Controller())
-            .unwrap_or_else(|| Rc::new(FocusController::new(owner.clone(), effects)));
+            .unwrap_or_else(|| {
+                let page: FocusPageRef = owner.clone();
+                Rc::new(FocusController::new(page, effects))
+            });
         Self { owner, controller }
     }
 
@@ -653,26 +539,17 @@ impl PageFocusNavigation {
             .AdvanceFocusWithScope(direction, false, Some(capabilities), scope)
     }
 
-    pub(crate) fn DocumentEvents(
-        &self,
-        document: u128,
-    ) -> Option<Rc<dyn FocusDocumentEventTarget>> {
-        self.owner.frame_tree.as_ref()?.DocumentEvents(document)
-    }
     pub fn ControllerOwner(&self) -> Rc<FocusController> {
         self.controller.clone()
     }
     pub fn Element(&self, node: u64) -> Option<FocusElementRef> {
-        self.owner.ElementForNode(Node(node))
+        self.owner.focus_document.ElementForNode(node)
     }
     pub fn Controller(&self) -> &FocusController {
         &self.controller
     }
-    pub(crate) fn AdjustedTabIndex(&self, node: u64) -> i32 {
-        interaction_focus::core::page::focus_navigation::AdjustedTabIndex(
-            self.owner.as_ref(),
-            Node(node),
-        )
+    pub fn AdjustedTabIndex(&self, node: u64) -> i32 {
+        super::focus_navigation::AdjustedTabIndex(self.owner.tree.as_ref(), Node(node))
     }
     pub fn Page(&self) -> FocusPageRef {
         self.owner.clone()
@@ -705,10 +582,12 @@ impl PageFocusNavigation {
     }
 }
 
-struct PageFocusNavigationOwner {
+/// The frame's Page / LocalFrame view and the Document's focus host
+/// (`DocumentFocusHost`): its LocalFrame, lifecycle and transaction leaves.
+pub struct PageFocusNavigationOwner {
     self_: Weak<Self>,
     identity: Rc<()>,
-    document: InteractionDocument,
+    document: DOMOwner,
     state: Rc<RefCell<UserInteractionState>>,
     targets: Rc<DomEventTargets>,
     layout: Rc<dyn FocusNavigationLayout>,
@@ -718,66 +597,13 @@ struct PageFocusNavigationOwner {
     // The one focus Document view of this document for the owner's lifetime;
     // its Elements are (Document, node id) handles over the live DOM.
     focus_document: FocusDocumentRef,
+    // The Document's traversal view (FocusNavigationTree).
+    tree: Rc<FocusNavigationTree>,
 }
 
 impl PageFocusNavigationOwner {
     fn Owner(&self) -> Rc<Self> {
         self.self_.upgrade().expect("live focus owner")
-    }
-
-    fn Read<T>(&self, node: Node, read: impl FnOnce(&Document, usize) -> T) -> Option<T> {
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        Some(read(document, document.FindNodeById(node.0)?))
-    }
-
-    fn Relation(
-        &self,
-        node: Node,
-        read: impl FnOnce(&Document, usize) -> Option<usize>,
-    ) -> Option<Node> {
-        self.Read(node, |document, index| {
-            read(document, index).map(|index| Node(document.Node(index).Id()))
-        })?
-    }
-
-    fn ElementForNode(&self, node: Node) -> Option<FocusElementRef> {
-        self.focus_document.ElementForNode(node.0)
-    }
-
-    /// The element's node in this tree. An Element of another Document is
-    /// never interpreted by its numeric id here.
-    fn NodeForHandle(&self, element: &FocusElementRef) -> Option<Node> {
-        Rc::ptr_eq(element.GetDocument(), &self.focus_document).then(|| Node(element.NodeId()))
-    }
-
-    fn ElementFacts(&self, node: Node) -> Option<FocusNavigationElementFacts> {
-        Some(self.special.ElementFacts(&self.ElementTarget(node)?))
-    }
-
-    fn ElementTarget(&self, node: Node) -> Option<EventTargetRef> {
-        if self.Read(node, |document, index| {
-            document.Node(index).Type() == DOMNodeType::kElement
-        }) != Some(true)
-        {
-            return None;
-        }
-        self.targets.ResolveTarget(node.0)
-    }
-
-    fn Sibling(&self, node: Node, forward: bool) -> Option<Node> {
-        self.Relation(node, |document, index| {
-            let parent = document.Node(index).Parent()?;
-            let children = document.Node(parent).Children();
-            let offset = children.iter().position(|&child| child == index)?;
-            children
-                .get(if forward {
-                    offset.checked_add(1)?
-                } else {
-                    offset.checked_sub(1)?
-                })
-                .copied()
-        })
     }
 }
 
@@ -891,25 +717,25 @@ impl FocusFrame for PageFocusNavigationOwner {
     }
 }
 
-// The LocalFrame / lifecycle / transaction leaves of interaction_focus's
-// Document and Element. DOM reads and writes stay in those classes.
-impl DocumentFocusHost for PageFocusNavigationOwner {
-    fn Frame(&self) -> Option<FocusFrameRef> {
+// `DocumentFocusHost`: the LocalFrame / lifecycle / transaction leaves of
+// Document and Element focus code (core/dom/document.rs, element.rs). DOM
+// reads and writes stay in those classes.
+impl PageFocusNavigationOwner {
+    // LocalFrame (document.h GetFrame, LocalFrame::View, Page::Paused).
+    pub fn Frame(&self) -> Option<FocusFrameRef> {
         self.frame_tree
             .as_ref()
             .and_then(|tree| tree.Frame())
             .or_else(|| Some(self.Owner()))
     }
-    fn FocusController(&self) -> Option<Rc<FocusController>> {
+    pub fn FocusController(&self) -> Option<Rc<FocusController>> {
         self.frame_tree.as_ref()?.Controller()
     }
-    fn HasView(&self) -> bool {
-        self.actions.FrameState().has_view
-    }
-    fn IsPagePaused(&self) -> bool {
+    pub fn IsPagePaused(&self) -> bool {
         self.actions.FrameState().is_page_paused
     }
-    fn SetFocusedElement(
+    // Document::SetFocusedElement / ClearFocusedElement (document.cc:5896-6157).
+    pub fn SetFocusedElement(
         &self,
         element: Option<u64>,
         params: &FocusParams,
@@ -917,41 +743,102 @@ impl DocumentFocusHost for PageFocusNavigationOwner {
     ) -> bool {
         self.actions.SetFocusedElement(element, params, scope)
     }
-    fn ClearFocusedElement(&self, scope: &FocusDispatchScope<'_>) {
+    pub fn ClearFocusedElement(&self, scope: &FocusDispatchScope<'_>) {
         self.actions.ClearFocusedElement(scope)
     }
-    fn UpdateStyleAndLayoutForFocus(&self) {
+    // Document::UpdateStyleAndLayoutForNode before sequential navigation.
+    pub fn UpdateStyleAndLayoutForFocus(&self) {
         self.layout.UpdateStyleAndLayoutForFocus()
     }
-    fn FocusNavigation(&self) -> Rc<dyn FocusNavigationTree> {
-        self.Owner()
+    pub fn FocusNavigation(&self) -> Rc<FocusNavigationTree> {
+        self.tree.clone()
     }
-    fn Focus(&self, element: u64, params: &FocusParams, scope: &FocusDispatchScope<'_>) {
+    // Element::Focus, HTMLFrameOwnerElement::ContentFrame,
+    // Element::IsKeyboardFocusable (needs the LayoutObject).
+    pub fn Focus(&self, element: u64, params: &FocusParams, scope: &FocusDispatchScope<'_>) {
         self.actions.Focus(element, params, scope)
     }
-    fn ContentFrame(&self, element: u64) -> Option<FocusFrameRef> {
+    pub fn ContentFrame(&self, element: u64) -> Option<FocusFrameRef> {
         self.special
             .ContentFrame(&self.targets.ResolveTarget(element)?)
     }
-    fn IsKeyboardFocusable(&self, element: u64) -> bool {
-        self.ElementTarget(Node(element))
-            .is_some_and(|target| self.special.IsKeyboardFocusable(&target))
+    pub fn IsKeyboardFocusable(&self, element: u64) -> bool {
+        self.tree.IsKeyboardFocusable(Node(element))
     }
-    fn HandleInterestForHoverOrFocus(&self, element: u64, focused: bool) {
+    // InterestTargetController and the snap containers' focus data.
+    pub fn HandleInterestForHoverOrFocus(&self, element: u64, focused: bool) {
         self.actions.HandleInterestForHoverOrFocus(element, focused)
     }
-    fn UpdateFocusDataForSnapAreas(&self, update: page_focus_controller::FocusWithinSnapUpdate) {
+    pub fn UpdateFocusDataForSnapAreas(&self, update: FocusWithinSnapUpdate) {
         self.actions.UpdateFocusDataForSnapAreas(update)
     }
 }
 
-impl FocusNavigationTree for PageFocusNavigationOwner {
-    fn Root(&self) -> Node {
+/// The Document's traversal view for ScopedFocusNavigation
+/// (focus_controller.cc:369-928): canonical DOM topology, Element virtuals and
+/// the minimal Layout reading-order facts, read from their live owners at
+/// each call. Every DOM/Layout borrow is released before returning.
+pub struct FocusNavigationTree {
+    document: DOMOwner,
+    targets: Rc<DomEventTargets>,
+    layout: Rc<dyn FocusNavigationLayout>,
+    special: Rc<PageFocusNavigationSpecialOwners>,
+    frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
+    focus_document: FocusDocumentRef,
+}
+
+impl FocusNavigationTree {
+    fn Read<T>(&self, node: Node, read: impl FnOnce(&Document, usize) -> T) -> Option<T> {
+        let owner = self.document.borrow();
+        let document = owner.GetDocument();
+        Some(read(document, document.FindNodeById(node.0)?))
+    }
+
+    fn Relation(
+        &self,
+        node: Node,
+        read: impl FnOnce(&Document, usize) -> Option<usize>,
+    ) -> Option<Node> {
+        self.Read(node, |document, index| {
+            read(document, index).map(|index| Node(document.Node(index).Id()))
+        })?
+    }
+
+    fn ElementFacts(&self, node: Node) -> Option<FocusNavigationElementFacts> {
+        Some(self.special.ElementFacts(&self.ElementTarget(node)?))
+    }
+
+    fn ElementTarget(&self, node: Node) -> Option<EventTargetRef> {
+        if self.Read(node, |document, index| {
+            document.Node(index).Type() == DOMNodeType::kElement
+        }) != Some(true)
+        {
+            return None;
+        }
+        self.targets.ResolveTarget(node.0)
+    }
+
+    fn Sibling(&self, node: Node, forward: bool) -> Option<Node> {
+        self.Relation(node, |document, index| {
+            let parent = document.Node(index).Parent()?;
+            let children = document.Node(parent).Children();
+            let offset = children.iter().position(|&child| child == index)?;
+            children
+                .get(if forward {
+                    offset.checked_add(1)?
+                } else {
+                    offset.checked_sub(1)?
+                })
+                .copied()
+        })
+    }
+
+    pub fn Root(&self) -> Node {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         Node(document.Node(document.Root()).Id())
     }
-    fn Facts(&self, node: Node) -> FocusNavigationFacts {
+    pub fn Facts(&self, node: Node) -> FocusNavigationFacts {
         // Host queries happen outside the DOM borrow, including virtual element
         // focusability which can cross the embedding's lifecycle barrier.
         let layout = self.layout.Facts(node.0);
@@ -993,107 +880,113 @@ impl FocusNavigationTree for PageFocusNavigationOwner {
         })
         .expect("focus navigation node belongs to the live Document")
     }
-    fn IsFocusable(&self, node: Node) -> bool {
+    pub fn IsFocusable(&self, node: Node) -> bool {
         self.ElementTarget(node)
             .is_some_and(|target| self.special.IsFocusable(&target))
     }
-    fn IsKeyboardFocusable(&self, node: Node) -> bool {
+    pub fn IsKeyboardFocusable(&self, node: Node) -> bool {
         self.ElementTarget(node)
             .is_some_and(|target| self.special.IsKeyboardFocusable(&target))
     }
-    fn Parent(&self, node: Node) -> Option<Node> {
+    pub fn Parent(&self, node: Node) -> Option<Node> {
         self.Relation(node, |document, index| document.Node(index).Parent())
     }
-    fn FlatTreeParent(&self, node: Node) -> Option<Node> {
+    pub fn FlatTreeParent(&self, node: Node) -> Option<Node> {
         self.Relation(node, Document::FlatTreeParent)
     }
-    fn LayoutParent(&self, node: Node) -> Option<Node> {
+    pub fn LayoutParent(&self, node: Node) -> Option<Node> {
         self.special.LayoutTreeBuilderLayoutParent(node.0).map(Node)
     }
-    fn LayoutTreeBuilderFirstChild(&self, node: Node) -> Option<Node> {
+    pub fn LayoutTreeBuilderFirstChild(&self, node: Node) -> Option<Node> {
         self.special.LayoutTreeBuilderFirstChild(node.0).map(Node)
     }
-    fn LayoutTreeBuilderNextSibling(&self, node: Node) -> Option<Node> {
+    pub fn LayoutTreeBuilderNextSibling(&self, node: Node) -> Option<Node> {
         self.special.LayoutTreeBuilderNextSibling(node.0).map(Node)
     }
-    fn FirstChild(&self, node: Node) -> Option<Node> {
+    pub fn FirstChild(&self, node: Node) -> Option<Node> {
         self.Relation(node, |document, index| {
             document.Node(index).Children().first().copied()
         })
     }
-    fn LastChild(&self, node: Node) -> Option<Node> {
+    pub fn LastChild(&self, node: Node) -> Option<Node> {
         self.Relation(node, |document, index| {
             document.Node(index).Children().last().copied()
         })
     }
-    fn NextSibling(&self, node: Node) -> Option<Node> {
+    pub fn NextSibling(&self, node: Node) -> Option<Node> {
         self.Sibling(node, true)
     }
-    fn PreviousSibling(&self, node: Node) -> Option<Node> {
+    pub fn PreviousSibling(&self, node: Node) -> Option<Node> {
         self.Sibling(node, false)
     }
-    fn TreeScopeRoot(&self, node: Node) -> Node {
+    pub fn TreeScopeRoot(&self, node: Node) -> Node {
         self.Relation(node, |document, index| Some(document.TreeScopeRoot(index)))
             .expect("live TreeScope")
     }
-    fn ShadowRoot(&self, host: Node) -> Option<Node> {
+    pub fn ShadowRoot(&self, host: Node) -> Option<Node> {
         self.Relation(host, Document::ShadowRoot)
     }
-    fn ShadowHost(&self, root: Node) -> Option<Node> {
+    pub fn ShadowHost(&self, root: Node) -> Option<Node> {
         self.Relation(root, Document::ShadowHost)
     }
-    fn AssignedSlot(&self, node: Node) -> Option<Node> {
+    pub fn AssignedSlot(&self, node: Node) -> Option<Node> {
         self.Relation(node, Document::AssignedSlot)
     }
-    fn HasAssignedNodes(&self, slot: Node) -> bool {
+    pub fn HasAssignedNodes(&self, slot: Node) -> bool {
         self.Read(slot, Document::HasAssignedNodesNoRecalc)
             .unwrap_or(false)
     }
-    fn OpenPopoverInvoker(&self, node: Node) -> Option<Node> {
+    pub fn OpenPopoverInvoker(&self, node: Node) -> Option<Node> {
         self.Relation(node, Document::OpenPopoverInvoker)
     }
-    fn OpenPopoverTarget(&self, invoker: Node) -> Option<Node> {
+    pub fn OpenPopoverTarget(&self, invoker: Node) -> Option<Node> {
         self.Relation(invoker, Document::OpenPopoverTarget)
     }
-    fn LayoutReadingFlowNodes(&self, owner: Node) -> Vec<Node> {
+    pub fn LayoutReadingFlowNodes(&self, owner: Node) -> Vec<Node> {
         self.layout
             .ReadingFlowNodes(owner.0)
             .into_iter()
             .map(Node)
             .collect()
     }
-    fn ScrollMarkerOrigin(&self, marker: Node) -> Option<Node> {
+    pub fn ScrollMarkerOrigin(&self, marker: Node) -> Option<Node> {
         self.special.ScrollMarkerOrigin(marker.0).map(Node)
     }
-    fn ScrollMarkerFor(&self, node: Node) -> Option<Node> {
+    pub fn ScrollMarkerFor(&self, node: Node) -> Option<Node> {
         self.special.ScrollMarkerFor(node.0).map(Node)
     }
-    fn ContentFrame(&self, node: Node) -> Option<FocusFrameRef> {
+    pub fn ContentFrame(&self, node: Node) -> Option<FocusFrameRef> {
         self.special
             .ContentFrame(&self.targets.ResolveTarget(node.0)?)
     }
-    fn FrameOwner(&self) -> Option<Node> {
+    pub fn FrameOwner(&self) -> Option<Node> {
         None
     }
-    fn FrameOwnerElement(&self) -> Option<FocusElementRef> {
+    /// The source owner may live in another Document. Keep its retained
+    /// identity instead of interpreting its numeric node id in this tree.
+    pub fn FrameOwnerElement(&self) -> Option<FocusElementRef> {
         self.frame_tree.as_ref()?.Owner()
     }
-    fn Element(&self, node: Node) -> Option<FocusElementRef> {
-        self.ElementForNode(node)
+    pub fn Element(&self, node: Node) -> Option<FocusElementRef> {
+        self.focus_document.ElementForNode(node.0)
     }
-    fn NodeForElement(&self, element: &FocusElementRef) -> Option<Node> {
-        self.NodeForHandle(element)
+    /// The element's node in this tree. An Element of another Document is
+    /// never interpreted by its numeric id here.
+    pub fn NodeForElement(&self, element: &FocusElementRef) -> Option<Node> {
+        Rc::ptr_eq(element.GetDocument(), &self.focus_document).then(|| Node(element.NodeId()))
     }
-    fn FocusgroupSegment(&self, node: Node) -> Option<FocusgroupSegment> {
+    /// Source focusgroup segment owner provides its retained entry state.
+    /// The feature-disabled state is None, not an invented entry element.
+    pub fn FocusgroupSegment(&self, node: Node) -> Option<FocusgroupSegment> {
         self.special.FocusgroupSegment(node.0)
     }
-    fn FocusgroupSegmentEntry(&self, segment: FocusgroupSegment) -> Node {
+    pub fn FocusgroupSegmentEntry(&self, segment: FocusgroupSegment) -> Node {
         self.special.FocusgroupSegmentEntry(segment)
     }
-    fn FocusedDirectionalKeyHandlerRoot(&self) -> Option<Node> {
+    pub fn FocusedDirectionalKeyHandlerRoot(&self) -> Option<Node> {
         self.special.FocusedDirectionalKeyHandlerRoot().map(Node)
     }
-    fn FocusgroupOwner(&self, node: Node) -> Option<Node> {
+    pub fn FocusgroupOwner(&self, node: Node) -> Option<Node> {
         self.special.FocusgroupOwner(node.0).map(Node)
     }
 }

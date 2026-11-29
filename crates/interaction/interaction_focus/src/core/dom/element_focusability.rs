@@ -1,3 +1,4 @@
+// Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 //! Borrowed Element focus virtuals shared by mouse and sequential navigation.
 //!
 //! Chromium: core/dom/element.cc:942-1033,8838-8903,8932-9017;
@@ -7,12 +8,12 @@
 //! lifecycle barrier before borrowing this view. No DOM or Layout owner is copied.
 
 use dom::{DOMFormControlClass, DOMInputType, DOMNamespace, DOMNodeType, Document};
-use interaction_default::core::dom::element::{self, ElementMouseFocusability, FocusableState};
+use super::element::{self, ElementMouseFocusability, FocusableState};
 use layout_style::style::computed_style_constants::PseudoId;
 
 /// Scalar queries over the current resident LayoutObject. A missing object is
 /// distinct from an object which is not scrollable or is not a canvas.
-pub trait PageElementFocusLayout {
+pub trait ElementFocusLayout {
     fn HasLayoutObject(&self, node_id: u64) -> bool;
     fn IsUserScrollable(&self, node_id: u64) -> bool;
     fn IsCanvasLayoutObject(&self, node_id: u64) -> bool;
@@ -20,16 +21,16 @@ pub trait PageElementFocusLayout {
 
 /// A synchronous view of the live DOM and the current focus identity. Callers
 /// release this view before dispatching a listener or updating the lifecycle.
-pub struct PageElementFocusability<'a> {
+pub struct ElementFocusability<'a> {
     document: &'a Document,
-    layout: &'a dyn PageElementFocusLayout,
+    layout: &'a dyn ElementFocusLayout,
     focused_node_id: Option<u64>,
 }
 
-impl<'a> PageElementFocusability<'a> {
+impl<'a> ElementFocusability<'a> {
     pub fn new(
         document: &'a Document,
-        layout: &'a dyn PageElementFocusLayout,
+        layout: &'a dyn ElementFocusLayout,
         focused_node_id: Option<u64>,
     ) -> Self {
         Self {
@@ -365,7 +366,7 @@ impl<'a> PageElementFocusability<'a> {
 }
 
 struct ElementView<'a, 'b> {
-    owner: &'a PageElementFocusability<'b>,
+    owner: &'a ElementFocusability<'b>,
     index: usize,
 }
 impl ElementMouseFocusability for ElementView<'_, '_> {

@@ -78,11 +78,7 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
             self.DispatchElementFocusEvent(target, event_type, related_target, focus_type);
             return;
         }
-        let destination = self
-            .units.focus.focus_navigation
-            .borrow()
-            .as_ref()
-            .and_then(|navigation| navigation.DocumentEvents(document));
+        let destination = self.units.focus.DocumentEvents(document);
         if let Some(destination) = destination {
             let listeners = self.turn.listeners.borrow().clone();
             destination.DispatchElementFocusEvent(
@@ -100,11 +96,7 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
             self.DispatchWindowFocusEvent(event_type);
             return;
         }
-        let destination = self
-            .units.focus.focus_navigation
-            .borrow()
-            .as_ref()
-            .and_then(|navigation| navigation.DocumentEvents(document));
+        let destination = self.units.focus.DocumentEvents(document);
         if let Some(destination) = destination {
             let listeners = self.turn.listeners.borrow().clone();
             destination.DispatchWindowFocusEvent(event_type, listeners);
@@ -1094,7 +1086,7 @@ pub struct FrameEventDispatcher {
     /// ◆ FocusUnit: the Document's one focus owner (`DocumentFocus`), kept
     /// under its former name: the Document's live Layout, lifecycle and
     /// FrameSelection are read through it at every focus-dependent step.
-    pub(crate) focus_services: Rc<super::page_focus_controller::DocumentFocus>,
+    pub(crate) focus_services: Rc<interaction_focus::core::dom::document_focus::DocumentFocus>,
     /// ◆ EditingUnit: the frame's FrameSelection for the current Document.
     pub(crate) frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
 }
@@ -1107,7 +1099,7 @@ impl FrameEventDispatcher {
         slot: &RefCell<Option<Rc<Self>>>,
         state: Rc<PageDispatchState>,
         output: &super::interaction_contract::InteractionOutputEmitter,
-        focus_services: Rc<super::page_focus_controller::DocumentFocus>,
+        focus_services: Rc<interaction_focus::core::dom::document_focus::DocumentFocus>,
         frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
     ) -> Rc<Self> {
         if let Some(dispatcher) = slot.borrow().as_ref() {
@@ -2179,7 +2171,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
 
     /// The frame's Document focus owner (FocusUnit) lent to this turn's
     /// focus event dispatcher, for the default actions' focus edges.
-    pub(crate) fn DefaultActionsFocus(&self) -> super::page_focus_controller::DocumentFocusTurn<'frame> {
+    pub(crate) fn DefaultActionsFocus(&self) -> interaction_focus::core::dom::document_focus::DocumentFocusTurn<'frame> {
         self.focus_services.ForTurn(Rc::new(self.clone()))
     }
 

@@ -38,49 +38,12 @@ pub struct FocusNavigationFacts {
     pub has_layout_box: bool,
 }
 
-/// Borrowed canonical DOM topology and the minimal Layout reading-order facts.
-/// These operations expose source relations, never a FindNextFocusable callback.
-/// Implementations must release document/layout borrows before returning.
-pub trait FocusNavigationTree {
-    fn Root(&self) -> Node;
-    fn Facts(&self, node: Node) -> FocusNavigationFacts;
-    fn IsFocusable(&self, node: Node) -> bool;
-    fn IsKeyboardFocusable(&self, node: Node) -> bool;
-    fn Parent(&self, node: Node) -> Option<Node>;
-    fn FlatTreeParent(&self, node: Node) -> Option<Node>;
-    fn LayoutParent(&self, node: Node) -> Option<Node>;
-    fn LayoutTreeBuilderFirstChild(&self, node: Node) -> Option<Node>;
-    fn LayoutTreeBuilderNextSibling(&self, node: Node) -> Option<Node>;
-    fn FirstChild(&self, node: Node) -> Option<Node>;
-    fn LastChild(&self, node: Node) -> Option<Node>;
-    fn NextSibling(&self, node: Node) -> Option<Node>;
-    fn PreviousSibling(&self, node: Node) -> Option<Node>;
-    fn TreeScopeRoot(&self, node: Node) -> Node;
-    fn ShadowRoot(&self, host: Node) -> Option<Node>;
-    fn ShadowHost(&self, root: Node) -> Option<Node>;
-    fn AssignedSlot(&self, node: Node) -> Option<Node>;
-    fn HasAssignedNodes(&self, slot: Node) -> bool;
-    fn OpenPopoverInvoker(&self, node: Node) -> Option<Node>;
-    fn OpenPopoverTarget(&self, invoker: Node) -> Option<Node>;
-    fn LayoutReadingFlowNodes(&self, owner: Node) -> Vec<Node>;
-    fn ScrollMarkerOrigin(&self, marker: Node) -> Option<Node>;
-    fn ScrollMarkerFor(&self, node: Node) -> Option<Node>;
-    fn ContentFrame(&self, node: Node) -> Option<FocusFrameRef>;
-    fn FrameOwner(&self) -> Option<Node>;
-    /// The source owner may live in another Document. Keep its retained
-    /// identity instead of interpreting its numeric node id in this tree.
-    fn FrameOwnerElement(&self) -> Option<FocusElementRef> {
-        None
-    }
-    fn Element(&self, node: Node) -> Option<FocusElementRef>;
-    fn NodeForElement(&self, element: &FocusElementRef) -> Option<Node>;
-    /// Source focusgroup segment owner provides its retained entry state.
-    /// The feature-disabled state is None, not an invented entry element.
-    fn FocusgroupSegment(&self, node: Node) -> Option<FocusgroupSegment>;
-    fn FocusgroupSegmentEntry(&self, segment: FocusgroupSegment) -> Node;
-    fn FocusedDirectionalKeyHandlerRoot(&self) -> Option<Node>;
-    fn FocusgroupOwner(&self, node: Node) -> Option<Node>;
-}
+/// Borrowed canonical DOM topology and the minimal Layout reading-order facts
+/// of one Document. Its one implementation lives with the frame's focus
+/// navigation owner (`focus_navigation_owner.rs`); its operations expose
+/// source relations, never a FindNextFocusable callback, and release
+/// document/layout borrows before returning.
+pub use super::focus_navigation_owner::FocusNavigationTree;
 
 #[derive(Clone, Copy)]
 pub struct FocusgroupSegment {
@@ -90,7 +53,7 @@ pub struct FocusgroupSegment {
 
 // Source: focus_controller.cc:1763-1782.
 pub fn ReadingFlowContainerOrDisplayContents(
-    tree: &dyn FocusNavigationTree,
+    tree: &FocusNavigationTree,
     node: Node,
     get_closest_ancestor: bool,
 ) -> Option<Node> {
@@ -107,7 +70,7 @@ pub fn ReadingFlowContainerOrDisplayContents(
     None
 }
 // Source: focus_controller.cc:394-415.
-pub fn IsReadingFlowScopeOwner(tree: &dyn FocusNavigationTree, node: Node) -> bool {
+pub fn IsReadingFlowScopeOwner(tree: &FocusNavigationTree, node: Node) -> bool {
     let facts = tree.Facts(node);
     ReadingFlowContainerOrDisplayContents(tree, node, false).is_some()
         || (!facts.is_iframe
@@ -118,7 +81,7 @@ pub fn IsReadingFlowScopeOwner(tree: &dyn FocusNavigationTree, node: Node) -> bo
 }
 // Source: element.cc:877-939. Keep visual flow, slot promotion, display:contents
 // ancestry, non-reading items and stable reading-order in the original order.
-pub fn ElementReadingFlowChildren(tree: &dyn FocusNavigationTree, node: Node) -> Vec<Node> {
+pub fn ElementReadingFlowChildren(tree: &FocusNavigationTree, node: Node) -> Vec<Node> {
     let facts = tree.Facts(node);
     let non_container_slot = facts.is_slot && !facts.is_reading_flow_container;
     let parent = if facts.has_display_contents_style || non_container_slot {
@@ -168,7 +131,7 @@ pub fn ElementReadingFlowChildren(tree: &dyn FocusNavigationTree, node: Node) ->
 
 // Source: focus_controller.cc:369-382. Ignore a self-containing invoker,
 // using the live flat tree, to avoid a popover/focus-scope owner cycle.
-fn InvokerForOpenPopover(tree: &dyn FocusNavigationTree, node: Node) -> Option<Node> {
+fn InvokerForOpenPopover(tree: &FocusNavigationTree, node: Node) -> Option<Node> {
     let invoker = tree.OpenPopoverInvoker(node)?;
     let mut ancestor = Some(invoker);
     while let Some(current) = ancestor {
@@ -180,7 +143,7 @@ fn InvokerForOpenPopover(tree: &dyn FocusNavigationTree, node: Node) -> Option<N
     Some(invoker)
 }
 
-fn IsNonKeyboardFocusableShadowHost(tree: &dyn FocusNavigationTree, node: Node) -> bool {
+fn IsNonKeyboardFocusableShadowHost(tree: &FocusNavigationTree, node: Node) -> bool {
     let facts = tree.Facts(node);
     tree.ShadowRoot(node).is_some()
         && !facts.has_custom_focus_logic
@@ -191,7 +154,7 @@ fn IsNonKeyboardFocusableShadowHost(tree: &dyn FocusNavigationTree, node: Node) 
                     || tree.FocusgroupOwner(node).is_some())))
 }
 // Source: focus_controller.cc:2474-2486.
-pub fn AdjustedTabIndex(tree: &dyn FocusNavigationTree, node: Node) -> i32 {
+pub fn AdjustedTabIndex(tree: &FocusNavigationTree, node: Node) -> i32 {
     let facts = tree.Facts(node);
     if IsNonKeyboardFocusableShadowHost(tree, node)
         || (tree.OpenPopoverTarget(node).is_some() && !tree.IsKeyboardFocusable(node))
@@ -206,7 +169,7 @@ pub fn AdjustedTabIndex(tree: &dyn FocusNavigationTree, node: Node) -> i32 {
     }
 }
 pub struct FocusNavigation {
-    tree: Rc<dyn FocusNavigationTree>,
+    tree: Rc<FocusNavigationTree>,
     root: Node,
     slot: Option<Node>,
     owners: Rc<std::cell::RefCell<HashMap<Node, Option<Node>>>>,
@@ -219,7 +182,7 @@ pub struct FocusNavigation {
 }
 impl FocusNavigation {
     fn Create(
-        tree: Rc<dyn FocusNavigationTree>,
+        tree: Rc<FocusNavigationTree>,
         root: Node,
         owners: Rc<std::cell::RefCell<HashMap<Node, Option<Node>>>>,
     ) -> Self {
@@ -477,7 +440,7 @@ pub struct ScopedFocusNavigation {
     focused_directional_key_handler_root: Option<Option<Node>>,
 }
 impl ScopedFocusNavigation {
-    pub fn ForDocument(tree: Rc<dyn FocusNavigationTree>) -> Self {
+    pub fn ForDocument(tree: Rc<FocusNavigationTree>) -> Self {
         let root = tree.Root();
         Self::new(
             tree,
@@ -486,13 +449,13 @@ impl ScopedFocusNavigation {
             Rc::new(std::cell::RefCell::new(HashMap::new())),
         )
     }
-    pub fn ForElement(tree: Rc<dyn FocusNavigationTree>, node: Node) -> Self {
+    pub fn ForElement(tree: Rc<FocusNavigationTree>, node: Node) -> Self {
         let mut scope = Self::ForDocument(tree);
         scope = scope.CreateFor(node);
         scope
     }
     fn new(
-        tree: Rc<dyn FocusNavigationTree>,
+        tree: Rc<FocusNavigationTree>,
         root: Node,
         current: Option<Node>,
         owners: Rc<std::cell::RefCell<HashMap<Node, Option<Node>>>>,

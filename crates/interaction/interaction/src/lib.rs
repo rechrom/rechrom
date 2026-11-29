@@ -47,7 +47,6 @@ pub use scrolling_unit::wheel_dom_acknowledgement::{
 pub use event_handling_unit::{
     frame_aligned_input_queue, generated_fling_input, host_event_clock, input_event,
 };
-pub(crate) use adapter::page_focus_controller as focus_controller;
 pub(crate) use editing_unit::editing_owners;
 pub use adapter::{
     page_event as event, page_event_dispatcher as event_dispatcher, page_event_path as event_path,

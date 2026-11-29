@@ -28,50 +28,26 @@ use crate::public::mojom::input::focus_type::FocusType;
 pub type DOMOwner = Rc<RefCell<dom::DOM>>;
 
 /// Rechrom glue, not a Chromium class: the LocalFrame / Page / lifecycle
-/// leaves of Document and Element focus code that the DOM arena does not own.
-/// Every DOM read stays in `Document` / `Element`; this carries only the
-/// frame tree, the layout lifecycle barrier, layout-dependent focusability
-/// and the Document focus transaction owner (until C3b/C8b own them).
-pub trait DocumentFocusHost {
-    // LocalFrame (document.h GetFrame, LocalFrame::View, Page::Paused).
-    fn Frame(&self) -> Option<FocusFrameRef>;
-    fn FocusController(&self) -> Option<Rc<FocusController>>;
-    fn HasView(&self) -> bool;
-    fn IsPagePaused(&self) -> bool;
-    // Document::SetFocusedElement / ClearFocusedElement (document.cc:5896-6157).
-    fn SetFocusedElement(
-        &self,
-        element: Option<u64>,
-        params: &FocusParams,
-        scope: &FocusDispatchScope<'_>,
-    ) -> bool;
-    fn ClearFocusedElement(&self, scope: &FocusDispatchScope<'_>);
-    // Document::UpdateStyleAndLayoutForNode before sequential navigation.
-    fn UpdateStyleAndLayoutForFocus(&self);
-    fn FocusNavigation(&self) -> Rc<dyn FocusNavigationTree>;
-    // Element::Focus, HTMLFrameOwnerElement::ContentFrame,
-    // Element::IsKeyboardFocusable (needs the LayoutObject).
-    fn Focus(&self, element: u64, params: &FocusParams, scope: &FocusDispatchScope<'_>);
-    fn ContentFrame(&self, element: u64) -> Option<FocusFrameRef>;
-    fn IsKeyboardFocusable(&self, element: u64) -> bool;
-    // InterestTargetController and the snap containers' focus data.
-    fn HandleInterestForHoverOrFocus(&self, element: u64, focused: bool);
-    fn UpdateFocusDataForSnapAreas(&self, update: FocusWithinSnapUpdate);
-}
+/// leaves of Document and Element focus code that the DOM arena does not own
+/// (GetFrame, LocalFrame::View, Page::Paused, the Document transaction owner,
+/// the layout barrier, layout-dependent keyboard focusability, content frame,
+/// interest and snap-area updates). Every DOM read stays in `Document` /
+/// `Element`. Its one implementation is the frame's focus navigation owner.
+pub use crate::core::page::focus_navigation_owner::PageFocusNavigationOwner as DocumentFocusHost;
 
 pub type DocumentRef = Rc<Document>;
 
 pub struct Document {
     dom: DOMOwner,
     state: Rc<RefCell<UserInteractionState>>,
-    host: Weak<dyn DocumentFocusHost>,
+    host: Weak<DocumentFocusHost>,
 }
 
 impl Document {
     pub fn new(
         dom: DOMOwner,
         state: Rc<RefCell<UserInteractionState>>,
-        host: Weak<dyn DocumentFocusHost>,
+        host: Weak<DocumentFocusHost>,
     ) -> DocumentRef {
         Rc::new(Self { dom, state, host })
     }
@@ -82,7 +58,7 @@ impl Document {
     pub fn InteractionState(&self) -> &Rc<RefCell<UserInteractionState>> {
         &self.state
     }
-    pub(crate) fn Host(&self) -> Rc<dyn DocumentFocusHost> {
+    pub(crate) fn Host(&self) -> Rc<DocumentFocusHost> {
         self.host.upgrade().expect("live Document focus host")
     }
     /// DOMOwnerHandle identity, the key the call-scoped dispatcher routes by.
@@ -271,7 +247,7 @@ impl Document {
         self.dom.borrow().GetDocument().UnloadStarted()
     }
     pub fn HasView(&self) -> bool {
-        self.Host().HasView()
+        crate::core::page::focus_controller::FocusFrame::HasView(self.Host().as_ref())
     }
     pub fn IsPagePaused(&self) -> bool {
         self.Host().IsPagePaused()
@@ -283,7 +259,7 @@ impl Document {
             .expect("focus requires a call-scoped canonical dispatcher")
             .DispatchWindowFocusEventInDocument(self.Identity(), event_type)
     }
-    pub fn FocusNavigation(&self) -> Rc<dyn FocusNavigationTree> {
+    pub fn FocusNavigation(&self) -> Rc<FocusNavigationTree> {
         self.Host().FocusNavigation()
     }
     // Source: document.cc:6257-6351

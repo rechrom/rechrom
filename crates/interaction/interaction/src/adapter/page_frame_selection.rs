@@ -429,7 +429,7 @@ pub struct PageFrameSelection {
     selections: Rc<SelectionState>,
     host: Rc<dyn PageFrameSelectionHost>,
     focus_actions:
-        std::cell::OnceCell<Weak<super::page_focus_navigation::PageFocusNavigationActions>>,
+        std::cell::OnceCell<Weak<crate::focus_unit::SelectionFocusActions>>,
 }
 impl PageFrameSelection {
     pub(crate) fn SelectAll<C: interaction_editing::core::editing::frame_selection_select_all::FrameSelectionSelectAllContext<FrameSelectionValue>>(&self, context: &C, by: SetSelectionBy) -> Result<(), &'static str>{
@@ -489,7 +489,7 @@ impl PageFrameSelection {
         let document = &self.document;
         let owner = document.borrow();
         let document = owner.GetDocument();
-        let Some(control) = super::page_focus_controller::EnclosingTextControlForSelectionForFocus(
+        let Some(control) = interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
             document,
             Some(selection),
         ) else {
@@ -522,7 +522,7 @@ impl PageFrameSelection {
         let projected = self.Current().and_then(|selection| {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
-            let control = super::page_focus_controller::EnclosingTextControlForSelectionForFocus(
+            let control = interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
                 document,
                 Some(selection),
             )?;
@@ -803,7 +803,7 @@ impl PageFrameSelection {
     }
     pub(crate) fn BindFocusActions(
         &self,
-        actions: &Rc<super::page_focus_navigation::PageFocusNavigationActions>,
+        actions: &Rc<crate::focus_unit::SelectionFocusActions>,
     ) {
         assert!(
             self.focus_actions.set(Rc::downgrade(actions)).is_ok(),

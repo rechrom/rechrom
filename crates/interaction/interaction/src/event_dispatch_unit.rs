@@ -65,7 +65,7 @@ impl FrameEventDispatch {
         &self,
         document: &InteractionDocument,
         output: &crate::adapter::interaction_contract::InteractionOutputEmitter,
-        document_focus: Rc<crate::adapter::page_focus_controller::DocumentFocus>,
+        document_focus: Rc<interaction_focus::core::dom::document_focus::DocumentFocus>,
         frame_selection: Rc<crate::adapter::page_frame_selection::PageFrameSelection>,
     ) -> Rc<FrameEventDispatcher> {
         FrameEventDispatcher::ForDocument(

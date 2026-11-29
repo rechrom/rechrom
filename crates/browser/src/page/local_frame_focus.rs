@@ -4,14 +4,17 @@
 //! Style/Layout/FrameSelection leaves. No root-document node id crosses a child.
 use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::*;
-use interaction::adapter::{
-    page_element_focusability::PageElementFocusLayout,
-    page_focus_controller::{DocumentFocusLifecycle, FocusWithinSnapUpdate},
-    page_focus_navigation::{
-        FocusDocumentEventTarget, FocusNavigationFrameEffect, FocusNavigationFramePort,
-        FocusNavigationFrameTree, FocusNavigationLayout,
+use interaction::focus::core::{
+    dom::{
+        document_focus::DocumentFocusLifecycle, element::FocusWithinSnapUpdate,
+        element_focusability::ElementFocusLayout,
+    },
+    page::focus_navigation_owner::{
+        FocusNavigationFrameEffect, FocusNavigationFramePort, FocusNavigationFrameTree,
+        FocusNavigationLayout,
     },
 };
+use interaction::focus_unit::{FocusDocumentEventTarget, FrameFocusEmbedder};
 use interaction::focus::core::page::focus_controller::{
     FocusController, FocusDispatchScope, FocusDocumentRef, FocusElementRef, FocusFrame,
     FocusFrameRef,
@@ -218,7 +221,11 @@ impl FocusNavigationFrameTree for NativeFocusFrameTree {
     fn Controller(&self) -> Option<Rc<FocusController>> {
         self.domain.upgrade()?.FocusControllerOwner()
     }
-    fn DocumentEvents(&self, identity: u128) -> Option<Rc<dyn FocusDocumentEventTarget>> {
+}
+impl NativeFocusFrameTree {
+    /// The Page's Document with this identity as a focus event destination
+    /// (FrameFocusEmbedder::DocumentEvents).
+    pub(super) fn DocumentEvents(&self, identity: u128) -> Option<Rc<dyn FocusDocumentEventTarget>> {
         let domain = self.domain.upgrade()?;
         let tokens = std::iter::once(domain.root)
             .chain(domain.frames.borrow().keys().copied().collect::<Vec<_>>());
@@ -368,7 +375,7 @@ impl ChildFocusServices {
         }
     }
 }
-impl PageElementFocusLayout for ChildFocusServices {
+impl ElementFocusLayout for ChildFocusServices {
     fn HasLayoutObject(&self, node: u64) -> bool {
         self.Owners().is_some_and(|(_, runtime)| {
             runtime
@@ -391,12 +398,12 @@ impl FocusNavigationLayout for ChildFocusServices {
     fn GridFocusgroup(
         &self,
         root: u64,
-        query: interaction::adapter::page_focus_navigation::FocusgroupGridQuery,
-    ) -> Option<interaction::adapter::page_focus_navigation::FocusgroupGridResult> {
+        query: interaction::focus::core::page::focus_navigation_owner::FocusgroupGridQuery,
+    ) -> Option<interaction::focus::core::page::focus_navigation_owner::FocusgroupGridResult> {
         let (_, runtime) = self.Owners()?;
         let layout = runtime.layout.borrow();
         let document = runtime.document.borrow();
-        interaction::adapter::page_focus_navigation::QueryGridFocusgroup(
+        interaction::focus::core::page::focus_navigation_owner::QueryGridFocusgroup(
             document.GetDocument(),
             layout.Output()?,
             root,
@@ -458,6 +465,19 @@ impl FocusNavigationFramePort for ChildFocusServices {
         self.Snap(update);
     }
 }
+impl FrameFocusEmbedder for ChildFocusServices {
+    fn FrameSelectionHost(
+        &self,
+    ) -> Rc<dyn interaction::adapter::page_frame_selection::PageFrameSelectionHost> {
+        super::frame_selection_host::ResidentFrameSelectionHost::Child(
+            &self.frame.upgrade().expect("retained Frame"),
+            &self.runtime.upgrade().expect("retained Document"),
+        )
+    }
+    fn DocumentEvents(&self, identity: u128) -> Option<Rc<dyn FocusDocumentEventTarget>> {
+        NativeFocusFrameTree::Child(&self.frame.upgrade()?).DocumentEvents(identity)
+    }
+}
 impl DocumentFocusLifecycle for ChildFocusServices {
     fn PageFocusTarget(
         &self,
@@ -495,14 +515,6 @@ impl DocumentFocusLifecycle for ChildFocusServices {
     }
     fn UpdateStyleAndLayoutTree(&self) {
         self.Update();
-    }
-    fn FrameSelectionHost(
-        &self,
-    ) -> Rc<dyn interaction::adapter::page_frame_selection::PageFrameSelectionHost> {
-        super::frame_selection_host::ResidentFrameSelectionHost::Child(
-            &self.frame.upgrade().expect("retained Frame"),
-            &self.runtime.upgrade().expect("retained Document"),
-        )
     }
     fn IsLayoutEmbeddedContent(&self, node: u64) -> bool {
         self.Update();
@@ -634,7 +646,7 @@ impl LocalFrame {
                         document,
                         &runtime.editing.selections,
                     );
-                interaction::adapter::page_focus_controller::EnclosingTextControlForSelectionForFocus(document, selection)
+                interaction::editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(document, selection)
             } else {
                 Some(document.Node(document.Root()).Id())
             };
@@ -709,7 +721,7 @@ impl interaction::editing::core::editing::frame_selection::FrameOwnerSelectionSo
             document,
             &self.runtime.editing.selections,
         );
-        interaction::adapter::page_focus_controller::VisibleDOMSelectionCoversDocumentForFocus(
+        interaction::editing::core::editing::editing_position_context::VisibleDOMSelectionCoversDocumentForFocus(
             document, output, selection,
         )
     }
@@ -999,8 +1011,9 @@ impl LocalFrameRuntime {
         assert!(engine.BindFocusNavigation(
             services.clone(),
             services.clone(),
+            services.clone(),
             services,
-            interaction::adapter::page_focus_navigation::FocusNavigationPolicy {
+            interaction::focus::core::page::focus_navigation_owner::FocusNavigationPolicy {
                 tabs_to_links: true,
                 spatial_navigation_enabled: false
             },

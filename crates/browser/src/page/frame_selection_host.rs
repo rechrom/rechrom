@@ -126,7 +126,7 @@ impl ResidentFrameSelectionHost {
             }
             E::NotifyDisplayLock { old, new } => {
                 let mut owner = state.document.borrow_mut();
-                interaction::adapter::page_focus_controller::NotifyDisplayLockForSelectionChangeForFocus(
+                interaction::editing::core::editing::editing_position_context::NotifyDisplayLockForSelectionChangeForFocus(
                     owner.GetDocumentMut(),
                     old,
                     new,
@@ -181,7 +181,7 @@ impl ResidentFrameSelectionHost {
                 let selection = PageMouseFrameGeometry::CurrentSelection(&state);
                 let mut owner = state.document.borrow_mut();
                 let document = owner.GetDocumentMut();
-                if let Some(target) = interaction::adapter::page_focus_controller::EnclosingTextControlForSelectionForFocus(
+                if let Some(target) = interaction::editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
                     document,
                     selection,
                 ) {
@@ -300,7 +300,7 @@ impl FrameSelectionOwners {
             return Default::default();
         };
         let owner = self.Document().borrow();
-        interaction::adapter::page_focus_controller::CaretBoundsForSelectionForFocus(
+        interaction::editing::core::editing::editing_position_context::CaretBoundsForSelectionForFocus(
             owner.GetDocument(),
             output,
             selection,
@@ -355,7 +355,7 @@ impl FrameSelectionOwners {
                     ));
             }
             E::SetPointerCursor => self.page.client.borrow_mut().DidChangeCursor(Cursor::default()),
-            E::NotifyDisplayLock { old, new } => interaction::adapter::page_focus_controller::NotifyDisplayLockForSelectionChangeForFocus(runtime.document.borrow_mut().GetDocumentMut(), old, new),
+            E::NotifyDisplayLock { old, new } => interaction::editing::core::editing::editing_position_context::NotifyDisplayLockForSelectionChangeForFocus(runtime.document.borrow_mut().GetDocumentMut(), old, new),
             E::SetContainsSelectionFocusFlag { owner, contains_focus } => {
                 if let Some(node) = runtime.layout.borrow_mut().SelectionMut().SetContainsSelectionFocusByIdentity(owner.0, contains_focus) {
                     runtime.pending_text_overflow_layout_invalidations.borrow_mut().push(node);
@@ -470,7 +470,7 @@ impl
         if !document.Node(body).IsHTMLElement("body") {
             return None;
         }
-        interaction::adapter::page_focus_controller::SelectionAtFirstPositionInOrBeforeNodeForFocus(
+        interaction::editing::core::editing::editing_position_context::SelectionAtFirstPositionInOrBeforeNodeForFocus(
             document,
             document.Node(body).Id(),
         )
@@ -749,7 +749,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         };
         let owner = state.Document().borrow();
         let document = owner.GetDocument();
-        interaction::adapter::page_focus_controller::EnclosingTextControlForSelectionForFocus(
+        interaction::editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
             document, selection,
         )
         .and_then(|id| document.FindNodeById(id))
@@ -849,7 +849,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         let state = self.Owners()?;
         let forced = {
             let mut owner = state.Document().borrow_mut();
-            interaction::adapter::page_focus_controller::BeginDisplayLockForcedSelectionForFocus(
+            interaction::editing::core::editing::editing_position_context::BeginDisplayLockForcedSelectionForFocus(
                 owner.GetDocumentMut(),
                 selection,
                 false,
@@ -861,7 +861,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
             let layout = state.Layout().borrow();
             let owner = state.Document().borrow();
             layout.Output().and_then(|output| {
-                interaction::adapter::page_focus_controller::VisibleDOMSelectionRootEditableElementForFocus(
+                interaction::editing::core::editing::editing_position_context::VisibleDOMSelectionRootEditableElementForFocus(
                     owner.GetDocument(),
                     output,
                     current_selection,
@@ -869,7 +869,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
             })
         };
         let mut owner = state.Document().borrow_mut();
-        interaction::adapter::page_focus_controller::EndDisplayLockForcedSelectionForFocus(
+        interaction::editing::core::editing::editing_position_context::EndDisplayLockForcedSelectionForFocus(
             owner.GetDocumentMut(),
             forced,
         );
@@ -885,7 +885,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         let layout = state.Layout().borrow();
         let output = layout.Output()?;
         let owner = state.Document().borrow();
-        interaction::adapter::page_focus_controller::CreateVisibleDOMSelectionForFocus(
+        interaction::editing::core::editing::editing_position_context::CreateVisibleDOMSelectionForFocus(
             owner.GetDocument(),
             output,
             selection,
@@ -901,7 +901,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         let layout = state.Layout().borrow();
         let output = layout.Output()?;
         let owner = state.Document().borrow();
-        interaction::adapter::page_focus_controller::VisibleDOMSelectionRootEditableElementForFocus(
+        interaction::editing::core::editing::editing_position_context::VisibleDOMSelectionRootEditableElementForFocus(
             owner.GetDocument(),
             output,
             selection,
@@ -914,7 +914,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
     ) -> Option<u64> {
         let state = self.Owners()?;
         let owner = state.Document().borrow();
-        interaction::adapter::page_focus_controller::VisibleDOMSelectionStartAnchorForFocus(
+        interaction::editing::core::editing::editing_position_context::VisibleDOMSelectionStartAnchorForFocus(
             owner.GetDocument(),
             selection,
         )
@@ -926,7 +926,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
     ) -> Option<layout::editing::DOMSelection> {
         let state = self.Owners()?;
         let owner = state.Document().borrow();
-        interaction::adapter::page_focus_controller::SelectionAtFirstPositionInOrBeforeNodeForFocus(
+        interaction::editing::core::editing::editing_position_context::SelectionAtFirstPositionInOrBeforeNodeForFocus(
             owner.GetDocument(),
             node_id,
         )
@@ -1012,7 +1012,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         let selection = state.CurrentSelection();
         let owner = state.Document().borrow();
         let mut layout = state.Layout().borrow_mut();
-        interaction::adapter::page_focus_controller::CommitLayoutSelectionForFocus(
+        interaction::editing::core::editing::editing_position_context::CommitLayoutSelectionForFocus(
             owner.GetDocument(),
             &mut layout,
             selection,

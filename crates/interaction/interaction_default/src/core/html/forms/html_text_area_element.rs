@@ -516,11 +516,9 @@ impl HTMLTextAreaElement {
     }
 }
 
-// Source: html_text_area_element.cc:893-896.
-pub fn NativeArrowKeyAxes() -> foundation::focusgroup_flags::FocusgroupFlags {
-    use foundation::focusgroup_flags::FocusgroupFlags as F;
-    F::kInline | F::kBlock
-}
+// Source: html_text_area_element.cc:893-896: FocusUnit code
+// (interaction_focus core/html/forms/html_text_area_element.rs).
+pub use interaction_focus::core::html::forms::html_text_area_element::NativeArrowKeyAxes;
 // Source: html_text_area_element.cc:94-102.
 pub fn ComputeLengthForAPIValue(text: &[u16]) -> usize {
     text.len() - text.windows(2).filter(|pair| pair == &&[13, 10]).count()

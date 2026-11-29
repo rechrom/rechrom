@@ -1058,7 +1058,7 @@ impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
     fn IsFocusable(&self, node: u64) -> bool {
         self.Read(|d| {
             d.FindNodeById(node).is_some_and(|index| {
-                super::super::page_element_focusability::PageElementFocusability::new(
+                interaction_focus::core::dom::element_focusability::ElementFocusability::new(
                     d,
                     self.dispatcher.focus_services.layout.as_ref(),
                     self.dispatcher.units.state.borrow().focused_node_id,

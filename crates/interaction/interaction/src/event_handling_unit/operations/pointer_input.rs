@@ -699,7 +699,7 @@ impl TouchEventEnvironment for PagePointerContext<'_, '_, '_> {
 }
 
 struct FocusGeometry<'a>(&'a dyn MouseFrameGeometry);
-impl crate::adapter::page_element_focusability::PageElementFocusLayout for FocusGeometry<'_> {
+impl interaction_focus::core::dom::element_focusability::ElementFocusLayout for FocusGeometry<'_> {
     fn HasLayoutObject(&self, id: u64) -> bool {
         self.0.HasLayoutObject(id)
     }
@@ -742,7 +742,7 @@ impl PointerAdjustmentDOMFacts for PagePointerContext<'_, '_, '_> {
         let Some(index) = d.FindNodeById(id) else {
             return false;
         };
-        crate::adapter::page_element_focusability::PageElementFocusability::new(
+        interaction_focus::core::dom::element_focusability::ElementFocusability::new(
             d,
             &FocusGeometry(self.frame.as_ref()),
             self.dispatcher.units.state.borrow().focused_node_id,

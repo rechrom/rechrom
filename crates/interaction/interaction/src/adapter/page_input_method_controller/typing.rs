@@ -567,7 +567,7 @@ impl interaction_editing::core::editing::commands::undo_step::UndoStepContext<Im
         {
             let control = {
                 let owner = self.0.document.borrow();
-                super::super::page_focus_controller::EnclosingTextControlForSelectionForFocus(
+                interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
                     owner.GetDocument(),
                     Some(DOMSelection {
                         anchor: EditingPosition::new(root, 0),

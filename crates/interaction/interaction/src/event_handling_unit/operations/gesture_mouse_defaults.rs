@@ -239,7 +239,7 @@ impl MousePressDefaultPort<MouseDefaultHit<'_>> for MouseDefaultPorts<'_, '_, '_
     }
     fn SetSequentialFocusNavigationStartingPoint(&self, n: Option<&EventTargetRef>) {
         let id = n.and_then(|n| self.parent.dispatcher.targets.NodeId(n));
-        crate::adapter::page_focus_controller::SetSequentialFocusNavigationStartingPoint(
+        interaction_focus::core::dom::document_focus::SetSequentialFocusNavigationStartingPoint(
             &self.parent.dispatcher.document,
             id,
         )

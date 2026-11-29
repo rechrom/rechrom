@@ -64,12 +64,12 @@ impl FrameEditing {
 
 /// Element::IsFocusable (element.cc:8838-8903) lent to the editing reads
 /// (SelectionHasFocus, FrameCaret::ShouldShowCaret): the Element focus
-/// virtuals live with the DefaultActions/Focus Element range, above
+/// virtuals live with the FocusUnit (`interaction_focus` core/dom), outside
 /// `interaction_editing`.
 pub struct EditingElementFocusability;
 
 struct EditingFocusLayout<'a>(layout::output::LayoutOutput<'a>);
-impl crate::adapter::page_element_focusability::PageElementFocusLayout for EditingFocusLayout<'_> {
+impl interaction_focus::core::dom::element_focusability::ElementFocusLayout for EditingFocusLayout<'_> {
     fn HasLayoutObject(&self, id: u64) -> bool {
         self.0.Node(id).is_some()
     }
@@ -96,7 +96,7 @@ impl interaction_editing::core::editing::editing_position_context::ElementFocusa
         index: usize,
     ) -> bool {
         let layout = EditingFocusLayout(layout);
-        crate::adapter::page_element_focusability::PageElementFocusability::new(
+        interaction_focus::core::dom::element_focusability::ElementFocusability::new(
             document, &layout, focused,
         )
         .IsFocusable(index)

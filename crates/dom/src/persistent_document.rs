@@ -280,6 +280,20 @@ impl DOMInputType {
         )
     }
 
+    // cpp: input_type.cc:937-966 (InputType::IsSteppable's typed switch).
+    pub fn IsSteppable(self) -> bool {
+        matches!(
+            self,
+            Self::kDate
+                | Self::kDateTimeLocal
+                | Self::kMonth
+                | Self::kTime
+                | Self::kWeek
+                | Self::kNumber
+                | Self::kRange
+        )
+    }
+
     // cpp: input_type.cc:368-371; color_input_type.cc:105-107;
     //      range_input_type.cc:145-147; submit_input_type.cc:61-63.
     pub fn SupportsRequired(self) -> bool {

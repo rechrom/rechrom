@@ -2228,6 +2228,8 @@ dependencies = [
  "dom",
  "foundation",
  "interaction_event_dispatch",
+ "layout",
+ "layout_style",
 ]
 
 [[package]]

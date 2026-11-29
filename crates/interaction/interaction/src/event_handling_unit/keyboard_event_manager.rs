@@ -476,7 +476,7 @@ impl<'listener: 'frame, 'frame> KeyboardEditor for PageKeyboardEditor<'listener,
 }
 
 struct PageKeyboardPage {
-    focus: Option<Rc<crate::adapter::page_focus_navigation::PageFocusNavigation>>,
+    focus: Option<Rc<interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation>>,
 }
 impl<'scope> KeyboardPage<'scope> for PageKeyboardPage {
     fn IsFocusedOrMainFrame(&self, _frame: &dyn KeyboardFrame<'scope>) -> bool {
