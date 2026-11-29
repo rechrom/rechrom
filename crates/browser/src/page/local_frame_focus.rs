@@ -1036,6 +1036,8 @@ impl LocalFrameRuntime {
             if let Some(ring) = page.kill_ring.borrow().clone() {
                 engine.SetKillRing(ring);
             }
+            page.interaction_engine
+                .AttachFrame(frame.state.Identity(), engine.clone());
         }
         assert!(self
             .frame_interaction

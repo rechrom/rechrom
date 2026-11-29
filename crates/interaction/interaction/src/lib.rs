@@ -7,6 +7,12 @@
 
 pub mod adapter;
 pub mod core;
+pub mod engine;
+
+pub use engine::{
+    DispatchHost, InteractionEngine, InteractionFrameId, InteractionMutation, NoScriptDispatchHost,
+    TurnScope,
+};
 
 pub use adapter::dom_event::{DomEventListenerQuery, DomEventPaths, DomEventTargets};
 pub use adapter::interaction::{

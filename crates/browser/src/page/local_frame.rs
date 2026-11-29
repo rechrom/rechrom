@@ -1114,6 +1114,9 @@ impl LocalFrameDomain {
         self.focus_frames
             .borrow_mut()
             .remove(&frame.state.Identity());
+        if let Some(page) = self.page.upgrade() {
+            page.interaction_engine.DetachFrame(&frame.state.Identity());
+        }
     }
 }
 impl LocalFrame {

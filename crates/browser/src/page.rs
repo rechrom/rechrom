@@ -1000,6 +1000,9 @@ struct PageState {
     popup_tasks: popup_tasks::PagePopupTasks,
     popup_interaction: RefCell<Weak<PageInteraction>>,
     popup_source_interaction: RefCell<Option<interaction::Interaction<'static>>>,
+    /// The Page's one interaction engine; frames attach as their documents
+    /// install (crates/interaction/README.md, step B2).
+    interaction_engine: interaction::InteractionEngine,
     document_loader_owners: RefCell<Option<loader::LoaderDocumentOwners>>,
     document: Rc<DocumentEngine>,
     style_engine: RefCell<style::StyleEngine>,
@@ -2870,6 +2873,7 @@ impl PageState {
             pending_form_submissions: Default::default(),
             popup_interaction: Default::default(),
             popup_source_interaction: Default::default(),
+            interaction_engine: Default::default(),
             document,
             style_engine: RefCell::new(style_engine),
             style_font_metrics,
@@ -6810,6 +6814,28 @@ impl Page {
         self.DispatchInputWithoutLifecyclePacket(input, None)
     }
 
+    /// One root-frame engine turn for a Page without a script realm: the
+    /// frame's own listeners are in scope.
+    fn AdvanceRootInteractionWithoutScript(
+        &self,
+        mutation: interaction::InteractionMutation<'_>,
+        fragments: PaintFragmentCursor<'_>,
+    ) -> Result<interaction::InteractionResult, interaction::adapter::native_interaction::InteractionError>
+    {
+        let root = self.state.local_frames.get().expect("Page LocalFrame domain").root;
+        self.state.interaction_engine.Advance(
+            &root,
+            mutation,
+            interaction::TurnScope {
+                document: &self.state.document.Handle(),
+                fragments: Some(interaction::adapter::interaction::InteractionFragmentSource::new(
+                    fragments,
+                    &paint_skia::path_hit_test::SkiaPathHitTestFactory,
+                )),
+            },
+            &mut interaction::NoScriptDispatchHost,
+        )
+    }
     fn RecomputeMouseHoverStateWithoutLifecycle(&mut self) -> io::Result<()> {
         self.EnsureInteractionScrollOwners();
         let frame = self
@@ -6820,15 +6846,11 @@ impl Page {
         if let Some(scripts) = &mut self.scripts {
             scripts.RecomputeMouseHoverState(fragments)?;
         } else {
-            self.interaction
-                .RecomputeMouseHoverState(
-                    &self.state.document.Handle(),
-                    interaction::adapter::interaction::InteractionFragmentSource::new(
-                        fragments,
-                        &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-                    ),
-                )
-                .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))?;
+            self.AdvanceRootInteractionWithoutScript(
+                interaction::InteractionMutation::RecomputeMouseHoverState,
+                fragments,
+            )
+            .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))?;
             self.state
                 .CompleteFormSubmissions(&self.interaction, &self.state.document.Handle());
         }
@@ -6931,26 +6953,13 @@ impl Page {
         let result = if let Some(scripts) = &mut self.scripts {
             scripts.Dispatch(&routed_input, fragments, packet)?
         } else {
-            let result = if let Some(packet) = packet {
-                self.interaction.TryDispatchPacket(
-                    &routed_input,
-                    &self.state.document.Handle(),
-                    interaction::adapter::interaction::InteractionFragmentSource::new(
-                        fragments,
-                        &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-                    ),
+            let result = self.AdvanceRootInteractionWithoutScript(
+                interaction::InteractionMutation::Input {
+                    input: &routed_input,
                     packet,
-                )
-            } else {
-                self.interaction.TryDispatch(
-                    &routed_input,
-                    &self.state.document.Handle(),
-                    interaction::adapter::interaction::InteractionFragmentSource::new(
-                        fragments,
-                        &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-                    ),
-                )
-            };
+                },
+                fragments,
+            );
             let result =
                 result.map_err(|error| io::Error::other(format!("native input: {error:?}")))?;
             self.state

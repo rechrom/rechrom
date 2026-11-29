@@ -56,6 +56,57 @@ pub(super) enum PageInteractionTask {
     },
 }
 
+impl PageInteractionTask {
+    /// Runs this task through `advance` when it is an interaction task (the
+    /// engine owns its body). Page tasks (layout-shift timer, closure tasks,
+    /// child scrollbar routing) come back unchanged.
+    pub(super) fn AdvanceInteraction(
+        self,
+        advance: &mut dyn FnMut(
+            interaction::InteractionMutation<'_>,
+        ) -> Result<
+            interaction::InteractionResult,
+            interaction::adapter::native_interaction::InteractionError,
+        >,
+    ) -> Result<io::Result<()>, Self> {
+        use interaction::InteractionMutation as M;
+        let result = match self {
+            PageInteractionTask::EventHandler { task, .. } => advance(M::EventHandlerTimer(&task)),
+            PageInteractionTask::SelectionAutoscroll(now) => advance(M::SelectionAutoscroll(now)),
+            PageInteractionTask::DirectoryFilesChosen { target, files } => {
+                advance(M::DirectoryFilesChosen {
+                    node: target,
+                    files,
+                })
+            }
+            PageInteractionTask::SystemDragTarget {
+                event,
+                action,
+                result,
+            } => advance(M::DragTarget {
+                event: &event,
+                action: &action,
+                result: &result,
+            }),
+            PageInteractionTask::SystemDragEnd { event, operation } => {
+                advance(M::DragSourceEnded {
+                    event: &event,
+                    operation,
+                })
+            }
+            PageInteractionTask::Popup(task) => advance(M::PopupTask(task)),
+            PageInteractionTask::Gesture(task) => advance(M::GestureTimer(task)),
+            PageInteractionTask::Scrollbar(task) => advance(M::ScrollbarTimer(task)),
+            task @ (PageInteractionTask::LayoutShiftInputTimer
+            | PageInteractionTask::FormRestore(_)
+            | PageInteractionTask::FormNavigation(_)
+            | PageInteractionTask::AnchorNavigation(_)
+            | PageInteractionTask::ChildScrollbar { .. }) => return Err(task),
+        };
+        Ok(result.map(|_| ()).map_err(io::Error::other))
+    }
+}
+
 pub(super) fn PopupMutationError(error: PointerDomError) -> dom::dom_mutation::DOMMutationError {
     // Preserve the native diagnostic while the established DOM mutation ABI
     // carries its static DOMException message to the script binding.
@@ -495,10 +546,16 @@ impl Page {
                         .Frame(*frame)
                         .is_some_and(|owner| owner.generation.get() == *document_generation)
                     {
-                        if let Some(result) = domain.WithInputListeners(*frame, |engine, _| {
-                            engine.RunEventHandlerTimer(timer)
-                        }) {
-                            result.map_err(io::Error::other)?;
+                        match domain.AdvanceInteraction(
+                            *frame,
+                            interaction::InteractionMutation::EventHandlerTimer(timer),
+                        ) {
+                            // The frame's Window went away before the timer ran.
+                            Ok(_)
+                            | Err(
+                                interaction::adapter::native_interaction::InteractionError::DetachedFrame,
+                            ) => {}
+                            Err(error) => return Err(io::Error::other(error)),
                         }
                     }
                     return Ok(true);
@@ -523,64 +580,32 @@ impl Page {
             if let Some(scripts) = &mut self.scripts {
                 scripts.RunInteractionTask(task.task)?;
             } else {
-                match task.task {
-                    PageInteractionTask::LayoutShiftInputTimer => {
-                        unreachable!("empty timer callback routed above")
-                    }
-                    PageInteractionTask::EventHandler { task, .. } => self
-                        .interaction
-                        .RunEventHandlerTimer(&task)
-                        .map_err(io::Error::other)?,
-                    PageInteractionTask::ChildScrollbar { .. } => {
-                        unreachable!("child task routed above")
-                    }
-                    PageInteractionTask::FormRestore(task)
-                    | PageInteractionTask::FormNavigation(task)
-                    | PageInteractionTask::AnchorNavigation(task) => {
+                let root = self.state.local_frames.get().unwrap().root;
+                let document = self.state.document.Handle();
+                let engine = &self.state.interaction_engine;
+                let ran = task.task.AdvanceInteraction(&mut |mutation| {
+                    engine.Advance(
+                        &root,
+                        mutation,
+                        interaction::TurnScope {
+                            document: &document,
+                            fragments: None,
+                        },
+                        &mut interaction::NoScriptDispatchHost,
+                    )
+                });
+                match ran {
+                    Ok(result) => result?,
+                    Err(
+                        PageInteractionTask::FormRestore(task)
+                        | PageInteractionTask::FormNavigation(task)
+                        | PageInteractionTask::AnchorNavigation(task),
+                    ) => {
                         if let Some(task) = task.borrow_mut().take() {
                             task();
                         }
                     }
-                    PageInteractionTask::SelectionAutoscroll(now) => self
-                        .interaction
-                        .AnimateSelectionAutoscroll(&self.state.document.Handle(), now)
-                        .map_err(io::Error::other)?,
-                    PageInteractionTask::DirectoryFilesChosen { target, files } => {
-                        self.interaction.DirectoryFilesChosen(
-                            &self.state.document.Handle(),
-                            target,
-                            files,
-                        );
-                    }
-                    PageInteractionTask::SystemDragTarget {
-                        event,
-                        action,
-                        result,
-                    } => {
-                        let operation = self
-                            .interaction
-                            .HandleTargetDrag(&self.state.document.Handle(), &event, &action)
-                            .map_err(io::Error::other)?;
-                        result.set(Some(operation));
-                    }
-                    PageInteractionTask::SystemDragEnd { event, operation } => {
-                        self.interaction.DragSourceEndedAt(
-                            &self.state.document.Handle(),
-                            &event,
-                            operation,
-                        );
-                    }
-                    PageInteractionTask::Popup(task) => self
-                        .interaction
-                        .RunPopupTask(&self.state.document.Handle(), task)
-                        .map_err(|error| io::Error::other(error.to_string()))?,
-                    PageInteractionTask::Gesture(task) => self
-                        .interaction
-                        .RunGestureTimerTask(&self.state.document.Handle(), task)
-                        .map_err(io::Error::other)?,
-                    PageInteractionTask::Scrollbar(task) => {
-                        self.interaction.RunScrollbarTimerTask(task)?
-                    }
+                    Err(_) => unreachable!("layout-shift and child tasks routed above"),
                 }
             }
             return Ok(true);

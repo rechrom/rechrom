@@ -616,69 +616,89 @@ impl PageScripts {
         task: super::popup_tasks::PageInteractionTask,
     ) -> io::Result<()> {
         self.ScheduleCustomElementBackupReactions();
+        let mut failure = None;
+        let ran = task.AdvanceInteraction(&mut |mutation| {
+            self.AdvanceRootInteraction(mutation, None)
+                .unwrap_or_else(|error| {
+                    let message = error.to_string();
+                    failure = Some(error);
+                    Err(interaction::adapter::native_interaction::InteractionError::SourceInput(
+                        message,
+                    ))
+                })
+        });
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        match ran {
+            Ok(result) => result,
+            Err(
+                super::popup_tasks::PageInteractionTask::FormRestore(task)
+                | super::popup_tasks::PageInteractionTask::FormNavigation(task)
+                | super::popup_tasks::PageInteractionTask::AnchorNavigation(task),
+            ) => self.RunInteractionClosureTask(task),
+            Err(super::popup_tasks::PageInteractionTask::LayoutShiftInputTimer) => Ok(()),
+            Err(_) => unreachable!("child task routed by Page"),
+        }
+    }
+    /// A Page closure task (form restore, form or anchor navigation) runs in
+    /// the Window invocation with this realm's listeners in scope.
+    fn RunInteractionClosureTask(
+        &mut self,
+        task: Rc<RefCell<Option<Box<dyn FnOnce()>>>>,
+    ) -> io::Result<()> {
         let interaction = self.owners.interaction.clone();
         let realm = self.script.borrow().Realm().clone();
-        let mut task = Some(task);
+        let mut script = self.script.borrow_mut();
+        let invocation = script.RuntimeMut().WithHostRuntime(&realm, &mut |runtime| {
+            interaction.WithScriptRuntime(runtime, |scoped| {
+                if let Some(task) = task.borrow_mut().take() {
+                    task();
+                }
+                interaction.CompleteFormSubmissions(scoped);
+            });
+        });
+        drop(script);
+        self.Checkpoint();
+        invocation.map_err(|error| io::Error::other(error.message))
+    }
+    /// One root-frame engine turn inside this Window's invocation, followed
+    /// by the task-end microtask checkpoint.
+    fn AdvanceRootInteraction(
+        &mut self,
+        mutation: ::interaction::InteractionMutation<'_>,
+        fragments: Option<interaction::adapter::interaction::InteractionFragmentSource<'_>>,
+    ) -> io::Result<
+        Result<::interaction::InteractionResult, interaction::adapter::native_interaction::InteractionError>,
+    > {
+        let interaction = self.owners.interaction.clone();
+        let state = self.owners.state.clone();
+        let root = state.local_frames.get().expect("Page LocalFrame domain").root;
+        let document = self.owners.document.Handle();
+        let realm = self.script.borrow().Realm().clone();
+        let mut mutation = Some(mutation);
+        let mut fragments = fragments;
         let mut result = None;
         let mut script = self.script.borrow_mut();
         let invocation = script.RuntimeMut().WithHostRuntime(&realm, &mut |runtime| {
-            result = Some(interaction.WithScriptRuntime(runtime, |scoped| {
-                let result = match task.take().expect("one popup task invocation") {
-                    super::popup_tasks::PageInteractionTask::LayoutShiftInputTimer => Ok(()),
-                    super::popup_tasks::PageInteractionTask::EventHandler { task, .. } => {
-                        scoped.RunEventHandlerTimer(&task).map_err(io::Error::other)
-                    }
-                    super::popup_tasks::PageInteractionTask::ChildScrollbar { .. } => {
-                        unreachable!("child task routed by Page")
-                    }
-                    super::popup_tasks::PageInteractionTask::FormRestore(task)
-                    | super::popup_tasks::PageInteractionTask::FormNavigation(task)
-                    | super::popup_tasks::PageInteractionTask::AnchorNavigation(task) => {
-                        if let Some(task) = task.borrow_mut().take() {
-                            task();
-                        }
-                        Ok(())
-                    }
-                    super::popup_tasks::PageInteractionTask::SelectionAutoscroll(now) => scoped
-                        .AnimateSelectionAutoscroll(&self.owners.document.Handle(), now)
-                        .map_err(io::Error::other),
-                    super::popup_tasks::PageInteractionTask::DirectoryFilesChosen {
-                        target,
-                        files,
-                    } => {
-                        scoped.DirectoryFilesChosen(&self.owners.document.Handle(), target, files);
-                        Ok(())
-                    }
-                    super::popup_tasks::PageInteractionTask::SystemDragTarget {
-                        event,
-                        action,
-                        result,
-                    } => scoped
-                        .HandleTargetDrag(&self.owners.document.Handle(), &event, &action)
-                        .map(|operation| result.set(Some(operation)))
-                        .map_err(io::Error::other),
-                    super::popup_tasks::PageInteractionTask::SystemDragEnd { event, operation } => {
-                        scoped.DragSourceEndedAt(&self.owners.document.Handle(), &event, operation);
-                        Ok(())
-                    }
-                    super::popup_tasks::PageInteractionTask::Popup(task) => scoped
-                        .RunPopupTask(&self.owners.document.Handle(), task)
-                        .map_err(|error| io::Error::other(error.to_string())),
-                    super::popup_tasks::PageInteractionTask::Gesture(task) => scoped
-                        .RunGestureTimerTask(&self.owners.document.Handle(), task)
-                        .map_err(io::Error::other),
-                    super::popup_tasks::PageInteractionTask::Scrollbar(task) => {
-                        scoped.RunScrollbarTimerTask(task)
-                    }
-                };
-                interaction.CompleteFormSubmissions(scoped);
-                result
-            }));
+            let mut host = RootScriptDispatchHost {
+                interaction: &interaction,
+                runtime,
+            };
+            result = Some(state.interaction_engine.Advance(
+                &root,
+                mutation.take().expect("one interaction turn"),
+                ::interaction::TurnScope {
+                    document: &document,
+                    fragments: fragments.take(),
+                },
+                &mut host,
+            ));
         });
         drop(script);
         self.Checkpoint();
         invocation.map_err(|error| io::Error::other(error.message))?;
-        result.expect("popup task runs in its Window invocation")
+        Ok(result.expect("interaction turn runs in its Window invocation"))
     }
     // cpp: browser/browser.cc:922-929
     pub(super) fn ApplyMutation(&mut self, mutation: PageMutation) -> io::Result<()> {
@@ -723,71 +743,50 @@ impl PageScripts {
         fragments: PaintFragmentCursor<'_>,
         packet: Option<interaction::frame_aligned_input_queue::BorrowedInputPacket<'_>>,
     ) -> io::Result<::interaction::InteractionResult> {
-        let interaction = self.owners.interaction.clone();
-        let realm = self.script.borrow().Realm().clone();
-        let mut fragments = Some(
-            interaction::adapter::interaction::InteractionFragmentSource::new(
+        self.AdvanceRootInteraction(
+            ::interaction::InteractionMutation::Input { input, packet },
+            Some(interaction::adapter::interaction::InteractionFragmentSource::new(
                 fragments,
                 &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-            ),
-        );
-        let mut packet = packet;
-        let mut result = None;
-        let mut script = self.script.borrow_mut();
-        let invocation = script.RuntimeMut().WithHostRuntime(&realm, &mut |runtime| {
-            result = Some(interaction.WithScriptRuntime(runtime, |engine| {
-                let fragments = fragments.take().expect("one input dispatch invocation");
-                let result = if let Some(packet) = packet.take() {
-                    engine.TryDispatchPacket(
-                        input,
-                        &self.owners.document.Handle(),
-                        fragments,
-                        packet,
-                    )
-                } else {
-                    engine.TryDispatch(input, &self.owners.document.Handle(), fragments)
-                };
-                interaction.CompleteFormSubmissions(engine);
-                result
-            }));
-        });
-        drop(script);
-        self.Checkpoint();
-        invocation.map_err(|error| io::Error::other(error.message))?;
-        result
-            .expect("input dispatch runs in its Window invocation")
-            .map_err(|error| io::Error::other(format!("native input: {error:?}")))
+            )),
+        )?
+        .map_err(|error| io::Error::other(format!("native input: {error:?}")))
     }
 
     pub(super) fn RecomputeMouseHoverState(
         &mut self,
         fragments: PaintFragmentCursor<'_>,
     ) -> io::Result<()> {
-        let interaction = self.owners.interaction.clone();
-        let realm = self.script.borrow().Realm().clone();
-        let mut fragments = Some(
-            interaction::adapter::interaction::InteractionFragmentSource::new(
+        self.AdvanceRootInteraction(
+            ::interaction::InteractionMutation::RecomputeMouseHoverState,
+            Some(interaction::adapter::interaction::InteractionFragmentSource::new(
                 fragments,
                 &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-            ),
-        );
-        let mut result = None;
-        let mut script = self.script.borrow_mut();
-        let invocation = script.RuntimeMut().WithHostRuntime(&realm, &mut |runtime| {
-            result = Some(interaction.WithScriptRuntime(runtime, |engine| {
-                let result = engine.RecomputeMouseHoverState(
-                    &self.owners.document.Handle(),
-                    fragments.take().expect("one synthetic hover invocation"),
-                );
-                interaction.CompleteFormSubmissions(engine);
-                result
-            }));
+            )),
+        )?
+        .map(|_| ())
+        .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))
+    }
+}
+
+/// `DispatchHost` for the root Window: the turn runs with this realm's DOM
+/// listeners in scope, and the form submissions it prepared complete before
+/// the invocation ends.
+struct RootScriptDispatchHost<'a, 'r> {
+    interaction: &'a crate::interaction_services::PageInteraction,
+    runtime: &'a mut (dyn JavaScriptHostRuntime + 'r),
+}
+
+impl ::interaction::DispatchHost for RootScriptDispatchHost<'_, '_> {
+    fn RunWithListeners(
+        &mut self,
+        _frame: &::interaction::Interaction<'static>,
+        turn: &mut dyn FnMut(&::interaction::Interaction<'_>),
+    ) {
+        let interaction = self.interaction;
+        interaction.WithScriptRuntime(self.runtime, |scoped| {
+            turn(scoped);
+            interaction.CompleteFormSubmissions(scoped);
         });
-        drop(script);
-        self.Checkpoint();
-        invocation.map_err(|error| io::Error::other(error.message))?;
-        result
-            .expect("synthetic hover runs in its Window invocation")
-            .map_err(|error| io::Error::other(format!("native synthetic hover: {error:?}")))
     }
 }

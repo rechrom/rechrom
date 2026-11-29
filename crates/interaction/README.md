@@ -1,12 +1,22 @@
 # `interaction`: InteractionEngine
 
 `interaction` is the Page-facing interaction engine. Each Page owns one
-`InteractionEngine`. Host input goes in as `InteractionMutation`; everything
-that leaves comes out as `InteractionOutputs` (effects, `DOMMutation`,
-`InteractionStateMutation`, compositor tasks). The one injected service is
-`DispatchHost`: the two things Blink runs synchronously outside interaction in
-the middle of a turn, DOM event listeners (V8) and the document lifecycle
-(`Document::UpdateStyleAndLayout`, before hit testing and focus navigation).
+`InteractionEngine`. Host input and script commands go in as
+`InteractionMutation`. The one injected service is `DispatchHost`, which
+carries everything Blink does synchronously outside interaction in the middle
+of a turn:
+
+- DOM event listeners (V8);
+- the document lifecycle (`Document::UpdateStyleAndLayout`, before hit testing
+  and focus navigation);
+- every output (`InteractionOutput`: `DOMMutation`, `InteractionStateMutation`,
+  effects), delivered the moment it is emitted, in emission order.
+
+Outputs are not collected for the end of the turn. A listener that runs next
+must see the DOM change the previous step made, and some effects
+(`SignalCloseWatchers`) re-enter the engine; buffering would break Chromium's
+order (AGENTS.md: never buffer synchronous DOM effects past listener
+reentry).
 
 Inside, the engine is made of eight **units**. A unit is a real entity, not a
 folder:
@@ -28,7 +38,7 @@ LEGEND  ◆ Rechrom unit / class: owns and wires, no algorithms
         ◇ Chromium virtual interface or engine edge
         ──▶ call through cx.units.<unit>.<method>    ┄┄▶ Chromium observer / virtual (upward)
 
-                         InteractionMutation                    InteractionOutputs
+                         InteractionMutation                 InteractionOutput (sync)
                                  │                                      ▲
 ╔════════════════════════ ◆ InteractionEngine (crate interaction) ══════╪═════════════════════════╗
 ║   owns units by value · cx per call · fans DOM lifecycle out to all units                       ║
@@ -65,7 +75,7 @@ Rules:
 4. Nothing calls up, except through a Chromium interface:
    EventDispatch ┄▶ DefaultActions (`Node::DefaultEventHandler`, a Blink
    virtual) and Focus ┄▶ Editing (`FocusChangedObserver`).
-5. Nothing leaves the engine except through `OutputUnit` → `InteractionOutputs`.
+5. Nothing leaves the engine except through `OutputUnit` → `DispatchHost`, synchronously.
 6. Inside a unit, Chromium classes hold concrete `Rc<Class>` members (Blink's
    `Member<>`). `dyn` appears only at unit inputs and at Chromium's own virtual
    families (`InputType`, `SelectType`, `ScrollableArea`, `ChromeClient`,
@@ -83,7 +93,7 @@ Rules:
 | `ScrollingUnit` (`interaction_scrolling`) | L2 | wheel latch; gesture scroll chain; `ScrollManager`, `MouseWheelEventManager`, `EventHandlerRegistry` | at most one active gesture scroll; registry counts match live listeners; one ack per compositor wheel | `HandleWheelEvent`, `HandleGestureScrollEvent`, `LogicalScroll`, `HasBlockingWheelListener` | HitTesting, EventDispatch, Output |
 | `EventDispatchUnit` (`interaction_event_dispatch`) | L3 | in-flight event stack and per-event dispatch flags (listener lists live on DOM EventTargets) | an event is never dispatched twice at once; listeners run only via `DispatchHost`; defaults run after listeners, in path order | `DispatchEvent`, `DispatchSimulatedClick` | `◇ DispatchHost`, `┄▶ DefaultActions` |
 | `HitTestingUnit` (`interaction_hit_testing`) | L3 | `HitTestCache` and its layout generation | read-only over Layout; results valid only for the current layout generation | `HitTestResultAtLocation`, `SelectCursor`, `PositionForPoint`, `AdjustTouchTarget` | none (leaf) |
-| `OutputUnit` (`interaction_output`) | L3 | `InteractionChromeClient` (◇ ChromeClient), `InteractionFrameClient` (◇ LocalFrameClient), `OutputSink` | empty at the start of every Advance; drained in emission order | `SetCursor`, `OpenPopupMenu`, `ShowValidationMessage`, `StartDragging`, `StartAutoscroll`, `BeginNavigation`, `SubmitForm`, `PushDOMMutation`, `PushStateMutation`, `PostToCompositor` | none (leaf) |
+| `OutputUnit` (`interaction_output`) | L3 | `InteractionChromeClient` (◇ ChromeClient), `InteractionFrameClient` (◇ LocalFrameClient), `OutputSink` | emits each output to `DispatchHost` immediately, in order; holds none across a call | `SetCursor`, `OpenPopupMenu`, `ShowValidationMessage`, `StartDragging`, `StartAutoscroll`, `BeginNavigation`, `SubmitForm`, `PushDOMMutation`, `PushStateMutation`, `PostToCompositor` | none (leaf) |
 
 `interaction_input` holds values only (the WebInputEvent family, `TimeTicks`,
 `MainThreadEventQueue` tasks) and the `OutputUnitInput` trait, so every unit
@@ -142,11 +152,11 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 |---|---|---|
 | — | Design (this file) | done |
 | — | Crate names: facade at `crates/interaction/interaction`; `interaction_hit_testing`, `interaction_event_dispatch`, `interaction_scrolling` | done |
-| **A1** | `cargo check` the crate renames | |
+| **A1** | `cargo check` the crate renames | done |
 | **A2** | Headless interaction matrix (click, typing, Tab focus, `<select>`, checkbox/radio, label click, form submit and validation, link navigation, wheel scroll, hover cursor); record results on the pre-refactor binary | |
-| **B1** | Skeleton: `InteractionEngine`, `InteractionUnits`, `InteractionCx`, `TurnScope`, `InteractionMutation`, `InteractionOutputs`, `DispatchHost` (listeners + `UpdateStyleAndLayout`) | |
-| **B2** | Page owns one `InteractionEngine` and calls `Advance`, which still delegates to the current adapter; `RouteInteractionEffects` replaces Page's scattered output handling | |
-| **C1** | `OutputUnit` (new crate `interaction_output`): `InteractionChromeClient` (Blink ChromeClient tooltip/mouse-over logic, moved out of Page), `InteractionFrameClient`, `OutputSink`; delete Page `PageEventHandlerChromeClient`, `ValidationMessageClient`, `FormNavigationPreparation` impls | |
+| **B1** | Skeleton: `InteractionEngine`, `InteractionUnits`, `InteractionCx`, `TurnScope`, `InteractionMutation`, `DispatchHost` (listeners, `UpdateStyleAndLayout`, synchronous `InteractionOutput`) | done |
+| **B2** | Page owns one `InteractionEngine`; root and child frames attach as their documents install and detach with the frame. Input, hover recompute, EventHandler/gesture/scrollbar timers and the popup, drag, autoscroll and directory tasks all run through `Advance` with one of three `DispatchHost`s (no script, root Window, child frame), replacing the three duplicated realm-entry blocks and the two copies of the task match. Output routing moves with C1 | done |
+| **C1** | `OutputUnit` (new crate `interaction_output`): `InteractionChromeClient` (Blink ChromeClient tooltip/mouse-over logic, moved out of Page), `InteractionFrameClient`, `OutputSink`; Page `RouteInteractionEffects` replaces the per-frame output closures (`ApplyInteractionOutput`, `InstallFrameInteraction`, `interaction_services`); delete Page `PageEventHandlerChromeClient`, `ValidationMessageClient`, `FormNavigationPreparation` impls | |
 | **C2** | `HitTestingUnit`: `HitTestCache`, cursor selection; delete `resident_hit_metadata`, `page_pointer_hit_test`, `page_cursor`, Page `SelectNativeCursor`, `EventClock` impl | |
 | **C3** | `EventDispatchUnit`: one `EventDispatcher` with its in-flight stack; delete `PageDispatchPorts`, `PageSimulatedClickPorts`, `SyntheticEventDispatcher` closures | |
 | **C4** | `FocusUnit` (split crate `interaction_focus`): one `FocusController`; delete its five per-call constructions, `page_focus_*`, `page_mouse_focus`, Page `FocusNavigationLayout` | |

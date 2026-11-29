@@ -187,6 +187,12 @@ pub(super) fn InstallRootDocumentInteraction(
     *state.popup_source_interaction.borrow_mut() = Some(interaction.clone());
     {
         let domain = state.local_frames.get().expect("native FrameTree");
+        state
+            .interaction_engine
+            .AttachFrame(domain.root, interaction.clone());
+    }
+    {
+        let domain = state.local_frames.get().expect("native FrameTree");
         interaction.SetEventHandlerEmbedding(
             &state.document.Handle(),
             native_event_handler_host::NativeEventHandlerEmbedding::new(domain, domain.root),

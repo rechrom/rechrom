@@ -737,6 +737,34 @@ impl LocalFrameDomain {
         invocation.unwrap_or_else(|error| std::panic::panic_any(error));
         result
     }
+    /// Runs one engine turn for `token` with that frame's listeners in scope.
+    pub(super) fn AdvanceInteraction(
+        &self,
+        token: u64,
+        mutation: interaction::InteractionMutation<'_>,
+    ) -> Result<interaction::InteractionResult, interaction::adapter::native_interaction::InteractionError>
+    {
+        let page = self
+            .page
+            .upgrade()
+            .ok_or(interaction::adapter::native_interaction::InteractionError::DetachedFrame)?;
+        let document = self
+            .Document(token)
+            .ok_or(interaction::adapter::native_interaction::InteractionError::DetachedFrame)?
+            .Handle();
+        page.interaction_engine.Advance(
+            &token,
+            mutation,
+            interaction::TurnScope {
+                document: &document,
+                fragments: None,
+            },
+            &mut FrameDispatchHost {
+                domain: self,
+                token,
+            },
+        )
+    }
     /// Complete explicit document effects after the root EventHandler has
     /// synchronously routed input. This lends the originating realm only;
     /// target selection and event/default processing stay in Interaction.
@@ -833,5 +861,23 @@ impl LocalFrameDomain {
             }
         }
         requested
+    }
+}
+
+/// `DispatchHost` for one LocalFrame: enters the frame's Window realm so its
+/// DOM listeners are in scope for the whole turn.
+pub(super) struct FrameDispatchHost<'a> {
+    pub(super) domain: &'a LocalFrameDomain,
+    pub(super) token: u64,
+}
+
+impl interaction::DispatchHost for FrameDispatchHost<'_> {
+    fn RunWithListeners(
+        &mut self,
+        _frame: &interaction::Interaction<'static>,
+        turn: &mut dyn FnMut(&interaction::Interaction<'_>),
+    ) {
+        self.domain
+            .WithInputListeners(self.token, |scoped, _| turn(scoped));
     }
 }
