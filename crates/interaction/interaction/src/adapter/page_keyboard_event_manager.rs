@@ -36,7 +36,6 @@ use interaction_scrolling::core::input::scroll_manager::{ScrollManager, ScrollNo
 use super::{
     dom_event::DomEventTargets,
     event::EventTargetResolver,
-    input_event::KeyEvent,
     interaction_contract::{InteractionDocument, ReadNode},
     page_event_dispatcher::{DispatchEventResult as PageDispatchEventResult, EventDispatcher},
     LocalFrameScrollOwners,
@@ -466,9 +465,8 @@ impl PageKeyboardDocumentServices for PageKeyboardDocumentServicesForDispatch<'_
 /// Other commands continue through their existing default-action owners.
 struct PageKeyboardEditor<'listener, 'frame> {
     dispatcher: EventDispatcher<'listener, 'frame>,
-    edit_commands: RefCell<
-        Vec<interaction_editing::core::editing::commands::editor_command_table::EditingCommandType>,
-    >,
+    /// The member's pending edit commands of the current KeyEvent.
+    edit_commands: PendingEditCommands,
     error: Rc<RefCell<Option<&'static str>>>,
 }
 impl<'listener: 'frame, 'frame> KeyboardEditor for PageKeyboardEditor<'listener, 'frame> {
@@ -585,10 +583,15 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
     }
 }
 
-struct KeyboardDefaultBinding<'dispatcher, 'listener, 'frame> {
-    dispatcher: &'dispatcher EventDispatcher<'listener, 'frame>,
-    previous: Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>>,
-}
+/// The Editor's pending edit commands of the key being handled
+/// (WebFrameWidgetImpl::edit_commands_, web_frame_widget_impl.cc:4164-4185):
+/// set for one KeyEvent and consumed once by Editor::HandleKeyboardEvent,
+/// which may run in Node::DefaultEventHandler during that KeyEvent.
+type PendingEditCommands = Rc<
+    RefCell<
+        Vec<interaction_editing::core::editing::commands::editor_command_table::EditingCommandType>,
+    >,
+>;
 
 /// Blink's KeyboardEventManager member of EventHandler
 /// (keyboard_event_manager_), constructed once per frame over the frame's
@@ -599,6 +602,7 @@ struct KeyboardDefaultBinding<'dispatcher, 'listener, 'frame> {
 pub struct FrameKeyboardEventManager {
     identity: Rc<()>,
     owners: super::source_input_managers::ResidentCursorOwners,
+    edit_commands: PendingEditCommands,
     error: Rc<RefCell<Option<&'static str>>>,
 }
 
@@ -609,7 +613,14 @@ struct KeyboardCall<'scope> {
     manager: Rc<KeyboardEventManager<'scope>>,
     document: Rc<PageKeyboardDocument<'scope>>,
     nodes: Rc<super::page_event_handler_frame::PageEventHandlerNodes>,
-    mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
+}
+
+/// Clears the KeyEvent's pending edit commands when it returns.
+struct PendingEditCommandsScope<'a>(&'a PendingEditCommands);
+impl Drop for PendingEditCommandsScope<'_> {
+    fn drop(&mut self) {
+        self.0.borrow_mut().clear();
+    }
 }
 
 impl FrameKeyboardEventManager {
@@ -620,20 +631,15 @@ impl FrameKeyboardEventManager {
         Self {
             identity,
             owners: owners.clone(),
+            edit_commands: Default::default(),
             error: Rc::new(RefCell::new(None)),
         }
     }
     pub(crate) fn Finish(&self) -> Result<(), &'static str> {
         self.error.borrow_mut().take().map_or(Ok(()), Err)
     }
-    /// The translated manager over the frame's dispatcher for this call. The
-    /// current key's edit commands go only to the KeyEvent call that runs its
-    /// keypress (Editor::HandleKeyboardEvent consumes them once).
-    fn Call<'scope>(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-        key_event: bool,
-    ) -> KeyboardCall<'scope> {
+    /// The translated manager over the frame's dispatcher for this call.
+    fn Call<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> KeyboardCall<'scope> {
         let binding = turn.Binding();
         let services = super::page_event_dispatcher::gesture_input::event_handler_managers::FrameCallServices::Bind(
             turn,
@@ -668,12 +674,7 @@ impl FrameKeyboardEventManager {
             }),
             editor: PageKeyboardEditor {
                 dispatcher: dispatcher.clone(),
-                edit_commands: RefCell::new(
-                    current_key
-                        .filter(|_| key_event)
-                        .map(|(host, _)| host.edit_commands.clone())
-                        .unwrap_or_default(),
-                ),
+                edit_commands: self.edit_commands.clone(),
                 error: self.error.clone(),
             },
             effects: scroll.ScrollEffects(),
@@ -691,7 +692,6 @@ impl FrameKeyboardEventManager {
             manager,
             document,
             nodes: services.nodes,
-            mouse: self.owners.mouse.clone(),
         }
     }
 }
@@ -701,38 +701,24 @@ impl FrameKeyboardEventManager {
         self.owners.keyboard.is_handling_key_event()
     }
     pub fn HandleAccessKey<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebKeyboardEvent) -> bool {
-        let c = self.Call(turn, false);
+        let c = self.Call(turn);
         c.manager.HandleAccessKey(event)
     }
+    // Source: keyboard_event_manager.cc:226-417. The key's keydown/keypress
+    // defaults run in Node::DefaultEventHandler, which calls the frame's
+    // EventHandler::DefaultKeyboardEventHandler directly (node.cc:3406-3413).
     pub fn KeyEvent<'scope>(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         event: &WebKeyboardEvent,
     ) -> interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult {
-        let c = self.Call(turn, true);
-        let manager = c.manager.clone();
-        let document = c.document.clone();
-        let mouse = c.mouse.clone();
-        let dispatcher = c.dispatcher.clone();
-        let previous = c.dispatcher.KeyboardDefaultHandler();
-        c.dispatcher
-            .SetKeyboardDefaultHandler(Some(Rc::new(move |event, _| {
-                let possible = mouse
-                    .MousePressNode()
-                    .and_then(|target| document.Node(target));
-                manager.DefaultKeyboardEventHandlerWithFocusScope(
-                    event,
-                    possible.as_deref(),
-                    &interaction_focus::core::page::focus_controller::FocusDispatchScope {
-                        focus_events: Some(&dispatcher),
-                        ..Default::default()
-                    },
-                );
-            })));
-        let _binding = KeyboardDefaultBinding {
-            dispatcher: &c.dispatcher,
-            previous,
-        };
+        *self.edit_commands.borrow_mut() = turn
+            .Binding()
+            .CurrentKey()
+            .map(|(host, _)| host.edit_commands.clone())
+            .unwrap_or_default();
+        let _pending = PendingEditCommandsScope(&self.edit_commands);
+        let c = self.Call(turn);
         c.manager.KeyEvent(event)
     }
     pub fn DefaultKeyboardEventHandler<'scope>(
@@ -741,7 +727,7 @@ impl FrameKeyboardEventManager {
         event: &KeyboardEventRef,
         mouse_press_node: Option<crate::core::input::event_handler::NodeRef>,
     ) {
-        let c = self.Call(turn, false);
+        let c = self.Call(turn);
         let possible = mouse_press_node
             .and_then(|node| c.nodes.EventTarget(&node))
             .and_then(|target| c.document.Node(target));
@@ -755,7 +741,7 @@ impl FrameKeyboardEventManager {
         );
     }
     pub fn DefaultTabEventHandler<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef) -> bool {
-        let c = self.Call(turn, false);
+        let c = self.Call(turn);
         c.manager.DefaultTabEventHandlerWithFocusScope(
             event,
             &interaction_focus::core::page::focus_controller::FocusDispatchScope {
@@ -765,78 +751,7 @@ impl FrameKeyboardEventManager {
         )
     }
     pub fn CapsLockStateMayHaveChanged<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        let c = self.Call(turn, false);
+        let c = self.Call(turn);
         c.manager.CapsLockStateMayHaveChanged();
     }
-}
-impl Drop for KeyboardDefaultBinding<'_, '_, '_> {
-    fn drop(&mut self) {
-        self.dispatcher
-            .SetKeyboardDefaultHandler(self.previous.take())
-    }
-}
-
-/// Runs one host key through Blink's KeyboardEventManager and the canonical
-/// DOM dispatcher. The manager, document and Node default edge are call-scoped;
-/// only KeyboardEventManagerState and ScrollManager survive the transaction.
-// Source: event_handler.cc:2463-2471; keyboard_event_manager.cc:226-417.
-pub(crate) fn DispatchPageKeyboardEvent<'listener: 'frame, 'frame>(
-    dispatcher: &EventDispatcher<'listener, 'frame>,
-    host: &KeyEvent,
-    web: &WebKeyboardEvent,
-    scroll: Rc<LocalFrameScrollOwners>,
-    state: Rc<KeyboardEventManagerState>,
-    mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
-    focus: Option<Rc<super::page_focus_navigation::PageFocusNavigation>>,
-) -> PageDispatchEventResult {
-    let targets = dispatcher.KeyboardTargets();
-    let result = Rc::new(RefCell::new(PageDispatchEventResult::default()));
-    let error = Rc::new(RefCell::new(None));
-    let services = Rc::new(PageKeyboardDocumentServicesForDispatch {
-        dispatcher: dispatcher.clone(),
-        last_result: result.clone(),
-        error: error.clone(),
-    });
-    let scroll_nodes = PageKeyboardScrollNodesForPage::new(targets.clone(), scroll.clone());
-    let document =
-        PageKeyboardDocument::new(dispatcher.KeyboardState(), targets, services, scroll_nodes);
-    let frame = Rc::new(PageKeyboardFrameForDispatch {
-        document: document.clone(),
-        page: Rc::new(PageKeyboardPage { focus }),
-        editor: PageKeyboardEditor {
-            dispatcher: dispatcher.clone(),
-            edit_commands: RefCell::new(host.edit_commands.clone()),
-            error: error.clone(),
-        },
-        effects: scroll.ScrollEffects(),
-    });
-    let keycodes = PageKeyboardKeycodeConverter::new(host, web);
-    let manager = CreatePageKeyboardEventManager(frame, scroll.ScrollManager(), keycodes, state);
-    let default_manager = manager.clone();
-    let default_document = document.clone();
-    let focus_dispatcher = dispatcher.clone();
-    let previous = dispatcher.KeyboardDefaultHandler();
-    dispatcher.SetKeyboardDefaultHandler(Some(Rc::new(move |event, _raw_target| {
-        let possible = mouse
-            .MousePressNode()
-            .and_then(|target| default_document.Node(target));
-        default_manager.DefaultKeyboardEventHandlerWithFocusScope(
-            event,
-            possible.as_deref(),
-            &interaction_focus::core::page::focus_controller::FocusDispatchScope {
-                focus_events: Some(&focus_dispatcher),
-                ..Default::default()
-            },
-        );
-    })));
-    let _default_binding = KeyboardDefaultBinding {
-        dispatcher,
-        previous,
-    };
-    manager.KeyEvent(web);
-    if let Some(error) = error.borrow_mut().take() {
-        panic!("required keyboard port: {error}");
-    }
-    let dispatch_result = *result.borrow();
-    dispatch_result
 }

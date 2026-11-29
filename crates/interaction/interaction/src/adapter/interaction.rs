@@ -295,11 +295,6 @@ impl<'a> Interaction<'a> {
     ) {
         *self.units.event_handling.mouse_frame_geometry.borrow_mut() = geometry;
     }
-    pub(super) fn NativeMouseFrameGeometry(
-        &self,
-    ) -> Option<crate::event_dispatcher::MouseFrameGeometryRef> {
-        self.units.event_handling.mouse_frame_geometry.borrow().clone()
-    }
     pub fn BindPointerInput(
         &self,
         geometry: Rc<dyn super::page_pointer_hit_test::PagePointerGeometry>,

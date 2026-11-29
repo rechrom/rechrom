@@ -525,10 +525,46 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
             .editing_geometry
             .map(|geometry| geometry.Output().TextControlValueWithHardLineBreaks(inner_editor))
     }
+    // Source: node.cc:3424-3436. A middle-button mousedown outside a link
+    // starts the frame EventHandler's autoscroll at the node's nearest
+    // autoscrollable LayoutBox.
     fn MiddleClickAutoscroll(&self, node: u64) {
-        if let Some(start) = self.MiddleClickDefaultHandler() {
-            start(node);
+        let Some((handler, turn)) = self.EventHandlerForTurn() else {
+            return;
+        };
+        let link = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            document
+                .FindNodeById(node)
+                .is_some_and(|index| document.EnclosingLinkEventParentOrSelf(index).is_some())
+        };
+        if link {
+            return;
         }
+        let fail = |error: String| -> ! {
+            std::panic::panic_any(
+                crate::adapter::native_interaction::InteractionError::SourceInput(error),
+            )
+        };
+        let Some(pointer) = self.units.event_handling.pointer_binding.borrow().clone() else {
+            fail("middle-click requires the frame's resident geometry".into())
+        };
+        pointer
+            .geometry
+            .PrepareLifecycleExceptPaint()
+            .unwrap_or_else(|error| fail(format!("middle-click lifecycle: {error:?}")));
+        let Some(frame_geometry) = self.units.event_handling.mouse_frame_geometry.borrow().clone()
+        else {
+            fail("middle-click requires native FrameView geometry".into())
+        };
+        let Some(layout) = frame_geometry
+            .AutoscrollLayoutForNode(node)
+            .and_then(|layout| layout.FindAutoscrollable(true))
+        else {
+            return;
+        };
+        handler.StartMiddleClickAutoscroll(&*turn, layout);
     }
     fn TextEventDefaultHandler(&self, event: &EventRef) {
         // Clone the callback before entry to allow listener reentry.
@@ -539,13 +575,12 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     fn KeyboardEventDefaultHandler(
         &self,
         event: &interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef,
-        node: u64,
+        _node: u64,
     ) {
-        // Clone before invoking: listener/default reentry may replace the
-        // turn's edge but must never conflict with a RefCell borrow.
-        let keyboard_default = self.KeyboardDefaultHandler();
-        if let Some(handler) = keyboard_default {
-            handler(event, node);
+        // Source: node.cc:3406-3413: frame->GetEventHandler().
+        // DefaultKeyboardEventHandler(keyboard_event).
+        if let Some((handler, turn)) = self.EventHandlerForTurn() {
+            handler.DefaultKeyboardEventHandler(&*turn, event);
         }
     }
 }

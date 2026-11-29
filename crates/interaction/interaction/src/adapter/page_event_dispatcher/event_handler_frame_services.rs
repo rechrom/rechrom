@@ -239,4 +239,19 @@ impl PageEventHandlerFrameInput for PageEventHandlerInput<'_> {
         AutoscrollController::WithState(frame.as_ref(), &self.autoscroll)
             .HandleMouseReleaseForMiddleClickAutoscroll(middle_button);
     }
+    // Blink's middle-click controller belongs to Page, including events
+    // entering a child Frame: this is the local root's retained state.
+    fn StartMiddleClickAutoscroll(
+        &self,
+        scrollable: Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>,
+        position: interaction_input::public::common::input::web_pointer_properties::PointF,
+        screen_position: interaction_input::public::common::input::web_pointer_properties::PointF,
+    ) {
+        let frame = self
+            .middle_click_frame
+            .as_ref()
+            .expect("enabled middle-click autoscroll requires its source frame owner");
+        AutoscrollController::WithState(frame.as_ref(), &self.autoscroll)
+            .StartMiddleClickAutoscroll(scrollable, position, screen_position);
+    }
 }

@@ -99,6 +99,12 @@ impl FrameEventHandling {
             .clone()
     }
 
+    /// LocalFrame::GetEventHandler(): the frame's EventHandler, once
+    /// constructed.
+    pub(crate) fn CurrentEventHandler(&self) -> Option<Rc<EventHandler>> {
+        self.handler.borrow().clone()
+    }
+
     /// The frame's EventHandler over these owners: the one already
     /// constructed when they are the same, else a new one sharing the
     /// frame's retained EventHandlerState.

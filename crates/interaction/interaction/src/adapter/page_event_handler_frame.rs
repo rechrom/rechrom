@@ -111,6 +111,12 @@ pub trait PageEventHandlerFrameInputClient {
 pub trait PageEventHandlerFrameInput: PageEventHandlerFrameInputClient {
     fn HandleMouseMoveForMiddleClickAutoscroll(&self, event: &WebMouseEvent);
     fn HandleMouseReleaseForMiddleClickAutoscroll(&self, middle_button: bool);
+    fn StartMiddleClickAutoscroll(
+        &self,
+        scrollable: Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>,
+        position: interaction_input::public::common::input::web_pointer_properties::PointF,
+        screen_position: interaction_input::public::common::input::web_pointer_properties::PointF,
+    );
 }
 /// Source ChromeClient, AnchorElementInteractionTracker and MenuSafeTriangle
 /// calls remain synchronous, including calls made after a listener reenters.
@@ -288,6 +294,15 @@ impl<'scope> EventHandlerFrame<'scope>
     fn HandleMouseReleaseForMiddleClickAutoscroll(&self, middle_button: bool) {
         self.input
             .HandleMouseReleaseForMiddleClickAutoscroll(middle_button);
+    }
+    fn StartMiddleClickAutoscroll(
+        &self,
+        scrollable: Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>,
+        position: interaction_input::public::common::input::web_pointer_properties::PointF,
+        screen_position: interaction_input::public::common::input::web_pointer_properties::PointF,
+    ) {
+        self.input
+            .StartMiddleClickAutoscroll(scrollable, position, screen_position);
     }
     fn SetCaretBlinkingSuspended(&self, suspended: bool) {
         self.input.SetCaretBlinkingSuspended(suspended);

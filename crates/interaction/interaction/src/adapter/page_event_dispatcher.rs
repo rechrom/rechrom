@@ -149,7 +149,6 @@ use interaction_event_dispatch::core::{
         input_event::{
             EventIsComposing, InputEvent as NativeInputEvent, InputType as NativeInputType,
         },
-        keyboard_event::KeyboardEventRef,
         mouse_event::{MouseCoordinateContext, MouseViewGeometry},
         pointer_event::PointerEventRef,
         text_event::{TextEvent, TextEventInputType},
@@ -1164,10 +1163,11 @@ pub(crate) type SubmitFormContinuation<'listener> = Rc<
 /// duration. Constructed at the start of the call and dropped at its end;
 /// never kept by a unit.
 ///
-/// The Node default-handler edges below are the call-scoped EventHandler /
-/// KeyboardEventManager / Editor owners Node::DefaultEventHandler reaches
-/// (node.cc:3406-3437); those managers are still rebuilt per input (C8b), so
-/// the turn carries the current one.
+/// Node::DefaultEventHandler reaches the frame's EventHandler directly
+/// (node.cc:3406-3437: frame->GetEventHandler().DefaultKeyboardEventHandler,
+/// StartMiddleClickAutoscroll); EventHandler's entry points take the input's
+/// [`EventHandlerTurn`](crate::core::input::event_handler::EventHandlerTurn),
+/// which an input turn lends here (a script or embedding turn has none).
 pub struct DispatchTurn<'listener, 'frame> {
     pub(crate) script_invocation:
         Option<&'listener dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
@@ -1177,10 +1177,17 @@ pub struct DispatchTurn<'listener, 'frame> {
     editing_geometry_revision: Option<u64>,
     /// The input's accumulated DOM dispatch result (EventHandler entry points).
     input_dispatch_result: RefCell<Option<Rc<Cell<DispatchEventResult>>>>,
-    keyboard_default: RefCell<Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>>>,
+    /// The input's EventHandler turn, when this turn runs an input.
+    event_handler_turn: RefCell<
+        Option<std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>>,
+    >,
+    /// EventHandler::DefaultTextInputEventHandler while a text-input owner
+    /// (EventHandler::HandleTextInputEvent, an Editor command) dispatches its
+    /// TextEvent. Paste, drop, composition and incremental insertion still
+    /// insert from their initiators after dispatch, so Editor::HandleTextEvent
+    /// is not yet every TextEvent's default (node.cc:3432-3437).
     text_input_default: RefCell<Option<Rc<dyn Fn(&EventRef) + 'frame>>>,
     editing_command_event: RefCell<Option<EventRef>>,
-    middle_click_default: RefCell<Option<Rc<dyn Fn(u64) + 'frame>>>,
     /// The in-flight dispatch stack: one entry per EventDispatcher::Dispatch
     /// running in this turn (a nested dispatch pushes above its caller and
     /// pops before control returns to it).
@@ -1206,10 +1213,9 @@ impl<'listener, 'frame> DispatchTurn<'listener, 'frame> {
             editing_geometry,
             editing_geometry_revision,
             input_dispatch_result: RefCell::new(None),
-            keyboard_default: RefCell::new(None),
+            event_handler_turn: RefCell::new(None),
             text_input_default: RefCell::new(None),
             editing_command_event: RefCell::new(None),
-            middle_click_default: RefCell::new(None),
             in_flight: RefCell::new(Vec::new()),
             _scopes: std::marker::PhantomData,
         }
@@ -1776,37 +1782,34 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     pub(crate) fn InteractionOutput(&self) -> &super::interaction_contract::InteractionOutputEmitter {
         &self.units.emit
     }
-    /// Installs Node::DefaultEventHandler's call-scoped EventHandler keyboard
-    /// edge on the turn. Dispatcher clones of the turn share it; it never
-    /// survives the synchronous input transaction.
-    // Source: node.cc:3406-3422; event_handler.cc:2468-2471.
-    pub(crate) fn SetKeyboardDefaultHandler(
-        &self,
-        handler: Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>>,
-    ) {
-        *self.turn.keyboard_default.borrow_mut() = handler;
-    }
-
-    pub(super) fn KeyboardDefaultHandler(
-        &self,
-    ) -> Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>> {
-        self.turn.keyboard_default.borrow().clone()
-    }
-
     pub(crate) fn SetTextInputDefaultHandler(
         &self,
         handler: Option<Rc<dyn Fn(&EventRef) + 'frame>>,
     ) {
         *self.turn.text_input_default.borrow_mut() = handler;
     }
-    pub(crate) fn SetMiddleClickDefaultHandler(&self, handler: Rc<dyn Fn(u64) + 'frame>) {
-        *self.turn.middle_click_default.borrow_mut() = Some(handler);
-    }
-    pub(crate) fn MiddleClickDefaultHandler(&self) -> Option<Rc<dyn Fn(u64) + 'frame>> {
-        self.turn.middle_click_default.borrow().clone()
-    }
     pub(crate) fn TextInputDefaultHandler(&self) -> Option<Rc<dyn Fn(&EventRef) + 'frame>> {
         self.turn.text_input_default.borrow().clone()
+    }
+    /// Lends the input's EventHandler turn to this dispatch turn, so
+    /// Node::DefaultEventHandler reaches the frame's EventHandler directly.
+    pub(crate) fn SetEventHandlerTurn(
+        &self,
+        turn: std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+    ) {
+        *self.turn.event_handler_turn.borrow_mut() = Some(turn);
+    }
+    /// LocalFrame::GetEventHandler() with the input's turn, when this turn
+    /// runs an input (node.cc:3406-3437 `if (LocalFrame* frame = ...)`).
+    pub(crate) fn EventHandlerForTurn(
+        &self,
+    ) -> Option<(
+        Rc<crate::core::input::event_handler::EventHandler>,
+        Rc<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+    )> {
+        let turn = self.turn.event_handler_turn.borrow().as_ref()?.upgrade()?;
+        let handler = self.units.event_handling.CurrentEventHandler()?;
+        Some((handler, turn))
     }
 
     pub(crate) fn ReplaceEditingCommandEvent(&self, event: Option<EventRef>) -> Option<EventRef> {

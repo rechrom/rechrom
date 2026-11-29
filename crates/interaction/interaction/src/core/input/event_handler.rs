@@ -606,6 +606,15 @@ pub trait EventHandlerFrame<'scope> {
     fn MiddleClickAutoscrollEnabled(&self) -> bool;
     fn HandleMouseMoveForMiddleClickAutoscroll(&self, event: &WebMouseEvent);
     fn HandleMouseReleaseForMiddleClickAutoscroll(&self, middle_button: bool);
+    /// Page::GetAutoscrollController()->StartMiddleClickAutoscroll(frame_,
+    /// scrollable, position in root frame, screen position)
+    /// (event_handler.cc:361-366).
+    fn StartMiddleClickAutoscroll(
+        &self,
+        scrollable: Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>,
+        position: interaction_input::public::common::input::web_pointer_properties::PointF,
+        screen_position: interaction_input::public::common::input::web_pointer_properties::PointF,
+    );
     fn SetCaretBlinkingSuspended(&self, suspended: bool);
     fn FiresTouchEvents(&self, from_touch: bool) -> InputDeviceCapabilitiesRef;
     fn WillDispatchPointerDown(&self, node: NodeRef);
@@ -1068,17 +1077,12 @@ impl<'scope> EventHandler {
             .ViewportToFrame(&self.MouseEventManager().LastKnownMousePositionInViewport(turn))
             .TransformedPoint()
     }
-    // Source: event_handler.cc:353-369. Layout and controller are aliases of
-    // their existing owners; the source frame keeps mouse position/click state.
-    pub fn StartMiddleClickAutoscroll<
-        F: interaction_default::core::page::autoscroll_controller::AutoscrollFrame + ?Sized,
-    >(
+    // Source: event_handler.cc:353-369. Node::DefaultEventHandler's middle
+    // button press calls this with the node's nearest scrollable LayoutBox;
+    // Page's AutoscrollController is reached through the frame.
+    pub fn StartMiddleClickAutoscroll(
         &self, turn: &dyn EventHandlerTurn<'scope>,
         layout: Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>,
-        controller: &interaction_default::core::page::autoscroll_controller::AutoscrollController<
-            '_,
-            F,
-        >,
     ) {
         if !layout.IsBox() {
             return;
@@ -1087,7 +1091,7 @@ impl<'scope> EventHandler {
             .FindAutoscrollable(true)
             .expect("source middle-click ancestor is autoscrollable");
         let position = self.LastKnownMousePositionInRootFrame(turn);
-        controller.StartMiddleClickAutoscroll(
+        self.Frame(turn).StartMiddleClickAutoscroll(
             scrollable,
             interaction_input::public::common::input::web_pointer_properties::PointF::new(
                 position.x(),

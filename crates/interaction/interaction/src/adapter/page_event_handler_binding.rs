@@ -432,31 +432,10 @@ impl<'scope> BindingRegistry<'scope> {
             source.document.clone(),
             handler.clone(),
         )?;
-        if let Some(middle_click_frame) = middle_click_frame {
-            let native_handler = Rc::downgrade(&handler);
-            let turn = self.self_.clone();
-            let document = source.document.clone();
-            let geometry = pointer_binding.geometry.clone();
-            let frame_geometry = stage.NativeMouseFrameGeometry().ok_or_else(|| {
-                InteractionError::SourceInput(
-                    "middle-click requires native FrameView geometry".into(),
-                )
-            })?;
-            dispatcher.SetMiddleClickDefaultHandler(Rc::new(move |node| {
-                let link = {
-                    let owner = document.borrow();
-                    let document = owner.GetDocument();
-                    document.FindNodeById(node).is_some_and(|index| document.EnclosingLinkEventParentOrSelf(index).is_some())
-                };
-                if link { return; }
-                geometry.PrepareLifecycleExceptPaint().unwrap_or_else(|error| std::panic::panic_any(InteractionError::SourceInput(format!("middle-click lifecycle: {error:?}"))));
-                let Some(layout) = frame_geometry.AutoscrollLayoutForNode(node).and_then(|layout| layout.FindAutoscrollable(true)) else { return };
-                let Some(handler) = native_handler.upgrade() else { return };
-                let Some(turn) = turn.upgrade() else { return };
-                let controller = interaction_default::core::page::autoscroll_controller::AutoscrollController::WithState(middle_click_frame.as_ref(), &middle_click_state);
-                handler.StartMiddleClickAutoscroll(&*turn, layout, &controller);
-            }));
-        }
+        // Node::DefaultEventHandler reaches this frame's EventHandler with
+        // this input's turn (node.cc:3406-3437).
+        let event_handler_turn: Weak<dyn EventHandlerTurn<'scope> + 'scope> = self.self_.clone();
+        dispatcher.SetEventHandlerTurn(event_handler_turn);
         let wheel = Rc::new(WheelInput {
             dispatcher: dispatcher.clone(),
             routing,
