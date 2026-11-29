@@ -14,12 +14,14 @@ pub mod default_event;
 pub mod default_event_handler;
 pub mod form_validation;
 pub mod input_types;
+pub mod popup_lifecycle;
 pub mod select_control;
 pub mod temporal_input_locale;
 
 pub use default_event::DefaultEvent;
 pub use default_event_handler::{DefaultActivationState, DefaultEventHandler};
 pub use input_types::DefaultActionState;
+pub use popup_lifecycle::PopupLifecycle;
 
 use crate::core::html::forms::input_type::EventQueueScope;
 use dom::{
@@ -97,16 +99,24 @@ pub trait FormNavigationPreparation {
 
 /// The frame's part of the DefaultActionsUnit: the control, form, select,
 /// label, anchor and validation state (`DefaultActionState`) the default
-/// actions of every dispatch in this frame share, and the frame's form
-/// navigation preparation.
+/// actions of every dispatch in this frame share, the frame's form
+/// navigation preparation, and LocalFrame's history user activation
+/// (local_frame.h `history_user_activation_state_`), which the popup
+/// lifecycle's CloseWatcher stack reads (`popup_lifecycle`).
 pub struct FrameDefaultActions {
     pub default_action_state: Rc<DefaultActionState>,
+    pub history_activation: Rc<
+        RefCell<
+            interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState,
+        >,
+    >,
     pub form_navigation_preparation: Rc<RefCell<Option<Rc<dyn FormNavigationPreparation>>>>,
 }
 impl FrameDefaultActions {
     pub fn new() -> Self {
         Self {
             default_action_state: Rc::new(DefaultActionState::default()),
+            history_activation: Rc::new(RefCell::new(Default::default())),
             form_navigation_preparation: Rc::new(RefCell::new(None)),
         }
     }
@@ -149,6 +159,13 @@ pub trait DefaultActionsHost {
     fn BeginEventQueueScope(&self) -> Box<dyn EventQueueScope + '_>;
     /// HTMLDialogElement::close(result) for a dialog-method form submission.
     fn CloseDialog(&self, dialog: u64, result: Rc<[u16]>);
+    /// EventTarget::DispatchEvent on a script CloseWatcher (a direct
+    /// EventTarget, not a Node) with the turn's script listeners.
+    fn DispatchCloseWatcherEvent(
+        &self,
+        watcher: &Rc<crate::core::html::closewatcher::close_watcher::NativeCloseWatcher>,
+        event: EventRef,
+    ) -> DispatchEventResult;
 
     // FocusUnit: the Document's focus owner.
     /// Element::Focus with a keyboard (`focus_visible`) or programmatic type.
@@ -156,6 +173,20 @@ pub trait DefaultActionsHost {
     fn FocusWithParams(&self, node: u64, params: &FocusParams) -> bool;
     /// ListedElement's validation anchor (or its host) IsFocusable().
     fn ValidationAnchorIsFocusable(&self, node: u64) -> bool;
+    /// Document::ClearFocusedElement with this turn's focus events (the
+    /// dialog focusing steps without a focus delegate).
+    fn ClearFocusedElement(&self);
+
+    // EventHandling (C8b).
+    /// MouseEventManager's last known mouse position in the viewport, None
+    /// while it is unknown (the menu safe triangle reads it).
+    fn LastKnownMousePositionInViewport(&self) -> Option<foundation::gfx::PointF>;
+
+    // LocalFrame user activation, carried to the browser side.
+    /// LocalFrame::SetHadUserInteraction's notification of the frame host.
+    fn NotifyHistoryUserActivation(&self, now: interaction_input::base::time::time::TimeTicks);
+    /// LocalFrame::ConsumeHistoryUserActivation (every frame of the page).
+    fn ConsumeHistoryUserActivation(&self);
 
     // EditingUnit.
     /// FrameSelection::ComputeVisibleSelectionInDOMTree().IsRange().

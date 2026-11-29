@@ -8,7 +8,7 @@ use foundation::popup_types::PopupTaskId;
 use interaction::event_handling_unit::operations::gesture_input::{
     GestureTimerServices, GestureTimerTask,
 };
-use interaction::adapter::page_event_dispatcher::pointer_dom_effects::{
+use interaction::popup_lifecycle::{
     InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices, PopupTask,
 };
 use interaction::adapter::page_event_handler_services::{

@@ -826,7 +826,7 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
             interaction_input::public::common::frame::user_activation_state::UserActivationNotificationType::kInteraction,
             self.source.pointer.dispatcher.units.event_dispatch.clock.Now(),
         );
-        super::pointer_dom_effects::SetHadUserInteraction(self.source.pointer.dispatcher, true);
+        self.source.pointer.dispatcher.PopupLifecycle().SetHadUserInteraction(true);
     }
     fn EditTarget(
         &self,

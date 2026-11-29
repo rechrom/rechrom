@@ -416,9 +416,7 @@ impl<'a> Interaction<'a> {
             .HasBeenActive()
     }
     pub fn IsHistoryUserActivationActive(&self) -> bool {
-        self.units.event_handling.source_input
-            .pointer_frame
-            .history_activation
+        self.units.default_actions.history_activation
             .borrow()
             .IsActive()
     }
@@ -427,8 +425,7 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         now: interaction_input::base::time::time::TimeTicks,
     ) {
-        super::page_event_dispatcher::pointer_dom_effects::RecordHadUserInteraction(
-            &self.Dispatcher(document, None),
+        self.Dispatcher(document, None).PopupLifecycle().RecordHadUserInteraction(
             true,
             now,
         );
@@ -436,9 +433,7 @@ impl<'a> Interaction<'a> {
     /// Page calls this on each live local frame after the typed consumption
     /// effect. It deliberately leaves transient activation unchanged.
     pub fn ConsumeHistoryUserActivationForFrame(&self) {
-        self.units.event_handling.source_input
-            .pointer_frame
-            .history_activation
+        self.units.default_actions.history_activation
             .borrow_mut()
             .Consume();
     }
@@ -1403,10 +1398,9 @@ impl<'a> Interaction<'a> {
     pub fn RunPopupTask(
         &self,
         document: &InteractionDocument,
-        task: super::page_event_dispatcher::pointer_dom_effects::PopupTask,
-    ) -> Result<(), super::page_event_dispatcher::pointer_dom_effects::PointerDomError> {
-        super::page_event_dispatcher::pointer_dom_effects::RunPopupTask(
-            &self.Dispatcher(document, None),
+        task: interaction_default::default_actions_unit::popup_lifecycle::PopupTask,
+    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
+        self.Dispatcher(document, None).PopupLifecycle().RunPopupTask(
             task,
         )
     }
@@ -1551,9 +1545,8 @@ impl<'a> Interaction<'a> {
         node: u64,
         open: bool,
         source: Option<u64>,
-    ) -> Result<(), super::page_event_dispatcher::pointer_dom_effects::PointerDomError> {
-        super::page_event_dispatcher::pointer_dom_effects::SetPopoverOpen(
-            &self.Dispatcher(document, None),
+    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
+        self.Dispatcher(document, None).PopupLifecycle().SetPopoverOpen(
             node,
             open,
             source,
@@ -1564,9 +1557,8 @@ impl<'a> Interaction<'a> {
         &self,
         document: &InteractionDocument,
         node: u64,
-    ) -> Result<(), super::page_event_dispatcher::pointer_dom_effects::PointerDomError> {
-        super::page_event_dispatcher::pointer_dom_effects::RequestDialogClose(
-            &self.Dispatcher(document, None),
+    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
+        self.Dispatcher(document, None).PopupLifecycle().RequestDialogClose(
             node,
         )
     }
@@ -1578,10 +1570,9 @@ impl<'a> Interaction<'a> {
         aborted: bool,
     ) -> Result<
         Rc<interaction_default::core::html::closewatcher::close_watcher::NativeCloseWatcher>,
-        super::page_event_dispatcher::pointer_dom_effects::PointerDomError,
+        interaction_default::default_actions_unit::popup_lifecycle::PointerDomError,
     > {
-        super::page_event_dispatcher::pointer_dom_effects::CreateScriptCloseWatcher(
-            &self.Dispatcher(document, None),
+        self.Dispatcher(document, None).PopupLifecycle().CreateScriptCloseWatcher(
             host_id,
             target,
             aborted,
@@ -1592,9 +1583,8 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         watcher: foundation::popup_types::CloseWatcherId,
         request: bool,
-    ) -> Result<(), super::page_event_dispatcher::pointer_dom_effects::PointerDomError> {
-        super::page_event_dispatcher::pointer_dom_effects::InvokeScriptCloseWatcher(
-            &self.Dispatcher(document, None),
+    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
+        self.Dispatcher(document, None).PopupLifecycle().InvokeScriptCloseWatcher(
             watcher,
             request,
         )
@@ -1604,27 +1594,23 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         watcher: foundation::popup_types::CloseWatcherId,
     ) {
-        super::page_event_dispatcher::pointer_dom_effects::DestroyScriptCloseWatcher(
-            &self.Dispatcher(document, None),
+        self.Dispatcher(document, None).PopupLifecycle().DestroyScriptCloseWatcher(
             watcher,
         );
     }
     pub fn SignalCloseWatchers(
         &self,
         document: &InteractionDocument,
-    ) -> Result<(), super::page_event_dispatcher::pointer_dom_effects::PointerDomError> {
-        super::page_event_dispatcher::pointer_dom_effects::SignalCloseWatchers(
-            &self.Dispatcher(document, None),
-        )
+    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
+        self.Dispatcher(document, None).PopupLifecycle().SignalCloseWatchers()
     }
 
     pub fn ApplyPopupMutation(
         &self,
         document: &InteractionDocument,
         mutation: &dom::dom_mutation::DOMMutation,
-    ) -> Result<bool, super::page_event_dispatcher::pointer_dom_effects::PointerDomError> {
-        super::page_event_dispatcher::pointer_dom_effects::ApplyPopupMutation(
-            &self.Dispatcher(document, None),
+    ) -> Result<bool, interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
+        self.Dispatcher(document, None).PopupLifecycle().ApplyPopupMutation(
             mutation,
         )
     }
@@ -1632,10 +1618,8 @@ impl<'a> Interaction<'a> {
     pub fn DrainPopupLifecycle(
         &self,
         document: &InteractionDocument,
-    ) -> Result<(), super::page_event_dispatcher::pointer_dom_effects::PointerDomError> {
-        super::page_event_dispatcher::pointer_dom_effects::DrainPopupLifecycle(
-            &self.Dispatcher(document, None),
-        )
+    ) -> Result<(), interaction_default::default_actions_unit::popup_lifecycle::PointerDomError> {
+        self.Dispatcher(document, None).PopupLifecycle().DrainPopupLifecycle()
     }
 
     pub(crate) fn SaveFormControlState(
@@ -1671,9 +1655,7 @@ impl<'a> Interaction<'a> {
     }
 
     pub fn DocumentAutofocusDelegate(&self, document: &InteractionDocument) -> Option<u64> {
-        super::page_event_dispatcher::pointer_dom_effects::DocumentAutofocusDelegate(
-            &self.Dispatcher(document, None),
-        )
+        self.Dispatcher(document, None).PopupLifecycle().DocumentAutofocusDelegate()
     }
     /// Starts FormData(form, submitter) with the current call's native
     /// listener scope. Lifecycle continuation is a value returned to Page;

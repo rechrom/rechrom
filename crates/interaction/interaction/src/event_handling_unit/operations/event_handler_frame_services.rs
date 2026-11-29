@@ -153,13 +153,12 @@ impl PageEventHandlerFrameChrome for PageEventHandlerChrome<'_, '_, '_> {
         self.client.ClearToolTip();
     }
     fn AnchorTrackerOnMouseMove(&self, event: &WebMouseEvent) {
-        pointer_dom_effects::AnchorElementInteractionTrackerOnMouseMoveEvent(
-            &self.dispatcher,
+        self.dispatcher.PopupLifecycle().AnchorElementInteractionTrackerOnMouseMoveEvent(
             event,
         );
     }
     fn RecheckMenuSafeTriangle(&self) {
-        if let Err(error) = pointer_dom_effects::RecheckMenuTriangle(&self.dispatcher) {
+        if let Err(error) = self.dispatcher.PopupLifecycle().RecheckMenuTriangle() {
             std::panic::panic_any(error);
         }
     }

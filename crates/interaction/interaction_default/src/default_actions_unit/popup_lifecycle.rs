@@ -1,13 +1,29 @@
-//! Source DOM pointer effects over the canonical document popup/interest state.
-//! The native dispatcher is borrowed only for the synchronous invocation.
-use super::*;
-use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use foundation::popup_types::*;
-use interaction_default::core::html::closewatcher::close_watcher::{
+//! The DefaultActionsUnit's popup lifecycle (`crates/interaction/README.md`,
+//! rows C6b and D2 (f)): the concrete DOM side of Blink's popover
+//! (html_element.cc ShowPopoverInternal / HidePopoverInternal and light
+//! dismiss), HTMLDialogElement (show/showModal/close/requestClose, focus
+//! steps), CloseWatcher and its WatcherStack (close_watcher.cc),
+//! HTMLDetailsElement's pending toggle task (html_details_element.cc),
+//! interestfor (element.cc), the menu safe triangle, and LocalFrame's
+//! history user activation (local_frame.cc SetHadUserInteraction).
+//!
+//! The translated algorithms live at their Blink paths in `core::html` /
+//! `core::dom` and reach the Document through their `*Environment` traits;
+//! `PopupLifecycle` implements them over the frame's live DOM owner. The
+//! popover / dialog / watcher / interest state stays where DOM keeps it
+//! (`dom::Document::PopupLifecycleState`, Blink's Document and
+//! ElementRareData members); the frame's history activation is the
+//! DefaultActionsUnit's `FrameDefaultActions::history_activation`. Event
+//! dispatch, the turn's focus events and the frame's embedder leaves go
+//! through the dispatcher's `DefaultActionsHost`; toggle / close / interest
+//! tasks are Blink's own posted tasks (`PopupLifecycleServices::PostTask`),
+//! nothing else is queued.
+use super::{FrameDefaultActions, InputTypeContext, InteractionDocument};
+use crate::core::html::closewatcher::close_watcher::{
     AllowCancel, CloseWatcher, CloseWatcherEnvironment, HistoryUserActivation, NativeCloseWatcher,
     WatcherStack, WatcherState,
 };
-use interaction_default::core::{
+use crate::core::{
     dom::element_interest::{self, InterestEnvironment},
     html::dialog_lifecycle::{self, DialogLifecycleEnvironment},
     html::menu_safe_triangle::{self, MenuSafeTriangleEnvironment, TriangleFacts},
@@ -15,10 +31,19 @@ use interaction_default::core::{
     html::popover_lifecycle::{self, PopoverLifecycleEnvironment},
     loader::anchor_element_interaction_tracker::AnchorElementInteractionTracker,
 };
-use interaction_focus::core::dom::focus_delegate::{self, FocusDelegateEnvironment};
+use dom::dom_mutation::{DOMMutation, DOMMutationType};
+use foundation::popup_types::*;
+use interaction_event_dispatch::core::dom::events::event::{EventInterface, EventRef, EventTargetRef};
 use interaction_event_dispatch::core::dom::events::event_init::EventInit;
 use interaction_event_dispatch::core::events::interest_event::InterestEvent;
+use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
 use interaction_event_dispatch::core::events::toggle_event::ToggleEvent;
+use interaction_focus::core::dom::document_focus::DocumentFocus;
+use interaction_focus::core::dom::focus_delegate::{self, FocusDelegateEnvironment};
+use interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation;
+use interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState;
+use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
+use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Debug)]
 pub enum PointerDomError {
@@ -87,29 +112,45 @@ pub fn InstallPopupLifecycleServices(
     state.pointer_dom_services = Some(Rc::new(PopupLifecycleServicesHandle(services)));
 }
 
-struct Effects<'a, 'listener, 'frame> {
-    dispatcher: &'a EventDispatcher<'listener, 'frame>,
+/// One turn's view of the frame's popup lifecycle: the DefaultActionsUnit
+/// borrow (`InputTypeContext`: live DOM owner, emitter, clock, targets and
+/// the dispatcher as host), the frame's history activation, and the
+/// FocusUnit's Document focus owner and focus navigation. Never kept past
+/// the turn.
+pub struct PopupLifecycle<'a> {
+    context: InputTypeContext<'a>,
+    history_activation: Rc<RefCell<HistoryUserActivationState>>,
+    focus: Rc<DocumentFocus>,
+    navigation: Option<Rc<PageFocusNavigation>>,
 }
-impl HistoryUserActivation for Effects<'_, '_, '_> {
+
+impl<'a> PopupLifecycle<'a> {
+    pub fn new(
+        context: InputTypeContext<'a>,
+        frame: &FrameDefaultActions,
+        focus: Rc<DocumentFocus>,
+        navigation: Option<Rc<PageFocusNavigation>>,
+    ) -> Self {
+        Self {
+            context,
+            history_activation: frame.history_activation.clone(),
+            focus,
+            navigation,
+        }
+    }
+}
+
+impl HistoryUserActivation for PopupLifecycle<'_> {
     fn IsHistoryUserActivationActive(&self) -> bool {
-        self.dispatcher
-            .InputFrame()
-            .as_ref()
-            .expect("CloseWatcher requires its LocalFrame owner")
-            .history_activation
-            .borrow()
-            .IsActive()
+        self.history_activation.borrow().IsActive()
     }
+    // LocalFrame::ConsumeHistoryUserActivation: the browser side consumes
+    // it for every frame of the page.
     fn ConsumeHistoryUserActivation(&self) {
-        self.dispatcher
-            .InteractionOutput()(
-            crate::InteractionOutput::Effect(
-                crate::InteractionEffect::ConsumeHistoryUserActivation,
-            ),
-        );
+        self.context.host.ConsumeHistoryUserActivation();
     }
 }
-impl CloseWatcherEnvironment for Effects<'_, '_, '_> {
+impl CloseWatcherEnvironment for PopupLifecycle<'_> {
     type Error = PointerDomError;
     fn ReadGroups<T>(&self, read: impl FnOnce(&[Vec<CloseWatcherId>]) -> T) -> T {
         self.Read(|d| read(&d.PopupLifecycleState().close_watcher_stack.watcher_groups))
@@ -221,7 +262,7 @@ impl CloseWatcherEnvironment for Effects<'_, '_, '_> {
         }
     }
     fn HasWindow(&self) -> bool {
-        self.dispatcher.targets.WindowDocument().IsAttached()
+        self.context.event_targets.WindowDocument().IsAttached()
     }
     fn IsDocumentActive(&self) -> bool {
         self.Read(|d| d.IsActive())
@@ -243,11 +284,11 @@ impl CloseWatcherEnvironment for Effects<'_, '_, '_> {
                             cancelable,
                             ..Default::default()
                         },
-                        self.dispatcher.units.event_dispatch.clock.as_ref(),
+                        self.context.clock.as_ref(),
                     );
                 event.SetTrusted(true);
                 let event = EventRef::new(event);
-                super::ports::DispatchCanonical(self.dispatcher, event.clone(), node);
+                self.context.host.DispatchEvent(node, event.clone());
                 let prevented = event.borrow().BaseEvent().defaultPrevented();
                 event.borrow_mut().BaseEventMut().SetDefaultHandled();
                 Ok(prevented)
@@ -262,11 +303,11 @@ impl CloseWatcherEnvironment for Effects<'_, '_, '_> {
                             cancelable,
                             ..Default::default()
                         },
-                        self.dispatcher.units.event_dispatch.clock.as_ref(),
+                        self.context.clock.as_ref(),
                     );
                 event.SetTrusted(true);
                 let event = EventRef::new(event);
-                super::ports::DispatchCloseWatcher(self.dispatcher, event.clone(), &target);
+                self.context.host.DispatchCloseWatcherEvent(&target, event.clone());
                 let prevented = event.borrow().BaseEvent().defaultPrevented();
                 Ok(prevented)
             }
@@ -313,115 +354,104 @@ impl CloseWatcherEnvironment for Effects<'_, '_, '_> {
                     interaction_event_dispatch::core::dom::events::event::Event::CreateWithInitializer(
                         "close",
                         &EventInit::default(),
-                        self.dispatcher.units.event_dispatch.clock.as_ref(),
+                        self.context.clock.as_ref(),
                     );
                 event.SetTrusted(true);
-                super::ports::DispatchCloseWatcher(self.dispatcher, EventRef::new(event), &target);
+                self.context.host.DispatchCloseWatcherEvent(&target, EventRef::new(event));
                 Ok(())
             }
         }
     }
 }
 
-// LocalFrame::SetHadUserInteraction: history activation and stack allowance
-// advance together, independently from transient activation consumption.
-pub(crate) fn SetHadUserInteraction(dispatcher: &EventDispatcher<'_, '_>, value: bool) {
-    let now = dispatcher.units.event_dispatch.clock.Now();
-    RecordHadUserInteraction(dispatcher, value, now);
-    if value {
-        dispatcher
-            .InteractionOutput()(crate::InteractionOutput::Effect(
-            crate::InteractionEffect::NotifyHistoryUserActivation(now),
-        ));
+impl PopupLifecycle<'_> {
+    // LocalFrame::SetHadUserInteraction: history activation and stack allowance
+    // advance together, independently from transient activation consumption.
+    pub fn SetHadUserInteraction(&self, value: bool) {
+        let now = self.context.clock.Now();
+        self.RecordHadUserInteraction(value, now);
+        if value {
+            self.context.host.NotifyHistoryUserActivation(now);
+        }
+    }
+    pub fn RecordHadUserInteraction(
+        &self,
+        value: bool,
+        now: interaction_input::base::time::time::TimeTicks,
+    ) {
+        if value {
+            self.history_activation.borrow_mut().Activate(now);
+        } else {
+            self.history_activation.borrow_mut().Clear();
+        }
+        WatcherStack::SetHadUserInteraction(self, value);
+    }
+    pub fn CloseWatcherEscapeKeyHandler(
+        &self,
+        event: &interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef,
+    ) -> Result<(), PointerDomError> {
+        WatcherStack::EscapeKeyHandler(self, event)
+    }
+    pub fn CreateScriptCloseWatcher(
+        &self,
+        host_id: u64,
+        target: Rc<interaction_event_dispatch::core::dom::events::event_target::EventTarget>,
+        aborted: bool,
+    ) -> Result<Rc<NativeCloseWatcher>, PointerDomError> {
+        let e = self;
+        if !e.HasWindow() || !e.IsDocumentActive() {
+            return Err(PointerDomError::Lifecycle(
+                "CloseWatchers cannot be created in detached Windows".into(),
+            ));
+        }
+        let watcher = e.Write(|d| {
+            d.PopupLifecycleStateMut()
+                .CreateCloseWatcher(CloseWatcherOwner::Script)
+        });
+        let native = Rc::new(NativeCloseWatcher {
+            watcher,
+            host_id,
+            target,
+            abort_handle: RefCell::new(None),
+            did_destroy: RefCell::new(None),
+        });
+        e.Write(|d| {
+            let watcher = d
+                .PopupLifecycleStateMut()
+                .close_watchers
+                .get_mut(&watcher)
+                .unwrap();
+            watcher.closed = aborted;
+            watcher.script_owner = Some(native.clone());
+        });
+        if !aborted {
+            WatcherStack::Add(e, watcher);
+        }
+        Ok(native)
+    }
+    pub fn InvokeScriptCloseWatcher(
+        &self,
+        watcher: CloseWatcherId,
+        request: bool,
+    ) -> Result<(), PointerDomError> {
+        if request {
+            CloseWatcher::RequestClose(self, watcher, AllowCancel::kAlways)?;
+        } else {
+            CloseWatcher::close(self, watcher)?;
+        }
+        Ok(())
+    }
+    pub fn DestroyScriptCloseWatcher(&self, watcher: CloseWatcherId) {
+        CloseWatcher::destroy(self, watcher);
+    }
+    pub fn SignalCloseWatchers(&self) -> Result<(), PointerDomError> {
+        if WatcherStack::AnyEnabledWatchers(self) {
+            WatcherStack::Signal(self)?;
+        }
+        Ok(())
     }
 }
-pub(crate) fn RecordHadUserInteraction(
-    dispatcher: &EventDispatcher<'_, '_>,
-    value: bool,
-    now: interaction_input::base::time::time::TimeTicks,
-) {
-    let frame = dispatcher
-        .InputFrame()
-        .expect("LocalFrame activation owner");
-    if value {
-        frame.history_activation.borrow_mut().Activate(now);
-    } else {
-        frame.history_activation.borrow_mut().Clear();
-    }
-    WatcherStack::SetHadUserInteraction(&Effects { dispatcher }, value);
-}
-pub(crate) fn CloseWatcherEscapeKeyHandler(
-    dispatcher: &EventDispatcher<'_, '_>,
-    event: &interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef,
-) -> Result<(), PointerDomError> {
-    WatcherStack::EscapeKeyHandler(&Effects { dispatcher }, event)
-}
-pub(crate) fn CreateScriptCloseWatcher(
-    dispatcher: &EventDispatcher<'_, '_>,
-    host_id: u64,
-    target: Rc<interaction_event_dispatch::core::dom::events::event_target::EventTarget>,
-    aborted: bool,
-) -> Result<Rc<NativeCloseWatcher>, PointerDomError> {
-    let e = Effects { dispatcher };
-    if !e.HasWindow() || !e.IsDocumentActive() {
-        return Err(PointerDomError::Lifecycle(
-            "CloseWatchers cannot be created in detached Windows".into(),
-        ));
-    }
-    let watcher = e.Write(|d| {
-        d.PopupLifecycleStateMut()
-            .CreateCloseWatcher(CloseWatcherOwner::Script)
-    });
-    let native = Rc::new(NativeCloseWatcher {
-        watcher,
-        host_id,
-        target,
-        abort_handle: RefCell::new(None),
-        did_destroy: RefCell::new(None),
-    });
-    e.Write(|d| {
-        let watcher = d
-            .PopupLifecycleStateMut()
-            .close_watchers
-            .get_mut(&watcher)
-            .unwrap();
-        watcher.closed = aborted;
-        watcher.script_owner = Some(native.clone());
-    });
-    if !aborted {
-        WatcherStack::Add(&e, watcher);
-    }
-    Ok(native)
-}
-pub(crate) fn InvokeScriptCloseWatcher(
-    dispatcher: &EventDispatcher<'_, '_>,
-    watcher: CloseWatcherId,
-    request: bool,
-) -> Result<(), PointerDomError> {
-    let e = Effects { dispatcher };
-    if request {
-        CloseWatcher::RequestClose(&e, watcher, AllowCancel::kAlways)?;
-    } else {
-        CloseWatcher::close(&e, watcher)?;
-    }
-    Ok(())
-}
-pub(crate) fn DestroyScriptCloseWatcher(
-    dispatcher: &EventDispatcher<'_, '_>,
-    watcher: CloseWatcherId,
-) {
-    CloseWatcher::destroy(&Effects { dispatcher }, watcher);
-}
-pub(crate) fn SignalCloseWatchers(
-    dispatcher: &EventDispatcher<'_, '_>,
-) -> Result<(), PointerDomError> {
-    let e = Effects { dispatcher };
-    if WatcherStack::AnyEnabledWatchers(&e) {
-        WatcherStack::Signal(&e)?;
-    }
-    Ok(())
-}
-impl Effects<'_, '_, '_> {
+impl PopupLifecycle<'_> {
     fn ScriptWatcher(
         &self,
         watcher: CloseWatcherId,
@@ -459,10 +489,7 @@ impl Effects<'_, '_, '_> {
         DialogLifecycleEnvironment::SetCloseWatcherEnabledState(self, node);
     }
     fn FocusDialogControl(&self, node: u64) {
-        self.dispatcher
-            .focus_services
-            .lifecycle
-            .UpdateStyleAndLayoutTreeForElement(node);
+        self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
         if foundation::RuntimeEnabledFeatures::DialogNewFocusBehaviorEnabled() {
             focus_delegate::SetFocusForDialog(self, node);
         } else {
@@ -478,7 +505,7 @@ impl Effects<'_, '_, '_> {
         source: Option<u64>,
         cancelable: bool,
     ) -> bool {
-        let source = source.and_then(|source| self.dispatcher.targets.ResolveTarget(source));
+        let source = source.and_then(|source| self.context.event_targets.ResolveTarget(source));
         let references = foundation::RuntimeEnabledFeatures::ShadowRootReferenceTargetEnabled();
         let mut event = ToggleEvent::WithInitializer(
             kind,
@@ -491,11 +518,11 @@ impl Effects<'_, '_, '_> {
             if new_open { "open" } else { "closed" },
             source,
             references,
-            self.dispatcher.units.event_dispatch.clock.as_ref(),
+            self.context.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         let event = EventRef::new(event);
-        super::ports::DispatchCanonical(self.dispatcher, event.clone(), node);
+        self.context.host.DispatchEvent(node, event.clone());
         let allowed = !event.borrow().BaseEvent().defaultPrevented();
         allowed
     }
@@ -513,8 +540,7 @@ impl Effects<'_, '_, '_> {
         prevent_scroll: bool,
     ) {
         use interaction_focus::{
-            core::{dom::focus_params::FocusParams, page::focus_controller::FocusDispatchScope},
-            public::mojom::input::focus_type::FocusType,
+            core::dom::focus_params::FocusParams, public::mojom::input::focus_type::FocusType,
         };
         let mut params = FocusParams::default();
         params.r#type = FocusType::kScript;
@@ -526,22 +552,15 @@ impl Effects<'_, '_, '_> {
             };
             params.options = Rc::new(options);
         }
-        self.dispatcher
-            .focus_services
-            .FocusWithParamsAndScope(
-                node,
-                &params,
-                &FocusDispatchScope {
-                    focus_events: Some(self.dispatcher),
-                    ..Default::default()
-                },
-            );
+        // Element::Focus(params) on the Document's focus owner, with this
+        // turn's dispatcher as the focus event dispatch.
+        self.context.host.FocusWithParams(node, &params);
     }
     fn DestroyWatcher(&self, id: CloseWatcherId) {
         CloseWatcher::destroy(self, id);
     }
     // Source html_dialog_element.cc:225-238 and close_watcher.cc:242-281.
-    fn RequestDialogClose(&self, node: u64) -> Result<(), PointerDomError> {
+    pub fn RequestDialogClose(&self, node: u64) -> Result<(), PointerDomError> {
         dialog_lifecycle::RequestCloseInternal(self, node, Some(&[]), None)
     }
     fn CloseWatcherRequestCloseAlwaysImpl(&self, node: u64) -> Result<(), PointerDomError> {
@@ -562,11 +581,11 @@ impl Effects<'_, '_, '_> {
         Ok(())
     }
     fn Read<T>(&self, read: impl FnOnce(&dom::Document) -> T) -> T {
-        let owner = self.dispatcher.document.borrow();
+        let owner = self.context.document.borrow();
         read(owner.GetDocument())
     }
     fn Write<T>(&self, write: impl FnOnce(&mut dom::Document) -> T) -> T {
-        let mut owner = self.dispatcher.document.borrow_mut();
+        let mut owner = self.context.document.borrow_mut();
         write(owner.GetDocumentMut())
     }
     fn Services(&self) -> Result<Rc<dyn PopupLifecycleServices>, PointerDomError> {
@@ -576,7 +595,7 @@ impl Effects<'_, '_, '_> {
             .ok_or(PointerDomError::MissingLifecycleService)
     }
     fn Id(&self, node: &EventTargetRef) -> Option<u64> {
-        self.dispatcher.targets.NodeId(node)
+        self.context.event_targets.TargetNodeId(node)
     }
     fn Open(&self, node: u64) -> bool {
         self.Read(|d| d.FindNodeById(node).is_some_and(|node| d.PopoverOpen(node)))
@@ -710,7 +729,7 @@ impl Effects<'_, '_, '_> {
     }
 }
 
-impl MenuSafeTriangleEnvironment for Effects<'_, '_, '_> {
+impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
     type Error = PointerDomError;
     fn OwningMenuIsList(&self, invoker: u64) -> bool {
         self.Write(|d| {
@@ -729,22 +748,12 @@ impl MenuSafeTriangleEnvironment for Effects<'_, '_, '_> {
         })
     }
     fn LastMousePosition(&self) -> Option<foundation::gfx::PointF> {
-        if self.dispatcher.units.event_handling.source_input.mouse.IsMousePositionUnknown() {
-            return None;
-        }
-        // This Page is the local frame root and has an inactive VisualViewport,
-        // so EventHandler::ViewportToFrame retains the same widget coordinates.
-        let point = self
-            .dispatcher
-            .units.event_handling.source_input.mouse
-            .LastKnownMousePositionInViewport();
-        Some(foundation::gfx::PointF::new(point.x(), point.y()))
+        // MouseEventManager's last known position (EventHandling, C8b),
+        // None while it is unknown.
+        self.context.host.LastKnownMousePositionInViewport()
     }
     fn UpdateStyleAndLayoutTreeForElement(&self, node: u64) {
-        self.dispatcher
-            .focus_services
-            .lifecycle
-            .UpdateStyleAndLayoutTreeForElement(node);
+        self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
     }
     fn AbsoluteQuads(
         &self,
@@ -963,7 +972,7 @@ impl MenuSafeTriangleEnvironment for Effects<'_, '_, '_> {
     }
 }
 
-impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
+impl FocusDelegateEnvironment for PopupLifecycle<'_> {
     fn ShadowRoot(&self, node: u64) -> Option<u64> {
         self.Read(|d| {
             d.FindNodeById(node)
@@ -985,7 +994,7 @@ impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
         })
     }
     fn FocusedElement(&self) -> Option<u64> {
-        self.dispatcher.units.state.borrow().focused_node_id
+        self.context.interaction_state.borrow().focused_node_id
     }
     fn ShadowIncludingInclusiveAncestor(&self, ancestor: u64, node: u64) -> bool {
         self.Read(|d| {
@@ -1060,21 +1069,18 @@ impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
             d.FindNodeById(node).is_some_and(|index| {
                 interaction_focus::core::dom::element_focusability::ElementFocusability::new(
                     d,
-                    self.dispatcher.focus_services.layout.as_ref(),
-                    self.dispatcher.units.state.borrow().focused_node_id,
+                    self.focus.layout.as_ref(),
+                    self.context.interaction_state.borrow().focused_node_id,
                 )
                 .IsFocusable(index)
             })
         })
     }
     fn AdjustedTabIndex(&self, node: u64) -> i32 {
-        let navigation = self
-            .dispatcher
-            .units.focus.focus_navigation
-            .borrow()
-            .clone()
-            .expect("popup focus uses the current canonical FocusController");
-        navigation.AdjustedTabIndex(node)
+        self.navigation
+            .as_ref()
+            .expect("popup focus uses the current canonical FocusController")
+            .AdjustedTabIndex(node)
     }
     fn Connected(&self, node: u64) -> bool {
         DialogLifecycleEnvironment::Connected(self, node)
@@ -1089,16 +1095,11 @@ impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
         });
     }
     fn Focus(&self, node: u64) {
-        Effects::Focus(self, node, false);
+        PopupLifecycle::Focus(self, node, false);
     }
     fn ClearFocusedElement(&self) {
-        use interaction_focus::core::page::focus_controller::FocusDispatchScope;
-        self.dispatcher
-            .focus_services
-            .ClearFocusedElementWithScope(&FocusDispatchScope {
-                focus_events: Some(self.dispatcher),
-                ..Default::default()
-            });
+        // Document::ClearFocusedElement with this turn's focus events.
+        self.context.host.ClearFocusedElement();
     }
     fn IsModal(&self, node: u64) -> bool {
         LightDismissEnvironment::DialogIsModal(self, node)
@@ -1112,7 +1113,7 @@ impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
     }
 }
 
-impl DialogLifecycleEnvironment for Effects<'_, '_, '_> {
+impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
     type Error = PointerDomError;
     fn Open(&self, node: u64) -> bool {
         self.Read(|d| {
@@ -1133,7 +1134,7 @@ impl DialogLifecycleEnvironment for Effects<'_, '_, '_> {
         LightDismissEnvironment::DialogIsModal(self, node)
     }
     fn PopoverOpen(&self, node: u64) -> bool {
-        Effects::Open(self, node)
+        PopupLifecycle::Open(self, node)
     }
     fn BeginClose(&self, node: u64) -> bool {
         self.Write(|d| {
@@ -1166,7 +1167,7 @@ impl DialogLifecycleEnvironment for Effects<'_, '_, '_> {
             && (DialogLifecycleEnvironment::Open(self, node)
                 || (modal
                     && (!DialogLifecycleEnvironment::Connected(self, node)
-                        || Effects::Open(self, node))))
+                        || PopupLifecycle::Open(self, node))))
         {
             return Ok(false);
         }
@@ -1209,7 +1210,7 @@ impl DialogLifecycleEnvironment for Effects<'_, '_, '_> {
         Ok(true)
     }
     fn RemoveOpenAttribute(&self, node: u64) {
-        (self.dispatcher.emit)(&DOMMutation {
+        (self.context.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kRemoveAttribute,
             target_node_id: node,
             name: "open".into(),
@@ -1282,10 +1283,7 @@ impl DialogLifecycleEnvironment for Effects<'_, '_, '_> {
     }
     fn ContainsFocused(&self, node: u64) -> bool {
         self.Read(|d| {
-            self.dispatcher
-                .units.state
-                .borrow()
-                .focused_node_id
+            self.context.interaction_state.borrow().focused_node_id
                 .and_then(|id| d.FindNodeById(id))
                 .zip(d.FindNodeById(node))
                 .is_some_and(|(focused, node)| d.ContainsNodeInTree(node, focused, true))
@@ -1306,7 +1304,7 @@ impl DialogLifecycleEnvironment for Effects<'_, '_, '_> {
         });
     }
     fn AddOpenAttribute(&self, node: u64) {
-        (self.dispatcher.emit)(&DOMMutation {
+        (self.context.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kSetAttribute,
             target_node_id: node,
             name: "open".into(),
@@ -1368,7 +1366,7 @@ impl DialogLifecycleEnvironment for Effects<'_, '_, '_> {
     }
 }
 
-impl PopoverLifecycleEnvironment for Effects<'_, '_, '_> {
+impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
     type Error = PointerDomError;
     fn Ready(&self, node: u64, show: bool) -> bool {
         self.Read(|d| {
@@ -1391,7 +1389,7 @@ impl PopoverLifecycleEnvironment for Effects<'_, '_, '_> {
         })
     }
     fn Open(&self, node: u64) -> bool {
-        Effects::Open(self, node)
+        PopupLifecycle::Open(self, node)
     }
     fn HintNewBehavior(&self) -> bool {
         foundation::RuntimeEnabledFeatures::PopoverHintNewBehaviorEnabled()
@@ -1631,10 +1629,7 @@ impl PopoverLifecycleEnvironment for Effects<'_, '_, '_> {
         Ok(())
     }
     fn FocusOnShow(&self, node: u64) {
-        self.dispatcher
-            .focus_services
-            .lifecycle
-            .UpdateStyleAndLayoutTreeForElement(node);
+        self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
         if FocusDelegateEnvironment::IsDialog(self, node) {
             focus_delegate::SetFocusForDialog(self, node);
             return;
@@ -1663,10 +1658,7 @@ impl PopoverLifecycleEnvironment for Effects<'_, '_, '_> {
         });
         if let Some(previous) = previous {
             let contains = self.Read(|d| {
-                self.dispatcher
-                    .units.state
-                    .borrow()
-                    .focused_node_id
+                self.context.interaction_state.borrow().focused_node_id
                     .and_then(|id| d.FindNodeById(id))
                     .zip(d.FindNodeById(node))
                     .is_some_and(|(focused, node)| d.ContainsNodeInTree(node, focused, false))
@@ -1683,7 +1675,7 @@ impl PopoverLifecycleEnvironment for Effects<'_, '_, '_> {
         }
     }
     fn FocusedElement(&self) -> Option<u64> {
-        self.dispatcher.units.state.borrow().focused_node_id
+        self.context.interaction_state.borrow().focused_node_id
     }
     fn RememberPreviouslyFocused(&self, node: u64, focused: Option<u64>) {
         self.Write(|d| {
@@ -1823,7 +1815,7 @@ impl PopoverLifecycleEnvironment for Effects<'_, '_, '_> {
     }
 }
 
-impl LightDismissEnvironment for Effects<'_, '_, '_> {
+impl LightDismissEnvironment for PopupLifecycle<'_> {
     type Error = PointerDomError;
     fn TopmostPopoverOrHint(&self) -> Option<u64> {
         self.Read(|d| {
@@ -1984,7 +1976,7 @@ impl LightDismissEnvironment for Effects<'_, '_, '_> {
     }
 }
 
-impl InterestEnvironment for Effects<'_, '_, '_> {
+impl InterestEnvironment for PopupLifecycle<'_> {
     type Error = PointerDomError;
     fn IsInActiveTreeScope(&self, node: u64) -> bool {
         self.Read(|d| {
@@ -2085,7 +2077,7 @@ impl InterestEnvironment for Effects<'_, '_, '_> {
         invoker: u64,
         cancelable: bool,
     ) -> bool {
-        let Some(source) = self.dispatcher.targets.ResolveTarget(invoker) else {
+        let Some(source) = self.context.event_targets.ResolveTarget(invoker) else {
             return false;
         };
         let references = foundation::RuntimeEnabledFeatures::ShadowRootReferenceTargetEnabled();
@@ -2095,11 +2087,11 @@ impl InterestEnvironment for Effects<'_, '_, '_> {
             cancelable,
             !references,
             references,
-            self.dispatcher.units.event_dispatch.clock.as_ref(),
+            self.context.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         let event = EventRef::new(event);
-        super::ports::DispatchCanonical(self.dispatcher, event.clone(), target);
+        self.context.host.DispatchEvent(target, event.clone());
         let canceled = event.borrow().BaseEvent().defaultPrevented();
         canceled
     }
@@ -2163,412 +2155,400 @@ impl InterestEnvironment for Effects<'_, '_, '_> {
     }
 }
 
-pub(crate) fn HandlePopoverLightDismiss(
-    dispatcher: &EventDispatcher<'_, '_>,
-    event: &PointerEventRef,
-    target: &EventTargetRef,
-) -> Result<(), PointerDomError> {
-    let e = Effects { dispatcher };
-    let Some(target) = e.Id(target) else {
-        return Ok(());
-    };
-    let kind = event.borrow().BaseEvent().r#type().to_owned();
-    pointer_light_dismiss::HandlePopoverLightDismiss(&e, &kind, target)
-}
-pub(crate) fn HandleDialogLightDismiss(
-    dispatcher: &EventDispatcher<'_, '_>,
-    event: &PointerEventRef,
-    target: &EventTargetRef,
-) -> Result<(), PointerDomError> {
-    let e = Effects { dispatcher };
-    let Some(target) = e.Id(target) else {
-        return Ok(());
-    };
-    let (kind, x, y) = {
-        let event = event.borrow();
-        (
-            event.BaseEvent().r#type().to_owned(),
-            event.clientX(),
-            event.clientY(),
-        )
-    };
-    pointer_light_dismiss::HandleDialogLightDismiss(&e, &kind, target, x, y)
-}
-pub(crate) fn HandlePointerEventsForInterestFor(
-    dispatcher: &EventDispatcher<'_, '_>,
-    target: &EventTargetRef,
-    kind: &str,
-) -> Result<(), PointerDomError> {
-    let e = Effects { dispatcher };
-    let Some(target) = e.Id(target) else {
-        return Ok(());
-    };
-    element_interest::HandlePointerEventsForInterestFor(&e, target, kind)
-}
-pub(crate) fn AnchorElementInteractionTrackerOnPointerEvent(
-    dispatcher: &EventDispatcher<'_, '_>,
-    target: &EventTargetRef,
-    event: &PointerEventRef,
-) {
-    let owner = dispatcher
-        .document
-        .borrow()
-        .GetDocument()
-        .AnchorElementInteractionTracker();
-    if let Some(owner) = owner {
-        let tracker = owner
-            .downcast::<AnchorElementInteractionTracker>()
-            .expect("Document anchor tracker retains its canonical source owner");
-        tracker.OnPointerEvent(target, event);
+/// The entries EventHandling, the facade and the Page reach: each is the
+/// Blink member function its caller invokes, run on this turn's view.
+impl PopupLifecycle<'_> {
+    /// HTMLElement::HandlePopoverLightDismiss (html_element.cc), from
+    /// PointerEventManager on pointerdown / pointerup.
+    pub fn HandlePopoverLightDismiss(
+        &self,
+        event: &PointerEventRef,
+        target: &EventTargetRef,
+    ) -> Result<(), PointerDomError> {
+        let Some(target) = self.Id(target) else {
+            return Ok(());
+        };
+        let kind = event.borrow().BaseEvent().r#type().to_owned();
+        pointer_light_dismiss::HandlePopoverLightDismiss(self, &kind, target)
     }
-}
-/// event_handler.cc:1093-1098. A missing optional document tracker takes the
-/// source null-owner branch; an installed tracker receives the real event.
-pub(crate) fn AnchorElementInteractionTrackerOnMouseMoveEvent(
-    dispatcher: &EventDispatcher<'_, '_>,
-    event: &WebMouseEvent,
-) {
-    let owner = dispatcher
-        .document
-        .borrow()
-        .GetDocument()
-        .AnchorElementInteractionTracker();
-    if let Some(owner) = owner {
-        owner
-            .downcast::<AnchorElementInteractionTracker>()
-            .expect("Document anchor tracker retains its canonical source owner")
-            .OnMouseMoveEvent(event);
+    /// HTMLDialogElement::HandleDialogLightDismiss (html_dialog_element.cc),
+    /// from PointerEventManager on pointerdown / pointerup.
+    pub fn HandleDialogLightDismiss(
+        &self,
+        event: &PointerEventRef,
+        target: &EventTargetRef,
+    ) -> Result<(), PointerDomError> {
+        let Some(target) = self.Id(target) else {
+            return Ok(());
+        };
+        let (kind, x, y) = {
+            let event = event.borrow();
+            (
+                event.BaseEvent().r#type().to_owned(),
+                event.clientX(),
+                event.clientY(),
+            )
+        };
+        pointer_light_dismiss::HandleDialogLightDismiss(self, &kind, target, x, y)
     }
-}
-pub fn RunPopupTask(
-    dispatcher: &EventDispatcher<'_, '_>,
-    task: PopupTask,
-) -> Result<(), PointerDomError> {
-    let e = Effects { dispatcher };
-    match task {
-        PopupTask::InterestGained { invoker, target } => {
-            element_interest::InterestGained(
-                &e,
-                invoker,
-                Some(target),
-                InterestState::FullInterest,
-            )?;
+    /// Element::HandlePointerEventsForInterestFor (element.cc).
+    pub fn HandlePointerEventsForInterestFor(
+        &self,
+        target: &EventTargetRef,
+        kind: &str,
+    ) -> Result<(), PointerDomError> {
+        let Some(target) = self.Id(target) else {
+            return Ok(());
+        };
+        element_interest::HandlePointerEventsForInterestFor(self, target, kind)
+    }
+    pub fn AnchorElementInteractionTrackerOnPointerEvent(
+        &self,
+        target: &EventTargetRef,
+        event: &PointerEventRef,
+    ) {
+        let owner = self.Read(|d| d.AnchorElementInteractionTracker());
+        if let Some(owner) = owner {
+            let tracker = owner
+                .downcast::<AnchorElementInteractionTracker>()
+                .expect("Document anchor tracker retains its canonical source owner");
+            tracker.OnPointerEvent(target, event);
         }
-        PopupTask::InterestLost { invoker, target } => {
-            element_interest::InterestLost(
-                &e,
-                invoker,
-                Some(target),
-                InterestLostCancelable::Cancelable,
-                InterestLostPopoverBehavior::ClosePopovers,
-            )?;
+    }
+    /// event_handler.cc:1093-1098. A missing optional document tracker takes the
+    /// source null-owner branch; an installed tracker receives the real event.
+    pub fn AnchorElementInteractionTrackerOnMouseMoveEvent(&self, event: &WebMouseEvent) {
+        let owner = self.Read(|d| d.AnchorElementInteractionTracker());
+        if let Some(owner) = owner {
+            owner
+                .downcast::<AnchorElementInteractionTracker>()
+                .expect("Document anchor tracker retains its canonical source owner")
+                .OnMouseMoveEvent(event);
         }
-        PopupTask::Toggle {
-            node,
-            old_open,
-            new_open,
-            source,
-            dialog,
-        } => {
-            e.Write(|d| {
-                if dialog {
-                    if let Some(data) = d.PopupLifecycleStateMut().dialogs.get_mut(&node) {
+    }
+    /// The Document's posted popup tasks, run when the Page's task runner
+    /// reaches them (each one task Blink posts; none is batched).
+    pub fn RunPopupTask(&self, task: PopupTask) -> Result<(), PointerDomError> {
+        let e = self;
+        match task {
+            PopupTask::InterestGained { invoker, target } => {
+                element_interest::InterestGained(
+                    e,
+                    invoker,
+                    Some(target),
+                    InterestState::FullInterest,
+                )?;
+            }
+            PopupTask::InterestLost { invoker, target } => {
+                element_interest::InterestLost(
+                    e,
+                    invoker,
+                    Some(target),
+                    InterestLostCancelable::Cancelable,
+                    InterestLostPopoverBehavior::ClosePopovers,
+                )?;
+            }
+            PopupTask::Toggle {
+                node,
+                old_open,
+                new_open,
+                source,
+                dialog,
+            } => {
+                e.Write(|d| {
+                    if dialog {
+                        if let Some(data) = d.PopupLifecycleStateMut().dialogs.get_mut(&node) {
+                            data.pending_toggle_event_task = None;
+                            data.pending_toggle_event = None;
+                        }
+                    } else if let Some(data) = d.PopupLifecycleStateMut().popovers.get_mut(&node) {
                         data.pending_toggle_event_task = None;
-                        data.pending_toggle_event = None;
                     }
-                } else if let Some(data) = d.PopupLifecycleStateMut().popovers.get_mut(&node) {
-                    data.pending_toggle_event_task = None;
-                }
-            });
-            e.Toggle(node, "toggle", old_open, new_open, source, false);
-        }
-        PopupTask::DialogClose { node } => {
-            let mut event =
-                interaction_event_dispatch::core::dom::events::event::Event::CreateWithInitializer(
-                    "close",
-                    &EventInit::default(),
-                    dispatcher.units.event_dispatch.clock.as_ref(),
-                );
-            event.SetTrusted(true);
-            super::ports::DispatchCanonical(dispatcher, EventRef::new(event), node);
-        }
-        PopupTask::DetailsToggle { node, by_parser } => {
-            // html_details_element.cc:58-70: take pending_toggle_event_, then
-            // dispatch it, flagging Document::ToggleDuringParsing around a
-            // parser-set `open`.
-            let pending = e.Write(|d| {
-                d.PopupLifecycleStateMut().details.get_mut(&node).and_then(|data| {
-                    data.pending_event_task = None;
-                    data.pending_toggle_event.take()
-                })
-            });
-            if let Some(pending) = pending {
-                if by_parser {
-                    e.Write(|d| d.SetDetailsToggleDuringParsing(true));
-                }
-                e.Toggle(node, "toggle", pending.old_open, pending.new_open, None, false);
-                if by_parser {
-                    e.Write(|d| d.SetDetailsToggleDuringParsing(false));
-                }
+                });
+                e.Toggle(node, "toggle", old_open, new_open, source, false);
             }
-        }
-        PopupTask::MenuTriangleExpire { triangle } => {
-            if MenuSafeTriangleEnvironment::Active(&e) == Some(triangle) {
-                menu_safe_triangle::Finish(&e, triangle, true)?;
+            PopupTask::DialogClose { node } => {
+                let mut event =
+                    interaction_event_dispatch::core::dom::events::event::Event::CreateWithInitializer(
+                        "close",
+                        &EventInit::default(),
+                        self.context.clock.as_ref(),
+                    );
+                event.SetTrusted(true);
+                self.context.host.DispatchEvent(node, EventRef::new(event));
             }
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn RecheckMenuTriangle(
-    dispatcher: &EventDispatcher<'_, '_>,
-) -> Result<(), PointerDomError> {
-    let e = Effects { dispatcher };
-    if let Some(id) = MenuSafeTriangleEnvironment::Active(&e) {
-        menu_safe_triangle::Recheck(&e, id)?;
-    }
-    Ok(())
-}
-
-pub fn SetPopoverOpen(
-    dispatcher: &EventDispatcher<'_, '_>,
-    node: u64,
-    open: bool,
-    source: Option<u64>,
-) -> Result<(), PointerDomError> {
-    let e = Effects { dispatcher };
-    popover_lifecycle::UpdatePopoverAttribute(&e, node)?;
-    if e.Kind(node) == PopoverValueType::None {
-        return Err(PointerDomError::Lifecycle(
-            "element is not a popover".into(),
-        ));
-    }
-    if !DialogLifecycleEnvironment::Active(&e) || !DialogLifecycleEnvironment::Connected(&e, node) {
-        return Err(PointerDomError::Lifecycle(
-            "popover requires a connected active Document".into(),
-        ));
-    }
-    if !e.Ready(node, open) {
-        return Ok(());
-    }
-    if open {
-        if e.HintNewBehavior()
-            && e.Read(|d| {
-                d.PopupLifecycleState().popover_showing
-                    || d.PopupLifecycleState().popover_hiding_nesting_count != 0
-            })
-        {
-            return Err(PointerDomError::Lifecycle(
-                "invalid nested showPopover operation".into(),
-            ));
-        }
-        popover_lifecycle::ShowPopoverInternal(&e, node, source)
-    } else {
-        popover_lifecycle::HidePopoverInternal(
-            &e,
-            node,
-            source,
-            HidePopoverFocusBehavior::FocusPreviousElement,
-            HidePopoverTransitionBehavior::FireEventsAndWaitForTransitions,
-        )?;
-        Ok(())
-    }
-}
-
-/// Form method=dialog invokes close(), without a cancel event, and preserves
-/// the submitter's exact DOMString as returnValue.
-pub(crate) fn CloseDialogForForm(dispatcher: &EventDispatcher<'_, '_>, node: u64, result: &[u16]) {
-    dialog_lifecycle::Close(&Effects { dispatcher }, node, Some(result), None, false)
-        .unwrap_or_else(|error| std::panic::panic_any(error));
-}
-
-pub fn RequestDialogClose(
-    dispatcher: &EventDispatcher<'_, '_>,
-    node: u64,
-) -> Result<(), PointerDomError> {
-    Effects { dispatcher }.RequestDialogClose(node)
-}
-
-pub fn ApplyPopupMutation(
-    dispatcher: &EventDispatcher<'_, '_>,
-    mutation: &DOMMutation,
-) -> Result<bool, PointerDomError> {
-    let e = Effects { dispatcher };
-    match mutation.mutation_type {
-        DOMMutationType::kSetPopoverOpen => {
-            SetPopoverOpen(
-                dispatcher,
-                mutation.target_node_id,
-                mutation.bool_value,
-                (mutation.source_node_id != 0).then_some(mutation.source_node_id),
-            )?;
-            Ok(true)
-        }
-        DOMMutationType::kSetDialogModal => {
-            let node = mutation.target_node_id;
-            if !e.Read(|d| {
-                d.FindNodeById(node)
-                    .is_some_and(|node| d.Node(node).IsHTMLElement("dialog"))
-            }) {
-                return Err(PointerDomError::Lifecycle(
-                    "dialog method requires a dialog receiver".into(),
-                ));
-            }
-            if mutation.bool_value {
-                dialog_lifecycle::ShowModal(&e, node, None)?;
-            } else {
-                dialog_lifecycle::Close(&e, node, mutation.utf16_value.as_deref(), None, false)?;
-            }
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
-}
-
-/// HTMLDetailsElement::ParseAttribute's asynchronous `open` branch
-/// (html_details_element.cc:165-183): a non-cancelable ToggleEvent posted as
-/// pending_event_task_. A still-pending event keeps its original oldState, and
-/// replacing the TaskHandle cancels the earlier task. The synchronous
-/// details-content style update ran in DOM at the attribute commit.
-fn QueueDetailsToggle(
-    e: &Effects<'_, '_, '_>,
-    change: &dom::attribute_lifecycle::AttributeChange,
-) -> Result<(), PointerDomError> {
-    let is_open = change.new_value.is_some();
-    if is_open == change.old_value.is_some() {
-        return Ok(());
-    }
-    let node = change.node;
-    let services = e.Services()?;
-    let pending = e.Write(|d| {
-        let data = d.PopupLifecycleStateMut().details.entry(node).or_default();
-        let old_open = data
-            .pending_toggle_event
-            .map_or(!is_open, |event| event.old_open);
-        data.pending_toggle_event = Some(PopupToggleEvent {
-            old_open,
-            new_open: is_open,
-            source: None,
-            composed: false,
-        });
-        data.pending_event_task.take()
-    });
-    if let Some(task) = pending {
-        services.CancelTask(task);
-    }
-    let task = services.PostTask(
-        0.0,
-        PopupTask::DetailsToggle {
-            node,
-            by_parser: change.reason == dom::attribute_lifecycle::AttributeModificationReason::ByParser,
-        },
-    );
-    e.Write(|d| {
-        d.PopupLifecycleStateMut()
-            .details
-            .entry(node)
-            .or_default()
-            .pending_event_task = Some(task)
-    });
-    Ok(())
-}
-
-pub fn DrainPopupLifecycle(dispatcher: &EventDispatcher<'_, '_>) -> Result<(), PointerDomError> {
-    let e = Effects { dispatcher };
-    let queue = e.Read(|d| d.AttributeLifecycle().clone());
-    let mut changes = queue.TakePopupLifecycleChanges();
-    while let Some(change) = changes.pop_front() {
-        match change {
-            dom::attribute_lifecycle::PopupLifecycleChange::Attribute(change) => {
-                let (dialog, details) = e.Read(|d| {
-                    d.FindNodeById(change.node).map_or((false, false), |node| {
-                        let node = d.Node(node);
-                        (node.IsHTMLElement("dialog"), node.IsHTMLElement("details"))
+            PopupTask::DetailsToggle { node, by_parser } => {
+                // html_details_element.cc:58-70: take pending_toggle_event_, then
+                // dispatch it, flagging Document::ToggleDuringParsing around a
+                // parser-set `open`.
+                let pending = e.Write(|d| {
+                    d.PopupLifecycleStateMut().details.get_mut(&node).and_then(|data| {
+                        data.pending_event_task = None;
+                        data.pending_toggle_event.take()
                     })
                 });
-                match change.name.as_str() {
-                    "popover" => popover_lifecycle::UpdatePopoverAttribute(&e, change.node)?,
-                    "open" if details && change.namespace.is_empty() => {
-                        QueueDetailsToggle(&e, &change)?
+                if let Some(pending) = pending {
+                    if by_parser {
+                        e.Write(|d| d.SetDetailsToggleDuringParsing(true));
                     }
-                    "open" if dialog => {
-                        let closing = e.Read(|d| {
-                            d.PopupLifecycleState()
-                                .dialogs
-                                .get(&change.node)
-                                .is_some_and(|data| data.is_closing)
-                        });
-                        if !closing {
-                            if change.new_value.is_none() {
-                                if foundation::RuntimeEnabledFeatures::DialogCloseWhenOpenRemovedEnabled(){dialog_lifecycle::Close(&e,change.node,None,None,true)?;}else{e.EraseOpenDialog(change.node);e.DestroyCloseWatcher(change.node);}
-                            } else if change.old_value.is_none()
-                                && DialogLifecycleEnvironment::Connected(&e, change.node)
-                            {
-                                e.EnsureOpenDialog(change.node);
-                            }
-                        }
+                    e.Toggle(node, "toggle", pending.old_open, pending.new_open, None, false);
+                    if by_parser {
+                        e.Write(|d| d.SetDetailsToggleDuringParsing(false));
                     }
-                    "closedby" if dialog => e.SetCloseWatcherEnabledState(change.node),
-                    "interestfor" => {
-                        let target = e.Read(|d| {
-                            d.PopupLifecycleState()
-                                .interest_invokers
-                                .get(&change.node)
-                                .and_then(|data| data.active_target)
-                        });
-                        if target != e.InterestTarget(change.node) {
-                            e.ChangeInterestState(change.node, target, InterestState::NoInterest);
-                        }
-                    }
-                    _ => {}
                 }
             }
-            dom::attribute_lifecycle::PopupLifecycleChange::DialogInserted(node, connected) => {
-                if connected {
-                    e.EnsureOpenDialog(node);
+            PopupTask::MenuTriangleExpire { triangle } => {
+                if MenuSafeTriangleEnvironment::Active(e) == Some(triangle) {
+                    menu_safe_triangle::Finish(e, triangle, true)?;
                 }
             }
-            dom::attribute_lifecycle::PopupLifecycleChange::Removed(node) => {
-                // HTMLElement/HTMLDialogElement::RemovedFrom suppress events
-                // and focus restoration; original rare-data identities survive.
-                if e.Open(node) {
-                    e.RemoveImmediately(node);
-                    e.CommitHidden(node);
-                    e.RestoreFocusOnHide(node, HidePopoverFocusBehavior::None);
-                }
-                if e.Read(|d| {
+        }
+        Ok(())
+    }
+
+    pub fn RecheckMenuTriangle(&self) -> Result<(), PointerDomError> {
+        if let Some(id) = MenuSafeTriangleEnvironment::Active(self) {
+            menu_safe_triangle::Recheck(self, id)?;
+        }
+        Ok(())
+    }
+
+    /// HTMLElement::showPopover / hidePopover (html_element.cc).
+    pub fn SetPopoverOpen(
+        &self,
+        node: u64,
+        open: bool,
+        source: Option<u64>,
+    ) -> Result<(), PointerDomError> {
+        let e = self;
+        popover_lifecycle::UpdatePopoverAttribute(e, node)?;
+        if e.Kind(node) == PopoverValueType::None {
+            return Err(PointerDomError::Lifecycle(
+                "element is not a popover".into(),
+            ));
+        }
+        if !DialogLifecycleEnvironment::Active(e) || !DialogLifecycleEnvironment::Connected(e, node) {
+            return Err(PointerDomError::Lifecycle(
+                "popover requires a connected active Document".into(),
+            ));
+        }
+        if !e.Ready(node, open) {
+            return Ok(());
+        }
+        if open {
+            if e.HintNewBehavior()
+                && e.Read(|d| {
+                    d.PopupLifecycleState().popover_showing
+                        || d.PopupLifecycleState().popover_hiding_nesting_count != 0
+                })
+            {
+                return Err(PointerDomError::Lifecycle(
+                    "invalid nested showPopover operation".into(),
+                ));
+            }
+            popover_lifecycle::ShowPopoverInternal(e, node, source)
+        } else {
+            popover_lifecycle::HidePopoverInternal(
+                e,
+                node,
+                source,
+                HidePopoverFocusBehavior::FocusPreviousElement,
+                HidePopoverTransitionBehavior::FireEventsAndWaitForTransitions,
+            )?;
+            Ok(())
+        }
+    }
+
+    /// Form method=dialog invokes close(), without a cancel event, and preserves
+    /// the submitter's exact DOMString as returnValue.
+    pub fn CloseDialogForForm(&self, node: u64, result: &[u16]) {
+        dialog_lifecycle::Close(self, node, Some(result), None, false)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
+    }
+    pub fn ApplyPopupMutation(&self, mutation: &DOMMutation) -> Result<bool, PointerDomError> {
+        let e = self;
+        match mutation.mutation_type {
+            DOMMutationType::kSetPopoverOpen => {
+                self.SetPopoverOpen(
+                    mutation.target_node_id,
+                    mutation.bool_value,
+                    (mutation.source_node_id != 0).then_some(mutation.source_node_id),
+                )?;
+                Ok(true)
+            }
+            DOMMutationType::kSetDialogModal => {
+                let node = mutation.target_node_id;
+                if !e.Read(|d| {
                     d.FindNodeById(node)
                         .is_some_and(|node| d.Node(node).IsHTMLElement("dialog"))
                 }) {
-                    e.SetModal(node, false);
-                    e.RemoveImmediately(node);
-                    e.EraseOpenDialog(node);
-                    e.DestroyCloseWatcher(node);
+                    return Err(PointerDomError::Lifecycle(
+                        "dialog method requires a dialog receiver".into(),
+                    ));
                 }
-                if let Some(target) = e.Read(|d| {
-                    d.PopupLifecycleState()
-                        .interest_invokers
-                        .get(&node)
-                        .and_then(|data| data.active_target)
-                }) {
-                    e.ChangeInterestState(node, Some(target), InterestState::NoInterest);
+                if mutation.bool_value {
+                    dialog_lifecycle::ShowModal(e, node, None)?;
+                } else {
+                    dialog_lifecycle::Close(e, node, mutation.utf16_value.as_deref(), None, false)?;
                 }
+                Ok(true)
             }
-        }
-        // A source handler's nested setter completes new facts before this
-        // outer continuation resumes with its older siblings.
-        for nested in queue.TakePopupLifecycleChanges().into_iter().rev() {
-            changes.push_front(nested);
+            _ => Ok(false),
         }
     }
-    Ok(())
-}
 
-/// Document::GetAutofocusDelegate shares ContainerNode's original traversal
-/// and the retained native focusability services used by popover/dialog focus.
-pub(crate) fn DocumentAutofocusDelegate(dispatcher: &EventDispatcher<'_, '_>) -> Option<u64> {
-    let effects = Effects { dispatcher };
-    let root = effects.Read(|document| document.RootHandle().Id());
-    focus_delegate::GetAutofocusDelegate(&effects, root)
+    /// HTMLDetailsElement::ParseAttribute's asynchronous `open` branch
+    /// (html_details_element.cc:165-183): a non-cancelable ToggleEvent posted as
+    /// pending_event_task_. A still-pending event keeps its original oldState, and
+    /// replacing the TaskHandle cancels the earlier task. The synchronous
+    /// details-content style update ran in DOM at the attribute commit.
+    fn QueueDetailsToggle(
+        &self,
+        change: &dom::attribute_lifecycle::AttributeChange,
+    ) -> Result<(), PointerDomError> {
+        let e = self;
+        let is_open = change.new_value.is_some();
+        if is_open == change.old_value.is_some() {
+            return Ok(());
+        }
+        let node = change.node;
+        let services = e.Services()?;
+        let pending = e.Write(|d| {
+            let data = d.PopupLifecycleStateMut().details.entry(node).or_default();
+            let old_open = data
+                .pending_toggle_event
+                .map_or(!is_open, |event| event.old_open);
+            data.pending_toggle_event = Some(PopupToggleEvent {
+                old_open,
+                new_open: is_open,
+                source: None,
+                composed: false,
+            });
+            data.pending_event_task.take()
+        });
+        if let Some(task) = pending {
+            services.CancelTask(task);
+        }
+        let task = services.PostTask(
+            0.0,
+            PopupTask::DetailsToggle {
+                node,
+                by_parser: change.reason == dom::attribute_lifecycle::AttributeModificationReason::ByParser,
+            },
+        );
+        e.Write(|d| {
+            d.PopupLifecycleStateMut()
+                .details
+                .entry(node)
+                .or_default()
+                .pending_event_task = Some(task)
+        });
+        Ok(())
+    }
+
+    /// The attribute-changed / inserted / removed steps of HTMLElement,
+    /// HTMLDialogElement and HTMLDetailsElement for the changes DOM recorded
+    /// at their commit points, in commit order.
+    pub fn DrainPopupLifecycle(&self) -> Result<(), PointerDomError> {
+        let e = self;
+        let queue = e.Read(|d| d.AttributeLifecycle().clone());
+        let mut changes = queue.TakePopupLifecycleChanges();
+        while let Some(change) = changes.pop_front() {
+            match change {
+                dom::attribute_lifecycle::PopupLifecycleChange::Attribute(change) => {
+                    let (dialog, details) = e.Read(|d| {
+                        d.FindNodeById(change.node).map_or((false, false), |node| {
+                            let node = d.Node(node);
+                            (node.IsHTMLElement("dialog"), node.IsHTMLElement("details"))
+                        })
+                    });
+                    match change.name.as_str() {
+                        "popover" => popover_lifecycle::UpdatePopoverAttribute(e, change.node)?,
+                        "open" if details && change.namespace.is_empty() => {
+                            e.QueueDetailsToggle(&change)?
+                        }
+                        "open" if dialog => {
+                            let closing = e.Read(|d| {
+                                d.PopupLifecycleState()
+                                    .dialogs
+                                    .get(&change.node)
+                                    .is_some_and(|data| data.is_closing)
+                            });
+                            if !closing {
+                                if change.new_value.is_none() {
+                                    if foundation::RuntimeEnabledFeatures::DialogCloseWhenOpenRemovedEnabled() {
+                                        dialog_lifecycle::Close(e, change.node, None, None, true)?;
+                                    } else {
+                                        e.EraseOpenDialog(change.node);
+                                        e.DestroyCloseWatcher(change.node);
+                                    }
+                                } else if change.old_value.is_none()
+                                    && DialogLifecycleEnvironment::Connected(e, change.node)
+                                {
+                                    e.EnsureOpenDialog(change.node);
+                                }
+                            }
+                        }
+                        "closedby" if dialog => e.SetCloseWatcherEnabledState(change.node),
+                        "interestfor" => {
+                            let target = e.Read(|d| {
+                                d.PopupLifecycleState()
+                                    .interest_invokers
+                                    .get(&change.node)
+                                    .and_then(|data| data.active_target)
+                            });
+                            if target != e.InterestTarget(change.node) {
+                                e.ChangeInterestState(change.node, target, InterestState::NoInterest);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                dom::attribute_lifecycle::PopupLifecycleChange::DialogInserted(node, connected) => {
+                    if connected {
+                        e.EnsureOpenDialog(node);
+                    }
+                }
+                dom::attribute_lifecycle::PopupLifecycleChange::Removed(node) => {
+                    // HTMLElement/HTMLDialogElement::RemovedFrom suppress events
+                    // and focus restoration; original rare-data identities survive.
+                    if e.Open(node) {
+                        e.RemoveImmediately(node);
+                        e.CommitHidden(node);
+                        e.RestoreFocusOnHide(node, HidePopoverFocusBehavior::None);
+                    }
+                    if e.Read(|d| {
+                        d.FindNodeById(node)
+                            .is_some_and(|node| d.Node(node).IsHTMLElement("dialog"))
+                    }) {
+                        e.SetModal(node, false);
+                        e.RemoveImmediately(node);
+                        e.EraseOpenDialog(node);
+                        e.DestroyCloseWatcher(node);
+                    }
+                    if let Some(target) = e.Read(|d| {
+                        d.PopupLifecycleState()
+                            .interest_invokers
+                            .get(&node)
+                            .and_then(|data| data.active_target)
+                    }) {
+                        e.ChangeInterestState(node, Some(target), InterestState::NoInterest);
+                    }
+                }
+            }
+            // A source handler's nested setter completes new facts before this
+            // outer continuation resumes with its older siblings.
+            for nested in queue.TakePopupLifecycleChanges().into_iter().rev() {
+                changes.push_front(nested);
+            }
+        }
+        Ok(())
+    }
+
+    /// Document::GetAutofocusDelegate shares ContainerNode's original traversal
+    /// and the retained native focusability services used by popover/dialog focus.
+    pub fn DocumentAutofocusDelegate(&self) -> Option<u64> {
+        let root = self.Read(|document| document.RootHandle().Id());
+        focus_delegate::GetAutofocusDelegate(self, root)
+    }
 }

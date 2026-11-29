@@ -800,9 +800,9 @@ impl PageInteraction {
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> Result<
         bool,
-        interaction::adapter::page_event_dispatcher::pointer_dom_effects::PointerDomError,
+        interaction::popup_lifecycle::PointerDomError,
     > {
-        // pointer_dom_effects::ApplyPopupMutation owns only the popover and
+        // PopupLifecycle::ApplyPopupMutation owns only the popover and
         // dialog method mutations (HTMLElement::ShowPopoverInternal,
         // HTMLDialogElement::showModal/close); every other DOM mutation is not
         // a popup operation and needs no script invocation scope.
@@ -821,7 +821,7 @@ impl PageInteraction {
     pub(crate) fn DrainPopupLifecycle(
         &self,
         runtime: &mut dyn JavaScriptHostRuntime,
-    ) -> Result<(), interaction::adapter::page_event_dispatcher::pointer_dom_effects::PointerDomError>
+    ) -> Result<(), interaction::popup_lifecycle::PointerDomError>
     {
         // Popover/dialog attribute hooks run only for a recorded lifecycle
         // fact (HTMLElement::AttributeChanged popover branch,

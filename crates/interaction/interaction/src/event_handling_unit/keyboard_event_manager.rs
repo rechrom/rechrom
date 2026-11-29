@@ -549,7 +549,7 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
                 interaction_input::public::common::frame::user_activation_state::UserActivationNotificationType::kInteraction,
                 dispatcher.EventClock().Now(),
             );
-        crate::adapter::page_event_dispatcher::pointer_dom_effects::SetHadUserInteraction(dispatcher, true);
+        dispatcher.PopupLifecycle().SetHadUserInteraction(true);
     }
     fn DontSendKeyEventsToJavascript(&self) -> bool {
         false
@@ -566,8 +566,7 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
         })
     }
     fn CloseWatcherEscapeKeyHandler(&self, event: &KeyboardEventRef) {
-        crate::adapter::page_event_dispatcher::pointer_dom_effects::CloseWatcherEscapeKeyHandler(
-            &self.editor.dispatcher,
+        self.editor.dispatcher.PopupLifecycle().CloseWatcherEscapeKeyHandler(
             event,
         )
         .unwrap_or_else(|error| std::panic::panic_any(error));

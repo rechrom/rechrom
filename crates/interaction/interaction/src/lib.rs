@@ -67,6 +67,10 @@ pub use interaction_hit_testing as hit_test;
 pub use interaction_input as input;
 pub use interaction_scrolling as scroll;
 pub use interaction_output as output;
+/// The DefaultActionsUnit's popup lifecycle (popover, dialog, CloseWatcher,
+/// details toggle task, user activation; D2 (f)): its posted task values,
+/// error and the Page's task / geometry services.
+pub use interaction_default::default_actions_unit::popup_lifecycle;
 
 /// Canonical selected cursor values; native cursor construction belongs to the host.
 pub mod cursor {

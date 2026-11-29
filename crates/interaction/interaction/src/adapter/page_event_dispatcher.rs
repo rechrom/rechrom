@@ -7,7 +7,6 @@ mod editor_commands;
 pub(crate) mod editor_target_ranges;
 mod insert_link_commands;
 mod list_indent_commands;
-pub mod pointer_dom_effects;
 mod style_commands;
 pub use crate::event_handling_unit::operations::pointer_input::PointerInputError;
 use crate::event_handling_unit::operations::mouse_drag;

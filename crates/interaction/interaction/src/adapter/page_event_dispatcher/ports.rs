@@ -39,7 +39,9 @@ use interaction_event_dispatch::core::{
     },
     events::mouse_event::{MouseEvent, MouseNestedDispatch},
 };
-use interaction_default::default_actions_unit::{DefaultActions, DefaultActionsHost};
+use interaction_default::default_actions_unit::{
+    DefaultActions, DefaultActionsHost, PopupLifecycle,
+};
 use interaction_input::base::time::time::TimeTicks;
 use std::rc::Rc;
 
@@ -437,6 +439,21 @@ impl ExternalEventListenerInvoker for PageEventDispatcher<'_, '_> {
     }
 }
 
+impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
+    /// The DefaultActionsUnit's popup lifecycle (popover, dialog,
+    /// CloseWatcher, details toggle, interestfor, LocalFrame history
+    /// activation) for this turn: the unit's borrow of this dispatcher, the
+    /// frame's `FrameDefaultActions` and the FocusUnit's Document owners.
+    pub(crate) fn PopupLifecycle(&self) -> PopupLifecycle<'frame> {
+        PopupLifecycle::new(
+            self.Context(),
+            &self.units.default_actions,
+            self.focus_services.clone(),
+            self.units.focus.Navigation(),
+        )
+    }
+}
+
 /// The frame's dispatcher is the DefaultActionsUnit's host for the turn: the
 /// default actions reach the EventDispatchUnit, the FocusUnit and EditingUnit
 /// owners, the turn's resident geometry and the EventHandling default tails
@@ -476,7 +493,42 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         self.FormStateEventQueueScope()
     }
     fn CloseDialog(&self, dialog: u64, result: Rc<[u16]>) {
-        super::pointer_dom_effects::CloseDialogForForm(self, dialog, &result);
+        self.PopupLifecycle().CloseDialogForForm(dialog, &result);
+    }
+    fn DispatchCloseWatcherEvent(
+        &self,
+        watcher: &Rc<interaction_default::core::html::closewatcher::close_watcher::NativeCloseWatcher>,
+        event: EventRef,
+    ) -> NativeResult {
+        DispatchCloseWatcher(self, event, watcher)
+    }
+    fn ClearFocusedElement(&self) {
+        use interaction_focus::core::page::focus_controller::FocusDispatchScope;
+        self.focus_services
+            .ClearFocusedElementWithScope(&FocusDispatchScope {
+                focus_events: Some(self),
+                ..Default::default()
+            });
+    }
+    fn LastKnownMousePositionInViewport(&self) -> Option<foundation::gfx::PointF> {
+        let mouse = &self.units.event_handling.source_input.mouse;
+        if mouse.IsMousePositionUnknown() {
+            return None;
+        }
+        // This Page is the local frame root and has an inactive VisualViewport,
+        // so EventHandler::ViewportToFrame retains the same widget coordinates.
+        let point = mouse.LastKnownMousePositionInViewport();
+        Some(foundation::gfx::PointF::new(point.x(), point.y()))
+    }
+    fn NotifyHistoryUserActivation(&self, now: TimeTicks) {
+        self.InteractionOutput()(InteractionOutput::Effect(
+            InteractionEffect::NotifyHistoryUserActivation(now),
+        ));
+    }
+    fn ConsumeHistoryUserActivation(&self) {
+        self.InteractionOutput()(InteractionOutput::Effect(
+            InteractionEffect::ConsumeHistoryUserActivation,
+        ));
     }
     fn Focus(&self, node: u64, focus_visible: bool) {
         self.DefaultActionsFocus().Focus(node, focus_visible);

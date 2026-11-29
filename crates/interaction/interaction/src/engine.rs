@@ -23,7 +23,7 @@ use crate::adapter::{
     interaction_contract::{InteractionDocument, InteractionResult},
     page_interaction::Interaction,
 };
-use crate::adapter::page_event_dispatcher::pointer_dom_effects::PopupTask;
+use interaction_default::default_actions_unit::popup_lifecycle::PopupTask;
 use crate::event_handling_unit::operations::gesture_input::GestureTimerTask;
 use crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask;
 use crate::core::input::event_handler::EventHandlerTimerTask;

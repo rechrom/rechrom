@@ -43,7 +43,7 @@ pub enum PointerInputError {
     MissingScrollControls,
     Geometry(PointerGeometryError),
     PointQuery(interaction_hit_testing::resident::ResidentCursorGeometryError),
-    DOM(super::pointer_dom_effects::PointerDomError),
+    DOM(interaction_default::default_actions_unit::popup_lifecycle::PointerDomError),
     Conversion(crate::input_event::WebInputConversionError),
     DetachedTarget,
     LocalFrameRouting,
@@ -270,29 +270,27 @@ impl PointerEventDOMPort for PagePointerContext<'_, '_, '_> {
         target: &EventTargetRef,
         event: &PointerEventRef,
     ) {
-        super::pointer_dom_effects::AnchorElementInteractionTrackerOnPointerEvent(
-            self.dispatcher,
+        self.dispatcher.PopupLifecycle().AnchorElementInteractionTrackerOnPointerEvent(
             target,
             event,
         );
     }
     fn HandlePopoverLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef) {
         if let Err(error) =
-            super::pointer_dom_effects::HandlePopoverLightDismiss(self.dispatcher, event, target)
+            self.dispatcher.PopupLifecycle().HandlePopoverLightDismiss(event, target)
         {
             self.Fault(PointerInputError::DOM(error));
         }
     }
     fn HandleDialogLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef) {
         if let Err(error) =
-            super::pointer_dom_effects::HandleDialogLightDismiss(self.dispatcher, event, target)
+            self.dispatcher.PopupLifecycle().HandleDialogLightDismiss(event, target)
         {
             self.Fault(PointerInputError::DOM(error));
         }
     }
     fn HandlePointerEventsForInterestFor(&self, target: &EventTargetRef, name: &str) {
-        if let Err(error) = super::pointer_dom_effects::HandlePointerEventsForInterestFor(
-            self.dispatcher,
+        if let Err(error) = self.dispatcher.PopupLifecycle().HandlePointerEventsForInterestFor(
             target,
             name,
         ) {
@@ -375,7 +373,7 @@ impl PointerEventEnvironment for PagePointerContext<'_, '_, '_> {
                 UserActivationNotificationType::kInteraction,
                 self.dispatcher.units.event_dispatch.clock.Now(),
             );
-            super::pointer_dom_effects::SetHadUserInteraction(self.dispatcher, true);
+            self.dispatcher.PopupLifecycle().SetHadUserInteraction(true);
         } else {
             self.Fault(PointerInputError::LocalFrameRouting)
         }
