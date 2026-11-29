@@ -198,6 +198,19 @@ back and forth. The removal, in order:
    key, related target) that `EventProjection::new` turns into the Blink event
    once: rename it `SyntheticEventInit` and strip the read-back fields.
 
+Progress: step 1 is done for the default actions, the facade InputTypes and
+the temporal input (`DefaultEvent`, a view over the live Event), and for the
+JS Event members (`webapi`'s bound Event getters read the translated Event).
+Still on the copy: the binding record's identity and dispatch state (final
+target and path, for JS GC references), the listener-invocation argument,
+and synthetic event creation (`MakeSyntheticEvent`). The last role is tied to
+`webapi`'s JavaScript-implemented `Event` class (`dom_webidl.js`): a script
+`new Event()` is a JS object whose state lives in a JS WeakMap and reaches the
+host as a synthetic handle, and the compatibility Event stands in for it until
+dispatch creates the Blink event. Backing `new Event()` with a translated
+Event (Blink creates it in the constructor) is a `webapi` bindings change and
+precedes step 3.
+
 ### E1 for the structural phase (A–C "a" steps)
 
 Iteration build at `a51c9570` and the headless interaction matrix (button
