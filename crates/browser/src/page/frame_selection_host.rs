@@ -986,7 +986,6 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
         interaction::editing::core::editing::editing_position_context::QueryCompositionText(
             owner.GetDocument(),
             output,
-            &interaction::editing_unit::EditingElementFocusability,
             query,
         )
     }

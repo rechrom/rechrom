@@ -29,11 +29,12 @@ use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_focus::{
     core::{
         dom::{
-            document_focus::{DocumentFocus, DocumentFocusClient, DocumentFocusLifecycle},
+            document_focus::{DocumentFocus, DocumentFocusClient},
             element::SelectionBehaviorOnFocus,
             element_focusability::ElementFocusLayout,
             focus_params::FocusParams,
         },
+        frame::local_frame_focus::LocalFrameFocus,
         page::{
             focus_controller::{FocusController, FocusDispatchScope, FocusEventDispatch},
             focus_navigation_owner::{
@@ -168,7 +169,7 @@ pub(crate) struct FrameFocusClient {
     default_action_state: Rc<crate::input_type::DefaultActionState>,
     selection: Rc<PageFrameSelection>,
     layout: Rc<dyn ElementFocusLayout>,
-    lifecycle: Rc<dyn DocumentFocusLifecycle>,
+    lifecycle: Rc<LocalFrameFocus>,
 }
 
 impl FrameFocusClient {
@@ -178,7 +179,7 @@ impl FrameFocusClient {
         default_action_state: Rc<crate::input_type::DefaultActionState>,
         selection: Rc<PageFrameSelection>,
         layout: Rc<dyn ElementFocusLayout>,
-        lifecycle: Rc<dyn DocumentFocusLifecycle>,
+        lifecycle: Rc<LocalFrameFocus>,
     ) -> Rc<Self> {
         Rc::new(Self {
             document,

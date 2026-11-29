@@ -695,14 +695,14 @@ impl<'a> Interaction<'a> {
     }
 
     /// Installs the retained FocusController/ScopedFocusNavigation owner for
-    /// this Document lifetime. Layout and frame ports expose only live scalar
-    /// facts/effects; all traversal, focusability and dispatch stay inside
-    /// Interaction. Source: focus_controller.cc:2043-2274.
+    /// this Document lifetime. The LocalFrame's host lends only its Layout
+    /// owner, lifecycle barrier, FrameTree and embedder edges; the Layout
+    /// reads, traversal, focusability and dispatch stay inside Interaction
+    /// (one `LocalFrameFocus` per Document). Source:
+    /// focus_controller.cc:2043-2274.
     pub fn BindFocusNavigation(
         &self,
-        layout: Rc<dyn interaction_focus::core::page::focus_navigation_owner::FocusNavigationLayout>,
-        frame: Rc<dyn interaction_focus::core::page::focus_navigation_owner::FocusNavigationFramePort>,
-        lifecycle: Rc<dyn interaction_focus::core::dom::document_focus::DocumentFocusLifecycle>,
+        host: Rc<dyn interaction_focus::core::frame::local_frame_focus::LocalFrameFocusHost>,
         embedder: Rc<dyn crate::focus_unit::FrameFocusEmbedder>,
         policy: interaction_focus::core::page::focus_navigation_owner::FocusNavigationPolicy,
         effects: interaction_focus::core::page::focus_controller::FocusEffectEmitter,
@@ -712,6 +712,13 @@ impl<'a> Interaction<'a> {
         };
         let targets = dispatch_state.Targets();
         let document = targets.DocumentOwner();
+        // The LocalFrame's Layout reads, lifecycle and frame leaves for this
+        // Document, shared by every focus owner below.
+        let local_frame =
+            interaction_focus::core::frame::local_frame_focus::LocalFrameFocus::new(
+                document.clone(),
+                host,
+            );
         let selection = crate::editing_unit::frame_selection::PageFrameSelection::new(
             document.clone(),
             self.units.editing.selections.clone(),
@@ -726,8 +733,8 @@ impl<'a> Interaction<'a> {
             self.units.editing.editor.clone(),
             self.units.default_actions.default_action_state.clone(),
             selection.clone(),
-            layout.clone(),
-            lifecycle.clone(),
+            local_frame.clone(),
+            local_frame.clone(),
         );
         // ◆ FocusUnit: the Document's one focus transaction owner, built
         // once for this Document; every focus entry lends it the turn's
@@ -736,15 +743,14 @@ impl<'a> Interaction<'a> {
             document.clone(),
             self.units.state.clone(),
             client,
-            layout.clone(),
-            lifecycle,
+            local_frame.clone(),
+            local_frame.clone(),
         );
-        let frame_tree = frame.FrameTree();
+        let frame_tree = local_frame.FrameTree();
         let actions = interaction_focus::core::page::focus_navigation_owner::PageFocusNavigationActions::new(
             document.clone(),
             self.units.state.clone(),
-            layout.clone(),
-            frame,
+            local_frame.clone(),
             document_focus.clone(),
         );
         // FrameSelection::SetFocusedNodeIfNeeded's focus owner, bound to the
@@ -755,7 +761,7 @@ impl<'a> Interaction<'a> {
             document.clone(),
             self.units.state.clone(),
             targets.clone(),
-            layout.clone(),
+            local_frame.clone(),
             policy,
             frame_tree.clone(),
         );
@@ -763,7 +769,7 @@ impl<'a> Interaction<'a> {
             document,
             self.units.state.clone(),
             targets,
-            layout,
+            local_frame,
             special,
             actions,
             effects,

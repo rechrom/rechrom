@@ -19,6 +19,22 @@ pub trait ElementFocusLayout {
     fn IsCanvasLayoutObject(&self, node_id: u64) -> bool;
 }
 
+/// The resident LayoutView output read directly (Element::GetLayoutObject),
+/// as the editing reads (SelectionHasFocus, FrameCaret) borrow it.
+impl ElementFocusLayout for layout::output::LayoutOutput<'_> {
+    fn HasLayoutObject(&self, node_id: u64) -> bool {
+        self.Node(node_id).is_some()
+    }
+    fn IsUserScrollable(&self, node_id: u64) -> bool {
+        self.Node(node_id)
+            .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable)
+    }
+    fn IsCanvasLayoutObject(&self, node_id: u64) -> bool {
+        self.Node(node_id)
+            .is_some_and(|node| node.FocusNavigationFacts().is_canvas)
+    }
+}
+
 /// A synchronous view of the live DOM and the current focus identity. Callers
 /// release this view before dispatching a listener or updating the lifecycle.
 pub struct ElementFocusability<'a> {

@@ -1,18 +1,13 @@
 //! Native LocalFrame focus assembly. Chromium: focus_controller.cc:1784-1914,
 //! 2381-2429; local_frame_view.cc:4220-4254; document.cc:6257-6351. The FrameTree
 //! owns stable frame identities; each current Document supplies its own original
-//! Style/Layout/FrameSelection leaves. No root-document node id crosses a child.
+//! Style/Layout/FrameSelection owners through one `LocalFrameFocusServices`
+//! (root or child). No root-document node id crosses a child.
 use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::*;
 use interaction::focus::core::{
-    dom::{
-        document_focus::DocumentFocusLifecycle, element::FocusWithinSnapUpdate,
-        element_focusability::ElementFocusLayout,
-    },
-    page::focus_navigation_owner::{
-        FocusNavigationFrameEffect, FocusNavigationFramePort, FocusNavigationFrameTree,
-        FocusNavigationLayout,
-    },
+    frame::local_frame_focus::LocalFrameFocusHost,
+    page::focus_navigation_owner::{FocusNavigationFrameEffect, FocusNavigationFrameTree},
 };
 use interaction::focus_unit::{FocusDocumentEventTarget, FrameFocusEmbedder};
 use interaction::focus::core::page::focus_controller::{
@@ -172,16 +167,11 @@ pub(super) struct NativeFocusFrameTree {
     token: u64,
 }
 impl NativeFocusFrameTree {
-    pub(super) fn Root(domain: &Rc<LocalFrameDomain>) -> Rc<Self> {
+    /// The FrameTree seen from the frame `token` (the root or a child).
+    fn ForFrame(domain: &Rc<LocalFrameDomain>, token: u64) -> Rc<Self> {
         Rc::new(Self {
             domain: Rc::downgrade(domain),
-            token: domain.root,
-        })
-    }
-    fn Child(frame: &Rc<LocalFrame>) -> Rc<Self> {
-        Rc::new(Self {
-            domain: frame.domain.clone(),
-            token: frame.state.Identity(),
+            token,
         })
     }
 }
@@ -225,7 +215,7 @@ impl FocusNavigationFrameTree for NativeFocusFrameTree {
 impl NativeFocusFrameTree {
     /// The Page's Document with this identity as a focus event destination
     /// (FrameFocusEmbedder::DocumentEvents).
-    pub(super) fn DocumentEvents(&self, identity: u128) -> Option<Rc<dyn FocusDocumentEventTarget>> {
+    fn DocumentEvents(&self, identity: u128) -> Option<Rc<dyn FocusDocumentEventTarget>> {
         let domain = self.domain.upgrade()?;
         let tokens = std::iter::once(domain.root)
             .chain(domain.frames.borrow().keys().copied().collect::<Vec<_>>());
@@ -321,244 +311,246 @@ impl LocalFrameDomain {
     }
 }
 
-pub(super) struct ChildFocusServices {
-    frame: Weak<LocalFrame>,
-    runtime: Weak<LocalFrameRuntime>,
+/// One LocalFrame's focus host (`LocalFrameFocusHost`, `FrameFocusEmbedder`):
+/// the root frame's PageState owners or a child frame's current runtime.
+/// Interaction reads Layout, updates snap areas and runs the Document focus
+/// leaves itself; this assembly only lends the frame's LayoutEngine, enters
+/// its lifecycle barrier and routes the Page / embedder effects.
+pub(super) struct LocalFrameFocusServices {
+    page: Weak<PageState>,
+    child: Option<(Weak<LocalFrame>, Weak<LocalFrameRuntime>)>,
 }
-impl ChildFocusServices {
-    pub(super) fn new(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> Rc<Self> {
+struct LocalFrameFocusOwners {
+    page: Rc<PageState>,
+    child: Option<(Rc<LocalFrame>, Rc<LocalFrameRuntime>)>,
+}
+impl LocalFrameFocusServices {
+    pub(super) fn Root(page: Weak<PageState>) -> Rc<Self> {
+        Rc::new(Self { page, child: None })
+    }
+    pub(super) fn Child(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> Rc<Self> {
         Rc::new(Self {
-            frame: Rc::downgrade(frame),
-            runtime: Rc::downgrade(runtime),
+            page: frame
+                .domain
+                .upgrade()
+                .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
+            child: Some((Rc::downgrade(frame), Rc::downgrade(runtime))),
         })
     }
-    fn Owners(&self) -> Option<(Rc<LocalFrame>, Rc<LocalFrameRuntime>)> {
-        let frame = self.frame.upgrade()?;
-        let runtime = self.runtime.upgrade()?;
-        frame.IsCurrentRuntime(&runtime).then_some((frame, runtime))
-    }
-    fn Update(&self) {
-        if let Some((frame, runtime)) = self.Owners() {
-            frame.EnsureFocusLayout(&runtime);
-        }
-    }
-    fn Snap(&self, update: FocusWithinSnapUpdate) {
-        let Some((_, runtime)) = self.Owners() else {
-            return;
+    /// The live owners; a child whose Document was replaced has none.
+    fn Owners(&self) -> Option<LocalFrameFocusOwners> {
+        let child = match &self.child {
+            Some((frame, runtime)) => {
+                let frame = frame.upgrade()?;
+                let runtime = runtime.upgrade()?;
+                if !frame.IsCurrentRuntime(&runtime) {
+                    return None;
+                }
+                Some((frame, runtime))
+            }
+            None => None,
         };
-        let facts = {
-            let owner = runtime.document.borrow();
-            let document = owner.GetDocument();
-            update
-                .editing_fact_nodes
-                .into_iter()
-                .filter_map(|id| {
-                    document
-                        .FindNodeById(id)
-                        .map(|node| (id, document.EditingNodeFacts(node)))
-                })
-                .collect::<Vec<_>>()
+        let page = match &child {
+            Some((frame, _)) => frame.domain.upgrade()?.page.upgrade()?,
+            None => self.page.upgrade()?,
         };
-        let mut layout = runtime.layout.borrow_mut();
-        for (id, facts) in facts {
-            layout.ApplyMutation(layout::mutation::LayoutMutation::Selection(
-                layout::views::selection::SelectionMutation::UpdateEditingNodeFactsForFocus {
-                    node_id: id,
-                    facts,
-                },
-            ));
-        }
-        for id in update.snap_container_candidates {
-            if let Some(mut source) = layout.ScrollMut().NativeScrollSource(id) {
-                source.UpdateFocusDataForSnapAreas();
+        Some(LocalFrameFocusOwners { page, child })
+    }
+    /// The native FrameTree and this frame's identity in it.
+    fn Domain(&self) -> Option<(Rc<LocalFrameDomain>, u64)> {
+        match &self.child {
+            Some((frame, _)) => {
+                let frame = frame.upgrade()?;
+                Some((frame.domain.upgrade()?, frame.state.Identity()))
+            }
+            None => {
+                let domain = self.page.upgrade()?.local_frames.get()?.clone();
+                let root = domain.root;
+                Some((domain, root))
             }
         }
     }
 }
-impl ElementFocusLayout for ChildFocusServices {
-    fn HasLayoutObject(&self, node: u64) -> bool {
-        self.Owners().is_some_and(|(_, runtime)| {
-            runtime
-                .layout
-                .borrow()
-                .EventRegistry()
-                .EventRegistryLayout(Some(node))
-                .is_some()
-        })
-    }
-    fn IsUserScrollable(&self, node: u64) -> bool {
-        self.Facts(node)
-            .is_some_and(|facts| facts.is_user_scrollable)
-    }
-    fn IsCanvasLayoutObject(&self, node: u64) -> bool {
-        self.Facts(node).is_some_and(|facts| facts.is_canvas)
+impl LocalFrameFocusOwners {
+    fn Layout(&self) -> &RefCell<layout::LayoutEngine> {
+        self.child
+            .as_ref()
+            .map_or(&self.page.layout_engine, |(_, runtime)| &runtime.layout)
     }
 }
-impl FocusNavigationLayout for ChildFocusServices {
-    fn GridFocusgroup(
-        &self,
-        root: u64,
-        query: interaction::focus::core::page::focus_navigation_owner::FocusgroupGridQuery,
-    ) -> Option<interaction::focus::core::page::focus_navigation_owner::FocusgroupGridResult> {
-        let (_, runtime) = self.Owners()?;
-        let layout = runtime.layout.borrow();
-        let document = runtime.document.borrow();
-        interaction::focus::core::page::focus_navigation_owner::QueryGridFocusgroup(
-            document.GetDocument(),
-            layout.Output()?,
-            root,
-            query,
-        )
-    }
-    fn UpdateStyleAndLayoutForFocus(&self) {
-        self.Update();
-    }
-    fn Facts(
-        &self,
-        node: u64,
-    ) -> Option<layout::output::LayoutFocusNavigationFacts> {
-        let (_, runtime) = self.Owners()?;
-        let layout = runtime.layout.borrow();
-        layout
-            .Output()?
-            .Node(node)
-            .map(|node| node.FocusNavigationFacts())
-    }
-    fn ReadingFlowNodes(&self, node: u64) -> Vec<u64> {
-        let Some((_, runtime)) = self.Owners() else {
-            return Vec::new();
+impl LocalFrameFocusHost for LocalFrameFocusServices {
+    fn WithLayout(&self, read: &mut dyn FnMut(&layout::LayoutEngine)) -> bool {
+        let Some(owners) = self.Owners() else {
+            return false;
         };
-        let layout = runtime.layout.borrow();
-        layout
-            .Output()
-            .and_then(|output| output.Node(node))
-            .map_or_else(Vec::new, |node| node.ReadingFlowNodes())
+        let layout = owners.Layout().borrow();
+        read(&*layout);
+        true
     }
-}
-impl FocusNavigationFramePort for ChildFocusServices {
-    fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>> {
-        Some(NativeFocusFrameTree::Child(&self.frame.upgrade()?))
+    fn WithLayoutMut(&self, write: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
+        let Some(owners) = self.Owners() else {
+            return false;
+        };
+        let mut layout = owners.Layout().borrow_mut();
+        write(&mut *layout);
+        true
+    }
+    fn UpdateStyleAndLayoutTree(&self) {
+        let Some(owners) = self.Owners() else {
+            return;
+        };
+        match &owners.child {
+            // A child Document's style, layout tree and layout run as one
+            // focus update inside its parent's layout (EnsureFocusLayout).
+            Some((frame, runtime)) => frame.EnsureFocusLayout(runtime),
+            None => owners.page.ResolveStyles(),
+        }
+    }
+    fn UpdateStyleAndLayout(&self) {
+        let Some(owners) = self.Owners() else {
+            return;
+        };
+        match &owners.child {
+            Some((frame, runtime)) => frame.EnsureFocusLayout(runtime),
+            None => owners.page.EnsureLayoutOutput(),
+        }
+    }
+    fn UpdateStyleAndLayoutForNode(&self, node_id: u64) {
+        let Some(owners) = self.Owners() else {
+            return;
+        };
+        match &owners.child {
+            Some((frame, runtime)) => frame.EnsureFocusLayout(runtime),
+            None => {
+                owners.page.EnsureLayoutOutputForNode(node_id);
+            }
+        }
     }
     fn HasView(&self) -> bool {
-        self.Owners()
-            .is_some_and(|(_, runtime)| runtime.document.borrow().GetDocument().IsActive())
+        self.Owners().is_some_and(|owners| match &owners.child {
+            Some((_, runtime)) => runtime.document.borrow().GetDocument().IsActive(),
+            None => {
+                owners.page.document.borrow().GetDocument().IsActive()
+                    && owners.page.layout_engine.borrow().Output().is_some()
+            }
+        })
     }
-    fn IsPagePaused(&self) -> bool {
-        false
+    fn IsPageFocused(&self) -> bool {
+        self.Owners()
+            .is_some_and(|owners| owners.page.page_focused.get())
+    }
+    fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>> {
+        let (domain, token) = self.Domain()?;
+        Some(NativeFocusFrameTree::ForFrame(&domain, token))
+    }
+    fn PageFocusTarget(
+        &self,
+        node: u64,
+    ) -> Option<(Rc<FocusController>, FocusFrameRef, FocusElementRef)> {
+        self.Owners()?;
+        let (domain, token) = self.Domain()?;
+        let controller = domain.FocusControllerOwner()?;
+        Some((
+            controller,
+            domain.FocusFrame(token)?,
+            domain.FocusInteraction(token)?.FocusElementOwner(node)?,
+        ))
     }
     fn CanTakeFocus(&self, _: FocusType) -> bool {
+        // Browser chrome does not participate in this Page's focus traversal.
         false
     }
     fn TakeFocus(&self, _: FocusType) {
         debug_assert!(false, "TakeFocus requires CanTakeFocus");
     }
-    fn FrameEffect(&self, _: FocusNavigationFrameEffect) {
-        if let Some((frame, _)) = self.Owners() {
+    fn FrameEffect(&self, effect: FocusNavigationFrameEffect) {
+        let Some(owners) = self.Owners() else {
+            return;
+        };
+        if let Some((frame, _)) = &owners.child {
             frame.MarkNavigationDirty();
+            return;
+        }
+        match effect {
+            FocusNavigationFrameEffect::SelectionFrameIsFocused(_)
+            | FocusNavigationFrameEffect::DidFocus
+            | FocusNavigationFrameEffect::WillChangeInputMethodFocus => {
+                // These source notifications have no separate embedder owner
+                // in the root Page; DOM focus state is canonical.
+            }
+            FocusNavigationFrameEffect::StopAutoscroll => {
+                if let Some(owner) = owners.page.mouse_autoscroll.borrow().upgrade() {
+                    use interaction::scroll::core::input::scroll_manager::ScrollAutoscrollController;
+                    owner.StopAutoscroll();
+                }
+            }
+            FocusNavigationFrameEffect::SelectionPageActivationChanged => {
+                owners.page.dirty.set(true);
+            }
         }
     }
-    fn StopAutoscroll(&self, _: &FocusDispatchScope<'_>) { /* Child has no native autoscroll producer. */
+    fn StopAutoscroll(&self, scope: &FocusDispatchScope<'_>) {
+        let Some(owners) = self.Owners() else {
+            return;
+        };
+        if owners.child.is_some() {
+            // A child frame has no native autoscroll producer.
+            return;
+        }
+        let owner = owners.page.mouse_autoscroll.borrow().upgrade();
+        if let Some(owner) = owner {
+            owner.StopAutoscrollWithNodeRelease(&|node| {
+                if let Some(events) = scope.focus_events {
+                    events.StopNodeAutoscroll(node);
+                }
+            });
+        }
     }
-    fn HandleInterestForHoverOrFocus(&self, _: u64, _: bool) { /* InterestTargetController is disabled. */
+    fn HandleInterestForHoverOrFocus(&self, _: u64, _: bool) {
+        // InterestTargetController is not enabled by this embedding.
     }
-    fn UpdateFocusDataForSnapAreas(&self, update: FocusWithinSnapUpdate) {
-        self.Snap(update);
+    fn ApplyNativeScrollResult(&self, result: layout::scroll::NativeScrollResult) {
+        let Some(owners) = self.Owners() else {
+            return;
+        };
+        match &owners.child {
+            Some((frame, runtime)) => frame.ApplyNativeScrollResult(runtime, result),
+            None => owners.page.ApplyNativeScrollResult(result),
+        }
+    }
+    fn FocusedElementChanged(&self, old: Option<u64>, new: Option<u64>, focus_type: FocusType) {
+        let Some(owners) = self.Owners() else {
+            return;
+        };
+        owners.page.ValidationMessageFocusChanged(new);
+        match &owners.child {
+            Some((frame, _)) => frame.MarkNavigationDirty(),
+            None => {
+                owners.page.dirty.set(true);
+                owners
+                    .page
+                    .client
+                    .borrow_mut()
+                    .DidChangeFocusedElement(old, new, focus_type);
+            }
+        }
     }
 }
-impl FrameFocusEmbedder for ChildFocusServices {
+impl FrameFocusEmbedder for LocalFrameFocusServices {
     fn FrameSelectionHost(
         &self,
     ) -> Rc<dyn interaction::editing_unit::frame_selection::PageFrameSelectionHost> {
-        super::frame_selection_host::ResidentFrameSelectionHost::Child(
-            &self.frame.upgrade().expect("retained Frame"),
-            &self.runtime.upgrade().expect("retained Document"),
-        )
+        match &self.child {
+            Some((frame, runtime)) => super::frame_selection_host::ResidentFrameSelectionHost::Child(
+                &frame.upgrade().expect("retained Frame"),
+                &runtime.upgrade().expect("retained Document"),
+            ),
+            None => super::frame_selection_host::ResidentFrameSelectionHost::Root(self.page.clone()),
+        }
     }
     fn DocumentEvents(&self, identity: u128) -> Option<Rc<dyn FocusDocumentEventTarget>> {
-        NativeFocusFrameTree::Child(&self.frame.upgrade()?).DocumentEvents(identity)
-    }
-}
-impl DocumentFocusLifecycle for ChildFocusServices {
-    fn PageFocusTarget(
-        &self,
-        node: u64,
-    ) -> Option<(Rc<FocusController>, FocusFrameRef, FocusElementRef)> {
-        let (frame, _) = self.Owners()?;
-        let domain = frame.domain.upgrade()?;
-        let controller = domain.FocusControllerOwner()?;
-        Some((
-            controller,
-            domain.FocusFrame(frame.state.Identity())?,
-            domain
-                .FocusInteraction(frame.state.Identity())?
-                .FocusElementOwner(node)?,
-        ))
-    }
-
-    fn StopClearFocusedElementTimer(&self) { /* No deferred clear-focus timer is scheduled. */
-    }
-    fn HasFrame(&self) -> bool {
-        FocusNavigationFramePort::HasView(self)
-    }
-    fn IsPageFocused(&self) -> bool {
-        self.frame
-            .upgrade()
-            .and_then(|frame| frame.domain.upgrade())
-            .and_then(|domain| domain.page.upgrade())
-            .is_some_and(|page| page.page_focused.get())
-    }
-    fn UpdateStyleAndLayoutTreeForElement(&self, _: u64) {
-        self.Update();
-    }
-    fn UpdateStyleAndLayoutForNode(&self, _: u64) {
-        self.Update();
-    }
-    fn UpdateStyleAndLayoutTree(&self) {
-        self.Update();
-    }
-    fn IsLayoutEmbeddedContent(&self, node: u64) -> bool {
-        self.Update();
-        self.Facts(node)
-            .is_some_and(|facts| facts.is_embedded_content)
-    }
-    fn ScrollBoundingBoxForFocusIntoView(&self, node: u64) {
-        let Some((frame, runtime)) = self.Owners() else {
-            return;
-        };
-        let result = runtime
-            .layout
-            .borrow_mut()
-            .ScrollMut()
-            .NativeScrollSource(node)
-            .map(|mut source| source.ScrollFocusIntoView(true));
-        if let Some(result) = result {
-            frame.ApplyNativeScrollResult(&runtime, result);
-        }
-    }
-    fn UpdateFocusDataForSnapAreas(&self, update: FocusWithinSnapUpdate) {
-        self.Snap(update);
-    }
-    fn NotifyFocusedElementChanged(&self, old: Option<u64>, new: Option<u64>, _: FocusType) {
-        let Some((frame, runtime)) = self.Owners() else {
-            return;
-        };
-        if let Some(navigation) = runtime
-            .document
-            .borrow()
-            .GetDocument()
-            .WindowNavigationApiOwner()
-        {
-            navigation.FocusedElementChanged();
-        }
-        let _ = old;
-        if let Some(page) = frame
-            .domain
-            .upgrade()
-            .and_then(|domain| domain.page.upgrade())
-        {
-            page.ValidationMessageFocusChanged(new);
-        }
-        frame.MarkNavigationDirty();
+        let (domain, token) = self.Domain()?;
+        NativeFocusFrameTree::ForFrame(&domain, token).DocumentEvents(identity)
     }
 }
 impl LocalFrame {
@@ -1006,11 +998,9 @@ impl LocalFrameRuntime {
         engine
             .FormControlState()
             .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
-        let services = ChildFocusServices::new(frame, self);
+        let services = LocalFrameFocusServices::Child(frame, self);
         let focus_frame = Rc::downgrade(frame);
         assert!(engine.BindFocusNavigation(
-            services.clone(),
-            services.clone(),
             services.clone(),
             services,
             interaction::focus::core::page::focus_navigation_owner::FocusNavigationPolicy {

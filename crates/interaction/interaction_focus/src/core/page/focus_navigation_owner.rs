@@ -17,7 +17,9 @@
 //! The Page / Frame views stay interfaces (`FocusPage`, `FocusFrame`) over the
 //! Page's FrameTree, which DOM does not own; the Document view's leaves
 //! (`DocumentFocusHost`) and its traversal (`FocusNavigationTree`) are the
-//! concrete `PageFocusNavigationOwner` and `FocusNavigationTree` below.
+//! concrete `PageFocusNavigationOwner` and `FocusNavigationTree` below. The
+//! LocalFrame's Layout reads and frame leaves are the frame's one
+//! `LocalFrameFocus` (core/frame/local_frame_focus.rs).
 
 use std::{
     cell::RefCell,
@@ -29,7 +31,6 @@ use interaction_event_dispatch::core::{
     dom::events::{event::EventTargetRef, node_event_targets::DomEventTargets},
     events::{keyboard_event::KeyboardEventRef, ui_event::InputDeviceCapabilitiesRef},
 };
-use layout::output::LayoutFocusNavigationFacts;
 use layout_style::style::computed_style_constants::PseudoId;
 
 use super::{
@@ -44,9 +45,10 @@ use crate::core::dom::{
     document::{self as focus_document, DOMOwner},
     document_focus::DocumentFocus,
     element::FocusWithinSnapUpdate,
-    element_focusability::{ElementFocusLayout, ElementFocusability},
+    element_focusability::ElementFocusability,
     focus_params::FocusParams,
 };
+use crate::core::frame::local_frame_focus::LocalFrameFocus;
 use crate::public::mojom::input::focus_type::FocusType;
 
 mod focusgroup;
@@ -54,16 +56,6 @@ pub use focusgroup::QueryGridFocusgroup;
 pub use super::grid_focusgroup_structure_info::{
     GridQuery as FocusgroupGridQuery, GridResult as FocusgroupGridResult,
 };
-
-/// Borrowed resident Layout queries at the synchronous focus lifecycle barrier.
-/// The embedding retains its Layout owner; no engine or object crosses this port.
-pub trait FocusNavigationLayout: ElementFocusLayout {
-    fn UpdateStyleAndLayoutForFocus(&self);
-    fn Facts(&self, node_id: u64) -> Option<LayoutFocusNavigationFacts>;
-    fn ReadingFlowNodes(&self, node_id: u64) -> Vec<u64>;
-    fn GridFocusgroup(&self, root: u64, query: FocusgroupGridQuery)
-        -> Option<FocusgroupGridResult>;
-}
 
 #[derive(Clone, Copy, Debug)]
 pub struct FocusNavigationPolicy {
@@ -113,26 +105,6 @@ pub trait FocusNavigationFrameTree {
     fn Controller(&self) -> Option<Rc<FocusController>>;
 }
 
-/// Frame/embedder effects which are outside DOM's focus transaction. Browser
-/// projects only these typed host facts; focus traversal and DOM state remain
-/// in Interaction.
-pub trait FocusNavigationFramePort {
-    fn FrameTree(&self) -> Option<Rc<dyn FocusNavigationFrameTree>> {
-        None
-    }
-
-    fn HasView(&self) -> bool;
-    fn IsPagePaused(&self) -> bool;
-    fn CanTakeFocus(&self, direction: FocusType) -> bool;
-    fn TakeFocus(&self, direction: FocusType);
-    fn FrameEffect(&self, effect: FocusNavigationFrameEffect);
-    fn StopAutoscroll(&self, _scope: &FocusDispatchScope<'_>) {
-        self.FrameEffect(FocusNavigationFrameEffect::StopAutoscroll);
-    }
-    fn HandleInterestForHoverOrFocus(&self, node_id: u64, focused: bool);
-    fn UpdateFocusDataForSnapAreas(&self, update: FocusWithinSnapUpdate);
-}
-
 /// The keyboard event's LocalFrame leaves FocusgroupController reads
 /// (focusgroup_controller.cc HandleArrowKeyboardEvent): caret browsing, the
 /// active EditContext, and the keyboard focus transaction of the turn's
@@ -153,23 +125,21 @@ pub struct PageFocusNavigationActions {
     state: Rc<RefCell<UserInteractionState>>,
     /// ◆ FocusUnit: the Document's one focus owner.
     focus: Rc<DocumentFocus>,
-    layout: Rc<dyn FocusNavigationLayout>,
-    frame: Rc<dyn FocusNavigationFramePort>,
+    /// The LocalFrame's Layout reads and frame leaves.
+    frame: Rc<LocalFrameFocus>,
 }
 
 impl PageFocusNavigationActions {
     pub fn new(
         document: DOMOwner,
         state: Rc<RefCell<UserInteractionState>>,
-        layout: Rc<dyn FocusNavigationLayout>,
-        frame: Rc<dyn FocusNavigationFramePort>,
+        frame: Rc<LocalFrameFocus>,
         focus: Rc<DocumentFocus>,
     ) -> Rc<Self> {
         Rc::new(Self {
             document,
             state,
             focus,
-            layout,
             frame,
         })
     }
@@ -180,8 +150,8 @@ impl PageFocusNavigationActions {
     pub fn DocumentFocus(&self) -> &Rc<DocumentFocus> {
         &self.focus
     }
-    pub fn Layout(&self) -> &Rc<dyn FocusNavigationLayout> {
-        &self.layout
+    pub fn Layout(&self) -> &Rc<LocalFrameFocus> {
+        &self.frame
     }
 
     /// Element::IsFocusable over the live DOM and the current focus identity.
@@ -190,7 +160,7 @@ impl PageFocusNavigationActions {
         let document = owner.GetDocument();
         let focused = self.state.borrow().focused_node_id;
         document.FindNodeById(node_id).is_some_and(|index| {
-            ElementFocusability::new(document, self.layout.as_ref(), focused).IsFocusable(index)
+            ElementFocusability::new(document, self.frame.as_ref(), focused).IsFocusable(index)
         })
     }
 
@@ -271,7 +241,7 @@ pub struct PageFocusNavigationSpecialOwners {
     document: DOMOwner,
     state: Rc<RefCell<UserInteractionState>>,
     targets: Rc<DomEventTargets>,
-    layout: Rc<dyn FocusNavigationLayout>,
+    layout: Rc<LocalFrameFocus>,
     policy: FocusNavigationPolicy,
     frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
 }
@@ -281,7 +251,7 @@ impl PageFocusNavigationSpecialOwners {
         document: DOMOwner,
         state: Rc<RefCell<UserInteractionState>>,
         targets: Rc<DomEventTargets>,
-        layout: Rc<dyn FocusNavigationLayout>,
+        layout: Rc<LocalFrameFocus>,
         policy: FocusNavigationPolicy,
         frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
     ) -> Rc<Self> {
@@ -484,7 +454,7 @@ impl PageFocusNavigation {
         document: DOMOwner,
         state: Rc<RefCell<UserInteractionState>>,
         targets: Rc<DomEventTargets>,
-        layout: Rc<dyn FocusNavigationLayout>,
+        layout: Rc<LocalFrameFocus>,
         special: Rc<PageFocusNavigationSpecialOwners>,
         actions: Rc<PageFocusNavigationActions>,
         effects: FocusEffectEmitter,
@@ -590,7 +560,7 @@ pub struct PageFocusNavigationOwner {
     document: DOMOwner,
     state: Rc<RefCell<UserInteractionState>>,
     targets: Rc<DomEventTargets>,
-    layout: Rc<dyn FocusNavigationLayout>,
+    layout: Rc<LocalFrameFocus>,
     special: Rc<PageFocusNavigationSpecialOwners>,
     actions: Rc<PageFocusNavigationActions>,
     frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
@@ -781,7 +751,7 @@ impl PageFocusNavigationOwner {
 pub struct FocusNavigationTree {
     document: DOMOwner,
     targets: Rc<DomEventTargets>,
-    layout: Rc<dyn FocusNavigationLayout>,
+    layout: Rc<LocalFrameFocus>,
     special: Rc<PageFocusNavigationSpecialOwners>,
     frame_tree: Option<Rc<dyn FocusNavigationFrameTree>>,
     focus_document: FocusDocumentRef,

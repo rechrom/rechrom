@@ -29,3 +29,6 @@ layout_style = { path = "../../layout/layout_style" }
 html = { path = "../../document/html" }
 # HitTestResult's editing positions (hit_test_result.cc:203-280).
 interaction_hit_testing = { path = "../interaction_hit_testing" }
+# Element::IsFocusable, which SelectionHasFocus and FrameCaret read
+# (Editing -> Focus, crates/interaction/README.md "Units").
+interaction_focus = { path = "../interaction_focus" }

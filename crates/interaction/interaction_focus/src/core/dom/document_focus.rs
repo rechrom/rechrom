@@ -24,47 +24,15 @@ use interaction_event_dispatch::core::events::ui_event::InputDeviceCapabilitiesR
 use super::{
     document::DOMOwner,
     element::{
-        self, FocusWithinSnapUpdate, SelectionBehaviorOnFocus, StoreElementFocusedState,
+        self, SelectionBehaviorOnFocus, StoreElementFocusedState,
         StoreFocusWithinUpToAncestor,
     },
     element_focusability::{ElementFocusLayout, ElementFocusability},
     focus_params::{FocusParams, FocusTrigger},
 };
-use crate::core::page::focus_controller::{
-    FocusController, FocusDispatchScope, FocusElementRef, FocusEventDispatch, FocusFrameRef,
-};
+use crate::core::frame::local_frame_focus::LocalFrameFocus;
+use crate::core::page::focus_controller::{FocusDispatchScope, FocusEventDispatch};
 use crate::public::mojom::input::focus_type::FocusType;
-
-/// Synchronous Document/LocalFrame effects outside the DOM transaction owner.
-/// Implementations enter the existing lifecycle and embedder owners at each
-/// source call point. These operations must not be queued until after
-/// focus/blur listeners, and none has a successful missing-owner default.
-pub trait DocumentFocusLifecycle {
-    fn PageFocusTarget(
-        &self,
-        _node: u64,
-    ) -> Option<(Rc<FocusController>, FocusFrameRef, FocusElementRef)> {
-        None
-    }
-
-    fn StopClearFocusedElementTimer(&self);
-    fn HasFrame(&self) -> bool;
-    fn IsPageFocused(&self) -> bool;
-    fn UpdateStyleAndLayoutTreeForElement(&self, node_id: u64);
-    fn UpdateStyleAndLayoutForNode(&self, node_id: u64);
-    fn UpdateStyleAndLayoutTree(&self);
-    fn IsLayoutEmbeddedContent(&self, node_id: u64) -> bool;
-    /// Call the resident Layout scroll owner with partial horizontal scrolling
-    /// disabled (NativeScrollSource::ScrollFocusIntoView(true)).
-    fn ScrollBoundingBoxForFocusIntoView(&self, node_id: u64);
-    fn UpdateFocusDataForSnapAreas(&self, update: FocusWithinSnapUpdate);
-    fn NotifyFocusedElementChanged(
-        &self,
-        old_node_id: Option<u64>,
-        new_node_id: Option<u64>,
-        focus_type: FocusType,
-    );
-}
 
 /// The Editor, FrameSelection and form-control leaves of the Document focus
 /// transaction and of LocalFrame's focus notifications. Those owners belong to
@@ -169,7 +137,10 @@ pub struct DocumentFocus {
     state: Rc<RefCell<UserInteractionState>>,
     client: Rc<dyn DocumentFocusClient>,
     pub layout: Rc<dyn ElementFocusLayout>,
-    pub lifecycle: Rc<dyn DocumentFocusLifecycle>,
+    /// The LocalFrame's lifecycle, LayoutObject and embedder leaves of the
+    /// transaction (Document::GetFrame, UpdateStyleAndLayout*, the
+    /// FocusController and ChromeClient notifications).
+    pub lifecycle: Rc<LocalFrameFocus>,
 }
 
 impl DocumentFocus {
@@ -178,7 +149,7 @@ impl DocumentFocus {
         state: Rc<RefCell<UserInteractionState>>,
         client: Rc<dyn DocumentFocusClient>,
         layout: Rc<dyn ElementFocusLayout>,
-        lifecycle: Rc<dyn DocumentFocusLifecycle>,
+        lifecycle: Rc<LocalFrameFocus>,
     ) -> Rc<Self> {
         Rc::new(Self {
             document,

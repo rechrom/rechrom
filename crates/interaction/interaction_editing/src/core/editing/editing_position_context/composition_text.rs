@@ -760,7 +760,6 @@ fn CreateRangeWithBehavior(
 pub fn QueryCompositionText(
     document: &Document,
     layout: LayoutOutput<'_>,
-    focusability: &dyn ElementFocusability,
     query: CompositionTextQuery,
 ) -> Option<CompositionTextResult> {
     let _lifecycle = document.Lifecycle().DisallowTransition();
@@ -873,7 +872,7 @@ pub fn QueryCompositionText(
             let selection = CreateVisibleDOMSelectionForFocus(document, layout, selection);
             let start = selection.map(|s| DOMSelectionStart(&context, s));
             let has_focus = super::mouse_selection_geometry::QuerySelectionFocus(
-                document, layout, focusability, selection, focused,
+                document, layout, selection, focused,
             );
             let hidden = crate::core::editing::frame_selection::SelectionIsHidden(
                 has_focus,
@@ -1168,7 +1167,7 @@ pub fn QueryCompositionText(
         CompositionTextQuery::SelectionFocus { selection, focused } => {
             Some(CompositionTextResult::SelectionFocus(
                 super::mouse_selection_geometry::QuerySelectionFocus(
-                    document, layout, focusability, selection, focused,
+                    document, layout, selection, focused,
                 ),
             ))
         }
@@ -1202,7 +1201,7 @@ pub fn QueryCompositionText(
         }
         CompositionTextQuery::MouseSelectionGeometry { query, ui_locale } => {
             super::mouse_selection_geometry::QueryMouseSelectionGeometry(
-                document, layout, focusability, query, &ui_locale,
+                document, layout, query, &ui_locale,
             )
             .map(CompositionTextResult::MouseSelectionGeometry)
         }
