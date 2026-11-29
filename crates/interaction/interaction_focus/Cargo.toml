@@ -9,5 +9,8 @@ publish = false
 # It never depends on interaction_default or interaction_editing; Editing
 # hears focus changes through FocusChangedObserver (README rule 4).
 [dependencies]
+# Document and Element focus code reads the live DOM arena
+# (core/dom/document.rs, core/dom/element.rs).
+dom = { path = "../../dom" }
 foundation = { path = "../../foundation" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }

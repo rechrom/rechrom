@@ -75,12 +75,13 @@ pub struct FocusDispatchScope<'a> {
     pub focus_events: Option<&'a dyn FocusEventDispatch>,
 }
 
-// Source: focus_controller.h:39-49,153-154. Each handle retains the original
-// document/frame/element owner; these ports contain no copied tree or layout.
+// Source: focus_controller.h:39-49,153-154. Documents and elements are the
+// concrete DOM views (core/dom/document.rs, core/dom/element.rs); Page and
+// Frame stay interfaces over the Page's FrameTree, which DOM does not own.
 pub type FocusPageRef = Rc<dyn FocusPage>;
 pub type FocusFrameRef = Rc<dyn FocusFrame>;
-pub type FocusDocumentRef = Rc<dyn FocusDocument>;
-pub type FocusElementRef = Rc<dyn FocusElement>;
+pub type FocusDocumentRef = crate::core::dom::document::DocumentRef;
+pub type FocusElementRef = crate::core::dom::element::Element;
 
 // Source: focus_controller.cc:1785,1858,1901-1908,1989,2001-2005
 pub trait FocusPage {
@@ -119,58 +120,6 @@ pub trait FocusFrame {
     fn SelectionPageActivationChanged(&self);
 }
 
-// Source: focus_controller.cc:1113-1175,1864-1875,1928-1950,2385-2425,2434-2442
-pub trait FocusDocument {
-    fn FocusedElement(&self) -> Option<FocusElementRef>;
-    fn ActiveElement(&self) -> Option<FocusElementRef>;
-    fn Frame(&self) -> Option<FocusFrameRef>;
-    fn ClearFocusedElement(&self, scope: &FocusDispatchScope<'_>);
-    fn SetFocusedElement(
-        &self,
-        element: Option<FocusElementRef>,
-        params: &FocusParams,
-        scope: &FocusDispatchScope<'_>,
-    ) -> bool;
-    fn IsActive(&self) -> bool;
-    fn UnloadStarted(&self) -> bool;
-    fn HasView(&self) -> bool;
-    fn IsPagePaused(&self) -> bool;
-    fn DispatchWindowEvent(&self, event_type: &'static str, scope: &FocusDispatchScope<'_>);
-    fn FocusNavigation(&self) -> Rc<dyn super::focus_navigation::FocusNavigationTree>;
-    fn SequentialFocusNavigationStartingPoint(
-        &self,
-        direction: FocusType,
-    ) -> Option<super::focus_navigation::FocusNavigationNode>;
-    fn ClearSequentialFocusNavigationStartingPoint(&self);
-    fn UpdateStyleAndLayoutForFocus(&self);
-}
-
-// Source: focus_controller.cc:1113-1175,1796-1804,1826-1830,1937-1942,2368-2395
-pub trait FocusElement {
-    fn Document(&self) -> FocusDocumentRef;
-    fn IsFrameOwnerElement(&self) -> bool;
-    fn IsFencedFrameElement(&self) -> bool;
-    fn Focus(&self, params: &FocusParams, scope: &FocusDispatchScope<'_>);
-    fn ContentFrame(&self) -> Option<FocusFrameRef>;
-    fn IsPlugin(&self) -> bool;
-    fn IsKeyboardFocusable(&self) -> bool;
-    fn IsRootEditableElement(&self) -> bool;
-    fn IsEditable(&self) -> bool;
-    fn HasRootEditableElement(&self) -> bool;
-    fn HandleInterestForHoverOrFocus(&self, focused: bool);
-    fn SetFocused(&self, focused: bool, focus_type: FocusType);
-    fn SetHasFocusWithinUpToAncestor(&self, focused: bool, need_snap_container_search: bool);
-    fn DispatchBlurEvent(&self, focus_type: FocusType, scope: &FocusDispatchScope<'_>);
-    fn DispatchFocusEvent(&self, focus_type: FocusType, scope: &FocusDispatchScope<'_>);
-    fn DispatchFocusOutEvent(&self, event_type: &'static str, scope: &FocusDispatchScope<'_>);
-    fn DispatchFocusInEvent(
-        &self,
-        event_type: &'static str,
-        focus_type: FocusType,
-        scope: &FocusDispatchScope<'_>,
-    );
-}
-
 // Source: focus_controller.cc:2441-2442. Page routes this synchronous typed
 // invalidation fact to its resident rendering owner at the source call point.
 #[derive(Clone)]
@@ -199,11 +148,7 @@ fn SameDocument(a: Option<&FocusDocumentRef>, b: Option<&FocusDocumentRef>) -> b
     }
 }
 fn SameElement(a: Option<&FocusElementRef>, b: Option<&FocusElementRef>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-        (None, None) => true,
-        _ => false,
-    }
+    a == b
 }
 
 // Source: focus_controller.cc:1113-1122

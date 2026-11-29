@@ -2204,6 +2204,7 @@ dependencies = [
 name = "interaction_focus"
 version = "0.0.1"
 dependencies = [
+ "dom",
  "foundation",
  "interaction_event_dispatch",
 ]
