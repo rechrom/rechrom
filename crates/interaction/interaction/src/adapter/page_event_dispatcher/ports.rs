@@ -313,6 +313,12 @@ pub(super) fn DispatchDOMActivate(
         node.IsConnected(),
         foundation::RuntimeEnabledFeatures::DOMActivateBubblesInheritanceEnabled(),
     );
+    // Node::DispatchDOMActivateEvent ends in Node::DispatchScopedEvent
+    // (node.cc), which marks the event trusted before EventDispatcher. An
+    // untrusted DOMActivate fails EventDispatcher::DispatchEventPostProcess's
+    // is_trusted_or_click gate, so no DefaultEventHandler (button/submit
+    // form submission, reset, summary toggle) would run.
+    event.borrow_mut().BaseEventMut().SetTrusted(true);
     EventDispatcher::DispatchScopedEventWithQueue(
         &node,
         event.clone(),
