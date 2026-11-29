@@ -6,12 +6,8 @@
 
 #![allow(non_snake_case)]
 
-use dom::{
-    dom_mutation::DOMMutation,
-    persistent_document::{DOMNamespace, DOMNode},
-    Document, DOM,
-};
-use std::{cell::RefCell, rc::Rc};
+use dom::dom_mutation::DOMMutation;
+use std::rc::Rc;
 
 pub use dom::InteractionStateMutation;
 pub type InteractionState = dom::UserInteractionState;
@@ -28,12 +24,7 @@ pub struct InteractionResult {
 
 /// Immutable submission admission lease and original DOM identities. Browser
 /// checks them when the scheduled task runs before it creates a new context.
-#[derive(Clone, Debug)]
-pub struct FormSubmissionScheduling {
-    pub task: interaction_default::core::html::forms::html_form_element::FormSubmissionTaskToken,
-    pub form_owner: dom::persistent_document::DOMOwnerHandle,
-    pub document_token: [u64; 2],
-}
+pub use interaction_default::default_actions_unit::input_types::FormSubmissionScheduling;
 /// Navigation decisions frozen before the synchronous formdata event. DOM
 /// entry construction stays in Interaction; the browser receives only values.
 #[derive(Clone, Debug)]
@@ -90,40 +81,12 @@ pub enum InteractionOutput {
 /// Invocation is synchronous: DOM effects must finish before listener reentry.
 pub type InteractionOutputEmitter = Rc<dyn Fn(InteractionOutput)>;
 
-/// A retained owner, never a copied tree or a node address held across callbacks.
-pub type InteractionDocument = Rc<RefCell<DOM>>;
-pub type InteractionDOMMutationEmitter = Rc<dyn Fn(&DOMMutation)>;
-
-/// Borrow the live node only for this read; the returned value cannot borrow it.
-pub fn ReadNode<R>(
-    document: &InteractionDocument,
-    id: u64,
-    read: impl FnOnce(&Document, &DOMNode, usize) -> R,
-) -> Option<R> {
-    let owner = document.borrow();
-    let document = owner.GetDocument();
-    let index = document.FindNodeById(id)?;
-    Some(read(document, document.Node(index), index))
-}
-
-pub fn IsElement(node: &DOMNode, name: &str) -> bool {
-    node.IsElement(name, DOMNamespace::kHTML)
-}
-
-pub fn Attribute(document: &InteractionDocument, id: u64, name: &str) -> String {
-    ReadNode(document, id, |_, node, _| {
-        node.FindAttribute(name)
-            .map_or_else(String::new, |attribute| attribute.value.clone())
-    })
-    .unwrap_or_default()
-}
-
-pub fn HasAttribute(document: &InteractionDocument, id: u64, name: &str) -> bool {
-    ReadNode(document, id, |_, node, _| {
-        node.FindAttribute(name).is_some()
-    })
-    .unwrap_or(false)
-}
+/// A retained owner, never a copied tree or a node address held across
+/// callbacks; the live-node helpers belong to the DefaultActionsUnit.
+pub use interaction_default::default_actions_unit::{
+    Attribute, HasAttribute, InteractionDOMMutationEmitter, InteractionDocument, IsElement,
+    ReadNode,
+};
 
 /// Identifies the Element user-action transition, including its paint policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

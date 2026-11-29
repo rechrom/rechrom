@@ -13,6 +13,12 @@ interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_focus = { path = "../interaction_focus" }
 interaction_input = { path = "../interaction_input" }
 interaction_editing = { path = "../interaction_editing" }
+# DefaultActionsUnit (src/default_actions_unit.rs): the Node default actions
+# read and write the live DOM arena, and their ChromeClient / AXObjectCache
+# outputs leave through the frame's OutputUnit handle.
+dom = { path = "../../dom" }
+interaction_output = { path = "../interaction_output" }
+fileapi = { path = "../../webapi/fileapi" }
 
 foundation = { path = "../../foundation" }
 font_engine = { path = "../../font_engine" }

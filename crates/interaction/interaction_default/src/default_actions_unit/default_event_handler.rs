@@ -1,17 +1,16 @@
-//! Page-facing default-action adapters over the live DOM and source owners.
-use crate::adapter::default_event::DefaultEvent;
+//! Node default actions dispatched by the element's Blink class over the
+//! live DOM owner (HTMLElementFactory classes, `HTMLElementClass`).
 mod anchor;
 
-use crate::{
-    event::EventType,
-    input_event::MouseButton,
-    input_type::{
-        ActivationState, CreateInputType, InputType, InputTypeContext, IsDisabledFormControl,
+use super::{
+    default_event::DefaultEvent,
+    input_types::{
+        ActivationState, CreateInputType, InputType, IsDisabledFormControl,
     },
-    ownership::ReadNode,
+    InputTypeContext, ReadNode,
 };
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use interaction_default::{
+use crate::{
     core::dom::{
         element::{self, ClickableControlOperations},
         node::Node,
@@ -37,7 +36,7 @@ struct SearchCancelHost<'a, 'b> {
 impl SearchCancelInputOperations for SearchCancelHost<'_, '_> {
     fn IsDisabledOrReadOnly(&self) -> bool {
         IsDisabledFormControl(&self.context.document, self.host)
-            || crate::ownership::HasAttribute(&self.context.document, self.host, "readonly")
+            || super::HasAttribute(&self.context.document, self.host, "readonly")
     }
     fn SetValueForUser(&self, value: &[u16]) {
         let value = String::from_utf16_lossy(value);
@@ -91,6 +90,10 @@ impl<'a> DefaultEventHandler<'a> {
     pub fn new(context: InputTypeContext<'a>) -> Self {
         Self { context }
     }
+    /// The turn borrow these default actions run on.
+    pub fn Context(&self) -> &InputTypeContext<'a> {
+        &self.context
+    }
     // cpp: interaction/default_event_handler.cc:56-65
     fn TypeFor(&self, node: u64) -> Box<dyn InputType + 'a> {
         CreateInputType(node, self.context.clone())
@@ -107,7 +110,7 @@ impl<'a> DefaultEventHandler<'a> {
     /// The Blink class HTMLElementFactory constructed this element as; the
     /// default actions below match on it in place of Blink's virtual calls.
     fn ClassOf(&self, id: u64) -> HTMLElementClass {
-        crate::input_type::ElementClass(&self.context, id)
+        super::input_types::ElementClass(&self.context, id)
     }
     fn MainDetailsForSummary(&self, id: u64) -> Option<(u64, bool)> {
         ReadNode(&self.context.document, id, |document, node, index| {
@@ -205,7 +208,7 @@ impl<'a> DefaultEventHandler<'a> {
                 if let Some((details, open)) = self.MainDetailsForSummary(node) {
                     if HTMLSummaryElement::HandleDOMActivate(
                         true,
-                        event.Type() == EventType::kCustom && event.CustomType() == "DOMActivate",
+                        event.IsType("DOMActivate"),
                         || self.ClickTargetIsControlInsideSummary(event.TargetNodeId(), node),
                         || {
                             (self.context.emit_mutation)(&DOMMutation {
@@ -236,7 +239,7 @@ impl<'a> DefaultEventHandler<'a> {
                         label: node,
                         event: *event,
                     },
-                    event.Type() == EventType::kClick,
+                    event.IsType("click"),
                     event.Trusted(),
                 ) {
             event.SetDefaultHandled();
@@ -256,9 +259,9 @@ impl<'a> DefaultEventHandler<'a> {
                 // retained UA-shadow cancel button of <input type=search> clears
                 // its host on a primary click, dispatches the SetValueForUser
                 // change event, then the search event.
-                if event.Type() == EventType::kClick
+                if event.IsType("click")
                     && event.TargetNodeId() == node
-                    && event.Button() == MouseButton::kPrimary
+                    && event.Button() == Some(0)
                 {
                     if let Some(host) = self.SearchCancelButtonHost(node) {
                         let input = SearchCancelHost {
@@ -279,11 +282,11 @@ impl<'a> DefaultEventHandler<'a> {
             _ => {}
         }
         if !event.DefaultHandled()
-            && event.Type() == EventType::kClick
+            && event.IsType("click")
             && event.TargetNodeId() == node
         {
             if Node::HandleClickDefaultAction(|| {
-                (self.context.dispatch_dom_activate)(node, event.Native())
+                self.context.host.DispatchDOMActivate(node, event.Native())
             }) {
             event.SetDefaultHandled();
         };
@@ -340,13 +343,8 @@ impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
     fn PreparedSelection(&self) -> PreparedLabelSelection {
         PreparedLabelSelection {
             has_frame: true,
-            label_layout_selectable: self
-                .handler
-                .context
-                .editing_geometry
-                .as_ref()
-                .is_some_and(|geometry| geometry.CanStartSelection(self.label)),
-            selection_is_range: self.handler.context.editor.DocumentSelectionIsRange(),
+            label_layout_selectable: self.handler.context.host.CanStartSelection(self.label),
+            selection_is_range: self.handler.context.host.DocumentSelectionIsRange(),
             mouse_down_was_single_click_in_selection: self
                 .handler
                 .context
@@ -364,11 +362,7 @@ impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
         })
     }
     fn TargetCanStartSelection(&self, target: &u64) -> bool {
-        self.handler
-            .context
-            .editing_geometry
-            .as_ref()
-            .is_some_and(|geometry| geometry.CanStartSelection(*target))
+        self.handler.context.host.CanStartSelection(*target)
     }
     fn ControlIsMouseFocusableOrDelegatesFocus(&self, control: &u64) -> bool {
         !IsDisabledFormControl(&self.handler.context.document, *control)
@@ -376,13 +370,13 @@ impl LabelDefaultOperations<u64> for PageLabelDefault<'_, '_> {
     fn FocusControl(&self, control: &u64, focus_type: FocusType) {
         self.handler
             .context
-            .focus_controller
+            .host
             .FocusWithParams(*control, &HTMLLabelElement::ControlFocusParams(focus_type));
     }
     fn DispatchSimulatedClick(&self, control: &u64) {
         // Source html_label_element.cc:274-275: keep the original event and
         // source node guard/active-state lifecycle for the control click.
-        (self.handler.context.dispatch_simulated_click)(*control, self.event.Native());
+        self.handler.context.host.DispatchSimulatedClick(*control, self.event.Native());
     }
 }
 

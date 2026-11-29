@@ -45,7 +45,7 @@ pub use scrolling_unit::wheel_dom_acknowledgement::{
 };
 pub use adapter::{frame_aligned_input_queue, input_event};
 pub(crate) use adapter::{
-    page_default_event_handler as default_event_handler, page_editing_owners as editing_owners,
+    page_editing_owners as editing_owners,
     page_focus_controller as focus_controller,
 };
 pub use adapter::{
