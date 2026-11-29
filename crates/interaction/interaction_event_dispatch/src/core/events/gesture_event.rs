@@ -82,6 +82,12 @@ impl DerefMut for GestureEvent {
     }
 }
 impl EventInterface for GestureEvent {
+    fn AsUIEventMut(&mut self) -> Option<&mut crate::core::events::ui_event::UIEvent> {
+        self.ui_event.AsUIEventMut()
+    }
+    fn AsUIEvent(&self) -> Option<&crate::core::events::ui_event::UIEvent> {
+        self.ui_event.AsUIEvent()
+    }
     fn BaseEvent(&self) -> &Event {
         self.ui_event.BaseEvent()
     }

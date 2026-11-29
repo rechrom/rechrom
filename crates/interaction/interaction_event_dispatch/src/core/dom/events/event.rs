@@ -874,6 +874,18 @@ pub trait EventInterface {
     fn AsMouseEvent(&self) -> Option<&crate::core::events::mouse_event::MouseEvent> {
         None
     }
+    /// The mutable UIEvent base (initUIEvent).
+    fn AsUIEventMut(&mut self) -> Option<&mut crate::core::events::ui_event::UIEvent> {
+        None
+    }
+    /// The mutable MouseEvent base (initMouseEvent).
+    fn AsMouseEventMut(&mut self) -> Option<&mut crate::core::events::mouse_event::MouseEvent> {
+        None
+    }
+    /// To<UIEvent>: the UIEvent base of a UIEvent subclass.
+    fn AsUIEvent(&self) -> Option<&crate::core::events::ui_event::UIEvent> {
+        None
+    }
     fn AsDragEvent(&self) -> Option<&crate::core::events::drag_event::DragEvent> {
         None
     }

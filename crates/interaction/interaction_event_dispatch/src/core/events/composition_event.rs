@@ -167,6 +167,12 @@ impl DerefMut for CompositionEvent {
     }
 }
 impl EventInterface for CompositionEvent {
+    fn AsUIEventMut(&mut self) -> Option<&mut crate::core::events::ui_event::UIEvent> {
+        Some(&mut self.ui_event)
+    }
+    fn AsUIEvent(&self) -> Option<&crate::core::events::ui_event::UIEvent> {
+        Some(&self.ui_event)
+    }
     fn AsCompositionEvent(&self) -> Option<&CompositionEvent> {
         Some(self)
     }

@@ -371,6 +371,12 @@ impl DerefMut for KeyboardEvent {
     }
 }
 impl EventInterface for KeyboardEvent {
+    fn AsUIEventMut(&mut self) -> Option<&mut crate::core::events::ui_event::UIEvent> {
+        self.ui_event_with_key_state.AsUIEventMut()
+    }
+    fn AsUIEvent(&self) -> Option<&crate::core::events::ui_event::UIEvent> {
+        self.ui_event_with_key_state.AsUIEvent()
+    }
     fn AsKeyboardEvent(&self) -> Option<&KeyboardEvent> {
         Some(self)
     }

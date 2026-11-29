@@ -147,6 +147,12 @@ impl DerefMut for FocusEvent {
     }
 }
 impl EventInterface for FocusEvent {
+    fn AsUIEventMut(&mut self) -> Option<&mut crate::core::events::ui_event::UIEvent> {
+        Some(&mut self.ui_event)
+    }
+    fn AsUIEvent(&self) -> Option<&crate::core::events::ui_event::UIEvent> {
+        Some(&self.ui_event)
+    }
     fn PrepareDispatchHook<'a>(
         &self,
         _nested: &'a dyn crate::core::events::mouse_event::MouseNestedDispatch,

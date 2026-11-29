@@ -466,6 +466,15 @@ impl DerefMut for PointerEvent {
 }
 
 impl EventInterface for PointerEvent {
+    fn AsMouseEventMut(&mut self) -> Option<&mut crate::core::events::mouse_event::MouseEvent> {
+        Some(&mut self.mouse_event)
+    }
+    fn AsUIEventMut(&mut self) -> Option<&mut crate::core::events::ui_event::UIEvent> {
+        self.mouse_event.AsUIEventMut()
+    }
+    fn AsUIEvent(&self) -> Option<&crate::core::events::ui_event::UIEvent> {
+        self.mouse_event.AsUIEvent()
+    }
     fn PrepareDispatchHook<'a>(
         &self,
         nested: &'a dyn crate::core::events::mouse_event::MouseNestedDispatch,

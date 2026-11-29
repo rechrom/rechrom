@@ -130,6 +130,12 @@ impl DerefMut for TextEvent {
     }
 }
 impl EventInterface for TextEvent {
+    fn AsUIEventMut(&mut self) -> Option<&mut crate::core::events::ui_event::UIEvent> {
+        Some(&mut self.ui_event)
+    }
+    fn AsUIEvent(&self) -> Option<&crate::core::events::ui_event::UIEvent> {
+        Some(&self.ui_event)
+    }
     fn AsTextEvent(&self) -> Option<&TextEvent> {
         Some(self)
     }

@@ -109,6 +109,12 @@ impl TouchEvent {
     }
 }
 impl EventInterface for TouchEvent {
+    fn AsUIEventMut(&mut self) -> Option<&mut crate::core::events::ui_event::UIEvent> {
+        self.key_state.AsUIEventMut()
+    }
+    fn AsUIEvent(&self) -> Option<&crate::core::events::ui_event::UIEvent> {
+        self.key_state.AsUIEvent()
+    }
     fn AsTouchEvent(&self) -> Option<&TouchEvent> {
         Some(self)
     }

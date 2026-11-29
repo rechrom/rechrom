@@ -411,6 +411,15 @@ impl DerefMut for WheelEvent {
 // Source: wheel_event.h:79-89,103-106
 // The EventInterface type flag replaces source DowncastTraits.
 impl EventInterface for WheelEvent {
+    fn AsMouseEventMut(&mut self) -> Option<&mut crate::core::events::mouse_event::MouseEvent> {
+        Some(&mut self.mouse_event)
+    }
+    fn AsUIEventMut(&mut self) -> Option<&mut crate::core::events::ui_event::UIEvent> {
+        self.mouse_event.AsUIEventMut()
+    }
+    fn AsUIEvent(&self) -> Option<&crate::core::events::ui_event::UIEvent> {
+        self.mouse_event.AsUIEvent()
+    }
     fn PrepareDispatchHook<'a>(
         &self,
         _nested: &'a dyn crate::core::events::mouse_event::MouseNestedDispatch,
