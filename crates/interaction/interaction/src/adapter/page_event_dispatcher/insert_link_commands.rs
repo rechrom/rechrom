@@ -48,8 +48,7 @@ impl EventDispatcher<'_, '_> {
         Some((|| {
             self.FrameSelection().PrepareEditing();
             let scroll = self
-                .editor_scroll
-                .as_ref()
+                .EditorScroll()
                 .ok_or(EditorCommandError::RequiredPort(
                     "EventHandler retained ScrollManager",
                 ))?;

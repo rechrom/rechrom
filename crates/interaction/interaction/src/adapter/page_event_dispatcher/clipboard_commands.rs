@@ -34,17 +34,13 @@ pub(super) fn CanWriteClipboard(dispatcher: &EventDispatcher<'_, '_>, source: So
     // frame before dispatch; listeners can also consume that activation. Read
     // its live state here rather than retaining a pre-dispatch permission bit.
     let frame = dispatcher
-        .input_frame
-        .as_ref()
+        .InputFrame()
         .expect("clipboard activation permission requires its LocalFrame input owner");
-    commands::CanWriteClipboard(
-        policy,
-        source,
-        frame
-            .activation
-            .borrow()
-            .IsActive(dispatcher.EventClock().Now()),
-    )
+    let active = frame
+        .activation
+        .borrow()
+        .IsActive(dispatcher.EventClock().Now());
+    commands::CanWriteClipboard(policy, source, active)
 }
 pub(super) fn IsEnabled(
     dispatcher: &EventDispatcher<'_, '_>,
@@ -313,7 +309,7 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
     }
     fn ActiveEditContext(&self) -> bool {
         self.dispatcher
-            .input_method_state
+            .InputMethodState()
             .as_ref()
             .is_some_and(|s| s.GetActiveEditContext().is_some())
     }

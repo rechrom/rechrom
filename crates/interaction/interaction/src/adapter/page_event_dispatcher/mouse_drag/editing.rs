@@ -399,7 +399,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             return Ok(false);
         }
         if p.dispatcher
-            .input_method_state
+            .InputMethodState()
             .as_ref()
             .is_some_and(|s| s.GetActiveEditContext().is_some())
         {
@@ -471,7 +471,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             return Ok(false);
         }
         if p.dispatcher
-            .input_method_state
+            .InputMethodState()
             .as_ref()
             .is_some_and(|s| s.GetActiveEditContext().is_some())
         {

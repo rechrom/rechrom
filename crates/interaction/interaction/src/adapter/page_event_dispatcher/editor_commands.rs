@@ -345,7 +345,7 @@ impl EventDispatcher<'_, '_> {
     fn CanExecuteVisibleSelectionCommand(&self, source: EditorCommandSource) -> bool {
         if source == EditorCommandSource::kDom
             && self
-                .input_method_state
+                .InputMethodState()
                 .as_ref()
                 .is_some_and(|state| state.GetActiveEditContext().is_some())
         {
@@ -461,7 +461,7 @@ impl EventDispatcher<'_, '_> {
         };
         if source == Source::kDom
             && self
-                .input_method_state
+                .InputMethodState()
                 .as_ref()
                 .is_some_and(|state| state.GetActiveEditContext().is_some())
             && matches!(

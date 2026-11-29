@@ -4,16 +4,17 @@
 //! [`FrameEventDispatch`] per attached frame, and the frame's turn scope
 //! (`FrameUnits::event_dispatch`) shares it.
 //!
-//! The frame's dispatcher state (`PageDispatchState`: the Document's
-//! EventTargets, event paths and scoped event queue) is constructed once per
-//! Document and kept here. The facade's `EventDispatcher<'listener, 'frame>`
-//! is still assembled per call over it, because it carries the turn's
-//! listener scope, script invocation and editing geometry; see the C3b row.
+//! The frame's dispatcher (`FrameEventDispatcher`: the Document's
+//! `PageDispatchState` with its EventTargets, event paths and scoped event
+//! queue, the DOM mutation emitter, focus services and FrameSelection) is
+//! constructed once per Document and kept here. A call borrows it with that
+//! input's `DispatchTurn` (listener scope, script invocation, editing
+//! geometry, form-submission continuation, in-flight dispatch stack).
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use crate::event::EventListenerInterestRef;
-use crate::event_dispatcher::PageDispatchState;
+use crate::event_dispatcher::{FrameEventDispatcher, PageDispatchState};
 use crate::ownership::InteractionDocument;
 use crate::InteractionFrameId;
 
@@ -26,6 +27,8 @@ pub(crate) struct FrameEventDispatch {
     pub(crate) listener_interest: Rc<RefCell<Option<EventListenerInterestRef>>>,
     /// The current Document's dispatcher state.
     pub(crate) dispatch_state: Rc<RefCell<Option<Rc<PageDispatchState>>>>,
+    /// The frame's one dispatcher for the current Document, over that state.
+    pub(crate) dispatcher: RefCell<Option<Rc<FrameEventDispatcher>>>,
     pub(crate) node_removal_observer: Rc<
         RefCell<Option<Rc<dyn dom::node_removal_observer::DocumentNodeRemovalObserver>>>,
     >,
@@ -40,6 +43,7 @@ impl FrameEventDispatch {
             event_timing: Default::default(),
             listener_interest: Rc::new(RefCell::new(None)),
             dispatch_state: Rc::new(RefCell::new(None)),
+            dispatcher: RefCell::new(None),
             node_removal_observer: Rc::new(RefCell::new(None)),
         }
     }
@@ -51,6 +55,25 @@ impl FrameEventDispatch {
             &self.dispatch_state,
             document.clone(),
             self.listener_interest.clone(),
+        )
+    }
+
+    /// The frame's dispatcher for `document`: constructed once per Document
+    /// (with its focus services and FrameSelection) and kept here; a turn
+    /// borrows it with its own per-input values (`DispatchTurn`).
+    pub(crate) fn Dispatcher(
+        &self,
+        document: &InteractionDocument,
+        output: &crate::adapter::interaction_contract::InteractionOutputEmitter,
+        focus_services: Rc<crate::adapter::page_focus_controller::DocumentFocusServices>,
+        frame_selection: Rc<crate::adapter::page_frame_selection::PageFrameSelection>,
+    ) -> Rc<FrameEventDispatcher> {
+        FrameEventDispatcher::ForDocument(
+            &self.dispatcher,
+            self.DispatchState(document),
+            output,
+            focus_services,
+            frame_selection,
         )
     }
 }

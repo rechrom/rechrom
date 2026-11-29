@@ -1,11 +1,20 @@
-//! Narrow Rechrom ports for ordinary synchronous Page event dispatch.
+//! The frame dispatcher's EventDispatcher edges for ordinary synchronous Page
+//! event dispatch.
 //!
 //! The live DOM snapshot and canonical Event are the only path/event owners.
 //! WebAPI retains its listener map; the callback receives the phase already
 //! selected by EventDispatcher, NodeEventContext, or WindowEventContext.
+//!
+//! The frame's dispatcher (with the input's `DispatchTurn`) is itself the
+//! `EventDispatcherContext` of every dispatch: Node default actions, the
+//! Document's dispatch facts, local listener invocation, the scoped event
+//! queue, simulated-click events and the dispatch observer. What Blink keeps
+//! on the stack of one `EventDispatcher::Dispatch` (the pre-dispatch
+//! activation state, event_dispatcher.cc:212-238, and the propagation result)
+//! is the turn's in-flight entry for that dispatch.
 
 use crate::adapter::default_event::DefaultEvent;
-use super::{DispatchEventResult, EventDispatcher as PageEventDispatcher};
+use super::{DispatchEventResult, DispatchTurn, EventDispatcher as PageEventDispatcher};
 use crate::{
     adapter::event::{EventProjection, EventTargetResolver},
     default_event_handler::{DefaultActivationState, DefaultEventHandler},
@@ -14,25 +23,26 @@ use crate::{
     InteractionEffect, InteractionOutput,
 };
 use interaction_event_dispatch::core::{
-    dom::events::{
-        event::{EventRef, EventTargetRef},
-        event_dispatch_result::DispatchEventResult as NativeResult,
-        event_dispatcher::{
-            DispatchAccessibilityCache, DispatchDocument, DispatchFrameView,
-            EventDispatchHandlingState, EventDispatchHandlingStateRef,
-            EventDispatchObserver, EventDispatcher, EventDispatcherContext, NodeDefaultActions,
-            ScopedEventQueue, SimulatedEventFactory, SimulatedNodeDefaultActions,
+    dom::{
+        events::{
+            event::{EventRef, EventTargetRef},
+            event_dispatch_result::DispatchEventResult as NativeResult,
+            event_dispatcher::{
+                DispatchAccessibilityCache, DispatchDocument, DispatchFrameView,
+                EventDispatchHandlingState, EventDispatchHandlingStateRef,
+                EventDispatchObserver, EventDispatcher, EventDispatcherContext,
+                NodeDefaultActions, ScopedEventQueue, SimulatedEventFactory,
+                SimulatedNodeDefaultActions,
+            },
+            event_path::LocalEventDispatch,
+            event_target::{EventTarget, ExternalEventListenerInvoker},
         },
-        event_path::LocalEventDispatch,
-        event_target::{EventTarget, ExternalEventListenerInvoker},
+        node::Node,
     },
     events::mouse_event::{MouseEvent, MouseNestedDispatch},
 };
 use interaction_input::base::time::time::TimeTicks;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::rc::Rc;
 
 impl super::super::native_interaction::InteractionDOMEvents for PageEventDispatcher<'_, '_> {
     fn State(&self) -> crate::InteractionState {
@@ -49,11 +59,99 @@ impl super::super::native_interaction::InteractionDOMEvents for PageEventDispatc
     }
 }
 
+/// One `EventDispatcher::Dispatch` running in a turn: its Node default
+/// handler, the pre-dispatch activation state it passes to post-dispatch, and
+/// whether propagation stopped.
+pub(crate) struct InFlightDispatch<'frame> {
+    handler: Rc<DefaultEventHandler<'frame>>,
+    activation: Option<DefaultActivationState<'frame>>,
+    propagation_stopped: bool,
+}
+
+/// Pops the dispatch's in-flight entry (and any a failed nested dispatch
+/// left above it) when the dispatch ends, also on unwind.
+struct InFlightScope<'turn, 'listener, 'frame> {
+    turn: &'turn DispatchTurn<'listener, 'frame>,
+    depth: usize,
+}
+impl<'turn, 'listener, 'frame> InFlightScope<'turn, 'listener, 'frame> {
+    fn Enter(
+        turn: &'turn DispatchTurn<'listener, 'frame>,
+        handler: DefaultEventHandler<'frame>,
+    ) -> Self {
+        let mut stack = turn.in_flight.borrow_mut();
+        let depth = stack.len();
+        stack.push(InFlightDispatch {
+            handler: Rc::new(handler),
+            activation: None,
+            propagation_stopped: false,
+        });
+        Self { turn, depth }
+    }
+    fn PropagationStopped(&self) -> bool {
+        self.turn
+            .in_flight
+            .borrow()
+            .get(self.depth)
+            .is_some_and(|entry| entry.propagation_stopped)
+    }
+}
+impl Drop for InFlightScope<'_, '_, '_> {
+    fn drop(&mut self) {
+        // Drop the entries after the borrow ends: their handlers own
+        // dispatcher clones and InputTypes.
+        let popped: Vec<_> = {
+            let mut stack = self.turn.in_flight.borrow_mut();
+            let depth = self.depth.min(stack.len());
+            stack.drain(depth..).collect()
+        };
+        drop(popped);
+    }
+}
+
+impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
+    /// The innermost dispatch of this turn: the one whose EventDispatcher is
+    /// calling back now (nested dispatches have popped before it resumes).
+    fn InFlight<R>(&self, f: impl FnOnce(&mut InFlightDispatch<'frame>) -> R) -> R {
+        let mut stack = self.turn.in_flight.borrow_mut();
+        f(stack
+            .last_mut()
+            .expect("a Node default action runs inside its EventDispatcher::Dispatch"))
+    }
+    fn InFlightHandler(&self) -> Rc<DefaultEventHandler<'frame>> {
+        self.InFlight(|entry| entry.handler.clone())
+    }
+    fn NodeId(&self, target: &EventTargetRef) -> u64 {
+        self.targets.NodeId(target).expect("retained Page target")
+    }
+    /// The frame's listener invocation for the step EventDispatcher set up on
+    /// `event`. Clone the callback before entering it; no listener slot, DOM,
+    /// Event, or state borrow survives synchronous JavaScript/nested dispatch.
+    fn InvokeListeners(&self, event: &EventRef) {
+        let Some(listener) = self.turn.listeners.borrow().clone() else {
+            return;
+        };
+        let (target_node_id, current_target_node_id, phase, capture_listeners) =
+            ListenerStep(self, event);
+        let focused_node_id = self.units.state.borrow().focused_node_id;
+        let invocation = EventListenerInvocation {
+            target_node_id,
+            current_target_node_id,
+            phase,
+            capture_listeners,
+            focused_node_id,
+            event,
+        };
+        let result = listener(&invocation, &self.document, &self.emit);
+        EventProjection::FromCanonical(event.clone()).ApplyListenerResult(result);
+    }
+}
+
 /// Node::DispatchEvent of an already created Blink Event at `target` (0 is the
-/// Window): EventDispatcher::DispatchEvent over this frame's path, default
-/// action and listener ports, reporting the result read from that Event.
-fn DispatchNative(
-    dispatcher: &PageEventDispatcher<'_, '_>,
+/// Window): EventDispatcher::DispatchEvent over this frame's dispatcher,
+/// reporting the result read from that Event.
+fn DispatchNative<'listener, 'frame>(
+    dispatcher: &PageEventDispatcher<'listener, 'frame>,
     event: EventRef,
     target: u64,
 ) -> Result<
@@ -66,37 +164,30 @@ fn DispatchNative(
         target,
         dispatcher.targets.clone(),
         |projection, node| {
-            let ports = PageDispatchPorts {
-                dispatcher,
-                projection,
-                handler: DefaultEventHandler::new(dispatcher.Context()),
-                activation: RefCell::new(None),
-                propagation_stopped: Cell::new(false),
-            };
-            let hook = projection.DispatchHook(&ports);
-            let scoped_events = PageScopedEvents(dispatcher);
+            let in_flight = InFlightScope::Enter(
+                &dispatcher.turn,
+                DefaultEventHandler::new(dispatcher.Context()),
+            );
+            let hook = projection.DispatchHook(dispatcher);
             let context = EventDispatcherContext {
                 paths: &dispatcher.paths,
-                defaults: &ports,
-                document: &ports,
-                local_events: &ports,
-                scoped_queue: Some(&scoped_events),
-                simulated_events: Some(&ports),
+                defaults: dispatcher,
+                document: dispatcher,
+                local_events: dispatcher,
+                scoped_queue: Some(dispatcher),
+                simulated_events: Some(dispatcher),
                 simulated_keyboard_events: None,
-                simulated_defaults: Some(&ports),
+                simulated_defaults: Some(dispatcher),
                 event_dispatch: hook.as_ref(),
-                observer: Some(&ports),
+                observer: Some(dispatcher),
             };
             let native = projection.EventRef();
             if target == 0 {
-                ports.DispatchWindowEvent(node, &native);
-                ports
-                    .propagation_stopped
-                    .set(native.borrow().BaseEvent().PropagationStopped());
-            } else {
-                EventDispatcher::DispatchEvent(node.clone(), native, &context);
+                dispatcher.DispatchWindowEvent(node, &native);
+                return native.borrow().BaseEvent().PropagationStopped();
             }
-            ports.propagation_stopped.get()
+            EventDispatcher::DispatchEvent(node.clone(), native, &context);
+            in_flight.PropagationStopped()
         },
     )?;
     let default_handled = projection.EventRef().borrow().BaseEvent().DefaultHandled();
@@ -106,7 +197,8 @@ fn DispatchNative(
         propagation_stopped: result.propagation_stopped,
         default_handled,
     };
-    if let Some(accumulator) = &dispatcher.input_dispatch_result {
+    let accumulator = dispatcher.turn.input_dispatch_result.borrow().clone();
+    if let Some(accumulator) = accumulator {
         let previous = accumulator.get();
         accumulator.set(DispatchEventResult {
             target_node_id: result.target_node_id.or(previous.target_node_id),
@@ -128,20 +220,13 @@ pub(super) fn DispatchScoped(
     let Some(node) = dispatcher.targets.ResolveTarget(target) else {
         return;
     };
-    EventDispatcher::DispatchScopedEventWithQueue(
-        &node,
-        event,
-        &dispatcher.paths,
-        &PageScopedEvents(dispatcher),
-    );
+    EventDispatcher::DispatchScopedEventWithQueue(&node, event, &dispatcher.paths, dispatcher);
 }
 
-struct PageScopedEvents<'scope, 'listener, 'frame>(&'scope PageEventDispatcher<'listener, 'frame>);
-impl ScopedEventQueue for PageScopedEvents<'_, '_, '_> {
+impl ScopedEventQueue for PageEventDispatcher<'_, '_> {
     fn EnqueueEvent(&self, event: EventRef) {
-        self.0
-            .scoped_queue
-            .EnqueueEvent(event, &|event| DispatchQueued(self.0, event));
+        self.scoped_queue
+            .EnqueueEvent(event, &|event| DispatchQueued(self, event));
     }
 }
 
@@ -187,7 +272,7 @@ pub(super) fn DispatchCloseWatcher(
     target: &Rc<interaction_default::core::html::closewatcher::close_watcher::NativeCloseWatcher>,
 ) -> NativeResult {
     assert!(
-        dispatcher.listeners.borrow().is_some() || !target.target.HasEventListeners(),
+        dispatcher.turn.listeners.borrow().is_some() || !target.target.HasEventListeners(),
         "CloseWatcher script listeners require the current scoped runtime"
     );
     struct Listeners<'a, 'listener, 'frame> {
@@ -196,7 +281,7 @@ pub(super) fn DispatchCloseWatcher(
     }
     impl ExternalEventListenerInvoker for Listeners<'_, '_, '_> {
         fn FireEventListeners(&self, event: &EventRef) -> NativeResult {
-            let listener = self.dispatcher.listeners.borrow().clone();
+            let listener = self.dispatcher.turn.listeners.borrow().clone();
             if let Some(listener) = listener {
                 let projection =
                     EventProjection::FromCanonical(event.clone());
@@ -239,6 +324,9 @@ pub(super) fn DispatchCanonicalWithResult(
     (EventTarget::GetDispatchEventResult(event.borrow().BaseEvent()), result)
 }
 
+/// A control's activation (HTMLElement::DispatchSimulatedClick) with its
+/// triggering event: EventDispatcher::DispatchSimulatedClick over the frame's
+/// dispatcher.
 pub(super) fn DispatchSimulated(
     dispatcher: &PageEventDispatcher<'_, '_>,
     target: u64,
@@ -249,21 +337,12 @@ pub(super) fn DispatchSimulated(
     let Some(node) = dispatcher.targets.ResolveTarget(target) else {
         return Ok(());
     };
-    let native = underlying.clone();
-    let projection = EventProjection::FromCanonical(native.clone());
-    let ports = PageDispatchPorts {
-        dispatcher,
-        projection: &projection,
-        handler: DefaultEventHandler::new(dispatcher.Context()),
-        activation: RefCell::new(None),
-        propagation_stopped: Cell::new(false),
-    };
     EventDispatcher::DispatchSimulatedClickWithDispatch(
         node,
-        Some(&native),
+        Some(underlying),
         SimulatedClickCreationScope::kFromUserAgent,
-        &ports,
-        &ports,
+        dispatcher,
+        dispatcher,
         &mut |event| DispatchCanonical(dispatcher, event, target),
     )
 }
@@ -281,17 +360,18 @@ pub(super) fn DispatchSimulatedWithoutUnderlying(
     let Some(node) = dispatcher.targets.ResolveTarget(target) else {
         return Ok(());
     };
-    let ports = PageSimulatedClickPorts { dispatcher };
     EventDispatcher::DispatchSimulatedClickWithDispatch(
         node,
         None,
         creation_scope,
-        &ports,
-        &ports,
+        dispatcher,
+        dispatcher,
         &mut |event| DispatchCanonical(dispatcher, event, target),
     )
 }
 
+/// Node::DispatchDOMActivateEvent (`interaction_event_dispatch` Node) at
+/// `target` through the frame's scoped event queue.
 pub(super) fn DispatchDOMActivate(
     dispatcher: &PageEventDispatcher<'_, '_>,
     target: u64,
@@ -300,33 +380,14 @@ pub(super) fn DispatchDOMActivate(
     let Some(node) = dispatcher.targets.ResolveTarget(target) else {
         return NativeResult::kNotCanceled;
     };
-    let native = underlying;
-    let detail = native
-        .borrow()
-        .AsUIEventWithKeyState()
-        .map_or(0, |event| event.detail());
-    let event = interaction_default::core::dom::node::Node::CreateDOMActivateEvent(
-        native,
-        Some(dispatcher.targets.WindowView()),
-        detail,
-        dispatcher.units.event_dispatch.clock.as_ref(),
-        node.IsConnected(),
-        foundation::RuntimeEnabledFeatures::DOMActivateBubblesInheritanceEnabled(),
-    );
-    // Node::DispatchDOMActivateEvent dispatches through Node::DispatchScopedEvent
-    // (node.cc:3364-3367,3391), which marks the event trusted before
-    // EventDispatcher::DispatchScopedEvent. Without it DispatchEventPostProcess
-    // (event_dispatcher.cc:423) skips every DOMActivate default handler:
-    // <summary> toggling, submit/reset buttons and link activation.
-    event.borrow_mut().BaseEventMut().SetTrusted(true);
-    EventDispatcher::DispatchScopedEventWithQueue(
+    Node::DispatchDOMActivateEvent(
         &node,
-        event.clone(),
+        underlying,
+        Some(dispatcher.targets.WindowView()),
+        dispatcher.units.event_dispatch.clock.as_ref(),
         &dispatcher.paths,
-        &PageScopedEvents(dispatcher),
-    );
-    let result = EventTarget::GetDispatchEventResult(event.borrow().BaseEvent());
-    result
+        dispatcher,
+    )
 }
 
 /// The step EventDispatcher (NodeEventContext / WindowEventContext) set up on
@@ -356,51 +417,7 @@ fn ListenerStep(
     (id(base.target()), id(base.currentTarget()), phase, capture)
 }
 
-struct PageDispatchPorts<'scope, 'listener, 'frame> {
-    dispatcher: &'scope PageEventDispatcher<'listener, 'frame>,
-    projection: &'scope EventProjection,
-    handler: DefaultEventHandler<'scope>,
-    // This per-dispatch owner preserves the exact preactivation state across
-    // listener reentry. The source token below neither copies nor replaces it.
-    activation: RefCell<Option<DefaultActivationState<'scope>>>,
-    propagation_stopped: Cell<bool>,
-}
-
-impl PageDispatchPorts<'_, '_, '_> {
-    fn NodeId(&self, target: &EventTargetRef) -> u64 {
-        self.dispatcher
-            .targets
-            .NodeId(target)
-            .expect("retained Page target")
-    }
-    fn Invoke(&self) {
-        // Clone the callback before entering it; no listener slot, DOM, Event,
-        // or state borrow survives synchronous JavaScript/nested dispatch.
-        let Some(listener) = self.dispatcher.listeners.borrow().clone() else {
-            return;
-        };
-        let event = self.projection.EventRef();
-        let (target_node_id, current_target_node_id, phase, capture_listeners) =
-            ListenerStep(self.dispatcher, &event);
-        let focused_node_id = self.dispatcher.units.state.borrow().focused_node_id;
-        let invocation = EventListenerInvocation {
-            target_node_id,
-            current_target_node_id,
-            phase,
-            capture_listeners,
-            focused_node_id,
-            event: &event,
-        };
-        let result = listener(
-            &invocation,
-            &self.dispatcher.document,
-            &self.dispatcher.emit,
-        );
-        self.projection.ApplyListenerResult(result);
-    }
-}
-
-impl LocalEventDispatch for PageDispatchPorts<'_, '_, '_> {
+impl LocalEventDispatch for PageEventDispatcher<'_, '_> {
     fn DispatchWindowEvent(&self, window: &EventTargetRef, event: &EventRef) -> NativeResult {
         EventTarget::DispatchEventAtTarget(event, window.clone(), window.clone(), true, self)
     }
@@ -414,48 +431,48 @@ impl LocalEventDispatch for PageDispatchPorts<'_, '_, '_> {
         event.borrow_mut().BaseEventMut().SetTrusted(true);
         EventTarget::DispatchEventAtTarget(event, target.clone(), window.clone(), true, self)
     }
-    fn HandleNodeLocalEvents(&self, _: &EventTargetRef, _: &EventRef) {
-        self.Invoke();
+    fn HandleNodeLocalEvents(&self, _: &EventTargetRef, event: &EventRef) {
+        self.InvokeListeners(event);
     }
-    fn FireWindowEventListeners(&self, _: &EventTargetRef, _: &EventRef) {
-        self.Invoke();
+    fn FireWindowEventListeners(&self, _: &EventTargetRef, event: &EventRef) {
+        self.InvokeListeners(event);
     }
     fn DidFinishEvent(&self, _: &EventRef) {}
 }
-impl ExternalEventListenerInvoker for PageDispatchPorts<'_, '_, '_> {
+impl ExternalEventListenerInvoker for PageEventDispatcher<'_, '_> {
     fn FireEventListeners(&self, event: &EventRef) -> NativeResult {
-        self.Invoke();
+        self.InvokeListeners(event);
         EventTarget::GetDispatchEventResult(event.borrow().BaseEvent())
     }
 }
 
 struct ActivationToken;
 impl EventDispatchHandlingState for ActivationToken {}
-impl NodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
+impl NodeDefaultActions for PageEventDispatcher<'_, '_> {
     fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool {
-        ReadNode(
-            &self.dispatcher.document,
-            self.NodeId(node),
-            |_, node, _| IsElement(node, "select"),
-        )
+        ReadNode(&self.document, self.NodeId(node), |_, node, _| {
+            IsElement(node, "select")
+        })
         .unwrap_or(false)
     }
     fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool {
-        self.handler.HasActivationBehavior(self.NodeId(node))
+        self.InFlightHandler().HasActivationBehavior(self.NodeId(node))
     }
     fn LegacyPreActivationBehavior(
         &self,
         node: &EventTargetRef,
         native: &EventRef,
     ) -> Option<EventDispatchHandlingStateRef> {
-        let event = DefaultEvent::new(native, &self.dispatcher.targets);
+        let event = DefaultEvent::new(native, &self.targets);
         let state = self
-            .handler
+            .InFlightHandler()
             .LegacyPreActivationBehavior(self.NodeId(node), &event);
         let token = state
             .as_ref()
             .map(|_| Rc::new(ActivationToken) as EventDispatchHandlingStateRef);
-        *self.activation.borrow_mut() = state;
+        // The state stays with this dispatch across listener reentry; the
+        // token only marks that one exists.
+        self.InFlight(|entry| entry.activation = state);
         token
     }
     fn RunActivationBehavior(
@@ -464,11 +481,11 @@ impl NodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
         native: &EventRef,
         _: Option<&EventDispatchHandlingStateRef>,
     ) {
-        let event = DefaultEvent::new(native, &self.dispatcher.targets);
-        // Take the state out before default actions can reenter this facade.
-        let state = self.activation.borrow_mut().take();
-        self.handler
-            .RunActivationBehavior(self.NodeId(node), &event, state.as_ref());
+        let event = DefaultEvent::new(native, &self.targets);
+        // Take the state out before default actions can reenter the dispatcher.
+        let (handler, state) =
+            self.InFlight(|entry| (entry.handler.clone(), entry.activation.take()));
+        handler.RunActivationBehavior(self.NodeId(node), &event, state.as_ref());
     }
     fn DefaultEventHandler(
         &self,
@@ -476,8 +493,8 @@ impl NodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
         native: &EventRef,
         _: Option<&dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
     ) {
-        let event = DefaultEvent::new(native, &self.dispatcher.targets);
-        self.handler.Handle(self.NodeId(node), &event);
+        let event = DefaultEvent::new(native, &self.targets);
+        self.InFlightHandler().Handle(self.NodeId(node), &event);
         if event.DefaultHandled() || event.DefaultPrevented() {
             return;
         }
@@ -495,7 +512,7 @@ impl NodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
             native.borrow().AsMouseEvent().is_some(),
             native.borrow().AsMouseEvent().map(|event| event.button()),
         ) {
-            if let Some(start) = self.dispatcher.MiddleClickDefaultHandler() {
+            if let Some(start) = self.MiddleClickDefaultHandler() {
                 start(self.NodeId(node));
             }
             return;
@@ -503,7 +520,7 @@ impl NodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
         // Node.cc:3432-3437 forwards the original TextEvent only at its raw
         // target. Clone the callback before entry to allow listener reentry.
         if native.borrow().AsTextEvent().is_some() {
-            if let Some(handler) = self.dispatcher.TextInputDefaultHandler() {
+            if let Some(handler) = self.TextInputDefaultHandler() {
                 handler(native);
             }
             return;
@@ -514,27 +531,26 @@ impl NodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
             return;
         };
         // Clone before invoking: listener/default reentry may replace the
-        // call-scoped binding but must never conflict with a RefCell borrow.
-        let keyboard_default = self.dispatcher.KeyboardDefaultHandler();
+        // turn's edge but must never conflict with a RefCell borrow.
+        let keyboard_default = self.KeyboardDefaultHandler();
         if let Some(handler) = keyboard_default {
             handler(&keyboard, self.NodeId(node));
         }
     }
 }
 
-impl DispatchDocument for PageDispatchPorts<'_, '_, '_> {
+impl DispatchDocument for PageEventDispatcher<'_, '_> {
     fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any> {
         use interaction_default::core::timing::event_timing::UIEventTiming;
         // A retired Document may retain its dispatcher after its initial
         // Window was reused. Resolve frame availability on that Document,
         // before consulting the retained Window's now-current environment.
         let performance = self
-            .dispatcher
             .document
             .borrow()
             .GetDocument()
             .IsActive()
-            .then(|| self.dispatcher.event_timing.clone())
+            .then(|| self.EventTiming())
             .flatten();
         Box::new(match performance {
             Some(performance) => UIEventTiming::new(performance, event.clone()),
@@ -566,10 +582,10 @@ impl DispatchDocument for PageDispatchPorts<'_, '_, '_> {
     }
     fn ClearPopoverPickerPointerdown(&self, _: &EventTargetRef) {}
 }
-impl EventDispatchObserver for PageDispatchPorts<'_, '_, '_> {
+impl EventDispatchObserver for PageEventDispatcher<'_, '_> {
     fn DidFinishPropagation(&self, event: &EventRef) {
-        self.propagation_stopped
-            .set(event.borrow().BaseEvent().PropagationStopped());
+        let stopped = event.borrow().BaseEvent().PropagationStopped();
+        self.InFlight(|entry| entry.propagation_stopped = stopped);
     }
     fn DidDispatch(&self, event: &EventRef) {
         let target = {
@@ -584,23 +600,22 @@ impl EventDispatchObserver for PageDispatchPorts<'_, '_, '_> {
             }
             base.RawTarget().map(|target| self.NodeId(&target))
         };
-        if let (Some(target_node_id), Some(emit)) =
-            (target, self.dispatcher.interaction_output.as_ref())
-        {
-            emit(InteractionOutput::Effect(
+        if let Some(target_node_id) = target {
+            (self.InteractionOutput())(InteractionOutput::Effect(
                 InteractionEffect::MouseClickActivation { target_node_id },
             ));
         }
     }
 }
-impl MouseNestedDispatch for PageDispatchPorts<'_, '_, '_> {
+impl MouseNestedDispatch for PageEventDispatcher<'_, '_> {
     fn DispatchEvent(&self, node: EventTargetRef, event: MouseEvent) -> NativeResult {
-        DispatchCanonical(self.dispatcher, EventRef::new(event), self.NodeId(&node))
+        DispatchCanonical(self, EventRef::new(event), self.NodeId(&node))
     }
     fn Now(&self) -> TimeTicks {
-        self.dispatcher.units.event_dispatch.clock.Now()
+        self.units.event_dispatch.clock.Now()
     }
 }
+
 
 /// Source simulated_event_util.cc:41-76. Geometry is borrowed from the
 /// existing FrameView/LayoutBox provider at each event's construction point.
@@ -680,7 +695,12 @@ impl interaction_event_dispatch::core::events::simulated_event_util::Accessibili
     }
 }
 
-impl SimulatedEventFactory for PageDispatchPorts<'_, '_, '_> {
+
+// Source: event_dispatcher.cc:120-154 (EventDispatcher::DispatchSimulatedClick's
+// events through SimulatedEventUtil::CreateEvent): with an underlying mouse
+// event its coordinates are reused, else the frame's view supplies them and
+// the event is stamped now.
+impl SimulatedEventFactory for PageEventDispatcher<'_, '_> {
     fn CreateEvent(
         &self,
         event_type: &'static str,
@@ -701,23 +721,21 @@ impl SimulatedEventFactory for PageDispatchPorts<'_, '_, '_> {
                     .AsMouseEvent()
                     .map(|mouse| mouse.CoordinateContext())
             })
-            .unwrap_or_else(|| self.dispatcher.MouseCoordinateContext());
+            .unwrap_or_else(|| self.MouseCoordinateContext());
         SimulatedEventUtil::CreateEvent(
             event_type,
             node,
             underlying_event,
             creation_scope,
             &SimulatedEventEnvironment {
-                view: Some(self.dispatcher.targets.WindowView()),
-                non_touch_capabilities: Some(
-                    self.dispatcher.targets.InputDeviceCapabilities(false),
-                ),
+                view: Some(self.targets.WindowView()),
+                non_touch_capabilities: Some(self.targets.InputDeviceCapabilities(false)),
                 coordinates,
                 now: underlying_event
                     .is_none()
-                    .then(|| self.dispatcher.units.event_dispatch.clock.Now()),
+                    .then(|| self.units.event_dispatch.clock.Now()),
                 accessibility_coordinates: AccessibilityCoordinates(
-                    self.dispatcher,
+                    self,
                     node,
                     creation_scope,
                 )?,
@@ -726,95 +744,19 @@ impl SimulatedEventFactory for PageDispatchPorts<'_, '_, '_> {
     }
 }
 
-struct PageSimulatedClickPorts<'scope, 'listener, 'frame> {
-    dispatcher: &'scope PageEventDispatcher<'listener, 'frame>,
-}
-
-impl PageSimulatedClickPorts<'_, '_, '_> {
-    fn NodeId(&self, node: &EventTargetRef) -> u64 {
-        self.dispatcher
-            .targets
-            .NodeId(node)
-            .expect("simulated click target belongs to the current Page")
-    }
-}
-
-impl SimulatedNodeDefaultActions for PageSimulatedClickPorts<'_, '_, '_> {
+impl SimulatedNodeDefaultActions for PageEventDispatcher<'_, '_> {
     fn IsDisabledFormControl(&self, node: &EventTargetRef) -> bool {
-        crate::input_type::IsDisabledFormControl(&self.dispatcher.document, self.NodeId(node))
-    }
-
-    fn IsElement(&self, node: &EventTargetRef) -> bool {
-        ReadNode(
-            &self.dispatcher.document,
-            self.NodeId(node),
-            |_, node, _| node.Type() == dom::persistent_document::DOMNodeType::kElement,
-        )
-        .unwrap_or(false)
-    }
-
-    fn SetActive(&self, node: &EventTargetRef, active: bool) {
-        let id = self.NodeId(node);
-        let mut state = self.dispatcher.units.state.borrow_mut();
-        if active {
-            state.pressed_node_id = Some(id);
-        } else if state.pressed_node_id == Some(id) {
-            state.pressed_node_id = None;
-        }
-    }
-}
-
-impl SimulatedEventFactory for PageSimulatedClickPorts<'_, '_, '_> {
-    fn CreateEvent(
-        &self,
-        event_type: &'static str,
-        node: &EventTargetRef,
-        underlying_event: Option<&EventRef>,
-        creation_scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
-    ) -> Result<
-        EventRef,
-        interaction_event_dispatch::core::events::simulated_event_util::RequiredSimulatedEventInput,
-    > {
-        use interaction_event_dispatch::core::events::simulated_event_util::{
-            SimulatedEventEnvironment, SimulatedEventUtil,
-        };
-        debug_assert!(underlying_event.is_none());
-        SimulatedEventUtil::CreateEvent(
-            event_type,
-            node,
-            None,
-            creation_scope,
-            &SimulatedEventEnvironment {
-                view: Some(self.dispatcher.targets.WindowView()),
-                non_touch_capabilities: Some(
-                    self.dispatcher.targets.InputDeviceCapabilities(false),
-                ),
-                coordinates: self.dispatcher.MouseCoordinateContext(),
-                now: Some(self.dispatcher.units.event_dispatch.clock.Now()),
-                accessibility_coordinates: AccessibilityCoordinates(
-                    self.dispatcher,
-                    node,
-                    creation_scope,
-                )?,
-            },
-        )
-    }
-}
-impl SimulatedNodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
-    fn IsDisabledFormControl(&self, node: &EventTargetRef) -> bool {
-        crate::input_type::IsDisabledFormControl(&self.dispatcher.document, self.NodeId(node))
+        crate::input_type::IsDisabledFormControl(&self.document, self.NodeId(node))
     }
     fn IsElement(&self, node: &EventTargetRef) -> bool {
-        ReadNode(
-            &self.dispatcher.document,
-            self.NodeId(node),
-            |_, node, _| node.Type() == dom::persistent_document::DOMNodeType::kElement,
-        )
+        ReadNode(&self.document, self.NodeId(node), |_, node, _| {
+            node.Type() == dom::persistent_document::DOMNodeType::kElement
+        })
         .unwrap_or(false)
     }
     fn SetActive(&self, node: &EventTargetRef, active: bool) {
         let id = self.NodeId(node);
-        let mut state = self.dispatcher.units.state.borrow_mut();
+        let mut state = self.units.state.borrow_mut();
         if active {
             state.pressed_node_id = Some(id);
         } else if state.pressed_node_id == Some(id) {

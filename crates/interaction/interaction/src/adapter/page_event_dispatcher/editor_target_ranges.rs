@@ -171,7 +171,7 @@ impl EventDispatcher<'_, '_> {
         let extend = DeletionTargetGranularity(command);
         if extend.is_some()
             && self
-                .input_method_state
+                .InputMethodState()
                 .as_ref()
                 .and_then(|state| state.GetActiveEditContext())
                 .is_some()

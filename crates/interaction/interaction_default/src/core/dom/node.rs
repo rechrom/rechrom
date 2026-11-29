@@ -60,40 +60,6 @@ impl Node {
         Self { environment }
     }
 
-    // Source: node.cc:3373-3396. The embedding supplies the source Now clock
-    // and dispatches this same UIEvent through the existing scoped queue.
-    pub fn CreateDOMActivateEvent(
-        underlying: &EventRef,
-        view: Option<interaction_event_dispatch::core::events::ui_event::AbstractViewRef>,
-        detail: i32,
-        clock: &dyn interaction_event_dispatch::core::dom::events::event::EventClock,
-        is_connected: bool,
-        bubbles_inheritance: bool,
-    ) -> EventRef {
-        use interaction_event_dispatch::core::{
-            dom::events::event::EventInterface, events::ui_event::UIEvent,
-        };
-        let (bubbles, composed) = {
-            let event = underlying.borrow();
-            (event.BaseEvent().bubbles(), event.BaseEvent().composed())
-        };
-        let mut event = UIEvent::Create(clock);
-        event.initUIEvent(
-            "DOMActivate",
-            !bubbles_inheritance || bubbles,
-            true,
-            view,
-            detail,
-        );
-        event
-            .BaseEventMut()
-            .SetUnderlyingEvent(Some(underlying.clone()));
-        event.BaseEventMut().SetComposed(composed);
-        if !is_connected {
-            event.BaseEventMut().SetCopyEventPathFromUnderlyingEvent();
-        }
-        EventRef::new(event)
-    }
     // Source: node.cc:3420-3426. A borrowed event adapter supplies the same
     // synchronous DOMActivate dispatch and receives its cancellation result.
     pub fn HandleClickDefaultAction(dispatch: impl FnOnce() -> DispatchEventResult) -> bool {

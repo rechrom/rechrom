@@ -1021,6 +1021,31 @@ pub struct EventHandler {
     active_interval_timer_: Rc<EventHandlerTimer>,
 }
 
+/// ◆ EventDispatchUnit: the frame's event dispatcher bound to the current
+/// input's turn, as the input managers reach it (Blink's Node::DispatchEvent,
+/// Node::DispatchScopedEvent and EventDispatcher::DispatchSimulatedClick over
+/// the frame's Document, node.cc / event_dispatcher.cc). Lent by
+/// [`EventHandlerTurn::Dispatcher`]; never stored past the input.
+pub trait LocalFrameEventDispatch {
+    /// Node::DispatchEvent at `target` (EventDispatcher::DispatchEvent).
+    fn DispatchEvent(
+        &self,
+        target: &EventTargetRef,
+        event: EventRef,
+    ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
+    /// Node::DispatchScopedEvent at `target` through the frame's queue.
+    fn DispatchScopedEvent(&self, target: &EventTargetRef, event: EventRef);
+    /// EventDispatcher::DispatchSimulatedClick at `target`.
+    fn DispatchSimulatedClick(
+        &self,
+        target: &EventTargetRef,
+        underlying: Option<&EventRef>,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+    ) -> Result<(), interaction_event_dispatch::core::events::simulated_event_util::RequiredSimulatedEventInput>;
+    /// The frame's event clock (Event::Create's platform time stamp).
+    fn Clock(&self) -> &dyn interaction_event_dispatch::core::dom::events::event::EventClock;
+}
+
 /// One input's borrows (Blink's call stack below WebFrameWidgetImpl::
 /// HandleInputEvent: each frame's listener scope and dispatcher, the input
 /// and its resident fragments). Passed to every EventHandler entry point,
@@ -1038,6 +1063,8 @@ pub trait EventHandlerTurn<'scope> {
         &self,
         frame: &Rc<()>,
     ) -> Rc<dyn gesture::EventHandlerGestureTargeting<'scope> + 'scope>;
+    /// The frame's one dispatcher (EventDispatchUnit) bound to this input.
+    fn Dispatcher(&self, frame: &Rc<()>) -> Rc<dyn LocalFrameEventDispatch + 'scope>;
 }
 
 impl EventHandler {
@@ -1083,6 +1110,13 @@ impl EventHandler {
         turn: &dyn EventHandlerTurn<'scope>,
     ) -> Rc<dyn gesture::EventHandlerGestureTargeting<'scope> + 'scope> {
         turn.GestureTargeting(&self.frame_identity_)
+    }
+    /// The frame's dispatcher bound to this input.
+    pub fn Dispatcher<'scope>(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+    ) -> Rc<dyn LocalFrameEventDispatch + 'scope> {
+        turn.Dispatcher(&self.frame_identity_)
     }
     /// The LocalFrame identity this EventHandler belongs to.
     pub fn FrameIdentity(&self) -> &Rc<()> {
