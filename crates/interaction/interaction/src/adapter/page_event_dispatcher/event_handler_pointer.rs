@@ -1,13 +1,15 @@
-//! EventHandler's PointerEventManager port over the original Page input owners.
+//! EventHandler's PointerEventManager member over the frame's input owners.
 //! Source: core/input/event_handler.cc:269-302,327-330,932-952,1008-1017,
 //! 1208-1233,1291-1296,1563-1652,2629-2631; pointer_event_manager.cc:95-114,
 //! 238-263,307-349,693-874,992-1068,1103-1325,1431-1509,1545-1557.
 //!
-//! This binding lives for one synchronous EventHandler transaction. Each source
-//! call lends fresh DOM/Layout ports through WithPointerManager while keeping
-//! ResidentCursorOwners' pointer, touch, mouse and frame identities unchanged.
-//! No source manager algorithm or call-scoped geometry is retained in state.
-use super::{DispatchEventResult, EventDispatcher, PointerInputError};
+//! Constructed once per frame with its EventHandler members (Blink's
+//! pointer_event_manager_, which owns touch_event_manager_). Each call binds
+//! the input's turn and lends fresh DOM/Layout ports through
+//! WithPointerManager, keeping ResidentCursorOwners' pointer, touch, mouse and
+//! frame identities unchanged. No call-scoped geometry is retained.
+use super::gesture_input::event_handler_managers::{FrameCallServices, InputErrors};
+use super::{EventDispatcher, PointerInputError};
 use crate::{
     adapter::{
         page_event_handler_frame::PageEventHandlerNodes, page_pointer_hit_test::PagePointerGeometry,
@@ -15,7 +17,7 @@ use crate::{
         source_input_managers::ResidentCursorOwners,
     },
     core::input::{
-        event_handler::{EventHandlerFrame, EventHandlerPointer, NodeRef},
+        event_handler::{EventHandlerFrame, EventHandlerTurn, NodeRef},
         pointer_event_manager::PointerEventManager,
     },
 };
@@ -27,65 +29,54 @@ use interaction_input::public::common::input::{
     pointer_id::PointerId, web_input_event::Type, web_mouse_event::WebMouseEvent,
     web_pointer_event::WebPointerEvent,
 };
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::rc::Rc;
 
-/// A failed transaction remains failed even after its error is drained. The
-/// native facade must call Finish at the end of every transaction and propagate
-/// that error as SourceInput; a new input creates a new binding.
-pub struct PageEventHandlerPointer<'listener, 'frame> {
-    dispatcher: EventDispatcher<'listener, 'frame>,
+/// Blink's PointerEventManager member of EventHandler (pointer_event_manager_).
+/// A failed input stays failed until the turn drains it through Finish.
+pub struct FramePointerEventManager {
+    identity: Rc<()>,
     owners: ResidentCursorOwners,
+    errors: InputErrors,
+}
+impl FramePointerEventManager {
+    pub(crate) fn new(identity: Rc<()>, owners: &ResidentCursorOwners) -> Self {
+        Self {
+            identity,
+            owners: owners.clone(),
+            errors: InputErrors::default(),
+        }
+    }
+    pub(crate) fn Finish(&self) -> Result<(), PointerInputError> {
+        self.errors.Finish()
+    }
+    fn Call<'a, 'scope>(&'a self, turn: &'a dyn EventHandlerTurn<'scope>) -> PointerCall<'a, 'scope> {
+        let services = FrameCallServices::Bind(turn, &self.identity);
+        PointerCall {
+            dispatcher: services.dispatcher,
+            owners: &self.owners,
+            nodes: services.nodes,
+            geometry: services.geometry,
+            controls: services.controls,
+            errors: &self.errors,
+        }
+    }
+}
+
+/// One call of the member bound to the input's turn.
+struct PointerCall<'a, 'scope> {
+    dispatcher: EventDispatcher<'scope, 'scope>,
+    owners: &'a ResidentCursorOwners,
     nodes: Rc<PageEventHandlerNodes>,
     geometry: Rc<dyn PagePointerGeometry>,
     controls: Rc<PagePointerScrollControlOwners>,
-    failed: Cell<bool>,
-    error: RefCell<Option<PointerInputError>>,
-    dispatched: Cell<DispatchEventResult>,
+    errors: &'a InputErrors,
 }
-impl<'listener, 'frame> PageEventHandlerPointer<'listener, 'frame> {
-    pub fn new(
-        dispatcher: &EventDispatcher<'listener, 'frame>,
-        owners: &ResidentCursorOwners,
-        nodes: Rc<PageEventHandlerNodes>,
-        geometry: Option<Rc<dyn PagePointerGeometry>>,
-        controls: Option<Rc<PagePointerScrollControlOwners>>,
-    ) -> Result<Rc<Self>, PointerInputError> {
-        let geometry = geometry.ok_or(PointerInputError::MissingGeometry)?;
-        let controls = controls.ok_or(PointerInputError::MissingScrollControls)?;
-        if dispatcher.units.event_handling.mouse_frame_geometry.borrow().is_none() {
-            return Err(PointerInputError::MissingGeometry);
-        }
-        assert!(Rc::ptr_eq(nodes.Targets(), &dispatcher.targets));
-        Ok(Rc::new(Self {
-            dispatcher: dispatcher.clone(),
-            owners: owners.clone(),
-            nodes,
-            geometry,
-            controls,
-            failed: Cell::new(false),
-            error: RefCell::new(None),
-            dispatched: Cell::new(DispatchEventResult::default()),
-        }))
-    }
-    pub fn TakeError(&self) -> Option<PointerInputError> {
-        self.error.borrow_mut().take()
-    }
-    pub fn Finish(&self) -> Result<(), PointerInputError> {
-        match self.TakeError() {
-            Some(error) => Err(error),
-            None => Ok(()),
-        }
-    }
-    pub fn TakeDispatchResult(&self) -> DispatchEventResult {
-        self.dispatched.take()
+impl PointerCall<'_, '_> {
+    fn Failed(&self) -> bool {
+        self.errors.Failed()
     }
     fn Fault(&self, error: PointerInputError) {
-        if !self.failed.replace(true) {
-            *self.error.borrow_mut() = Some(error);
-        }
+        self.errors.Fault(error);
     }
     fn Target(&self, node: &NodeRef) -> Option<EventTargetRef> {
         let target = self.nodes.EventTarget(node);
@@ -102,28 +93,19 @@ impl<'listener, 'frame> PageEventHandlerPointer<'listener, 'frame> {
         }
         node
     }
-    /// Rejected values are only trait return placeholders after a recorded
-    /// failure. Finish carries the failure out of the synchronous transaction.
+    /// Rejected values are only return placeholders after a recorded
+    /// failure. Finish carries the failure out of the synchronous input.
     fn Run<T>(&self, rejected: T, run: impl FnOnce(&PointerEventManager<'_>) -> T) -> T {
-        if self.failed.get() {
+        if self.Failed() {
             return rejected;
         }
         match self.dispatcher.WithPointerManager(
-            &self.owners,
+            self.owners,
             self.geometry.clone(),
             self.controls.clone(),
             |manager, _| Ok(run(manager)),
         ) {
-            Ok((value, result)) => {
-                let previous = self.dispatched.get();
-                self.dispatched.set(DispatchEventResult {
-                    target_node_id: result.target_node_id.or(previous.target_node_id),
-                    default_prevented: previous.default_prevented || result.default_prevented,
-                    propagation_stopped: previous.propagation_stopped || result.propagation_stopped,
-                    default_handled: previous.default_handled || result.default_handled,
-                });
-                value
-            }
+            Ok((value, _)) => value,
             Err(error) => {
                 self.Fault(error);
                 rejected
@@ -131,114 +113,134 @@ impl<'listener, 'frame> PageEventHandlerPointer<'listener, 'frame> {
         }
     }
 }
-impl<'scope> EventHandlerPointer<'scope>
-    for PageEventHandlerPointer<'_, '_>
-{
-    fn Clear(&self) {
-        self.Run((), |manager| manager.Clear());
-        if !self.failed.get() {
-            self.controls.Clear();
+impl FramePointerEventManager {
+    pub fn Clear<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+        let c = self.Call(turn);
+        c.Run((), |manager| manager.Clear());
+        if !c.Failed() {
+            c.controls.Clear();
         }
     }
-    fn NodeChildrenWillBeRemoved(&self, container: &NodeRef) {
-        if let Some(target) = self.Target(container) {
-            self.Run((), |manager| manager.NodeChildrenWillBeRemoved(&target));
+    pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, container: &NodeRef) {
+        let c = self.Call(turn);
+        if let Some(target) = c.Target(container) {
+            c.Run((), |manager| manager.NodeChildrenWillBeRemoved(&target));
         }
     }
-    fn NodeWillBeRemoved(&self, node: &NodeRef) {
-        if let Some(target) = self.Target(node) {
-            self.Run((), |manager| manager.NodeWillBeRemoved(&target));
+    pub fn NodeWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) {
+        let c = self.Call(turn);
+        if let Some(target) = c.Target(node) {
+            c.Run((), |manager| manager.NodeWillBeRemoved(&target));
         }
     }
-    fn HandlePseudoElementRemoval(&self, pseudo: &NodeRef) {
-        if let Some(target) = self.Target(pseudo) {
-            self.Run((), |manager| manager.HandlePseudoElementRemoval(&target));
+    pub fn HandlePseudoElementRemoval<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, pseudo: &NodeRef) {
+        let c = self.Call(turn);
+        if let Some(target) = c.Target(pseudo) {
+            c.Run((), |manager| manager.HandlePseudoElementRemoval(&target));
         }
     }
-    fn CurrentTouchDownElement(&self) -> Option<NodeRef> {
-        self.Node(self.Run(None, |manager| manager.CurrentTouchDownElement()))
+    pub fn CurrentTouchDownElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+        let c = self.Call(turn);
+        c.Node(c.Run(None, |manager| manager.CurrentTouchDownElement()))
     }
-    fn FlushEvents(&self) -> WebInputEventResult {
-        self.Run(WebInputEventResult::kNotHandled, |manager| {
+    pub fn FlushEvents<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> WebInputEventResult {
+        let c = self.Call(turn);
+        c.Run(WebInputEventResult::kNotHandled, |manager| {
             manager.FlushEvents()
         })
     }
-    fn HandlePointerEvent(
+    pub fn HandlePointerEvent<'scope>(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         event: &WebPointerEvent,
         coalesced: &[WebPointerEvent],
         predicted: &[WebPointerEvent],
     ) -> WebInputEventResult {
-        self.Run(WebInputEventResult::kNotHandled, |manager| {
+        let c = self.Call(turn);
+        c.Run(WebInputEventResult::kNotHandled, |manager| {
             manager.HandlePointerEvent(event, coalesced, predicted)
         })
     }
-    fn GetMouseCaptureTarget(&self) -> Option<NodeRef> {
-        self.Node(self.Run(None, |manager| manager.GetMouseCaptureTarget()))
+    pub fn GetMouseCaptureTarget<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+        let c = self.Call(turn);
+        c.Node(c.Run(None, |manager| manager.GetMouseCaptureTarget()))
     }
-    fn IsAnyTouchActive(&self) -> bool {
-        self.Run(false, |manager| manager.IsAnyTouchActive())
+    pub fn IsAnyTouchActive<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
+        let c = self.Call(turn);
+        c.Run(false, |manager| manager.IsAnyTouchActive())
     }
-    fn SendMouseAndPointerBoundaryEvents(&self, target: Option<NodeRef>, event: &WebMouseEvent) {
-        let target = target.as_ref().and_then(|node| self.Target(node));
-        self.Run((), |manager| {
+    pub fn SendMouseAndPointerBoundaryEvents<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) {
+        let c = self.Call(turn);
+        let target = target.as_ref().and_then(|node| c.Target(node));
+        c.Run((), |manager| {
             manager.SendMouseAndPointerBoundaryEvents(target, event)
         });
     }
-    fn SendEffectivePanActionAtPointer(&self, event: &WebMouseEvent, node: Option<NodeRef>) {
-        let target = node.as_ref().and_then(|node| self.Target(node));
+    pub fn SendEffectivePanActionAtPointer<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, node: Option<NodeRef>) {
+        let c = self.Call(turn);
+        let target = node.as_ref().and_then(|node| c.Target(node));
         // EventHandler.cc:1230 flattens the mouse event before constructing the
         // pointer move; preserve its coordinates and original sample time.
         let event = WebPointerEvent::FromMouse(Type::kPointerMove, &event.FlattenTransform());
-        self.Run((), |manager| {
+        c.Run((), |manager| {
             manager.SendEffectivePanActionAtPointer(&event, target)
         });
     }
-    fn RemoveLastMousePosition(&self) {
-        self.Run((), |manager| manager.RemoveLastMousePosition());
+    pub fn RemoveLastMousePosition<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+        let c = self.Call(turn);
+        c.Run((), |manager| manager.RemoveLastMousePosition());
     }
-    fn IsPointerIdActiveOnFrame(
+    pub fn IsPointerIdActiveOnFrame<'scope>(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         id: PointerId,
         frame: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
     ) -> bool {
-        self.Run(false, |manager| {
+        let c = self.Call(turn);
+        c.Run(false, |manager| {
             manager.IsPointerIdActiveOnFrame(id, &frame.Identity())
         })
     }
-    fn AppendTouchIdForCanceledPointerDown(&self, id: u32) {
-        self.Run((), |manager| {
+    pub fn AppendTouchIdForCanceledPointerDown<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: u32) {
+        let c = self.Call(turn);
+        c.Run((), |manager| {
             manager.AppendTouchIdForCanceledPointerDown(id)
         });
     }
-    fn IsActive(&self, id: PointerId) -> bool {
-        self.Run(false, |manager| manager.IsActive(id))
+    pub fn IsActive<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId) -> bool {
+        let c = self.Call(turn);
+        c.Run(false, |manager| manager.IsActive(id))
     }
-    fn SetPointerCapture(&self, id: PointerId, target: &NodeRef) -> bool {
-        let Some(target) = self.Target(target) else {
+    pub fn SetPointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) -> bool {
+        let c = self.Call(turn);
+        let Some(target) = c.Target(target) else {
             return false;
         };
-        self.Run(false, |manager| manager.SetPointerCapture(id, target))
+        c.Run(false, |manager| manager.SetPointerCapture(id, target))
     }
-    fn ReleasePointerCapture(&self, id: PointerId, target: &NodeRef) -> bool {
-        let Some(target) = self.Target(target) else {
+    pub fn ReleasePointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) -> bool {
+        let c = self.Call(turn);
+        let Some(target) = c.Target(target) else {
             return false;
         };
-        self.Run(false, |manager| manager.ReleasePointerCapture(id, &target))
+        c.Run(false, |manager| manager.ReleasePointerCapture(id, &target))
     }
-    fn HasPointerCapture(&self, id: PointerId, target: &NodeRef) -> bool {
-        let Some(target) = self.Target(target) else {
+    pub fn HasPointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) -> bool {
+        let c = self.Call(turn);
+        let Some(target) = c.Target(target) else {
             return false;
         };
-        self.Run(false, |manager| manager.HasPointerCapture(id, &target))
+        c.Run(false, |manager| manager.HasPointerCapture(id, &target))
     }
-    fn ElementRemoved(&self, target: &NodeRef) {
-        if let Some(target) = self.Target(target) {
-            self.Run((), |manager| manager.ElementRemoved(&target));
+    pub fn ElementRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: &NodeRef) {
+        let c = self.Call(turn);
+        if let Some(target) = c.Target(target) {
+            c.Run((), |manager| manager.ElementRemoved(&target));
         }
     }
-    fn SendMousePointerEvent(
+    pub fn SendMousePointerEvent<'scope>(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         target: Option<NodeRef>,
         event_type: Type,
         event: &WebMouseEvent,
@@ -246,28 +248,32 @@ impl<'scope> EventHandlerPointer<'scope>
         predicted: &[WebMouseEvent],
         skip_click: bool,
     ) -> WebInputEventResult {
-        let target = target.as_ref().and_then(|node| self.Target(node));
-        self.Run(WebInputEventResult::kNotHandled, |manager| {
+        let c = self.Call(turn);
+        let target = target.as_ref().and_then(|node| c.Target(node));
+        c.Run(WebInputEventResult::kNotHandled, |manager| {
             manager
                 .SendMousePointerEvent(target, event_type, event, coalesced, predicted, skip_click)
         })
     }
-    fn DirectDispatchMousePointerEvent(
+    pub fn DirectDispatchMousePointerEvent<'scope>(
         &self,
+        turn: &dyn EventHandlerTurn<'scope>,
         target: NodeRef,
         event: &WebMouseEvent,
         event_type: &str,
         coalesced: &[WebMouseEvent],
         predicted: &[WebMouseEvent],
     ) -> WebInputEventResult {
-        let Some(target) = self.Target(&target) else {
+        let c = self.Call(turn);
+        let Some(target) = c.Target(&target) else {
             return WebInputEventResult::kNotHandled;
         };
-        self.Run(WebInputEventResult::kNotHandled, |manager| {
+        c.Run(WebInputEventResult::kNotHandled, |manager| {
             manager.DirectDispatchMousePointerEvent(target, event, event_type, coalesced, predicted)
         })
     }
-    fn ReleaseMousePointerCapture(&self) {
-        self.Run((), |manager| manager.ReleaseMousePointerCapture());
+    pub fn ReleaseMousePointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+        let c = self.Call(turn);
+        c.Run((), |manager| manager.ReleaseMousePointerCapture());
     }
 }

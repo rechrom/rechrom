@@ -1,4 +1,5 @@
 pub mod dom_event;
+pub mod event_handler_managers;
 pub mod event;
 pub mod frame_aligned_input_queue;
 pub mod generated_fling_input;

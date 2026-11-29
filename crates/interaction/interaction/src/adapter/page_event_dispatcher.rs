@@ -2459,7 +2459,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             self.units.state.clone(),
             self.units.editing.editor.clone(),
             self.units.editing.selections.clone(),
-            self.units.default_actions.default_action_state.clone(),
             frame,
             self.focus_services.clone(),
             Rc::new(move || {

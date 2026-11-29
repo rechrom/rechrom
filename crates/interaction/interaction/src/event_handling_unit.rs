@@ -8,8 +8,8 @@
 //! Constructed once per frame: EventHandler's retained identity
 //! (`EventHandlerState`), the manager states it binds (mouse, keyboard,
 //! pointer, touch, gesture, selection, drag, autoscroll), its three
-//! task-runner timers and the widget's keyboard state. The managers' call
-//! bindings over the turn's dispatcher are still assembled per input
+//! task-runner timers, EventHandler's manager members and the widget's
+//! keyboard state. Each manager call takes the input's turn
 //! (`page_event_handler_binding`); see the C8b row for what is left.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -18,7 +18,8 @@ use crate::adapter::interaction::PointerInputBinding;
 use crate::adapter::source_input_managers::ResidentCursorOwners;
 use crate::core::frame::web_frame_widget_impl::WidgetKeyboardState;
 use crate::core::input::event_handler::{
-    EventHandler, EventHandlerMembers, EventHandlerTaskRunner, EventHandlerTimers,
+    EventHandler, EventHandlerManagers, EventHandlerMembers, EventHandlerTaskRunner,
+    EventHandlerTimers,
 };
 use crate::InteractionFrameId;
 
@@ -48,6 +49,10 @@ pub(crate) struct FrameEventHandling {
     /// once over the frame's owners and replaced only with one of them (a
     /// new Document's timers, ScrollManager or EventHandlerRegistry).
     handler: RefCell<Option<Rc<EventHandler>>>,
+    /// EventHandler's managers (selection, mouse, keyboard, pointer with
+    /// touch, gesture, gesture targeting), constructed once for the frame
+    /// (event_handler.cc:269-302) and kept across EventHandler rebuilds.
+    managers: RefCell<Option<EventHandlerManagers>>,
 }
 
 impl FrameEventHandling {
@@ -61,6 +66,7 @@ impl FrameEventHandling {
             widget_keyboard: Default::default(),
             timers: RefCell::new(None),
             handler: RefCell::new(None),
+            managers: RefCell::new(None),
         }
     }
 
@@ -78,6 +84,19 @@ impl FrameEventHandling {
 
     pub(crate) fn Timers(&self) -> Option<Rc<EventHandlerTimers>> {
         self.timers.borrow().clone()
+    }
+
+    /// The frame's EventHandler managers, constructed on first use.
+    pub(crate) fn Managers(&self, identity: &Rc<()>) -> EventHandlerManagers {
+        self.managers
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                crate::adapter::page_event_dispatcher::gesture_input::event_handler_managers::CreateEventHandlerManagers(
+                    identity.clone(),
+                    &self.source_input,
+                )
+            })
+            .clone()
     }
 
     /// The frame's EventHandler over these owners: the one already

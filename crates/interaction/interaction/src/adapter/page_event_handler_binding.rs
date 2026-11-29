@@ -63,17 +63,16 @@ use super::{
         DispatchEventResult, EventDispatcher,
     },
     page_event_handler_frame::{
-        PageEventHandlerFrame, PageEventHandlerFrameRegistry, PageEventHandlerFrameServices,
-        PageEventHandlerHitTest, PageEventHandlerNodes, RequiredEventHandlerPort,
+        PageEventHandlerFrame, PageEventHandlerFrameRegistry,
+        PageEventHandlerFrameServices, PageEventHandlerHitTest, PageEventHandlerNodes,
+        RequiredEventHandlerPort,
     },
-    page_keyboard_event_manager::PageEventHandlerKeyboard,
 };
 use crate::core::frame::web_frame_widget_impl::{
     FocusedPluginKeyboardState, WidgetKeyboardContext, WidgetKeyboardState,
 };
 use crate::core::input::event_handler::{
-    EventHandler, EventHandlerFrame, EventHandlerGesture, EventHandlerKeyboard,
-    EventHandlerMembers, EventHandlerMouse, EventHandlerPointer, EventHandlerSelection,
+    EventHandler, EventHandlerFrame, EventHandlerManagers, EventHandlerMembers,
     EventHandlerTimerTask, EventHandlerTurn,
 };
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
@@ -202,6 +201,7 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
         frame
             .completion
             .managers
+            .mouse_event_manager
             .ShowKeyboardContextMenu(
                 &frame.handler,
                 &*self.registry.upgrade().ok_or(InteractionError::DetachedFrame)?,
@@ -244,30 +244,15 @@ impl InteractionWheelInput for WheelInput<'_> {
     }
 }
 
-type Pointer<'scope> =
-    super::page_event_dispatcher::event_handler_pointer::PageEventHandlerPointer<'scope, 'scope>;
-type InputManagers<'scope> = super::page_event_dispatcher::gesture_input::event_handler_managers::PageEventHandlerInputManagers<'scope, 'scope, 'scope>;
-type Targeting<'scope> = super::page_event_dispatcher::gesture_input::event_handler_managers::PageEventHandlerGestureTargeting<'scope, 'scope, 'scope>;
-
-struct Completion<'scope> {
-    pointer: Rc<Pointer<'scope>>,
-    managers: Rc<InputManagers<'scope>>,
-    targeting: Rc<Targeting<'scope>>,
-    keyboard: Rc<PageEventHandlerKeyboard<'scope, 'scope>>,
+/// Drains the frame's EventHandler members' failures of this input.
+struct Completion {
+    managers: EventHandlerManagers,
 }
-impl InteractionInputCompletion for Completion<'_> {
+impl InteractionInputCompletion for Completion {
     fn Finish(&self) -> Result<(), InteractionError> {
-        // Always drain both owners. No pending failure can leak into a later
-        // transaction after an earlier port has failed.
-        let pointer = self.pointer.Finish();
-        let managers = self.managers.Finish();
-        let targeting = self.targeting.Finish();
-        let keyboard = self.keyboard.Finish();
-        pointer
-            .and(managers)
-            .and(targeting)
-            .map_err(|error| InteractionError::SourceInput(error.to_string()))?;
-        keyboard.map_err(|error| InteractionError::SourceInput(error.into()))
+        super::page_event_dispatcher::gesture_input::event_handler_managers::EventHandlerManagersFinish(
+            &self.managers,
+        )
     }
 }
 
@@ -275,7 +260,7 @@ struct BoundFrame<'scope> {
     frame: Rc<PageEventHandlerFrame<'scope>>,
     handler: Rc<EventHandler>,
     input: NativeInteraction<'scope, super::page_editing_owners::PageEditingOwners>,
-    completion: Rc<Completion<'scope>>,
+    completion: Rc<Completion>,
     nodes: Rc<PageEventHandlerNodes>,
     /// The frame's dispatcher bound to this input.
     dispatcher: EventDispatcher<'scope, 'scope>,
@@ -294,47 +279,27 @@ struct BindingRegistry<'scope> {
     packet: Option<BorrowedInputPacket<'scope>>,
     fragments: Option<InteractionFragmentSource<'scope>>,
     result: Rc<Cell<DispatchEventResult>>,
+    /// The input's converted keyboard event, when the input is a key.
+    key: Option<WebKeyboardEvent>,
     bindings: RefCell<HashMap<usize, Rc<BoundFrame<'scope>>>>,
     error: RefCell<Option<InteractionError>>,
     self_: Weak<Self>,
 }
-// The turn lends each bound frame's LocalFrame and managers. A frame is
+// The turn lends each bound frame's LocalFrame and dispatcher. A frame is
 // bound before any of its EventHandler's entry points can run (the input's
 // own frame first, other frames through FrameForIdentity).
 impl<'scope> EventHandlerTurn<'scope> for BindingRegistry<'scope> {
     fn Frame(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerFrame<'scope> + 'scope> {
         self.Bound(frame).frame.clone()
     }
-    fn SelectionController(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerSelection + 'scope> {
-        self.Bound(frame).completion.managers.clone()
-    }
-    fn MouseEventManager(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerMouse + 'scope> {
-        self.Bound(frame).completion.managers.clone()
-    }
-    fn KeyboardEventManager(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerKeyboard + 'scope> {
-        self.Bound(frame).completion.keyboard.clone()
-    }
-    fn PointerEventManager(
-        &self,
-        frame: &Rc<()>,
-    ) -> Rc<dyn EventHandlerPointer<'scope> + 'scope> {
-        self.Bound(frame).completion.pointer.clone()
-    }
-    fn GestureManager(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerGesture + 'scope> {
-        self.Bound(frame).completion.managers.clone()
-    }
-    fn GestureTargeting(
-        &self,
-        frame: &Rc<()>,
-    ) -> Rc<dyn crate::core::input::event_handler::gesture::EventHandlerGestureTargeting<'scope> + 'scope>
-    {
-        self.Bound(frame).completion.targeting.clone()
-    }
     fn Dispatcher(
         &self,
         frame: &Rc<()>,
     ) -> Rc<dyn crate::core::input::event_handler::LocalFrameEventDispatch + 'scope> {
         Rc::new(self.Bound(frame).dispatcher.clone())
+    }
+    fn Binding(&self) -> &dyn PageEventHandlerFrameRegistry<'scope> {
+        self
     }
 }
 impl<'scope> BindingRegistry<'scope> {
@@ -404,59 +369,14 @@ impl<'scope> BindingRegistry<'scope> {
             Some(hover),
             Some(pointer_binding.controls.clone()),
         )?;
-        let pointer = Pointer::new(
-            &dispatcher,
-            owners,
-            nodes.clone(),
-            Some(pointer_binding.geometry.clone()),
-            Some(pointer_binding.controls.clone()),
-        )
-        .map_err(|error| InteractionError::SourceInput(error.to_string()))?;
-        let modifiers = self
-            .packet
-            .map_or(0, |packet| packet.Event().Event().GetModifiers());
-        let managers = InputManagers::WithNativeView(
-            &dispatcher,
-            owners,
-            nodes.clone(),
-            Some(pointer_binding.geometry.clone()),
-            Some(pointer_binding.controls.clone()),
-            scroll.ScrollManager(),
-            registry.clone(),
-            identity.clone(),
-            modifiers,
-            source.embedding.PageActive(),
-            source.embedding.CursorVisible(),
-        )
-        .map_err(|error| InteractionError::SourceInput(error.to_string()))?;
-        let converted = self
-            .input
-            .zip(self.packet)
-            .map(|(input, packet)| super::native_interaction::ConvertedPacket(input, packet))
-            .transpose()?;
-        let current_key = match (self.input, converted.as_ref()) {
-            (Some(InputEvent::Key(host)), Some(ConvertedWebInputEvent::Keyboard(web))) => {
-                Some((host, web))
-            }
-            _ => None,
-        };
-        let keyboard = PageEventHandlerKeyboard::new(
-            &dispatcher,
-            current_key,
-            scroll.clone(),
-            owners,
-            nodes.clone(),
-            stage.units.focus.focus_navigation.borrow().clone(),
-        );
-        let targeting = Targeting::new(
-            &dispatcher,
-            owners,
-            nodes.clone(),
-            pointer_binding.geometry.clone(),
-            pointer_binding.controls.clone(),
-            registry.clone(),
-            source.embedding.FrameDomain(),
-        );
+        if stage.units.event_handling.mouse_frame_geometry.borrow().is_none() {
+            return Err(InteractionError::SourceInput(
+                "EventHandler mouse frame geometry is not bound".into(),
+            ));
+        }
+        // EventHandler's managers, constructed once with the frame's
+        // EventHandlingUnit entry; each call takes this turn.
+        let managers = stage.units.event_handling.Managers(identity);
         let local_root_identity = source.embedding.FrameDomain().LocalFrameRootIdentity();
         let local_root_source = if Rc::ptr_eq(identity, &local_root_identity) {
             source.clone()
@@ -470,7 +390,7 @@ impl<'scope> BindingRegistry<'scope> {
         // shares its local root's EventHandlerRegistry (the constructor's
         // IsLocalRoot() branch).
         // The frame's own EventHandler, constructed once over these owners;
-        // the managers above are this input's, lent through the turn.
+        // its managers are the frame's own.
         let handler = stage.units.event_handling.EventHandler(EventHandlerMembers {
             frame_identity: identity.clone(),
             timers,
@@ -479,6 +399,7 @@ impl<'scope> BindingRegistry<'scope> {
                 .NativeDispatchState(&local_root_source.document),
             scroll_manager: scroll.ScrollManager(),
             scroll_routing: routing.clone(),
+            managers: managers.clone(),
         });
         let middle_click_frame = source.embedding.MiddleClickAutoscrollFrame();
         // Blink's middle-click controller belongs to Page, including events
@@ -541,12 +462,7 @@ impl<'scope> BindingRegistry<'scope> {
             routing,
             fragments: self.fragments,
         });
-        let completion = Rc::new(Completion {
-            pointer: pointer.clone(),
-            managers: managers.clone(),
-            targeting,
-            keyboard: keyboard.clone(),
-        });
+        let completion = Rc::new(Completion { managers });
         let input = NativeInteraction::new(InteractionAssembly {
             handler: handler.clone(),
             turn: self.self_.clone(),
@@ -662,12 +578,44 @@ impl<'scope> PageEventHandlerFrameRegistry<'scope> for BindingRegistry<'scope> {
         &self,
         identity: &Rc<()>,
     ) -> Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef> {
-        let source = if Rc::ptr_eq(identity, &self.root.embedding.FrameDomain().Identity()) {
-            self.root.clone()
+        self.Source(identity)?.embedding.FrameDomain().OwnerElement()
+    }
+    fn InputDispatcher(&self, identity: &Rc<()>) -> EventDispatcher<'scope, 'scope> {
+        self.Bound(identity).dispatcher.clone()
+    }
+    fn Modifiers(&self) -> i32 {
+        self.packet
+            .map_or(0, |packet| packet.Event().Event().GetModifiers())
+    }
+    fn CurrentKey(&self) -> Option<(&super::input_event::KeyEvent, &WebKeyboardEvent)> {
+        match (self.input, self.key.as_ref()) {
+            (Some(InputEvent::Key(host)), Some(web)) => Some((host, web)),
+            _ => None,
+        }
+    }
+    fn PageActive(&self, identity: &Rc<()>) -> bool {
+        self.FrameSource(identity).embedding.PageActive()
+    }
+    fn CursorVisible(&self, identity: &Rc<()>) -> Option<bool> {
+        self.FrameSource(identity).embedding.CursorVisible()
+    }
+    fn FrameDomain(&self, identity: &Rc<()>) -> Rc<dyn PageEventHandlerFrameDomain> {
+        self.FrameSource(identity).embedding.FrameDomain()
+    }
+}
+impl BindingRegistry<'_> {
+    /// The frame's retained source handle, the root's or a child frame's.
+    fn Source(&self, identity: &Rc<()>) -> Option<Rc<PageEventHandlerSource>> {
+        if Rc::ptr_eq(identity, &self.root.embedding.FrameDomain().Identity()) {
+            Some(self.root.clone())
         } else {
-            self.root.embedding.NativeFrameSource(identity)?
-        };
-        source.embedding.FrameDomain().OwnerElement()
+            self.root.embedding.NativeFrameSource(identity)
+        }
+    }
+    /// The source of a frame this input already bound.
+    fn FrameSource(&self, identity: &Rc<()>) -> Rc<PageEventHandlerSource> {
+        self.Source(identity)
+            .unwrap_or_else(|| std::panic::panic_any(InteractionError::DetachedFrame))
     }
 }
 
@@ -681,6 +629,15 @@ pub(super) fn DispatchPageInput<'scope>(
         &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
     >,
 ) -> Result<InteractionResult, InteractionError> {
+    let key = match (input, packet) {
+        (InputEvent::Key(_), Some(packet)) => {
+            match super::native_interaction::ConvertedPacket(input, packet)? {
+                ConvertedWebInputEvent::Keyboard(web) => Some(web),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
     let identity = source.embedding.FrameDomain().Identity();
     let registry = Rc::new_cyclic(|self_| BindingRegistry {
         script_invocation,
@@ -690,6 +647,7 @@ pub(super) fn DispatchPageInput<'scope>(
         packet,
         fragments: Some(fragments),
         result: Rc::new(Cell::new(Default::default())),
+        key,
         bindings: Default::default(),
         error: Default::default(),
         self_: self_.clone(),
@@ -735,6 +693,7 @@ pub(super) fn RecomputePageMouseHoverState<'scope>(
         packet: None,
         fragments: Some(fragments),
         result: Rc::new(Cell::new(Default::default())),
+        key: None,
         bindings: Default::default(),
         error: Default::default(),
         self_: self_.clone(),
@@ -778,6 +737,7 @@ pub(super) fn RunPageEventHandlerTimer<'scope>(
         packet: None,
         fragments: None,
         result: Rc::new(Cell::new(Default::default())),
+        key: None,
         bindings: Default::default(),
         error: Default::default(),
         self_: self_.clone(),

@@ -4,17 +4,18 @@
 //! transaction's source EventHandler through its existing frame registry.
 use super::*;
 use crate::adapter::page_event_handler_frame::PageEventHandlerFrameRegistry;
+use crate::core::input::mouse_event_manager::{MouseFeatures, MouseFrameViewPort};
 
-pub(super) struct PageEventHandlerMouseView<'scope, 'listener, 'frame> {
-    pub(super) dispatcher: EventDispatcher<'listener, 'frame>,
-    pub(super) registry: Rc<dyn PageEventHandlerFrameRegistry<'scope> + 'scope>,
-    pub(super) identity: Rc<()>,
+pub(super) struct PageEventHandlerMouseView<'a, 'scope> {
+    pub(super) dispatcher: EventDispatcher<'scope, 'scope>,
+    pub(super) registry: &'a dyn PageEventHandlerFrameRegistry<'scope>,
+    pub(super) identity: &'a Rc<()>,
     pub(super) modifiers: i32,
     pub(super) page_active: bool,
     pub(super) cursor_visible: Option<bool>,
-    pub(super) errors: Rc<InputErrors>,
+    pub(super) errors: &'a InputErrors,
 }
-impl PageEventHandlerMouseView<'_, '_, '_> {
+impl PageEventHandlerMouseView<'_, '_> {
     fn Coordinates(&self, point: PointF, integer: bool) -> PointF {
         let frame = self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone();
         let Some(frame) = frame else {
@@ -38,7 +39,7 @@ impl PageEventHandlerMouseView<'_, '_, '_> {
         }
     }
 }
-impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_, '_> {
+impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_> {
     fn HasView(&self) -> bool {
         self.dispatcher
             .units.event_handling.mouse_frame_geometry
@@ -50,7 +51,7 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_, '_> {
         self.dispatcher.focus_services.lifecycle.HasFrame()
     }
     fn IsLocalRoot(&self) -> bool {
-        match self.registry.FrameForIdentity(&self.identity) {
+        match self.registry.FrameForIdentity(self.identity) {
             Some(frame) => frame.IsLocalRoot(),
             None => {
                 self.errors.Fault(PointerInputError::LocalFrameRouting);
@@ -108,10 +109,10 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_, '_> {
         self.Coordinates(root, false)
     }
     fn HandleSyntheticMouseMove(&self, event: &WebMouseEvent) {
-        if self.errors.failed.get() {
+        if self.errors.Failed() {
             return;
         }
-        match self.registry.FrameForIdentity(&self.identity) {
+        match self.registry.FrameForIdentity(self.identity) {
             Some(frame) => {
                 frame
                     .Handler()
@@ -127,7 +128,7 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_, '_> {
             && document.SVGZoomAndPanEnabled()
     }
     fn StartSvgPan(&self, point: PointF) {
-        if !self.errors.failed.get() {
+        if !self.errors.Failed() {
             self.dispatcher
                 .document
                 .borrow_mut()
@@ -136,7 +137,7 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_, '_> {
         }
     }
     fn UpdateSvgPan(&self, point: PointF) {
-        if !self.errors.failed.get() {
+        if !self.errors.Failed() {
             self.dispatcher
                 .document
                 .borrow_mut()
@@ -169,45 +170,3 @@ impl MouseFeatures for PageEventHandlerMouseFeatures {
     }
 }
 
-impl<'scope, 'listener: 'scope, 'frame: 'scope>
-    PageEventHandlerInputManagers<'scope, 'listener, 'frame>
-{
-    pub fn WithNativeView(
-        dispatcher: &EventDispatcher<'listener, 'frame>,
-        owners: &ResidentCursorOwners,
-        nodes: Rc<PageEventHandlerNodes>,
-        geometry: Option<Rc<dyn PagePointerGeometry>>,
-        controls: Option<Rc<PagePointerScrollControlOwners>>,
-        scroll: Rc<ScrollManager>,
-        registry: Rc<dyn PageEventHandlerFrameRegistry<'scope> + 'scope>,
-        identity: Rc<()>,
-        modifiers: i32,
-        page_active: bool,
-        cursor_visible: Option<bool>,
-    ) -> Result<Rc<Self>, PointerInputError> {
-        let errors = Rc::new(InputErrors::default());
-        let view = Rc::new(PageEventHandlerMouseView {
-            dispatcher: dispatcher.clone(),
-            registry,
-            identity,
-            modifiers,
-            page_active,
-            cursor_visible,
-            errors: errors.clone(),
-        });
-        let mut managers = Self::new(
-            dispatcher,
-            owners,
-            nodes,
-            geometry,
-            controls,
-            scroll,
-            view,
-            Rc::new(PageEventHandlerMouseFeatures),
-        )?;
-        Rc::get_mut(&mut managers)
-            .expect("binding has not escaped construction")
-            .errors = errors;
-        Ok(managers)
-    }
-}
