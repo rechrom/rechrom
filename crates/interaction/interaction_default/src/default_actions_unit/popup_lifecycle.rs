@@ -39,6 +39,7 @@ use interaction_event_dispatch::core::events::interest_event::InterestEvent;
 use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
 use interaction_event_dispatch::core::events::toggle_event::ToggleEvent;
 use interaction_focus::core::dom::document_focus::DocumentFocus;
+use interaction_focus::core::dom::element_mouse_focus::DocumentFocusDelegates;
 use interaction_focus::core::dom::focus_delegate::{self, FocusDelegateEnvironment, FocusDelegateTree};
 use interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation;
 use interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState;
@@ -491,9 +492,9 @@ impl PopupLifecycle<'_> {
     fn FocusDialogControl(&self, node: u64) {
         self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
         if foundation::RuntimeEnabledFeatures::DialogNewFocusBehaviorEnabled() {
-            focus_delegate::SetFocusForDialog(self, node);
+            focus_delegate::SetFocusForDialog(&self.FocusDelegates(), self, node);
         } else {
-            focus_delegate::SetFocusForDialogLegacy(self, node);
+            focus_delegate::SetFocusForDialogLegacy(&self.FocusDelegates(), self, node);
         }
     }
     fn Toggle(
@@ -583,6 +584,11 @@ impl PopupLifecycle<'_> {
     fn Read<T>(&self, read: impl FnOnce(&dom::Document) -> T) -> T {
         let owner = self.context.document.borrow();
         read(owner.GetDocument())
+    }
+    /// The Document's focus-delegate reads (the Document-backed
+    /// FocusDelegateTree with the frame's FocusController).
+    fn FocusDelegates(&self) -> DocumentFocusDelegates<'_> {
+        self.focus.FocusDelegates(self.navigation.as_deref())
     }
     fn Write<T>(&self, write: impl FnOnce(&mut dom::Document) -> T) -> T {
         let mut owner = self.context.document.borrow_mut();
@@ -972,117 +978,6 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
     }
 }
 
-impl FocusDelegateTree for PopupLifecycle<'_> {
-    fn ShadowRoot(&self, node: u64) -> Option<u64> {
-        self.Read(|d| {
-            d.FindNodeById(node)
-                .and_then(|n| d.ShadowRoot(n))
-                .map(|n| d.Node(n).Id())
-        })
-    }
-    fn ShadowRootIsUserAgent(&self, root: u64) -> bool {
-        self.Read(|d| {
-            d.FindNodeById(root).is_some_and(|n| {
-                d.ShadowRootMode(n) == Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
-            })
-        })
-    }
-    fn DelegatesFocus(&self, node: u64) -> bool {
-        self.Read(|d| {
-            d.FindNodeById(node)
-                .is_some_and(|n| d.ShadowRootDelegatesFocus(n))
-        })
-    }
-    fn FocusedElement(&self) -> Option<u64> {
-        self.context.interaction_state.borrow().focused_node_id
-    }
-    fn ShadowIncludingInclusiveAncestor(&self, ancestor: u64, node: u64) -> bool {
-        self.Read(|d| {
-            d.FindNodeById(ancestor)
-                .zip(d.FindNodeById(node))
-                .is_some_and(|(ancestor, node)| {
-                    d.IsShadowIncludingInclusiveAncestor(ancestor, node)
-                })
-        })
-    }
-    fn NextElement(&self, root: u64, after: Option<u64>) -> Option<u64> {
-        self.Read(|d| {
-            d.NextPopupCollectionElement(
-                d.FindNodeById(root)?,
-                after.and_then(|id| d.FindNodeById(id)),
-            )
-            .map(|n| d.Node(n).Id())
-        })
-    }
-    fn FirstFlatChild(&self, node: u64) -> Option<u64> {
-        self.Read(|d| {
-            d.FlatTreeChildren(d.FindNodeById(node)?)
-                .first()
-                .map(|&n| d.Node(n).Id())
-        })
-    }
-    fn NextFlatNode(&self, node: u64, root: u64, skip_children: bool) -> Option<u64> {
-        self.Read(|d| {
-            let mut current = d.FindNodeById(node)?;
-            let root = d.FindNodeById(root)?;
-            if !skip_children {
-                if let Some(&child) = d.FlatTreeChildren(current).first() {
-                    return Some(d.Node(child).Id());
-                }
-            }
-            while current != root {
-                let parent = d.FlatTreeParent(current)?;
-                let children = d.FlatTreeChildren(parent);
-                let index = children.iter().position(|&n| n == current)?;
-                if let Some(&next) = children.get(index + 1) {
-                    return Some(d.Node(next).Id());
-                }
-                current = parent;
-            }
-            None
-        })
-    }
-    fn IsElement(&self, node: u64) -> bool {
-        self.Read(|d| {
-            d.FindNodeById(node)
-                .is_some_and(|n| d.Node(n).Type() == dom::DOMNodeType::kElement)
-        })
-    }
-    fn IsDialog(&self, node: u64) -> bool {
-        self.Read(|d| {
-            d.FindNodeById(node)
-                .is_some_and(|n| d.Node(n).IsHTMLElement("dialog"))
-        })
-    }
-    fn IsAutofocusable(&self, node: u64) -> bool {
-        self.Read(|d| {
-            d.FindNodeById(node).is_some_and(|n| {
-                matches!(
-                    d.Node(n).Namespace(),
-                    dom::DOMNamespace::kHTML | dom::DOMNamespace::kSVG
-                ) && d.Node(n).FindAttribute("autofocus").is_some()
-            })
-        })
-    }
-    fn IsFocusable(&self, node: u64) -> bool {
-        self.Read(|d| {
-            d.FindNodeById(node).is_some_and(|index| {
-                interaction_focus::core::dom::element_focusability::ElementFocusability::new(
-                    d,
-                    self.focus.layout.as_ref(),
-                    self.context.interaction_state.borrow().focused_node_id,
-                )
-                .IsFocusable(index)
-            })
-        })
-    }
-    fn AdjustedTabIndex(&self, node: u64) -> i32 {
-        self.navigation
-            .as_ref()
-            .expect("popup focus uses the current canonical FocusController")
-            .AdjustedTabIndex(node)
-    }
-}
 impl FocusDelegateEnvironment for PopupLifecycle<'_> {
     fn Connected(&self, node: u64) -> bool {
         DialogLifecycleEnvironment::Connected(self, node)
@@ -1632,14 +1527,14 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
     }
     fn FocusOnShow(&self, node: u64) {
         self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
-        if FocusDelegateTree::IsDialog(self, node) {
-            focus_delegate::SetFocusForDialog(self, node);
+        if self.FocusDelegates().IsDialog(node) {
+            focus_delegate::SetFocusForDialog(&self.FocusDelegates(), self, node);
             return;
         }
-        let control = if FocusDelegateTree::IsAutofocusable(self, node) {
+        let control = if self.FocusDelegates().IsAutofocusable(node) {
             Some(node)
         } else {
-            focus_delegate::GetAutofocusDelegate(self, node)
+            focus_delegate::GetAutofocusDelegate(&self.FocusDelegates(), node)
         };
         if let Some(control) = control {
             FocusDelegateEnvironment::Focus(self, control);
@@ -2551,6 +2446,6 @@ impl PopupLifecycle<'_> {
     /// and the retained native focusability services used by popover/dialog focus.
     pub fn DocumentAutofocusDelegate(&self) -> Option<u64> {
         let root = self.Read(|document| document.RootHandle().Id());
-        focus_delegate::GetAutofocusDelegate(self, root)
+        focus_delegate::GetAutofocusDelegate(&self.FocusDelegates(), root)
     }
 }

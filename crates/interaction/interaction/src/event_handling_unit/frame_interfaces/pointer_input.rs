@@ -16,6 +16,7 @@ use crate::core::input::{
         PointerEventFeatures, PointerEventManager, PointerEventTarget, PointerMouseManager,
         PointerPanAction, PointerResizeArea, PointerTouchAction,
     },
+    mouse_event_manager::MouseRemovalNodeRelations as NodeRelations,
     touch_event_manager::{TouchEventEnvironment, TouchEventManager},
 };
 use foundation::{LayoutUnit, PhysicalOffset, PhysicalSize};
@@ -221,30 +222,24 @@ impl PointerEventDOMPort for PagePointerContext<'_, '_, '_> {
     fn HasEventListeners(&self, target: &EventTargetRef, name: &str) -> bool {
         self.dispatcher.HasEventListeners(target, name)
     }
+    // The frame Document's tree relations (LocalFrameDOMDispatch::
+    // NodeRelations: Node::parentNode, ParentOrShadowHostElement,
+    // IsShadowIncludingInclusiveAncestorOf, IsElement).
     fn IsElement(&self, node: &EventTargetRef) -> bool {
-        self.Read(node, |d, i| {
-            d.Node(i).Type() == dom::persistent_document::DOMNodeType::kElement
-        })
-        .unwrap_or(false)
+        NodeRelations::IsElement(self.dispatcher, node)
     }
     fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
-        self.Related(node, |d, i| d.Node(i).Parent())
+        NodeRelations::ParentNode(self.dispatcher, node)
     }
     fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
-        self.Related(node, |d, i| d.ParentOrShadowHostElement(i))
+        NodeRelations::ParentOrShadowHostElement(self.dispatcher, node)
     }
     fn IsShadowIncludingInclusiveAncestorOf(
         &self,
         a: &EventTargetRef,
         node: &EventTargetRef,
     ) -> bool {
-        let owner = self.dispatcher.document.borrow();
-        let d = owner.GetDocument();
-        let relations = MouseRemovalRelations {
-            document: d,
-            targets: &self.dispatcher.targets,
-        };
-        crate::core::input::mouse_event_manager::MouseRemovalNodeRelations::IsShadowIncludingInclusiveAncestorOf(&relations,a,node)
+        NodeRelations::IsShadowIncludingInclusiveAncestorOf(self.dispatcher, a, node)
     }
     fn OwnerDocument(&self, node: &EventTargetRef) -> EventTargetRef {
         self.dispatcher
@@ -768,18 +763,6 @@ impl TouchEventEnvironment for PagePointerContext<'_, '_, '_> {
     }
 }
 
-struct FocusGeometry<'a>(&'a dyn MouseFrameGeometry);
-impl interaction_focus::core::dom::element_focusability::ElementFocusLayout for FocusGeometry<'_> {
-    fn HasLayoutObject(&self, id: u64) -> bool {
-        self.0.HasLayoutObject(id)
-    }
-    fn IsUserScrollable(&self, id: u64) -> bool {
-        self.0.IsUserScrollable(id)
-    }
-    fn IsCanvasLayoutObject(&self, id: u64) -> bool {
-        self.0.IsCanvasLayoutObject(id)
-    }
-}
 impl PointerAdjustmentDOMFacts for PagePointerContext<'_, '_, '_> {
     fn WillRespondToMouseClickEvents(&self, id: u64) -> bool {
         let Some(target) = self.dispatcher.targets.ResolveTarget(id) else {
@@ -806,18 +789,10 @@ impl PointerAdjustmentDOMFacts for PagePointerContext<'_, '_, '_> {
                 .iter()
                 .any(|name| self.dispatcher.HasEventListeners(&target, name))
     }
+    // Element::IsMouseFocusable (element.cc:8994-9017), the Document's focus
+    // query (interaction_focus element_mouse_focus).
     fn IsMouseFocusable(&self, id: u64) -> bool {
-        let owner = self.dispatcher.document.borrow();
-        let d = owner.GetDocument();
-        let Some(index) = d.FindNodeById(id) else {
-            return false;
-        };
-        interaction_focus::core::dom::element_focusability::ElementFocusability::new(
-            d,
-            &FocusGeometry(self.frame.as_ref()),
-            self.dispatcher.units.state.borrow().focused_node_id,
-        )
-        .IsMouseFocusable(index)
+        self.dispatcher.focus_services.IsMouseFocusable(id)
     }
     fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, id: u64) -> bool {
         self.geometry.ChildrenOrSiblingsAffectedByActiveOrHover(id)

@@ -22,8 +22,10 @@ pub trait FocusDelegateTree {
     fn IsFocusable(&self, node: u64) -> bool;
     fn AdjustedTabIndex(&self, node: u64) -> i32;
 }
-/// The dialog focus steps' writes over the same tree.
-pub trait FocusDelegateEnvironment: FocusDelegateTree {
+/// The dialog focus steps' writes. The steps read the Document through a
+/// [`FocusDelegateTree`] that borrows it per query (the Document's
+/// `DocumentFocusDelegates`), so these writes run between the reads.
+pub trait FocusDelegateEnvironment {
     fn Connected(&self, node: u64) -> bool;
     fn SetPreviousFocus(&self, dialog: u64, focused: Option<u64>);
     fn Focus(&self, node: u64);
@@ -103,28 +105,32 @@ pub fn GetFocusDelegate<E: FocusDelegateTree + ?Sized>(
 
 // Source: html_dialog_element.cc:58-111. FlatTreeTraversal skips the children
 // of nested dialogs, but still considers the nested dialog element itself.
-pub fn SetFocusForDialogLegacy<E: FocusDelegateEnvironment + ?Sized>(e: &E, dialog: u64) {
+pub fn SetFocusForDialogLegacy<T, E>(t: &T, e: &E, dialog: u64)
+where
+    T: FocusDelegateTree + ?Sized,
+    E: FocusDelegateEnvironment + ?Sized,
+{
     if !e.Connected(dialog) {
         return;
     }
-    e.SetPreviousFocus(dialog, e.FocusedElement());
+    e.SetPreviousFocus(dialog, t.FocusedElement());
     let mut control = None;
-    let mut node = e.FirstFlatChild(dialog);
+    let mut node = t.FirstFlatChild(dialog);
     while let Some(current) = node {
-        node = e.NextFlatNode(current, dialog, e.IsDialog(current));
-        if !e.IsElement(current) {
+        node = t.NextFlatNode(current, dialog, t.IsDialog(current));
+        if !t.IsElement(current) {
             continue;
         }
-        if e.IsAutofocusable(current) && e.IsFocusable(current) {
+        if t.IsAutofocusable(current) && t.IsFocusable(current) {
             control = Some(current);
             break;
         }
-        if control.is_none() && e.IsFocusable(current) {
+        if control.is_none() && t.IsFocusable(current) {
             control = Some(current);
         }
     }
     let control = control.unwrap_or(dialog);
-    if e.IsFocusable(control) {
+    if t.IsFocusable(control) {
         e.Focus(control);
     } else {
         e.ClearFocusedElement();
@@ -133,14 +139,18 @@ pub fn SetFocusForDialogLegacy<E: FocusDelegateEnvironment + ?Sized>(e: &E, dial
 }
 
 // Source: html_dialog_element.cc:672-705.
-pub fn SetFocusForDialog<E: FocusDelegateEnvironment + ?Sized>(e: &E, dialog: u64) {
-    e.SetPreviousFocus(dialog, e.FocusedElement());
-    let mut control = GetFocusDelegate(e, dialog, false);
-    if e.IsAutofocusable(dialog) {
+pub fn SetFocusForDialog<T, E>(t: &T, e: &E, dialog: u64)
+where
+    T: FocusDelegateTree + ?Sized,
+    E: FocusDelegateEnvironment + ?Sized,
+{
+    e.SetPreviousFocus(dialog, t.FocusedElement());
+    let mut control = GetFocusDelegate(t, dialog, false);
+    if t.IsAutofocusable(dialog) {
         control = Some(dialog);
     }
     let control = control.unwrap_or(dialog);
-    if e.IsFocusable(control) {
+    if t.IsFocusable(control) {
         e.Focus(control);
     } else if e.IsModal(dialog) {
         e.ClearFocusedElement();
