@@ -3,7 +3,7 @@
 use super::*;
 use super::{
     mouse_frame_services::PageGestureMouseFrameServices,
-    mouse_selection::{MouseSelectionError, PageMouseSelection},
+    mouse_selection_services::PageMouseSelection,
     mouse_selection_services::PageMouseSelectionServicesOwner,
     pointer_input::PointerInputError,
 };
@@ -15,6 +15,7 @@ use crate::core::input::mouse_event_manager::{
     MouseEventManager, MousePressDefaultPort, MouseReleaseDefaultPort,
 };
 use crate::core::input::event_handler_managers::{MouseDefaultEvent, MouseDefaultFramePorts};
+use interaction_editing::core::editing::frame_mouse_selection::{FrameMouseSelection, MouseSelectionError};
 use interaction_editing::core::editing::selection_controller::{
     MouseEventWithSelectionHit, SelectionGeometry,
 };
@@ -55,7 +56,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         >,
         event: &WebMouseEvent,
     ) -> Result<(), PointerInputError> {
-        let selection = PageMouseSelection::new(
+        let selection = PageMouseSelection(
             self.dispatcher,
             self.geometry.clone(),
             &self.selection_services,
@@ -78,7 +79,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         _location: &HitTestLocation,
         result: &PointerHitResult,
     ) -> Result<WebInputEventResult, PointerInputError> {
-        let selection = PageMouseSelection::new(
+        let selection = PageMouseSelection(
             self.dispatcher,
             self.geometry.clone(),
             &self.selection_services,
@@ -104,7 +105,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         event: &WebMouseEvent,
         result: &PointerHitResult,
     ) -> Result<(), PointerInputError> {
-        let selection = PageMouseSelection::new(
+        let selection = PageMouseSelection(
             self.dispatcher,
             self.geometry.clone(),
             &self.selection_services,
@@ -122,7 +123,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         _location: &HitTestLocation,
         result: &PointerHitResult,
     ) -> Result<WebInputEventResult, PointerInputError> {
-        let selection = PageMouseSelection::new(
+        let selection = PageMouseSelection(
             self.dispatcher,
             self.geometry.clone(),
             &self.selection_services,
@@ -143,7 +144,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
     }
     fn Finish(
         &self,
-        selection: &PageMouseSelection<'_, '_, '_>,
+        selection: &FrameMouseSelection<'_>,
         result: WebInputEventResult,
     ) -> Result<WebInputEventResult, PointerInputError> {
         if let Some(error) = self.frame.TakeError() {
@@ -176,7 +177,7 @@ fn DefaultInnerNode(targets: &DomEventTargets, result: &PointerHitResult) -> Opt
 }
 struct MouseDefaultPorts<'a, 'scope, 'listener, 'frame> {
     parent: &'a PageGestureMouseDefaults<'scope, 'listener, 'frame>,
-    selection: &'a Rc<PageMouseSelection<'a, 'listener, 'frame>>,
+    selection: &'a Rc<FrameMouseSelection<'a>>,
 }
 impl<'h> MouseDefaultFramePorts<'h> for MouseDefaultPorts<'_, '_, '_, '_> {
     fn InnerNode(&self, result: &PointerHitResult) -> Option<EventTargetRef> {
@@ -194,7 +195,7 @@ impl PageGestureMouseDefaults<'_, '_, '_> {
         &self,
         run: &mut dyn FnMut(&dyn MouseDefaultFramePorts<'h>),
     ) -> Result<(), PointerInputError> {
-        let selection = PageMouseSelection::new(
+        let selection = PageMouseSelection(
             self.dispatcher,
             self.geometry.clone(),
             &self.selection_services,
@@ -280,7 +281,7 @@ impl PageGestureMouseDefaults<'_, '_, '_> {
         let Some(owner) = self.owners.autoscroll_services.borrow().clone() else {
             return Ok(());
         };
-        let selection = PageMouseSelection::new(
+        let selection = PageMouseSelection(
             self.dispatcher,
             self.geometry.clone(),
             &self.selection_services,

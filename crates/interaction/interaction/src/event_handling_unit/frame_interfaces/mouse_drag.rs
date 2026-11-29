@@ -158,11 +158,10 @@ impl<'a, 'scope, 'listener, 'frame> PageMouseDrag<'a, 'scope, 'listener, 'frame>
     }
     fn SelectionPositions(
         &self,
-    ) -> super::selection_positions::PageSelectionPositions<'scope, 'listener, 'frame> {
-        super::selection_positions::PageSelectionPositions::new(
-            self.pointer.dispatcher,
-            self.pointer.geometry.clone(),
-        )
+    ) -> interaction_editing::core::editing::frame_selection_positions::FrameSelectionPositions<'scope> {
+        self.pointer
+            .dispatcher
+            .SelectionPositions(self.pointer.geometry.clone())
     }
     fn ImageContent(
         &self,
@@ -370,10 +369,13 @@ impl DraggableNodeContext for PageMouseDrag<'_, '_, '_, '_> {
             return false;
         };
         let frame = &self.pointer.dispatcher.frame_selection;
-        match crate::event_handling_unit::frame_interfaces::selection_positions::ContainsPoint(
+        match interaction_editing::core::editing::frame_selection_positions::ContainsPoint(
             frame.clone(),
             self.pointer.dispatcher.document.clone(),
-            self.pointer.geometry.clone(),
+            &*self
+                .pointer
+                .dispatcher
+                .SelectionFrameView(self.pointer.geometry.clone()),
             settings,
             foundation::PhysicalOffset::new(
                 foundation::LayoutUnit::FromFloatRound(p.x()),

@@ -235,7 +235,7 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
     fn WithSelection<T>(
         &self,
         rejected: T,
-        run: impl FnOnce(&Rc<mouse_selection::PageMouseSelection<'_, 'scope, 'scope>>) -> T,
+        run: impl FnOnce(&Rc<interaction_editing::core::editing::frame_mouse_selection::FrameMouseSelection<'_>>) -> T,
     ) -> T {
         self.Run(rejected, || {
             let services = mouse_selection_services::PageMouseSelectionServicesOwner::new(
@@ -244,7 +244,7 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
                 self.geometry.clone(),
                 self.controls.clone(),
             );
-            let selection = mouse_selection::PageMouseSelection::new(
+            let selection = mouse_selection_services::PageMouseSelection(
                 &self.dispatcher,
                 self.geometry.clone(),
                 &services,
@@ -252,10 +252,10 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
             let value = run(&selection);
             if let Some(error) = selection.TakeError() {
                 return Err(match error {
-                    mouse_selection::MouseSelectionError::SourceLeaf(leaf) => {
+                    interaction_editing::core::editing::frame_mouse_selection::MouseSelectionError::SourceLeaf(leaf) => {
                         PointerInputError::SourceLeaf(leaf)
                     }
-                    mouse_selection::MouseSelectionError::Geometry(error) => {
+                    interaction_editing::core::editing::frame_mouse_selection::MouseSelectionError::Geometry(error) => {
                         PointerInputError::GestureSelection(format!("{error:?}"))
                     }
                 });

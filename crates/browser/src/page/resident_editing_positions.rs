@@ -39,12 +39,14 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
             .clone()
             .expect("embedding interaction text settings");
         let has_layout_view = state.layout_engine.borrow().Output().is_some();
-        interaction::event_handling_unit::frame_interfaces::selection_positions::ContainsPoint(
+        interaction::editing::core::editing::frame_selection_positions::ContainsPoint(
                 selection,
                 state.document.Handle(),
-                Rc::new(super::pointer_geometry::PagePointerGeometryProvider(
-                    self.0.clone(),
-                )),
+                &interaction::event_handling_unit::frame_interfaces::mouse_selection_services::PageSelectionFrameView::ForGeometry(
+                    Rc::new(super::pointer_geometry::PagePointerGeometryProvider(
+                        self.0.clone(),
+                    )),
+                ),
                 settings,
                 *point,
                 has_layout_view,

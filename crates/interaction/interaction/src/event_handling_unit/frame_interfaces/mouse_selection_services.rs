@@ -5,7 +5,12 @@
 //! turn (selection_controller.cc:1218-1224,1260-1263); this owner supplies
 //! only its non-located placement source (FrameSelection carets, focused
 //! element and frame-view coordinates).
-use super::mouse_selection::{MouseSelectionSettings, PageMouseSelectionServices};
+use interaction_editing::core::editing::frame_mouse_selection::{
+    FrameMouseSelection, MouseSelectionSettings, SelectionControllerServices,
+};
+use interaction_editing::core::editing::frame_selection_positions::{
+    FrameSelectionPositions, SelectionFrameView,
+};
 use super::*;
 use interaction_editing::core::editing::editing_position_context::{
     CompositionMarkerOwner, CompositionTextQuery as Q, CompositionTextResult as V,
@@ -16,7 +21,7 @@ use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwne
 use crate::{
     event_handling_unit::event_handler_frame::PageEventHandlerNodes,
     event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates,
-    hit_testing_unit::pointer_hit_test::PagePointerGeometry,
+    hit_testing_unit::pointer_hit_test::{InteractionTextSettings, PagePointerGeometry},
     event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::event_handler::{
@@ -30,6 +35,89 @@ use interaction_input::{
 };
 use std::cell::OnceCell;
 use layout::editing::{DOMSelection, EditingPositionWithAffinity};
+
+/// The frame's LocalFrameView, Settings and resident hit test as its
+/// SelectionController reads them (`interaction_editing`'s
+/// `SelectionFrameView`), over the frame's resident geometry.
+pub struct PageSelectionFrameView {
+    frame: Option<MouseFrameGeometryRef>,
+    geometry: Rc<dyn PagePointerGeometry>,
+}
+impl PageSelectionFrameView {
+    /// The view over the frame's resident geometry alone (its hit test and
+    /// Settings), for FrameSelection::Contains outside an input.
+    pub fn ForGeometry(geometry: Rc<dyn PagePointerGeometry>) -> Self {
+        Self {
+            frame: None,
+            geometry,
+        }
+    }
+}
+impl SelectionFrameView for PageSelectionFrameView {
+    fn TextSettings(&self) -> Option<InteractionTextSettings> {
+        self.geometry.InteractionTextSettings()
+    }
+    fn HasView(&self) -> bool {
+        self.frame.as_ref().is_some_and(|frame| frame.HasFrameView())
+    }
+    fn ConvertFromRootFrame(&self, p: (f64, f64)) -> Option<(f64, f64)> {
+        use interaction_input::public::common::input::web_pointer_properties::PointF;
+        let p = self
+            .frame
+            .as_ref()?
+            .ConvertFromRootFrame(PointF::new(p.0 as f32, p.1 as f32))?;
+        Some((p.x() as f64, p.y() as f64))
+    }
+    fn HitTest(
+        &self,
+        location: interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
+        request: u32,
+    ) -> Result<crate::hit_testing_unit::pointer_hit_test::PointerHitResult, String> {
+        self.geometry
+            .HitTest(location, request)
+            .map(|hit| hit.result)
+            .map_err(|error| format!("{error:?}"))
+    }
+}
+impl EventDispatcher<'_, '_> {
+    /// The frame's SelectionController view over `geometry`.
+    pub(crate) fn SelectionFrameView(
+        &self,
+        geometry: Rc<dyn PagePointerGeometry>,
+    ) -> Rc<PageSelectionFrameView> {
+        Rc::new(PageSelectionFrameView {
+            frame: self.units.event_handling.mouse_frame_geometry.borrow().clone(),
+            geometry,
+        })
+    }
+    /// The frame's selection positions (`interaction_editing`) for one call.
+    pub(crate) fn SelectionPositions(
+        &self,
+        geometry: Rc<dyn PagePointerGeometry>,
+    ) -> FrameSelectionPositions<'_> {
+        FrameSelectionPositions::new(
+            self,
+            self.focus_services.clone(),
+            self.units.event_handling.source_input.selection.clone(),
+            geometry.InteractionTextSettings(),
+        )
+    }
+}
+/// The frame's full SelectionController owner and geometry
+/// (`interaction_editing`'s `FrameMouseSelection`) for one call.
+pub(crate) fn PageMouseSelection<'a>(
+    dispatcher: &'a EventDispatcher<'_, '_>,
+    geometry: Rc<dyn PagePointerGeometry>,
+    services: &'a dyn SelectionControllerServices,
+) -> Rc<FrameMouseSelection<'a>> {
+    FrameMouseSelection::new(
+        dispatcher,
+        dispatcher.focus_services.clone(),
+        dispatcher.units.event_handling.source_input.selection.clone(),
+        dispatcher.SelectionFrameView(geometry),
+        services,
+    )
+}
 
 pub(crate) struct PageMouseSelectionServicesOwner<'a, 'listener, 'frame> {
     dispatcher: &'a EventDispatcher<'listener, 'frame>,
@@ -167,7 +255,7 @@ impl<'a, 'listener, 'frame> PageMouseSelectionServicesOwner<'a, 'listener, 'fram
         )
     }
 }
-impl PageMouseSelectionServices for PageMouseSelectionServicesOwner<'_, '_, '_> {
+impl SelectionControllerServices for PageMouseSelectionServicesOwner<'_, '_, '_> {
     fn Settings(&self) -> MouseSelectionSettings {
         // Settings.json5:431,979,1260: these are the frame's current platform
         // defaults; the embedding has no overriding Settings mutation today.

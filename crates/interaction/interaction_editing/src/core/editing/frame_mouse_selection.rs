@@ -1,37 +1,46 @@
 //! Full source SelectionController ports over the same FrameSelection used by
 //! gestures, editing commands and DOM selection. Ports live for one synchronous
 //! input transaction; only source controller flags and bidi anchor persist.
-use super::selection_positions::{
-    FrameFlatSelection as S, FrameSelectionPosition as P, PageSelectionPositions,
+//! The frame's view, Settings and hit test are its [`SelectionFrameView`];
+//! the frame effects outside selection are its
+//! [`SelectionControllerServices`].
+use super::frame_selection_positions::{
+    FrameFlatSelection as S, FrameSelectionPosition as P, FrameSelectionPositions,
+    PointerHitResult as H, SelectionFrameView,
 };
-use super::*;
-use interaction_editing::core::editing::editing_position_context::{
+use crate::core::editing::editing_event_dispatch::EditingEventDispatch;
+use crate::core::editing::editing_position_context::{
     CompositionTextQuery, CompositionTextResult, MouseSelectionCursor,
     MouseSelectionGeometryQuery as Q, MouseSelectionGeometryResult as V,
 };
-use crate::hit_testing_unit::pointer_hit_test::{PagePointerGeometry, PointerHitResult as H};
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     gesture_selection::{GestureSelectionGeometry as G, GestureSelectionOwner as O},
     selection_controller::{
         self as source, FlatPositionIterator, FlatSelection, PreparedSelectionGeometry,
-        SelectionContextMenu, SelectionControllerOwner, SelectionGeometry,
-        SelectionGeometryPreparation,
+        SelectionContextMenu, SelectionControllerOwner, SelectionControllerState,
+        SelectionGeometry, SelectionGeometryPreparation,
     },
     set_selection_options::SetSelectionOptions,
     text_granularity::TextGranularity,
 };
+use interaction_event_dispatch::core::dom::events::{
+    event::EventTargetRef, event_dispatch_result::DispatchEventResult as NativeDispatchEventResult,
+};
+use interaction_focus::core::dom::document_focus::DocumentFocus;
 use layout::editing::{DOMSelection, EditingPositionWithAffinity};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 #[derive(Clone, Copy)]
-pub(crate) struct MouseSelectionSettings {
+pub struct MouseSelectionSettings {
     pub select_trailing_whitespace: bool,
     pub spellcheck_enabled_by_default: bool,
     pub middle_click_paste_allowed: bool,
 }
 /// Native frame effects which are outside selection's algorithm/position
 /// owner. Missing effects are errors, never successful placeholder methods.
-pub(crate) trait PageMouseSelectionServices {
-    fn MarkerOwner(&self) -> interaction_editing::core::editing::editing_position_context::CompositionMarkerOwner;
+pub trait SelectionControllerServices {
+    fn MarkerOwner(&self) -> crate::core::editing::editing_position_context::CompositionMarkerOwner;
     fn Settings(&self) -> MouseSelectionSettings;
     fn ShowContextMenu(&self, kind: SelectionContextMenu) -> Result<(), &'static str>;
     fn MarkSelectionEndpointsForRepaint(
@@ -45,40 +54,48 @@ pub(crate) trait PageMouseSelectionServices {
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str>;
     fn IsFocusedOrMainFrame(&self) -> bool;
 }
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum MouseSelectionError {
+#[derive(Clone, Debug)]
+pub enum MouseSelectionError {
     SourceLeaf(&'static str),
-    Geometry(super::selection_positions::SelectionPositionsError),
+    Geometry(super::frame_selection_positions::SelectionPositionsError),
 }
-pub(crate) struct PageMouseSelection<'a, 'listener, 'frame> {
-    pub(crate) positions: PageSelectionPositions<'a, 'listener, 'frame>,
-    geometry: Rc<dyn PagePointerGeometry>,
-    services: &'a dyn PageMouseSelectionServices,
+/// The frame's full SelectionController owner and geometry for one call.
+pub struct FrameMouseSelection<'a> {
+    pub positions: FrameSelectionPositions<'a>,
+    view: Rc<dyn SelectionFrameView + 'a>,
+    services: &'a dyn SelectionControllerServices,
     error: RefCell<Option<MouseSelectionError>>,
 }
-impl<'a, 'listener, 'frame> PageMouseSelection<'a, 'listener, 'frame> {
-    pub(crate) fn new(
-        dispatcher: &'a EventDispatcher<'listener, 'frame>,
-        geometry: Rc<dyn PagePointerGeometry>,
-        services: &'a dyn PageMouseSelectionServices,
+impl<'a> FrameMouseSelection<'a> {
+    pub fn new(
+        dispatch: &'a dyn EditingEventDispatch,
+        focus: Rc<DocumentFocus>,
+        selection: Rc<SelectionControllerState>,
+        view: Rc<dyn SelectionFrameView + 'a>,
+        services: &'a dyn SelectionControllerServices,
     ) -> Rc<Self> {
         Rc::new(Self {
-            positions: PageSelectionPositions::new(dispatcher, geometry.clone()),
-            geometry,
+            positions: FrameSelectionPositions::new(
+                dispatch,
+                focus,
+                selection,
+                view.TextSettings(),
+            ),
+            view,
             services,
             error: Default::default(),
         })
     }
-    pub(crate) fn Controller(self: &Rc<Self>) -> source::SelectionController<'_, S, H> {
+    pub fn Controller(self: &Rc<Self>) -> source::SelectionController<'_, S, H> {
         source::SelectionController::WithSharedState(
             self.clone(),
             self.clone(),
             foundation::RuntimeEnabledFeatures::LeftClickToHandleSuggestionEnabled(),
-            self.positions.dispatcher.units.event_handling.source_input.selection.clone(),
+            self.positions.selection.clone(),
             &self.positions.state,
         )
     }
-    pub(crate) fn TakeError(&self) -> Option<MouseSelectionError> {
+    pub fn TakeError(&self) -> Option<MouseSelectionError> {
         self.error
             .borrow_mut()
             .take()
@@ -121,12 +138,12 @@ impl<'a, 'listener, 'frame> PageMouseSelection<'a, 'listener, 'frame> {
         self.positions.NodeFact(n, f)
     }
 }
-impl PreparedSelectionGeometry for PageMouseSelection<'_, '_, '_> {
+impl PreparedSelectionGeometry for FrameMouseSelection<'_> {
     fn Prepare(&self, p: SelectionGeometryPreparation) {
         self.positions.Prepare(p)
     }
 }
-impl SelectionControllerOwner<S> for PageMouseSelection<'_, '_, '_> {
+impl SelectionControllerOwner<S> for FrameMouseSelection<'_> {
     fn IsAvailable(&self) -> bool {
         O::IsAvailable(&self.positions)
     }
@@ -155,7 +172,7 @@ impl SelectionControllerOwner<S> for PageMouseSelection<'_, '_, '_> {
         O::ShouldConsiderSelectionAsDirectional(&self.positions)
     }
     fn ShouldToggleMenuWhenCaretTapped(&self) -> bool {
-        self.positions.settings.as_ref().is_some_and(|s|s.editing_behavior==interaction_editing::core::editing::editing_behavior::EditingBehaviorType::ChromeOS)
+        self.positions.settings.as_ref().is_some_and(|s|s.editing_behavior==crate::core::editing::editing_behavior::EditingBehaviorType::ChromeOS)
     }
     fn IsSelectTrailingWhitespaceEnabled(&self) -> bool {
         self.services.Settings().select_trailing_whitespace
@@ -178,13 +195,13 @@ impl SelectionControllerOwner<S> for PageMouseSelection<'_, '_, '_> {
             foundation::LayoutUnit::FromDoubleRound(p.0),
             foundation::LayoutUnit::FromDoubleRound(p.1),
         );
-        match crate::event_handling_unit::frame_interfaces::selection_positions::ContainsPoint(
+        match super::frame_selection_positions::ContainsPoint(
             self.positions.frame.clone(),
-            self.positions.dispatcher.document.clone(),
-            self.geometry.clone(),
+            self.positions.document.clone(),
+            &*self.view,
             settings,
             point,
-            self.positions.dispatcher.focus_services.lifecycle.HasFrame(),
+            self.positions.focus.lifecycle.HasFrame(),
         ) {
             Ok(value) => value,
             Err(error) => {
@@ -217,7 +234,7 @@ impl SelectionControllerOwner<S> for PageMouseSelection<'_, '_, '_> {
         O::BindOriginalAnchorToCurrentContext(&self.positions)
     }
     fn HasPage(&self) -> bool {
-        self.positions.dispatcher.focus_services.lifecycle.HasFrame()
+        self.positions.focus.lifecycle.HasFrame()
     }
     fn MiddleClickPasteAllowed(&self) -> bool {
         self.services.Settings().middle_click_paste_allowed
@@ -236,7 +253,7 @@ impl SelectionControllerOwner<S> for PageMouseSelection<'_, '_, '_> {
     }
 }
 
-impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
+impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     fn InnerPossiblyPseudoNode(&self, hit: &H) -> Option<EventTargetRef> {
         G::InnerPossiblyPseudoNode(&self.positions, hit)
     }
@@ -314,7 +331,6 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
     }
     fn InnerNode(&self, h: &H) -> Option<EventTargetRef> {
         self.positions
-            .dispatcher
             .targets
             .ResolveTarget(h.InnerNode()?.DOMNodeId()?)
     }
@@ -332,10 +348,9 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
     }
     fn EnclosingTextControlValueIsEmpty(&self, n: &EventTargetRef) -> Option<bool> {
         self.positions
-            .dispatcher
             .targets
             .ReadNode(n, |d, i| {
-                interaction_editing::core::editing::editing_utilities::EnclosingTextControlInnerEditorValueIsEmpty(d, i)
+                crate::core::editing::editing_utilities::EnclosingTextControlInnerEditorValueIsEmpty(d, i)
             })
             .flatten()
     }
@@ -361,7 +376,7 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
         let Some(p) = G::PositionOfHit(&self.positions, h, false) else {
             return false;
         };
-        let focused = self.positions.dispatcher.units.state.borrow().focused_node_id;
+        let focused = self.positions.dispatch.KeyboardState().borrow().focused_node_id;
         self.Query(Q::Misspelled {
             position: p.value,
             owner: self.services.MarkerOwner(),
@@ -382,7 +397,7 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
     fn AnnotationAtHit(
         &self,
         h: &H,
-    ) -> Option<interaction_editing::core::editing::selection_hit_test::MarkerAnnotationType> {
+    ) -> Option<crate::core::editing::selection_hit_test::MarkerAnnotationType> {
         if h.InnerNode().is_none() || h.InnerNodeFrame().is_none() {
             return None;
         }
@@ -399,7 +414,6 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
     }
     fn URLElement(&self, h: &H) -> Option<EventTargetRef> {
         self.positions
-            .dispatcher
             .targets
             .ResolveTarget(h.URLElement()?.DOMNodeId()?)
     }
@@ -408,11 +422,10 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
             return false;
         };
         self.positions
-            .dispatcher
             .targets
             .ReadNode(n, |d, ancestor| {
                 d.FindNodeById(anchor).is_some_and(|node| {
-                    interaction_editing::core::editing::editing_utilities::IsFlatTreeDescendantOf(
+                    crate::core::editing::editing_utilities::IsFlatTreeDescendantOf(
                         d, node, ancestor,
                     )
                 })
@@ -423,23 +436,11 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
         self.PositionQuery(Q::ParentAnchored(p.value))
     }
     fn HasView(&self) -> bool {
-        self.positions
-            .dispatcher
-            .units.event_handling.mouse_frame_geometry
-            .borrow()
-            .as_ref()
-            .is_some_and(|g| g.HasFrameView())
+        self.view.HasView()
     }
     fn ConvertRootPointToContents(&self, p: (f64, f64)) -> (f64, f64) {
-        use interaction_input::public::common::input::web_pointer_properties::PointF;
-        let frame = self
-            .positions
-            .dispatcher
-            .units.event_handling.mouse_frame_geometry
-            .borrow()
-            .clone();
-        match frame.and_then(|g| g.ConvertFromRootFrame(PointF::new(p.0 as f32, p.1 as f32))) {
-            Some(p) => (p.x() as f64, p.y() as f64),
+        match self.view.ConvertFromRootFrame(p) {
+            Some(p) => p,
             None => {
                 self.Fault("LocalFrameView::ConvertFromRootFrame");
                 p
@@ -465,7 +466,7 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
     }
     fn SelectionHasFocus(&self) -> bool {
         self.positions.frame.PrepareEditing();
-        let focused = self.positions.dispatcher.units.state.borrow().focused_node_id;
+        let focused = self.positions.dispatch.KeyboardState().borrow().focused_node_id;
         self.Query(Q::SelectionFocus {
             selection: self.positions.frame.Current(),
             focused,
@@ -475,14 +476,14 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
     fn PositionIsValid(&self, p: &P) -> bool {
         self.positions
             .Query(
-                interaction_editing::core::editing::editing_position_context::SelectionGeometryQuery::IsValid(
+                crate::core::editing::editing_position_context::SelectionGeometryQuery::IsValid(
                     p.value,
                 ),
             )
             .is_some_and(|v| {
                 matches!(
                     v,
-                    interaction_editing::core::editing::editing_position_context::SelectionGeometryResult::Boolean(
+                    crate::core::editing::editing_position_context::SelectionGeometryResult::Boolean(
                         true
                     )
                 )
@@ -523,7 +524,7 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
         let V::Node(node) = self.Query(Q::EnclosingBlock(self.positions.NodeId(n)?))? else {
             return None;
         };
-        self.positions.dispatcher.targets.ResolveTarget(node?)
+        self.positions.targets.ResolveTarget(node?)
     }
     fn FirstPositionInNode(&self, n: &EventTargetRef) -> P {
         self.PositionQuery(Q::FirstInNode(
@@ -581,23 +582,23 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
         let flags = RequestType::kReadOnly as u32
             | RequestType::kActive as u32
             | if m { RequestType::kMove as u32 } else { 0 };
-        match self.geometry.HitTest(location.clone(), flags) {
-            Ok(hit) => hit.result,
+        match self.view.HitTest(location.clone(), flags) {
+            Ok(hit) => hit,
             Err(e) => {
                 *self.error.borrow_mut() = Some(MouseSelectionError::Geometry(
-                    super::selection_positions::SelectionPositionsError::Geometry(e),
+                    super::frame_selection_positions::SelectionPositionsError::HitTest(e),
                 ));
                 H::new(&HitTestResultRequest::new(flags, None, None), &location)
             }
         }
     }
 }
-struct MousePositionIterator<'a, 'scope, 'listener, 'frame> {
-    owner: &'a PageMouseSelection<'scope, 'listener, 'frame>,
+struct MousePositionIterator<'a, 'scope> {
+    owner: &'a FrameMouseSelection<'scope>,
     state: RefCell<Option<MouseSelectionCursor>>,
     fallback: P,
 }
-impl MousePositionIterator<'_, '_, '_, '_> {
+impl MousePositionIterator<'_, '_> {
     fn Step(&self, forward: bool) {
         let cursor = self.state.borrow_mut().take();
         let next = cursor.and_then(|c| self.owner.Query(Q::IteratorStep(c.iterator, forward)));
@@ -607,7 +608,7 @@ impl MousePositionIterator<'_, '_, '_, '_> {
         };
     }
 }
-impl FlatPositionIterator<P> for MousePositionIterator<'_, '_, '_, '_> {
+impl FlatPositionIterator<P> for MousePositionIterator<'_, '_> {
     fn AtStart(&self) -> bool {
         self.state.borrow().as_ref().is_none_or(|c| c.at_start)
     }
@@ -625,7 +626,6 @@ impl FlatPositionIterator<P> for MousePositionIterator<'_, '_, '_, '_> {
     fn Node(&self) -> Option<EventTargetRef> {
         self.owner
             .positions
-            .dispatcher
             .targets
             .ResolveTarget(self.state.borrow().as_ref()?.node?)
     }

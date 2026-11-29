@@ -5,38 +5,72 @@
 //! selection_controller.cc that the full controller's owner and geometry
 //! build on). EventHandler's SelectionController member runs every
 //! SelectionController entry point, the gesture ones included, over it.
-use super::*;
-use interaction_editing::core::editing::editing_position_context::{
+//!
+//! The positions read the frame's Document, FrameSelection, focus owner and
+//! event dispatch (`EditingEventDispatch`, `DocumentFocus`) and the frame's
+//! LocalFrameView and resident hit test ([`SelectionFrameView`]).
+use crate::core::editing::editing_behavior::InteractionTextSettings;
+use crate::core::editing::editing_event_dispatch::EditingEventDispatch;
+use crate::core::editing::editing_owners::InteractionDocument;
+use crate::core::editing::editing_position_context::{
     CompositionTextQuery, CompositionTextResult, SelectionGeometryQuery as Query,
     SelectionGeometryResult as Value,
 };
-use crate::editing_unit::frame_selection::PageFrameSelection;
-use crate::{
-    hit_testing_unit::pointer_hit_test::{InteractionTextSettings, PagePointerGeometry, PointerHitResult},
-};
-use interaction_editing::core::editing::{
+use crate::core::editing::local_frame_selection::PageFrameSelection;
+use crate::core::editing::{
     gesture_selection::{
         GestureSelectionGeometry, GestureSelectionOwner,
         GestureSelectionState,
     },
     selection_controller::{
-        FlatSelection, PreparedSelectionGeometry, SelectionGeometryPreparation, SelectionPosition,
+        FlatSelection, PreparedSelectionGeometry, SelectionControllerState,
+        SelectionGeometryPreparation, SelectionPosition,
     },
     set_selection_options::SetSelectionOptions,
     text_granularity::TextGranularity,
+};
+use interaction_event_dispatch::core::dom::events::{
+    event::{EventRef, EventTargetRef},
+    event_dispatch_result::DispatchEventResult as NativeDispatchEventResult,
+    node_event_targets::DomEventTargets,
+};
+use interaction_focus::core::dom::document_focus::DocumentFocus;
+use interaction_hit_testing::core::layout::{
+    hit_test_location::HitTestLocation, hit_test_result::HitTestResult,
 };
 use layout::editing::{
     DOMSelection, EditingPosition, EditingPositionAnchorType, EditingPositionWithAffinity,
     EditingTextAffinity,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::{cmp::Ordering, ffi::CString};
 
+/// The HitTestResult the frame's SelectionController reads.
+pub type PointerHitResult = HitTestResult<'static, ()>;
+
+/// The frame's LocalFrameView, Settings and resident hit test as
+/// SelectionController reads them (selection_controller.cc: frame_->View(),
+/// frame_->GetSettings(), frame_->GetEventHandler().HitTestResultAtLocation).
+pub trait SelectionFrameView {
+    /// Settings::GetEditingBehaviorType and the UI locale.
+    fn TextSettings(&self) -> Option<InteractionTextSettings>;
+    /// frame_->View() is not null.
+    fn HasView(&self) -> bool;
+    /// LocalFrameView::ConvertFromRootFrame; None when the view's coordinate
+    /// owner is unavailable.
+    fn ConvertFromRootFrame(&self, point: (f64, f64)) -> Option<(f64, f64)>;
+    /// A hit test of the frame's resident layout at `location` (contents
+    /// coordinates) with the request type bits.
+    fn HitTest(&self, location: HitTestLocation, request: u32) -> Result<PointerHitResult, String>;
+}
+
 #[derive(Clone)]
-pub(crate) struct FrameSelectionPosition {
-    pub(crate) value: EditingPositionWithAffinity,
-    pub(crate) document: InteractionDocument,
-    pub(crate) frame: Rc<PageFrameSelection>,
-    pub(crate) locale: CString,
+pub struct FrameSelectionPosition {
+    pub value: EditingPositionWithAffinity,
+    pub document: InteractionDocument,
+    pub frame: Rc<PageFrameSelection>,
+    pub locale: CString,
 }
 fn GeometryQuery(frame: &PageFrameSelection, locale: &CString, query: Query) -> Option<Value> {
     match frame.CompositionText(CompositionTextQuery::SelectionGeometry {
@@ -69,11 +103,11 @@ impl PartialOrd for FrameSelectionPosition {
 }
 impl SelectionPosition for FrameSelectionPosition {}
 #[derive(Clone)]
-pub(crate) struct FrameFlatSelection {
-    pub(crate) value: Option<DOMSelection>,
-    pub(crate) document: InteractionDocument,
-    pub(crate) frame: Rc<PageFrameSelection>,
-    pub(crate) locale: CString,
+pub struct FrameFlatSelection {
+    pub value: Option<DOMSelection>,
+    pub document: InteractionDocument,
+    pub frame: Rc<PageFrameSelection>,
+    pub locale: CString,
 }
 impl FrameFlatSelection {
     fn Position(&self, position: EditingPosition) -> FrameSelectionPosition {
@@ -132,11 +166,11 @@ impl FlatSelection for FrameFlatSelection {
         }
     }
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum SelectionPositionsError {
     MissingTextSettings,
     UnavailableGeometry,
-    Geometry(crate::hit_testing_unit::pointer_hit_test::PointerGeometryError),
+    HitTest(String),
 }
 
 /// FrameSelection::Contains uses the existing SelectionEditor endpoints and
@@ -144,22 +178,22 @@ pub enum SelectionPositionsError {
 pub fn ContainsPoint(
     frame: Rc<PageFrameSelection>,
     document: InteractionDocument,
-    geometry: Rc<dyn PagePointerGeometry>,
+    view: &dyn SelectionFrameView,
     settings: InteractionTextSettings,
     point: foundation::PhysicalOffset,
     has_layout_view: bool,
 ) -> Result<bool, SelectionPositionsError> {
-    use crate::editing_unit::frame_selection::FrameSelectionValue;
-    use interaction_editing::core::editing::frame_selection::SelectionContainmentSource;
-    struct Source {
+    use crate::core::editing::local_frame_selection::FrameSelectionValue;
+    use crate::core::editing::frame_selection::SelectionContainmentSource;
+    struct Source<'v> {
         frame: Rc<PageFrameSelection>,
         document: InteractionDocument,
-        geometry: Rc<dyn PagePointerGeometry>,
+        view: &'v dyn SelectionFrameView,
         settings: InteractionTextSettings,
         has_layout_view: bool,
         error: RefCell<Option<SelectionPositionsError>>,
     }
-    impl Source {
+    impl Source<'_> {
         fn Position(&self, value: EditingPositionWithAffinity) -> FrameSelectionPosition {
             FrameSelectionPosition {
                 value,
@@ -169,7 +203,7 @@ pub fn ContainsPoint(
             }
         }
     }
-    impl SelectionContainmentSource<FrameSelectionValue> for Source {
+    impl SelectionContainmentSource<FrameSelectionValue> for Source<'_> {
         type Position = FrameSelectionPosition;
         fn HasLayoutView(&self) -> bool {
             self.has_layout_view
@@ -215,21 +249,20 @@ pub fn ContainsPoint(
             point: &foundation::PhysicalOffset,
         ) -> Option<FrameSelectionPosition> {
             use interaction_hit_testing::core::layout::{
-                hit_test_location::HitTestLocation,
                 hit_test_request::RequestType,
                 hit_test_result::{HitTestPositionAnchor as A, HitTestTextAffinity as F},
             };
-            let hit = match self.geometry.HitTest(
+            let hit = match self.view.HitTest(
                 HitTestLocation::FromPhysicalOffset(*point),
                 RequestType::kReadOnly as u32 | RequestType::kActive as u32,
             ) {
                 Ok(hit) => hit,
                 Err(error) => {
-                    *self.error.borrow_mut() = Some(SelectionPositionsError::Geometry(error));
+                    *self.error.borrow_mut() = Some(SelectionPositionsError::HitTest(error));
                     return None;
                 }
             };
-            let position = hit.result.GetPositionForInnerNodeOrImageMapImage()?.Value();
+            let position = hit.GetPositionForInnerNodeOrImageMapImage()?.Value();
             if position.document != self.document.borrow().GetDocument().RootHandle().Identity() {
                 return None;
             }
@@ -254,7 +287,7 @@ pub fn ContainsPoint(
     let source = Source {
         frame: frame.clone(),
         document,
-        geometry,
+        view,
         settings,
         has_layout_view,
         error: RefCell::new(None),
@@ -263,46 +296,56 @@ pub fn ContainsPoint(
     let error = source.error.borrow_mut().take();
     error.map_or(Ok(contains), Err)
 }
-pub(crate) struct PageSelectionPositions<'a, 'listener, 'frame> {
-    pub(crate) dispatcher: &'a EventDispatcher<'listener, 'frame>,
-    pub(crate) frame: Rc<PageFrameSelection>,
-    pub(crate) settings: Option<InteractionTextSettings>,
-    pub(crate) state: Rc<GestureSelectionState<FrameSelectionPosition>>,
-    pub(crate) error: RefCell<Option<SelectionPositionsError>>,
+/// The frame's selection positions for one call: its Document, Node
+/// EventTargets, FrameSelection, focus owner (lifecycle, LayoutObject
+/// reads), event dispatch, Settings and SelectionController state.
+pub struct FrameSelectionPositions<'a> {
+    pub dispatch: &'a dyn EditingEventDispatch,
+    pub document: InteractionDocument,
+    pub targets: Rc<DomEventTargets>,
+    pub focus: Rc<DocumentFocus>,
+    pub frame: Rc<PageFrameSelection>,
+    pub settings: Option<InteractionTextSettings>,
+    pub selection: Rc<SelectionControllerState>,
+    pub state: Rc<GestureSelectionState<FrameSelectionPosition>>,
+    pub error: RefCell<Option<SelectionPositionsError>>,
 }
-impl<'a, 'listener, 'frame> PageSelectionPositions<'a, 'listener, 'frame> {
-    pub(crate) fn new(
-        dispatcher: &'a EventDispatcher<'listener, 'frame>,
-        geometry: Rc<dyn PagePointerGeometry>,
+impl<'a> FrameSelectionPositions<'a> {
+    pub fn new(
+        dispatch: &'a dyn EditingEventDispatch,
+        focus: Rc<DocumentFocus>,
+        selection: Rc<SelectionControllerState>,
+        settings: Option<InteractionTextSettings>,
     ) -> Self {
         let state = {
-            let mut slot = dispatcher
-                .units.event_handling.source_input.selection
-                .gesture_owner
-                .borrow_mut();
+            let mut slot = selection.gesture_owner.borrow_mut();
             slot.get_or_insert_with(|| Rc::new(GestureSelectionState::<FrameSelectionPosition>::default()))
                 .clone()
                 .downcast::<GestureSelectionState<FrameSelectionPosition>>()
                 .expect("same SelectionController position specialization")
         };
         Self {
-            dispatcher,
-            frame: dispatcher.frame_selection.clone(),
-            settings: geometry.InteractionTextSettings(),
+            dispatch,
+            document: dispatch.Document().clone(),
+            targets: dispatch.KeyboardTargets(),
+            focus,
+            frame: dispatch.FrameSelection().clone(),
+            settings,
+            selection,
             state,
             error: RefCell::new(None),
         }
     }
-    pub(crate) fn TakeError(&self) -> Option<SelectionPositionsError> {
+    pub fn TakeError(&self) -> Option<SelectionPositionsError> {
         self.error.borrow_mut().take()
     }
-    pub(crate) fn Locale(&self) -> Option<&CString> {
+    pub fn Locale(&self) -> Option<&CString> {
         if self.settings.is_none() {
             *self.error.borrow_mut() = Some(SelectionPositionsError::MissingTextSettings);
         }
         self.settings.as_ref().map(|settings| &settings.ui_locale)
     }
-    pub(crate) fn Query(&self, query: Query) -> Option<Value> {
+    pub fn Query(&self, query: Query) -> Option<Value> {
         // The outer Option describes the availability of the host's resident
         // query. Source null positions, selections, user-select-all bounds and
         // unordered positions are successful Value variants containing None.
@@ -312,18 +355,18 @@ impl<'a, 'listener, 'frame> PageSelectionPositions<'a, 'listener, 'frame> {
         }
         value
     }
-    pub(crate) fn Position(&self, value: EditingPositionWithAffinity) -> Option<FrameSelectionPosition> {
+    pub fn Position(&self, value: EditingPositionWithAffinity) -> Option<FrameSelectionPosition> {
         Some(FrameSelectionPosition {
             value,
-            document: self.dispatcher.document.clone(),
+            document: self.document.clone(),
             frame: self.frame.clone(),
             locale: self.Locale()?.clone(),
         })
     }
-    pub(crate) fn Selection(&self, value: Option<DOMSelection>) -> FrameFlatSelection {
+    pub fn Selection(&self, value: Option<DOMSelection>) -> FrameFlatSelection {
         FrameFlatSelection {
             value,
-            document: self.dispatcher.document.clone(),
+            document: self.document.clone(),
             frame: self.frame.clone(),
             locale: self
                 .settings
@@ -332,20 +375,20 @@ impl<'a, 'listener, 'frame> PageSelectionPositions<'a, 'listener, 'frame> {
                 .unwrap_or_default(),
         }
     }
-    pub(crate) fn PositionQuery(&self, query: Query) -> Option<FrameSelectionPosition> {
+    pub fn PositionQuery(&self, query: Query) -> Option<FrameSelectionPosition> {
         match self.Query(query)? {
             Value::Position(value) => self.Position(value?),
             _ => None,
         }
     }
-    pub(crate) fn NodeId(&self, node: &EventTargetRef) -> Option<u64> {
-        let owner = self.dispatcher.document.borrow();
-        (self.dispatcher.targets.OwnerDocumentHandle(node)
+    pub fn NodeId(&self, node: &EventTargetRef) -> Option<u64> {
+        let owner = self.document.borrow();
+        (self.targets.OwnerDocumentHandle(node)
             == Some(owner.GetDocument().RootHandle()))
-        .then(|| self.dispatcher.targets.NodeId(node))
+        .then(|| self.targets.TargetNodeId(node))
         .flatten()
     }
-    pub(crate) fn NodeFact(
+    pub fn NodeFact(
         &self,
         node: &EventTargetRef,
         read: impl FnOnce(&dom::Document, usize) -> bool,
@@ -353,17 +396,16 @@ impl<'a, 'listener, 'frame> PageSelectionPositions<'a, 'listener, 'frame> {
         let Some(id) = self.NodeId(node) else {
             return false;
         };
-        let owner = self.dispatcher.document.borrow();
+        let owner = self.document.borrow();
         let d = owner.GetDocument();
         d.FindNodeById(id).is_some_and(|i| read(d, i))
     }
 }
-impl PreparedSelectionGeometry for PageSelectionPositions<'_, '_, '_> {
+impl PreparedSelectionGeometry for FrameSelectionPositions<'_> {
     fn Prepare(&self, preparation: SelectionGeometryPreparation) {
         match preparation {
             SelectionGeometryPreparation::StyleAndLayoutTree => self
-                .dispatcher
-                .focus_services
+                .focus
                 .lifecycle
                 .UpdateStyleAndLayoutTree(),
             SelectionGeometryPreparation::StyleAndLayoutForSelection
@@ -371,7 +413,7 @@ impl PreparedSelectionGeometry for PageSelectionPositions<'_, '_, '_> {
         }
     }
 }
-impl GestureSelectionOwner<FrameFlatSelection> for PageSelectionPositions<'_, '_, '_> {
+impl GestureSelectionOwner<FrameFlatSelection> for FrameSelectionPositions<'_> {
     fn IsAvailable(&self) -> bool {
         self.frame.IsAvailable()
     }
@@ -398,15 +440,14 @@ impl GestureSelectionOwner<FrameFlatSelection> for PageSelectionPositions<'_, '_
             .original_anchor
             .borrow()
             .as_ref()
-            .is_none_or(|p| Rc::ptr_eq(&p.document, &self.dispatcher.document)));
+            .is_none_or(|p| Rc::ptr_eq(&p.document, &self.document)));
     }
 }
 impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
-    for PageSelectionPositions<'_, '_, '_>
+    for FrameSelectionPositions<'_>
 {
     fn InnerPossiblyPseudoNode(&self, h: &PointerHitResult) -> Option<EventTargetRef> {
-        self.dispatcher
-            .targets
+        self.targets
             .ResolveTarget(h.InnerPossiblyPseudoNode()?.DOMNodeId()?)
     }
     fn IsLiveLink(&self, h: &PointerHitResult) -> bool {
@@ -414,7 +455,7 @@ impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
     }
     fn HasLayoutObject(&self, n: &EventTargetRef) -> bool {
         self.NodeId(n)
-            .is_some_and(|id| self.dispatcher.focus_services.layout.HasLayoutObject(id))
+            .is_some_and(|id| self.focus.layout.HasLayoutObject(id))
     }
     fn IsSelectable(&self, n: &EventTargetRef) -> bool {
         self.NodeId(n)
@@ -441,10 +482,7 @@ impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
             .Query(Query::NodeSelectionLocked(id))
             .is_some_and(|v| matches!(v, Value::Boolean(true)))
         {
-            self.dispatcher
-                .focus_services
-                .lifecycle
-                .UpdateStyleAndLayoutTreeForElement(id);
+            self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(id);
         }
         self.Query(Query::NodeCanStartSelection(id))
             .is_some_and(|v| matches!(v, Value::Boolean(true)))
@@ -473,7 +511,6 @@ impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
         let p = hit.GetPosition()?.Value();
         if p.document
             != self
-                .dispatcher
                 .document
                 .borrow()
                 .GetDocument()
@@ -616,7 +653,7 @@ impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
     }
     fn PositionIsConnected(&self, p: &FrameSelectionPosition) -> bool {
         p.value.position.node_id.is_some_and(|id| {
-            let owner = self.dispatcher.document.borrow();
+            let owner = self.document.borrow();
             let d = owner.GetDocument();
             d.FindNodeById(id)
                 .is_some_and(|i| d.IsConnectedToDocument(i))
@@ -628,10 +665,8 @@ impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
     fn DispatchSelectStart(&self, n: &EventTargetRef) -> NativeDispatchEventResult {
         let event = interaction_event_dispatch::core::dom::events::event::Event::CreateCancelableBubble(
             "selectstart",
-            self.dispatcher.units.event_dispatch.clock.as_ref(),
+            self.dispatch.EventClock(),
         );
-        self.dispatcher
-            .DispatchCanonicalEventTarget(n, EventRef::new(event))
-            .0
+        self.dispatch.DispatchEvent(n, EventRef::new(event))
     }
 }

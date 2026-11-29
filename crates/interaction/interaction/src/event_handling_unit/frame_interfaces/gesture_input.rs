@@ -97,7 +97,7 @@ impl crate::core::input::event_handler_managers::GestureFrameHost for Context<'_
             self.pointer.geometry.clone(),
             self.pointer.controls.clone(),
         );
-        let selection = super::mouse_selection::PageMouseSelection::new(
+        let selection = super::mouse_selection_services::PageMouseSelection(
             self.pointer.dispatcher,
             self.pointer.geometry.clone(),
             &services,
