@@ -12,8 +12,9 @@ use crate::{
     event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::mouse_event_manager::{
-    MouseDefaultHitTest, MouseEventManager, MousePressDefaultPort, MouseReleaseDefaultPort,
+    MouseEventManager, MousePressDefaultPort, MouseReleaseDefaultPort,
 };
+use crate::core::input::event_handler_managers::{MouseDefaultEvent, MouseDefaultFramePorts};
 use interaction_editing::core::editing::selection_controller::{
     MouseEventWithSelectionHit, SelectionGeometry,
 };
@@ -89,7 +90,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         let hit = MouseDefaultHit {
             event,
             result,
-            targets: &self.dispatcher.targets,
+            inner_node: DefaultInnerNode(&self.dispatcher.targets, result),
             draggable: selection.IsUserNodeDraggable(result),
         };
         let result = MouseEventManager::WithState(self.owners.mouse.clone())
@@ -151,7 +152,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         let hit = MouseDefaultHit {
             event,
             result,
-            targets: &self.dispatcher.targets,
+            inner_node: DefaultInnerNode(&self.dispatcher.targets, result),
             draggable: selection.IsUserNodeDraggable(result),
         };
         let result = MouseEventManager::WithState(self.owners.mouse.clone())
@@ -185,38 +186,44 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         Ok(result)
     }
 }
-struct MouseDefaultHit<'a> {
-    event: &'a WebMouseEvent,
-    result: &'a PointerHitResult,
-    targets: &'a DomEventTargets,
-    draggable: bool,
-}
-impl MouseDefaultHitTest for MouseDefaultHit<'_> {
-    fn DefaultEvent(&self) -> &WebMouseEvent {
-        self.event
-    }
-    fn DefaultInnerNode(&self) -> Option<EventTargetRef> {
-        self.targets
-            .ResolveTarget(self.result.InnerNode()?.DOMNodeId()?)
-    }
-    fn DefaultIsSelectionOverLink(&self) -> bool {
-        interaction_editing::core::editing::selection_controller::IsSelectionOverLink(
-            self.event,
-            self.result.IsOverLink(),
-        )
-    }
-    fn DefaultIsExtendingSelection(&self) -> bool {
-        interaction_editing::core::editing::selection_controller::IsExtendingSelection(
-            self.event,
-            self.result.IsOverLink(),
-            self.result.GetImage().is_some(),
-            self.draggable,
-        )
-    }
+/// MouseEventManager's press/release/drag hit (core `MouseDefaultEvent`).
+type MouseDefaultHit<'a> = MouseDefaultEvent<'a>;
+/// The hit's inner node as the frame Document's EventTarget.
+fn DefaultInnerNode(targets: &DomEventTargets, result: &PointerHitResult) -> Option<EventTargetRef> {
+    targets.ResolveTarget(result.InnerNode()?.DOMNodeId()?)
 }
 struct MouseDefaultPorts<'a, 'scope, 'listener, 'frame> {
     parent: &'a PageGestureMouseDefaults<'scope, 'listener, 'frame>,
     selection: &'a Rc<PageMouseSelection<'a, 'listener, 'frame>>,
+}
+impl<'h> MouseDefaultFramePorts<'h> for MouseDefaultPorts<'_, '_, '_, '_> {
+    fn InnerNode(&self, result: &PointerHitResult) -> Option<EventTargetRef> {
+        DefaultInnerNode(&self.parent.dispatcher.targets, result)
+    }
+    fn IsUserNodeDraggable(&self, result: &PointerHitResult) -> bool {
+        self.selection.IsUserNodeDraggable(result)
+    }
+}
+impl PageGestureMouseDefaults<'_, '_, '_> {
+    /// Lends the frame's press/release/drag default interfaces to
+    /// MouseEventManager's member for one call, then finishes the mouse
+    /// transaction as `Press` does.
+    pub(crate) fn WithPorts<'h>(
+        &self,
+        run: &mut dyn FnMut(&dyn MouseDefaultFramePorts<'h>),
+    ) -> Result<(), PointerInputError> {
+        let selection = PageMouseSelection::new(
+            self.dispatcher,
+            self.geometry.clone(),
+            &self.selection_services,
+        );
+        run(&MouseDefaultPorts {
+            parent: self,
+            selection: &selection,
+        });
+        self.Finish(&selection, WebInputEventResult::kNotHandled)
+            .map(|_| ())
+    }
 }
 impl MousePressDefaultPort<MouseDefaultHit<'_>> for MouseDefaultPorts<'_, '_, '_, '_> {
     fn ResetDragSource(&self) {
@@ -290,31 +297,6 @@ impl MouseReleaseDefaultPort<MouseDefaultHit<'_>> for MouseDefaultPorts<'_, '_, 
 }
 
 impl PageGestureMouseDefaults<'_, '_, '_> {
-    pub(crate) fn Drag(
-        &self,
-        event: &WebMouseEvent,
-        _location: &HitTestLocation,
-        result: &PointerHitResult,
-    ) -> Result<WebInputEventResult, PointerInputError> {
-        let selection = PageMouseSelection::new(
-            self.dispatcher,
-            self.geometry.clone(),
-            &self.selection_services,
-        );
-        let ports = MouseDefaultPorts {
-            parent: self,
-            selection: &selection,
-        };
-        let hit = MouseDefaultHit {
-            event,
-            result,
-            targets: &self.dispatcher.targets,
-            draggable: selection.IsUserNodeDraggable(result),
-        };
-        let result = MouseEventManager::WithState(self.owners.mouse.clone())
-            .HandleMouseDraggedEventWithDefaultPorts(&ports, &hit);
-        self.Finish(&selection, result)
-    }
     pub(crate) fn AnimateSelectionAutoscroll(
         &self,
         now: interaction_input::base::time::time::TimeTicks,

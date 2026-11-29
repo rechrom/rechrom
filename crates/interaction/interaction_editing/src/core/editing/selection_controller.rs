@@ -1372,3 +1372,55 @@ pub fn IsExtendingSelection(
         && !has_image
         && !is_user_node_draggable
 }
+
+/// SelectionController's entry points that EventHandler and MouseEventManager
+/// call on EventHandler's `selection_controller_` (selection_controller.h:
+/// 56-110), independent of the controller's position specialization. The
+/// member reaches the translated controller through this interface.
+pub trait SelectionControllerEntry<H> {
+    fn InitializeSelectionState(&self);
+    fn NotifySelectionChanged(&self);
+    fn HasExtendedSelection(&self) -> bool;
+    fn PassMousePressEventToSubframe(
+        &self,
+        event: &MouseEventWithSelectionHit<'_, H>,
+        prepared: &dyn PreparedSelectionGeometry,
+    );
+    fn UpdateSelectionForMouseDragInRootFrame(
+        &self,
+        root_position: (f64, f64),
+        has_content_layout: bool,
+        prepared: &dyn PreparedSelectionGeometry,
+    );
+}
+impl<S: FlatSelection, H> SelectionControllerEntry<H> for SelectionController<'_, S, H> {
+    fn InitializeSelectionState(&self) {
+        SelectionController::InitializeSelectionState(self)
+    }
+    fn NotifySelectionChanged(&self) {
+        SelectionController::NotifySelectionChanged(self)
+    }
+    fn HasExtendedSelection(&self) -> bool {
+        SelectionController::HasExtendedSelection(self)
+    }
+    fn PassMousePressEventToSubframe(
+        &self,
+        event: &MouseEventWithSelectionHit<'_, H>,
+        prepared: &dyn PreparedSelectionGeometry,
+    ) {
+        SelectionController::PassMousePressEventToSubframe(self, event, prepared)
+    }
+    fn UpdateSelectionForMouseDragInRootFrame(
+        &self,
+        root_position: (f64, f64),
+        has_content_layout: bool,
+        prepared: &dyn PreparedSelectionGeometry,
+    ) {
+        SelectionController::UpdateSelectionForMouseDragInRootFrame(
+            self,
+            root_position,
+            has_content_layout,
+            prepared,
+        )
+    }
+}

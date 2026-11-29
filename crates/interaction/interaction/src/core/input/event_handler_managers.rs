@@ -5,13 +5,13 @@
 //!
 //! Each member is constructed once per frame (event_handler.cc:269-302) over
 //! the frame's retained manager state and takes the input's turn per call.
-//! Reads of the retained state are answered here. PointerEventManager runs
-//! here over its retained state and the frame's pointer interfaces
-//! ([`PointerEventManagerFrame`]), which the turn's dispatcher lends for one
-//! call; the operations that still run on the frame's facade dispatcher
-//! (focus, selection, defaults, drag) are the frame dispatcher's `*Dispatch`
-//! interfaces, which the turn lends as part of [`LocalFrameEventDispatch`].
-//! Core names no facade type.
+//! Reads of the retained state are answered here. Each member runs its
+//! translated manager here over its retained state and one frame interface
+//! the turn's dispatcher lends for one call ([`LocalFrameEventDispatch`]):
+//! [`PointerEventManagerFrame`], [`KeyboardEventManagerFrame`],
+//! [`MouseEventManagerFrame`], [`SelectionControllerFrame`] (which lends the
+//! translated SelectionController, specialized on the frame's selection
+//! positions) and [`GestureManagerFrame`]. Core names no facade type.
 
 use std::rc::Rc;
 
@@ -19,11 +19,26 @@ use super::event_handler::{
     gesture::UnboundedGestureTarget, EventHandlerFrame, EventHandlerTurn, HitTestResult as Hit,
     MouseEventWithHitTestResults, NodeRef,
 };
-use super::gesture_manager::{GestureEventWithHitTestResults, GestureManagerState};
-use super::keyboard_event_manager::KeyboardEventManagerState;
-use super::mouse_event_manager::{
-    MouseBoundaryEventDispatchPort, MouseEventManager, MouseEventManagerState, PointerTypeName,
+use super::gesture_manager::{
+    GestureEventWithHitTestResults, GestureFrame, GestureHitResult, GestureManager,
+    GestureManagerState, GestureMouse, GesturePointer, GestureSelection,
 };
+use super::keyboard_event_manager::{
+    KeyboardEventManager, KeyboardEventManagerState, KeyboardFrame, KeyboardManagerKeycodeConverter,
+    KeyboardNode, KeyboardStringOperations,
+};
+use super::mouse_event_manager::{
+    MouseBoundaryEventDispatchPort, MouseDefaultHitTest, MouseDragPort, MouseDragTransactionPorts,
+    MouseDraggedDefaultPort, MouseEventManager, MouseEventManagerState, MouseFeatures,
+    MouseFocusHitTest, MouseFocusPorts, MouseFrameViewPort, MousePressDefaultPort,
+    MouseReleaseDefaultPort, PointerTypeName,
+};
+use interaction_editing::core::editing::selection_controller::{
+    MouseEventWithSelectionHit, PreparedSelectionGeometry, SelectionControllerEntry,
+};
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_focus::core::page::focus_controller::FocusDispatchScope;
+use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 use super::pointer_event_manager::{
     PointerEventDOMPort, PointerEventEnvironment, PointerEventFeatures, PointerEventManager,
     PointerEventManagerState, PointerMouseManager,
@@ -142,57 +157,214 @@ pub struct FrameGestureTargeting {
     frame_: Rc<()>,
 }
 
-/// The frame dispatcher's EventHandler manager operations: everything the
-/// members still run on the frame's dispatcher.
-pub trait EventHandlerManagerDispatch<'scope>:
-    SelectionControllerDispatch<'scope>
-    + MouseEventManagerDispatch<'scope>
-    + KeyboardEventManagerDispatch<'scope>
-    + GestureManagerDispatch<'scope>
-    + GestureTargetingDispatch<'scope>
+/// The frame's interfaces KeyboardEventManager is constructed over
+/// (keyboard_event_manager.cc:193-201: its frame_ and scroll_manager_, with
+/// the KeycodeConverter of the input's key), lent by the input's turn for one
+/// member call ([`LocalFrameEventDispatch::KeyboardFrame`]). The member keeps
+/// the manager's retained state.
+pub trait KeyboardEventManagerFrame<'f> {
+    /// The LocalFrame the manager reaches (its Document, Page and Editor).
+    fn Frame(&self) -> Rc<dyn KeyboardFrame<'f> + 'f>;
+    /// The frame's ScrollManager (scroll_manager_).
+    fn ScrollManager(&self) -> Rc<ScrollManager>;
+    /// ui::KeycodeConverter for the input's current key.
+    fn KeycodeConverter(&self) -> Rc<dyn KeyboardManagerKeycodeConverter>;
+    /// The frame Document's Node as the manager's Node (node.cc).
+    fn KeyboardNode(&self, node: &NodeRef) -> Option<Rc<dyn KeyboardNode + 'f>>;
+    /// The frame's focus event dispatch, which focus navigation runs in.
+    fn FocusScope(&self) -> FocusDispatchScope<'_>;
+    /// Sets the Editor's pending edit commands of the key being handled
+    /// (WebFrameWidgetImpl::edit_commands_, web_frame_widget_impl.cc:
+    /// 4164-4185), consumed once by Editor::HandleKeyboardEvent.
+    fn SetEditCommandsForCurrentKey(&self);
+    /// Clears them when the KeyEvent returns.
+    fn ClearEditCommands(&self);
+}
+
+/// Blink's SelectionController of the frame (selection_controller_), over
+/// the member's retained state and the frame's FrameSelection and selection
+/// geometry, lent for one call ([`LocalFrameEventDispatch::SelectionFrame`]).
+/// The controller is specialized on the frame's selection positions, so the
+/// frame constructs it and lends its entry points.
+pub trait SelectionControllerFrame {
+    /// Runs `run` on the frame's SelectionController and the geometry
+    /// preparation it uses.
+    fn WithController(
+        &self,
+        run: &mut dyn FnMut(&dyn SelectionControllerEntry<Hit>, &dyn PreparedSelectionGeometry),
+    );
+    /// Restores the focused text control's cached selection after a mouse
+    /// transaction published the selection's DOM endpoints (Rechrom keeps a
+    /// text control's selection as UTF-16 offsets on the control).
+    fn ActivateFocusedTextControlSelection(&self);
+}
+
+/// MouseEventManager's press/release/drag hit (mouse_event_manager.cc:
+/// 684-939: the event's HitTestResult, its inner node and the extending-
+/// selection predicate of SelectionController).
+pub struct MouseDefaultEvent<'a> {
+    pub event: &'a WebMouseEvent,
+    pub result: &'a Hit,
+    pub inner_node: Option<EventTargetRef>,
+    /// The hit's node is user-draggable (IsUserNodeDraggable).
+    pub draggable: bool,
+}
+impl MouseDefaultHitTest for MouseDefaultEvent<'_> {
+    fn DefaultEvent(&self) -> &WebMouseEvent {
+        self.event
+    }
+    fn DefaultInnerNode(&self) -> Option<EventTargetRef> {
+        self.inner_node.clone()
+    }
+    fn DefaultIsSelectionOverLink(&self) -> bool {
+        interaction_editing::core::editing::selection_controller::IsSelectionOverLink(
+            self.event,
+            self.result.IsOverLink(),
+        )
+    }
+    fn DefaultIsExtendingSelection(&self) -> bool {
+        interaction_editing::core::editing::selection_controller::IsExtendingSelection(
+            self.event,
+            self.result.IsOverLink(),
+            self.result.GetImage().is_some(),
+            self.draggable,
+        )
+    }
+}
+
+/// The frame's interfaces MouseEventManager's press, release and drag
+/// defaults run over (mouse_event_manager.cc:684-939: the frame's view,
+/// selection controller, drag and autoscroll).
+pub trait MouseDefaultFramePorts<'h>:
+    MousePressDefaultPort<MouseDefaultEvent<'h>>
+    + MouseReleaseDefaultPort<MouseDefaultEvent<'h>>
+    + MouseDraggedDefaultPort<MouseDefaultEvent<'h>>
 {
+    /// The hit's inner node as the frame's EventTarget.
+    fn InnerNode(&self, result: &Hit) -> Option<EventTargetRef>;
+    /// IsUserNodeDraggable(hit) (selection_controller.cc).
+    fn IsUserNodeDraggable(&self, result: &Hit) -> bool;
 }
 
-
-/// The frame dispatcher's operations for Blink's SelectionController member (selection_controller_).
-pub trait SelectionControllerDispatch<'scope> {
-    fn InitializeSelectionState(&self);
-    fn NotifySelectionChanged(&self);
-    fn HasExtendedSelection(&self) -> bool;
-    fn PassMousePressEventToSubframe(&self, event: &MouseEventWithHitTestResults);
+/// The frame's interfaces MouseEventManager is constructed over
+/// (mouse_event_manager.cc:120-133: its frame_ and the frame's drag,
+/// focus and selection owners), lent by the input's turn for one member call
+/// ([`LocalFrameEventDispatch::MouseFrame`]). The member keeps the manager's
+/// retained state.
+pub trait MouseEventManagerFrame {
+    /// The frame's LocalFrameView and Page as the manager reads them.
+    fn View(&self) -> &dyn MouseFrameViewPort;
+    /// The runtime features the manager reads.
+    fn Features(&self) -> &dyn MouseFeatures;
+    /// Runs `run` over the frame's drag transaction (DragController's drag
+    /// state, the drag source and its DataTransfer).
+    fn WithDragPorts(
+        &self,
+        run: &mut dyn FnMut(&MouseDragTransactionPorts<'_, dyn MouseDragPort + '_>),
+    );
+    /// DragController::DragEnded (drag_controller.cc).
+    fn DragEnded(&self);
+    /// Runs `run` over the frame's focus owners and `result`'s scrollbar
+    /// (mouse_event_manager.cc:541-639).
+    fn WithFocusPorts(
+        &self,
+        result: &Hit,
+        run: &mut dyn FnMut(&MouseFocusPorts<'_>, &dyn MouseFocusHitTest),
+    );
+    /// Runs `run` over the frame's press/release/drag default interfaces.
+    fn WithDefaultPorts<'h>(&self, run: &mut dyn FnMut(&dyn MouseDefaultFramePorts<'h>));
 }
 
-/// The frame dispatcher's operations for Blink's MouseEventManager member (mouse_event_manager_).
-pub trait MouseEventManagerDispatch<'scope> {
-    fn DragSourceEndedAt(&self, event: &WebMouseEvent, operation: DragOperation);
-    fn Clear(&self);
-    fn UpdateSelectionForMouseDrag(&self);
-    fn HandleMouseFocus(&self, result: &Hit, capabilities: &InputDeviceCapabilitiesRef) -> WebInputEventResult;
-    fn HandleMousePressEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult;
-    fn HandleSvgPanIfNeeded(&self, release: bool);
-    fn HandleMouseDraggedEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult;
-    fn HandleMouseReleaseEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult;
-    fn RecomputeMouseHoverStateIfNeeded(&self);
+/// GestureManager's hit-test result (gesture_manager.cc): the frame's
+/// HitTestResult with the frame's node and scrollbar resolution.
+#[derive(Clone)]
+pub struct FrameGestureHit {
+    pub result: Hit,
+    frame: Rc<dyn GestureHitFrame>,
+}
+impl FrameGestureHit {
+    pub fn new(result: Hit, frame: Rc<dyn GestureHitFrame>) -> Self {
+        Self { result, frame }
+    }
+    pub fn Frame(&self) -> &Rc<dyn GestureHitFrame> {
+        &self.frame
+    }
+}
+/// The frame's resolution of a gesture HitTestResult's nodes and scrollbar.
+pub trait GestureHitFrame {
+    /// The EventTarget of a node of the result (None for another Document's).
+    fn EventTarget(&self, node: Option<&NodeRef>) -> Option<EventTargetRef>;
+    /// Scrollbar::HandleGestureTapOrPress of the result's scrollbar.
+    fn HandleScrollbarGestureTapOrPress(&self, result: &Hit, event: &WebGestureEvent) -> bool;
+}
+impl GestureHitResult for FrameGestureHit {
+    fn InnerNode(&self) -> Option<EventTargetRef> {
+        self.frame.EventTarget(self.result.InnerNode())
+    }
+    fn InnerElement(&self) -> Option<EventTargetRef> {
+        self.frame.EventTarget(self.result.InnerElement())
+    }
+    fn InnerPossiblyPseudoElement(&self) -> Option<EventTargetRef> {
+        self.frame.EventTarget(self.result.InnerPossiblyPseudoElement())
+    }
+    fn InnerPossiblyPseudoNode(&self) -> Option<EventTargetRef> {
+        self.frame.EventTarget(self.result.InnerPossiblyPseudoNode())
+    }
+    fn HasScrollbar(&self) -> bool {
+        self.result.GetScrollbar().is_some()
+    }
+    fn HandleScrollbarGestureTapOrPress(&self, event: &WebGestureEvent) -> bool {
+        self.frame.HandleScrollbarGestureTapOrPress(&self.result, event)
+    }
+    fn SetToShadowHostIfInUAShadowRoot(&mut self) {
+        self.result.SetToShadowHostIfInUAShadowRoot();
+    }
+    fn HasURLElement(&self) -> bool {
+        self.result.URLElement().is_some()
+    }
+    fn HasImageURL(&self) -> bool {
+        self.result.AbsoluteImageURL().is_some()
+    }
+    fn HasMediaURL(&self) -> bool {
+        self.result.AbsoluteMediaURL().is_some()
+    }
+    fn HasInnerNodeFrame(&self) -> bool {
+        self.result.InnerNodeFrame().is_some()
+    }
 }
 
-/// The frame dispatcher's operations for Blink's KeyboardEventManager member (keyboard_event_manager_).
-pub trait KeyboardEventManagerDispatch<'scope> {
-    fn HandleAccessKey(&self, event: &WebKeyboardEvent) -> bool;
-    fn KeyEvent(&self, event: &WebKeyboardEvent) -> WebInputEventResult;
-    fn DefaultKeyboardEventHandler(&self, event: &KeyboardEventRef, mouse_press_node: Option<NodeRef>);
-    fn DefaultTabEventHandler(&self, event: &KeyboardEventRef) -> bool;
-    fn CapsLockStateMayHaveChanged(&self);
+/// The interfaces GestureManager is constructed over for one call
+/// (gesture_manager.cc:62-77: frame_, scroll_manager_, mouse_event_manager_,
+/// pointer_event_manager_, selection_controller_).
+pub struct GestureManagerPorts<'a> {
+    pub frame: Rc<dyn GestureFrame<FrameGestureHit> + 'a>,
+    pub scroll: Rc<ScrollManager>,
+    pub mouse: Rc<dyn GestureMouse<FrameGestureHit> + 'a>,
+    pub pointer: Rc<dyn GesturePointer + 'a>,
+    pub selection: Rc<dyn GestureSelection<FrameGestureHit> + 'a>,
+    /// The frame's resolution of this call's hit-test results.
+    pub hit: Rc<dyn GestureHitFrame>,
+}
+/// The frame's interfaces GestureManager is constructed over, lent by the
+/// input's turn for one member call ([`LocalFrameEventDispatch::
+/// GestureFrame`]). The member keeps the manager's retained state.
+pub trait GestureManagerFrame {
+    /// Runs `run` over the frame's GestureManager interfaces.
+    fn WithManagerPorts(&self, run: &mut dyn FnMut(GestureManagerPorts<'_>));
 }
 
-/// The frame dispatcher's operations for Blink's GestureManager member (gesture_manager_).
-pub trait GestureManagerDispatch<'scope> {
-    fn HandleTouchDragEnd(&self, event: &WebMouseEvent, operation_is_none: bool);
-    fn HandleGestureEventInFrame(&self, event: &GestureEventWithHitTestResults<Hit>) -> WebInputEventResult;
-}
-
-/// The frame dispatcher's operations for EventHandler's gesture-targeting leaves.
-pub trait GestureTargetingDispatch<'scope> {
-    fn SubframeForActiveUnboundedElement(&self, point: gfx::PointF) -> Option<UnboundedGestureTarget<'scope>>;
+/// String::DeprecatedLower for the access-key lookup
+/// (keyboard_event_manager.cc:214-216); foundation's ICU translation keeps
+/// expanding/contextual mappings and unpaired UTF-16 surrogates.
+struct KeyboardStrings;
+impl KeyboardStringOperations for KeyboardStrings {
+    fn DeprecatedLower(&self, text: &[u16]) -> Vec<u16> {
+        foundation::String::from_utf16(text)
+            .DeprecatedLower()
+            .Span16()
+            .unwrap_or_default()
+            .to_vec()
+    }
 }
 
 /// The frame's interfaces PointerEventManager is constructed over
@@ -223,29 +395,91 @@ impl FrameSelectionController {
     pub fn MouseDownWasSingleClickInSelection<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
         self.state_.MouseDownWasSingleClickInSelection()
     }
+    /// Runs `run` on the frame's SelectionController for the input's turn.
+    fn With<'scope>(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        run: &mut dyn FnMut(&dyn SelectionControllerEntry<Hit>, &dyn PreparedSelectionGeometry),
+    ) {
+        turn.Dispatcher(&self.frame_).SelectionFrame().WithController(run)
+    }
+    // Source: selection_controller.cc SelectionController::InitializeSelectionState
     pub fn InitializeSelectionState<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        SelectionControllerDispatch::InitializeSelectionState(&*turn.Dispatcher(&self.frame_))
+        self.With(turn, &mut |controller, _| controller.InitializeSelectionState())
     }
+    // Source: selection_controller.cc SelectionController::NotifySelectionChanged
     pub fn NotifySelectionChanged<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        SelectionControllerDispatch::NotifySelectionChanged(&*turn.Dispatcher(&self.frame_))
+        self.With(turn, &mut |controller, _| controller.NotifySelectionChanged())
     }
+    // Source: selection_controller.h:79-81
     pub fn HasExtendedSelection<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        SelectionControllerDispatch::HasExtendedSelection(&*turn.Dispatcher(&self.frame_))
+        let mut extended = false;
+        self.With(turn, &mut |controller, _| extended = controller.HasExtendedSelection());
+        extended
     }
     pub fn IsSelectionOverLink<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, result: &Hit, event: &WebMouseEvent) -> bool {
         interaction_editing::core::editing::selection_controller::IsSelectionOverLink(event, result.IsOverLink())
     }
+    // Source: selection_controller.cc SelectionController::PassMousePressEventToSubframe
     pub fn PassMousePressEventToSubframe<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) {
-        SelectionControllerDispatch::PassMousePressEventToSubframe(&*turn.Dispatcher(&self.frame_), event)
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let frame = dispatcher.SelectionFrame();
+        frame.WithController(&mut |controller, prepared| {
+            controller.PassMousePressEventToSubframe(
+                &MouseEventWithSelectionHit {
+                    event: &event.event,
+                    hit: &event.result,
+                },
+                prepared,
+            )
+        });
+        frame.ActivateFocusedTextControlSelection();
     }
 }
 
 impl FrameMouseEventManager {
-    pub fn DragSourceEndedAt<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, operation: DragOperation) {
-        MouseEventManagerDispatch::DragSourceEndedAt(&*turn.Dispatcher(&self.frame_), event, operation)
+    fn Manager(&self) -> MouseEventManager {
+        MouseEventManager::WithState(self.state_.clone())
     }
+    /// One of MouseEventManager's press/release/drag defaults over the
+    /// frame's default interfaces (mouse_event_manager.cc:684-939).
+    fn RunDefault<'scope>(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        event: &MouseEventWithHitTestResults,
+        run: impl for<'h> Fn(&MouseEventManager, &dyn MouseDefaultFramePorts<'h>, &MouseDefaultEvent<'h>) -> WebInputEventResult,
+    ) -> WebInputEventResult {
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let frame = dispatcher.MouseFrame();
+        let manager = self.Manager();
+        let mut result = WebInputEventResult::kNotHandled;
+        frame.WithDefaultPorts(&mut |ports| {
+            let hit = MouseDefaultEvent {
+                event: &event.event,
+                result: &event.result,
+                inner_node: ports.InnerNode(&event.result),
+                draggable: ports.IsUserNodeDraggable(&event.result),
+            };
+            result = run(&manager, ports, &hit);
+        });
+        result
+    }
+    // Source: mouse_event_manager.cc MouseEventManager::DragSourceEndedAt (with DragController::
+    // DragEnded of the frame's Page).
+    pub fn DragSourceEndedAt<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, operation: DragOperation) {
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let frame = dispatcher.MouseFrame();
+        let manager = self.Manager();
+        frame.WithDragPorts(&mut |ports| manager.DragSourceEndedAtWithPorts(ports, event, operation));
+        frame.DragEnded();
+    }
+    // Source: mouse_event_manager.cc:135-157
     pub fn Clear<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        MouseEventManagerDispatch::Clear(&*turn.Dispatcher(&self.frame_))
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let manager = self.Manager();
+        dispatcher
+            .MouseFrame()
+            .WithDragPorts(&mut |ports| manager.ClearWithDragPorts(ports));
     }
     // Source: mouse_event_manager.cc:541-546 SetElementUnderMouse, over the
     // frame's mouse boundary dispatch.
@@ -293,8 +527,19 @@ impl FrameMouseEventManager {
             &target,
         )
     }
+    // Source: mouse_event_manager.cc MouseEventManager::UpdateSelectionForMouseDrag (the frame EventHandler's
+    // SelectionController at the last known mouse position).
     pub fn UpdateSelectionForMouseDrag<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        MouseEventManagerDispatch::UpdateSelectionForMouseDrag(&*turn.Dispatcher(&self.frame_))
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let has_view = dispatcher.MouseFrame().View().HasView();
+        let point = self.state_.LastKnownMousePositionInRootFrame();
+        dispatcher.SelectionFrame().WithController(&mut |controller, prepared| {
+            controller.UpdateSelectionForMouseDragInRootFrame(
+                (point.x() as f64, point.y() as f64),
+                has_view,
+                prepared,
+            )
+        });
     }
     // Source: mouse_event_manager.cc HandleMousePressEventUpdateStates: the
     // mouse-down position is frame_->View()->ConvertFromRootFrame(
@@ -337,32 +582,51 @@ impl FrameMouseEventManager {
     pub fn InvalidateClick<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
         self.state_.InvalidateClick()
     }
+    // Source: mouse_event_manager.cc:541-639
     pub fn HandleMouseFocus<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit, capabilities: &InputDeviceCapabilitiesRef) -> WebInputEventResult {
-        MouseEventManagerDispatch::HandleMouseFocus(&*turn.Dispatcher(&self.frame_), result, capabilities)
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let manager = self.Manager();
+        let mut handled = WebInputEventResult::kNotHandled;
+        dispatcher.MouseFrame().WithFocusPorts(result, &mut |ports, hit| {
+            handled = manager.HandleMouseFocusWithPorts(ports, hit, Some(capabilities));
+        });
+        handled
     }
+    // Source: mouse_event_manager.cc:684-769
     pub fn HandleMousePressEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
-        MouseEventManagerDispatch::HandleMousePressEvent(&*turn.Dispatcher(&self.frame_), event)
+        self.RunDefault(turn, event, |manager, ports, hit| {
+            manager.HandleMousePressEventWithDefaultPorts(ports, hit)
+        })
     }
     // Source: mouse_event_manager.cc:671-678
     pub fn SetLastKnownMousePosition<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent) {
         self.state_.SetLastKnownMousePosition(event)
     }
+    // Source: mouse_event_manager.cc MouseEventManager::HandleSvgPanIfNeeded
     pub fn HandleSvgPanIfNeeded<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, release: bool) {
-        MouseEventManagerDispatch::HandleSvgPanIfNeeded(&*turn.Dispatcher(&self.frame_), release)
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        self.Manager()
+            .HandleSvgPanIfNeeded(dispatcher.MouseFrame().View(), release);
     }
     // Source: mouse_event_manager.cc:1248-1254
     pub fn ClearDragHeuristicState<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
         self.state_.ClearDragHeuristicState()
     }
+    // Source: mouse_event_manager.cc:818-939
     pub fn HandleMouseDraggedEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
-        MouseEventManagerDispatch::HandleMouseDraggedEvent(&*turn.Dispatcher(&self.frame_), event)
+        self.RunDefault(turn, event, |manager, ports, hit| {
+            manager.HandleMouseDraggedEventWithDefaultPorts(ports, hit)
+        })
     }
     // Source: mouse_event_manager.cc:1274-1276
     pub fn ReleaseMousePress<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
         self.state_.ReleaseMousePress()
     }
+    // Source: mouse_event_manager.cc:1205-1230
     pub fn HandleMouseReleaseEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
-        MouseEventManagerDispatch::HandleMouseReleaseEvent(&*turn.Dispatcher(&self.frame_), event)
+        self.RunDefault(turn, event, |manager, ports, hit| {
+            manager.HandleMouseReleaseEventWithDefaultPorts(ports, hit)
+        })
     }
     // Source: mouse_event_manager.cc:1256-1263
     pub fn HandleMouseReleaseEventUpdateStates<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
@@ -399,8 +663,19 @@ impl FrameMouseEventManager {
     pub fn SetMouseDownMayStartAutoscroll<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
         self.state_.SetMouseDownMayStartAutoscroll()
     }
+    // Source: mouse_event_manager.cc MouseEventManager::RecomputeMouseHoverStateIfNeeded
     pub fn RecomputeMouseHoverStateIfNeeded<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        MouseEventManagerDispatch::RecomputeMouseHoverStateIfNeeded(&*turn.Dispatcher(&self.frame_))
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let frame = dispatcher.MouseFrame();
+        let manager = self.Manager();
+        frame.WithDragPorts(&mut |ports| {
+            manager.RecomputeMouseHoverStateWithPorts(
+                frame.View(),
+                frame.Features(),
+                ports.drag,
+                dispatcher.Clock(),
+            )
+        });
     }
     // Source: mouse_event_manager.cc:432-435
     pub fn MarkHoverStateDirty<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
@@ -446,20 +721,63 @@ impl FrameKeyboardEventManager {
     pub fn IsHandlingKeyEvent<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
         self.state_.is_handling_key_event()
     }
+    /// Runs `run` on the frame's KeyboardEventManager for the input's turn:
+    /// the manager over the member's retained state and the frame's
+    /// interfaces lent for this call (keyboard_event_manager.cc:193-201).
+    fn With<'scope, T>(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        run: impl FnOnce(&KeyboardEventManager<'scope>, &dyn KeyboardEventManagerFrame<'scope>) -> T,
+    ) -> T {
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let frame = dispatcher.KeyboardFrame();
+        let manager = KeyboardEventManager::WithState(
+            frame.Frame(),
+            frame.ScrollManager(),
+            frame.KeycodeConverter(),
+            Rc::new(KeyboardStrings),
+            self.state_.clone(),
+        );
+        run(&manager, &*frame)
+    }
+    // Source: keyboard_event_manager.cc:203-224
     pub fn HandleAccessKey<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebKeyboardEvent) -> bool {
-        KeyboardEventManagerDispatch::HandleAccessKey(&*turn.Dispatcher(&self.frame_), event)
+        self.With(turn, |manager, _| manager.HandleAccessKey(event))
     }
+    // Source: keyboard_event_manager.cc:226-417. The key's keydown/keypress
+    // defaults run in Node::DefaultEventHandler, which calls the frame's
+    // EventHandler::DefaultKeyboardEventHandler directly (node.cc:3406-3413);
+    // the key's edit commands are pending for that one KeyEvent
+    // (web_frame_widget_impl.cc:4164-4185).
     pub fn KeyEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebKeyboardEvent) -> WebInputEventResult {
-        KeyboardEventManagerDispatch::KeyEvent(&*turn.Dispatcher(&self.frame_), event)
+        self.With(turn, |manager, frame| {
+            frame.SetEditCommandsForCurrentKey();
+            let result = manager.KeyEvent(event);
+            frame.ClearEditCommands();
+            result
+        })
     }
+    // Source: keyboard_event_manager.cc DefaultKeyboardEventHandler, with the
+    // mouse press node as the possibly focused node (event_handler.cc).
     pub fn DefaultKeyboardEventHandler<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef, mouse_press_node: Option<NodeRef>) {
-        KeyboardEventManagerDispatch::DefaultKeyboardEventHandler(&*turn.Dispatcher(&self.frame_), event, mouse_press_node)
+        self.With(turn, |manager, frame| {
+            let possible = mouse_press_node.and_then(|node| frame.KeyboardNode(&node));
+            manager.DefaultKeyboardEventHandlerWithFocusScope(
+                event,
+                possible.as_deref(),
+                &frame.FocusScope(),
+            )
+        })
     }
+    // Source: keyboard_event_manager.cc DefaultTabEventHandler
     pub fn DefaultTabEventHandler<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef) -> bool {
-        KeyboardEventManagerDispatch::DefaultTabEventHandler(&*turn.Dispatcher(&self.frame_), event)
+        self.With(turn, |manager, frame| {
+            manager.DefaultTabEventHandlerWithFocusScope(event, &frame.FocusScope())
+        })
     }
+    // Source: keyboard_event_manager.cc:419-424
     pub fn CapsLockStateMayHaveChanged<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        KeyboardEventManagerDispatch::CapsLockStateMayHaveChanged(&*turn.Dispatcher(&self.frame_))
+        self.With(turn, |manager, _| manager.CapsLockStateMayHaveChanged())
     }
 }
 
@@ -640,8 +958,31 @@ impl FramePointerEventManager {
 }
 
 impl FrameGestureManager {
+    /// Runs `run` on the frame's GestureManager for the input's turn: the
+    /// manager over the member's retained state and the frame's interfaces
+    /// lent for this call (gesture_manager.cc:62-77).
+    fn With<'scope>(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        run: &mut dyn FnMut(&GestureManager<'_, FrameGestureHit, ScrollManager>, &Rc<dyn GestureHitFrame>),
+    ) {
+        turn.Dispatcher(&self.frame_)
+            .GestureFrame()
+            .WithManagerPorts(&mut |ports| {
+                let manager = GestureManager::WithState(
+                    self.state_.clone(),
+                    ports.frame,
+                    ports.scroll,
+                    ports.mouse,
+                    ports.pointer,
+                    ports.selection,
+                );
+                run(&manager, &ports.hit)
+            })
+    }
+    // Source: gesture_manager.cc GestureManager::HandleTouchDragEnd
     pub fn HandleTouchDragEnd<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, operation_is_none: bool) {
-        GestureManagerDispatch::HandleTouchDragEnd(&*turn.Dispatcher(&self.frame_), event, operation_is_none)
+        self.With(turn, &mut |manager, _| manager.HandleTouchDragEnd(event, operation_is_none))
     }
     // Source: gesture_manager.cc GestureManager::GetPointerIdFromWebGestureEvent
     pub fn GetPointerIdFromWebGestureEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebGestureEvent) -> i32 {
@@ -671,8 +1012,17 @@ impl FrameGestureManager {
             turn.Dispatcher(&self.frame_).HasActiveElement(),
         )
     }
+    // Source: gesture_manager.cc GestureManager::HandleGestureEventInFrame
     pub fn HandleGestureEventInFrame<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &GestureEventWithHitTestResults<Hit>) -> WebInputEventResult {
-        GestureManagerDispatch::HandleGestureEventInFrame(&*turn.Dispatcher(&self.frame_), event)
+        let mut result = WebInputEventResult::kNotHandled;
+        self.With(turn, &mut |manager, hit| {
+            result = manager.HandleGestureEventInFrame(&GestureEventWithHitTestResults {
+                event: event.event.clone(),
+                location: event.location.clone(),
+                result: FrameGestureHit::new(event.result.clone(), hit.clone()),
+            })
+        });
+        result
     }
     // Source: gesture_manager.h GestureContextMenuDeferred
     pub fn GestureContextMenuDeferred<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
@@ -714,8 +1064,15 @@ impl FrameGestureTargeting {
     pub fn ContentFrameForOwner<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         turn.Frame(&self.frame_).ContentFrameForOwner(node)
     }
-    pub fn SubframeForActiveUnboundedElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, point: gfx::PointF) -> Option<UnboundedGestureTarget<'scope>> {
-        GestureTargetingDispatch::SubframeForActiveUnboundedElement(&*turn.Dispatcher(&self.frame_), point)
+    // Source: event_handler.cc GetTargetSubframeForActiveUnboundedElement
+    // (event_handler.cc:2146-2182): only under the UnboundedElement runtime
+    // feature, whose overlay owner Rechrom does not have yet.
+    pub fn SubframeForActiveUnboundedElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, _point: gfx::PointF) -> Option<UnboundedGestureTarget<'scope>> {
+        if foundation::RuntimeEnabledFeatures::UnboundedElementEnabled() {
+            turn.Dispatcher(&self.frame_)
+                .MissingSourceLeaf("EventHandler::GetTargetSubframeForActiveUnboundedElement");
+        }
+        None
     }
     // Source: event_handler.cc:1706-1749 (GetHitTestRectForAdjustment's scales).
     pub fn AdjustmentScales<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> (f32, f32, f32) {

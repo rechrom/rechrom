@@ -197,7 +197,7 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
         frame
             .completion
             .operations
-            .mouse_event_manager
+            .frame
             .ShowKeyboardContextMenu(
                 &frame.handler,
                 &*self.registry.upgrade().ok_or(InteractionError::DetachedFrame)?,

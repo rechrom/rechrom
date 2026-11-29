@@ -1,9 +1,8 @@
 //! The frame's dispatcher bound to one input, as core/input names it
-//! (`LocalFrameEventDispatch`): its DOM dispatch, the frame's pointer
-//! interfaces PointerEventManager's member is constructed over, and the
-//! operations EventHandler's manager members still run on the frame's facade
-//! dispatcher, which reach the frame's operation owners
-//! (`PageEventHandlerOperations`) with this input's binding.
+//! (`LocalFrameEventDispatch`): its DOM dispatch and the frame interfaces
+//! EventHandler's manager members are constructed over for one call
+//! (pointer, keyboard, selection, mouse and gesture), over the frame's
+//! facade owners (`PageEventHandlerOperations`) and this input's binding.
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -12,24 +11,14 @@ use crate::event_dispatch_unit::dispatcher::EventDispatcher;
 use crate::event_handling_unit::operations::gesture_input::event_handler_managers::PageEventHandlerOperations;
 use crate::event_handling_unit::operations::pointer_input::{PagePointerContext, PointerInputError};
 use crate::core::input::event_handler::{
-    gesture::UnboundedGestureTarget, HitTestResult as Hit,
-    LocalFrameDOMDispatch, LocalFrameEventDispatch, MouseEventWithHitTestResults, NodeRef,
+    LocalFrameDOMDispatch, LocalFrameEventDispatch, NodeRef,
 };
 use crate::core::input::event_handler_managers::*;
-use crate::core::input::gesture_manager::GestureEventWithHitTestResults;
-use foundation::gfx;
 use interaction_event_dispatch::core::{
-    clipboard::data_transfer::DragOperation,
     dom::events::event::{EventClock, EventRef, EventTargetRef},
     dom::events::event_dispatch_result::DispatchEventResult,
     dom::events::simulated_click_options::SimulatedClickCreationScope,
-    events::keyboard_event::KeyboardEventRef,
     events::simulated_event_util::RequiredSimulatedEventInput,
-    events::ui_event::InputDeviceCapabilitiesRef,
-};
-use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
-use interaction_input::public::common::input::{
-    web_keyboard_event::WebKeyboardEvent, web_mouse_event::WebMouseEvent,
 };
 
 /// One frame's dispatcher lent to one input's turn
@@ -74,7 +63,6 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
         &self.dispatcher
     }
 }
-impl<'scope> EventHandlerManagerDispatch<'scope> for BoundFrameDispatch<'scope> {}
 impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn PointerFrame(&self) -> Option<Rc<dyn PointerEventManagerFrame + '_>> {
         let errors = &self.operations.pointer_errors;
@@ -99,85 +87,19 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             sink: Some(errors),
         }))
     }
-}
-
-impl<'scope> SelectionControllerDispatch<'scope> for BoundFrameDispatch<'scope> {
-    fn InitializeSelectionState(&self) {
-        self.operations.selection_controller.InitializeSelectionState(&*self.registry)
+    fn KeyboardFrame(&self) -> Rc<dyn KeyboardEventManagerFrame<'scope> + '_> {
+        Rc::new(self.operations.keyboard_event_manager.Call(&*self.registry))
     }
-    fn NotifySelectionChanged(&self) {
-        self.operations.selection_controller.NotifySelectionChanged(&*self.registry)
+    fn SelectionFrame(&self) -> Rc<dyn SelectionControllerFrame + '_> {
+        Rc::new(self.operations.frame.Call(&*self.registry))
     }
-    fn HasExtendedSelection(&self) -> bool {
-        self.operations.selection_controller.HasExtendedSelection(&*self.registry)
+    fn MouseFrame(&self) -> Rc<dyn MouseEventManagerFrame + '_> {
+        Rc::new(self.operations.frame.Call(&*self.registry))
     }
-    fn PassMousePressEventToSubframe(&self, event: &MouseEventWithHitTestResults) {
-        self.operations.selection_controller.PassMousePressEventToSubframe(&*self.registry, event)
+    fn GestureFrame(&self) -> Rc<dyn GestureManagerFrame + '_> {
+        Rc::new(self.operations.frame.Call(&*self.registry))
     }
-}
-
-impl<'scope> MouseEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
-    fn DragSourceEndedAt(&self, event: &WebMouseEvent, operation: DragOperation) {
-        self.operations.mouse_event_manager.DragSourceEndedAt(&*self.registry, event, operation)
-    }
-    fn Clear(&self) {
-        self.operations.mouse_event_manager.Clear(&*self.registry)
-    }
-    fn UpdateSelectionForMouseDrag(&self) {
-        self.operations.mouse_event_manager.UpdateSelectionForMouseDrag(&*self.registry)
-    }
-    fn HandleMouseFocus(&self, result: &Hit, capabilities: &InputDeviceCapabilitiesRef) -> WebInputEventResult {
-        self.operations.mouse_event_manager.HandleMouseFocus(&*self.registry, result, capabilities)
-    }
-    fn HandleMousePressEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
-        self.operations.mouse_event_manager.HandleMousePressEvent(&*self.registry, event)
-    }
-    fn HandleSvgPanIfNeeded(&self, release: bool) {
-        self.operations.mouse_event_manager.HandleSvgPanIfNeeded(&*self.registry, release)
-    }
-    fn HandleMouseDraggedEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
-        self.operations.mouse_event_manager.HandleMouseDraggedEvent(&*self.registry, event)
-    }
-    fn HandleMouseReleaseEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
-        self.operations.mouse_event_manager.HandleMouseReleaseEvent(&*self.registry, event)
-    }
-    fn RecomputeMouseHoverStateIfNeeded(&self) {
-        self.operations.mouse_event_manager.RecomputeMouseHoverStateIfNeeded(&*self.registry)
+    fn MissingSourceLeaf(&self, leaf: &'static str) {
+        self.operations.gesture_targeting.Fault(leaf);
     }
 }
-
-impl<'scope> KeyboardEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
-    fn HandleAccessKey(&self, event: &WebKeyboardEvent) -> bool {
-        self.operations.keyboard_event_manager.HandleAccessKey(&*self.registry, event)
-    }
-    fn KeyEvent(&self, event: &WebKeyboardEvent) -> WebInputEventResult {
-        self.operations.keyboard_event_manager.KeyEvent(&*self.registry, event)
-    }
-    fn DefaultKeyboardEventHandler(&self, event: &KeyboardEventRef, mouse_press_node: Option<NodeRef>) {
-        self.operations.keyboard_event_manager.DefaultKeyboardEventHandler(&*self.registry, event, mouse_press_node)
-    }
-    fn DefaultTabEventHandler(&self, event: &KeyboardEventRef) -> bool {
-        self.operations.keyboard_event_manager.DefaultTabEventHandler(&*self.registry, event)
-    }
-    fn CapsLockStateMayHaveChanged(&self) {
-        self.operations.keyboard_event_manager.CapsLockStateMayHaveChanged(&*self.registry)
-    }
-}
-
-impl<'scope> GestureManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
-    fn HandleTouchDragEnd(&self, event: &WebMouseEvent, operation_is_none: bool) {
-        self.operations.gesture_manager.HandleTouchDragEnd(&*self.registry, event, operation_is_none)
-    }
-
-    fn HandleGestureEventInFrame(&self, event: &GestureEventWithHitTestResults<Hit>) -> WebInputEventResult {
-        self.operations.gesture_manager.HandleGestureEventInFrame(&*self.registry, event)
-    }
-}
-
-impl<'scope> GestureTargetingDispatch<'scope> for BoundFrameDispatch<'scope> {
-    fn SubframeForActiveUnboundedElement(&self, point: gfx::PointF) -> Option<UnboundedGestureTarget<'scope>> {
-        self.operations.gesture_targeting.SubframeForActiveUnboundedElement(&*self.registry, point)
-    }
-
-}
-

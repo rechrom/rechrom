@@ -41,9 +41,9 @@ use crate::{
     scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners,
 };
 use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
+use crate::core::input::event_handler_managers::KeyboardEventManagerFrame;
 use crate::core::input::keyboard_event_manager::{
-    KeyboardAccessKeyElement, KeyboardDocument, KeyboardEventManager, KeyboardEventManagerState,
-    KeyboardNode, KeyboardStringOperations,
+    KeyboardAccessKeyElement, KeyboardDocument, KeyboardNode,
 };
 
 /// Assembly ports retain the existing frame/editor/page controllers. A frame's
@@ -385,41 +385,6 @@ impl KeyboardAccessKeyElement for PageKeyboardAccessKeyElement<'_> {
     }
 }
 
-struct PageKeyboardStrings;
-impl KeyboardStringOperations for PageKeyboardStrings {
-    // Source: keyboard_event_manager.cc:214-216; foundation's ICU translation
-    // preserves expanding/contextual mappings and unpaired UTF-16 surrogates.
-    fn DeprecatedLower(&self, text: &[u16]) -> Vec<u16> {
-        foundation::String::from_utf16(text)
-            .DeprecatedLower()
-            .Span16()
-            .unwrap_or_default()
-            .to_vec()
-    }
-}
-
-/// Assemble once per EventHandler using its original retained state and the
-/// exact ScrollManager Rc from LocalFrameScrollOwners. All source services
-/// are required: no missing editor, focus, activation, close-watcher, keycode
-/// conversion or spatial-navigation owner silently becomes placeholder behavior.
-/// The caller retains this Rc and exposes its Weak alias to scroll services,
-/// avoiding a KeyboardEventManager -> ScrollManager -> frame -> manager cycle.
-// Source: keyboard_event_manager.h:39-46,75-86; .cc:193-201,203-699.
-pub fn CreatePageKeyboardEventManager<'scope>(
-    frame: Rc<dyn KeyboardFrame<'scope> + 'scope>,
-    scroll: Rc<ScrollManager>,
-    keycodes: Rc<dyn KeyboardManagerKeycodeConverter>,
-    state: Rc<KeyboardEventManagerState>,
-) -> Rc<KeyboardEventManager<'scope>> {
-    Rc::new(KeyboardEventManager::WithState(
-        frame,
-        scroll,
-        keycodes,
-        Rc::new(PageKeyboardStrings),
-        state,
-    ))
-}
-
 struct PageKeyboardDocumentServicesForDispatch<'listener, 'frame> {
     dispatcher: EventDispatcher<'listener, 'frame>,
     last_result: Rc<RefCell<PageDispatchEventResult>>,
@@ -589,44 +554,36 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
 type PendingEditCommands =
     Rc<RefCell<Vec<interaction_input::public::mojom::input::input_handler::EditCommand>>>;
 
-/// Blink's KeyboardEventManager member of EventHandler
-/// (keyboard_event_manager_), constructed once per frame over the frame's
-/// retained KeyboardEventManagerState. Each call binds the input's turn: the
-/// translated manager's frame, document and editor ports are lent over the
-/// frame's dispatcher for that call; key dispatch and defaults stay in
+/// The facade owner of the frame interfaces EventHandler's
+/// KeyboardEventManager member (keyboard_event_manager_) is constructed over,
+/// constructed once per frame: the KeyEvent's pending edit commands and the
+/// interfaces' failure sink. The member keeps the manager's retained
+/// KeyboardEventManagerState; key dispatch and defaults stay in
 /// KeyboardEventManager.
-pub struct PageKeyboardEventManagerOperations {
+pub struct PageKeyboardEventManagerFrameOwner {
     identity: Rc<()>,
-    owners: crate::event_handling_unit::source_input_managers::ResidentCursorOwners,
     edit_commands: PendingEditCommands,
     error: Rc<RefCell<Option<&'static str>>>,
 }
 
-/// One call of the member bound to the input's turn. It keeps the canonical
-/// document projection needed for the mouse-press fallback.
-struct KeyboardCall<'scope> {
+/// The frame's keyboard interfaces for one member call bound to the input's
+/// turn: the translated manager's frame, document and editor ports over the
+/// frame's dispatcher, and the canonical document projection the mouse-press
+/// fallback needs.
+pub(crate) struct KeyboardCall<'a, 'scope> {
+    turn: &'a dyn PageEventHandlerFrameRegistry<'scope>,
+    edit_commands: &'a PendingEditCommands,
     dispatcher: EventDispatcher<'scope, 'scope>,
-    manager: Rc<KeyboardEventManager<'scope>>,
+    frame: Rc<PageKeyboardFrameForDispatch<'scope, 'scope>>,
     document: Rc<PageKeyboardDocument<'scope>>,
+    scroll: Rc<ScrollManager>,
     nodes: Rc<crate::event_handling_unit::event_handler_frame::PageEventHandlerNodes>,
 }
 
-/// Clears the KeyEvent's pending edit commands when it returns.
-struct PendingEditCommandsScope<'a>(&'a PendingEditCommands);
-impl Drop for PendingEditCommandsScope<'_> {
-    fn drop(&mut self) {
-        self.0.borrow_mut().clear();
-    }
-}
-
-impl PageKeyboardEventManagerOperations {
-    pub(crate) fn new(
-        identity: Rc<()>,
-        owners: &crate::event_handling_unit::source_input_managers::ResidentCursorOwners,
-    ) -> Self {
+impl PageKeyboardEventManagerFrameOwner {
+    pub(crate) fn new(identity: Rc<()>) -> Self {
         Self {
             identity,
-            owners: owners.clone(),
             edit_commands: Default::default(),
             error: Rc::new(RefCell::new(None)),
         }
@@ -634,9 +591,11 @@ impl PageKeyboardEventManagerOperations {
     pub(crate) fn Finish(&self) -> Result<(), &'static str> {
         self.error.borrow_mut().take().map_or(Ok(()), Err)
     }
-    /// The translated manager over the frame's dispatcher for this call.
-    fn Call<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> KeyboardCall<'scope> {
-        let binding = turn;
+    /// The frame's keyboard interfaces over its dispatcher for this call.
+    pub(crate) fn Call<'a, 'scope>(
+        &'a self,
+        turn: &'a dyn PageEventHandlerFrameRegistry<'scope>,
+    ) -> KeyboardCall<'a, 'scope> {
         let services = crate::event_handling_unit::operations::gesture_input::event_handler_managers::FrameCallServices::Bind(
             turn,
             &self.identity,
@@ -649,7 +608,6 @@ impl PageKeyboardEventManagerOperations {
             .borrow()
             .clone()
             .expect("the input's turn binds the frame's ScrollManager");
-        let current_key = binding.CurrentKey();
         let targets = dispatcher.KeyboardTargets();
         let services_for_dispatch = Rc::new(PageKeyboardDocumentServicesForDispatch {
             dispatcher: dispatcher.clone(),
@@ -675,75 +633,51 @@ impl PageKeyboardEventManagerOperations {
             },
             effects: scroll.ScrollEffects(),
         });
-        let manager = CreatePageKeyboardEventManager(
-            frame,
-            scroll.ScrollManager(),
-            current_key
-                .map(|(host, web)| PageKeyboardKeycodeConverter::new(host, web))
-                .unwrap_or_else(|| Rc::new(PageKeyboardKeycodeConverter::default())),
-            self.owners.keyboard.clone(),
-        );
         KeyboardCall {
+            turn,
+            edit_commands: &self.edit_commands,
             dispatcher,
-            manager,
+            frame,
             document,
+            scroll: scroll.ScrollManager(),
             nodes: services.nodes,
         }
     }
 }
 
-impl PageKeyboardEventManagerOperations {
-    pub fn HandleAccessKey<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebKeyboardEvent) -> bool {
-        let c = self.Call(turn);
-        c.manager.HandleAccessKey(event)
+impl<'scope> KeyboardEventManagerFrame<'scope> for KeyboardCall<'_, 'scope> {
+    fn Frame(&self) -> Rc<dyn KeyboardFrame<'scope> + 'scope> {
+        self.frame.clone()
     }
-    // Source: keyboard_event_manager.cc:226-417. The key's keydown/keypress
-    // defaults run in Node::DefaultEventHandler, which calls the frame's
-    // EventHandler::DefaultKeyboardEventHandler directly (node.cc:3406-3413).
-    pub fn KeyEvent<'scope>(
+    fn ScrollManager(&self) -> Rc<ScrollManager> {
+        self.scroll.clone()
+    }
+    fn KeycodeConverter(&self) -> Rc<dyn KeyboardManagerKeycodeConverter> {
+        self.turn
+            .CurrentKey()
+            .map(|(host, web)| PageKeyboardKeycodeConverter::new(host, web))
+            .unwrap_or_else(|| Rc::new(PageKeyboardKeycodeConverter::default()))
+    }
+    fn KeyboardNode(
         &self,
-        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
-        event: &WebKeyboardEvent,
-    ) -> interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult {
-        *self.edit_commands.borrow_mut() = turn
+        node: &crate::core::input::event_handler::NodeRef,
+    ) -> Option<Rc<dyn KeyboardNode + 'scope>> {
+        self.document.Node(self.nodes.EventTarget(node)?)
+    }
+    fn FocusScope(&self) -> interaction_focus::core::page::focus_controller::FocusDispatchScope<'_> {
+        interaction_focus::core::page::focus_controller::FocusDispatchScope {
+            focus_events: Some(&self.dispatcher),
+            ..Default::default()
+        }
+    }
+    fn SetEditCommandsForCurrentKey(&self) {
+        *self.edit_commands.borrow_mut() = self
+            .turn
             .CurrentKey()
             .map(|(host, _)| host.edit_commands.clone())
             .unwrap_or_default();
-        let _pending = PendingEditCommandsScope(&self.edit_commands);
-        let c = self.Call(turn);
-        c.manager.KeyEvent(event)
     }
-    pub fn DefaultKeyboardEventHandler<'scope>(
-        &self,
-        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
-        event: &KeyboardEventRef,
-        mouse_press_node: Option<crate::core::input::event_handler::NodeRef>,
-    ) {
-        let c = self.Call(turn);
-        let possible = mouse_press_node
-            .and_then(|node| c.nodes.EventTarget(&node))
-            .and_then(|target| c.document.Node(target));
-        c.manager.DefaultKeyboardEventHandlerWithFocusScope(
-            event,
-            possible.as_deref(),
-            &interaction_focus::core::page::focus_controller::FocusDispatchScope {
-                focus_events: Some(&c.dispatcher),
-                ..Default::default()
-            },
-        );
-    }
-    pub fn DefaultTabEventHandler<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &KeyboardEventRef) -> bool {
-        let c = self.Call(turn);
-        c.manager.DefaultTabEventHandlerWithFocusScope(
-            event,
-            &interaction_focus::core::page::focus_controller::FocusDispatchScope {
-                focus_events: Some(&c.dispatcher),
-                ..Default::default()
-            },
-        )
-    }
-    pub fn CapsLockStateMayHaveChanged<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.Call(turn);
-        c.manager.CapsLockStateMayHaveChanged();
+    fn ClearEditCommands(&self) {
+        self.edit_commands.borrow_mut().clear();
     }
 }

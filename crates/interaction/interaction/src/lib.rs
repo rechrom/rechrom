@@ -82,6 +82,6 @@ pub mod cursor {
 pub use cursor::{Cursor, CursorType};
 
 pub use crate::event_handling_unit::keyboard_event_manager::{
-    CreatePageKeyboardEventManager, PageKeyboardDocument, PageKeyboardDocumentServices,
+    PageKeyboardDocument, PageKeyboardDocumentServices,
     PageKeyboardKeycodeConverter, PageKeyboardScrollNodes, PageKeyboardScrollNodesForPage,
 };

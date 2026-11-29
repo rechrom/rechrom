@@ -405,7 +405,7 @@ pub struct EventHandlerMembers {
 
 /// EventHandler's manager members (`event_handler_managers`).
 pub use super::event_handler_managers::{
-    EventHandlerManagerDispatch, EventHandlerManagers, FrameGestureManager, FrameGestureTargeting,
+    EventHandlerManagers, FrameGestureManager, FrameGestureTargeting,
     FrameKeyboardEventManager, FrameMouseEventManager, FramePointerEventManager,
     FrameSelectionController,
 };
@@ -948,18 +948,34 @@ pub trait LocalFrameDOMDispatch {
 }
 
 /// The frame's dispatcher bound to the current input: its DOM dispatch and
-/// the EventHandler manager operations that still run on it
-/// ([`EventHandlerManagerDispatch`]). Lent by [`EventHandlerTurn::Dispatcher`];
-/// never stored past the input.
-pub trait LocalFrameEventDispatch<'scope>:
-    LocalFrameDOMDispatch + EventHandlerManagerDispatch<'scope>
-{
+/// the frame interfaces each EventHandler manager member is constructed over
+/// for one call. Lent by [`EventHandlerTurn::Dispatcher`]; never stored past
+/// the input.
+pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// The frame's interfaces PointerEventManager is constructed over for
     /// this call (its DOM, frame environment, touch frame and mouse
     /// manager); None when the frame has no view to target.
     fn PointerFrame(
         &self,
     ) -> Option<Rc<dyn super::event_handler_managers::PointerEventManagerFrame + '_>>;
+    /// The frame's interfaces KeyboardEventManager is constructed over for
+    /// this call (keyboard_event_manager.cc:193-201).
+    fn KeyboardFrame(
+        &self,
+    ) -> Rc<dyn super::event_handler_managers::KeyboardEventManagerFrame<'scope> + '_>;
+    /// The frame's SelectionController for this call (event_handler.cc:278).
+    fn SelectionFrame(
+        &self,
+    ) -> Rc<dyn super::event_handler_managers::SelectionControllerFrame + '_>;
+    /// The frame's interfaces MouseEventManager is constructed over for this
+    /// call (mouse_event_manager.cc:120-133).
+    fn MouseFrame(&self) -> Rc<dyn super::event_handler_managers::MouseEventManagerFrame + '_>;
+    /// The frame's interfaces GestureManager is constructed over for this
+    /// call (gesture_manager.cc:62-77).
+    fn GestureFrame(&self) -> Rc<dyn super::event_handler_managers::GestureManagerFrame + '_>;
+    /// Records that a source leaf this call needs has no Rechrom owner; the
+    /// input fails at its end.
+    fn MissingSourceLeaf(&self, leaf: &'static str);
 }
 
 /// One input's borrows (Blink's call stack below WebFrameWidgetImpl::

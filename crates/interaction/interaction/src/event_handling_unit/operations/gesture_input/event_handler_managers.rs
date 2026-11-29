@@ -1,15 +1,16 @@
-//! The frame dispatcher's operations for EventHandler's SelectionController,
-//! MouseEventManager and GestureManager members (core/input/
-//! event_handler_managers.rs). Chromium: event_handler.cc:269-302,327-351,
-//! 856-1356,1689-1749,2470-2493,2583; mouse_event_manager.cc:135-157,
-//! 376-526,541-775,818-939,1130-1163,1256-1263; selection_controller.h:79-81,
-//! selection_controller.cc:1430-1524; gesture_manager.cc:79-835.
+//! The frame interfaces EventHandler's SelectionController, MouseEventManager
+//! and GestureManager members run their translated managers over (core/
+//! input/event_handler_managers.rs `SelectionControllerFrame`,
+//! `MouseEventManagerFrame`, `GestureManagerFrame`). Chromium:
+//! event_handler.cc:269-302; mouse_event_manager.cc:120-157,541-939;
+//! selection_controller.cc:1430-1524; gesture_manager.cc:62-835.
 //!
-//! The operation owners are constructed once per frame with its
-//! EventHandlingUnit entry and hold the frame's retained manager states. The
-//! members reach them through the input's turn (`EventHandlerTurn::
-//! Dispatcher`, the binding's `BoundFrameDispatch`), which binds the frame's
-//! dispatcher for that call only; no listener scope or Layout loan is
+//! The frame's state is constructed once per frame with its
+//! EventHandlingUnit entry and holds the frame's retained manager states. The
+//! input's turn (`EventHandlerTurn::Dispatcher`, the binding's
+//! `BoundFrameDispatch`) lends one [`InputCall`] per member call, which binds
+//! the frame's dispatcher, resident geometry, scroll controls and
+//! ScrollManager for that call only; no listener scope or Layout loan is
 //! retained. Infallible source interfaces record their first failure, which
 //! the turn drains through [`EventHandlerManagersFinish`] before returning an
 //! input result.
@@ -17,31 +18,31 @@ mod context_menu;
 mod gesture_targeting_binding;
 mod mouse_view;
 use super::super::*;
-use super::{Context, PageGestureHit, PointerBorrow, SelectionPorts};
+use super::{Context, PageGestureHitFrame, PointerBorrow, SelectionPorts};
 use crate::event_handling_unit::event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes};
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
     hit_testing_unit::pointer_hit_test::PagePointerGeometry,
     event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
+use interaction_input::public::common::input::{
+    web_mouse_event::WebMouseEvent, web_pointer_properties::PointF,
+};
 use crate::core::input::{
-    event_handler::{
-        HitTestResult as Hit,
-        MouseEventWithHitTestResults, NodeRef,
+    event_handler::{HitTestResult as Hit, NodeRef},
+    event_handler_managers::{
+        GestureHitFrame, GestureManagerFrame, GestureManagerPorts, MouseDefaultFramePorts,
+        MouseEventManagerFrame, SelectionControllerFrame,
     },
-    gesture_manager::{GestureEventWithHitTestResults, GestureManager},
-    mouse_event_manager::MouseEventManager,
-    pointer_event_manager::{PointerEventManager, PointerMouseManager},
+    mouse_event_manager::{
+        MouseDragPort, MouseDragTransactionPorts, MouseFeatures, MouseFocusHitTest,
+        MouseFocusPorts,
+    },
+    pointer_event_manager::PointerEventManager,
 };
 pub use gesture_targeting_binding::PageGestureTargetingOperations;
-use interaction_event_dispatch::core::{
-    clipboard::data_transfer::DragOperation, events::ui_event::InputDeviceCapabilitiesRef,
-    input::event_handling_util::WebInputEventResult,
-};
-use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
-use interaction_input::public::common::input::{
-    web_gesture_event::WebGestureEvent, web_mouse_event::WebMouseEvent,
-    web_pointer_properties::PointF,
+use interaction_editing::core::editing::selection_controller::{
+    PreparedSelectionGeometry, SelectionControllerEntry,
 };
 use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 use crate::native_interaction::InteractionError;
@@ -71,9 +72,10 @@ impl InputErrors {
     }
 }
 
-/// The frame's identity and retained manager states, shared by its
-/// SelectionController, MouseEventManager and GestureManager members (they
-/// share one failure sink, as their source calls interleave).
+/// The frame's identity and retained manager states, shared by the frame
+/// interfaces of its SelectionController, MouseEventManager and
+/// GestureManager members (they share one failure sink, as their source
+/// calls interleave).
 pub(crate) struct FrameManagerState {
     pub(crate) identity: Rc<()>,
     pub(crate) owners: ResidentCursorOwners,
@@ -121,7 +123,8 @@ impl<'scope> FrameCallServices<'scope> {
 }
 
 impl FrameManagerState {
-    fn Call<'a, 'scope>(&'a self, turn: &'a dyn PageEventHandlerFrameRegistry<'scope>) -> InputCall<'a, 'scope> {
+    /// The frame's interfaces for one member call of the input's turn.
+    pub(crate) fn Call<'a, 'scope>(&'a self, turn: &'a dyn PageEventHandlerFrameRegistry<'scope>) -> InputCall<'a, 'scope> {
         let services = FrameCallServices::Bind(turn, &self.identity);
         debug_assert!(Rc::ptr_eq(
             &self.owners.selection,
@@ -151,44 +154,33 @@ impl FrameManagerState {
     }
 }
 
-/// The dispatcher's operations for the SelectionController member.
-pub struct PageSelectionControllerOperations(Rc<FrameManagerState>);
-/// The dispatcher's operations for the MouseEventManager member.
-pub struct PageMouseEventManagerOperations(Rc<FrameManagerState>);
-/// The dispatcher's operations for the GestureManager member.
-pub struct PageGestureManagerOperations(Rc<FrameManagerState>);
-
-/// The frame dispatcher's operations for EventHandler's members, constructed
-/// once per frame over the frame's retained manager states.
+/// The frame's facade owners of EventHandler's members, constructed once per
+/// frame over the frame's retained manager states: the shared frame state of
+/// the SelectionController, MouseEventManager and GestureManager interfaces,
+/// the KeyboardEventManager interfaces' owner and the failure sinks.
 pub(crate) struct PageEventHandlerOperations {
-    pub(crate) selection_controller: PageSelectionControllerOperations,
-    pub(crate) mouse_event_manager: PageMouseEventManagerOperations,
+    pub(crate) frame: Rc<FrameManagerState>,
     pub(crate) keyboard_event_manager:
-        crate::event_handling_unit::keyboard_event_manager::PageKeyboardEventManagerOperations,
+        crate::event_handling_unit::keyboard_event_manager::PageKeyboardEventManagerFrameOwner,
     /// The failure sink of the frame's pointer interfaces lent to the
     /// PointerEventManager member (`BoundFrameDispatch::PointerFrame`).
     pub(crate) pointer_errors: InputErrors,
-    pub(crate) gesture_manager: PageGestureManagerOperations,
     pub(crate) gesture_targeting: PageGestureTargetingOperations,
 }
 
 impl PageEventHandlerOperations {
     pub(crate) fn new(identity: Rc<()>, owners: &ResidentCursorOwners) -> Self {
-        let shared = Rc::new(FrameManagerState {
-            identity: identity.clone(),
-            owners: owners.clone(),
-            errors: InputErrors::default(),
-        });
         Self {
-            selection_controller: PageSelectionControllerOperations(shared.clone()),
-            mouse_event_manager: PageMouseEventManagerOperations(shared.clone()),
+            frame: Rc::new(FrameManagerState {
+                identity: identity.clone(),
+                owners: owners.clone(),
+                errors: InputErrors::default(),
+            }),
             keyboard_event_manager:
-                crate::event_handling_unit::keyboard_event_manager::PageKeyboardEventManagerOperations::new(
-                    identity.clone(),
-                    owners,
+                crate::event_handling_unit::keyboard_event_manager::PageKeyboardEventManagerFrameOwner::new(
+                    identity,
                 ),
             pointer_errors: InputErrors::default(),
-            gesture_manager: PageGestureManagerOperations(shared),
             gesture_targeting: PageGestureTargetingOperations::default(),
         }
     }
@@ -199,7 +191,7 @@ impl PageEventHandlerOperations {
 pub(crate) fn EventHandlerManagersFinish(
     operations: &PageEventHandlerOperations,
 ) -> Result<(), InteractionError> {
-    let shared = operations.mouse_event_manager.0.errors.Finish();
+    let shared = operations.frame.errors.Finish();
     let pointer = operations.pointer_errors.Finish();
     let targeting = operations.gesture_targeting.Finish();
     let keyboard = operations.keyboard_event_manager.Finish();
@@ -210,8 +202,8 @@ pub(crate) fn EventHandlerManagersFinish(
     keyboard.map_err(|error| InteractionError::SourceInput(error.into()))
 }
 
-/// One call of a frame manager member bound to the input's turn.
-struct InputCall<'a, 'scope> {
+/// The frame's interfaces for one member call bound to the input's turn.
+pub(crate) struct InputCall<'a, 'scope> {
     dispatcher: EventDispatcher<'scope, 'scope>,
     owners: &'a ResidentCursorOwners,
     nodes: Rc<PageEventHandlerNodes>,
@@ -296,15 +288,110 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
             Ok(value)
         })
     }
-    fn WithGesture<T>(
+}
+
+impl SelectionControllerFrame for InputCall<'_, '_> {
+    fn WithController(
         &self,
-        rejected: T,
-        run: impl FnOnce(
-            &GestureManager<'_, PageGestureHit, ScrollManager>,
-            &Context<'_, '_, '_, '_>,
-        ) -> T,
-    ) -> T {
-        self.WithPointer(rejected, |pointer, ctx| {
+        run: &mut dyn FnMut(&dyn SelectionControllerEntry<Hit>, &dyn PreparedSelectionGeometry),
+    ) {
+        self.WithSelection((), |selection| run(&selection.Controller(), selection.as_ref()));
+    }
+    fn ActivateFocusedTextControlSelection(&self) {
+        if self.errors.Failed() {
+            return;
+        }
+        self.dispatcher
+            .FrameSelection()
+            .ActivateFocusedTextControlSelection(self.dispatcher.units.state.borrow().focused_node_id);
+    }
+}
+
+impl MouseEventManagerFrame for InputCall<'_, '_> {
+    fn View(&self) -> &dyn MouseFrameViewPort {
+        &self.view
+    }
+    fn Features(&self) -> &dyn MouseFeatures {
+        &self.features
+    }
+    fn WithDragPorts(
+        &self,
+        run: &mut dyn FnMut(&MouseDragTransactionPorts<'_, dyn MouseDragPort + '_>),
+    ) {
+        self.WithPointer((), |_, pointer| {
+            let drag = mouse_drag::PageMouseDrag { pointer };
+            let ports = drag.Ports();
+            run(&MouseDragTransactionPorts {
+                nodes: ports.nodes,
+                dispatch: ports.dispatch,
+                view: ports.view,
+                selection: ports.selection,
+                drag: ports.drag as &dyn MouseDragPort,
+                suppress_pointer_stream_after_drag: ports.suppress_pointer_stream_after_drag,
+            });
+            Ok(())
+        });
+    }
+    fn DragEnded(&self) {
+        self.owners.drag.DragEnded();
+    }
+    fn WithFocusPorts(
+        &self,
+        result: &Hit,
+        run: &mut dyn FnMut(&MouseFocusPorts<'_>, &dyn MouseFocusHitTest),
+    ) {
+        self.Run((), || {
+            if self.dispatcher.units.focus.focus_navigation.borrow().is_none() {
+                return Err(PointerInputError::SourceLeaf(
+                    "FocusController LocalFrame owner",
+                ));
+            }
+            let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
+                self.dispatcher.document.clone(),
+                self.dispatcher.targets.clone(),
+                self.dispatcher.units.state.clone(),
+                self.dispatcher.units.editing.editor.clone(),
+                self.dispatcher.units.editing.selections.clone(),
+                self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone(),
+                self.dispatcher.focus_services.clone(),
+                Rc::new(|| {
+                    if let Err(error) = self.dispatcher.FocusNativeDocumentView() {
+                        self.Fault(error);
+                    }
+                }),
+                Rc::new(self.dispatcher.clone()),
+            );
+            let frame_view_scrollbar = match result.GetScrollbar() {
+                None => false,
+                Some(scrollbar) => {
+                    let owner = scrollbar.NativeScrollbarOwner().ok_or(
+                        PointerInputError::SourceLeaf("HitTestResult native scrollbar owner"),
+                    )?;
+                    // The result roots this exact native owner for the query.
+                    let native = unsafe { owner.Get().as_ref() }
+                        .ok_or(PointerInputError::DetachedTarget)?;
+                    native
+                        .InputScrollState()
+                        .ok_or(PointerInputError::SourceLeaf("Scrollbar::GetLayoutBox"))?
+                        .is_layout_view
+                }
+            };
+            let hit = crate::event_handling_unit::mouse_focus::PageMouseFocusHit {
+                over_scrollbar: result.GetScrollbar().is_some(),
+                frame_view_scrollbar,
+            };
+            run(&ports.Ports(), &hit);
+            Ok(())
+        });
+    }
+    fn WithDefaultPorts<'h>(&self, run: &mut dyn FnMut(&dyn MouseDefaultFramePorts<'h>)) {
+        self.Run((), || self.Defaults().WithPorts(run));
+    }
+}
+
+impl GestureManagerFrame for InputCall<'_, '_> {
+    fn WithManagerPorts(&self, run: &mut dyn FnMut(GestureManagerPorts<'_>)) {
+        self.WithPointer((), |pointer, ctx| {
             let context = Rc::new(Context {
                 pointer: ctx,
                 errors: Default::default(),
@@ -313,234 +400,32 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
                 &self.dispatcher,
                 self.geometry.clone(),
             ));
-            let gesture = GestureManager::WithState(
-                self.owners.gesture.clone(),
-                context.clone(),
-                self.scroll.clone(),
-                context.clone(),
-                Rc::new(PointerBorrow(pointer)),
-                Rc::new(SelectionPorts {
+            let hit: Rc<dyn GestureHitFrame> = Rc::new(PageGestureHitFrame {
+                document: self.dispatcher.document.clone(),
+                targets: self.dispatcher.targets.clone(),
+                controls: self.controls.clone(),
+                error: context.errors.clone(),
+            });
+            run(GestureManagerPorts {
+                frame: context.clone(),
+                scroll: self.scroll.clone(),
+                mouse: context.clone(),
+                pointer: Rc::new(PointerBorrow(pointer)),
+                selection: Rc::new(SelectionPorts {
                     selection: selection.clone(),
                     errors: context.errors.clone(),
                     pointer_error: &ctx.error,
                     defaults: self.Defaults(),
                 }),
-            );
-            let value = run(&gesture, context.as_ref());
+                hit,
+            });
             if let Some(error) = selection.TakeError() {
                 return Err(PointerInputError::GestureSelection(format!("{error:?}")));
             }
             if let Some(error) = context.errors.borrow_mut().take() {
                 return Err(error);
             }
-            Ok(value)
-        })
-    }
-    fn Target(&self, node: &NodeRef) -> Option<EventTargetRef> {
-        let target = self.nodes.EventTarget(node);
-        if target.is_none() {
-            self.Fault(PointerInputError::DetachedTarget);
-        }
-        target
-    }
-    fn Mouse(&self) -> MouseEventManager {
-        MouseEventManager::WithState(self.owners.mouse.clone())
-    }
-}
-
-
-impl PageSelectionControllerOperations {
-    pub fn InitializeSelectionState<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.WithSelection((), |s| s.Controller().InitializeSelectionState());
-    }
-    pub fn NotifySelectionChanged<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.WithSelection((), |s| s.Controller().NotifySelectionChanged());
-    }
-    pub fn HasExtendedSelection<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> bool {
-        let c = self.0.Call(turn);
-        c.WithSelection(false, |s| s.Controller().HasExtendedSelection())
-    }
-    pub fn PassMousePressEventToSubframe<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &MouseEventWithHitTestResults) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.Defaults()
-                .PassPressToSubframe(&event.event, &event.result)
-        });
-    }
-}
-
-impl PageMouseEventManagerOperations {
-    pub fn DragSourceEndedAt<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebMouseEvent, operation: DragOperation) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            mouse_drag::EndDrag(
-                &c.dispatcher,
-                &c.owners,
-                c.geometry.clone(),
-                c.controls.clone(),
-                event,
-                operation,
-            )
-        });
-    }
-    pub fn Clear<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.WithPointer((), |_, pointer| {
-            let drag = mouse_drag::PageMouseDrag { pointer };
-            c.Mouse().ClearWithDragPorts(&drag.Ports());
             Ok(())
         });
-    }
-    pub fn UpdateSelectionForMouseDrag<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.WithSelection((), |s| {
-            let point = c.owners.mouse.LastKnownMousePositionInRootFrame();
-            s.Controller().UpdateSelectionForMouseDragInRootFrame(
-                (point.x() as f64, point.y() as f64),
-                c.view.HasView(),
-                s.as_ref(),
-            );
-        });
-    }
-    pub fn HandleMouseFocus<'scope>(
-        &self,
-        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
-        result: &Hit,
-        capabilities: &InputDeviceCapabilitiesRef,
-    ) -> WebInputEventResult {
-        let c = self.0.Call(turn);
-        c.Run(WebInputEventResult::kNotHandled, || {
-            if c.dispatcher.units.focus.focus_navigation.borrow().is_none() {
-                return Err(PointerInputError::SourceLeaf(
-                    "FocusController LocalFrame owner",
-                ));
-            }
-            let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
-                c.dispatcher.document.clone(),
-                c.dispatcher.targets.clone(),
-                c.dispatcher.units.state.clone(),
-                c.dispatcher.units.editing.editor.clone(),
-                c.dispatcher.units.editing.selections.clone(),
-                c.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone(),
-                c.dispatcher.focus_services.clone(),
-                Rc::new(|| {
-                    if let Err(error) = c.dispatcher.FocusNativeDocumentView() {
-                        c.Fault(error);
-                    }
-                }),
-                Rc::new(c.dispatcher.clone()),
-            );
-            let frame_view_scrollbar =
-                match result.GetScrollbar() {
-                    None => false,
-                    Some(scrollbar) => {
-                        let owner = scrollbar.NativeScrollbarOwner().ok_or(
-                            PointerInputError::SourceLeaf("HitTestResult native scrollbar owner"),
-                        )?;
-                        // The result roots this exact native owner for the query.
-                        let native = unsafe { owner.Get().as_ref() }
-                            .ok_or(PointerInputError::DetachedTarget)?;
-                        native
-                            .InputScrollState()
-                            .ok_or(PointerInputError::SourceLeaf("Scrollbar::GetLayoutBox"))?
-                            .is_layout_view
-                    }
-                };
-            let hit = crate::event_handling_unit::mouse_focus::PageMouseFocusHit {
-                over_scrollbar: result.GetScrollbar().is_some(),
-                frame_view_scrollbar,
-            };
-            Ok(crate::event_handling_unit::mouse_focus::HandleMouseFocus(
-                &c.owners.mouse,
-                &ports,
-                &hit,
-                Some(capabilities),
-            ))
-        })
-    }
-    pub fn HandleMousePressEvent<'scope>(
-        &self,
-        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
-        event: &MouseEventWithHitTestResults,
-    ) -> WebInputEventResult {
-        let c = self.0.Call(turn);
-        c.Run(WebInputEventResult::kNotHandled, || {
-            c.Defaults()
-                .Press(&event.event, &event.location, &event.result)
-        })
-    }
-    pub fn HandleSvgPanIfNeeded<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, release: bool) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.Mouse()
-                .HandleSvgPanIfNeeded(&c.view, release);
-            Ok(())
-        });
-    }
-    pub fn HandleMouseDraggedEvent<'scope>(
-        &self,
-        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
-        event: &MouseEventWithHitTestResults,
-    ) -> WebInputEventResult {
-        let c = self.0.Call(turn);
-        c.Run(WebInputEventResult::kNotHandled, || {
-            c.Defaults()
-                .Drag(&event.event, &event.location, &event.result)
-        })
-    }
-    pub fn HandleMouseReleaseEvent<'scope>(
-        &self,
-        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
-        event: &MouseEventWithHitTestResults,
-    ) -> WebInputEventResult {
-        let c = self.0.Call(turn);
-        c.Run(WebInputEventResult::kNotHandled, || {
-            c.Defaults()
-                .Release(&event.event, &event.location, &event.result)
-        })
-    }
-    pub fn RecomputeMouseHoverStateIfNeeded<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.WithPointer((), |_, pointer| {
-            let drag = mouse_drag::PageMouseDrag { pointer };
-            c.Mouse().RecomputeMouseHoverStateWithPorts(
-                &c.view,
-                &c.features,
-                &drag,
-                c.dispatcher.units.event_dispatch.clock.as_ref(),
-            );
-            Ok(())
-        });
-    }
-}
-impl PageGestureManagerOperations {
-    pub fn HandleTouchDragEnd<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebMouseEvent, operation_is_none: bool) {
-        let c = self.0.Call(turn);
-        c.WithGesture((), |manager, _| {
-            manager.HandleTouchDragEnd(event, operation_is_none)
-        });
-    }
-
-    pub fn HandleGestureEventInFrame<'scope>(
-        &self,
-        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
-        event: &GestureEventWithHitTestResults<Hit>,
-    ) -> WebInputEventResult {
-        let c = self.0.Call(turn);
-        c.WithGesture(WebInputEventResult::kNotHandled, |manager, context| {
-            manager.HandleGestureEventInFrame(&GestureEventWithHitTestResults {
-                event: event.event.clone(),
-                location: event.location.clone(),
-                result: PageGestureHit {
-                    result: event.result.clone(),
-                    document: c.dispatcher.document.clone(),
-                    targets: c.dispatcher.targets.clone(),
-                    controls: c.controls.clone(),
-                    error: context.errors.clone(),
-                },
-            })
-        })
     }
 }

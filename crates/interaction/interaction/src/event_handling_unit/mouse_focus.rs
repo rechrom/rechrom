@@ -364,6 +364,18 @@ impl MouseFocusHitTest for PageMouseFocusHit {
     }
 }
 
+impl PageMouseFocus<'_> {
+    /// The frame's focus owners MouseEventManager::HandleMouseFocus runs over.
+    pub(crate) fn Ports(&self) -> MouseFocusPorts<'_> {
+        MouseFocusPorts {
+            page: self,
+            focus: self,
+            selection: self,
+            features: self,
+        }
+    }
+}
+
 pub(crate) fn HandleMouseFocus(
     mouse: &Rc<MouseEventManagerState>,
     ports: &PageMouseFocus<'_>,
@@ -371,12 +383,7 @@ pub(crate) fn HandleMouseFocus(
     capabilities: Option<&InputDeviceCapabilitiesRef>,
 ) -> WebInputEventResult {
     MouseEventManager::WithState(mouse.clone()).HandleMouseFocusWithPorts(
-        &MouseFocusPorts {
-            page: ports,
-            focus: ports,
-            selection: ports,
-            features: ports,
-        },
+        &ports.Ports(),
         hit,
         capabilities,
     )

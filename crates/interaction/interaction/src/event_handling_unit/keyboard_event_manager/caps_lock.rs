@@ -32,7 +32,7 @@ impl PasswordCapsLockContext for Context<'_> {
                 self.0.CurrentKeyboardModifiers()
             }
         }
-        KeyboardEventManager::CurrentCapsLockState(&Platform(self.host))
+        crate::core::input::keyboard_event_manager::KeyboardEventManager::CurrentCapsLockState(&Platform(self.host))
     }
     fn ShouldDrawCapsLockIndicator(&self) -> bool {
         let owner = self.document.borrow();

@@ -138,16 +138,19 @@ impl GestureTargetState {
         }
     }
 }
-#[derive(Clone)]
-pub(crate) struct PageGestureHit {
-    pub(crate) result: PointerHitResult,
-    document: InteractionDocument,
-    targets: Rc<DomEventTargets>,
-    controls: Rc<PagePointerScrollControlOwners>,
-    error: Rc<RefCell<Option<PointerInputError>>>,
+/// GestureManager's hit-test result (core `FrameGestureHit`) over this
+/// frame's resolution.
+pub(crate) type PageGestureHit = crate::core::input::event_handler_managers::FrameGestureHit;
+/// The frame's resolution of a gesture HitTestResult: its nodes as the
+/// frame Document's EventTargets and its scrollbar's gesture handling.
+pub(crate) struct PageGestureHitFrame {
+    pub(crate) document: InteractionDocument,
+    pub(crate) targets: Rc<DomEventTargets>,
+    pub(crate) controls: Rc<PagePointerScrollControlOwners>,
+    pub(crate) error: Rc<RefCell<Option<PointerInputError>>>,
 }
-impl PageGestureHit {
-    fn Resolve(
+impl crate::core::input::event_handler_managers::GestureHitFrame for PageGestureHitFrame {
+    fn EventTarget(
         &self,
         node: Option<&interaction_hit_testing::core::layout::hit_test_result::NodeRef>,
     ) -> Option<EventTargetRef> {
@@ -166,26 +169,12 @@ impl PageGestureHit {
         }
         self.targets.TargetFromBorrowedDocument(document, id)
     }
-}
-impl GestureHitResult for PageGestureHit {
-    fn InnerNode(&self) -> Option<EventTargetRef> {
-        self.Resolve(self.result.InnerNode())
-    }
-    fn InnerElement(&self) -> Option<EventTargetRef> {
-        self.Resolve(self.result.InnerElement())
-    }
-    fn InnerPossiblyPseudoElement(&self) -> Option<EventTargetRef> {
-        self.Resolve(self.result.InnerPossiblyPseudoElement())
-    }
-    fn InnerPossiblyPseudoNode(&self) -> Option<EventTargetRef> {
-        self.Resolve(self.result.InnerPossiblyPseudoNode())
-    }
-    fn HasScrollbar(&self) -> bool {
-        self.result.GetScrollbar().is_some()
-    }
-    fn HandleScrollbarGestureTapOrPress(&self, event: &WebGestureEvent) -> bool {
-        let Some(owner) = self
-            .result
+    fn HandleScrollbarGestureTapOrPress(
+        &self,
+        result: &PointerHitResult,
+        event: &WebGestureEvent,
+    ) -> bool {
+        let Some(owner) = result
             .GetScrollbar()
             .and_then(|s| s.NativeScrollbarOwner())
             .cloned()
@@ -203,21 +192,6 @@ impl GestureHitResult for PageGestureHit {
                 false
             }
         }
-    }
-    fn SetToShadowHostIfInUAShadowRoot(&mut self) {
-        self.result.SetToShadowHostIfInUAShadowRoot();
-    }
-    fn HasURLElement(&self) -> bool {
-        self.result.URLElement().is_some()
-    }
-    fn HasImageURL(&self) -> bool {
-        self.result.AbsoluteImageURL().is_some()
-    }
-    fn HasMediaURL(&self) -> bool {
-        self.result.AbsoluteMediaURL().is_some()
-    }
-    fn HasInnerNodeFrame(&self) -> bool {
-        self.result.InnerNodeFrame().is_some()
     }
 }
 struct Context<'scope, 'call, 'listener, 'frame> {
@@ -241,13 +215,15 @@ impl Context<'_, '_, '_, '_> {
                 PointerHitResult::default()
             }
         };
-        PageGestureHit {
+        PageGestureHit::new(
             result,
-            document: self.pointer.dispatcher.document.clone(),
-            targets: self.pointer.dispatcher.targets.clone(),
-            controls: self.pointer.controls.clone(),
-            error: self.errors.clone(),
-        }
+            Rc::new(PageGestureHitFrame {
+                document: self.pointer.dispatcher.document.clone(),
+                targets: self.pointer.dispatcher.targets.clone(),
+                controls: self.pointer.controls.clone(),
+                error: self.errors.clone(),
+            }),
+        )
     }
     fn Record(&self, result: DispatchEventResult) -> WebInputEventResult {
         self.pointer.result.set(Some(result));
