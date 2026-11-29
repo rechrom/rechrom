@@ -928,6 +928,12 @@ pub trait LocalFrameDOMDispatch {
     ) -> Result<(), interaction_event_dispatch::core::events::simulated_event_util::RequiredSimulatedEventInput>;
     /// The frame's event clock (Event::Create's platform time stamp).
     fn Clock(&self) -> &dyn interaction_event_dispatch::core::dom::events::event::EventClock;
+    /// LocalFrame::GetDocument(): the frame's live Document with its Nodes'
+    /// EventTargets (Blink's Node is its own EventTarget), which the managers
+    /// read directly.
+    fn GetDocument(
+        &self,
+    ) -> Rc<interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets>;
     /// The EventTarget a node of the frame's Document is dispatched as
     /// (Blink's Node is its own EventTarget); None for another Document's
     /// node.

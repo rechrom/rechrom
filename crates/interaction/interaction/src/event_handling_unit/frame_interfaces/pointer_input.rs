@@ -93,26 +93,7 @@ impl<'a, 'listener, 'frame> PagePointerContext<'a, 'listener, 'frame> {
         node: &EventTargetRef,
         read: impl FnOnce(&dom::Document, usize) -> T,
     ) -> Option<T> {
-        let owner = self.dispatcher.document.borrow();
-        let document = owner.GetDocument();
-        if self.dispatcher.targets.OwnerDocumentHandle(node) != Some(document.RootHandle()) {
-            return None;
-        }
-        let id = self.dispatcher.targets.NodeId(node)?;
-        let index = if id == 0 {
-            document.Root()
-        } else {
-            document.FindNodeById(id)?
-        };
-        Some(read(document, index))
-    }
-    pub(crate) fn Related(
-        &self,
-        node: &EventTargetRef,
-        read: impl FnOnce(&dom::Document, usize) -> Option<usize>,
-    ) -> Option<EventTargetRef> {
-        let id = self.Read(node, |d, i| read(d, i).map(|i| d.Node(i).Id()))??;
-        self.dispatcher.targets.ResolveTarget(id)
+        self.dispatcher.targets.ReadNode(node, read)
     }
     pub(crate) fn Boundary(&self) -> PageBoundaryDOM<'_> {
         PageBoundaryDOM {
@@ -703,32 +684,6 @@ impl TouchEventEnvironment for PagePointerContext<'_, '_, '_> {
     ) -> Option<EventTargetRef> {
         self.HitTestTouchPointer(event).target_element
     }
-    fn IsTextNode(&self, node: &EventTargetRef) -> bool {
-        self.Read(node, |d, i| {
-            d.Node(i).Type() == dom::persistent_document::DOMNodeType::kText
-        })
-        .unwrap_or(false)
-    }
-    fn FlatTreeParent(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
-        self.Related(node, |d, i| d.FlatTreeParent(i))
-    }
-    fn IsElement(&self, node: &EventTargetRef) -> bool {
-        PointerEventDOMPort::IsElement(self, node)
-    }
-    fn IsPseudoElement(&self, node: &EventTargetRef) -> bool {
-        self.Read(node, |d, i| d.PseudoElementFacts(i).is_some())
-            .unwrap_or(false)
-    }
-    fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
-        PointerEventDOMPort::ParentOrShadowHostElement(self, node)
-    }
-    fn IsShadowIncludingInclusiveAncestorOf(
-        &self,
-        a: &EventTargetRef,
-        node: &EventTargetRef,
-    ) -> bool {
-        PointerEventDOMPort::IsShadowIncludingInclusiveAncestorOf(self, a, node)
-    }
     fn IsVerticalScrollEnforced(&self, _: &EventTargetRef) -> bool {
         // Same source field default as PageWheelDocumentQuery. No host policy
         // currently enables Document's vertical-scroll enforcement.
@@ -828,6 +783,7 @@ impl EventDispatcher<'_, '_> {
         let touch = Rc::new(TouchEventManager::WithState(
             owners.touch.clone(),
             context.clone(),
+            self.targets.clone(),
         ));
         let manager = PointerEventManager::WithState(
             owners.pointer.clone(),

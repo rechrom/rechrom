@@ -22,6 +22,7 @@ use interaction_event_dispatch::core::{
         ui_event::AbstractViewRef,
     },
 };
+use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 use interaction_hit_testing::core::layout::{
     hit_test_location::HitTestLocation, hit_test_request::RequestType,
 };
@@ -153,8 +154,6 @@ pub trait GestureFrame<R> {
     fn RootHasView(&self) -> bool;
     fn UpdateInnerNodeFrameLifecycleExceptPaint(&self, result: &R);
     fn IsOverSharedHighlight(&self, result: &R) -> bool;
-    fn DomTreeVersion(&self) -> u64;
-    fn StyleVersion(&self) -> u64;
     fn ViewForNode(&self, target: &EventTargetRef) -> Option<AbstractViewRef>;
     fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
     fn NotifyUserActivation(&self, node: Option<&EventTargetRef>);
@@ -165,14 +164,11 @@ pub trait GestureFrame<R> {
         node: &EventTargetRef,
         other: &EventTargetRef,
     ) -> Option<EventTargetRef>;
-    fn AsElement(&self, node: Option<EventTargetRef>) -> Option<EventTargetRef>;
     fn ClientCoordinates(&self, event: &WebMouseEvent) -> (f64, f64);
     fn RegisterTapEvent(&self, node: &EventTargetRef);
     fn SendContextMenuEvent(&self, event: &WebMouseEvent) -> WebInputEventResult;
     fn SendContextMenuEventInAllowedScope(&self, event: &WebMouseEvent);
     fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
-    fn IsTextNode(&self, node: &EventTargetRef) -> bool;
-    fn IsContentEditable(&self, node: &EventTargetRef) -> bool;
     fn IsInsideFocusableElementOrARIAWidget(&self, node: &EventTargetRef) -> bool;
     fn RootFrameToViewport(&self, point: PointF) -> Option<PointF>;
     fn ShowUnhandledTapUI(&self, position: PointF);
@@ -184,6 +180,10 @@ pub trait GesturePointerIdLookup {
 // Chromium retains it even though current gesture_manager.cc invokes no methods.
 pub struct GestureManager<'a, R, S: ?Sized> {
     frame_: Rc<dyn GestureFrame<R> + 'a>,
+    /// frame_->GetDocument(): the frame's live Document with its Nodes'
+    /// EventTargets, read directly (gesture_manager.cc:225-227,373,
+    /// 449-452,680-681).
+    document_: Rc<DomEventTargets>,
     _scroll_manager_: Rc<S>,
     mouse_event_manager_: Rc<dyn GestureMouse<R> + 'a>,
     pointer_event_manager_: Rc<dyn GesturePointer + 'a>,
@@ -246,27 +246,10 @@ impl<R: GestureHitResult + 'static, S: ?Sized + 'static> GesturePointerIdLookup
     }
 }
 impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, R, S> {
-    pub fn new(
-        frame: Rc<dyn GestureFrame<R> + 'a>,
-        scroll: Rc<S>,
-        mouse: Rc<dyn GestureMouse<R> + 'a>,
-        pointer: Rc<dyn GesturePointer + 'a>,
-        selection: Rc<dyn GestureSelection<R> + 'a>,
-    ) -> Self {
-        let manager = Self {
-            frame_: frame,
-            _scroll_manager_: scroll,
-            mouse_event_manager_: mouse,
-            pointer_event_manager_: pointer,
-            selection_controller_: selection,
-            state: Rc::new(GestureManagerState::default()),
-        };
-        manager.Clear();
-        manager
-    }
     pub fn WithState(
         state: Rc<GestureManagerState>,
         frame: Rc<dyn GestureFrame<R> + 'a>,
+        document: Rc<DomEventTargets>,
         scroll: Rc<S>,
         mouse: Rc<dyn GestureMouse<R> + 'a>,
         pointer: Rc<dyn GesturePointer + 'a>,
@@ -274,6 +257,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
     ) -> Self {
         Self {
             frame_: frame,
+            document_: document,
             _scroll_manager_: scroll,
             mouse_event_manager_: mouse,
             pointer_event_manager_: pointer,
@@ -417,8 +401,9 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
     }
     fn HandleGestureTap(&self, e: &GestureEventWithHitTestResults<R>) -> WebInputEventResult {
         let hit_type = self.GetHitTypeForGestureType(e.event.GetType());
-        let dom_version = self.frame_.DomTreeVersion();
-        let style_version = self.frame_.StyleVersion();
+        // Source: gesture_manager.cc:225-227: the Document's DomTreeVersion
+        // and StyleVersion before the tap's events.
+        let (dom_version, style_version) = self.DocumentVersions();
         let mut hit = e.result.clone();
         let tapped_position = Self::FloorPoint(e.event.PositionInRootFrame());
         let mut adjusted = self.frame_.ConvertFromRootFrame(tapped_position);
@@ -502,9 +487,11 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
         if let Some(tapped) = tapped_element {
             if let Some(inner) = hit.InnerNode() {
                 let inner_up = hit.InnerPossiblyPseudoNode().unwrap_or(inner);
+                // gesture_manager.cc:373: DynamicTo<Element>(click_target_node).
                 let click = self
                     .frame_
-                    .AsElement(self.frame_.CommonAncestorForClick(&inner_up, &tapped));
+                    .CommonAncestorForClick(&inner_up, &tapped)
+                    .filter(|node| self.document_.IsElement(node));
                 let id = self.GetPointerIdFromWebGestureEvent(&e.event);
                 up.pointer_properties.id = id;
                 up.pointer_properties.pointer_type = e.event.primary_pointer_type;
@@ -560,9 +547,10 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
         if result == WebInputEventResult::kNotHandled && self.frame_.HasPage() {
             if let Some(node) = tapped_node {
                 if let Some(position) = self.frame_.RootFrameToViewport(tapped_position) {
+                    let (dom_after, style_after) = self.DocumentVersions();
                     self.ShowUnhandledTapUIIfNeeded(
-                        dom_version != self.frame_.DomTreeVersion(),
-                        style_version != self.frame_.StyleVersion(),
+                        dom_version != dom_after,
+                        style_version != style_after,
                         &node,
                         position,
                     );
@@ -758,12 +746,20 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
         if self.frame_.Features().enable_unhandled_tap
             && !dom_changed
             && !style_changed
-            && self.frame_.IsTextNode(node)
-            && !self.frame_.IsContentEditable(node)
+            && self.document_.IsTextNode(node)
+            && !self
+                .document_
+                .ReadNode(node, |document, index| document.IsEditableForEditing(index))
+                .unwrap_or(false)
             && !self.frame_.IsInsideFocusableElementOrARIAWidget(node)
         {
             self.frame_.ShowUnhandledTapUI(position);
         }
+    }
+    /// frame_->GetDocument()->DomTreeVersion() and StyleVersion().
+    fn DocumentVersions(&self) -> (u64, u64) {
+        self.document_
+            .ReadDocument(|document| (document.DomTreeVersion(), document.StyleVersion()))
     }
     pub fn GetPointerIdFromWebGestureEvent(&self, e: &WebGestureEvent) -> i32 {
         if !self.frame_.IsLocalRoot() {

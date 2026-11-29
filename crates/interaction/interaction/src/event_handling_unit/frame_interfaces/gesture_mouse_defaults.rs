@@ -94,7 +94,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
             draggable: selection.IsUserNodeDraggable(result),
         };
         let result = MouseEventManager::WithState(self.owners.mouse.clone())
-            .HandleMousePressEventWithDefaultPorts(&ports, &hit);
+            .HandleMousePressEventWithDefaultPorts(&ports, &self.dispatcher.targets, &hit);
         self.Finish(&selection, result)
     }
     /// Gesture repeated-tap uses SelectionController directly after the source
@@ -211,17 +211,11 @@ impl MousePressDefaultPort<MouseDefaultHit<'_>> for MouseDefaultPorts<'_, '_, '_
     fn ResetDragSource(&self) {
         self.parent.frame.ResetDragSource()
     }
-    fn IsSvgDocumentWithZoomAndPan(&self) -> bool {
-        self.parent.frame.IsSvgDocumentWithZoomAndPan()
-    }
     fn ConvertFromRootFrame(&self, p: PointF) -> PointF {
         let p = self
             .selection
             .ConvertRootPointToContents((p.x() as f64, p.y() as f64));
         PointF::new(p.0 as f32, p.1 as f32)
-    }
-    fn StartSvgPan(&self, p: PointF) {
-        self.parent.frame.StartSvgPan(p)
     }
     fn FocusDocumentView(&self) {
         self.parent.frame.FocusDocumentView()

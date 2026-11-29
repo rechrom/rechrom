@@ -29,6 +29,8 @@ use interaction_input::public::common::input::{
     web_touch_point::{TouchState, WebTouchPoint},
 };
 
+use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
+
 use super::pointer_event_manager::{PointerEventTarget, PointerTouchAction, PointerTouchManager};
 
 /// Source virtual operations on the existing Frame/Document/registry owners.
@@ -54,16 +56,6 @@ pub trait TouchEventEnvironment {
         document: &EventTargetRef,
         event: &WebPointerEvent,
     ) -> Option<EventTargetRef>;
-    fn IsTextNode(&self, node: &EventTargetRef) -> bool;
-    fn FlatTreeParent(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
-    fn IsElement(&self, node: &EventTargetRef) -> bool;
-    fn IsPseudoElement(&self, node: &EventTargetRef) -> bool;
-    fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
-    fn IsShadowIncludingInclusiveAncestorOf(
-        &self,
-        ancestor: &EventTargetRef,
-        node: &EventTargetRef,
-    ) -> bool;
     fn IsVerticalScrollEnforced(&self, document: &EventTargetRef) -> bool;
     /// cc:34-51: consult the canonical EventHandlerRegistry target membership
     /// for DOMWindow and NodeTraversal::InclusiveAncestorsOf(node).
@@ -143,6 +135,11 @@ impl Default for TouchEventManagerState {
 
 pub struct TouchEventManager<'a> {
     environment: Rc<dyn TouchEventEnvironment + 'a>,
+    /// frame_->GetDocument(): the frame's live Document, whose Node facts
+    /// (IsTextNode, FlatTreeTraversal::Parent, IsElement, IsPseudoElement,
+    /// ParentOrShadowHostElement, IsShadowIncludingInclusiveAncestorOf;
+    /// touch_event_manager.cc:502-533,678-697) are read directly.
+    document: Rc<DomEventTargets>,
     state: Rc<TouchEventManagerState>,
 }
 
@@ -191,9 +188,13 @@ fn SetWebTouchEventAttributesFromWebPointerEvent(
 
 impl<'a> TouchEventManager<'a> {
     // Source: touch_event_manager.cc:151-167.
-    pub fn new(environment: Rc<dyn TouchEventEnvironment + 'a>) -> Self {
+    pub fn new(
+        environment: Rc<dyn TouchEventEnvironment + 'a>,
+        document: Rc<DomEventTargets>,
+    ) -> Self {
         Self {
             environment,
+            document,
             state: Rc::new(TouchEventManagerState::default()),
         }
     }
@@ -202,8 +203,13 @@ impl<'a> TouchEventManager<'a> {
     pub fn WithState(
         state: Rc<TouchEventManagerState>,
         environment: Rc<dyn TouchEventEnvironment + 'a>,
+        document: Rc<DomEventTargets>,
     ) -> Self {
-        Self { environment, state }
+        Self {
+            environment,
+            document,
+            state,
+        }
     }
     pub fn State(&self) -> Rc<TouchEventManagerState> {
         self.state.clone()
@@ -481,9 +487,9 @@ impl<'a> TouchEventManager<'a> {
                 node = self.environment.HitTestTouchNode(&document, event);
                 if node
                     .as_ref()
-                    .is_some_and(|node| self.environment.IsTextNode(node))
+                    .is_some_and(|node| self.document.IsTextNode(node))
                 {
-                    node = self.environment.FlatTreeParent(node.as_ref().unwrap());
+                    node = self.document.FlatTreeParent(node.as_ref().unwrap());
                 }
             }
         }
@@ -621,7 +627,7 @@ impl<'a> TouchEventManager<'a> {
 
     // Source: touch_event_manager.cc:678-686.
     pub fn HandlePseudoElementRemoval(&self, pseudo: &EventTargetRef) {
-        let parent = self.environment.ParentOrShadowHostElement(pseudo);
+        let parent = self.document.ParentOrShadowHostElement(pseudo);
         let targets: Vec<_> = self
             .state
             .borrow()
@@ -630,9 +636,9 @@ impl<'a> TouchEventManager<'a> {
             .filter_map(|(id, attributes)| attributes.target.clone().map(|target| (*id, target)))
             .collect();
         for (id, target) in targets {
-            if self.environment.IsPseudoElement(&target)
+            if self.document.IsPseudoElement(&target)
                 && self
-                    .environment
+                    .document
                     .IsShadowIncludingInclusiveAncestorOf(pseudo, &target)
             {
                 if let Some(attributes) = self.state.borrow_mut().touch_attribute_map.get_mut(&id) {
@@ -653,7 +659,7 @@ impl<'a> TouchEventManager<'a> {
             }
             state.touch_attribute_map.values().next()?.target.clone()?
         };
-        self.environment.IsElement(&target).then_some(target)
+        self.document.IsElement(&target).then_some(target)
     }
     // Source: touch_event_manager.cc:699-723.
     fn EnsureVerticalScrollIsPossible(&self, result: WebInputEventResult) -> WebInputEventResult {

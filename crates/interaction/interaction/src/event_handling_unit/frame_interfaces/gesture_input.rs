@@ -306,22 +306,6 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
         }
         annotation == Some(MarkerAnnotationType::SharedHighlight)
     }
-    fn DomTreeVersion(&self) -> u64 {
-        self.pointer
-            .dispatcher
-            .document
-            .borrow()
-            .GetDocument()
-            .DomTreeVersion()
-    }
-    fn StyleVersion(&self) -> u64 {
-        self.pointer
-            .dispatcher
-            .document
-            .borrow()
-            .GetDocument()
-            .StyleVersion()
-    }
     fn ViewForNode(&self, node: &EventTargetRef) -> Option<AbstractViewRef> {
         PointerEventDOMPort::ViewForElement(self.pointer, node)
     }
@@ -365,9 +349,6 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
         b: &EventTargetRef,
     ) -> Option<EventTargetRef> {
         MouseClickDispatchPort::CommonAncestorForClick(&self.pointer.MouseDispatch(), a, b)
-    }
-    fn AsElement(&self, node: Option<EventTargetRef>) -> Option<EventTargetRef> {
-        node.filter(|n| PointerEventDOMPort::IsElement(self.pointer, n))
     }
     fn ClientCoordinates(&self, event: &WebMouseEvent) -> (f64, f64) {
         let window = self.pointer.dispatcher.targets.WindowView();
@@ -415,18 +396,6 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
                 Vec::new()
             }
         }
-    }
-    fn IsTextNode(&self, node: &EventTargetRef) -> bool {
-        self.pointer
-            .Read(node, |d, i| {
-                d.Node(i).Type() == dom::persistent_document::DOMNodeType::kText
-            })
-            .unwrap_or(false)
-    }
-    fn IsContentEditable(&self, node: &EventTargetRef) -> bool {
-        self.pointer
-            .Read(node, |d, i| d.IsEditableForEditing(i))
-            .unwrap_or(false)
     }
     // Source: gesture_manager.cc:682 (WebNode::IsInsideFocusableElementOr
     // ARIAWidget, web_node.cc:245-248): AXObjectCache's walk over the frame

@@ -96,30 +96,6 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_> {
         );
         self.Coordinates(root, false)
     }
-    fn IsSvgDocumentWithZoomAndPan(&self) -> bool {
-        let owner = self.dispatcher.document.borrow();
-        let document = owner.GetDocument();
-        document.DocumentType(document.Root()) == dom::persistent_document::DOMDocumentType::kSVG
-            && document.SVGZoomAndPanEnabled()
-    }
-    fn StartSvgPan(&self, point: PointF) {
-        if !self.errors.Failed() {
-            self.dispatcher
-                .document
-                .borrow_mut()
-                .GetDocumentMut()
-                .StartSVGPan([point.x(), point.y()]);
-        }
-    }
-    fn UpdateSvgPan(&self, point: PointF) {
-        if !self.errors.Failed() {
-            self.dispatcher
-                .document
-                .borrow_mut()
-                .GetDocumentMut()
-                .UpdateSVGPan([point.x(), point.y()]);
-        }
-    }
 }
 
 pub(crate) struct PageEventHandlerMouseFeatures;

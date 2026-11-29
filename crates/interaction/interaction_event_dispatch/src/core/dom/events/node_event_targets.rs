@@ -298,6 +298,100 @@ impl DomEventTargets {
         target
     }
 
+    /// Reads the registry's live Document for one query (Blink reads its
+    /// Document directly); no borrow survives the call.
+    pub fn ReadDocument<T>(&self, read: impl FnOnce(&Document) -> T) -> T {
+        read(self.document.borrow().GetDocument())
+    }
+
+    /// Reads the live Node `target` names (EventTarget::ToNode: Blink's Node
+    /// is its own EventTarget) in the registry's Document: None for a target
+    /// of another Document, the Window or a removed node. Zero names the
+    /// Document node.
+    pub fn ReadNode<T>(
+        &self,
+        target: &EventTargetRef,
+        read: impl FnOnce(&Document, usize) -> T,
+    ) -> Option<T> {
+        let identity = self.identity(target)?;
+        let owner = self.document.borrow();
+        let document = owner.GetDocument();
+        if identity.owner != document.RootHandle() {
+            return None;
+        }
+        let index = if identity.id == 0 {
+            document.Root()
+        } else {
+            document.FindNodeById(identity.id)?
+        };
+        Some(read(document, index))
+    }
+
+    /// The EventTarget of the Node `read` relates to `target`'s Node (a
+    /// parent, shadow host, flat-tree parent ...), in the same Document.
+    pub fn RelatedNode(
+        &self,
+        target: &EventTargetRef,
+        read: impl FnOnce(&Document, usize) -> Option<usize>,
+    ) -> Option<EventTargetRef> {
+        let identity = self.identity(target)?;
+        let id = self.ReadNode(target, |document, index| {
+            read(document, index).map(|related| document.Node(related).Id())
+        })??;
+        Some(self.target(identity.owner, id))
+    }
+
+    /// Node::IsElementNode.
+    pub fn IsElement(&self, target: &EventTargetRef) -> bool {
+        self.ReadNode(target, |document, index| {
+            document.Node(index).Type() == DOMNodeType::kElement
+        })
+        .unwrap_or(false)
+    }
+
+    /// Node::IsTextNode.
+    pub fn IsTextNode(&self, target: &EventTargetRef) -> bool {
+        self.ReadNode(target, |document, index| {
+            document.Node(index).Type() == DOMNodeType::kText
+        })
+        .unwrap_or(false)
+    }
+
+    /// Node::IsPseudoElement.
+    pub fn IsPseudoElement(&self, target: &EventTargetRef) -> bool {
+        self.ReadNode(target, |document, index| {
+            document.PseudoElementFacts(index).is_some()
+        })
+        .unwrap_or(false)
+    }
+
+    /// FlatTreeTraversal::Parent.
+    pub fn FlatTreeParent(&self, target: &EventTargetRef) -> Option<EventTargetRef> {
+        self.RelatedNode(target, |document, index| document.FlatTreeParent(index))
+    }
+
+    /// Node::ParentOrShadowHostElement.
+    pub fn ParentOrShadowHostElement(&self, target: &EventTargetRef) -> Option<EventTargetRef> {
+        self.RelatedNode(target, |document, index| {
+            document.ParentOrShadowHostElement(index)
+        })
+    }
+
+    /// Node::IsShadowIncludingInclusiveAncestorOf.
+    pub fn IsShadowIncludingInclusiveAncestorOf(
+        &self,
+        ancestor: &EventTargetRef,
+        node: &EventTargetRef,
+    ) -> bool {
+        let Some(ancestor) = self.ReadNode(ancestor, |_, index| index) else {
+            return false;
+        };
+        self.ReadNode(node, |document, index| {
+            document.IsShadowIncludingInclusiveAncestor(ancestor, index)
+        })
+        .unwrap_or(false)
+    }
+
     /// Resolves through the same registry while the canonical Document is
     /// already borrowed by its pre-unlink callback. This must not reborrow the
     /// InteractionDocument RefCell.

@@ -28,6 +28,7 @@ use interaction_event_dispatch::core::dom::events::event::{
     EventClock, EventRef, EventTargetKind, EventTargetRef,
 };
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
+use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 use interaction_event_dispatch::core::events::mouse_event::{
     MouseCoordinateContext, MouseEvent, MouseEventInit, SyntheticEventType,
 };
@@ -226,9 +227,32 @@ pub trait MouseFrameViewPort {
     // Both argument and returned projection contain integral CSS coordinates.
     fn ConvertIntPointFromRootFrame(&self, point: PointF) -> PointF;
     fn ViewportToFrame(&self, point: PointF) -> PointF;
-    fn IsSvgDocumentWithZoomAndPan(&self) -> bool;
-    fn StartSvgPan(&self, point: PointF);
-    fn UpdateSvgPan(&self, point: PointF);
+}
+
+// Source: mouse_event_manager.cc:684-748,1256-1263:
+// frame_->GetDocument()->IsSVGDocument() &&
+// To<SVGDocument>(frame_->GetDocument())->ZoomAndPanEnabled(), and its
+// StartPan / UpdatePan (svg_document_extensions.cc), on the frame's live
+// Document.
+fn IsSVGDocumentWithZoomAndPan(document: &DomEventTargets) -> bool {
+    document.ReadDocument(|document| {
+        document.DocumentType(document.Root()) == dom::persistent_document::DOMDocumentType::kSVG
+            && document.SVGZoomAndPanEnabled()
+    })
+}
+fn StartSVGPan(document: &DomEventTargets, point: PointF) {
+    document
+        .DocumentOwner()
+        .borrow_mut()
+        .GetDocumentMut()
+        .StartSVGPan([point.x(), point.y()]);
+}
+fn UpdateSVGPan(document: &DomEventTargets, point: PointF) {
+    document
+        .DocumentOwner()
+        .borrow_mut()
+        .GetDocumentMut()
+        .UpdateSVGPan([point.x(), point.y()]);
 }
 
 // Source: mouse_event_manager.cc:541-639,727,811-815
@@ -348,9 +372,7 @@ impl<T: MouseHitTest + ?Sized> MouseDefaultHitTest for T {
 // Source: mouse_event_manager.cc:684-769,1205-1230.
 pub trait MousePressDefaultPort<H: MouseDefaultHitTest + ?Sized> {
     fn ResetDragSource(&self);
-    fn IsSvgDocumentWithZoomAndPan(&self) -> bool;
     fn ConvertFromRootFrame(&self, point: PointF) -> PointF;
-    fn StartSvgPan(&self, point: PointF);
     fn FocusDocumentView(&self);
     fn SetSequentialFocusNavigationStartingPoint(&self, node: Option<&EventTargetRef>);
     fn HandleSelectionMousePress(&self, event: &H) -> bool;
@@ -1716,14 +1738,16 @@ impl MouseEventManager {
     pub fn HandleMousePressEvent<H: MouseHitTest + ?Sized, D: MouseDragPort + ?Sized>(
         &self,
         ports: &MouseManagerPorts<'_, H, D>,
+        document: &DomEventTargets,
         event: &H,
     ) -> WebInputEventResult {
-        self.HandleMousePressEventWithDefaultPorts(ports, event)
+        self.HandleMousePressEventWithDefaultPorts(ports, document, event)
     }
     // Source: mouse_event_manager.cc:684-748.
     pub fn HandleMousePressEventWithDefaultPorts<H: MouseDefaultHitTest + ?Sized>(
         &self,
         ports: &dyn MousePressDefaultPort<H>,
+        document: &DomEventTargets,
         event: &H,
     ) -> WebInputEventResult {
         // TODO: TRACE_EVENT instrumentation (cc:686).
@@ -1734,12 +1758,13 @@ impl MouseEventManager {
             event.DefaultIsSelectionOverLink(),
             event.DefaultIsExtendingSelection(),
         );
-        if ports.IsSvgDocumentWithZoomAndPan()
+        if IsSVGDocumentWithZoomAndPan(document)
             && event.DefaultEvent().GetModifiers() & WebInputEvent::kShiftKey != 0
             && single_click
         {
             self.svg_pan_.set(true);
-            ports.StartSvgPan(
+            StartSVGPan(
+                document,
                 ports.ConvertFromRootFrame(Floored(event.DefaultEvent().PositionInRootFrame())),
             );
             return WebInputEventResult::kHandledSystem;
@@ -2401,12 +2426,20 @@ impl MouseEventManager {
     }
 
     // Source: mouse_event_manager.cc:1256-1263
-    pub fn HandleSvgPanIfNeeded(&self, view: &dyn MouseFrameViewPort, is_release: bool) -> bool {
+    pub fn HandleSvgPanIfNeeded(
+        &self,
+        view: &dyn MouseFrameViewPort,
+        document: &DomEventTargets,
+        is_release: bool,
+    ) -> bool {
         if !self.svg_pan_.get() {
             return false;
         }
         self.svg_pan_.set(!is_release);
-        view.UpdateSvgPan(view.ViewportToFrame(self.last_known_mouse_position_.get()));
+        UpdateSVGPan(
+            document,
+            view.ViewportToFrame(self.last_known_mouse_position_.get()),
+        );
         true
     }
 }
@@ -2549,14 +2582,8 @@ impl<H: MouseHitTest + ?Sized, D: MouseDragPort + ?Sized> MousePressDefaultPort<
             drag: self.drag,
         });
     }
-    fn IsSvgDocumentWithZoomAndPan(&self) -> bool {
-        self.view.IsSvgDocumentWithZoomAndPan()
-    }
     fn ConvertFromRootFrame(&self, p: PointF) -> PointF {
         self.view.ConvertFromRootFrame(p)
-    }
-    fn StartSvgPan(&self, p: PointF) {
-        self.view.StartSvgPan(p)
     }
     fn FocusDocumentView(&self) {
         if self.view.HasPage() {

@@ -2199,7 +2199,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         });
         let focus_dispatcher = self.clone();
         let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
-            self.document.clone(),
             self.targets.clone(),
             self.units.editing.editor.clone(),
             self.units.editing.selections.clone(),
@@ -2276,6 +2275,9 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
     }
     fn Clock(&self) -> &dyn interaction_event_dispatch::core::dom::events::event::EventClock {
         self.units.event_dispatch.clock.as_ref()
+    }
+    fn GetDocument(&self) -> Rc<DomEventTargets> {
+        self.targets.clone()
     }
     fn EventTargetForNode(
         &self,

@@ -47,6 +47,11 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     fn Clock(&self) -> &dyn EventClock {
         LocalFrameDOMDispatch::Clock(&self.dispatcher)
     }
+    fn GetDocument(
+        &self,
+    ) -> Rc<interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets> {
+        LocalFrameDOMDispatch::GetDocument(&self.dispatcher)
+    }
     fn EventTargetForNode(&self, node: &NodeRef) -> Option<EventTargetRef> {
         LocalFrameDOMDispatch::EventTargetForNode(&self.dispatcher, node)
     }

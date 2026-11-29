@@ -25,7 +25,7 @@ use super::gesture_manager::{
 };
 use super::keyboard_event_manager::{
     KeyboardEventManager, KeyboardEventManagerState, KeyboardFrame, KeyboardManagerKeycodeConverter,
-    KeyboardNode, KeyboardStringOperations,
+    KeyboardStringOperations,
 };
 use super::mouse_event_manager::{
     MouseBoundaryEventDispatchPort, MouseDefaultHitTest, MouseDragPort, MouseDragTransactionPorts,
@@ -37,6 +37,7 @@ use interaction_editing::core::editing::selection_controller::{
     MouseEventWithSelectionHit, PreparedSelectionGeometry, SelectionControllerEntry,
 };
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 use interaction_focus::core::page::focus_controller::FocusDispatchScope;
 use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 use super::pointer_event_manager::{
@@ -174,8 +175,6 @@ pub trait KeyboardEventManagerFrame<'f> {
     fn ScrollManager(&self) -> Rc<ScrollManager>;
     /// ui::KeycodeConverter for the input's current key.
     fn KeycodeConverter(&self) -> Rc<dyn KeyboardManagerKeycodeConverter>;
-    /// The frame Document's Node as the manager's Node (node.cc).
-    fn KeyboardNode(&self, node: &NodeRef) -> Option<Rc<dyn KeyboardNode + 'f>>;
     /// The frame's focus event dispatch, which focus navigation runs in.
     fn FocusScope(&self) -> FocusDispatchScope<'_>;
     /// Sets the Editor's pending edit commands of the key being handled
@@ -636,8 +635,9 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:684-769
     pub fn HandleMousePressEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
+        let document = turn.Dispatcher(&self.frame_).GetDocument();
         self.RunDefault(turn, event, |manager, ports, hit| {
-            manager.HandleMousePressEventWithDefaultPorts(ports, hit)
+            manager.HandleMousePressEventWithDefaultPorts(ports, &document, hit)
         })
     }
     // Source: mouse_event_manager.cc:671-678
@@ -647,8 +647,11 @@ impl FrameMouseEventManager {
     // Source: mouse_event_manager.cc MouseEventManager::HandleSvgPanIfNeeded
     pub fn HandleSvgPanIfNeeded<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, release: bool) {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        self.Manager()
-            .HandleSvgPanIfNeeded(dispatcher.MouseFrame().View(), release);
+        self.Manager().HandleSvgPanIfNeeded(
+            dispatcher.MouseFrame().View(),
+            &dispatcher.GetDocument(),
+            release,
+        );
     }
     // Source: mouse_event_manager.cc:1248-1254
     pub fn ClearDragHeuristicState<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
@@ -804,8 +807,12 @@ impl FrameKeyboardEventManager {
     // Source: keyboard_event_manager.cc DefaultKeyboardEventHandler, with the
     // mouse press node as the possibly focused node (event_handler.cc).
     pub fn DefaultKeyboardEventHandler<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef, mouse_press_node: Option<NodeRef>) {
+        // The press node as the frame Document's Node (Blink's Node is its
+        // own EventTarget).
+        let target = mouse_press_node
+            .and_then(|node| turn.Dispatcher(&self.frame_).EventTargetForNode(&node));
         self.With(turn, |manager, frame| {
-            let possible = mouse_press_node.and_then(|node| frame.KeyboardNode(&node));
+            let possible = target.and_then(|target| frame.Frame().GetDocument().Node(target));
             manager.DefaultKeyboardEventHandlerWithFocusScope(
                 event,
                 possible.as_deref(),
@@ -830,8 +837,16 @@ impl FramePointerEventManager {
     /// pointer_event_factory_, element-under-pointer and capture maps, and
     /// touch_event_manager_'s state) and the frame's interfaces lent for
     /// this call (pointer_event_manager.cc:74-92).
-    fn Manager<'f>(&self, frame: &Rc<dyn PointerEventManagerFrame + 'f>) -> PointerEventManager<'f> {
-        let touch = Rc::new(TouchEventManager::WithState(self.touch_.clone(), frame.clone()));
+    fn Manager<'f>(
+        &self,
+        frame: &Rc<dyn PointerEventManagerFrame + 'f>,
+        document: Rc<DomEventTargets>,
+    ) -> PointerEventManager<'f> {
+        let touch = Rc::new(TouchEventManager::WithState(
+            self.touch_.clone(),
+            frame.clone(),
+            document,
+        ));
         PointerEventManager::WithState(
             self.state_.clone(),
             frame.clone(),
@@ -853,7 +868,7 @@ impl FramePointerEventManager {
         let Some(frame) = dispatcher.PointerFrame() else {
             return rejected;
         };
-        let manager = self.Manager(&frame);
+        let manager = self.Manager(&frame, dispatcher.GetDocument());
         run(&manager)
     }
     // Source: pointer_event_manager.cc:95-114
@@ -862,7 +877,7 @@ impl FramePointerEventManager {
         let Some(frame) = dispatcher.PointerFrame() else {
             return;
         };
-        self.Manager(&frame).Clear();
+        self.Manager(&frame, dispatcher.GetDocument()).Clear();
         frame.ClearScrollControls();
     }
     // Source: pointer_event_manager.cc NodeChildrenWillBeRemoved.
@@ -1042,19 +1057,22 @@ impl FrameGestureManager {
             selection_controller_: &self.selection_controller_,
             turn,
         });
-        turn.Dispatcher(&self.frame_)
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let document = dispatcher.GetDocument();
+        dispatcher
             .GestureFrame()
             .WithManagerPorts(&mut |ports| {
                 let manager = GestureManager::WithState(
                     self.state_.clone(),
                     ports.frame,
+                    document.clone(),
                     ports.scroll,
                     ports.mouse,
                     ports.pointer,
                     selection.clone(),
                 );
                 run(&manager, &ports.hit)
-            })
+            });
     }
     // Source: gesture_manager.cc GestureManager::HandleTouchDragEnd
     pub fn HandleTouchDragEnd<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, operation_is_none: bool) {

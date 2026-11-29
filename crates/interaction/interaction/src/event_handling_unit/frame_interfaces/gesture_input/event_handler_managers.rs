@@ -19,7 +19,7 @@ mod gesture_targeting_binding;
 mod mouse_view;
 use super::super::*;
 use super::{Context, PageGestureHitFrame, PointerBorrow};
-use crate::event_handling_unit::event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes};
+use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
     hit_testing_unit::pointer_hit_test::PagePointerGeometry,
@@ -84,7 +84,6 @@ pub(crate) struct FrameManagerState {
 /// dispatcher, resident geometry, scroll controls and ScrollManager.
 pub(crate) struct FrameCallServices<'scope> {
     pub(crate) dispatcher: EventDispatcher<'scope, 'scope>,
-    pub(crate) nodes: Rc<PageEventHandlerNodes>,
     pub(crate) geometry: Rc<dyn PagePointerGeometry>,
     pub(crate) controls: Rc<PagePointerScrollControlOwners>,
     pub(crate) scroll: Rc<ScrollManager>,
@@ -109,10 +108,8 @@ impl<'scope> FrameCallServices<'scope> {
             .clone()
             .expect("the input's turn binds the frame's ScrollManager")
             .ScrollManager();
-        let nodes = PageEventHandlerNodes::new(dispatcher.KeyboardTargets(), pointer.geometry.clone());
         Self {
             dispatcher,
-            nodes,
             geometry: pointer.geometry,
             controls: pointer.controls,
             scroll,
@@ -339,7 +336,6 @@ impl MouseEventManagerFrame for InputCall<'_, '_> {
                 PointerInputError::SourceLeaf("FocusController LocalFrame owner"),
             )?;
             let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
-                self.dispatcher.document.clone(),
                 self.dispatcher.targets.clone(),
                 self.dispatcher.units.editing.editor.clone(),
                 self.dispatcher.units.editing.selections.clone(),

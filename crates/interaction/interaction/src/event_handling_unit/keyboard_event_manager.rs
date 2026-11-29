@@ -16,7 +16,6 @@ pub use caps_lock::UpdatePasswordCapsLockIndicator;
 mod editing_keyboard;
 mod keycodes;
 
-use dom::UserInteractionState;
 use interaction_focus::core::dom::focus_params::FocusParams;
 use interaction_event_dispatch::core::{
     dom::events::{
@@ -25,8 +24,8 @@ use interaction_event_dispatch::core::{
         simulated_click_options::SimulatedClickCreationScope,
     },
     events::{
-        keyboard_event::{KeyboardEventKeycodeConverter, KeyboardEventRef, KeyboardEventWindow},
-        ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef},
+        keyboard_event::{KeyboardEventKeycodeConverter, KeyboardEventRef},
+        ui_event::InputDeviceCapabilitiesRef,
     },
 };
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
@@ -43,7 +42,7 @@ use crate::{
 use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
 use crate::core::input::event_handler_managers::KeyboardEventManagerFrame;
 use crate::core::input::keyboard_event_manager::{
-    KeyboardAccessKeyElement, KeyboardDocument, KeyboardNode,
+    KeyboardDocument, KeyboardDocumentServices, KeyboardScrollNodes,
 };
 
 /// Assembly ports retain the existing frame/editor/page controllers. A frame's
@@ -135,14 +134,6 @@ impl KeyboardManagerKeycodeConverter for PageKeyboardKeycodeConverter {
     }
 }
 
-/// The native scroll owner resolves the same canonical node used by wheel,
-/// mouse and keyboard managers. A DOM node without a LayoutObject still needs
-/// a node handle whose `Facts().has_layout_object` is false: returning the
-/// viewport here would bypass ScrollManager's focused/mouse/default ordering.
-pub trait PageKeyboardScrollNodes {
-    fn ScrollNode(&self, target: &EventTargetRef) -> ScrollNodeRef;
-}
-
 /// Binds keyboard target identity to the same resident ScrollManager owner
 /// used by wheel and logical scroll. It retains neither DOM nodes nor layout
 /// cursors; each key transaction resolves the current target and LayoutObject.
@@ -157,7 +148,7 @@ impl PageKeyboardScrollNodesForPage {
     }
 }
 
-impl PageKeyboardScrollNodes for PageKeyboardScrollNodesForPage {
+impl KeyboardScrollNodes for PageKeyboardScrollNodesForPage {
     fn ScrollNode(&self, target: &EventTargetRef) -> ScrollNodeRef {
         self.scroll.KeyboardScrollNode(
             self.targets
@@ -167,231 +158,13 @@ impl PageKeyboardScrollNodes for PageKeyboardScrollNodesForPage {
     }
 }
 
-/// Source operations whose owners are outside this DOM projection.
-///
-/// Dispatch must pass the supplied canonical EventRef through the existing
-/// synchronous dispatcher and default handlers. Focus/access-key actions must
-/// likewise finish before returning. Implementations enter their current
-/// call-scoped dispatch/editor/lifecycle binding; they must not retain borrowed
-/// Layout geometry or defer these operations beyond listener reentry.
-///
-/// Access-key lookup belongs to TreeScope (tree_scope.cc:880-896), including
-/// shadow-root traversal and last-match order. The adapter must not replace it
-/// with a new element scan. PluginNode is the actual PluginDocument owner query,
-/// returning None for documents without such an owner.
-pub trait PageKeyboardDocumentServices {
-    fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> DispatchEventResult;
-    fn Focus(&self, element: &EventTargetRef, params: &FocusParams);
-    fn AccessKeyAction(&self, element: &EventTargetRef, scope: SimulatedClickCreationScope);
-    /// Node::UpdateHadKeyboardEvent effects after the Document bit changes:
-    /// resident LayoutObject effective-appearance invalidation and an Element's
-    /// FocusVisibleStateChanged, only when it has a LayoutObject.
-    fn HadKeyboardEventChanged(&self, target: &EventTargetRef);
-    fn FrameHasComposition(&self) -> Option<bool>;
-    fn InputCapsLockStateMayHaveChanged(&self, element: &EventTargetRef);
-}
-
-/// One Document/Window binding. A replacement Document gets a new binding;
-/// LocalFrame's current-document getter chooses it at each source call site.
-/// The targets must be the exact registry used by the production dispatcher.
-pub struct PageKeyboardDocument<'scope> {
-    document: InteractionDocument,
-    state: Rc<RefCell<UserInteractionState>>,
-    targets: Rc<DomEventTargets>,
-    services: Rc<dyn PageKeyboardDocumentServices + 'scope>,
-    scroll: Rc<dyn PageKeyboardScrollNodes>,
-}
-
-impl<'scope> PageKeyboardDocument<'scope> {
-    pub fn new(
-        state: Rc<RefCell<UserInteractionState>>,
-        targets: Rc<DomEventTargets>,
-        services: Rc<dyn PageKeyboardDocumentServices + 'scope>,
-        scroll: Rc<dyn PageKeyboardScrollNodes>,
-    ) -> Rc<Self> {
-        Rc::new(Self {
-            document: targets.DocumentOwner(),
-            state,
-            targets,
-            services,
-            scroll,
-        })
-    }
-
-    /// Project an existing target; never resolve an old target by numeric ID in
-    /// a different Document. This is also the Node port for default handling.
-    pub fn Node(&self, target: EventTargetRef) -> Option<Rc<dyn KeyboardNode + 'scope>> {
-        let id = self.targets.NodeId(&target)?;
-        let owner = self.targets.OwnerDocumentHandle(&target)?;
-        let document = self.document.borrow();
-        if id == 0 || document.GetDocument().RootHandle() != owner {
-            return None;
-        }
-        document.GetDocument().FindNodeById(id)?;
-        drop(document);
-        Some(Rc::new(PageKeyboardNode {
-            document: self.document.clone(),
-            target,
-            id,
-            services: self.services.clone(),
-            scroll: self.scroll.clone(),
-        }))
-    }
-}
-
-// Source: keyboard_event_manager.cc:321-323,335-336,405-406,603-606;
-// keyboard_event.cc:72-79,107-114. WindowView and capabilities retain the
-// dispatch registry's original LocalDOMWindow identity, including reuse.
-impl KeyboardEventWindow for PageKeyboardDocument<'_> {
-    fn View(&self) -> AbstractViewRef {
-        self.targets.WindowView()
-    }
-    fn FrameHasComposition(&self) -> Option<bool> {
-        self.services.FrameHasComposition()
-    }
-    fn FiresTouchEvents(&self, fires_touch_events: bool) -> InputDeviceCapabilitiesRef {
-        self.targets.InputDeviceCapabilities(fires_touch_events)
-    }
-}
-
-impl<'scope> KeyboardDocument<'scope> for PageKeyboardDocument<'scope> {
-    // Source: keyboard_event_manager.cc:246,381; document.cc:8913-8926.
-    fn EventTargetNodeForDocument(&self) -> Option<Rc<dyn KeyboardNode + 'scope>> {
-        self.Node(
-            self.targets
-                .EventTargetNodeForDocument(self.state.borrow().focused_node_id)?,
-        )
-    }
-
-    // Source: keyboard_event_manager.cc:214-222.
-    fn GetElementByAccessKey(
-        &self,
-        lowered_key: &[u16],
-    ) -> Option<Rc<dyn KeyboardAccessKeyElement + 'scope>> {
-        let element = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            let element = document.GetElementByAccessKey(document.Root(), lowered_key)?;
-            self.targets
-                .TargetFromBorrowedDocument(document, document.Node(element).Id())?
-        };
-        self.Node(element.clone())?;
-        Some(Rc::new(PageKeyboardAccessKeyElement {
-            element,
-            services: self.services.clone(),
-        }))
-    }
-    fn DomWindow(&self) -> &dyn KeyboardEventWindow {
-        self
-    }
-    fn IsInWebAppScope(&self) -> bool {
-        // Rechrom currently has no installed-web-app manifest/scope owner.
-        false
-    }
-    fn InDesignMode(&self) -> bool {
-        self.document.borrow().GetDocument().InDesignMode()
-    }
-    // Source: keyboard_event_manager.cc:419-424. The guard is HTMLInputElement,
-    // including non-text inputs, rather than ToTextControlOrNull.
-    fn FocusedInputCapsLockStateMayHaveChanged(&self) {
-        let focused = self.state.borrow().focused_node_id;
-        let Some(id) = focused else { return };
-        if ReadNode(&self.document, id, |document, _, index| {
-            document.InputType(index).is_some()
-        }) != Some(true)
-        {
-            return;
-        }
-        if let Some(target) = self.targets.ResolveTarget(id) {
-            self.services.InputCapsLockStateMayHaveChanged(&target);
-        }
-    }
-    fn LoseInterestInAllElements(&self) {
-        // Element interest invokers are not admitted by PersistentDocument,
-        // so Document::ElementsWithInterest is structurally empty.
-    }
-}
-
-struct PageKeyboardNode<'scope> {
-    document: InteractionDocument,
-    target: EventTargetRef,
-    id: u64,
-    services: Rc<dyn PageKeyboardDocumentServices + 'scope>,
-    scroll: Rc<dyn PageKeyboardScrollNodes>,
-}
-
-impl KeyboardNode for PageKeyboardNode<'_> {
-    fn EventTarget(&self) -> EventTargetRef {
-        self.target.clone()
-    }
-    // Source: keyboard_event_manager.cc:326-327,361-363,410-411.
-    fn DispatchEvent(&self, event: &KeyboardEventRef) -> DispatchEventResult {
-        self.services
-            .DispatchEvent(&self.target, EventRef::FromShared(event.clone()))
-    }
-    // Source: keyboard_event_manager.cc:354-357; node.cc:3472-3488.
-    fn UpdateHadKeyboardEvent(&self, _event: &KeyboardEventRef) {
-        let was_keyboard = self
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .SetHadKeyboardEvent(true);
-        if !was_keyboard {
-            self.services.HadKeyboardEventChanged(&self.target);
-        }
-    }
-    // Source: keyboard_event_manager.cc:299-307. IsEditable is the DOM-owned
-    // translated editing predicate; controls consume normalized InputType.
-    fn IsEditable(&self) -> bool {
-        ReadNode(&self.document, self.id, |document, _, index| {
-            document.IsEditableForEditing(index)
-        })
-        .unwrap_or(false)
-    }
-    fn TextControlIsDisabledOrReadOnly(&self) -> Option<bool> {
-        ReadNode(&self.document, self.id, |document, node, index| {
-            (node.IsHTMLElement("textarea")
-                || document
-                    .InputType(index)
-                    .is_some_and(|kind| kind.IsTextFieldInputType()))
-            .then(|| {
-                document.IsDisabledFormControl(index) || node.FindAttribute("readonly").is_some()
-            })
-        })
-        .flatten()
-    }
-    fn RoleAttribute(&self) -> Option<String> {
-        ReadNode(&self.document, self.id, |_, node, _| {
-            node.FindAttribute("role")
-                .map(|attribute| attribute.value.clone())
-        })
-        .flatten()
-    }
-    fn ScrollNode(&self) -> ScrollNodeRef {
-        self.scroll.ScrollNode(&self.target)
-    }
-}
-
-struct PageKeyboardAccessKeyElement<'scope> {
-    element: EventTargetRef,
-    services: Rc<dyn PageKeyboardDocumentServices + 'scope>,
-}
-impl KeyboardAccessKeyElement for PageKeyboardAccessKeyElement<'_> {
-    fn Focus(&self, params: &FocusParams) {
-        self.services.Focus(&self.element, params)
-    }
-    fn AccessKeyAction(&self, scope: SimulatedClickCreationScope) {
-        self.services.AccessKeyAction(&self.element, scope)
-    }
-}
-
 struct PageKeyboardDocumentServicesForDispatch<'listener, 'frame> {
     dispatcher: EventDispatcher<'listener, 'frame>,
     last_result: Rc<RefCell<PageDispatchEventResult>>,
     error: Rc<RefCell<Option<&'static str>>>,
 }
 
-impl PageKeyboardDocumentServices for PageKeyboardDocumentServicesForDispatch<'_, '_> {
+impl KeyboardDocumentServices for PageKeyboardDocumentServicesForDispatch<'_, '_> {
     fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> DispatchEventResult {
         let (native, result) = self
             .dispatcher
@@ -483,7 +256,7 @@ impl<'scope> KeyboardPage<'scope> for PageKeyboardPage {
 }
 
 struct PageKeyboardFrameForDispatch<'listener, 'frame> {
-    document: Rc<PageKeyboardDocument<'frame>>,
+    document: Rc<KeyboardDocument<'frame>>,
     page: Rc<PageKeyboardPage>,
     editor: PageKeyboardEditor<'listener, 'frame>,
     effects: ScrollEffectEmitter,
@@ -491,7 +264,7 @@ struct PageKeyboardFrameForDispatch<'listener, 'frame> {
 impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
     for PageKeyboardFrameForDispatch<'listener, 'frame>
 {
-    fn GetDocument(&self) -> Rc<dyn KeyboardDocument<'frame> + 'frame> {
+    fn GetDocument(&self) -> Rc<KeyboardDocument<'frame>> {
         self.document.clone()
     }
     fn GetPage(&self) -> Option<Rc<dyn KeyboardPage<'frame> + 'frame>> {
@@ -567,17 +340,14 @@ pub struct PageKeyboardEventManagerFrameOwner {
 }
 
 /// The frame's keyboard interfaces for one member call bound to the input's
-/// turn: the translated manager's frame, document and editor ports over the
-/// frame's dispatcher, and the canonical document projection the mouse-press
-/// fallback needs.
+/// turn: the translated manager's frame and editor ports over the frame's
+/// dispatcher, with core's KeyboardDocument over the frame's Document.
 pub(crate) struct KeyboardCall<'a, 'scope> {
     turn: &'a dyn PageEventHandlerFrameRegistry<'scope>,
     edit_commands: &'a PendingEditCommands,
     dispatcher: EventDispatcher<'scope, 'scope>,
     frame: Rc<PageKeyboardFrameForDispatch<'scope, 'scope>>,
-    document: Rc<PageKeyboardDocument<'scope>>,
     scroll: Rc<ScrollManager>,
-    nodes: Rc<crate::event_handling_unit::event_handler_frame::PageEventHandlerNodes>,
 }
 
 impl PageKeyboardEventManagerFrameOwner {
@@ -615,14 +385,14 @@ impl PageKeyboardEventManagerFrameOwner {
             error: self.error.clone(),
         });
         let scroll_nodes = PageKeyboardScrollNodesForPage::new(targets.clone(), scroll.clone());
-        let document = PageKeyboardDocument::new(
+        let document = KeyboardDocument::new(
             dispatcher.KeyboardState(),
             targets,
             services_for_dispatch,
             scroll_nodes,
         );
         let frame = Rc::new(PageKeyboardFrameForDispatch {
-            document: document.clone(),
+            document,
             page: Rc::new(PageKeyboardPage {
                 focus: dispatcher.units.focus.focus_navigation.borrow().clone(),
             }),
@@ -638,9 +408,7 @@ impl PageKeyboardEventManagerFrameOwner {
             edit_commands: &self.edit_commands,
             dispatcher,
             frame,
-            document,
             scroll: scroll.ScrollManager(),
-            nodes: services.nodes,
         }
     }
 }
@@ -657,12 +425,6 @@ impl<'scope> KeyboardEventManagerFrame<'scope> for KeyboardCall<'_, 'scope> {
             .CurrentKey()
             .map(|(host, web)| PageKeyboardKeycodeConverter::new(host, web))
             .unwrap_or_else(|| Rc::new(PageKeyboardKeycodeConverter::default()))
-    }
-    fn KeyboardNode(
-        &self,
-        node: &crate::core::input::event_handler::NodeRef,
-    ) -> Option<Rc<dyn KeyboardNode + 'scope>> {
-        self.document.Node(self.nodes.EventTarget(node)?)
     }
     fn FocusScope(&self) -> interaction_focus::core::page::focus_controller::FocusDispatchScope<'_> {
         interaction_focus::core::page::focus_controller::FocusDispatchScope {

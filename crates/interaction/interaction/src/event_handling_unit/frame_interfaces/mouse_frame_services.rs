@@ -35,19 +35,6 @@ impl<'a, 'listener, 'frame> PageGestureMouseFrameServices<'a, 'listener, 'frame>
             self.error.borrow_mut().get_or_insert(error);
         }
     }
-    pub(crate) fn IsSvgDocumentWithZoomAndPan(&self) -> bool {
-        let owner = self.dispatcher.document.borrow();
-        let document = owner.GetDocument();
-        document.DocumentType(document.Root()) == dom::persistent_document::DOMDocumentType::kSVG
-            && document.SVGZoomAndPanEnabled()
-    }
-    pub(crate) fn StartSvgPan(&self, point: PointF) {
-        self.dispatcher
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .StartSVGPan([point.x(), point.y()]);
-    }
 }
 impl EventDispatcher<'_, '_> {
     pub(crate) fn FocusNativeDocumentView(&self) -> Result<(), PointerInputError> {

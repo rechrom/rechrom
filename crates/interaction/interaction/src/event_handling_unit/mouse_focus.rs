@@ -4,18 +4,15 @@
 //! focus queries are the Document's focus owner's (`interaction_focus`
 //! element_mouse_focus: IsMouseFocusable, GetFocusableArea, ...) and the
 //! selection containment is editing's IsNodeFullyContained, both over the
-//! live Document; this binding only resolves EventTargets to their nodes and
-//! retains no tree.
+//! live Document; this binding only names each EventTarget's Node in the
+//! frame's Document (Blink's Node is its own EventTarget) and retains no
+//! tree.
 
 use crate::{
-    event_dispatch_unit::dom_event::DomEventTargets, event_dispatch_unit::event::EventTargetResolver,
+    event_dispatch_unit::dom_event::DomEventTargets,
     event_dispatch_unit::dispatcher::MouseFrameGeometryRef,
 };
-use crate::{
-    editing_owners::PageEditingOwners,
-    input_type::IsTextField,
-    ownership::InteractionDocument,
-};
+use crate::editing_owners::PageEditingOwners;
 use interaction_focus::core::{
     dom::{document_focus::DocumentFocus, element::SelectionBehaviorOnFocus, focus_params::FocusTrigger},
     page::focus_navigation_owner::PageFocusNavigation,
@@ -33,8 +30,9 @@ use crate::core::input::mouse_event_manager::{
 };
 
 pub(crate) struct PageMouseFocus<'a> {
-    document: InteractionDocument,
-    targets: Rc<DomEventTargets>,
+    /// frame_->GetDocument(): the frame's live Document and its Nodes'
+    /// EventTargets.
+    document: Rc<DomEventTargets>,
     editor: Rc<PageEditingOwners>,
     selections: Rc<SelectionState>,
     /// ◆ FocusUnit: the Document's one focus owner, the frame's
@@ -48,8 +46,7 @@ pub(crate) struct PageMouseFocus<'a> {
 
 impl<'a> PageMouseFocus<'a> {
     pub(crate) fn new(
-        document: InteractionDocument,
-        targets: Rc<DomEventTargets>,
+        document: Rc<DomEventTargets>,
         editor: Rc<PageEditingOwners>,
         selections: Rc<SelectionState>,
         frame: Option<MouseFrameGeometryRef>,
@@ -62,7 +59,6 @@ impl<'a> PageMouseFocus<'a> {
     ) -> Self {
         Self {
             document,
-            targets,
             editor,
             selections,
             focus: focus_services,
@@ -73,13 +69,14 @@ impl<'a> PageMouseFocus<'a> {
         }
     }
 
+    /// The Document node id of the Element `target` names.
     fn Id(&self, target: &EventTargetRef) -> Option<u64> {
-        self.targets.NodeId(target)
+        self.document.TargetNodeId(target)
     }
 
+    /// The EventTarget of the Document's node `id`.
     fn Target(&self, id: u64) -> Option<EventTargetRef> {
-        let owner = self.document.borrow();
-        self.targets.TargetFromBorrowedDocument(owner.GetDocument(), id)
+        self.document.ResolveTarget(id)
     }
 }
 
@@ -133,16 +130,13 @@ impl MouseFocusPort for PageMouseFocus<'_> {
         let Some(selection) = self.selections.DOMSelection() else {
             return false;
         };
-        let Some(id) = self.Id(element) else {
-            return false;
-        };
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        document.FindNodeById(id).is_some_and(|index| {
-            interaction_editing::core::editing::editing_utilities::IsNodeFullyContainedInDOMSelection(
-                document, &selection, index,
-            )
-        })
+        self.document
+            .ReadNode(element, |document, index| {
+                interaction_editing::core::editing::editing_utilities::IsNodeFullyContainedInDOMSelection(
+                    document, &selection, index,
+                )
+            })
+            .unwrap_or(false)
     }
 
     fn IsDescendantOfFocusedElement(&self, element: &EventTargetRef) -> bool {
@@ -167,9 +161,17 @@ impl MouseFocusPort for PageMouseFocus<'_> {
         }
     }
 
+    // Source: mouse_event_manager.cc:541-639: IsTextControl(element), read
+    // on the Element's live node (a textarea or a text-field input).
     fn IsTextControl(&self, element: &EventTargetRef) -> bool {
-        self.Id(element)
-            .is_some_and(|id| IsTextField(&self.document, id))
+        self.document
+            .ReadNode(element, |document, index| {
+                document.Node(index).IsHTMLElement("textarea")
+                    || document
+                        .InputType(index)
+                        .is_some_and(dom::persistent_document::DOMInputType::IsTextFieldInputType)
+            })
+            .unwrap_or(false)
     }
 
     fn SetFocusedElementWithMouse(
@@ -196,7 +198,10 @@ impl MouseFocusPort for PageMouseFocus<'_> {
     // have synchronously detached it before this stage of the transaction.
     fn SetSequentialFocusNavigationStartingPoint(&self, element: Option<&EventTargetRef>) {
         let id = element.and_then(|element| self.Id(element));
-        interaction_focus::core::dom::document_focus::SetSequentialFocusNavigationStartingPoint(&self.document, id);
+        interaction_focus::core::dom::document_focus::SetSequentialFocusNavigationStartingPoint(
+            &self.document.DocumentOwner(),
+            id,
+        );
     }
 }
 
