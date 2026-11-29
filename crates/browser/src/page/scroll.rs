@@ -178,8 +178,8 @@ impl Page {
         kind: WidgetPointQuery,
     ) -> io::Result<WidgetPointResult> {
         use interaction::adapter::page_cursor::{
-            PreparedResidentCursorQuery, QueryPreparedResidentScrollContainer,
-            ResidentCursorHostMetrics,
+            PreparedResidentCursorQuery, QueryPreparedResidentBlockBounds,
+            QueryPreparedResidentScrollContainer,
         };
         // WidgetInputHandlerManager's hit-test task updates Blink's lifecycle
         // before borrowing the native hit result and returns only the id.
@@ -194,19 +194,11 @@ impl Page {
             .Output()
             .ok_or_else(|| io::Error::other("scroll hit test requires layout"))?;
         let paint = self.state.paint_engine.borrow();
-        let owners = self
-            .interaction_scroll_owners
-            .as_ref()
-            .ok_or_else(|| io::Error::other("scroll hit test requires scroll owner"))?;
-        let scroll = owners.ScrollManager();
-        let mut image_failures = Vec::new();
         let query = PreparedResidentCursorQuery {
             layout: output,
             fragments: PaintFragmentCursor::FromHandle(&frame.fragments),
             paint: &paint,
-            scroll: &scroll,
             paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-            selections: &self.state.layout_editing.selections,
             lifecycle_clean: true,
             child_frames: &super::local_frame::LocalFrameQueries {
                 domain: self.state.local_frames.get().unwrap(),
@@ -216,36 +208,16 @@ impl Page {
             editing_positions: Rc::new(resident_editing_positions::PageResidentEditingPositions(
                 Rc::downgrade(&self.state),
             )),
-            image_failures: &mut image_failures,
-            // The read-only hit query never enters cursor selection.
-            host_metrics: ResidentCursorHostMetrics {
-                device_scale_factor: self.state.constraints.borrow().device_pixel_ratio as f32,
-                system_cursor_size_dip: self
-                    .state
-                    .native_event_handler_host
-                    .system_cursor_size_dip
-                    .get()
-                    .ok_or_else(|| io::Error::other("native system cursor metrics required"))?,
-            },
-            preferred_color_scheme:
-                interaction::core::input::event_handler_cursor::ColorScheme::kLight,
         };
+        let document = self.state.document.Handle();
         match kind {
-            WidgetPointQuery::ScrollContainer => QueryPreparedResidentScrollContainer(
-                &self.interaction,
-                &self.state.document.Handle(),
-                point,
-                query,
-            )
-            .map(WidgetPointResult::ScrollContainer),
+            WidgetPointQuery::ScrollContainer => {
+                QueryPreparedResidentScrollContainer(&document, point, query)
+                    .map(WidgetPointResult::ScrollContainer)
+            }
             WidgetPointQuery::BlockBounds => {
-                interaction::adapter::page_cursor::QueryPreparedResidentBlockBounds(
-                    &self.interaction,
-                    &self.state.document.Handle(),
-                    point,
-                    query,
-                )
-                .map(WidgetPointResult::BlockBounds)
+                QueryPreparedResidentBlockBounds(&document, point, query)
+                    .map(WidgetPointResult::BlockBounds)
             }
         }
         .map_err(|error| io::Error::other(format!("widget hit test: {error:?}")))

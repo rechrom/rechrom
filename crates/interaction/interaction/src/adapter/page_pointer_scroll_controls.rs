@@ -163,7 +163,9 @@ impl PagePointerScrollControlOwners {
                 native.clone();
             Rc::ptr_eq(&candidate, scrollbar).then(|| native.owner.clone())
         })?;
-        Some(Rc::new(EventHandlerHitScrollbar(native)))
+        Some(Rc::new(
+            interaction_hit_testing::core::layout::hit_test_result::Scrollbar::new(native),
+        ))
     }
     pub fn HandleNativeActivities(
         &self,
@@ -315,14 +317,6 @@ impl PagePointerScrollControlOwners {
                 })
                 .clone(),
         )
-    }
-}
-struct EventHandlerHitScrollbar(Persistent<Scrollbar>);
-impl interaction_hit_testing::core::layout::hit_test_result::HitTestScrollbar
-    for EventHandlerHitScrollbar
-{
-    fn NativeScrollbarOwner(&self) -> Option<&Persistent<Scrollbar>> {
-        Some(&self.0)
     }
 }
 struct NativePointerScrollbar {

@@ -22,19 +22,7 @@ pub enum ResidentQueryError {
 }
 
 /// DOM supplies identities and transition participation from its live owners.
-pub trait ResidentQueryNodes {
-    fn EmbeddedChildFrameView(
-        &self,
-        owner: &Node,
-    ) -> Result<
-        crate::core::layout::layout_embedded_content_hit_test::ChildFrameView<'_>,
-        NativeHitTestRequiredPort,
-    >;
-    fn ResolveNode(&self, id: u64) -> Option<NodeRef>;
-    fn ResolveNativeNode(&self, node: &Node) -> Option<NodeRef>;
-    fn DocumentElement(&self) -> Option<NodeRef>;
-    fn TransitionFacts(&self, cursor: PaintFragmentCursor<'_>) -> (bool, bool);
-}
+pub use super::dom_nodes::ResidentDOMNodes;
 pub trait ResidentQueryViewport {
     fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point;
     fn LocalFramePointToRootFrame(&self, point: gfx::Point) -> gfx::Point {
@@ -48,7 +36,7 @@ pub trait ResidentQueryViewport {
 pub struct ResidentQueryServices<'a> {
     pub paint: &'a PaintEngine,
     pub root: PaintFragmentCursor<'a>,
-    pub nodes: &'a dyn ResidentQueryNodes,
+    pub nodes: &'a ResidentDOMNodes<'a>,
     pub viewport: &'a dyn ResidentQueryViewport,
     pub geometry: ResidentCursorGeometry<'a>,
     error: Cell<Option<ResidentQueryError>>,
@@ -57,7 +45,7 @@ impl<'a> ResidentQueryServices<'a> {
     pub fn new(
         paint: &'a PaintEngine,
         root: PaintFragmentCursor<'a>,
-        nodes: &'a dyn ResidentQueryNodes,
+        nodes: &'a ResidentDOMNodes<'a>,
         viewport: &'a dyn ResidentQueryViewport,
         paths: &'a dyn paint::path_hit_test::PaintPathHitTestFactory,
     ) -> Self {
@@ -124,14 +112,6 @@ impl PathHitTest for RejectedPath {
     }
 }
 struct ResidentInlineRegion(Box<dyn paint::path_hit_test::PaintHitTestRegion>);
-struct ResidentScrollbar(foundation::Persistent<::layout::scroll::Scrollbar>);
-impl crate::core::layout::hit_test_result::HitTestScrollbar for ResidentScrollbar {
-    fn NativeScrollbarOwner(
-        &self,
-    ) -> Option<&foundation::Persistent<::layout::scroll::Scrollbar>> {
-        Some(&self.0)
-    }
-}
 impl crate::core::layout::hit_test_result::HitTestRegion for ResidentInlineRegion {
     fn Contains(&self, rect: &gfx::Rect) -> bool {
         self.0.contains(rect)
@@ -379,7 +359,7 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
             OverflowControlHit::Resizer => result.SetIsOverResizer(true),
             OverflowControlHit::Corner => result.SetIsOverScrollCorner(true),
             OverflowControlHit::Scrollbar(scrollbar) => {
-                result.SetScrollbar(Some(std::rc::Rc::new(ResidentScrollbar(
+                result.SetScrollbar(Some(std::rc::Rc::new(crate::core::layout::hit_test_result::Scrollbar::new(
                     foundation::Persistent::from_ptr(scrollbar),
                 ))))
             }

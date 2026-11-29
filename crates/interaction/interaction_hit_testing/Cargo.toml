@@ -7,6 +7,11 @@ publish = false
 [dependencies]
 foundation = { path = "../../foundation" }
 interaction_input = { path = "../interaction_input" }
+# Hit-test results hold Blink's Member<Node> as concrete handles over the live
+# DOM owner (core/dom/node.rs); dom depends on no interaction crate.
+dom = { path = "../../dom" }
+# HitTestResult::GetImage names the ImageResourceContent a LayoutImage holds.
+image_resource = { path = "../../image_resource" }
 layout = { path = "../../layout/layout" }
 paint = { path = "../../paint" }
 layout_style = { path = "../../layout/layout_style" }

@@ -156,9 +156,7 @@ impl<'r> LayoutViewHitTestSource<'r> for PreparedResidentLayoutView<'_> {
         Ok(inside)
     }
     fn ScrollbarNode(&self, scrollbar: &ScrollbarRef) -> Result<Option<NodeRef>, Self::Error> {
-        let owner = scrollbar
-            .NativeScrollbarOwner()
-            .ok_or_else(|| self.Required())?;
+        let owner = scrollbar.Owner();
         let Some(scrollbar) = (unsafe { owner.Get().as_ref() }) else {
             return Ok(None);
         };

@@ -636,53 +636,25 @@ impl NativeEventHandlerChrome {
         let engine = domain
             .FocusInteraction(token)
             .expect("cursor target source Interaction");
-        let document = domain.Document(token).expect("cursor target Document");
-        let host_metrics = interaction::adapter::page_cursor::ResidentCursorHostMetrics {
-            device_scale_factor: page.constraints.borrow().device_pixel_ratio as f32,
-            system_cursor_size_dip: page
-                .native_event_handler_host
-                .system_cursor_size_dip
-                .get()
-                .expect("native widget installs immutable cursor metrics before input"),
-        };
-        let preferred_color_scheme = match page.preferred_color_scheme.get() {
-            PreferredColorScheme::kDark => {
-                interaction::core::input::event_handler_cursor::ColorScheme::kDark
-            }
-            PreferredColorScheme::kLight => {
-                interaction::core::input::event_handler_cursor::ColorScheme::kLight
-            }
-        };
-        let (selections, queries): (Rc<layout::editing::SelectionState>, Rc<dyn interaction::adapter::resident_editing_positions::ResidentEditingPositionQueries>) = if token == domain.root {
-            (page.layout_editing.selections.clone(), Rc::new(super::resident_editing_positions::PageResidentEditingPositions(Rc::downgrade(&page))))
-        } else {
-            let frame = domain.Frame(token).expect("cursor child Frame");
-            let runtime = frame.runtime.borrow().clone().expect("cursor child Document");
-            (runtime.editing.selections.clone(), runtime.positions.get().expect("cursor child position provider").clone())
-        };
         let mut failures = Vec::new();
-        let cursor = interaction::adapter::page_cursor::SelectEventHandlerCursor(
-            &engine,
-            &document.Handle(),
-            location,
-            result,
-            &selections,
-            queries,
-            host_metrics,
-            preferred_color_scheme,
-            Arc::new(paint_skia::svg_shape_path::SkiaNativePathFactory),
-            &mut failures,
-        );
+        let cursor = page
+            .interaction_engine
+            .HitTesting()
+            .SelectAndSetCursorForHitTestResult(
+                &engine,
+                location,
+                result,
+                page.CursorScreenInfo()
+                    .expect("native widget installs immutable cursor metrics before input"),
+                &mut failures,
+            );
         for failure in failures {
             eprintln!("rechrom-cursor-image-error\t{:?}", failure);
         }
-        let cursor = cursor.unwrap_or_else(|error| {
+        if let Err(error) = cursor {
             std::panic::panic_any(InteractionError::SourceInput(format!(
                 "source cursor: {error:?}"
-            )))
-        });
-        if let Some(cursor) = cursor {
-            page.interaction_engine.HitTesting().SetCursor(cursor);
+            )));
         }
     }
 }

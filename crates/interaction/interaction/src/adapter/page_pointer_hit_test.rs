@@ -2,7 +2,7 @@
 //! Layout/Paint borrows before dispatch can reenter script or layout.
 use paint::PaintLayerQueries as _;
 use super::page_cursor::{
-    PreparedLocalChildFrameQueries, ResidentDOMCursorNodes, ResidentDOMNodeOwners,
+    PreparedLocalChildFrameQueries, ResidentDOMNodes,
 };
 use crate::ownership::InteractionDocument;
 use foundation::{gfx, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, TouchAction};
@@ -115,7 +115,7 @@ impl PreparedPointerHitTest<'_> {
     /// Source EventHandler capture and link projection reuse the same resident
     /// DOM resolver as ordinary hit testing, including native node ownership.
     pub fn EventHandlerHitTestNode(&self, id: u64) -> Option<NodeRef> {
-        ResidentDOMCursorNodes::new(
+        ResidentDOMNodes::new(
             self.document.clone(),
             self.layout,
             self.fragments,
@@ -173,7 +173,7 @@ impl PreparedPointerHitTest<'_> {
             )
             .ok_or(ResidentQueryError::MissingLayerOrder)?;
         drop(order);
-        let nodes = ResidentDOMCursorNodes::new(
+        let nodes = ResidentDOMNodes::new(
             self.document.clone(),
             self.layout,
             self.fragments,
@@ -256,7 +256,7 @@ impl PreparedPointerHitTest<'_> {
         if kind == TouchAdjustmentCandidateType::kContextMenu && self.text_settings.is_none() {
             return Err(PointerGeometryError::MissingTextSettings);
         }
-        let nodes = ResidentDOMCursorNodes::new(
+        let nodes = ResidentDOMNodes::new(
             self.document.clone(),
             self.layout,
             self.fragments,
@@ -304,7 +304,7 @@ impl PreparedPointerHitTest<'_> {
 }
 struct AdjustmentContext<'a, 'b> {
     query: &'a PreparedPointerHitTest<'b>,
-    nodes: &'a ResidentDOMCursorNodes<'b>,
+    nodes: &'a ResidentDOMNodes<'b>,
     facts: &'a dyn PointerAdjustmentDOMFacts,
 }
 impl AdjustmentContext<'_, '_> {

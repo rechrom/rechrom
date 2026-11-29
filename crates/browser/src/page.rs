@@ -2262,6 +2262,25 @@ impl interaction::adapter::page_focus_controller::DocumentFocusLifecycle
 }
 
 impl PageState {
+    /// ChromeClient::GetScreenInfo and the preferred color scheme, as cursor
+    /// selection reads them. None until the native widget installs its
+    /// cursor metrics.
+    fn CursorScreenInfo(&self) -> Option<interaction::adapter::page_cursor::CursorScreenInfo> {
+        Some(interaction::adapter::page_cursor::CursorScreenInfo {
+            host_metrics: interaction::adapter::page_cursor::ResidentCursorHostMetrics {
+                device_scale_factor: self.constraints.borrow().device_pixel_ratio as f32,
+                system_cursor_size_dip: self.native_event_handler_host.system_cursor_size_dip.get()?,
+            },
+            preferred_color_scheme: match self.preferred_color_scheme.get() {
+                PreferredColorScheme::kDark => {
+                    interaction::core::input::event_handler_cursor::ColorScheme::kDark
+                }
+                PreferredColorScheme::kLight => {
+                    interaction::core::input::event_handler_cursor::ColorScheme::kLight
+                }
+            },
+        })
+    }
     /// The root frame's Interaction, as the engine's frame registry holds it.
     fn RootInteraction(&self) -> Option<interaction::Interaction<'static>> {
         let root = self.local_frames.get()?.root;
@@ -7502,34 +7521,18 @@ impl Page {
         let selected = match (self.cursor_position, self.frame.as_ref()) {
             (Some(point), Some(frame)) => (|| {
                 use interaction::adapter::page_cursor::{
-                    PrepareResidentCursor, PreparedResidentCursorQuery, ResidentCursorError,
-                    ResidentCursorHostMetrics, SelectPreparedResidentCursor,
+                    PreparedResidentCursorQuery, ResidentCursorError,
                 };
-                let host_metrics = ResidentCursorHostMetrics {
-                    device_scale_factor: self.state.constraints.borrow().device_pixel_ratio as f32,
-                    system_cursor_size_dip: self
-                        .state
-                        .native_event_handler_host
-                        .system_cursor_size_dip
-                        .get()
-                        .ok_or(ResidentCursorError::MissingHostCursorMetrics)?,
-                };
-                let preferred_color_scheme = match self.state.preferred_color_scheme.get() {
-                    PreferredColorScheme::kDark => {
-                        interaction::core::input::event_handler_cursor::ColorScheme::kDark
-                    }
-                    PreferredColorScheme::kLight => {
-                        interaction::core::input::event_handler_cursor::ColorScheme::kLight
-                    }
-                };
-                let queries = Rc::new(resident_editing_positions::PageResidentEditingPositions(
-                    Rc::downgrade(&self.state),
-                ));
+                let screen = self
+                    .state
+                    .CursorScreenInfo()
+                    .ok_or(ResidentCursorError::MissingHostCursorMetrics)?;
                 let scroll = self
                     .interaction_scroll_owners
                     .as_ref()
                     .ok_or(ResidentCursorError::MissingScrollOwner)?
                     .ScrollManager();
+                let hit_testing = self.state.interaction_engine.HitTesting();
                 // Source hit traversal borrows the live Layout/Paint owners.
                 // Only canonical node/scrollbar identities escape this scope.
                 let hit = {
@@ -7540,18 +7543,14 @@ impl Page {
                     let paint = self.state.paint_engine.borrow();
                     let fragments = PaintFragmentCursor::TryFromHandle(&frame.fragments)
                         .ok_or(ResidentCursorError::PrePaintNotReady)?;
-                    PrepareResidentCursor(
-                        &self.interaction,
+                    hit_testing.HitTestForCursor(
                         &self.state.document.Handle(),
                         point,
                         PreparedResidentCursorQuery {
-                            image_failures: &mut image_failures,
                             layout: output,
                             fragments,
                             paint: &paint,
-                            scroll: &scroll,
                             paths: &paint_skia::path_hit_test::SkiaPathHitTestFactory,
-                            selections: &self.state.layout_editing.selections,
                             lifecycle_clean: query.is_some(),
                             child_frames: &local_frame::LocalFrameQueries {
                                 domain: self.state.local_frames.get().unwrap(),
@@ -7560,20 +7559,19 @@ impl Page {
                             native_paths: Arc::new(
                                 paint_skia::svg_shape_path::SkiaNativePathFactory,
                             ),
-                            editing_positions: queries.clone(),
-                            host_metrics,
-                            preferred_color_scheme,
+                            editing_positions: Rc::new(
+                                resident_editing_positions::PageResidentEditingPositions(
+                                    Rc::downgrade(&self.state),
+                                ),
+                            ),
                         },
                     )?
                 };
-                SelectPreparedResidentCursor(
+                hit_testing.SelectAndSetCursor(
                     &self.interaction,
                     hit,
                     &scroll,
-                    &self.state.layout_editing.selections,
-                    queries.as_ref(),
-                    host_metrics,
-                    preferred_color_scheme,
+                    screen,
                     &mut image_failures,
                 )
             })(),

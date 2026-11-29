@@ -29,28 +29,15 @@ use super::hit_test_request::{HitTestRequest, ListBasedHitTestBehavior};
 use crate::ui::gfx::geometry::quad_f::QuadFHitTestExt;
 
 // Source: hit_test_result.h:47-59,230-244
-// Handles retain the existing DOM/resource identities; no tree, layout object,
-// or media state is copied into the interaction package.
-pub type NodeRef = Rc<dyn HitTestNode>;
-pub type ScrollbarRef = Rc<dyn HitTestScrollbar>;
-pub type ImageRef = Rc<dyn HitTestImage>;
-pub type ImageContentRef = Rc<dyn HitTestImageContent>;
-pub type FrameRef = Rc<dyn HitTestFrame>;
-pub type Url = Option<Rc<dyn HitTestUrl>>;
-pub type PositionWithAffinity = Option<Rc<dyn HitTestPosition>>;
-pub trait HitTestScrollbar {
-    /// The result roots the exact source Scrollbar selected by the native
-    /// overflow-control query, just as NativeNodeOwner roots its DOM owner.
-    fn NativeScrollbarOwner(
-        &self,
-    ) -> Option<&foundation::Persistent<::layout::scroll::Scrollbar>> {
-        None
-    }
-}
-pub trait HitTestImage {}
-pub trait HitTestUrl {
-    fn GetString(&self) -> &str;
-}
+// Member<Node>, Member<Scrollbar> and the KURL / Image / PositionWithAffinity
+// values are the concrete DOM-side handles of core/dom/node.rs; they retain
+// the live owners and copy no tree, layout object or media state.
+pub use crate::core::dom::node::{
+    DocumentRef, ElementRef, FrameRef, HTMLMapElement, HTMLMediaElement, Image, ImageContentRef,
+    ImageRef, ImageResourceContent, LayoutObjectRef, LocalFrame, MediaSrcObject, Node, NodeRef,
+    PositionWithAffinity, PositionWithAffinityValue, PseudoElementRef, Scrollbar, ScrollbarRef,
+    ShadowRoot, Url, KURL,
+};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HitTestPositionAnchor {
     OffsetInAnchor,
@@ -73,11 +60,6 @@ pub struct HitTestPositionData {
     pub anchor: HitTestPositionAnchor,
     pub affinity: HitTestTextAffinity,
 }
-pub trait HitTestPosition {
-    fn Value(&self) -> HitTestPositionData;
-}
-pub trait HitTestMediaStreamDescriptor {}
-pub trait HitTestMediaSourceHandle {}
 
 // Source: hit_test_result.cc:224-244,550-554
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,112 +104,12 @@ pub enum CaretPositionQuery {
     FirstInOrBefore,
 }
 
-// Source: hit_test_result.cc:203-280,282-301,316-434,705-718
-// Each port projects only facts used by this source unit. Nodes and their
-// document, layout, shadow and resource owners remain with their engines.
-pub trait HitTestNode {
-    /// Canonical DOM owner identity, independent of call-scoped Rust adapters.
-    fn DOMIdentity(&self) -> u128 {
-        self as *const Self as *const () as usize as u128
-    }
-    fn DOMNodeId(&self) -> Option<u64> {
-        None
-    }
-    fn NativeNodeOwner(
-        &self,
-    ) -> Option<&foundation::Persistent<::layout::input::Node>>
-    {
-        None
-    }
-
-    fn Element(&self) -> Option<&dyn HitTestElement>;
-    fn Layout(&self) -> Option<&dyn HitTestLayout>;
-    fn Document(&self) -> &dyn HitTestDocument;
-    fn FlatTreeParent(&self) -> Option<NodeRef>;
-    fn FlatTreeParentElement(&self) -> Option<NodeRef>;
-    fn Pseudo(&self) -> Option<&dyn HitTestPseudoElement>;
-    fn ContainingShadowRoot(&self) -> Option<Rc<dyn HitTestShadowRoot>>;
-    fn OwnerShadowHost(&self) -> Option<NodeRef>;
-    fn IsInShadowTree(&self) -> bool;
-    fn IsEditable(&self) -> bool;
-    fn CaretPosition(&self, query: CaretPositionQuery) -> PositionWithAffinity;
-    fn ScrollableAreaIds(&self) -> Box<dyn Iterator<Item = CompositorElementId> + '_>;
-}
-pub trait HitTestPseudoElement {
-    fn Kind(&self) -> PseudoKind;
-    fn UltimateOriginatingElement(&self) -> NodeRef;
-    fn InnerNodeForHitTesting(&self) -> NodeRef;
-    fn SupportsHitTesting(&self) -> bool;
-}
-pub trait HitTestShadowRoot {
-    fn IsUserAgent(&self) -> bool;
-    fn Host(&self) -> NodeRef;
-}
-pub trait HitTestDocument {
-    fn IsPrePaintClean(&self) -> bool;
-    fn Frame(&self) -> Option<FrameRef>;
-    fn CompleteURL(&self, value: &str) -> Url;
-    fn DisallowInvalidation(&self) -> Box<dyn HitTestInvalidationGuard + '_>;
-}
-pub trait HitTestInvalidationGuard {}
-pub trait HitTestFrame {
-    fn SelectionContains(&self, point: &PhysicalOffset) -> bool;
-}
-pub trait HitTestElement {
-    fn Kind(&self) -> ElementKind;
-    fn DirectionalTitle(&self) -> Option<(String, TextDirection)>;
-    fn Title(&self) -> Option<String>;
-    fn Alt(&self) -> Option<String>;
-    fn ImageSourceURL(&self) -> String;
-    fn HrefURL(&self) -> Url;
-    fn TextContent(&self) -> String;
-    fn IsLiveLink(&self) -> bool;
-    fn IsLink(&self) -> bool;
-    fn IsDisabledOrReadOnly(&self) -> bool;
-    fn IsTextField(&self) -> bool;
-    fn ImageElement(&self) -> Option<NodeRef>;
-    fn ImageMap(&self) -> Option<Rc<dyn HitTestImageMap>>;
-    fn Media(&self) -> Option<Rc<dyn HitTestMedia>>;
-}
-pub trait HitTestImageMap {
-    fn AreaForPoint(&self, point: &PhysicalOffset, layout: &dyn HitTestLayout) -> Option<NodeRef>;
-}
-pub trait HitTestImageContent {
-    fn ErrorOccurred(&self) -> bool;
-    fn HasImage(&self) -> bool;
-    fn Image(&self) -> Option<ImageRef>;
-    fn IsAutomaticUpgrade(&self) -> bool;
-    fn Url(&self) -> Url;
-}
-pub enum HitTestMediaSrcObject {
-    Stream(Option<Rc<dyn HitTestMediaStreamDescriptor>>),
-    Source(Option<Rc<dyn HitTestMediaSourceHandle>>),
-}
-pub trait HitTestMedia {
-    fn CurrentSrc(&self) -> Url;
-    fn SrcObject(&self) -> HitTestMediaSrcObject;
-}
-
 // Source: hit_test_result.cc:699-700; layout_object.h:2237
 // A synchronous geometry query returns only the owning Layout object's source
 // UpdateHitTestResult output. It does not expose a mutable LayoutObject.
 pub struct HitTestNodeAndPosition {
     pub node: NodeRef,
     pub point: PhysicalOffset,
-}
-pub trait HitTestLayout {
-    fn IsImage(&self) -> bool;
-    fn IsSVGImage(&self) -> bool;
-    fn IsBox(&self) -> bool;
-    fn IsMedia(&self) -> bool;
-    fn LockedAncestorPreventingPaint(&self) -> bool;
-    fn ChildPaintBlockedByDisplayLock(&self) -> bool;
-    fn PositionForPoint(&self, point: &PhysicalOffset) -> PositionWithAffinity;
-    fn Direction(&self) -> TextDirection;
-    fn AbsoluteContentQuad(&self) -> gfx::QuadF;
-    fn ImageMapContainer(&self) -> foundation::native_path::ImageMapContainer;
-    fn ImageContent(&self) -> Option<ImageContentRef>;
-    fn UpdateHitTestResult(&self, point: PhysicalOffset) -> Option<HitTestNodeAndPosition>;
 }
 pub trait HitTestBoxFragment {
     fn OffsetFromOwnerLayoutBox(&self) -> PhysicalOffset;
@@ -262,7 +144,7 @@ impl NodeSet {
     }
 }
 
-pub type HitTestResultRequest<'a, L> = HitTestRequest<'a, L, dyn HitTestNode>;
+pub type HitTestResultRequest<'a, L> = HitTestRequest<'a, L, Node>;
 
 // Source: hit_test_result.h:61-65,227-257
 pub struct HitTestResult<'a, L: ?Sized> {
@@ -282,8 +164,8 @@ pub struct HitTestResult<'a, L: ?Sized> {
 }
 
 // Source: hit_test_result.cc:70-93
-fn HasImageSourceURL(node: &dyn HitTestNode) -> bool {
-    let kind = node.Element().map(HitTestElement::Kind);
+fn HasImageSourceURL(node: &Node) -> bool {
+    let kind = node.Element().map(|element| element.Kind());
     if matches!(kind, Some(ElementKind::Image | ElementKind::InputImage)) {
         return true;
     }
@@ -304,8 +186,8 @@ impl<L: ?Sized> Default for HitTestResult<'_, L> {
     fn default() -> Self {
         Self {
             hit_test_request_: HitTestRequest::new(
-                HitTestRequest::<L, dyn HitTestNode>::kReadOnly
-                    | HitTestRequest::<L, dyn HitTestNode>::kActive,
+                HitTestRequest::<L, Node>::kReadOnly
+                    | HitTestRequest::<L, Node>::kActive,
                 None,
                 None,
             ),
@@ -399,7 +281,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     // Source: hit_test_result.cc:150-153
     pub fn CacheValues(&mut self, other: &HitTestResult<'_, L>) {
         self.hit_test_request_ = HitTestRequest::new(
-            other.hit_test_request_.GetType() & !HitTestRequest::<L, dyn HitTestNode>::kAvoidCache,
+            other.hit_test_request_.GetType() & !HitTestRequest::<L, Node>::kAvoidCache,
             None,
             None,
         );
@@ -712,10 +594,10 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     pub fn GetImage(&self) -> Option<ImageRef> {
         Self::GetImageForNode(self.InnerNodeOrImageMapImage().as_deref())
     }
-    pub fn GetImageForNode(node: Option<&dyn HitTestNode>) -> Option<ImageRef> {
+    pub fn GetImageForNode(node: Option<&Node>) -> Option<ImageRef> {
         let content = Self::GetImageContent(node)?;
         if !content.ErrorOccurred() && content.HasImage() {
-            return content.Image();
+            return content.GetImage();
         }
         None
     }
@@ -735,7 +617,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         )
     }
     // Source: hit_test_result.cc:459-478
-    pub fn AbsoluteImageURLForNode(node: Option<&dyn HitTestNode>) -> Url {
+    pub fn AbsoluteImageURLForNode(node: Option<&Node>) -> Url {
         let node = node.filter(|node| HasImageSourceURL(*node))?;
         if let Some(content) = Self::GetImageContent(Some(node)) {
             if content.IsAutomaticUpgrade() {
@@ -763,20 +645,24 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         self.MediaElement()?.CurrentSrc()
     }
     // Source: hit_test_result.cc:486-508
-    pub fn GetMediaStreamDescriptor(&self) -> Option<Rc<dyn HitTestMediaStreamDescriptor>> {
+    pub fn GetMediaStreamDescriptor(
+        &self,
+    ) -> Option<Rc<dyn dom::persistent_document::DOMMediaStreamDescriptor>> {
         match self.MediaElement()?.SrcObject() {
-            HitTestMediaSrcObject::Stream(stream) => stream,
+            MediaSrcObject::Stream(stream) => stream,
             _ => None,
         }
     }
-    pub fn GetMediaSourceHandle(&self) -> Option<Rc<dyn HitTestMediaSourceHandle>> {
+    pub fn GetMediaSourceHandle(
+        &self,
+    ) -> Option<Rc<dyn dom::persistent_document::DOMMediaSourceHandle>> {
         match self.MediaElement()?.SrcObject() {
-            HitTestMediaSrcObject::Source(source) => source,
+            MediaSrcObject::Source(source) => source,
             _ => None,
         }
     }
     // Source: hit_test_result.cc:510-519
-    fn MediaElement(&self) -> Option<Rc<dyn HitTestMedia>> {
+    fn MediaElement(&self) -> Option<Rc<HTMLMediaElement>> {
         let node = self.inner_node_.as_ref()?;
         if !node.Layout().is_some_and(|layout| layout.IsMedia()) {
             return None;
@@ -791,19 +677,19 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         self.inner_url_element_
             .as_ref()
             .and_then(|node| node.Element())
-            .is_some_and(HitTestElement::IsLiveLink)
+            .is_some_and(|element| element.IsLiveLink())
     }
     pub fn IsOverLink(&self) -> bool {
         self.inner_url_element_
             .as_ref()
             .and_then(|node| node.Element())
-            .is_some_and(HitTestElement::IsLink)
+            .is_some_and(|element| element.IsLink())
     }
     pub fn TextContent(&self) -> String {
         self.inner_url_element_
             .as_ref()
             .and_then(|node| node.Element())
-            .map_or_else(String::new, HitTestElement::TextContent)
+            .map_or_else(String::new, |element| element.TextContent())
     }
     // Source: hit_test_result.cc:541-557
     pub fn IsContentEditable(&self) -> bool {
@@ -845,7 +731,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         (true, kContinueHitTesting)
     }
     // Source: hit_test_result.cc:585-602
-    fn GetImageContent(node: Option<&dyn HitTestNode>) -> Option<ImageContentRef> {
+    fn GetImageContent(node: Option<&Node>) -> Option<ImageContentRef> {
         let layout = node?.Layout()?;
         if layout.IsImage() || layout.IsSVGImage() {
             return layout.ImageContent();

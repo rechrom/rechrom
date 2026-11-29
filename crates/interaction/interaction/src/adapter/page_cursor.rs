@@ -1,14 +1,19 @@
-//! Page cursor projections over canonical DOM/Layout/Paint owners.
-//!
-//! Resident queries execute translated PaintLayer and EventHandler policy.
-//! Production CSS/auto selection consumes the actual resident hit cursor.
-//! The full source entry still requires frame, scroll, capture and geometry
-//! ports; overflow controls and locked-selection preparation stay explicit.
+//! EventHandler cursor selection (event_handler.cc:525-854) over concrete
+//! hit-test results. The hit nodes are interaction_hit_testing's DOM node
+//! handles; this file only projects them into EventHandler's cursor policy
+//! (core/input/event_handler_cursor.rs, whose own port model goes with the
+//! EventHandler rewrite, C8b). HitTestingUnit runs the queries below.
 //! Native window cursor creation stays with the host.
 use paint::PaintLayerQueries as _;
-use dom::{persistent_document::DOMNodeType, Document};
 use layout::paint_input::ECursor as StyleCursor;
 
+pub use interaction_hit_testing::core::dom::node::{
+    ResidentCursorCapability, ResidentCursorImageFailure,
+};
+pub use interaction_hit_testing::resident::child_frame_query::{
+    PreparedLocalChildFrameQueries, UnavailableLocalChildFrameQueries,
+};
+pub use interaction_hit_testing::resident::dom_nodes::ResidentDOMNodes;
 
 /// A resident query requires the translated source owners. A missing owner is
 /// reported explicitly and never falls through to compatibility hit testing.
@@ -25,58 +30,8 @@ pub enum ResidentCursorError {
     Unsupported(ResidentCursorCapability),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ResidentCursorCapability {
-    CursorImage,
-    ScrollbarCursor,
-    DetachedNode,
-    EditingPositionOwner,
-}
-
 pub type ResidentCursorHitResult =
     interaction_hit_testing::core::layout::hit_test_result::HitTestResult<'static, ()>;
-
-/// Call-scoped source-owner binding. Implementations project canonical DOM
-/// nodes and existing Paint/manager owners; they must not select targets,
-/// choose cursor policy, or materialize another layer/fragment graph.
-///
-/// The source HitTestNode resolver and geometry services remain explicit
-/// integration requirements. The historical node-id cursor selector cannot
-/// satisfy this contract because it drops image-map, pseudo-node, scrollbar,
-/// local-position, capture, selection and custom-image state.
-pub trait ResidentCursorResolver {
-    fn CheckQuery(&self) -> Result<(), ResidentCursorError> {
-        Ok(())
-    }
-
-    fn BindRootLayer<'a>(
-        &'a self,
-        document: &'a crate::ownership::InteractionDocument,
-        paint_root: paint::resident_hit_test::ResidentPaintHitTest<'a>,
-        fragments: layout::paint::PaintFragmentCursor<'a>,
-    ) -> Result<
-        Box<
-            dyn interaction_hit_testing::core::paint::paint_layer_hit_test::PaintLayerHitTest<
-                    ResidentCursorHitResult,
-                > + 'a,
-        >,
-        ResidentCursorError,
-    >;
-    fn CursorHandler(
-        &self,
-    ) -> Result<
-        crate::core::input::event_handler_cursor::EventHandlerCursorPolicy<'_>,
-        ResidentCursorError,
-    >;
-    fn CursorResult<'a>(
-        &'a self,
-        document: &'a crate::ownership::InteractionDocument,
-        result: &'a ResidentCursorHitResult,
-    ) -> Result<
-        Box<dyn crate::core::input::event_handler_cursor::CursorHitTestResult + 'a>,
-        ResidentCursorError,
-    >;
-}
 
 struct ResidentCursorLocation(foundation::PhysicalOffset);
 impl crate::core::input::event_handler_cursor::CursorHitTestLocation for ResidentCursorLocation {
@@ -88,447 +43,20 @@ impl crate::core::input::event_handler_cursor::CursorHitTestLocation for Residen
     }
 }
 
-/// Execute the source PaintLayer hit test followed by EventHandler's source
-/// cursor policy. `None` retains the host's current cursor, matching Blink's
-/// resize/autoscroll/LayoutObject "do not set cursor" branches.
-///
-/// This entry deliberately requires source-owner bindings. Until they are
-/// assembled, callers must treat that as an incomplete integration, not a
-/// successful query against an approximate fragment walk.
-pub fn HitTestAtResident<'a>(
-    document: &'a crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
-    paint_engine: &'a paint::PaintEngine,
-    fragments: layout::paint::PaintFragmentCursor<'a>,
-    resolver: &'a dyn ResidentCursorResolver,
-) -> Result<ResidentCursorHitResult, ResidentCursorError> {
-    HitTestAtResidentWithFlags(document, point, paint_engine, fragments, resolver, 0)
-}
-fn HitTestAtResidentWithFlags<'a>(
-    document: &'a crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
-    paint_engine: &'a paint::PaintEngine,
-    fragments: layout::paint::PaintFragmentCursor<'a>,
-    resolver: &'a dyn ResidentCursorResolver,
-    extra_flags: u32,
-) -> Result<ResidentCursorHitResult, ResidentCursorError> {
-    use foundation::{LayoutUnit, PhysicalOffset, PhysicalRect};
-    use interaction_hit_testing::core::{
-        layout::{
-            hit_test_location::HitTestLocation,
-            hit_test_request::RequestType,
-            hit_test_result::{HitTestResult, HitTestResultRequest},
-        },
-        paint::paint_layer_hit_test,
-    };
-    // Borrow and prepare the canonical source stacking owner once. All layer
-    // descendants must come from this same retained Paint domain.
-    let order = paint_engine
-        .ResidentLayerOrder(
-            fragments,
-            paint::resident_hit_test::ResidentLayerSelection {
-                negative_z: true,
-                normal_flow: true,
-                positive_z: true,
-            },
-            true,
-        )
-        .ok_or(ResidentCursorError::PrePaintNotReady)?;
-    drop(order);
-    let paint_root = paint_engine
-        .ResidentHitTest(fragments)
-        .ok_or(ResidentCursorError::PrePaintNotReady)?;
-    let identity = paint_root.Identity();
-    let layer = resolver.BindRootLayer(document, paint_root, fragments)?;
-    if layer.Identity() != identity {
-        return Err(ResidentCursorError::LayerIdentityMismatch);
-    }
-    let zoom = fragments
-        .DocumentResources()
-        .map_or(1.0, |resources| resources.layout_zoom_factor)
-        .max(f64::MIN_POSITIVE);
-    let point = PhysicalOffset::new(
-        LayoutUnit::FromDoubleRound(point.x * zoom),
-        LayoutUnit::FromDoubleRound(point.y * zoom),
-    );
-    let location = HitTestLocation::FromPhysicalOffset(point);
-    // Source: event_handler.cc:525-535 (read-only cursor query),
-    // paint_layer.cc:1039-1094, event_handler.cc:573-854 (selection).
-    let request = HitTestResultRequest::<()>::new(
-        RequestType::kReadOnly as u32 | RequestType::kAllowChildFrameContent as u32 | extra_flags,
-        None,
-        None,
-    );
-    let mut result = HitTestResult::new(&request, &location);
-    let area = PhysicalRect::new(PhysicalOffset::default(), fragments.Cursor().Size());
-    paint_layer_hit_test::HitTest(layer.as_ref(), &location, &mut result, &area);
-    resolver.CheckQuery()?;
-    Ok(result)
-}
-
-pub fn CursorAtResident<'a>(
-    document: &'a crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
-    paint_engine: &'a paint::PaintEngine,
-    fragments: layout::paint::PaintFragmentCursor<'a>,
-    resolver: &'a dyn ResidentCursorResolver,
-) -> Result<Option<crate::cursor::Cursor>, ResidentCursorError> {
-    let result = HitTestAtResident(document, point, paint_engine, fragments, resolver)?;
-    let zoom = fragments
-        .DocumentResources()
-        .map_or(1.0, |resources| resources.layout_zoom_factor)
-        .max(f64::MIN_POSITIVE);
-    let location = ResidentCursorLocation(foundation::PhysicalOffset::new(
-        foundation::LayoutUnit::FromDoubleRound(point.x * zoom),
-        foundation::LayoutUnit::FromDoubleRound(point.y * zoom),
-    ));
-    let cursor_result = resolver.CursorResult(document, &result)?;
-    let selected = resolver
-        .CursorHandler()?
-        .SelectCursor(&location, cursor_result.as_ref());
-    resolver.CheckQuery()?;
-    Ok(selected)
-}
-
-/// Canonical typed DOM result owners. The binding retains the same node
-/// identities used by source HitTestResult; it does not build a node tree.
-pub trait ResidentDOMNodeOwners {
-    fn NodeForId(
-        &self,
-        id: u64,
-    ) -> Option<interaction_hit_testing::core::layout::hit_test_result::NodeRef>;
-}
-
-/// The Document side of the resident hit-test bridge. Node admission and the
-/// document-element fact are read from the live InteractionDocument for each
-/// query; typed result owners come from the existing DOM binding.
-pub struct DOMHitTestNodeResolver<'a> {
-    document: &'a crate::ownership::InteractionDocument,
-    owners: &'a dyn ResidentDOMNodeOwners,
-}
-impl<'a> DOMHitTestNodeResolver<'a> {
-    pub fn new(
-        document: &'a crate::ownership::InteractionDocument,
-        owners: &'a dyn ResidentDOMNodeOwners,
-    ) -> Self {
-        Self { document, owners }
-    }
-    pub fn ResolveNode(
-        &self,
-        id: u64,
-    ) -> Option<interaction_hit_testing::core::layout::hit_test_result::NodeRef> {
-        self.document.borrow().GetDocument().FindNodeById(id)?;
-        self.owners.NodeForId(id)
-    }
-    pub fn DocumentElement(
-        &self,
-    ) -> Option<interaction_hit_testing::core::layout::hit_test_result::NodeRef> {
-        let id = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            document
-                .Node(document.Root())
-                .Children()
-                .iter()
-                .copied()
-                .find(|&child| document.Node(child).Type() == DOMNodeType::kElement)
-                .map(|child| document.Node(child).Id())?
-        };
-        self.owners.NodeForId(id)
-    }
-}
-
-// Package-owned DOM/result projections. Persistent<Node> roots the exact native
-// identity and its traced LayoutObject; only the query's LayoutOutput is borrowed.
 use crate::core::input::event_handler_cursor as source_cursor;
 use foundation::{gfx, Persistent};
 use interaction_hit_testing::core::{
-    dom::node_hit_test::{self, SelectionStartNode},
-    layout::hit_test_result as hit,
+    dom::node::{HitTestDiagnostics, Node, NodeContext},
+    dom::node_hit_test,
 };
-pub use interaction_hit_testing::resident::child_frame_query::{
-    PreparedLocalChildFrameQueries, UnavailableLocalChildFrameQueries,
-};
-use layout::views::hit_test::{LayoutBox, LayoutBoxModelObject, LayoutObject};
-use layout::input::Node as NativeNode;
 use layout::output::LayoutOutput;
 use layout::paint::PaintFragmentCursor;
+use layout::views::hit_test::{LayoutBox, LayoutBoxModelObject, LayoutObject};
 use layout_style::style::computed_style::ComputedStyle;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::Cell, rc::Rc};
 
-#[derive(Clone, Debug)]
-pub struct ResidentCursorImageFailure {
-    pub resource_id: u64,
-    pub kind: std::io::ErrorKind,
-    pub message: String,
-}
-#[derive(Default)]
-pub(super) struct CursorDiagnostics {
-    capability: Cell<Option<ResidentCursorCapability>>,
-    image_failures: RefCell<Vec<ResidentCursorImageFailure>>,
-}
-impl CursorDiagnostics {
-    fn get(&self) -> Option<ResidentCursorCapability> {
-        self.capability.get()
-    }
-    fn set(&self, value: Option<ResidentCursorCapability>) {
-        self.capability.set(value)
-    }
-    pub(super) fn ImageFailure(&self, failure: ResidentCursorImageFailure) {
-        // A query-local list, drained when the caller receives its cursor.
-        self.image_failures.borrow_mut().push(failure);
-    }
-}
-pub(super) type CursorGap = Rc<CursorDiagnostics>;
-#[derive(Clone)]
-struct CursorNodeValue {
-    document: crate::ownership::InteractionDocument,
-    id: u64,
-    identity: u128,
-    native: Option<Persistent<NativeNode>>,
-    gap: CursorGap,
-    editing_positions:
-        Option<Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>>,
-    native_paths: Option<std::sync::Arc<dyn foundation::native_path::NativePathFactory>>,
-}
-impl CursorNodeValue {
-    fn ForNative(
-        document: &crate::ownership::InteractionDocument,
-        native: &NativeNode,
-        gap: CursorGap,
-        editing_positions: Option<
-            Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
-        >,
-        native_paths: Option<std::sync::Arc<dyn foundation::native_path::NativePathFactory>>,
-    ) -> Option<Self> {
-        let (id, identity) = {
-            let owner = document.borrow();
-            let doc = owner.GetDocument();
-            let id = if doc.FindNodeById(native.InputId()).is_some() {
-                native.InputId()
-            } else {
-                native.InputHitTestNodeOwner()?
-            };
-            (id, doc.NodeHandle(doc.FindNodeById(id)?).Identity())
-        };
-        Some(Self {
-            document: document.clone(),
-            id,
-            identity,
-            native: Some(unsafe { Persistent::from_ptr(native as *const _ as *mut NativeNode) }),
-            gap,
-            editing_positions,
-            native_paths,
-        })
-    }
-    fn Gap(&self, capability: ResidentCursorCapability) {
-        if self.gap.get().is_none() {
-            self.gap.set(Some(capability));
-        }
-    }
-    fn Read<T>(&self, read: impl FnOnce(&Document, usize) -> T) -> Option<T> {
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        let index = document.FindNodeById(self.id)?;
-        (document.NodeHandle(index).Identity() == self.identity).then(|| read(document, index))
-    }
-    fn Object(&self) -> Option<&LayoutObject> {
-        let node = self
-            .native
-            .as_ref()
-            .and_then(|node| unsafe { node.Get().as_ref() })?;
-        unsafe { node.GetLayoutObject().as_ref() }
-    }
-    fn WithStyle<T>(&self, read: impl FnOnce(&ComputedStyle) -> T) -> Option<T> {
-        if let Some(object) = self.Object() {
-            return Some(read(object.StyleRef()));
-        }
-        self.Read(|document, index| {
-            document
-                .ResolvedStyleFor(index)
-                .and_then(|style| style.ComputedStyle())
-                .map(read)
-        })
-        .flatten()
-    }
-    fn Attribute(&self, name: &str) -> Option<String> {
-        self.Read(|document, index| {
-            document
-                .Node(index)
-                .FindAttribute(name)
-                .map(|a| a.value.clone())
-        })
-        .flatten()
-    }
-    fn IsHTML(&self, name: &str) -> bool {
-        self.Read(|document, index| document.Node(index).IsHTMLElement(name))
-            .unwrap_or(false)
-    }
-    fn ForDOMId(&self, id: u64) -> Option<Self> {
-        let identity = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            document.NodeHandle(document.FindNodeById(id)?).Identity()
-        };
-        let mut native = self
-            .native
-            .as_ref()
-            .and_then(|node| unsafe { node.Get().as_ref() });
-        let native = loop {
-            let Some(node) = native else { break None };
-            if node.InputId() == id {
-                break Some(unsafe { Persistent::from_ptr(node as *const _ as *mut NativeNode) });
-            }
-            native = unsafe { (node.parentNode() as *mut NativeNode).as_ref() };
-        };
-        let native = native.or_else(|| self.editing_positions.as_ref()?.NodeOwner(id));
-        Some(Self {
-            id,
-            identity,
-            native,
-            ..self.clone()
-        })
-    }
-    fn Parent(&self, element: bool) -> Option<Self> {
-        let id = self
-            .Read(|document, index| {
-                let parent = if element {
-                    document.FlatTreeParentElement(index)
-                } else {
-                    document.FlatTreeParent(index)
-                }?;
-                Some(document.Node(parent).Id())
-            })
-            .flatten()?;
-        self.ForDOMId(id)
-    }
-    fn Editable(&self) -> bool {
-        self.Read(|document, index| document.IsEditableForEditing(index))
-            .unwrap_or(false)
-    }
-}
-
-/// No lookup directory is kept. A native owner received from source traversal
-/// is retained directly; id-only DOM queries use Layout's existing node index.
-pub struct ResidentDOMCursorNodes<'a> {
-    document: crate::ownership::InteractionDocument,
-    layout: LayoutOutput<'a>,
-    fragments: PaintFragmentCursor<'a>,
-    child_frames: &'a dyn PreparedLocalChildFrameQueries,
-    gap: CursorGap,
-    editing_positions: Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
-    native_paths: std::sync::Arc<dyn foundation::native_path::NativePathFactory>,
-}
-impl<'a> ResidentDOMCursorNodes<'a> {
-    pub fn new(
-        document: crate::ownership::InteractionDocument,
-        layout: LayoutOutput<'a>,
-        fragments: PaintFragmentCursor<'a>,
-        child_frames: &'a dyn PreparedLocalChildFrameQueries,
-        editing_positions: Rc<
-            dyn super::resident_editing_positions::ResidentEditingPositionQueries,
-        >,
-        native_paths: std::sync::Arc<dyn foundation::native_path::NativePathFactory>,
-    ) -> Self {
-        Self {
-            document,
-            layout,
-            fragments,
-            child_frames,
-            gap: Rc::new(CursorDiagnostics::default()),
-            editing_positions,
-            native_paths,
-        }
-    }
-    pub fn CheckQuery(&self) -> Result<(), ResidentCursorError> {
-        self.gap
-            .get()
-            .map_or(Ok(()), |gap| Err(ResidentCursorError::Unsupported(gap)))
-    }
-    fn Value(&self, id: u64, native: Option<Persistent<NativeNode>>) -> Option<CursorNodeValue> {
-        let identity = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            document.NodeHandle(document.FindNodeById(id)?).Identity()
-        };
-        Some(CursorNodeValue {
-            document: self.document.clone(),
-            id,
-            identity,
-            native,
-            gap: self.gap.clone(),
-            editing_positions: Some(self.editing_positions.clone()),
-            native_paths: Some(self.native_paths.clone()),
-        })
-    }
-    fn NativeForId(&self, id: u64) -> Option<Persistent<NativeNode>> {
-        let node = self.layout.Node(id)?;
-        let cursor = self.fragments.ForPaintObject(node.PaintObjectIdentity())?;
-        let object = unsafe { cursor.Cursor().GetLayoutObject().as_ref() }?;
-        let native = object.GetNode();
-        (!native.is_null()).then(|| Persistent::from_ptr(native))
-    }
-    pub fn NodeForNative(&self, native: &NativeNode) -> Option<hit::NodeRef> {
-        CursorNodeValue::ForNative(
-            &self.document,
-            native,
-            self.gap.clone(),
-            Some(self.editing_positions.clone()),
-            Some(self.native_paths.clone()),
-        )
-        .map(|value| Rc::new(ResidentDOMCursorNode::new(value)) as hit::NodeRef)
-    }
-    pub fn CursorResult<'b>(
-        &'b self,
-        result: &'b ResidentCursorHitResult,
-    ) -> Result<ResidentDOMCursorResult, ResidentCursorError> {
-        let node = result
-            .InnerPossiblyPseudoNode()
-            .map(|node| {
-                let id = node.DOMNodeId().ok_or(ResidentCursorError::Unsupported(
-                    ResidentCursorCapability::DetachedNode,
-                ))?;
-                self.Value(id, node.NativeNodeOwner().cloned())
-                    .map(ResidentDOMCursorNode::new)
-                    .ok_or(ResidentCursorError::Unsupported(
-                        ResidentCursorCapability::DetachedNode,
-                    ))
-            })
-            .transpose()?;
-        let scrollbar = result
-            .GetScrollbar()
-            .map(|bar| {
-                let owner = bar
-                    .NativeScrollbarOwner()
-                    .ok_or(ResidentCursorError::Unsupported(
-                        ResidentCursorCapability::ScrollbarCursor,
-                    ))?
-                    .clone();
-                Ok::<_, ResidentCursorError>(ResidentCursorScrollbar {
-                    owner,
-                    part: Cell::new(0),
-                    gap: self.gap.clone(),
-                })
-            })
-            .transpose()?;
-        Ok(ResidentDOMCursorResult {
-            scrollbar,
-            node,
-            local: *result.LocalPoint(),
-            over_link: result.IsOverLink(),
-            over_corner: result.IsOverScrollCorner(),
-        })
-    }
-}
-impl ResidentDOMNodeOwners for ResidentDOMCursorNodes<'_> {
-    fn NodeForId(&self, id: u64) -> Option<hit::NodeRef> {
-        self.Value(id, self.NativeForId(id))
-            .map(|value| Rc::new(ResidentDOMCursorNode::new(value)) as hit::NodeRef)
-    }
-}
+/// The diagnostics of the query whose nodes a cursor reads.
+pub(super) type CursorGap = Rc<HitTestDiagnostics>;
 
 #[derive(Clone, Copy)]
 enum NativeCursorAreaKind {
@@ -537,15 +65,12 @@ enum NativeCursorAreaKind {
     View,
 }
 struct NativeCursorArea {
-    value: CursorNodeValue,
+    node: Node,
     kind: NativeCursorAreaKind,
 }
 impl NativeCursorArea {
-    fn Native(
-        &self,
-    ) -> Option<&layout::scroll::PaintLayerScrollableArea>
-    {
-        let object = self.value.Object()?;
+    fn Native(&self) -> Option<&layout::scroll::PaintLayerScrollableArea> {
+        let object = self.node.GetLayoutObject()?;
         let object: &LayoutBoxModelObject = match self.kind {
             NativeCursorAreaKind::Enclosing => {
                 unsafe { object.EnclosingLayer().as_ref() }?.GetLayoutObject()
@@ -563,20 +88,24 @@ impl NativeCursorArea {
 }
 impl source_cursor::CursorScrollableArea for NativeCursorArea {
     fn IsAbsolutePointInResizeControlForPointer(&self, point: source_cursor::Point) -> bool {
-        self.Native().is_some_and(|area| area.IsAbsolutePointInResizeControl(&gfx::Point::new(point.x, point.y),
-            layout::scroll::ResizerHitTestType::kResizerForPointer))
+        self.Native().is_some_and(|area| {
+            area.IsAbsolutePointInResizeControl(
+                &gfx::Point::new(point.x, point.y),
+                layout::scroll::ResizerHitTestType::kResizerForPointer,
+            )
+        })
     }
     fn ScrollCornerStyle(&self) -> Option<&dyn source_cursor::CursorComputedStyle> {
         self.Native()?.ScrollCornerStyle().map(|_| self as _)
     }
 }
 struct NativeCursorLayer {
-    value: CursorNodeValue,
+    node: Node,
     area: NativeCursorArea,
 }
 impl NativeCursorLayer {
     fn Box(&self) -> Option<&LayoutBox> {
-        unsafe { self.value.Object()?.EnclosingLayer().as_ref() }
+        unsafe { self.node.GetLayoutObject()?.EnclosingLayer().as_ref() }
             .and_then(|layer| unsafe { layer.GetLayoutBox().as_ref() })
     }
 }
@@ -597,516 +126,93 @@ impl source_cursor::CursorLayoutBox for NativeCursorLayer {
             .is_some_and(|box_| box_.ShouldPlaceBlockDirectionScrollbarOnLogicalLeft())
     }
 }
-struct ResidentDOMCursorNode {
-    value: CursorNodeValue,
+
+/// A hit node as EventHandler's cursor policy reads it.
+struct CursorNode {
+    node: Node,
     layer: NativeCursorLayer,
     area: NativeCursorArea,
     view_area: NativeCursorArea,
 }
-impl ResidentDOMCursorNode {
-    fn new(value: CursorNodeValue) -> Self {
+impl CursorNode {
+    fn new(node: Node) -> Self {
         Self {
             layer: NativeCursorLayer {
-                value: value.clone(),
+                node: node.clone(),
                 area: NativeCursorArea {
-                    value: value.clone(),
+                    node: node.clone(),
                     kind: NativeCursorAreaKind::Enclosing,
                 },
             },
             area: NativeCursorArea {
-                value: value.clone(),
+                node: node.clone(),
                 kind: NativeCursorAreaKind::Own,
             },
             view_area: NativeCursorArea {
-                value: value.clone(),
+                node: node.clone(),
                 kind: NativeCursorAreaKind::View,
             },
-            value,
+            node,
         }
     }
-    fn Node(value: CursorNodeValue) -> hit::NodeRef {
-        Rc::new(Self::new(value))
-    }
-    fn PseudoFacts(&self) -> Option<dom::persistent_document::DOMPseudoElementFacts> {
-        self.value
-            .Read(|document, index| document.PseudoElementFacts(index))
-            .flatten()
-    }
 }
-impl hit::HitTestNode for ResidentDOMCursorNode {
-    fn DOMIdentity(&self) -> u128 {
-        self.value.identity
-    }
-    fn DOMNodeId(&self) -> Option<u64> {
-        Some(self.value.id)
-    }
-    fn NativeNodeOwner(&self) -> Option<&Persistent<NativeNode>> {
-        self.value.native.as_ref()
-    }
-    fn Element(&self) -> Option<&dyn hit::HitTestElement> {
-        self.value
-            .Read(|document, index| document.Node(index).Type() == DOMNodeType::kElement)
-            .unwrap_or(false)
-            .then_some(self as _)
-    }
-    fn Layout(&self) -> Option<&dyn hit::HitTestLayout> {
-        self.value.Object().map(|_| self as _)
-    }
-    fn Document(&self) -> &dyn hit::HitTestDocument {
-        self
-    }
-    fn FlatTreeParent(&self) -> Option<hit::NodeRef> {
-        self.value.Parent(false).map(Self::Node)
-    }
-    fn FlatTreeParentElement(&self) -> Option<hit::NodeRef> {
-        self.value.Parent(true).map(Self::Node)
-    }
-    fn Pseudo(&self) -> Option<&dyn hit::HitTestPseudoElement> {
-        self.PseudoFacts().map(|_| self as _)
-    }
-    fn ContainingShadowRoot(&self) -> Option<Rc<dyn hit::HitTestShadowRoot>> {
-        let (id, user_agent) = self
-            .value
-            .Read(|document, index| {
-                let root = document.ContainingShadowRoot(index)?;
-                Some((
-                    document.Node(root).Id(),
-                    document.ShadowRootMode(root)
-                        == Some(dom::persistent_document::DOMShadowRootMode::kUserAgent),
-                ))
-            })
-            .flatten()?;
-        Some(Rc::new(ResidentShadowRoot {
-            value: self.value.ForDOMId(id)?,
-            user_agent,
-        }))
-    }
-    fn OwnerShadowHost(&self) -> Option<hit::NodeRef> {
-        let id = self
-            .value
-            .Read(|document, index| {
-                document
-                    .OwnerShadowHost(index)
-                    .map(|host| document.Node(host).Id())
-            })
-            .flatten()?;
-        self.value.ForDOMId(id).map(Self::Node)
-    }
-    fn IsInShadowTree(&self) -> bool {
-        self.value
-            .Read(|document, index| document.IsInShadowTree(index))
-            .unwrap_or(false)
-    }
-    fn IsEditable(&self) -> bool {
-        self.value.Editable()
-    }
-    fn CaretPosition(&self, query: hit::CaretPositionQuery) -> hit::PositionWithAffinity {
-        self.value.Read(|_, _| ())?;
-        let Some(queries) = self.value.editing_positions.as_ref() else {
-            self.value
-                .gap
-                .set(Some(ResidentCursorCapability::EditingPositionOwner));
-            return None;
-        };
-        super::resident_editing_positions::Retain(queries.CaretPosition(self.value.id, query))
-    }
-    fn ScrollableAreaIds(&self) -> Box<dyn Iterator<Item = foundation::CompositorElementId> + '_> {
-        let Some(object) = self.value.Object() else {
-            return Box::new(std::iter::empty());
-        };
-        Box::new(
-            layout::output::NativeHitTestCursor::ForObject(object)
-                .ScrollableAreas()
-                .map(|area| area.GetScrollElementId()),
-        )
-    }
-}
-struct ResidentImageMap {
-    value: CursorNodeValue,
-    map: u64,
-}
-impl hit::HitTestImageMap for ResidentImageMap {
-    fn AreaForPoint(
-        &self,
-        point: &foundation::PhysicalOffset,
-        layout: &dyn hit::HitTestLayout,
-    ) -> Option<hit::NodeRef> {
-        let factory = self
-            .value
-            .native_paths
-            .as_ref()
-            .expect("resident image-map path backend");
-        let id = self
-            .value
-            .Read(|document, _| {
-                document.ImageMapAreaForPoint(
-                    self.map,
-                    *point,
-                    layout.ImageMapContainer(),
-                    factory.as_ref(),
-                )
-            })
-            .flatten()?;
-        self.value.ForDOMId(id).map(ResidentDOMCursorNode::Node)
-    }
-}
-struct ResidentShadowRoot {
-    value: CursorNodeValue,
-    user_agent: bool,
-}
-impl hit::HitTestShadowRoot for ResidentShadowRoot {
-    fn IsUserAgent(&self) -> bool {
-        self.user_agent
-    }
-    fn Host(&self) -> hit::NodeRef {
-        let id = self
-            .value
-            .Read(|document, index| {
-                document
-                    .ShadowHost(index)
-                    .map(|host| document.Node(host).Id())
-            })
-            .flatten()
-            .expect("resident shadow host");
-        ResidentDOMCursorNode::Node(self.value.ForDOMId(id).expect("live shadow host"))
-    }
-}
-impl hit::HitTestPseudoElement for ResidentDOMCursorNode {
-    fn Kind(&self) -> hit::PseudoKind {
-        use layout_style::style::computed_style_constants::PseudoId;
-        match self.PseudoFacts().expect("source pseudo node").pseudo_id {
-            PseudoId::kPseudoIdBefore => hit::PseudoKind::Before,
-            PseudoId::kPseudoIdAfter => hit::PseudoKind::After,
-            PseudoId::kPseudoIdMarker => hit::PseudoKind::Marker,
-            PseudoId::kPseudoIdCheckMark => hit::PseudoKind::CheckMark,
-            _ => hit::PseudoKind::Other,
-        }
-    }
-    fn UltimateOriginatingElement(&self) -> hit::NodeRef {
-        let id = self
-            .value
-            .Read(|document, _| {
-                document
-                    .Node(self.PseudoFacts().expect("pseudo").originating_element)
-                    .Id()
-            })
-            .expect("originating element");
-        Self::Node(self.value.ForDOMId(id).expect("live originating element"))
-    }
-    fn InnerNodeForHitTesting(&self) -> hit::NodeRef {
-        self.UltimateOriginatingElement()
-    }
-    fn SupportsHitTesting(&self) -> bool {
-        self.PseudoFacts()
-            .is_some_and(|facts| facts.SupportsHitTesting())
-    }
-}
-impl hit::HitTestElement for ResidentDOMCursorNode {
-    fn Kind(&self) -> hit::ElementKind {
-        use dom::persistent_document::DOMHitTestElementKind as Native;
-        use hit::ElementKind as Kind;
-        self.value
-            .Read(|document, index| match document.HitTestElementKind(index) {
-                Some(Native::Html) => Kind::Html,
-                Some(Native::Image) => Kind::Image,
-                Some(Native::InputImage) => Kind::InputImage,
-                Some(Native::Input) => Kind::Input,
-                Some(Native::TextArea) => Kind::TextArea,
-                Some(Native::Embed) => Kind::Embed,
-                Some(Native::Object) => Kind::Object,
-                Some(Native::Area) => Kind::Area,
-                Some(Native::Map) => Kind::Map,
-                Some(Native::Media) => Kind::Media,
-                _ => Kind::Other,
-            })
-            .unwrap_or(Kind::Other)
-    }
-    fn DirectionalTitle(&self) -> Option<(String, foundation::TextDirection)> {
-        self.value
-            .Read(|document, index| {
-                document
-                    .HitTestDirectionalTitle(index, self.value.WithStyle(|style| style.Direction()))
-            })
-            .flatten()
-    }
-    fn Title(&self) -> Option<String> {
-        self.value
-            .Read(|document, index| document.ElementTitleForHitTest(index))
-            .flatten()
-    }
-    fn Alt(&self) -> Option<String> {
-        self.value.Attribute("alt")
-    }
-    fn ImageSourceURL(&self) -> String {
-        self.value
-            .Read(|document, index| document.ImageSourceURLForHitTest(index))
-            .unwrap_or_default()
-    }
-    fn HrefURL(&self) -> hit::Url {
-        self.value
-            .Read(|document, index| {
-                document.HrefAttributeForHitTest(index).map(|value| {
-                    document.CompleteURLValue(
-                        value.trim_matches(|c| matches!(c, '\t' | '\n' | '\x0c' | '\r' | ' ')),
-                    )
-                })
-            })
-            .flatten()
-            .and_then(super::resident_hit_metadata::DocumentURL)
-    }
-    fn TextContent(&self) -> String {
-        self.value
-            .Read(|document, index| document.NodeTextContentForHitTest(index))
-            .unwrap_or_default()
-    }
-    fn IsLiveLink(&self) -> bool {
-        hit::HitTestElement::IsLink(self)
-    }
+impl source_cursor::CursorNode for CursorNode {
     fn IsLink(&self) -> bool {
-        self.value
+        // Node::IsLink is a Node member; it is read for every node kind.
+        self.node
             .Read(|document, index| document.IsLinkForEditing(index))
             .unwrap_or(false)
     }
-    fn IsDisabledOrReadOnly(&self) -> bool {
-        self.value
-            .Read(|document, index| document.IsDisabledOrReadOnlyForHitTest(index))
-            .unwrap_or(false)
-    }
-    fn IsTextField(&self) -> bool {
-        crate::input_type::IsTextField(&self.value.document, self.value.id)
-    }
-    fn ImageElement(&self) -> Option<hit::NodeRef> {
-        let id = self
-            .value
-            .Read(|document, _| document.ImageElementForMapOrArea(self.value.id))
-            .flatten()?;
-        self.value.ForDOMId(id).map(Self::Node)
-    }
-    fn ImageMap(&self) -> Option<Rc<dyn hit::HitTestImageMap>> {
-        let map = self
-            .value
-            .Read(|document, _| document.ImageMapForImage(self.value.id))
-            .flatten()?;
-        Some(Rc::new(ResidentImageMap {
-            value: self.value.clone(),
-            map,
-        }))
-    }
-    fn Media(&self) -> Option<Rc<dyn hit::HitTestMedia>> {
-        if !(self.value.IsHTML("video") || self.value.IsHTML("audio")) {
-            return None;
-        }
-        self.value.Read(|document, index| {
-            Rc::new(super::resident_hit_metadata::ResidentMedia(
-                document.MediaElementState(index),
-            )) as Rc<dyn hit::HitTestMedia>
-        })
-    }
-}
-impl hit::HitTestLayout for ResidentDOMCursorNode {
-    fn IsImage(&self) -> bool {
-        self.value.Object().is_some_and(|object| object.IsImage())
-    }
-    fn IsSVGImage(&self) -> bool {
-        self.value
-            .Object()
-            .is_some_and(|object| object.IsSVGImage())
-    }
-    fn IsBox(&self) -> bool {
-        self.value.Object().is_some_and(|object| object.IsBox())
-    }
-    fn IsMedia(&self) -> bool {
-        self.value.Object().is_some_and(|object| object.IsMedia())
-    }
-    fn LockedAncestorPreventingPaint(&self) -> bool {
-        self.value
-            .Object()
-            .is_some_and(|object| object.HasLockedAncestorPreventingPaint())
-    }
-    fn ChildPaintBlockedByDisplayLock(&self) -> bool {
-        self.value
-            .Object()
-            .is_some_and(|object| object.ChildPaintBlockedByDisplayLock())
-    }
-    fn PositionForPoint(&self, point: &foundation::PhysicalOffset) -> hit::PositionWithAffinity {
-        self.value.Read(|_, _| ())?;
-        let node = self.value.native.as_ref()?;
-        let Some(queries) = self.value.editing_positions.as_ref() else {
-            self.value
-                .gap
-                .set(Some(ResidentCursorCapability::EditingPositionOwner));
-            return None;
-        };
-        super::resident_editing_positions::Retain(queries.PositionForPoint(node, point))
-    }
-    fn Direction(&self) -> foundation::TextDirection {
-        self.value
-            .WithStyle(|style| style.Direction())
-            .unwrap_or(foundation::TextDirection::kLtr)
-    }
-    fn AbsoluteContentQuad(&self) -> gfx::QuadF {
-        self.value
-            .Object()
-            .and_then(|object| unsafe { foundation::DynamicTo::<LayoutBox>(object).as_ref() })
-            .map(|box_| box_.AbsoluteContentQuad(Default::default()))
-            .unwrap_or_default()
-    }
-    fn ImageMapContainer(&self) -> foundation::native_path::ImageMapContainer {
-        foundation::native_path::ImageMapContainer {
-            effective_zoom: self
-                .value
-                .WithStyle(|style| style.EffectiveZoom())
-                .unwrap_or(1.0),
-            border_box: self
-                .value
-                .Object()
-                .and_then(|object| unsafe { foundation::DynamicTo::<LayoutBox>(object).as_ref() })
-                .map(|box_| gfx::RectF::from(box_.PhysicalBorderBoxRect())),
-        }
-    }
-    fn ImageContent(&self) -> Option<hit::ImageContentRef> {
-        let object = self.value.Object()?;
-        if !object.IsLayoutImage() || object.IsSVGImage() {
-            return None;
-        }
-        let image = unsafe {
-            foundation::DynamicTo::<layout::views::hit_test::LayoutInputReplaced>(object).as_ref()
-        }?;
-        let content = image.ImageResource().CachedImage()?;
-        Some(Rc::new(super::resident_hit_metadata::ResidentImageContent(
-            content,
-        )))
-    }
-    fn UpdateHitTestResult(
-        &self,
-        point: foundation::PhysicalOffset,
-    ) -> Option<hit::HitTestNodeAndPosition> {
-        if self.value.Object()?.NodeForHitTest().is_null() {
-            return None;
-        }
-        Some(hit::HitTestNodeAndPosition {
-            node: Self::Node(self.value.clone()),
-            point,
-        })
-    }
-}
-impl hit::HitTestDocument for ResidentDOMCursorNode {
-    fn IsPrePaintClean(&self) -> bool {
-        self.value
-            .Object()
-            .is_none_or(|object| !object.NeedsLayout())
-    }
-    fn Frame(&self) -> Option<hit::FrameRef> {
-        if self.value.editing_positions.is_none() {
-            self.value
-                .gap
-                .set(Some(ResidentCursorCapability::EditingPositionOwner));
-        }
-        self.value
-            .editing_positions
-            .as_ref()
-            .map(|queries| Rc::new(ResidentHitFrame(queries.clone())) as hit::FrameRef)
-    }
-    fn CompleteURL(&self, value: &str) -> hit::Url {
-        self.value
-            .Read(|document, _| document.CompleteURLValue(value))
-            .and_then(super::resident_hit_metadata::DocumentURL)
-    }
-    fn DisallowInvalidation(&self) -> Box<dyn hit::HitTestInvalidationGuard + '_> {
-        Box::new(ResidentReadQuery)
-    }
-}
-struct ResidentHitFrame(Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>);
-impl hit::HitTestFrame for ResidentHitFrame {
-    fn SelectionContains(&self, point: &foundation::PhysicalOffset) -> bool {
-        self.0.SelectionContains(point)
-    }
-}
-struct ResidentReadQuery;
-impl hit::HitTestInvalidationGuard for ResidentReadQuery {}
-impl SelectionStartNode for ResidentDOMCursorNode {
-    fn LockedAncestorPreventingPaint(&self) -> bool {
-        self.value
-            .Read(|document, index| document.LockedAncestorPreventingPaintForEditing(index))
-            .unwrap_or(false)
-    }
-    fn IsEditable(&self) -> bool {
-        self.value.Editable()
-    }
-    fn LayoutSelectionStyle(&self) -> Option<(foundation::EUserSelect, foundation::EUserDrag)> {
-        self.value.Object().map(|object| {
-            (
-                object.StyleRef().UsedUserSelect(),
-                object.StyleRef().UserDrag(),
-            )
-        })
-    }
-    fn FlatTreeParentForSelection(&self) -> Option<Box<dyn SelectionStartNode + '_>> {
-        self.value
-            .Parent(false)
-            .map(|value| Box::new(Self::new(value)) as _)
-    }
-}
-impl source_cursor::CursorNode for ResidentDOMCursorNode {
-    fn IsLink(&self) -> bool {
-        hit::HitTestElement::IsLink(self)
-    }
     fn AsHTMLInputElement(&self) -> Option<&dyn source_cursor::CursorInputElement> {
-        self.value.IsHTML("input").then_some(self as _)
+        self.node.IsHTMLElement("input").then_some(self as _)
     }
     fn IsEditable(&self) -> bool {
-        self.value.Editable()
+        self.node.IsEditable()
     }
     fn IsTextNode(&self) -> bool {
-        self.value
-            .Read(|document, index| document.Node(index).Type() == DOMNodeType::kText)
-            .unwrap_or(false)
+        self.node.IsTextNode()
     }
+    // Source node.cc:2038-2063: a locked ancestor forces the style and
+    // layout-tree update before the selection policy is read again.
     fn CanStartSelection(&self) -> bool {
-        node_hit_test::CanStartSelection(self).unwrap_or_else(|_| {
-            let element = if self
-                .value
-                .Read(|document, index| document.Node(index).Type() == DOMNodeType::kElement)
-                .unwrap_or(false)
-            {
-                Some(self.value.clone())
+        node_hit_test::CanStartSelection(&self.node).unwrap_or_else(|_| {
+            let element = if self.node.IsElementNode() {
+                Some(self.node.clone())
             } else {
-                self.value.Parent(true)
+                self.node
+                    .FlatTreeParentElement()
+                    .map(|parent| Node::clone(&parent))
             };
             if let Some(element) = element {
-                self.value
-                    .editing_positions
+                self.node
+                    .Context()
+                    .editing
                     .as_ref()
                     .expect("resident selection lifecycle")
-                    .UpdateSelectionStyleTree(element.id);
+                    .UpdateSelectionStyleTree(element.DOMNodeId().expect("live element"));
             }
-            node_hit_test::CanStartSelectionAfterLayoutTreeUpdate(self)
+            node_hit_test::CanStartSelectionAfterLayoutTreeUpdate(&self.node)
         })
     }
     fn IsHTMLAreaElement(&self) -> bool {
-        self.value.IsHTML("area")
+        self.node.IsHTMLElement("area")
     }
     fn GetLayoutObject(&self) -> Option<&dyn source_cursor::CursorLayoutObject> {
-        self.value.Object().map(|_| self as _)
+        self.node.GetLayoutObject().map(|_| self as _)
     }
     fn GetComputedStyle(&self) -> Option<&dyn source_cursor::CursorComputedStyle> {
-        self.value.WithStyle(|_| ()).map(|_| self as _)
+        self.node.WithStyle(|_| ()).map(|_| self as _)
     }
     fn ImageElement(&self) -> Option<Rc<dyn source_cursor::CursorNode>> {
-        let id = self
-            .value
-            .Read(|document, _| document.ImageElementForMapOrArea(self.value.id))
-            .flatten()?;
-        self.value
-            .ForDOMId(id)
-            .map(|value| Rc::new(Self::new(value)) as Rc<dyn source_cursor::CursorNode>)
+        let image = self.node.Element()?.ImageElement()?;
+        Some(Rc::new(Self::new(Node::clone(&image))) as Rc<dyn source_cursor::CursorNode>)
     }
 }
-impl source_cursor::CursorInputElement for ResidentDOMCursorNode {
+impl source_cursor::CursorInputElement for CursorNode {
     fn FormControlType(&self) -> source_cursor::CursorFormControlType {
         if self
-            .value
-            .Attribute("type")
+            .node
+            .FastGetAttribute("type")
             .is_some_and(|kind| kind.eq_ignore_ascii_case("image"))
         {
             source_cursor::CursorFormControlType::kInputImage
@@ -1115,7 +221,7 @@ impl source_cursor::CursorInputElement for ResidentDOMCursorNode {
         }
     }
 }
-impl source_cursor::CursorLayoutObject for ResidentDOMCursorNode {
+impl source_cursor::CursorLayoutObject for CursorNode {
     fn EnclosingLayer(&self) -> &dyn source_cursor::CursorPaintLayer {
         &self.layer
     }
@@ -1123,8 +229,8 @@ impl source_cursor::CursorLayoutObject for ResidentDOMCursorNode {
         self.area.Native().map(|_| &self.area as _)
     }
     fn IsDocumentElement(&self) -> bool {
-        self.value
-            .Object()
+        self.node
+            .GetLayoutObject()
             .is_some_and(|object| object.IsDocumentElement())
     }
     fn ViewScrollableArea(&self) -> Option<&dyn source_cursor::CursorScrollableArea> {
@@ -1133,8 +239,8 @@ impl source_cursor::CursorLayoutObject for ResidentDOMCursorNode {
     fn GetCursor(&self, point: source_cursor::PointF) -> source_cursor::CursorDirective {
         use layout::views::hit_test::CursorDirective as Native;
         match self
-            .value
-            .Object()
+            .node
+            .GetLayoutObject()
             .expect("native cursor LayoutObject")
             .CursorForLocalPoint(gfx::PointF::new(point.x, point.y))
         {
@@ -1143,7 +249,9 @@ impl source_cursor::CursorLayoutObject for ResidentDOMCursorNode {
             }
             Native::kDoNotSetCursor => source_cursor::CursorDirective::kDoNotSetCursor,
             Native::kSetCursor => {
-                self.value.Gap(ResidentCursorCapability::CursorImage);
+                self.node
+                    .Diagnostics()
+                    .Gap(ResidentCursorCapability::CursorImage);
                 source_cursor::CursorDirective::kDoNotSetCursor
             }
         }
@@ -1157,12 +265,12 @@ trait NativeCursorStyleAccess {
     fn WithCompiledStyle<T>(&self, read: impl FnOnce(&ComputedStyle) -> T) -> Option<T>;
     fn ImageGap(&self) -> CursorGap;
 }
-impl NativeCursorStyleAccess for ResidentDOMCursorNode {
+impl NativeCursorStyleAccess for CursorNode {
     fn WithCompiledStyle<T>(&self, read: impl FnOnce(&ComputedStyle) -> T) -> Option<T> {
-        self.value.WithStyle(read)
+        self.node.WithStyle(read)
     }
     fn ImageGap(&self) -> CursorGap {
-        self.value.gap.clone()
+        self.node.Context().diagnostics.clone()
     }
 }
 impl NativeCursorStyleAccess for NativeCursorLayer {
@@ -1170,7 +278,7 @@ impl NativeCursorStyleAccess for NativeCursorLayer {
         self.Box().map(|box_| read(box_.StyleRef()))
     }
     fn ImageGap(&self) -> CursorGap {
-        self.value.gap.clone()
+        self.node.Context().diagnostics.clone()
     }
 }
 // Source event_handler.cc:215-252; custom_scrollbar.cc:426-449. Each
@@ -1216,7 +324,7 @@ impl NativeCursorStyleAccess for NativeCursorArea {
         self.Native()?.ScrollCornerStyle().map(read)
     }
     fn ImageGap(&self) -> CursorGap {
-        self.value.gap.clone()
+        self.node.Context().diagnostics.clone()
     }
 }
 fn SourceCursor(style: &ComputedStyle) -> source_cursor::ECursor {
@@ -1311,9 +419,10 @@ impl<T: NativeCursorStyleAccess> source_cursor::CursorComputedStyle for T {
     }
 }
 
+/// The HitTestResult facts SelectCursor reads, over the result's own nodes.
 pub struct ResidentDOMCursorResult {
     scrollbar: Option<ResidentCursorScrollbar>,
-    node: Option<ResidentDOMCursorNode>,
+    node: Option<CursorNode>,
     local: foundation::PhysicalOffset,
     over_link: bool,
     over_corner: bool,
@@ -1338,86 +447,423 @@ impl source_cursor::CursorHitTestResult for ResidentDOMCursorResult {
         }
     }
 }
-
-/// Bind original manager state to the canonical source layer and DOM result
-/// views. Frame, scroll/autoscroll and capture owners are required live ports.
-/// Construct this value for a prepared query; it retains no Page or engine.
-pub struct ResidentCursorBinding<'a> {
-    pub paint: &'a paint::PaintEngine,
-    pub fragments: PaintFragmentCursor<'a>,
-    pub nodes: &'a ResidentDOMCursorNodes<'a>,
-    pub layer_services: &'a dyn interaction_hit_testing::resident::ResidentLayerServices,
-    pub owners: &'a super::source_input_managers::ResidentCursorOwners,
-    pub frame: &'a dyn source_cursor::CursorPolicyFrame,
-    pub scroll: &'a dyn source_cursor::CursorScrollManager,
-    pub state: &'a dyn source_cursor::CursorEventHandlerState,
-}
-impl ResidentCursorResolver for ResidentCursorBinding<'_> {
-    fn CheckQuery(&self) -> Result<(), ResidentCursorError> {
-        if let Some(error) = self.layer_services.QueryError() {
-            return Err(ResidentCursorError::HitTest(error));
-        }
-        self.nodes.CheckQuery()
+impl ResidentDOMCursorResult {
+    /// The result's nodes, read under `context` (a cursor query's own
+    /// diagnostics) or under the hit test's when None.
+    fn ForResult(
+        result: &ResidentCursorHitResult,
+        context: Option<&Rc<NodeContext>>,
+    ) -> Result<(Self, CursorGap), ResidentCursorError> {
+        let node = result.InnerPossiblyPseudoNode().map(|node| match context {
+            Some(context) => node.WithContext(context.clone()),
+            None => Node::clone(node),
+        });
+        let gap = match (context, node.as_ref()) {
+            (Some(context), _) => context.diagnostics.clone(),
+            (None, Some(node)) => node.Context().diagnostics.clone(),
+            (None, None) => Rc::new(HitTestDiagnostics::default()),
+        };
+        let scrollbar = result
+            .GetScrollbar()
+            .map(|bar| ResidentCursorScrollbar {
+                owner: bar.Owner().clone(),
+                part: Cell::new(0),
+                gap: gap.clone(),
+            });
+        Ok((
+            Self {
+                scrollbar,
+                node: node.map(CursorNode::new),
+                local: *result.LocalPoint(),
+                over_link: result.IsOverLink(),
+                over_corner: result.IsOverScrollCorner(),
+            },
+            gap,
+        ))
     }
-    fn BindRootLayer<'a>(
-        &'a self,
-        _: &'a crate::ownership::InteractionDocument,
-        paint_root: paint::resident_hit_test::ResidentPaintHitTest<'a>,
-        fragments: PaintFragmentCursor<'a>,
-    ) -> Result<
-        Box<
-            dyn interaction_hit_testing::core::paint::paint_layer_hit_test::PaintLayerHitTest<
-                    ResidentCursorHitResult,
-                > + 'a,
-        >,
-        ResidentCursorError,
-    > {
-        let layer = interaction_hit_testing::resident::ResidentLayer::new(
-            self.paint,
-            self.fragments,
-            fragments,
-            self.layer_services,
+}
+
+/// ChromeClient::GetScreenInfo/GetScreenInfos values. The embedding supplies
+/// the native cursor size in DIP; it is independent of CSS and Layout geometry.
+/// Source event_handler.cc:668-687; render_widget_host_view_base.cc:526-530,948.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResidentCursorHostMetrics {
+    pub device_scale_factor: f32,
+    pub system_cursor_size_dip: source_cursor::SizeF,
+}
+/// The Page facts cursor selection reads: ChromeClient screen info and the
+/// preferred color scheme StyleEngine::ResolveColorSchemeForEmbedding uses.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CursorScreenInfo {
+    pub host_metrics: ResidentCursorHostMetrics,
+    pub preferred_color_scheme: source_cursor::ColorScheme,
+}
+
+/// ScrollManager already implements CursorScrollManager by reading its actual
+/// resize-area and frame AutoscrollController owners. Borrow that manager
+/// directly; no compatibility boolean or replacement scroll state is accepted.
+pub type ResidentCursorScrollOwner = interaction_scrolling::core::input::scroll_manager::ScrollManager;
+
+/// Hit traversal borrows canonical resident owners. Lifecycle must be clean
+/// before traversal; the returned hit drops every loan before cursor policy.
+pub struct PreparedResidentCursorQuery<'a> {
+    pub layout: LayoutOutput<'a>,
+    pub fragments: PaintFragmentCursor<'a>,
+    pub paint: &'a paint::PaintEngine,
+    pub paths: &'a dyn paint::path_hit_test::PaintPathHitTestFactory,
+    pub lifecycle_clean: bool,
+    pub child_frames: &'a dyn PreparedLocalChildFrameQueries,
+    pub native_paths: std::sync::Arc<dyn foundation::native_path::NativePathFactory>,
+    pub editing_positions:
+        Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
+}
+
+/// The LocalFrame facts cursor policy reads, each answered by the frame's
+/// editing owner for that one query.
+struct CursorPolicyFrame<'a> {
+    queries: &'a dyn super::resident_editing_positions::ResidentEditingPositionQueries,
+    screen: CursorScreenInfo,
+}
+impl source_cursor::CursorPolicyFrame for CursorPolicyFrame<'_> {
+    fn Page(&self) -> Option<&dyn source_cursor::CursorPage> {
+        Some(self)
+    }
+    fn UpdateStyleAndLayout(&self, _: source_cursor::CursorDocumentUpdateReason) {
+        self.queries.UpdateCursorStyleAndLayout();
+    }
+    fn HTMLAreaElementDisplayNoneEnabled(&self) -> bool {
+        foundation::RuntimeEnabledFeatures::HTMLAreaElementDisplayNoneEnabled()
+    }
+    fn ResolveColorSchemeForEmbedding(
+        &self,
+        style: &dyn source_cursor::CursorComputedStyle,
+    ) -> source_cursor::ColorScheme {
+        // Source StyleEngine::ResolveColorSchemeForEmbedding, cc:4659-4671.
+        if style.ColorSchemeFlagsIsNormal() {
+            self.screen.preferred_color_scheme
+        } else if style.DarkColorScheme() {
+            source_cursor::ColorScheme::kDark
+        } else {
+            source_cursor::ColorScheme::kLight
+        }
+    }
+    fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
+        self.queries.VisibleSelectionInDomTreeIsNone()
+    }
+    fn ContentLocalToRootAncestorPoint(
+        &self,
+        point: source_cursor::PointF,
+    ) -> source_cursor::PointF {
+        let point = self
+            .queries
+            .ContentLocalToRootAncestorPoint(gfx::PointF::new(point.x, point.y));
+        source_cursor::PointF {
+            x: point.x(),
+            y: point.y(),
+        }
+    }
+    fn MapContentRectToVisualRectInRootAncestorSpace(
+        &self,
+        rect: source_cursor::Rect,
+    ) -> source_cursor::Rect {
+        let rect = self.queries.MapContentRectToRootAncestorSpace(gfx::RectF::new(
+            gfx::PointF::new(rect.origin.x, rect.origin.y),
+            gfx::SizeF::new(rect.size.width, rect.size.height),
+        ));
+        RectValue(rect)
+    }
+}
+fn RectValue(rect: gfx::RectF) -> source_cursor::Rect {
+    source_cursor::Rect {
+        origin: source_cursor::PointF {
+            x: rect.x(),
+            y: rect.y(),
+        },
+        size: source_cursor::SizeF {
+            width: rect.width(),
+            height: rect.height(),
+        },
+    }
+}
+impl source_cursor::CursorPage for CursorPolicyFrame<'_> {
+    fn DeviceScaleFactor(&self, _: &dyn source_cursor::CursorPolicyFrame) -> f32 {
+        self.screen.host_metrics.device_scale_factor
+    }
+    fn SystemCursorSize(&self, _: &dyn source_cursor::CursorPolicyFrame) -> source_cursor::SizeF {
+        self.screen.host_metrics.system_cursor_size_dip
+    }
+    fn VisibleContentRectExcludingScrollbars(&self) -> source_cursor::Rect {
+        RectValue(self.queries.VisibleContentRectExcludingScrollbars())
+    }
+}
+
+/// The root frame of a resident query has no VisualViewport area, matching
+/// the PageScrollFrameState its ScrollManager uses.
+struct RootFrameViewport;
+impl interaction_hit_testing::resident::query_services::ResidentQueryViewport
+    for RootFrameViewport
+{
+    fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
+        point
+    }
+}
+
+fn CSSPoint(
+    fragments: PaintFragmentCursor<'_>,
+    point: layout::input::Offset,
+) -> foundation::PhysicalOffset {
+    let zoom = fragments
+        .DocumentResources()
+        .map_or(1.0, |resources| resources.layout_zoom_factor)
+        .max(f64::MIN_POSITIVE);
+    foundation::PhysicalOffset::new(
+        foundation::LayoutUnit::FromDoubleRound(point.x * zoom),
+        foundation::LayoutUnit::FromDoubleRound(point.y * zoom),
+    )
+}
+
+/// LayoutView::HitTest from the root PaintLayer of a prepared resident
+/// query (paint_layer.cc:1039-1094), with EventHandler's read-only request
+/// (event_handler.cc:525-535).
+fn HitTestPreparedResident(
+    document: &crate::ownership::InteractionDocument,
+    point: layout::input::Offset,
+    query: &PreparedResidentCursorQuery<'_>,
+    extra_flags: u32,
+) -> Result<(ResidentCursorHitResult, CursorGap), ResidentCursorError> {
+    use foundation::{PhysicalOffset, PhysicalRect};
+    use interaction_hit_testing::core::{
+        layout::{
+            hit_test_location::HitTestLocation,
+            hit_test_request::RequestType,
+            hit_test_result::{HitTestResult, HitTestResultRequest},
+        },
+        paint::paint_layer_hit_test,
+    };
+    if !query.lifecycle_clean {
+        return Err(ResidentCursorError::PrePaintNotReady);
+    }
+    let nodes = ResidentDOMNodes::new(
+        document.clone(),
+        query.layout,
+        query.fragments,
+        query.child_frames,
+        query.editing_positions.clone(),
+        query.native_paths.clone(),
+    );
+    // Borrow and prepare the canonical source stacking owner once. All layer
+    // descendants must come from this same retained Paint domain.
+    let order = query
+        .paint
+        .ResidentLayerOrder(
+            query.fragments,
+            paint::resident_hit_test::ResidentLayerSelection {
+                negative_z: true,
+                normal_flow: true,
+                positive_z: true,
+            },
+            true,
         )
         .ok_or(ResidentCursorError::PrePaintNotReady)?;
-        if layer.resident.Identity() != paint_root.Identity() {
-            return Err(ResidentCursorError::LayerIdentityMismatch);
-        }
-        Ok(Box::new(layer))
+    drop(order);
+    let paint_root = query
+        .paint
+        .ResidentHitTest(query.fragments)
+        .ok_or(ResidentCursorError::PrePaintNotReady)?;
+    let services = interaction_hit_testing::resident::query_services::ResidentQueryServices::new(
+        query.paint,
+        query.fragments,
+        &nodes,
+        &RootFrameViewport,
+        query.paths,
+    );
+    let layer = interaction_hit_testing::resident::ResidentLayer::new(
+        query.paint,
+        query.fragments,
+        query.fragments,
+        &services,
+    )
+    .ok_or(ResidentCursorError::PrePaintNotReady)?;
+    if layer.resident.Identity() != paint_root.Identity() {
+        return Err(ResidentCursorError::LayerIdentityMismatch);
     }
-    fn CursorHandler(
-        &self,
-    ) -> Result<source_cursor::EventHandlerCursorPolicy<'_>, ResidentCursorError> {
-        Ok(self
-            .owners
-            .CursorPolicy(self.frame, self.scroll, self.state))
+    let location = HitTestLocation::FromPhysicalOffset(CSSPoint(query.fragments, point));
+    // Source: event_handler.cc:525-535 (read-only cursor query),
+    // paint_layer.cc:1039-1094, event_handler.cc:573-854 (selection).
+    let request = HitTestResultRequest::<()>::new(
+        RequestType::kReadOnly as u32 | RequestType::kAllowChildFrameContent as u32 | extra_flags,
+        None,
+        None,
+    );
+    let mut result = HitTestResult::new(&request, &location);
+    let area = PhysicalRect::new(PhysicalOffset::default(), query.fragments.Cursor().Size());
+    paint_layer_hit_test::HitTest(&layer, &location, &mut result, &area);
+    if let Some(error) = interaction_hit_testing::resident::ResidentLayerServices::QueryError(&services) {
+        return Err(ResidentCursorError::HitTest(error));
     }
-    fn CursorResult<'a>(
-        &'a self,
-        _: &'a crate::ownership::InteractionDocument,
-        result: &'a ResidentCursorHitResult,
-    ) -> Result<Box<dyn source_cursor::CursorHitTestResult + 'a>, ResidentCursorError> {
-        Ok(Box::new(self.nodes.CursorResult(result)?))
-    }
+    nodes.CheckQuery().map_err(ResidentCursorError::Unsupported)?;
+    Ok((result, nodes.Diagnostics().clone()))
 }
 
-/// Borrow the original EventHandler capture/accessibility slot. This adapter
-/// cannot be constructed from compatibility hover/pressed state.
-pub struct ResidentCursorCapture<
-    'a,
-    'scope,
-    R: crate::core::input::event_handler::EventHandlerHitResult,
-> {
-    pub handler: &'a crate::core::input::event_handler::EventHandler<'scope, R>,
+/// Owned hit facts retain only canonical DOM/native identities and source local
+/// hit coordinates. No LayoutOutput, Paint borrow or fragment directory survives.
+pub struct PreparedResidentCursorHit {
+    result: ResidentDOMCursorResult,
+    location: ResidentCursorLocation,
+    gap: CursorGap,
+    editing: Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
 }
-impl<R: crate::core::input::event_handler::EventHandlerHitResult>
-    source_cursor::CursorEventHandlerState for ResidentCursorCapture<'_, '_, R>
-{
-    fn HasCapturingMouseEventsElement(&self) -> bool {
-        self.handler.HasCapturingMouseEventsElement()
+/// EventHandler::SelectCursor's hit test for a cursor update at `point`.
+pub fn PrepareResidentCursor(
+    document: &crate::ownership::InteractionDocument,
+    point: layout::input::Offset,
+    query: PreparedResidentCursorQuery<'_>,
+) -> Result<PreparedResidentCursorHit, ResidentCursorError> {
+    let (result, _) = HitTestPreparedResident(document, point, &query, 0)?;
+    let (result, gap) = ResidentDOMCursorResult::ForResult(&result, None)?;
+    Ok(PreparedResidentCursorHit {
+        result,
+        location: ResidentCursorLocation(CSSPoint(query.fragments, point)),
+        gap,
+        editing: query.editing_positions.clone(),
+    })
+}
+/// Source event_handler.cc:573-854 runs after the hit-test loans are released.
+/// The frame's editing owner borrows resident frame geometry per query.
+pub fn SelectPreparedResidentCursor(
+    interaction: &super::interaction::Interaction<'_>,
+    hit: PreparedResidentCursorHit,
+    scroll: &ResidentCursorScrollOwner,
+    screen: CursorScreenInfo,
+    image_failures: &mut Vec<ResidentCursorImageFailure>,
+) -> Result<Option<crate::cursor::Cursor>, ResidentCursorError> {
+    let frame = CursorPolicyFrame {
+        queries: hit.editing.as_ref(),
+        screen,
+    };
+    let owners = interaction.SourceInputOwners();
+    let selected = owners
+        .CursorPolicy(&frame, scroll, owners.event_handler.as_ref())
+        .SelectCursor(&hit.location, &hit.result);
+    image_failures.extend(hit.gap.TakeImageFailures());
+    hit.gap
+        .Check()
+        .map(|()| selected)
+        .map_err(ResidentCursorError::Unsupported)
+}
+
+/// EventHandler already owns the canonical hit. Project that same result into
+/// its existing cursor policy without hit testing again or borrowing Layout.
+/// The frame's own ScrollManager answers the resize/autoscroll branches.
+pub fn SelectEventHandlerCursor(
+    interaction: &super::interaction::Interaction<'_>,
+    location: &interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
+    result: &ResidentCursorHitResult,
+    screen: CursorScreenInfo,
+    image_failures: &mut Vec<ResidentCursorImageFailure>,
+) -> Result<Option<crate::cursor::Cursor>, ResidentCursorError> {
+    let hit = PrepareEventHandlerCursor(location, result)?;
+    let scroll = interaction
+        .units
+        .scrolling
+        .native_scroll
+        .borrow()
+        .clone()
+        .ok_or(ResidentCursorError::MissingScrollOwner)?;
+    SelectPreparedResidentCursor(
+        interaction,
+        hit,
+        &scroll.ScrollManager(),
+        screen,
+        image_failures,
+    )
+}
+fn PrepareEventHandlerCursor(
+    location: &interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
+    result: &ResidentCursorHitResult,
+) -> Result<PreparedResidentCursorHit, ResidentCursorError> {
+    let inner = result
+        .InnerPossiblyPseudoNode()
+        .ok_or(ResidentCursorError::Unsupported(
+            ResidentCursorCapability::DetachedNode,
+        ))?;
+    let editing = inner
+        .Context()
+        .editing
+        .clone()
+        .ok_or(ResidentCursorError::Unsupported(
+            ResidentCursorCapability::EditingPositionOwner,
+        ))?;
+    // A fresh diagnostics scope: this cursor query reports only its own gaps.
+    let context = NodeContext::new(Some(editing.clone()), inner.Context().native_paths.clone());
+    let (result, gap) = ResidentDOMCursorResult::ForResult(result, Some(&context))?;
+    Ok(PreparedResidentCursorHit {
+        result,
+        location: ResidentCursorLocation(*location.Point()),
+        gap,
+        editing,
+    })
+}
+
+/// WebFrameWidgetImpl::GetScrollableContainerIdAt uses the same read-only
+/// PaintLayer hit result as other widget point queries, then the source live
+/// ScrollableAreaTraversal. No alternate fragment walk or scroll tree exists.
+pub fn QueryPreparedResidentScrollContainer(
+    document: &crate::ownership::InteractionDocument,
+    point: layout::input::Offset,
+    query: PreparedResidentCursorQuery<'_>,
+) -> Result<Option<foundation::CompositorElementId>, ResidentCursorError> {
+    let (result, _) = HitTestPreparedResident(document, point, &query, 0)?;
+    let target = result.InnerNode().and_then(|node| node.DOMNodeId());
+    let selected = target.and_then(|id| {
+        query
+            .layout
+            .WheelScrollableAreaTraversal(id)
+            .next()
+            .map(|area| area.GetScrollElementId())
+    });
+    if std::env::var_os("RECHROM_DIAG_INPUT_HIT_TEST").is_some() {
+        eprintln!(
+            "interaction-scroll-query point=({}, {}) target={target:?} selected={selected:?}",
+            point.x, point.y,
+        );
     }
-    fn cursor_accessibility_scale_factor(&self) -> f32 {
-        self.handler.CursorAccessibilityScaleFactor()
+    Ok(selected)
+}
+
+/// WebFrameWidgetImpl::ComputeBlockBound, cc:616-651. Uses the same source
+/// read-only layer query; DOM supplies its live LayoutTreeBuilder parent and
+/// Layout supplies the original object's inline classification and bounds.
+pub fn QueryPreparedResidentBlockBounds(
+    document: &crate::ownership::InteractionDocument,
+    point: layout::input::Offset,
+    query: PreparedResidentCursorQuery<'_>,
+) -> Result<gfx::Rect, ResidentCursorError> {
+    let (mut result, _) = HitTestPreparedResident(
+        document,
+        point,
+        &query,
+        interaction_hit_testing::core::layout::hit_test_request::RequestType::kActive as u32,
+    )?;
+    result.SetToShadowHostIfInUAShadowRoot();
+    let mut node = result
+        .InnerNodeOrImageMapImage()
+        .and_then(|node| node.DOMNodeId());
+    drop(result);
+    let owner = document.borrow();
+    let tree = owner.GetDocument();
+    while let Some(id) = node {
+        if let Some((is_inline, bounds)) = query.layout.BlockZoomBoundsForNode(id) {
+            if !is_inline {
+                return Ok(bounds);
+            }
+        }
+        node = tree
+            .FindNodeById(id)
+            .and_then(|index| tree.LayoutTreeBuilderParent(index))
+            .map(|index| tree.Node(index).Id());
     }
+    Ok(gfx::Rect::default())
 }
 
 // Production facade assembly and a future full EventHandler borrow this exact
@@ -1436,526 +882,4 @@ impl source_cursor::CursorEventHandlerState
             self,
         )
     }
-}
-
-/// ScrollManager already implements CursorScrollManager by reading its actual
-/// resize-area and frame AutoscrollController owners. Borrow that manager
-/// directly; no compatibility boolean or replacement scroll state is accepted.
-pub type ResidentCursorScrollOwner = interaction_scrolling::core::input::scroll_manager::ScrollManager;
-
-/// ChromeClient::GetScreenInfo/GetScreenInfos values. The embedding supplies
-/// the native cursor size in DIP; it is independent of CSS and Layout geometry.
-/// Source event_handler.cc:668-687; render_widget_host_view_base.cc:526-530,948.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ResidentCursorHostMetrics {
-    pub device_scale_factor: f32,
-    pub system_cursor_size_dip: source_cursor::SizeF,
-}
-
-/// Hit traversal borrows canonical resident owners. Lifecycle must be clean
-/// before traversal; the returned hit drops every loan before cursor policy.
-pub struct PreparedResidentCursorQuery<'a> {
-    pub layout: LayoutOutput<'a>,
-    pub fragments: PaintFragmentCursor<'a>,
-    pub paint: &'a paint::PaintEngine,
-    pub scroll: &'a ResidentCursorScrollOwner,
-    pub paths: &'a dyn paint::path_hit_test::PaintPathHitTestFactory,
-    pub selections: &'a layout::editing::SelectionState,
-    pub lifecycle_clean: bool,
-    pub child_frames: &'a dyn PreparedLocalChildFrameQueries,
-    pub host_metrics: ResidentCursorHostMetrics,
-    pub preferred_color_scheme: source_cursor::ColorScheme,
-    pub image_failures: &'a mut Vec<ResidentCursorImageFailure>,
-    pub native_paths: std::sync::Arc<dyn foundation::native_path::NativePathFactory>,
-    pub editing_positions:
-        Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
-}
-
-/// Source hit preparation borrows resident geometry. Cursor policy uses only
-/// the short-query provider, allowing its source lifecycle barriers to run.
-struct PreparedCursorFrame<'a> {
-    selections: &'a layout::editing::SelectionState,
-    layout: Option<LayoutOutput<'a>>,
-    queries: Option<&'a dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
-    host_metrics: ResidentCursorHostMetrics,
-    preferred_color_scheme: source_cursor::ColorScheme,
-    visible_content_rect: Option<source_cursor::Rect>,
-}
-impl interaction_hit_testing::resident::query_services::ResidentQueryViewport
-    for PreparedCursorFrame<'_>
-{
-    fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
-        // The current Page has no VisualViewport area, matching the same
-        // PageScrollFrameState used by its canonical ScrollManager.
-        point
-    }
-}
-impl source_cursor::CursorPolicyFrame for PreparedCursorFrame<'_> {
-    fn Page(&self) -> Option<&dyn source_cursor::CursorPage> {
-        Some(self)
-    }
-    fn UpdateStyleAndLayout(&self, _: source_cursor::CursorDocumentUpdateReason) {
-        if let Some(queries) = self.queries {
-            queries.UpdateCursorStyleAndLayout();
-        }
-    }
-    fn HTMLAreaElementDisplayNoneEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::HTMLAreaElementDisplayNoneEnabled()
-    }
-    fn ResolveColorSchemeForEmbedding(
-        &self,
-        style: &dyn source_cursor::CursorComputedStyle,
-    ) -> source_cursor::ColorScheme {
-        // Source StyleEngine::ResolveColorSchemeForEmbedding, cc:4659-4671.
-        if style.ColorSchemeFlagsIsNormal() {
-            self.preferred_color_scheme
-        } else if style.DarkColorScheme() {
-            source_cursor::ColorScheme::kDark
-        } else {
-            source_cursor::ColorScheme::kLight
-        }
-    }
-    fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
-        self.selections.DOMSelection().is_none()
-            && self.selections.Document().is_none()
-            && self.selections.ActiveControl().is_none()
-    }
-    fn ContentLocalToRootAncestorPoint(
-        &self,
-        point: source_cursor::PointF,
-    ) -> source_cursor::PointF {
-        let point = gfx::PointF::new(point.x, point.y);
-        let point = match self.layout {
-            Some(layout) => layout.CursorContentLocalToRootAncestorPoint(point),
-            None => self
-                .queries
-                .expect("cursor frame queries")
-                .ContentLocalToRootAncestorPoint(point),
-        };
-        source_cursor::PointF {
-            x: point.x(),
-            y: point.y(),
-        }
-    }
-    fn MapContentRectToVisualRectInRootAncestorSpace(
-        &self,
-        rect: source_cursor::Rect,
-    ) -> source_cursor::Rect {
-        let rect = gfx::RectF::new(
-            gfx::PointF::new(rect.origin.x, rect.origin.y),
-            gfx::SizeF::new(rect.size.width, rect.size.height),
-        );
-        let rect = match self.layout {
-            Some(layout) => layout.CursorMapContentRectToRootAncestorSpace(rect),
-            None => self
-                .queries
-                .expect("cursor frame queries")
-                .MapContentRectToRootAncestorSpace(rect),
-        };
-        source_cursor::Rect {
-            origin: source_cursor::PointF {
-                x: rect.x(),
-                y: rect.y(),
-            },
-            size: source_cursor::SizeF {
-                width: rect.width(),
-                height: rect.height(),
-            },
-        }
-    }
-}
-impl source_cursor::CursorPage for PreparedCursorFrame<'_> {
-    fn DeviceScaleFactor(&self, _: &dyn source_cursor::CursorPolicyFrame) -> f32 {
-        self.host_metrics.device_scale_factor
-    }
-    fn SystemCursorSize(&self, _: &dyn source_cursor::CursorPolicyFrame) -> source_cursor::SizeF {
-        self.host_metrics.system_cursor_size_dip
-    }
-    fn VisibleContentRectExcludingScrollbars(&self) -> source_cursor::Rect {
-        if let Some(queries) = self.queries {
-            let rect = queries.VisibleContentRectExcludingScrollbars();
-            source_cursor::Rect {
-                origin: source_cursor::PointF {
-                    x: rect.x(),
-                    y: rect.y(),
-                },
-                size: source_cursor::SizeF {
-                    width: rect.width(),
-                    height: rect.height(),
-                },
-            }
-        } else {
-            self.visible_content_rect
-                .expect("borrowed hit frame geometry")
-        }
-    }
-}
-
-impl interaction_hit_testing::resident::query_services::ResidentQueryNodes
-    for ResidentDOMCursorNodes<'_>
-{
-    fn EmbeddedChildFrameView(
-        &self,
-        native: &NativeNode,
-    ) -> Result<
-        interaction_hit_testing::core::layout::layout_embedded_content_hit_test::ChildFrameView<'_>,
-        interaction_hit_testing::core::layout::native_hit_test::NativeHitTestRequiredPort,
-    > {
-        use interaction_hit_testing::core::layout::{
-            layout_embedded_content_hit_test::ChildFrameView,
-            native_hit_test::NativeHitTestRequiredPort,
-        };
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        let index = document
-            .FindNodeById(native.InputId())
-            .ok_or(NativeHitTestRequiredPort::EmbeddedContent)?;
-        // Source layout_embedded_content.cc:236: only a genuine absent or
-        // remote Frame lacks a LocalFrameView. An iframe tag alone is no Frame.
-        let Some(frame) = document.ContentFrame(index) else {
-            return Ok(ChildFrameView::NoLocalFrame);
-        };
-        if frame.IsRemoteFrame() {
-            return Ok(ChildFrameView::NoLocalFrame);
-        }
-        let frame_identity = frame.Identity();
-        // Release the parent's document borrow before entering the prepared
-        // child query owner. It only borrows same-local-root resident owners.
-        drop(owner);
-        self.child_frames
-            .ForFrame(frame_identity)
-            .map(ChildFrameView::Local)
-    }
-    fn ResolveNode(&self, id: u64) -> Option<hit::NodeRef> {
-        self.NodeForId(id)
-    }
-    fn ResolveNativeNode(&self, node: &NativeNode) -> Option<hit::NodeRef> {
-        self.NodeForNative(node)
-    }
-    fn DocumentElement(&self) -> Option<hit::NodeRef> {
-        let id = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            document
-                .DocumentElement()
-                .map(|index| document.Node(index).Id())?
-        };
-        self.NodeForId(id)
-    }
-    fn TransitionFacts(&self, cursor: PaintFragmentCursor<'_>) -> (bool, bool) {
-        let object = unsafe { cursor.Cursor().GetLayoutObject().as_ref() }
-            .expect("resident layer LayoutObject");
-        let node = unsafe { object.GetNode().as_ref() }.map(|node| node.InputId());
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        let represented =
-            document.LayoutObjectRepresentedViaViewTransition(node, object.IsLayoutView());
-        let has_pseudo = node.and_then(|id| document.FindNodeById(id)).is_some_and(|index| {
-            document.GeneratedPseudoElement(index, layout_style::style::computed_style_constants::PseudoId::kPseudoIdViewTransition).is_some()
-        });
-        (represented, has_pseudo)
-    }
-}
-
-fn QueryPreparedResident(
-    interaction: &super::interaction::Interaction<'_>,
-    document: &crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
-    query: PreparedResidentCursorQuery<'_>,
-    scroll_query: bool,
-    block_query: bool,
-) -> Result<PreparedQueryResult, ResidentCursorError> {
-    if !query.lifecycle_clean {
-        return Err(ResidentCursorError::PrePaintNotReady);
-    }
-    let nodes = ResidentDOMCursorNodes::new(
-        document.clone(),
-        query.layout,
-        query.fragments,
-        query.child_frames,
-        query.editing_positions.clone(),
-        query.native_paths.clone(),
-    );
-    let visible = query
-        .layout
-        .CursorVisibleContentRectExcludingScrollbars()
-        .ok_or(ResidentCursorError::MissingFrameGeometry)?;
-    let frame = PreparedCursorFrame {
-        selections: query.selections,
-        layout: Some(query.layout),
-        queries: None,
-        host_metrics: query.host_metrics,
-        preferred_color_scheme: query.preferred_color_scheme,
-        visible_content_rect: Some(source_cursor::Rect {
-            origin: source_cursor::PointF {
-                x: visible.x(),
-                y: visible.y(),
-            },
-            size: source_cursor::SizeF {
-                width: visible.width(),
-                height: visible.height(),
-            },
-        }),
-    };
-    let services = interaction_hit_testing::resident::query_services::ResidentQueryServices::new(
-        query.paint,
-        query.fragments,
-        &nodes,
-        &frame,
-        query.paths,
-    );
-    let owners = interaction.SourceInputOwners();
-    let binding = ResidentCursorBinding {
-        paint: query.paint,
-        fragments: query.fragments,
-        nodes: &nodes,
-        layer_services: &services,
-        owners,
-        frame: &frame,
-        scroll: query.scroll,
-        state: owners.event_handler.as_ref(),
-    };
-    let selected = if scroll_query {
-        HitTestAtResidentWithFlags(
-            document,
-            point,
-            query.paint,
-            query.fragments,
-            &binding,
-            if block_query {
-                interaction_hit_testing::core::layout::hit_test_request::RequestType::kActive as u32
-            } else {
-                0
-            },
-        )
-        .map(|mut result| {
-            if block_query {
-                result.SetToShadowHostIfInUAShadowRoot();
-                PreparedQueryResult::ScrollTarget(
-                    result
-                        .InnerNodeOrImageMapImage()
-                        .and_then(|node| node.DOMNodeId()),
-                )
-            } else {
-                PreparedQueryResult::ScrollTarget(
-                    result.InnerNode().and_then(|node| node.DOMNodeId()),
-                )
-            }
-        })
-    } else {
-        let result = HitTestAtResident(document, point, query.paint, query.fragments, &binding)?;
-        let result = nodes.CursorResult(&result)?;
-        let zoom = query
-            .fragments
-            .DocumentResources()
-            .map_or(1.0, |resources| resources.layout_zoom_factor)
-            .max(f64::MIN_POSITIVE);
-        Ok(PreparedQueryResult::Cursor(PreparedResidentCursorHit {
-            result,
-            gap: nodes.gap.clone(),
-            location: ResidentCursorLocation(foundation::PhysicalOffset::new(
-                foundation::LayoutUnit::FromDoubleRound(point.x * zoom),
-                foundation::LayoutUnit::FromDoubleRound(point.y * zoom),
-            )),
-        }))
-    };
-    query
-        .image_failures
-        .extend(std::mem::take(&mut *nodes.gap.image_failures.borrow_mut()));
-    selected
-}
-
-enum PreparedQueryResult {
-    Cursor(PreparedResidentCursorHit),
-    ScrollTarget(Option<u64>),
-}
-/// Owned hit facts retain only canonical DOM/native identities and source local
-/// hit coordinates. No LayoutOutput, Paint borrow or fragment directory survives.
-pub struct PreparedResidentCursorHit {
-    result: ResidentDOMCursorResult,
-    location: ResidentCursorLocation,
-    gap: CursorGap,
-}
-pub fn PrepareResidentCursor(
-    interaction: &super::interaction::Interaction<'_>,
-    document: &crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
-    query: PreparedResidentCursorQuery<'_>,
-) -> Result<PreparedResidentCursorHit, ResidentCursorError> {
-    let PreparedQueryResult::Cursor(hit) =
-        QueryPreparedResident(interaction, document, point, query, false, false)?
-    else {
-        unreachable!()
-    };
-    Ok(hit)
-}
-/// Source event_handler.cc:573-854 runs after the hit-test loans are released.
-/// Providers borrow resident frame geometry only for each individual query.
-pub fn SelectPreparedResidentCursor(
-    interaction: &super::interaction::Interaction<'_>,
-    hit: PreparedResidentCursorHit,
-    scroll: &ResidentCursorScrollOwner,
-    selections: &layout::editing::SelectionState,
-    queries: &dyn super::resident_editing_positions::ResidentEditingPositionQueries,
-    host_metrics: ResidentCursorHostMetrics,
-    preferred_color_scheme: source_cursor::ColorScheme,
-    image_failures: &mut Vec<ResidentCursorImageFailure>,
-) -> Result<Option<crate::cursor::Cursor>, ResidentCursorError> {
-    let frame = PreparedCursorFrame {
-        selections,
-        layout: None,
-        queries: Some(queries),
-        host_metrics,
-        preferred_color_scheme,
-        visible_content_rect: None,
-    };
-    let owners = interaction.SourceInputOwners();
-    let selected = owners
-        .CursorPolicy(&frame, scroll, owners.event_handler.as_ref())
-        .SelectCursor(&hit.location, &hit.result);
-    image_failures.extend(std::mem::take(&mut *hit.gap.image_failures.borrow_mut()));
-    hit.gap.get().map_or(Ok(selected), |gap| {
-        Err(ResidentCursorError::Unsupported(gap))
-    })
-}
-
-/// EventHandler already owns the canonical hit. Project that same result into
-/// its existing cursor policy without hit testing again or borrowing Layout.
-pub fn SelectEventHandlerCursor(
-    interaction: &super::interaction::Interaction<'_>,
-    document: &crate::ownership::InteractionDocument,
-    location: &interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
-    result: &ResidentCursorHitResult,
-    selections: &layout::editing::SelectionState,
-    queries: Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
-    host_metrics: ResidentCursorHostMetrics,
-    preferred_color_scheme: source_cursor::ColorScheme,
-    native_paths: std::sync::Arc<dyn foundation::native_path::NativePathFactory>,
-    image_failures: &mut Vec<ResidentCursorImageFailure>,
-) -> Result<Option<crate::cursor::Cursor>, ResidentCursorError> {
-    let gap = Rc::new(CursorDiagnostics::default());
-    let node = result
-        .InnerPossiblyPseudoNode()
-        .map(|node| {
-            let native = node
-                .NativeNodeOwner()
-                .and_then(|node| unsafe { node.Get().as_ref() })
-                .ok_or(ResidentCursorError::Unsupported(
-                    ResidentCursorCapability::DetachedNode,
-                ))?;
-            CursorNodeValue::ForNative(
-                document,
-                native,
-                gap.clone(),
-                Some(queries.clone()),
-                Some(native_paths.clone()),
-            )
-            .map(ResidentDOMCursorNode::new)
-            .ok_or(ResidentCursorError::Unsupported(
-                ResidentCursorCapability::DetachedNode,
-            ))
-        })
-        .transpose()?;
-    let scrollbar = result
-        .GetScrollbar()
-        .map(|bar| {
-            let owner =
-                bar.NativeScrollbarOwner()
-                    .cloned()
-                    .ok_or(ResidentCursorError::Unsupported(
-                        ResidentCursorCapability::ScrollbarCursor,
-                    ))?;
-            Ok::<_, ResidentCursorError>(ResidentCursorScrollbar {
-                owner,
-                part: Cell::new(0),
-                gap: gap.clone(),
-            })
-        })
-        .transpose()?;
-    let hit = PreparedResidentCursorHit {
-        result: ResidentDOMCursorResult {
-            scrollbar,
-            node,
-            local: *result.LocalPoint(),
-            over_link: result.IsOverLink(),
-            over_corner: result.IsOverScrollCorner(),
-        },
-        location: ResidentCursorLocation(*location.Point()),
-        gap,
-    };
-    let scroll = interaction
-        .units.scrolling.native_scroll
-        .borrow()
-        .clone()
-        .ok_or(ResidentCursorError::MissingScrollOwner)?;
-    SelectPreparedResidentCursor(
-        interaction,
-        hit,
-        &scroll.ScrollManager(),
-        selections,
-        queries.as_ref(),
-        host_metrics,
-        preferred_color_scheme,
-        image_failures,
-    )
-}
-/// WebFrameWidgetImpl::GetScrollableContainerIdAt uses the same read-only
-/// PaintLayer hit result as other widget point queries, then the source live
-/// ScrollableAreaTraversal. No alternate fragment walk or scroll tree exists.
-pub fn QueryPreparedResidentScrollContainer(
-    interaction: &super::interaction::Interaction<'_>,
-    document: &crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
-    query: PreparedResidentCursorQuery<'_>,
-) -> Result<Option<foundation::CompositorElementId>, ResidentCursorError> {
-    let layout = query.layout;
-    let PreparedQueryResult::ScrollTarget(target) =
-        QueryPreparedResident(interaction, document, point, query, true, false)?
-    else {
-        unreachable!()
-    };
-    let selected = target.and_then(|id| {
-        layout
-            .WheelScrollableAreaTraversal(id)
-            .next()
-            .map(|area| area.GetScrollElementId())
-    });
-    if std::env::var_os("RECHROM_DIAG_INPUT_HIT_TEST").is_some() {
-        eprintln!(
-            "interaction-scroll-query point=({}, {}) target={target:?} selected={selected:?}",
-            point.x, point.y,
-        );
-    }
-    Ok(selected)
-}
-
-/// WebFrameWidgetImpl::ComputeBlockBound, cc:616-651. Uses the same source
-/// read-only layer query; DOM supplies its live LayoutTreeBuilder parent and
-/// Layout supplies the original object's inline classification and bounds.
-pub fn QueryPreparedResidentBlockBounds(
-    interaction: &super::interaction::Interaction<'_>,
-    document: &crate::ownership::InteractionDocument,
-    point: layout::input::Offset,
-    query: PreparedResidentCursorQuery<'_>,
-) -> Result<gfx::Rect, ResidentCursorError> {
-    let layout = query.layout;
-    let PreparedQueryResult::ScrollTarget(mut node) =
-        QueryPreparedResident(interaction, document, point, query, true, true)?
-    else {
-        unreachable!()
-    };
-    let owner = document.borrow();
-    let tree = owner.GetDocument();
-    while let Some(id) = node {
-        if let Some((is_inline, bounds)) = layout.BlockZoomBoundsForNode(id) {
-            if !is_inline {
-                return Ok(bounds);
-            }
-        }
-        node = tree
-            .FindNodeById(id)
-            .and_then(|index| tree.LayoutTreeBuilderParent(index))
-            .map(|index| tree.Node(index).Id());
-    }
-    Ok(gfx::Rect::default())
 }

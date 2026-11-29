@@ -55,7 +55,7 @@ use super::paint_layer::PaintLayerIteration;
 use crate::core::layout::hit_test_location::HitTestLocation;
 use crate::core::layout::hit_test_phase::HitTestPhase;
 use crate::core::layout::hit_test_request::HitTestRequest;
-use crate::core::layout::hit_test_result::{HitTestNode, HitTestResult, NodeRef};
+use crate::core::layout::hit_test_result::{HitTestResult, Node, NodeRef};
 use crate::platform::geometry::path::PathHitTest;
 
 // Source: paint_layer.cc:1039-1092,1326-1328,1576-1659,1940-1941
@@ -99,7 +99,7 @@ impl<L: ?Sized> LayerHitTestResult for HitTestResult<'_, L> {
             child_frame: request.IsChildFrameHitTest(),
             ignore_clipping: request.IgnoreClipping(),
             ignore_zero_opacity: request.GetType()
-                & HitTestRequest::<L, dyn HitTestNode>::kIgnoreZeroOpacityObjects
+                & HitTestRequest::<L, Node>::kIgnoreZeroOpacityObjects
                 != 0,
             visual_overflow: request.IsHitTestVisualOverflow(),
             list_based: request.ListBased(),
