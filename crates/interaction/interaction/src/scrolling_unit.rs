@@ -4,10 +4,10 @@
 //! ScrollableArea of the frame's view). Page installs a frame's registry when
 //! its document installs; scroll requests and the animation tick reach it here.
 //!
-//! Step C7b (in progress): each frame's user ScrollAnimators (Blink's
-//! ScrollableArea::GetScrollAnimator, one per ScrollableArea of the frame,
-//! installed when the frame's ScrollManager is assembled), the blocking
-//! wheel-listener regions the root frame
+//! Step C7b (in progress): each frame's scroll owners (Blink's EventHandler
+//! ScrollManager over the frame's LayoutObjects, with the user ScrollAnimator
+//! of each ScrollableArea), assembled for the frame's layout viewport, the
+//! blocking wheel-listener regions the root frame
 //! last committed (EventHandlerRegistry's listener membership projected onto
 //! ObjectPainter's recorded hit-test rectangles) and the wheel DOM
 //! acknowledgement value the Page posts back to the compositor.
@@ -16,6 +16,13 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use dom::Document;
 use interaction_scrolling::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry;
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
+use interaction_scrolling::core::frame::local_frame_scroll::{
+    LocalFrameScrollHost, LocalFrameScrollOwners,
+};
+use interaction_scrolling::core::input::event_handler::EventHandlerMouseScrollState;
+use interaction_scrolling::core::input::scroll_manager::{ScrollEffectEmitter, ScrollNodeRef};
 use interaction_scrolling::core::scroll::scroll_animator::UserScrollAnimatorRegistry;
 use paint::paint_engine::PaintArtifact;
 
@@ -34,8 +41,8 @@ use blocking_wheel_event_regions::{BlockingWheelEventRegions, WheelEventRegionRe
 pub struct ScrollingUnit {
     root_animators: RefCell<Option<Rc<ProgrammaticScrollAnimatorRegistry>>>,
     frame_animators: RefCell<HashMap<InteractionFrameId, Rc<ProgrammaticScrollAnimatorRegistry>>>,
-    root_user_animators: RefCell<Option<Rc<UserScrollAnimatorRegistry>>>,
-    frame_user_animators: RefCell<HashMap<InteractionFrameId, Rc<UserScrollAnimatorRegistry>>>,
+    root_scroll: RefCell<Option<Rc<LocalFrameScrollOwners>>>,
+    frame_scroll: RefCell<HashMap<InteractionFrameId, Rc<LocalFrameScrollOwners>>>,
     blocking_wheel_event_regions: RefCell<WheelEventRegionResolver>,
 }
 
@@ -70,39 +77,49 @@ impl ScrollingUnit {
 
     pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
         self.frame_animators.borrow_mut().remove(&frame);
-        self.frame_user_animators.borrow_mut().remove(&frame);
+        self.frame_scroll.borrow_mut().remove(&frame);
     }
 
-    /// The frame's ScrollManager was (re)assembled for its current layout
-    /// viewport: its user ScrollAnimators start empty and replace the previous
-    /// view's. `None` names the root frame.
-    pub fn InstallUserScrollAnimators(
+    /// EventHandler construction for the frame's current layout viewport
+    /// (event_handler.cc:284): a new ScrollManager whose ScrollableAreas start
+    /// with fresh ScrollAnimators, replacing the previous view's. `None`
+    /// names the root frame. Everything the owners produce leaves through
+    /// `effects`, synchronously.
+    pub fn AssembleFrameScroll(
         &self,
         frame: Option<InteractionFrameId>,
-        animators: UserScrollAnimatorRegistry,
-    ) -> Rc<UserScrollAnimatorRegistry> {
-        let animators = Rc::new(animators);
+        host: Rc<dyn LocalFrameScrollHost>,
+        effects: ScrollEffectEmitter,
+    ) -> Rc<LocalFrameScrollOwners> {
+        let animators = Rc::new(LocalFrameScrollOwners::UserScrollAnimators(effects.clone()));
+        let owners = Rc::new(LocalFrameScrollOwners::new(host, effects, animators));
         match frame {
             None => {
-                self.root_user_animators.replace(Some(animators.clone()));
+                self.root_scroll.replace(Some(owners.clone()));
             }
             Some(frame) => {
-                self.frame_user_animators
+                self.frame_scroll
                     .borrow_mut()
-                    .insert(frame, animators.clone());
+                    .insert(frame, owners.clone());
             }
         }
-        animators
+        owners
     }
 
+    /// The frame's scroll owners, if its EventHandler has been assembled.
+    pub fn FrameScroll(&self, frame: Option<InteractionFrameId>) -> Option<Rc<LocalFrameScrollOwners>> {
+        match frame {
+            None => self.root_scroll.borrow().clone(),
+            Some(frame) => self.frame_scroll.borrow().get(&frame).cloned(),
+        }
+    }
+
+    /// The frame's user ScrollAnimators (ScrollableArea::GetScrollAnimator).
     pub fn UserScrollAnimators(
         &self,
         frame: Option<InteractionFrameId>,
     ) -> Option<Rc<UserScrollAnimatorRegistry>> {
-        match frame {
-            None => self.root_user_animators.borrow().clone(),
-            Some(frame) => self.frame_user_animators.borrow().get(&frame).cloned(),
-        }
+        self.FrameScroll(frame).map(|owners| owners.Animators().clone())
     }
 
     /// The root frame's blocking wheel regions for the compositor's
@@ -137,5 +154,50 @@ impl ScrollingUnit {
     /// membership and committed regions no longer describe the root frame.
     pub fn DidInstallNewDocument(&self) {
         *self.blocking_wheel_event_regions.borrow_mut() = Default::default();
+        // The next input reassembles the root EventHandler's ScrollManager.
+        self.root_scroll.replace(None);
+    }
+}
+
+/// EventHandler's MouseEventManager facts the scroll slice reads
+/// (event_handler.cc:366-368,465,468-475), with the press node resolved to
+/// its live LayoutObject through the frame's scroll owners.
+pub(crate) struct FrameMouseScrollState {
+    owners: Rc<LocalFrameScrollOwners>,
+    targets: Rc<DomEventTargets>,
+    mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
+}
+
+impl FrameMouseScrollState {
+    pub(crate) fn new(
+        owners: Rc<LocalFrameScrollOwners>,
+        targets: Rc<DomEventTargets>,
+        mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
+    ) -> Rc<dyn EventHandlerMouseScrollState> {
+        Rc::new(Self {
+            owners,
+            targets,
+            mouse,
+        })
+    }
+}
+
+impl EventHandlerMouseScrollState for FrameMouseScrollState {
+    fn MousePressNode(&self) -> Option<ScrollNodeRef> {
+        let target: EventTargetRef = self.mouse.MousePressNode()?;
+        let node_id = self.targets.TargetNodeId(&target)?;
+        self.owners.LayoutScrollNode(node_id)
+    }
+
+    fn LastKnownMousePositionInViewport(&self) -> foundation::gfx::PointF {
+        self.mouse.LastKnownMousePositionInViewport()
+    }
+
+    fn LastKnownMouseScreenPosition(&self) -> foundation::gfx::PointF {
+        self.mouse.LastKnownMouseScreenPosition()
+    }
+
+    fn InvalidateClick(&self) {
+        self.mouse.InvalidateClick()
     }
 }

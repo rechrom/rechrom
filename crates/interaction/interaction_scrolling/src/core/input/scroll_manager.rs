@@ -137,6 +137,22 @@ pub enum ScrollEffect {
         scroll_element_id: foundation::CompositorElementId,
         enqueue_scrollend: bool,
     },
+    /// A snap position the area scrolls to programmatically, with its
+    /// scroll-behavior (ScrollableArea::SetScrollOffset from SnapForDirection,
+    /// scrollable_area.cc:283-330). The frame's ProgrammaticScrollAnimator
+    /// takes it.
+    ProgrammaticScroll {
+        node_id: u64,
+        offset: ScrollOffset,
+        smooth: bool,
+        source_type: ScrollSourceType,
+    },
+    /// A ScrollAnimator registered its animation for the next frame
+    /// (ScrollAnimatorBase::RegisterAndScheduleAnimation).
+    RequestAnimationFrame,
+    /// ScrollableArea::OnScrollFinished: the hover state under the pointer is
+    /// stale (LocalFrameView::ScheduleHoverUpdate).
+    MarkHoverStateDirty,
 }
 pub type ScrollEffectEmitter = Rc<dyn Fn(ScrollEffect)>;
 

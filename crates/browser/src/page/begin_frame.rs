@@ -416,8 +416,12 @@ impl Page {
             // viewport scrolling samples on the rendering opportunity before
             // scroll events and requestAnimationFrame observe the new offset.
             self.state.TickProgrammaticScroll(args.frame_time);
-            if let Some(runtime) = &self.interaction_scroll_runtime {
-                runtime.Tick(args.frame_time);
+            // ScrollAnimator::TickAnimation for the root frame's user scrolls.
+            if let Some(owners) = self.state.interaction_engine.Scrolling().FrameScroll(None) {
+                let now = self.state.compositor_executor.TimeTicks(args.frame_time);
+                if owners.TickAnimations(now) {
+                    self.state.animation_begin_frame_requested.set(true);
+                }
             }
             self.state
                 .local_frames

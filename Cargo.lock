@@ -2234,6 +2234,8 @@ dependencies = [
  "interaction_event_dispatch",
  "interaction_hit_testing",
  "interaction_input",
+ "layout",
+ "layout_style",
  "scroll_animation",
  "scroll_snap",
 ]

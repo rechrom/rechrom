@@ -259,10 +259,10 @@ impl PagePointerScrollControls for PagePointerScrollControlsProvider {
             runtime.UserScrollAnimationTarget(input.area_identity)
         } else {
             state
-                .scrollbar_scroll_runtime
-                .borrow()
-                .upgrade()
-                .and_then(|runtime| runtime.animators.Get(input.area_identity))
+                .interaction_engine
+                .Scrolling()
+                .UserScrollAnimators(None)
+                .and_then(|animators| animators.Get(input.area_identity))
                 .and_then(|animator| animator.Snapshot().desired_target_offset)
         }
         .unwrap_or(input.current_offset);

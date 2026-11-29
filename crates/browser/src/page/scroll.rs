@@ -195,8 +195,10 @@ impl Page {
             .ok_or_else(|| io::Error::other("scroll hit test requires layout"))?;
         let paint = self.state.paint_engine.borrow();
         let owners = self
-            .interaction_scroll_owners
-            .as_ref()
+            .state
+            .interaction_engine
+            .Scrolling()
+            .FrameScroll(None)
             .ok_or_else(|| io::Error::other("scroll hit test requires scroll owner"))?;
         let scroll = owners.ScrollManager();
         let mut image_failures = Vec::new();

@@ -1035,7 +1035,7 @@ impl PageDispatchState {
 
     pub(crate) fn WheelTargetIdentity(
         &self,
-    ) -> Rc<dyn super::page_scroll_manager::PageWheelTargetIdentity> {
+    ) -> Rc<DomEventTargets> {
         self.targets.clone()
     }
 }
@@ -1050,7 +1050,7 @@ pub struct EventDispatcher<'listener, 'frame> {
     pub(crate) event_timing: Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>>,
     pub(crate) interaction_output: Option<super::interaction_contract::InteractionOutputEmitter>,
     pub(crate) input_frame: Option<Rc<super::source_input_managers::PointerFrameInputState>>,
-    pub(crate) editor_scroll: Option<Rc<super::page_scroll_manager::PageScrollManagerOwners>>,
+    pub(crate) editor_scroll: Option<Rc<super::LocalFrameScrollOwners>>,
     pub(crate) input_method_state: Option<Rc<interaction_default::core::editing::ime::input_method_controller::InputMethodControllerState>>,
     document: InteractionDocument,
     emit: InteractionDOMMutationEmitter,

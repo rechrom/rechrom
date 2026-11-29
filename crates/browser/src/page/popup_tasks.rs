@@ -385,7 +385,9 @@ impl PageGestureTimerServices {
 }
 struct PageGestureScrollableArea {
     area: layout::scroll::NativeRegisteredScrollableArea,
-    runtime: Weak<PageInteractionScrollRuntime>,
+    animators: Option<
+        Rc<interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatorRegistry>,
+    >,
 }
 impl interaction::core::input::gesture_manager::GestureScrollableArea
     for PageGestureScrollableArea
@@ -396,8 +398,8 @@ impl interaction::core::input::gesture_manager::GestureScrollableArea
     fn CancelScrollAnimation(&self) {
         // ScrollableArea::CancelScrollAnimation cancels the existing user
         // animator only; programmatic animation has its separate source API.
-        if let Some(runtime) = self.runtime.upgrade() {
-            runtime.animators.Cancel(self.area.Identity());
+        if let Some(animators) = &self.animators {
+            animators.Cancel(self.area.Identity());
         }
     }
 }
@@ -408,14 +410,14 @@ impl GestureTimerServices for PageGestureTimerServices {
         let Some(state) = self.page.upgrade() else {
             return Vec::new();
         };
-        let runtime = state.scrollbar_scroll_runtime.borrow().clone();
+        let animators = state.interaction_engine.Scrolling().UserScrollAnimators(None);
         let areas = state.layout_engine.borrow().Pointer().RegisteredScrollableAreas();
         areas
             .into_iter()
             .map(|area| {
                 Rc::new(PageGestureScrollableArea {
                     area,
-                    runtime: runtime.clone(),
+                    animators: animators.clone(),
                 })
                     as Rc<dyn interaction::core::input::gesture_manager::GestureScrollableArea>
             })

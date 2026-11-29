@@ -3,7 +3,7 @@
 //! to the corresponding document runtime (scroll_manager.cc:201-342).
 use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::*;
-use interaction::adapter::page_scroll_manager::PageScrollManagerOwners;
+use interaction::adapter::LocalFrameScrollOwners;
 use interaction::scroll::core::input::scroll_manager::{
     ScrollAutoscrollController, ScrollDirection, ScrollEffect, ScrollEffectEmitter,
     ScrollGranularity,
@@ -206,6 +206,13 @@ impl InteractionScrollOwner {
             }
         }
     }
+    /// The frame's ProgrammaticScrollAnimators, owned by the ScrollingUnit.
+    pub(super) fn ProgrammaticAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>> {
+        match self {
+            Self::Root(page) => Some(page.upgrade()?.ProgrammaticAnimations()),
+            Self::Child { .. } => self.ChildOwners()?.0.ProgrammaticAnimations(),
+        }
+    }
     pub(super) fn SetProgrammaticScrollOffset(
         &self,
         node: u64,
@@ -313,20 +320,11 @@ impl InteractionScrollOwner {
             frame.state.Owner().map(|owner| owner.Id()),
         )
     }
-    pub(super) fn Assemble(
-        &self,
-        engine: &interaction::Interaction<'_>,
-    ) -> (
-        Rc<PageScrollManagerOwners>,
-        Rc<PageInteractionScrollRuntime>,
-    ) {
-        let layout: Rc<dyn interaction::adapter::page_scroll_manager::PageLogicalScrollLayout> =
-            Rc::new(PageInteractionScrollLayout(self.clone()));
-        let runtime = Rc::new(PageInteractionScrollRuntime::new(
-            self.clone(),
-            layout.clone(),
-        ));
-        let frame = Rc::new(PageInteractionScrollFrameState {
+    /// EventHandler construction for the frame's current layout viewport:
+    /// the ScrollingUnit assembles and keeps the frame's scroll owners; the
+    /// Page applies each ScrollEffect they emit at the moment it is emitted.
+    pub(super) fn Assemble(&self, engine: &interaction::Interaction<'_>) -> Rc<LocalFrameScrollOwners> {
+        let host = Rc::new(PageInteractionScrollHost {
             owner: self.clone(),
             mouse: engine.SourceInputOwners().mouse.clone(),
             keyboard: engine.SourceInputOwners().keyboard.clone(),
@@ -341,19 +339,42 @@ impl InteractionScrollOwner {
                 },
                 scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kUser,
             }),
-            ScrollEffect::ScrollFinished { .. } => {
+            ScrollEffect::ScrollFinished { .. } | ScrollEffect::MarkHoverStateDirty => {
                 if let Some(page) = owner.Page() {
                     page.scroll_finished_hover_dirty.set(true);
                 }
             }
+            ScrollEffect::ProgrammaticScroll {
+                node_id,
+                offset,
+                smooth,
+                source_type,
+            } => owner.SetProgrammaticScrollOffset(
+                node_id,
+                Offset {
+                    x: f64::from(offset.x()),
+                    y: f64::from(offset.y()),
+                },
+                if smooth {
+                    ViewportScrollBehavior::Smooth
+                } else {
+                    ViewportScrollBehavior::Instant
+                },
+                source_type,
+            ),
+            ScrollEffect::RequestAnimationFrame => {
+                if let Some(page) = owner.Page() {
+                    page.animation_begin_frame_requested.set(true);
+                }
+            }
             ScrollEffect::AnimationCompleted { .. } => {}
         });
-        let owners = Rc::new(PageScrollManagerOwners::new(
-            layout,
-            runtime.clone(),
-            frame,
-            effects,
-        ));
+        let owners = self
+            .Page()
+            .expect("frame scroll owners assemble in a live Page")
+            .interaction_engine
+            .Scrolling()
+            .AssembleFrameScroll(self.FrameIdentity(), host, effects);
         assert!(engine.BindNativeWheelEventHandler(
             owners.clone(),
             interaction::scroll::core::input::mouse_wheel_event_manager::MouseWheelFeatures {
@@ -361,13 +382,14 @@ impl InteractionScrollOwner {
                 defer_fade_out_scrollbar_until_mouse_wheel_ended: true,
             }
         ));
-        (owners, runtime)
+        owners
     }
 }
 
+/// The child frame's handle on the scroll owners its ScrollingUnit entry
+/// keeps, and the MouseEventManager state they were bound to.
 pub(super) struct ChildInteractionScroll {
-    owners: Rc<PageScrollManagerOwners>,
-    runtime: Rc<PageInteractionScrollRuntime>,
+    owners: Rc<LocalFrameScrollOwners>,
     mouse: Weak<interaction::core::input::mouse_event_manager::MouseEventManagerState>,
 }
 impl LocalFrameRuntime {
@@ -388,8 +410,8 @@ impl LocalFrameRuntime {
         self.interaction_scroll
             .borrow()
             .as_ref()?
-            .runtime
-            .animators
+            .owners
+            .Animators()
             .Get(area_identity)?
             .Snapshot()
             .desired_target_offset
@@ -451,10 +473,9 @@ impl LocalFrameRuntime {
                     )
                 });
         }
-        let (owners, runtime) = owner.Assemble(engine);
+        let owners = owner.Assemble(engine);
         *self.interaction_scroll.borrow_mut() = Some(ChildInteractionScroll {
             owners,
-            runtime,
             mouse: Rc::downgrade(&engine.SourceInputOwners().mouse),
         });
     }
@@ -617,13 +638,20 @@ impl LocalFrameDomain {
             let Some(runtime) = frame.runtime.borrow().clone() else {
                 continue;
             };
-            let animator = runtime
+            let owners = runtime
                 .interaction_scroll
                 .borrow()
                 .as_ref()
-                .map(|scroll| scroll.runtime.clone());
-            if let Some(animator) = animator {
-                animator.Tick(frame_time);
+                .map(|scroll| scroll.owners.clone());
+            let Some(owners) = owners else {
+                continue;
+            };
+            let Some(page) = self.page.upgrade() else {
+                continue;
+            };
+            let now = page.compositor_executor.TimeTicks(frame_time);
+            if owners.TickAnimations(now) {
+                page.animation_begin_frame_requested.set(true);
             }
         }
     }
