@@ -12,8 +12,9 @@ use crate::core::input::mouse_event_manager::{
     MouseDragPort, MouseDragSelectionPort, MouseDragTransactionPorts, MouseEventDispatchPort,
     MouseEventManager,
 };
+use crate::core::input::mouse_drag_layout;
 use crate::core::input::pointer_event_manager::PointerEventDOMPort;
-use foundation::{gfx, EUserDrag};
+use foundation::gfx;
 
 use interaction_editing::core::editing::gesture_selection::GestureSelectionGeometry;
 use interaction_default::core::page::drag_controller::{
@@ -37,7 +38,6 @@ use interaction_input::{
         web_pointer_event::WebPointerEvent, web_pointer_properties::PointerType,
     },
 };
-use layout::scroll::NativeMouseCoordinateLayout;
 
 pub(crate) fn HandleDrag(
     dispatcher: &EventDispatcher<'_, '_>,
@@ -163,18 +163,23 @@ impl<'a, 'scope, 'listener, 'frame> PageMouseDrag<'a, 'scope, 'listener, 'frame>
             .dispatcher
             .SelectionPositions(self.pointer.geometry.clone())
     }
+    /// The frame's resident LayoutView (core `LocalFrameView::
+    /// WithLayoutOutput`'s embedding owner) for one drag source read.
+    fn WithLayout<T>(&self, read: impl FnOnce(layout::output::LayoutOutput<'_>) -> Option<T>) -> Option<T> {
+        let mut read = Some(read);
+        let mut result = None;
+        self.pointer.frame.WithLayoutOutput(&mut |layout| {
+            if let Some(read) = read.take() {
+                result = read(layout);
+            }
+        });
+        result
+    }
     fn ImageContent(
         &self,
         node: &EventTargetRef,
     ) -> Option<Rc<dom::persistent_document::DOMImageResourceContent>> {
-        let layout = self.pointer.frame.DragLayout(self.SourceId(node)?)?;
-        let facts = layout.DragResourceImageFacts()?;
-        self.pointer
-            .dispatcher
-            .document
-            .borrow()
-            .GetDocument()
-            .ImageResourceContentById(facts.resource_id?)
+        self.WithLayout(|layout| mouse_drag_layout::CachedImage(layout, &self.pointer.dispatcher.targets, node))
     }
     fn SourceId(&self, n: &EventTargetRef) -> Option<u64> {
         self.pointer.dispatcher.targets.NodeId(n)
@@ -341,27 +346,6 @@ impl MouseDragPort for PageMouseDrag<'_, '_, '_, '_> {
         }
     }
 }
-struct LayoutCursor {
-    native: NativeMouseCoordinateLayout,
-    targets: Rc<DomEventTargets>,
-}
-impl DragLayoutCursor for LayoutCursor {
-    fn NonPseudoNode(&self) -> Option<EventTargetRef> {
-        self.targets.ResolveTarget(self.native.NonPseudoNodeId()?)
-    }
-    fn Parent(&self) -> Option<Rc<dyn DragLayoutCursor>> {
-        Some(Rc::new(Self {
-            native: self.native.Parent()?,
-            targets: self.targets.clone(),
-        }))
-    }
-    fn UserDrag(&self) -> EUserDrag {
-        self.native.UserDrag()
-    }
-    fn IsImage(&self) -> bool {
-        self.native.IsImage()
-    }
-}
 impl DraggableNodeContext for PageMouseDrag<'_, '_, '_, '_> {
     fn SelectionContains(&self, p: PointF) -> bool {
         let Some(settings) = self.pointer.geometry.InteractionTextSettings() else {
@@ -391,43 +375,15 @@ impl DraggableNodeContext for PageMouseDrag<'_, '_, '_, '_> {
         }
     }
     fn LayoutObject(&self, n: &EventTargetRef) -> Option<Rc<dyn DragLayoutCursor>> {
-        Some(Rc::new(LayoutCursor {
-            native: self.pointer.frame.DragLayout(self.SourceId(n)?)?,
-            targets: self.pointer.dispatcher.targets.clone(),
-        }))
+        self.WithLayout(|layout| {
+            mouse_drag_layout::DragLayoutObject(layout, &self.pointer.dispatcher.targets, n)
+        })
     }
-    fn IsElement(&self, n: &EventTargetRef) -> bool {
-        PointerEventDOMPort::IsElement(self.pointer, n)
+    fn GetDocument(&self) -> Rc<DomEventTargets> {
+        DragSourceContext::GetDocument(self)
     }
-    fn SelectTextInsteadOfDrag(&self, n: &EventTargetRef) -> bool {
-        let facts = self
-            .pointer
-            .Read(n, |d, i| {
-                if d.Node(i).Type() != dom::DOMNodeType::kText {
-                    return (false, false);
-                }
-                if d.IsEditableForEditing(i) {
-                    return (true, false);
-                }
-                let mut node = Some(i);
-                while let Some(i) = node {
-                    if d.IsHTMLElementDraggable(i) {
-                        return (false, false);
-                    }
-                    node = d.Node(i).Parent();
-                }
-                (false, true)
-            })
-            .unwrap_or_default();
-        facts.0
-            || (facts.1 && GestureSelectionGeometry::CanStartSelection(&self.SelectionPositions(), n))
-    }
-    fn IsLiveHTMLAnchor(&self, n: &EventTargetRef) -> bool {
-        self.pointer
-            .Read(n, |d, i| {
-                d.Node(i).IsHTMLElement("a") && d.Node(i).FindAttribute("href").is_some()
-            })
-            .unwrap_or(false)
+    fn CanStartSelection(&self, n: &EventTargetRef) -> bool {
+        GestureSelectionGeometry::CanStartSelection(&self.SelectionPositions(), n)
     }
     fn LoadsImagesAutomatically(&self) -> bool {
         true
@@ -451,9 +407,6 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
             .is_some_and(|n| {
                 PointerEventDOMPort::IsShadowIncludingInclusiveAncestorOf(self.pointer, source, &n)
             })
-    }
-    fn IsLiveHTMLAnchor(&self, n: &EventTargetRef) -> bool {
-        DraggableNodeContext::IsLiveHTMLAnchor(self, n)
     }
     fn LinkURLAt(&self, p: PointF) -> Option<String> {
         self.Hit(p)?
@@ -586,7 +539,15 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         true
     }
     fn BoundingBoxIncludingDescendants(&self, n: &EventTargetRef) -> Option<gfx::Rect> {
-        self.pointer.frame.DragBoundingBox(self.SourceId(n)?)
+        let rect = self.WithLayout(|layout| {
+            mouse_drag_layout::AbsoluteBoundingBoxIncludingDescendants(
+                layout,
+                &self.pointer.dispatcher.targets,
+                n,
+            )
+        })?;
+        // LocalFrameView::ConvertToRootFrame.
+        self.pointer.frame.NonLocatedRectToRootFrame(rect)
     }
     fn DetermineDragOverlay(
         &self,

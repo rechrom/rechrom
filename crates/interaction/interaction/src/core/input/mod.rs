@@ -13,3 +13,4 @@ pub mod gesture_manager;
 pub mod gesture_targeting;
 
 pub mod event_handler_drag;
+pub mod mouse_drag_layout;

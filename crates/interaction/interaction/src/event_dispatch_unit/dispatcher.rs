@@ -231,15 +231,10 @@ pub trait MouseFrameGeometry {
     ) -> interaction_default::core::page::drag_controller::SystemDragSupport {
         interaction_default::core::page::drag_controller::SystemDragSupport::Unsupported
     }
-    fn DragLayout(
-        &self,
-        _node_id: u64,
-    ) -> Option<layout::scroll::NativeMouseCoordinateLayout> {
-        None
-    }
-    fn DragBoundingBox(&self, _node_id: u64) -> Option<foundation::gfx::Rect> {
-        None
-    }
+    /// LocalFrameView's resident LayoutView lent for one call after the
+    /// frame's layout is brought up to date (core `LocalFrameView::
+    /// WithLayoutOutput`); false without a resident layout result.
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool;
     /// SimulatedEventUtil's live LayoutBox border center in root-frame space,
     /// together with that same object's effective zoom. None means no box.
     fn SimulatedClickRootFrameCenter(

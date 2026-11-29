@@ -206,6 +206,21 @@ impl LayoutEngine {
         )
     }
 }
+/// The same LayoutObject handle and descendant bounding box through the
+/// frame's borrowed resident view, as Blink's DragController and
+/// MouseEventManager read `node->GetLayoutObject()` directly
+/// (drag_controller.cc DraggableNode, DragImageForNode / bounding boxes).
+impl crate::layout_engine::LayoutOutput<'_> {
+    pub fn MouseCoordinateLayout(&self, id: u64) -> Option<NativeMouseCoordinateLayout> {
+        self.engine.MouseCoordinateLayout(id)
+    }
+    pub fn AbsoluteBoundingBoxIncludingDescendants(
+        &self,
+        object: &NativeMouseCoordinateLayout,
+    ) -> gfx::Rect {
+        object.AbsoluteBoundingBoxIncludingDescendants(self.engine)
+    }
+}
 
 pub struct NativeRegisteredScrollableArea {
     source: Persistent<crate::internal::layout_scrollable_area::PaintLayerScrollableArea>,

@@ -1313,21 +1313,17 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
         let result = state.client.borrow().StartSystemDrag(request);
         result
     }
-    fn DragLayout(
-        &self,
-        node_id: u64,
-    ) -> Option<layout::scroll::NativeMouseCoordinateLayout> {
-        let state = self.0.upgrade()?;
-        state.EnsureLayoutOutput();
-        let result = state.layout_engine.borrow().Pointer().MouseCoordinateLayout(node_id);
-        result
-    }
-    fn DragBoundingBox(&self, node_id: u64) -> Option<foundation::gfx::Rect> {
-        let state = self.0.upgrade()?;
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool {
+        let Some(state) = self.0.upgrade() else {
+            return false;
+        };
         state.EnsureLayoutOutput();
         let layout = state.layout_engine.borrow();
-        let object = layout.Pointer().MouseCoordinateLayout(node_id)?;
-        Some(layout.Pointer().AbsoluteBoundingBoxIncludingDescendants(&object))
+        let Some(output) = layout.Output() else {
+            return false;
+        };
+        read(output);
+        true
     }
     fn SimulatedClickRootFrameCenter(
         &self,

@@ -28,6 +28,16 @@ pub trait LocalFrameView {
     /// LocalFrameView::GetTapFriendlinessChecker() (local_frame_view.h);
     /// None when the view has none.
     fn GetTapFriendlinessChecker(&self) -> Option<Rc<dyn TapFriendlinessChecker>>;
+    /// The frame's resident LayoutView (LocalFrameView::GetLayoutView() and
+    /// the LayoutObjects its Nodes own), lent for one call as the borrowed
+    /// `layout::output::LayoutOutput` after the frame's layout is current, as
+    /// interaction_editing's editing_position_context reads it. False (and
+    /// `read` not run) when the frame has no resident layout result. No
+    /// borrow survives the call.
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool;
+    /// LocalFrameView::ConvertToRootFrame(gfx::Rect) (local_frame_view.cc);
+    /// None when the view's coordinate owner is unavailable.
+    fn ConvertToRootFrame(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect>;
 }
 
 /// TapFriendlinessChecker::RegisterTapEvent (tap_friendliness_checker.cc).

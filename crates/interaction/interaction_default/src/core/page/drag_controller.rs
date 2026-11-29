@@ -123,11 +123,53 @@ pub trait DragLayoutCursor {
 }
 pub trait DraggableNodeContext {
     fn SelectionContains(&self, origin: PointF) -> bool;
+    /// Node::GetLayoutObject() of one of the source frame Document's Nodes.
     fn LayoutObject(&self, node: &EventTargetRef) -> Option<Rc<dyn DragLayoutCursor>>;
-    fn IsElement(&self, node: &EventTargetRef) -> bool;
-    fn SelectTextInsteadOfDrag(&self, node: &EventTargetRef) -> bool;
-    fn IsLiveHTMLAnchor(&self, node: &EventTargetRef) -> bool;
+    /// The source frame's live Document with its Nodes' EventTargets.
+    fn GetDocument(&self) -> Rc<DomEventTargets>;
+    /// Node::CanStartSelection() (node.cc), which reads the Node's
+    /// LayoutObject and its ancestors' user-select.
+    fn CanStartSelection(&self, node: &EventTargetRef) -> bool;
     fn LoadsImagesAutomatically(&self) -> bool;
+}
+
+// Source: drag_controller.cc SelectTextInsteadOfDrag: a text node starts a
+// selection instead of a drag when it is editable, or when no inclusive
+// ancestor is a draggable HTMLElement and the node can start a selection.
+fn SelectTextInsteadOfDrag(context: &dyn DraggableNodeContext, node: &EventTargetRef) -> bool {
+    let document = context.GetDocument();
+    let facts = document
+        .ReadNode(node, |d, index| {
+            if d.Node(index).Type() != dom::DOMNodeType::kText {
+                return (false, false);
+            }
+            // Editable elements lose their draggability
+            // (https://github.com/whatwg/html/issues/3114).
+            if d.IsEditableForEditing(index) {
+                return (true, false);
+            }
+            let mut current = Some(index);
+            while let Some(index) = current {
+                if d.IsHTMLElementDraggable(index) {
+                    return (false, false);
+                }
+                current = d.Node(index).Parent();
+            }
+            (false, true)
+        })
+        .unwrap_or_default();
+    facts.0 || (facts.1 && context.CanStartSelection(node))
+}
+
+// Source: drag_controller.cc DraggableNode / PopulateDragDataTransfer:
+// IsA<HTMLAnchorElement>(node) && To<HTMLAnchorElement>(node)->IsLiveLink()
+// (html_anchor_element.cc: an anchor with an href attribute).
+fn IsLiveHTMLAnchor(document: &DomEventTargets, node: &EventTargetRef) -> bool {
+    document
+        .ReadNode(node, |d, index| {
+            d.Node(index).IsHTMLElement("a") && d.Node(index).FindAttribute("href").is_some()
+        })
+        .unwrap_or(false)
 }
 /// Native source leaves used at Populate/Start's original call sites. DOM
 /// serialization, image resources, selection, and Paint retain their owners.
@@ -136,7 +178,6 @@ pub trait DragSourceContext {
     fn HasViewAndContentLayout(&self) -> bool;
     fn GenerateOverlayBeforeDragStart(&self) -> bool;
     fn SourceContainsHitAt(&self, source: &EventTargetRef, origin: PointF) -> bool;
-    fn IsLiveHTMLAnchor(&self, source: &EventTargetRef) -> bool;
     fn LinkURLAt(&self, origin: PointF) -> Option<String>;
     fn WriteURL(&self, transfer: &DataTransfer, source: &EventTargetRef, origin: PointF);
     fn WriteSelection(&self, transfer: &DataTransfer);
@@ -198,6 +239,7 @@ impl DragController {
         if selected && !delayed {
             return Some(start.clone());
         }
+        let document = context.GetDocument();
         let mut layout = context.LayoutObject(start);
         let mut candidate = None;
         while let Some(current) = layout {
@@ -205,10 +247,10 @@ impl DragController {
             let Some(node) = current.NonPseudoNode() else {
                 continue;
             };
-            if !selected && context.SelectTextInsteadOfDrag(&node) {
+            if !selected && SelectTextInsteadOfDrag(context, &node) {
                 return None;
             }
-            if !context.IsElement(&node) || current.UserDrag() == EUserDrag::kNone {
+            if !document.IsElement(&node) || current.UserDrag() == EUserDrag::kNone {
                 continue;
             }
             if current.IsImage() && context.LoadsImagesAutomatically() {
@@ -217,7 +259,7 @@ impl DragController {
             }
             let action = if current.UserDrag() == EUserDrag::kElement {
                 DragSourceAction::DHTML
-            } else if context.IsLiveHTMLAnchor(&node) {
+            } else if IsLiveHTMLAnchor(&document, &node) {
                 DragSourceAction::Link
             } else {
                 continue;
@@ -256,7 +298,8 @@ impl DragController {
         if !context.SourceContainsHitAt(&source, origin) {
             return false;
         }
-        if context.IsLiveHTMLAnchor(&source) && context.LinkURLAt(origin).is_some() {
+        if IsLiveHTMLAnchor(&context.GetDocument(), &source) && context.LinkURLAt(origin).is_some()
+        {
             context.WriteURL(&transfer, &source, origin);
         }
         match state.drag_type.get() {

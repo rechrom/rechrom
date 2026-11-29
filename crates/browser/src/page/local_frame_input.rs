@@ -257,23 +257,17 @@ impl interaction::event_dispatcher::MouseFrameGeometry for ChildInputGeometry {
             point.y().round() as i32,
         ))
     }
-    fn DragLayout(
-        &self,
-        node: u64,
-    ) -> Option<layout::scroll::NativeMouseCoordinateLayout> {
-        let (frame, runtime, _) = self.Owners().ok()?;
-        frame.EnsureFocusLayout(&runtime);
-        let result = runtime.layout.borrow().Pointer().MouseCoordinateLayout(node);
-        result
-    }
-    fn DragBoundingBox(&self, node: u64) -> Option<gfx::Rect> {
-        let (_, runtime, _) = self.Owners().ok()?;
-        let rect = {
-            let layout = runtime.layout.borrow();
-            let object = layout.Pointer().MouseCoordinateLayout(node)?;
-            layout.Pointer().AbsoluteBoundingBoxIncludingDescendants(&object)
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool {
+        let Ok((frame, runtime, _)) = self.Owners() else {
+            return false;
         };
-        self.NonLocatedRectToRootFrame(rect)
+        frame.EnsureFocusLayout(&runtime);
+        let layout = runtime.layout.borrow();
+        let Some(output) = layout.Output() else {
+            return false;
+        };
+        read(output);
+        true
     }
     fn SimulatedClickRootFrameCenter(
         &self,

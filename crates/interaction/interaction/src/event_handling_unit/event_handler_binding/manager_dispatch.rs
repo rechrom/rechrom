@@ -233,6 +233,12 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
             .borrow()
             .clone()
     }
+    fn WithLayoutOutput(&self, read: &mut dyn FnMut(layout::output::LayoutOutput<'_>)) -> bool {
+        self.frame.WithLayoutOutput(read)
+    }
+    fn ConvertToRootFrame(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect> {
+        self.frame.NonLocatedRectToRootFrame(rect)
+    }
 }
 
 /// The frame's Page for one call: its Settings, the input's FocusController
