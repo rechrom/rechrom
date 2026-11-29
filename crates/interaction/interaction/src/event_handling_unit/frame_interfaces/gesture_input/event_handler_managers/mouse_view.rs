@@ -1,15 +1,12 @@
 //! Live MouseEventManager FrameView/ChromeClient leaf projection.
 //! Source: mouse_event_manager.cc:376-430,650-657,684-702,1256-1263;
-//! svg_document_extensions.cc:103-122. The synthetic event reenters the same
-//! transaction's source EventHandler through its existing frame registry.
+//! svg_document_extensions.cc:103-122. IsLocalRoot and the synthetic move's
+//! EventHandler are the input turn's LocalFrame (MouseEventManager).
 use super::*;
-use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
 use crate::core::input::mouse_event_manager::{MouseFeatures, MouseFrameViewPort};
 
 pub(crate) struct PageEventHandlerMouseView<'a, 'scope> {
     pub(crate) dispatcher: EventDispatcher<'scope, 'scope>,
-    pub(crate) registry: &'a dyn PageEventHandlerFrameRegistry<'scope>,
-    pub(crate) identity: &'a Rc<()>,
     pub(crate) modifiers: i32,
     pub(crate) page_active: bool,
     pub(crate) cursor_visible: Option<bool>,
@@ -49,15 +46,6 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_> {
     }
     fn HasPage(&self) -> bool {
         self.dispatcher.focus_services.lifecycle.HasFrame()
-    }
-    fn IsLocalRoot(&self) -> bool {
-        match self.registry.FrameForIdentity(self.identity) {
-            Some(frame) => frame.IsLocalRoot(),
-            None => {
-                self.errors.Fault(PointerInputError::LocalFrameRouting);
-                false
-            }
-        }
     }
     fn IsPageActive(&self) -> bool {
         self.page_active
@@ -107,19 +95,6 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_> {
             point.y() / coordinates.visual_viewport_scale + coordinates.visual_viewport_offset.y(),
         );
         self.Coordinates(root, false)
-    }
-    fn HandleSyntheticMouseMove(&self, event: &WebMouseEvent) {
-        if self.errors.Failed() {
-            return;
-        }
-        match self.registry.FrameForIdentity(self.identity) {
-            Some(frame) => {
-                frame
-                    .Handler()
-                    .HandleMouseMoveEvent(self.registry.Turn(), event, &[], &[]);
-            }
-            None => self.errors.Fault(PointerInputError::LocalFrameRouting),
-        }
     }
     fn IsSvgDocumentWithZoomAndPan(&self) -> bool {
         let owner = self.dispatcher.document.borrow();

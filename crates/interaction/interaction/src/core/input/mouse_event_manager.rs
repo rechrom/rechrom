@@ -213,12 +213,10 @@ pub trait MouseClickDispatchPort: MouseBoundaryEventDispatchPort {
 
 // Source: mouse_event_manager.cc:388-429,648-650,699-707,811-815,1234-1239,1260-1261
 // Geometry is a projection of the live frame view, not another frame model.
-// HandleSyntheticMouseMove enters EventHandler with transformed event and empty
-// coalesced/predicted lists, exactly as cc:427-429.
+// IsLocalRoot and the synthetic move's EventHandler are the turn's LocalFrame.
 pub trait MouseFrameViewPort {
     fn HasView(&self) -> bool;
     fn HasPage(&self) -> bool;
-    fn IsLocalRoot(&self) -> bool;
     fn IsPageActive(&self) -> bool;
     fn IsCursorVisible(&self) -> bool;
     fn IsPointerLocked(&self) -> bool;
@@ -228,7 +226,6 @@ pub trait MouseFrameViewPort {
     // Both argument and returned projection contain integral CSS coordinates.
     fn ConvertIntPointFromRootFrame(&self, point: PointF) -> PointF;
     fn ViewportToFrame(&self, point: PointF) -> PointF;
-    fn HandleSyntheticMouseMove(&self, event: &WebMouseEvent);
     fn IsSvgDocumentWithZoomAndPan(&self) -> bool;
     fn StartSvgPan(&self, point: PointF);
     fn UpdateSvgPan(&self, point: PointF);
@@ -1318,23 +1315,20 @@ impl MouseEventManager {
         ToWebInputEventResult(ports.DispatchEvent(&target, &click))
     }
 
-    // Source: mouse_event_manager.cc:376-430
-    pub fn RecomputeMouseHoverStateIfNeeded<H: MouseHitTest + ?Sized, D: MouseDragPort + ?Sized>(
+    // Source: mouse_event_manager.cc:376-430. The frame's LocalFrame
+    // (IsLocalRoot, GetEventHandler) is the input's turn's.
+    pub fn RecomputeMouseHoverStateWithPorts<'scope, D: MouseDragPort + ?Sized>(
         &self,
-        ports: &MouseManagerPorts<'_, H, D>,
-    ) {
-        self.RecomputeMouseHoverStateWithPorts(ports.view, ports.features, ports.drag, ports.clock);
-    }
-
-    /// Source hover algorithm over its exact call-scoped leaves.
-    pub fn RecomputeMouseHoverStateWithPorts<D: MouseDragPort + ?Sized>(
-        &self,
+        turn: &dyn crate::core::input::event_handler::EventHandlerTurn<'scope>,
+        frame: &Rc<()>,
         view: &dyn MouseFrameViewPort,
         features: &dyn MouseFeatures,
         drag: &D,
         clock: &dyn EventClock,
     ) {
-        if !self.HoverStateDirty(view) {
+        // Source: mouse_event_manager.cc:437-440 (HoverStateDirty).
+        debug_assert!(turn.Frame(frame).IsLocalRoot());
+        if !self.hover_state_dirty_.get() {
             return;
         }
         self.hover_state_dirty_.set(false);
@@ -1369,19 +1363,11 @@ impl MouseEventManager {
             MenuSourceType::kNone,
             WebMouseEvent::kMousePointerId,
         );
-        view.HandleSyntheticMouseMove(&event);
-    }
-
-    // Source: mouse_event_manager.cc:432-435
-    pub fn MarkHoverStateDirty(&self, view: &dyn MouseFrameViewPort) {
-        debug_assert!(view.IsLocalRoot());
-        self.hover_state_dirty_.set(true);
-    }
-
-    // Source: mouse_event_manager.cc:437-440
-    fn HoverStateDirty(&self, view: &dyn MouseFrameViewPort) -> bool {
-        debug_assert!(view.IsLocalRoot());
-        self.hover_state_dirty_.get()
+        // Source: mouse_event_manager.cc:427-429: the transformed event with
+        // empty coalesced/predicted lists.
+        turn.Frame(frame)
+            .Handler()
+            .HandleMouseMoveEvent(turn, &event, &[], &[]);
     }
 
     // Source: mouse_event_manager.cc:442-465

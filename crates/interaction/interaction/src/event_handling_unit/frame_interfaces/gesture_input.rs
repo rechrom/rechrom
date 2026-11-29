@@ -4,49 +4,38 @@ pub mod event_handler_managers;
 use super::pointer_input::{PagePointerContext, PointerInputError};
 use super::*;
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
-use crate::{
-    hit_testing_unit::pointer_hit_test::{PagePointerGeometry, PointerHit, PointerHitResult},
-    event_handling_unit::source_input_managers::ResidentCursorOwners,
-};
+use crate::hit_testing_unit::pointer_hit_test::PointerHitResult;
 use crate::core::input::{
     gesture_manager::{
-        self, GestureEventWithHitTestResults, GestureFeatures, GestureFrame, GestureHitResult,
+        GestureEventWithHitTestResults, GestureFeatures, GestureFrame, GestureHitResult,
         GestureMouse, GesturePointer, GesturePointerIdLookup,
         GestureScrollableArea, GestureSelection, GestureSettings,
     },
-    gesture_targeting::{self, GestureTargetQuery},
     mouse_event_manager::{DragHandlingResult, MouseClickDispatchPort},
     pointer_event_manager::{
         PointerEventDOMPort, PointerEventEnvironment, PointerEventManager, PointerMouseManager,
     },
 };
-use foundation::{gfx, PhysicalSize};
 use interaction_event_dispatch::core::{
     events::pointer_event_factory::PointerTargetRef,
     input::event_handling_util::WebInputEventResult,
 };
-use interaction_hit_testing::core::{
-    layout::{hit_test_location::HitTestLocation, hit_test_request::RequestType},
-    page::touch_adjustment::TouchAdjustmentCandidateType,
+use interaction_hit_testing::core::layout::{
+    hit_test_location::HitTestLocation, hit_test_request::RequestType,
 };
 use interaction_input::{
-    base::time::time::TimeTicks,
     public::common::input::{
         web_gesture_event::WebGestureEvent,
         web_input_event::{Type, WebInputEvent},
         web_pointer_properties::{Button, PointerType},
     },
 };
-use std::time::Duration;
 
-#[derive(Clone, Copy, Debug)]
-pub struct GestureTimerTask {
-    pub document_identity: u128,
-    pub generation: u64,
-}
+/// LocalFrameView::ScrollableAreas for GestureManager's gesture-start
+/// animation cancellation (gesture_manager.cc:216-224). EventHandler's tap
+/// active-interval timer, deferred tap element and show-press timestamp are
+/// core EventHandler members (event_handler.h:467-489).
 pub trait GestureTimerServices {
-    fn StartActiveInterval(&self, delay: Duration, task: GestureTimerTask) -> Result<(), String>;
-    fn StopActiveInterval(&self);
     fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
 }
 /// ChromeClientImpl's optional Autofill/RecordReplay clients and the optional
@@ -60,81 +49,22 @@ pub struct GestureObservers {
     pub record_replay: Option<Rc<dyn GestureNodeObserver>>,
     pub tap_friendliness: Option<Rc<dyn GestureNodeObserver>>,
 }
+/// The frame's gesture embedding: its scrollable areas, Settings and
+/// gesture-tap observers.
 pub struct GestureTargetState {
-    last_show_press: Cell<Option<TimeTicks>>,
-    deferred_target: RefCell<Option<EventTargetRef>>,
-    use_adjusted_touch: Cell<bool>,
-    timer_generation: Cell<u64>,
     pub timer: RefCell<Option<Rc<dyn GestureTimerServices>>>,
     pub settings: Cell<GestureSettings>,
     pub observers: RefCell<GestureObservers>,
 }
-/// Source EventHandler::ActiveIntervalTimerFired, event_handler.cc:2438-2450.
-pub(crate) fn RunGestureTimerTask(
-    dispatcher: &EventDispatcher<'_, '_>,
-    owners: &ResidentCursorOwners,
-    task: GestureTimerTask,
-) -> Result<(), String> {
-    if dispatcher
-        .document
-        .borrow()
-        .GetDocument()
-        .RootHandle()
-        .Identity()
-        != task.document_identity
-        || owners.gesture_target.timer_generation.get() != task.generation
-    {
-        return Ok(());
-    }
-    let target = owners.gesture_target.deferred_target.borrow_mut().take();
-    if let Some(target) = target {
-        let target = dispatcher.targets.NodeId(&target);
-        let update = dispatcher
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .UpdateHoverActiveState(false, true, target);
-        let mut state = dispatcher.units.state.borrow_mut();
-        state.hovered_node_id = update.hovered_node_id;
-        state.pressed_node_id = update.active_node_id;
-    }
-    Ok(())
-}
 impl Default for GestureTargetState {
     fn default() -> Self {
         Self {
-            last_show_press: Cell::new(None),
-            deferred_target: Default::default(),
-            use_adjusted_touch: Cell::new(false),
-            timer_generation: Cell::new(0),
             timer: Default::default(),
             settings: Cell::new(GestureSettings {
                 modal_context_menu: true,
                 ..Default::default()
             }),
             observers: Default::default(),
-        }
-    }
-}
-impl GestureTargetState {
-    // EventHandler::NotifyElementActivated, cc:2452-2457.
-    pub(crate) fn NotifyElementActivated(&self) {
-        self.deferred_target.borrow_mut().take();
-        self.timer_generation
-            .set(self.timer_generation.get().wrapping_add(1));
-        let timer = self.timer.borrow().clone();
-        if let Some(timer) = timer {
-            timer.StopActiveInterval();
-        }
-    }
-    pub(crate) fn Clear(&self) {
-        self.last_show_press.set(None);
-        self.deferred_target.borrow_mut().take();
-        self.use_adjusted_touch.set(false);
-        self.timer_generation
-            .set(self.timer_generation.get().wrapping_add(1));
-        if let Some(timer) = self.timer.borrow().as_ref() {
-            timer.StopActiveInterval();
         }
     }
 }
@@ -225,185 +155,22 @@ impl Context<'_, '_, '_, '_> {
             }),
         )
     }
-    fn Record(&self, result: DispatchEventResult) -> WebInputEventResult {
-        self.pointer.result.set(Some(result));
-        if result.default_prevented {
-            WebInputEventResult::kHandledApplication
-        } else {
-            WebInputEventResult::kNotHandled
-        }
-    }
-    fn UpdateHoverActive(&self, active: bool, target: Option<EventTargetRef>) {
-        let id = target
-            .as_ref()
-            .and_then(|target| self.pointer.dispatcher.targets.NodeId(target));
-        let update = self
-            .pointer
-            .dispatcher
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .UpdateHoverActiveState(active, true, id);
-        if update.notify_element_activated {
-            self.pointer.owners.gesture_target.NotifyElementActivated();
-        }
-        let mut state = self.pointer.dispatcher.units.state.borrow_mut();
-        state.hovered_node_id = update.hovered_node_id;
-        state.pressed_node_id = update.active_node_id;
+}
+/// The local root's GestureManager member with the input's turn
+/// (gesture_manager.cc GetPointerIdFromWebGestureEvent:
+/// frame_->LocalFrameRoot().GetEventHandler().GetGestureManager()).
+struct LocalRootGestureManager<'frame> {
+    root: Rc<crate::core::input::event_handler::EventHandler>,
+    turn: Rc<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+}
+impl GesturePointerIdLookup for LocalRootGestureManager<'_> {
+    fn GetPointerIdFromWebGestureEvent(&self, event: &WebGestureEvent) -> i32 {
+        self.root
+            .GestureManager()
+            .GetPointerIdFromWebGestureEvent(&*self.turn, event)
     }
 }
-impl crate::core::input::event_handler::LocatedContextMenuSource for Context<'_, '_, '_, '_> {
-    type Target = EventTargetRef;
-    type Hit = PageGestureHit;
-    fn HasView(&self) -> bool {
-        self.pointer.frame.HasFrameView()
-    }
-    fn ReleaseMousePress(&self) {
-        self.pointer.owners.mouse.ReleaseMousePress();
-    }
-    fn LastScrollbarMouseUp(&self, event: &WebMouseEvent) {
-        if let Some(scrollbar) = self.pointer.owners.event_handler.LastScrollbarUnderMouse() {
-            scrollbar.MouseUp(event);
-        }
-    }
-    fn HitTestContextMenu(&self, event: &WebMouseEvent) -> PageGestureHit {
-        let root = event.PositionInRootFrame();
-        let floored = PointF::new(root.x().floor(), root.y().floor());
-        let point = self
-            .pointer
-            .frame
-            .ConvertFromRootFrame(floored)
-            .unwrap_or_else(|| {
-                self.Fault("LocalFrameView::ConvertFromRootFrame context menu");
-                PointF::default()
-            });
-        let hit = self.Hit(
-            HitTestLocation::FromPointF(point),
-            RequestType::kActive as u32,
-        );
-        self.UpdateHoverActive(true, hit.InnerPossiblyPseudoElement());
-        hit
-    }
-    fn UpdateStyleAndLayoutForContextMenu(&self) {
-        if let Err(error) = self.pointer.geometry.PrepareLifecycleExceptPaint() {
-            self.pointer.Fault(PointerInputError::Geometry(error));
-        }
-    }
-    fn InnerPossiblyPseudoElement(&self, hit: &PageGestureHit) -> Option<EventTargetRef> {
-        hit.InnerPossiblyPseudoElement()
-    }
-    fn DispatchContextMenuEvent(
-        &self,
-        target: Option<EventTargetRef>,
-        event: &WebMouseEvent,
-    ) -> WebInputEventResult {
-        let Some(target) =
-            target.and_then(|target| self.pointer.dispatcher.targets.NodeId(&target))
-        else {
-            return WebInputEventResult::kNotHandled;
-        };
-        if self.pointer.error.borrow().is_some() {
-            return WebInputEventResult::kNotHandled;
-        }
-        self.Record(self.pointer.dispatcher.DispatchNativeMouseEvent(
-            &self.pointer.owners.mouse,
-            target,
-            "contextmenu",
-            event,
-        ))
-    }
-}
-impl GestureTargetQuery<PageGestureHit> for Context<'_, '_, '_, '_> {
-    type Error = PointerInputError;
-    fn ShouldApplyTouchAdjustment(&self, e: &WebGestureEvent) -> bool {
-        gesture_targeting::ShouldApplyTouchAdjustment(e)
-    }
-    fn GestureCorrespondsToAdjustedTouch(&self, e: &WebGestureEvent) -> bool {
-        let state = &self.pointer.owners.gesture_target;
-        gesture_targeting::GestureCorrespondsToAdjustedTouch(
-            e,
-            &state.use_adjusted_touch,
-            self.pointer
-                .owners
-                .event_handler
-                .TouchAdjustmentUniqueEventId(),
-            self.pointer.owners.event_handler.TouchAdjustmentPoint(),
-        )
-    }
-    fn AdjustedTouchPoint(&self) -> gfx::PointF {
-        self.pointer.owners.event_handler.TouchAdjustmentPoint()
-    }
-    fn HitTestRectSize(&self, w: f32, h: f32) -> PhysicalSize {
-        self.pointer.geometry.GetHitTestRectForAdjustment(w, h)
-    }
-    fn HitTest(&self, location: HitTestLocation, bits: u32) -> Result<PageGestureHit, Self::Error> {
-        Ok(self.Hit(location, bits))
-    }
-    fn BestNodeForHitTestResult(
-        &self,
-        kind: TouchAdjustmentCandidateType,
-        location: &HitTestLocation,
-        result: &PageGestureHit,
-    ) -> Result<Option<gfx::Point>, Self::Error> {
-        self.pointer
-            .geometry
-            .BestTouchAdjustment(
-                kind,
-                &PointerHit {
-                    location: location.clone(),
-                    result: result.result.clone(),
-                },
-                self.pointer,
-            )
-            .map(|value| value.map(|(_, point)| point))
-            .map_err(PointerInputError::Geometry)
-    }
-}
-impl gesture_targeting::GestureTargetingQuery<PageGestureHit> for Context<'_, '_, '_, '_> {
-    fn HitTypeForGesture(&self, kind: Type) -> u32 {
-        gesture_manager::GetHitTypeForGestureType(kind, self.ActiveElementExists())
-    }
-    fn Now(&self) -> TimeTicks {
-        self.pointer.dispatcher.units.event_dispatch.clock.Now()
-    }
-    fn LastShowPressTimestamp(&self) -> Option<TimeTicks> {
-        self.pointer.owners.gesture_target.last_show_press.get()
-    }
-    fn UpdateHoverActiveState(&self, active: bool, result: &PageGestureHit) {
-        self.UpdateHoverActive(active, result.InnerPossiblyPseudoElement());
-    }
-    fn DeferTapActiveState(&self, result: &PageGestureHit, delay: u64) -> Result<(), Self::Error> {
-        let state = &self.pointer.owners.gesture_target;
-        state.deferred_target.replace(result.InnerElement());
-        let generation = state.timer_generation.get().wrapping_add(1);
-        state.timer_generation.set(generation);
-        let document_identity = self
-            .pointer
-            .dispatcher
-            .document
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity();
-        let timer = state
-            .timer
-            .borrow()
-            .clone()
-            .ok_or(PointerInputError::SourceLeaf(
-                "EventHandler active interval timer",
-            ))?;
-        timer
-            .StartActiveInterval(
-                Duration::from_micros(delay),
-                GestureTimerTask {
-                    document_identity,
-                    generation,
-                },
-            )
-            .map_err(|_| PointerInputError::SourceLeaf("EventHandler active interval timer"))
-    }
-}
-impl GestureFrame<PageGestureHit> for Context<'_, '_, '_, '_> {
+impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
     fn ActiveElementExists(&self) -> bool {
         self.pointer
             .dispatcher
@@ -439,11 +206,27 @@ impl GestureFrame<PageGestureHit> for Context<'_, '_, '_, '_> {
             .GetDocument()
             .IsActive()
     }
+    // The frame's LocalFrame is the input turn's (LocalFrame::IsLocalRoot).
     fn IsLocalRoot(&self) -> bool {
-        true
+        match self.pointer.dispatcher.EventHandlerForTurn() {
+            Some((handler, turn)) => turn.Frame(handler.FrameIdentity()).IsLocalRoot(),
+            None => {
+                self.Fault("LocalFrame::IsLocalRoot outside an input turn");
+                true
+            }
+        }
     }
-    fn LocalRootGestureManager(&self) -> Rc<dyn GesturePointerIdLookup> {
-        unreachable!("the Page binder is the local root")
+    fn LocalRootGestureManager(&self) -> Rc<dyn GesturePointerIdLookup + '_> {
+        let (handler, turn) = self
+            .pointer
+            .dispatcher
+            .EventHandlerForTurn()
+            .expect("a non-root frame's gesture runs in an input turn");
+        let root = turn
+            .Frame(handler.FrameIdentity())
+            .LocalFrameRoot(&*turn)
+            .Handler();
+        Rc::new(LocalRootGestureManager { root, turn })
     }
     fn ConvertFromRootFrame(&self, point: PointF) -> HitTestLocation {
         HitTestLocation::FromPointF(
@@ -568,8 +351,16 @@ impl GestureFrame<PageGestureHit> for Context<'_, '_, '_, '_> {
             }
         }
     }
+    // Source: gesture_manager.cc:575-577,619-621:
+    // frame_->GetEventHandler().SendContextMenuEvent(mouse_event).
     fn SendContextMenuEvent(&self, event: &WebMouseEvent) -> WebInputEventResult {
-        crate::core::input::event_handler::SendLocatedContextMenu(self, event, None)
+        match self.pointer.dispatcher.EventHandlerForTurn() {
+            Some((handler, turn)) => handler.SendContextMenuEvent(&*turn, event, None),
+            None => {
+                self.Fault("LocalFrame::GetEventHandler outside an input turn");
+                WebInputEventResult::kNotHandled
+            }
+        }
     }
     fn SendContextMenuEventInAllowedScope(&self, event: &WebMouseEvent) {
         self.SendContextMenuEvent(event);
@@ -811,33 +602,5 @@ impl GestureMouse<PageGestureHit> for Context<'_, '_, '_, '_> {
                 DragHandlingResult::kNotHandled
             }
         }
-    }
-}
-
-impl EventDispatcher<'_, '_> {
-    pub(crate) fn SendGestureContextMenuEvent(
-        &self,
-        owners: &ResidentCursorOwners,
-        geometry: Rc<dyn PagePointerGeometry>,
-        controls: Rc<PagePointerScrollControlOwners>,
-        event: &WebMouseEvent,
-        override_target: Option<EventTargetRef>,
-    ) -> Result<WebInputEventResult, PointerInputError> {
-        let (result, _) = self.WithPointerManager(owners, geometry, controls, |_, pointer| {
-            let context = Context {
-                pointer,
-                errors: Default::default(),
-            };
-            let result = crate::core::input::event_handler::SendLocatedContextMenu(
-                &context,
-                event,
-                override_target,
-            );
-            if let Some(error) = context.errors.borrow_mut().take() {
-                return Err(error);
-            }
-            Ok(result)
-        })?;
-        Ok(result)
     }
 }

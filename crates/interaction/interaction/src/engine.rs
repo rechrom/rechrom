@@ -24,7 +24,6 @@ use crate::{
     page_interaction::Interaction,
 };
 use interaction_default::default_actions_unit::popup_lifecycle::PopupTask;
-use crate::event_handling_unit::frame_interfaces::gesture_input::GestureTimerTask;
 use crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask;
 use crate::core::input::event_handler::EventHandlerTimerTask;
 use interaction_default::core::page::drag_controller::{DragTargetAction, DragTargetOperation};
@@ -49,8 +48,6 @@ pub enum InteractionMutation<'m> {
     /// An EventHandler timer the engine asked the host to schedule fired
     /// (hover, cursor update, active interval).
     EventHandlerTimer(&'m EventHandlerTimerTask),
-    /// GestureManager tap-down / show-press / long-press timers.
-    GestureTimer(GestureTimerTask),
     /// ScrollbarTheme autoscroll-press timer for a pressed scrollbar part.
     ScrollbarTimer(ScrollbarTimerTask),
     /// A popover / dialog task posted by HTMLElement or HTMLDialogElement.
@@ -285,10 +282,6 @@ impl InteractionEngine {
                 InteractionMutation::EventHandlerTimer(task) => engine
                     .RunEventHandlerTimer(task)
                     .map(|()| InteractionResult::default()),
-                InteractionMutation::GestureTimer(task) => engine
-                    .RunGestureTimerTask(document, task)
-                    .map(|()| InteractionResult::default())
-                    .map_err(InteractionError::SourceInput),
                 InteractionMutation::ScrollbarTimer(task) => engine
                     .RunScrollbarTimerTask(task)
                     .map(|()| InteractionResult::default())

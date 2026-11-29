@@ -1,6 +1,10 @@
 //! Native services for SelectionController. All DOM/layout loans end before
 //! listener dispatch. Selection, markers and paint invalidation keep their
-//! original retained owners; EventHandler owns context-menu placement.
+//! original retained owners. The touch / AdjustSelectionReset context menus
+//! are the frame's EventHandler::ShowNonLocatedContextMenu with the input's
+//! turn (selection_controller.cc:1218-1224,1260-1263); this owner supplies
+//! only its non-located placement source (FrameSelection carets, focused
+//! element and frame-view coordinates).
 use super::mouse_selection::{MouseSelectionSettings, PageMouseSelectionServices};
 use super::*;
 use interaction_editing::core::editing::editing_position_context::{
@@ -10,23 +14,21 @@ use interaction_editing::core::editing::editing_position_context::{
 };
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
+    event_handling_unit::event_handler_frame::PageEventHandlerNodes,
     event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates,
     hit_testing_unit::pointer_hit_test::PagePointerGeometry,
     event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
-use crate::core::input::event_handler::nonlocated_context_menu::{
-    self as menu, NonLocatedCaret, NonLocatedContextMenuSource, NonLocatedEventHandler,
-    NonLocatedSelectionFlags,
+use crate::core::input::event_handler::{
+    nonlocated_context_menu::{NonLocatedCaret, NonLocatedContextMenuSource, NonLocatedSelectionFlags},
+    NodeRef,
 };
 use foundation::gfx;
 use interaction_editing::core::editing::selection_controller::SelectionContextMenu;
-use interaction_event_dispatch::{
-    public::platform::web_input_event_result::WebInputEventResult,
-};
 use interaction_input::{
-    base::time::time::TimeTicks, public::common::input::web_mouse_event::WebMouseEvent,
-    ui::base::mojom::menu_source_type::MenuSourceType,
+    base::time::time::TimeTicks, ui::base::mojom::menu_source_type::MenuSourceType,
 };
+use std::cell::OnceCell;
 use layout::editing::{DOMSelection, EditingPositionWithAffinity};
 
 pub(crate) struct PageMouseSelectionServicesOwner<'a, 'listener, 'frame> {
@@ -34,6 +36,7 @@ pub(crate) struct PageMouseSelectionServicesOwner<'a, 'listener, 'frame> {
     owners: &'a ResidentCursorOwners,
     geometry: Rc<dyn PagePointerGeometry>,
     controls: Rc<PagePointerScrollControlOwners>,
+    nodes: OnceCell<Rc<PageEventHandlerNodes>>,
     error: RefCell<Option<&'static str>>,
     document_identity: u128,
     menu_selection: Cell<
@@ -63,6 +66,7 @@ impl<'a, 'listener, 'frame> PageMouseSelectionServicesOwner<'a, 'listener, 'fram
             owners,
             geometry,
             controls,
+            nodes: OnceCell::new(),
             error: RefCell::new(None),
             document_identity,
             menu_selection: Cell::new(None),
@@ -70,6 +74,18 @@ impl<'a, 'listener, 'frame> PageMouseSelectionServicesOwner<'a, 'listener, 'fram
     }
     pub(crate) fn Controls(&self) -> Rc<PagePointerScrollControlOwners> {
         self.controls.clone()
+    }
+    /// The frame's Node resolution for the placement's Elements.
+    fn Nodes(&self) -> &PageEventHandlerNodes {
+        self.nodes.get_or_init(|| {
+            PageEventHandlerNodes::new(self.dispatcher.KeyboardTargets(), self.geometry.clone())
+        })
+    }
+    fn NodeId(&self, node: &NodeRef) -> Option<u64> {
+        if !self.Nodes().OwnsNode(node) {
+            return None;
+        }
+        node.DOMNodeId()
     }
     fn Frame(&self) -> &crate::editing_unit::frame_selection::PageFrameSelection {
         &self.dispatcher.frame_selection
@@ -167,18 +183,20 @@ impl PageMouseSelectionServices for PageMouseSelectionServicesOwner<'_, '_, '_> 
             .ime_typing
             .MarkerOwner(self.document_identity)
     }
+    // Source: selection_controller.cc:1218-1224,1260-1263:
+    // frame_->GetEventHandler().ShowNonLocatedContextMenu(nullptr, source).
     fn ShowContextMenu(&self, kind: SelectionContextMenu) -> Result<(), &'static str> {
-        self.menu_selection.set(None);
-        menu::ShowNonLocatedContextMenu(
-            self,
-            None,
+        let Some((handler, turn)) = self.dispatcher.EventHandlerForTurn() else {
+            return Err("LocalFrame::GetEventHandler outside an input turn");
+        };
+        self.ShowNonLocatedContextMenu(
+            &handler,
+            &*turn,
             match kind {
                 SelectionContextMenu::Touch => MenuSourceType::kTouch,
                 SelectionContextMenu::AdjustSelectionReset => MenuSourceType::kAdjustSelectionReset,
             },
-            self,
-        );
-        self.Finish()
+        )
     }
     fn MarkSelectionEndpointsForRepaint(
         &self,
@@ -236,71 +254,28 @@ impl PageMouseSelectionServices for PageMouseSelectionServicesOwner<'_, '_, '_> 
         self.Frame().IsFocusedOrMainFrame()
     }
 }
-impl NonLocatedEventHandler<EventTargetRef> for PageMouseSelectionServicesOwner<'_, '_, '_> {
-    fn HasView(&self) -> bool {
-        self.dispatcher
-            .units.event_handling.mouse_frame_geometry
-            .borrow()
-            .as_ref()
-            .is_some_and(|f| f.HasFrameView())
-    }
-    fn IsOutermostMainFrame(&self) -> bool {
-        self.Coordinates().is_some_and(|c| c.outermost_main_frame)
-    }
-    fn UpdateStyleAndLayoutForContextMenu(&self) {
-        self.menu_selection.set(None);
-        if self.geometry.PrepareLifecycleExceptPaint().is_err() {
-            self.Fault("context-menu lifecycle");
-        }
-    }
-    fn UpdateHoverActiveState(&self, focused: Option<EventTargetRef>) {
-        let id = focused
-            .as_ref()
-            .and_then(|n| self.dispatcher.targets.NodeId(n));
-        let update = self
-            .dispatcher
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .UpdateHoverActiveState(true, true, id);
-        if update.notify_element_activated {
-            self.owners.gesture_target.NotifyElementActivated();
-        }
-        let mut state = self.dispatcher.units.state.borrow_mut();
-        state.hovered_node_id = update.hovered_node_id;
-        state.pressed_node_id = update.active_node_id;
-    }
-    fn SendContextMenuEvent(
+impl<'frame> PageMouseSelectionServicesOwner<'_, '_, 'frame> {
+    /// EventHandler::ShowNonLocatedContextMenu (event_handler.cc:2226-2382)
+    /// with this owner as its placement source; failures of the source's
+    /// leaves end the call.
+    pub(crate) fn ShowNonLocatedContextMenu(
         &self,
-        event: &WebMouseEvent,
-        focused: Option<EventTargetRef>,
-    ) -> WebInputEventResult {
-        if self.error.borrow().is_some() {
-            return WebInputEventResult::kNotHandled;
-        }
-        match self.dispatcher.SendGestureContextMenuEvent(
-            self.owners,
-            self.geometry.clone(),
-            self.controls.clone(),
-            event,
-            focused,
-        ) {
-            Ok(r) => r,
-            Err(_) => {
-                self.Fault("EventHandler context-menu dispatch");
-                WebInputEventResult::kNotHandled
-            }
-        }
+        handler: &crate::core::input::event_handler::EventHandler,
+        turn: &dyn crate::core::input::event_handler::EventHandlerTurn<'frame>,
+        source_type: MenuSourceType,
+    ) -> Result<(), &'static str> {
+        self.menu_selection.set(None);
+        handler.ShowNonLocatedContextMenu(turn, None, source_type, self);
+        self.Finish()
     }
 }
-impl NonLocatedContextMenuSource<EventTargetRef> for PageMouseSelectionServicesOwner<'_, '_, '_> {
+impl NonLocatedContextMenuSource for PageMouseSelectionServicesOwner<'_, '_, '_> {
     fn HasDocument(&self) -> bool {
         self.Frame().IsAvailable()
     }
-    fn FocusedElement(&self) -> Option<EventTargetRef> {
-        self.dispatcher
-            .targets
-            .ResolveTarget(self.dispatcher.units.state.borrow().focused_node_id?)
+    fn FocusedElement(&self) -> Option<NodeRef> {
+        self.Nodes()
+            .NodeForId(self.dispatcher.units.state.borrow().focused_node_id?)
     }
     fn SelectionFlags(&self) -> NonLocatedSelectionFlags {
         self.MenuSelection().0
@@ -314,13 +289,11 @@ impl NonLocatedContextMenuSource<EventTargetRef> for PageMouseSelectionServicesO
     fn SelectionEndCaret(&self) -> Option<NonLocatedCaret> {
         self.MenuSelection().2
     }
-    fn EnclosingAnchorAtSelectionStart(&self) -> Option<EventTargetRef> {
-        self.dispatcher
-            .targets
-            .ResolveTarget(self.MenuSelection().3?)
+    fn EnclosingAnchorAtSelectionStart(&self) -> Option<NodeRef> {
+        self.Nodes().NodeForId(self.MenuSelection().3?)
     }
-    fn ElementVisibleBoundsInLocalRoot(&self, element: &EventTargetRef) -> gfx::Rect {
-        let Some(id) = self.dispatcher.targets.NodeId(element) else {
+    fn ElementVisibleBoundsInLocalRoot(&self, element: &NodeRef) -> gfx::Rect {
+        let Some(id) = self.NodeId(element) else {
             return Default::default();
         };
         match self.Native(NQ::ElementVisibleBounds(id)) {
@@ -328,8 +301,8 @@ impl NonLocatedContextMenuSource<EventTargetRef> for PageMouseSelectionServicesO
             _ => Default::default(),
         }
     }
-    fn ElementOutlineRectsInWidget(&self, element: &EventTargetRef) -> Vec<gfx::Rect> {
-        let Some(id) = self.dispatcher.targets.NodeId(element) else {
+    fn ElementOutlineRectsInWidget(&self, element: &NodeRef) -> Vec<gfx::Rect> {
+        let Some(id) = self.NodeId(element) else {
             return vec![];
         };
         let Some(NV::Rects(rects)) = self.Native(NQ::ElementOutlineRectsInRootFrame(id)) else {

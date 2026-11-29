@@ -5,9 +5,7 @@
 //! lends the current dispatcher only while that task runs.
 use super::*;
 use foundation::popup_types::PopupTaskId;
-use interaction::event_handling_unit::frame_interfaces::gesture_input::{
-    GestureTimerServices, GestureTimerTask,
-};
+use interaction::event_handling_unit::frame_interfaces::gesture_input::GestureTimerServices;
 use interaction::popup_lifecycle::{
     InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices, PopupTask,
 };
@@ -47,7 +45,6 @@ pub(super) enum PageInteractionTask {
         operation: interaction::dispatch::core::clipboard::data_transfer::DragOperation,
     },
     Popup(PopupTask),
-    Gesture(GestureTimerTask),
     Scrollbar(interaction::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask),
     ChildScrollbar {
         frame: u64,
@@ -95,7 +92,6 @@ impl PageInteractionTask {
                 })
             }
             PageInteractionTask::Popup(task) => advance(M::PopupTask(task)),
-            PageInteractionTask::Gesture(task) => advance(M::GestureTimer(task)),
             PageInteractionTask::Scrollbar(task) => advance(M::ScrollbarTimer(task)),
             task @ (PageInteractionTask::LayoutShiftInputTimer
             | PageInteractionTask::FormRestore(_)
@@ -368,18 +364,15 @@ impl PopupLifecycleServices for PagePopupLifecycleServices {
     }
 }
 
-/// EventHandler's OneShotTimer uses its kUserInteraction task runner:
-/// event_handler.cc:265-267,301-302,2051,2070-2071; event_handler.h:467.
-/// Source generation and Document identity stay in the task.
+/// The frame view's scrollable areas for GestureManager's gesture-start
+/// animation cancellation (gesture_manager.cc:216-224).
 pub(super) struct PageGestureTimerServices {
     page: Weak<PageState>,
-    active: Cell<Option<PopupTaskId>>,
 }
 impl PageGestureTimerServices {
     pub(super) fn new(state: &Rc<PageState>) -> Self {
         Self {
             page: Rc::downgrade(state),
-            active: Cell::new(None),
         }
     }
 }
@@ -422,33 +415,6 @@ impl GestureTimerServices for PageGestureTimerServices {
                     as Rc<dyn interaction::core::input::gesture_manager::GestureScrollableArea>
             })
             .collect()
-    }
-    fn StartActiveInterval(&self, delay: Duration, task: GestureTimerTask) -> Result<(), String> {
-        self.StopActiveInterval();
-        let state = self
-            .page
-            .upgrade()
-            .ok_or_else(|| "gesture timer Page is detached".to_owned())?;
-        let document = {
-            let owner = state.document.borrow();
-            let document = owner.GetDocument();
-            if !document.IsActive() || document.RootHandle().Identity() != task.document_identity {
-                return Err("gesture timer belongs to a detached Document".into());
-            }
-            document.RootHandle()
-        };
-        let token = state.popup_tasks.Post(
-            document,
-            delay.as_secs_f64(),
-            PageInteractionTask::Gesture(task),
-        );
-        self.active.set(Some(token));
-        Ok(())
-    }
-    fn StopActiveInterval(&self) {
-        if let (Some(state), Some(task)) = (self.page.upgrade(), self.active.take()) {
-            state.popup_tasks.Cancel(task);
-        }
     }
 }
 

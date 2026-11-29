@@ -2203,6 +2203,7 @@ dependencies = [
  "foundation",
  "html",
  "interaction_event_dispatch",
+ "interaction_focus",
  "interaction_hit_testing",
  "interaction_input",
  "layout",

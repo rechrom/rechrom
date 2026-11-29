@@ -73,10 +73,6 @@ pub trait PageEventHandlerFrameDomain {
 /// input, the input's modifiers and key, and the frame's Page activity,
 /// cursor visibility and LocalFrame domain.
 pub trait PageEventHandlerFrameRegistry<'scope> {
-    fn FrameForIdentity(
-        &self,
-        identity: &Rc<()>,
-    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     /// The input this registry binds frames for.
     fn Turn(&self) -> &dyn EventHandlerTurn<'scope>;
     /// The frame's facade dispatcher bound to this input (the frame is
