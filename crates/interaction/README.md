@@ -160,7 +160,7 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 | **C2a** | `HitTestingUnit`, owned by `InteractionEngine`: the cursor the widget last set (WebFrameWidgetImpl::SetCursor keeps it and drops repeats). Page's three cursor writers (cursor selection, middle-click panning, forced re-hit-test) and its cursor field go through the unit; the embedder hears only changes | done |
 | **C2b** | `HitTestingUnit` over concrete DOM nodes: `interaction_hit_testing` depends on `dom` and its Blink classes hold DOM nodes as Blink's `Member<Node>`; the Rechrom-only port model (`NodeRef = Rc<dyn HitTestNode>` and the 24 `HitTest*` traits, 387 uses) and its facade adapters (`page_cursor`, `resident_hit_metadata`, `page_pointer_hit_test`) go; cursor selection and `HitTestCache` move into the unit; Page `SelectNativeCursor` and `EventClock` impl are deleted | |
 | **C3a** | The per-frame `Interaction` splits into the frame's persistent entity and its turn scope: `units: Rc<FrameUnits>` holds the state grouped by owning unit (`event_handling`, `event_dispatch`, `focus`, `editing`, `default_actions`, `scrolling`, plus `emit` and `state`); only `listeners` and `script_invocation` vary between scoped copies | done |
-| **C3b** | `EventDispatchUnit`: one `EventDispatcher` with its in-flight stack; delete `PageDispatchPorts`, `PageSimulatedClickPorts`, `SyntheticEventDispatcher` closures | in progress: script Events native (`9f0c70d0`); the default actions and file-input drop create Blink Events (`e65625b8`, `52e7da7a`); rest in "Plan for the rest of C3b and C6b" |
+| **C3b** | `EventDispatchUnit`: one `EventDispatcher` with its in-flight stack; delete `PageDispatchPorts`, `PageSimulatedClickPorts`, `SyntheticEventDispatcher` closures | in progress: the compatibility Event is gone and every event is the Blink Event (`9f0c70d0`, `e65625b8`, `52e7da7a`, `646c7d89`, `3acb6664`); the per-dispatch `PageDispatchPorts` / `PageSimulatedClickPorts` remain |
 | **C4a** | `FocusUnit`, owned by `InteractionEngine`, holds the Page's one Blink `FocusController` (Page-level in Blink); the Page-side `LocalFrameDomain::focus_controller` slot and its nine readers go through the unit | done |
 | **C4b** | `FocusUnit` (split crate `interaction_focus`): the adapter's per-call `page_focus_controller::FocusController` wrapper (built at five call sites with different ports) becomes a borrow of the unit; the `FocusPage` / `FocusFrame` / `FocusDocument` / `FocusElement` port model gives way to concrete DOM; delete `page_focus_*`, `page_mouse_focus`, Page `FocusNavigationLayout` | partly done, not yet `cargo check`ed. (1) Split: `interaction_focus` holds FocusController, focus navigation, focusgroups, FocusParams, Document's focus transaction (`document_focus`), `focus_delegate` and `SelectionBehaviorOnFocus` at their Blink paths; `interaction_default` and the facade depend on it, and it depends on `dom`, `foundation` and `interaction_event_dispatch`. (2) Concrete DOM: the `FocusDocument` / `FocusElement` traits are gone. `core/dom/document.rs` `Document` and `core/dom/element.rs` `Element` (document + node id) read and write the live `Rc<RefCell<dom::DOM>>` directly: focused/active element, sequential starting point, editability, frame-owner and plugin checks, Element::SetFocused and SetHasFocusWithinUpToAncestor, and focus/blur dispatch through the call-scoped dispatcher. The facade's per-element wrapper and its identity caches are deleted. The leaves DOM does not own reach the facade through one `DocumentFocusHost` interface: frame, LocalFrame view/paused, the Document transaction owner, the layout barrier, layout-dependent keyboard focusability, content frame, interest and snap-area updates. Still open: the five per-call `page_focus_controller::FocusController` wrappers, which carry the dispatcher's `SyntheticEventDispatcher` closure and so wait for C3b; `DocumentFocusOwner` (implemented only by that wrapper); `FocusPage` / `FocusFrame` over the Page's FrameTree, which DOM does not own (C8b); `DocumentFocusHost`, `FocusNavigationTree` and the facade's `FocusNavigationActions` / `FocusNavigationSpecialOwners`; deleting `page_focus_*`, `page_mouse_focus` and Page `FocusNavigationLayout` |
 | **C5a** | `EditingUnit`, owned by `InteractionEngine`, names the root frame's FrameSelection; the Page-side `resident_frame_selection` slot goes | done |
@@ -222,40 +222,34 @@ file-input drop events follow (`52e7da7a`).
 
 ### Plan for the rest of C3b and C6b
 
-**C3b, compatibility Event** (in order; each step one commit and one
-`cargo check`):
+**C3b, compatibility Event: done** (`e65625b8`, `52e7da7a`, `646c7d89`,
+`3acb6664`). All four steps landed: every creation site builds the Blink
+`Event::Create*` / `FocusEvent` / `SubmitEvent` of its Chromium caller (focus
+events are created by the destination Document's own dispatcher, so a
+cross-document related target resolves there); `EventListenerInvocation`
+carries the dispatched `EventRef`; webapi's `BoundEvent` wraps that
+`EventRef` (identity `EventRef::Identity`, path, final target, submitter and
+related target read from the Event, dispatch end = not being dispatched);
+`SyntheticEventHandler` takes the script's own `EventRef`; Page and Open
+dispatch through `Interaction::DispatchNativeDOMEvent` /
+`DispatchEventForBindings` and `CreateLifecycleEvent`;
+`InteractionDOMEvents::Dispatch` takes an `EventRef`. `adapter::event::Event`,
+`MakeEvent`, `MakeSyntheticEvent`, `EventProjection::new`,
+`EventProjectionOptions`, `EventDispatchState`, the compatibility `EventPath`
+and the `SyntheticEventDispatcher` closure are deleted (no
+`SyntheticEventInit` was needed). Left for the C3b row: `PageDispatchPorts`
+and `PageSimulatedClickPorts` are still per-dispatch port structs (one
+`EventDispatcher` with its in-flight stack is the unit's next step), the
+selectionchange flags keep the old values until FrameSelection's creator is
+translated, and focus events do not yet carry
+`FocusParams::source_capabilities`.
 
-1. *Remaining creation sites.* `MakeSyntheticEvent` is left at: focus
-   events (`page_focus_controller`, the `FocusEventDispatch` impl in
-   `page_event_dispatcher.rs`; with C4b: FocusEvent::Create with the related
-   target), `page_editing_owners` (InputEvent; with C5b), Page
-   (`page.rs` load/error and selectionchange, `local_frame_window.rs` error
-   and selectionchange, `scripting.rs` scroll), `script_loading`
-   (`dynamic_scripts.rs` load, `script_scheduler.rs` DOMContentLoaded /
-   readystatechange / load) and webapi tests. Each becomes the Blink
-   `Event::Create*` of its Chromium caller, dispatched through an engine
-   entry that takes an `EventRef` (`DispatchCanonical` exists; Page and
-   `script_loading` need it on `InteractionEngine`). Then `MakeSyntheticEvent`
-   and `EventType`'s creation role go.
-2. *Listener invocation.* `EventListenerInvocation` carries `event:
-   &EventRef` (plus the listener's current target id), never a compatibility
-   copy; `PageDispatchPorts::Invoke`, CloseWatcher and the Page / loader
-   listeners pass the dispatched Event. `SyncTo` and `BindingEvent` go.
-3. *webapi records.* `BoundEvent` keeps the `EventRef` and no `Event`:
-   identity is `EventRef::Identity` (merge `identities` into
-   `native_identities`); target, currentTarget, phase, submitter and related
-   target read the Event; the GC path is the Event's own `EventPath`
-   (`HasEventPath` / `GetEventPath`); "finished" is `!IsBeingDispatched()`
-   and the final target is `target()` after dispatch (Blink keeps it unless
-   retargeted out of a shadow tree). `SyntheticEventHandler` takes the
-   `EventRef` and returns the native `DispatchEventResult`; the legacy
-   `PrepareSyntheticDispatch` branch that builds an `Event` from JS fields
-   goes with the JS subclasses (phases b and c above).
-4. *Dispatch entry.* With no producer left, `InteractionDOMEvents::Dispatch`
-   takes an `EventRef`; `EventProjection::new`'s builder,
-   `EventProjectionOptions`, `EventDispatchState`, `ProjectionCleanup` and
-   `Finish` go, and `adapter::event::Event` is deleted (no
-   `SyntheticEventInit` is needed: every creator names its Blink class).
+With the closure gone, the five `page_focus_controller::FocusController`
+constructions differ only in the `FocusEventDispatch` they lend. That
+wrapper is the Document focus owner (Blink `Document::SetFocusedElement`
+state and its ports), not the Page `FocusController` `focus_unit.rs` holds;
+it already reaches that one through `services.lifecycle.PageFocusTarget`.
+Folding it into one per-Document owner on `FocusUnit` is C4b work.
 
 **C6b, DefaultActionsUnit**:
 
