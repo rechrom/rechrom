@@ -29,9 +29,9 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
     fn SelectionContains(&self, point: &PhysicalOffset) -> bool {
         let state = self.0.upgrade().expect("live hit document");
         let selection = state
-            .resident_frame_selection
-            .borrow()
-            .upgrade()
+            .interaction_engine
+            .Editing()
+            .FrameSelection()
             .expect("canonical frame selection");
         let settings = state
             .interaction_text_settings

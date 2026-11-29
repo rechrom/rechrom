@@ -1017,8 +1017,6 @@ struct PageState {
     system_fonts: RefCell<crate::font_session::SystemFontSession>,
     interaction: Rc<RefCell<UserInteractionState>>,
     layout_editing: Rc<layout::editing::LayoutEditingState>,
-    resident_frame_selection:
-        RefCell<Weak<interaction::adapter::page_frame_selection::PageFrameSelection>>,
     interaction_text_settings:
         RefCell<Option<interaction::adapter::page_pointer_hit_test::InteractionTextSettings>>,
     scrollbar_scroll_runtime: RefCell<Weak<PageInteractionScrollRuntime>>,
@@ -2884,7 +2882,6 @@ impl PageState {
             system_fonts: RefCell::new(system_fonts),
             interaction: Rc::new(RefCell::new(UserInteractionState::default())),
             layout_editing: Rc::new(Default::default()),
-            resident_frame_selection: RefCell::new(Weak::new()),
             // Editing behavior and the UI locale are Page/embedder settings,
             // not Document state. Preserve the live values when navigation
             // installs a replacement PageState.

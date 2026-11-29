@@ -177,7 +177,7 @@ pub(super) fn InstallRootDocumentInteraction(
         let domain = state.local_frames.get().expect("native FrameTree");
         controller.SetFocusedFrame(domain.FocusFrame(domain.root), false);
     }
-    *state.resident_frame_selection.borrow_mut() = Rc::downgrade(
+    state.interaction_engine.Editing().SetFrameSelection(
         &interaction
             .FrameSelectionOwner()
             .expect("canonical frame selection owner"),

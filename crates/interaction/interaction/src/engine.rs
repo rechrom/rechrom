@@ -114,11 +114,17 @@ pub struct InteractionEngine {
     output: interaction_output::OutputUnit,
     hit_testing: crate::hit_testing_unit::HitTestingUnit,
     focus: crate::focus_unit::FocusUnit,
+    editing: crate::editing_unit::EditingUnit,
 }
 
 impl InteractionEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// ◆ EditingUnit: the root frame's FrameSelection.
+    pub fn Editing(&self) -> &crate::editing_unit::EditingUnit {
+        &self.editing
     }
 
     /// ◆ FocusUnit: the Page's FocusController.
