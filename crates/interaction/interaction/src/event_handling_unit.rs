@@ -17,7 +17,9 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use crate::adapter::interaction::PointerInputBinding;
 use crate::adapter::source_input_managers::ResidentCursorOwners;
 use crate::core::frame::web_frame_widget_impl::WidgetKeyboardState;
-use crate::core::input::event_handler::{EventHandlerTaskRunner, EventHandlerTimers};
+use crate::core::input::event_handler::{
+    EventHandler, EventHandlerMembers, EventHandlerTaskRunner, EventHandlerTimers,
+};
 use crate::InteractionFrameId;
 
 /// One LocalFrame's EventHandler owners.
@@ -42,6 +44,10 @@ pub(crate) struct FrameEventHandling {
     /// (event_handler.cc:273-276,299-302), bound to the frame's task runner
     /// when its embedding binds.
     timers: RefCell<Option<Rc<EventHandlerTimers>>>,
+    /// LocalFrame's EventHandler (local_frame.h event_handler_), constructed
+    /// once over the frame's owners and replaced only with one of them (a
+    /// new Document's timers, ScrollManager or EventHandlerRegistry).
+    handler: RefCell<Option<Rc<EventHandler>>>,
 }
 
 impl FrameEventHandling {
@@ -54,6 +60,7 @@ impl FrameEventHandling {
             widget_cursor_control: Default::default(),
             widget_keyboard: Default::default(),
             timers: RefCell::new(None),
+            handler: RefCell::new(None),
         }
     }
 
@@ -71,6 +78,26 @@ impl FrameEventHandling {
 
     pub(crate) fn Timers(&self) -> Option<Rc<EventHandlerTimers>> {
         self.timers.borrow().clone()
+    }
+
+    /// The frame's EventHandler over these owners: the one already
+    /// constructed when they are the same, else a new one sharing the
+    /// frame's retained EventHandlerState.
+    pub(crate) fn EventHandler(&self, members: EventHandlerMembers) -> Rc<EventHandler> {
+        {
+            let existing = self.handler.borrow();
+            if let Some(handler) = existing.as_ref() {
+                if handler.IsConstructedWith(&members) {
+                    return handler.clone();
+                }
+            }
+        }
+        let handler = Rc::new(EventHandler::WithState(
+            members,
+            self.source_input.EventHandlerState(),
+        ));
+        *self.handler.borrow_mut() = Some(handler.clone());
+        handler
     }
 }
 

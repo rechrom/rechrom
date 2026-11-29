@@ -1,7 +1,7 @@
 //! Chromium 6c1d401f event_handler.cc153-165,2226-2382. Placement and the
 //! generated MouseEvent belong to EventHandler; native owners only supply
 //! existing caret, outline, viewport, focus and screen-coordinate values.
-use super::{EventHandler, NodeRef};
+use super::{EventHandler, EventHandlerTurn, NodeRef};
 use foundation::gfx;
 use interaction_event_dispatch::{
     core::events::pointer_event_factory::PointerEventFactory,
@@ -97,28 +97,38 @@ fn FocusedElementRect<N: Clone>(
     }
     ctx.ViewportToRootFrame(clipped)
 }
-impl<'scope> EventHandler<'scope> {
+impl<'scope> EventHandler {
     pub fn ShowNonLocatedContextMenu(
-        &self,
+        &self, turn: &dyn EventHandlerTurn<'scope>,
         override_target: Option<NodeRef>,
         source_type: MenuSourceType,
         ctx: &dyn NonLocatedContextMenuSource,
     ) -> WebInputEventResult {
-        ShowNonLocatedContextMenu(self, override_target, source_type, ctx)
+        ShowNonLocatedContextMenu(
+            &NonLocatedHandler { handler: self, turn },
+            override_target,
+            source_type,
+            ctx,
+        )
     }
 }
-impl<'scope> NonLocatedEventHandler<NodeRef> for EventHandler<'scope> {
+/// EventHandler with the current input, as the non-located placement's handler.
+struct NonLocatedHandler<'a, 'scope> {
+    handler: &'a EventHandler,
+    turn: &'a dyn EventHandlerTurn<'scope>,
+}
+impl<'scope> NonLocatedEventHandler<NodeRef> for NonLocatedHandler<'_, 'scope> {
     fn HasView(&self) -> bool {
-        self.frame_.HitTesting().HasView()
+        self.handler.Frame(self.turn).HitTesting().HasView()
     }
     fn IsOutermostMainFrame(&self) -> bool {
-        self.frame_.LocalFrameRoot().IsOutermostMainFrame()
+        self.handler.Frame(self.turn).LocalFrameRoot().IsOutermostMainFrame()
     }
     fn UpdateStyleAndLayoutForContextMenu(&self) {
-        self.frame_.UpdateStyleAndLayoutForContextMenu();
+        self.handler.Frame(self.turn).UpdateStyleAndLayoutForContextMenu();
     }
     fn UpdateHoverActiveState(&self, focused: Option<NodeRef>) {
-        self.frame_
+        self.handler.Frame(self.turn)
             .HitTesting()
             .UpdateHoverActiveState(true, true, focused);
     }
@@ -127,7 +137,7 @@ impl<'scope> NonLocatedEventHandler<NodeRef> for EventHandler<'scope> {
         event: &WebMouseEvent,
         focused: Option<NodeRef>,
     ) -> WebInputEventResult {
-        EventHandler::SendContextMenuEvent(self, event, focused)
+        self.handler.SendContextMenuEvent(self.turn, event, focused)
     }
 }
 pub fn ShowNonLocatedContextMenu<N: Clone>(

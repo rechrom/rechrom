@@ -7,7 +7,7 @@ use crate::core::input::event_handler::{
     nonlocated_context_menu::{
         NonLocatedCaret, NonLocatedContextMenuSource, NonLocatedSelectionFlags,
     },
-    EventHandler,
+    EventHandler, EventHandlerTurn,
 };
 use foundation::gfx;
 use interaction_input::{
@@ -94,7 +94,8 @@ impl NonLocatedContextMenuSource for Source<'_, '_, '_> {
 impl PageEventHandlerInputManagers<'_, '_, '_> {
     pub fn ShowKeyboardContextMenu(
         &self,
-        handler: &EventHandler<'_>,
+        handler: &EventHandler,
+        turn: &dyn EventHandlerTurn<'_>,
     ) -> Result<(), PointerInputError> {
         let source = Source {
             source: PageMouseSelectionServicesOwner::new(
@@ -105,7 +106,7 @@ impl PageEventHandlerInputManagers<'_, '_, '_> {
             ),
             nodes: self.nodes.as_ref(),
         };
-        handler.ShowNonLocatedContextMenu(None, MenuSourceType::kKeyboard, &source);
+        handler.ShowNonLocatedContextMenu(turn, None, MenuSourceType::kKeyboard, &source);
         source
             .source
             .Finish()
