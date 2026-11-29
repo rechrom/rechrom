@@ -1,7 +1,7 @@
 //! Native command ports over the existing frame/editor owners.
 use super::{EditorCommandError, EventDispatcher};
 use crate::adapter::event::EventTargetResolver;
-use crate::adapter::page_editing_visible_position::{
+use interaction_editing::core::editing::editing_position_context::{
     EditorSelectionGeometryQuery as EQ, EditorSelectionGeometryResult as ER,
 };
 use crate::adapter::page_frame_selection::{

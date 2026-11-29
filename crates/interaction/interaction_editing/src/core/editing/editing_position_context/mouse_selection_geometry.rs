@@ -2,7 +2,7 @@
 //! Every result is a position or source cursor; resident DOM/Layout are borrowed
 //! only during the query, never across selectstart or focus dispatch.
 use super::*;
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     position_iterator::PositionIterator,
     selection_adjuster::{self, WordInclusion},
     selection_focus,
@@ -71,7 +71,7 @@ pub struct MouseSelectionCursor {
 pub enum MouseSelectionGeometryResult {
     Bounds(Option<(EditingPositionWithAffinity, EditingPositionWithAffinity)>),
     Annotation(
-        Option<interaction_editing::core::editing::selection_hit_test::MarkerAnnotationType>,
+        Option<crate::core::editing::selection_hit_test::MarkerAnnotationType>,
     ),
     Boolean(bool),
     OptionalBoolean(Option<bool>),
@@ -80,9 +80,10 @@ pub enum MouseSelectionGeometryResult {
     Node(Option<u64>),
     Cursor(MouseSelectionCursor),
 }
-pub(super) fn QueryMouseSelectionGeometry(
+pub fn QueryMouseSelectionGeometry(
     document: &Document,
     layout: LayoutOutput<'_>,
+    focusability: &dyn ElementFocusability,
     query: MouseSelectionGeometryQuery,
     locale: &CString,
 ) -> Option<MouseSelectionGeometryResult> {
@@ -126,25 +127,25 @@ pub(super) fn QueryMouseSelectionGeometry(
         })
     };
     Some(match query {
-        Q::Misspelled{position,owner,focused,page_default}=>V::Boolean(interaction_editing::core::editing::selection_hit_test::HitTestResultIsMisspelled(&MouseSpellCheckingContext{context:ctx.Dom(),focused},&ctx,owner.SourceController(),&SourcePosition(position).position,page_default)),
-        Q::MarkerGroup{position,owner}=>V::Bounds(owner.SourceController().FirstMarkerGroupAroundPosition(&ctx,&flat(position).position,interaction_editing::core::editing::markers::document_marker_controller::MarkerTypes::Misspelling()).and_then(|g|g.Bounds(&ctx.Dom())).and_then(|(a,b)|Some((NativePosition(&a,TextAffinity::Downstream)?,NativePosition(&b,TextAffinity::Downstream)?)))),
-        Q::Annotation{position,owner,has_inner_node,has_frame}=>V::Annotation(interaction_editing::core::editing::selection_hit_test::AnnotationAtHitPosition(&ctx.Dom(),&ctx,owner.SourceController(),has_inner_node,has_frame,&SourcePosition(position).position)),
+        Q::Misspelled{position,owner,focused,page_default}=>V::Boolean(crate::core::editing::selection_hit_test::HitTestResultIsMisspelled(&MouseSpellCheckingContext{context:ctx.Dom(),focused},&ctx,owner.SourceController(),&SourcePosition(position).position,page_default)),
+        Q::MarkerGroup{position,owner}=>V::Bounds(owner.SourceController().FirstMarkerGroupAroundPosition(&ctx,&flat(position).position,crate::core::editing::markers::document_marker_controller::MarkerTypes::Misspelling()).and_then(|g|g.Bounds(&ctx.Dom())).and_then(|(a,b)|Some((NativePosition(&a,TextAffinity::Downstream)?,NativePosition(&b,TextAffinity::Downstream)?)))),
+        Q::Annotation{position,owner,has_inner_node,has_frame}=>V::Annotation(crate::core::editing::selection_hit_test::AnnotationAtHitPosition(&ctx.Dom(),&ctx,owner.SourceController(),has_inner_node,has_frame,&SourcePosition(position).position)),
         Q::NodeDraggable(n)=>V::Boolean(ctx.Layout(&n).is_some_and(|n|n.EditingSelectionStartFacts().2==foundation::EUserDrag::kElement)),
         Q::AdjustBidi(a,b)=> {
-            let (a,b)=interaction_editing::core::editing::bidi_adjustment::AdjustForRangeSelection(&ctx,&flat(a),&flat(b));
+            let (a,b)=crate::core::editing::bidi_adjustment::AdjustForRangeSelection(&ctx,&flat(a),&flat(b));
             V::Selection(Some(DOMSelection {anchor:native(&a,TextAffinity::Downstream)?.position,focus:native(&b,TextAffinity::Downstream)?.position,affinity:EditingTextAffinity::Downstream}))
         },
-        Q::SelectionFocus {selection,focused}=> V::Boolean(SelectionFocus(ctx, selection, focused)),
+        Q::SelectionFocus {selection,focused}=> V::Boolean(SelectionFocus(ctx, focusability, selection, focused)),
         Q::EditingBoundary{anchor,target,hit,local_point,options}=> {
             let hit=MouseSelectionHit{target,position:flat(hit),local_point,options};
-            let position=interaction_editing::core::editing::selection_hit_test::PositionRespectingEditingBoundary(&ctx,&downstream(anchor).position,&hit);
+            let position=crate::core::editing::selection_hit_test::PositionRespectingEditingBoundary(&ctx,&downstream(anchor).position,&hit);
             V::Position(native(&position.position,position.affinity))
         },
         Q::Equivalent(a,b)=> V::Boolean(downstream(a).position.IsEquivalent(&ctx,&downstream(b).position)),
         Q::ParentAnchored(p)=> { let p=flat(p); V::Position(native(&p.position.ParentAnchoredEquivalent(&ctx),p.affinity)) },
         Q::FirstInNode(n)=>V::Position(native(&Position::FirstPositionInNode(n),TextAffinity::Downstream)),
         Q::LastInNode(n)=>V::Position(native(&Position::LastPositionInNode(&ctx,&n),TextAffinity::Downstream)),
-        Q::EnclosingBlock(n)=>V::Node(interaction_editing::core::editing::position_units_paragraph::ParagraphContext::EnclosingBlock(&ctx,&Position::FirstPositionInOrBeforeNode(&ctx,&n),Rule::CanCross)),
+        Q::EnclosingBlock(n)=>V::Node(crate::core::editing::position_units_paragraph::ParagraphContext::EnclosingBlock(&ctx,&Position::FirstPositionInOrBeforeNode(&ctx,&n),Rule::CanCross)),
         Q::RootEditableHasChildren(n)=>V::OptionalBoolean(EditableBoundaryContext::RootEditableElementOf(&ctx,&Position::FirstPositionInOrBeforeNode(&ctx,&n)).map(|root| PositionTree::ChildCount(&ctx.Dom(),&root)>0)),
         Q::Expand{selection,granularity}=> {
             let(a,f,affinity)=super::selection_geometry::FlatSelection(&ctx,selection);
@@ -232,7 +233,7 @@ pub fn CaretSelectionForContentsHit(
         options,
     };
     let position =
-        interaction_editing::core::editing::selection_hit_test::PositionRespectingEditingBoundary(
+        crate::core::editing::selection_hit_test::PositionRespectingEditingBoundary(
             &ctx, start, &hit,
         );
     let visible = VisiblePosition::Create(&ctx, position);
@@ -240,15 +241,15 @@ pub fn CaretSelectionForContentsHit(
     NativeDOMSelection(&position.position, &position.position, position.affinity)
 }
 
-impl interaction_editing::core::editing::bidi_adjustment::BidiAdjustmentContext
+impl crate::core::editing::bidi_adjustment::BidiAdjustmentContext
     for EditingPositionContext<'_>
 {
     fn AdjustInlineBidiRange(
         &self,
         a: &PositionWithAffinity<u64>,
         b: &PositionWithAffinity<u64>,
-    ) -> interaction_editing::core::editing::bidi_adjustment::BidiRangeAdjustment<u64> {
-        use interaction_editing::core::editing::bidi_adjustment::BidiRangeAdjustment as R;
+    ) -> crate::core::editing::bidi_adjustment::BidiRangeAdjustment<u64> {
+        use crate::core::editing::bidi_adjustment::BidiRangeAdjustment as R;
         use layout::editing::EditingBidiRangeAdjustment as N;
         let dom = |p: &PositionWithAffinity<u64>| {
             NativePosition(
@@ -292,7 +293,7 @@ struct MouseSelectionHit {
     options: layout::editing::EditingPositionOptions,
 }
 impl
-    interaction_editing::core::editing::selection_hit_test::SelectionHitTestContext<
+    crate::core::editing::selection_hit_test::SelectionHitTestContext<
         MouseSelectionHit,
     > for EditingPositionContext<'_>
 {
@@ -367,17 +368,17 @@ struct MouseSelectionFocus<'a> {
     selection: DOMSelection,
     focused: Option<u64>,
 }
-impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
+impl crate::core::editing::selection_focus::SelectionFocusDOM
     for MouseSelectionFocus<'_>
 {
     fn VisibleFlatSelection(
         &self,
     ) -> Option<
-        interaction_editing::core::editing::selection_focus::SelectionFocusRange<Position<u64>>,
+        crate::core::editing::selection_focus::SelectionFocusRange<Position<u64>>,
     > {
         let (a, f, affinity) =
             super::selection_geometry::FlatSelection(&self.caret.context, self.selection);
-        let s=interaction_editing::core::editing::visible_selection::CreateVisibleCharacterSelectionInFlatTree(&self.caret.context.Flat(),&a,&f,affinity);
+        let s=crate::core::editing::visible_selection::CreateVisibleCharacterSelectionInFlatTree(&self.caret.context.Flat(),&a,&f,affinity);
         let (start, end) = if EditableBoundaryContext::ComparePositions(
             &self.caret.context.Flat(),
             &s.anchor,
@@ -389,7 +390,7 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
             (s.anchor, s.focus)
         };
         (!start.IsNull()).then_some(
-            interaction_editing::core::editing::selection_focus::SelectionFocusRange { start, end },
+            crate::core::editing::selection_focus::SelectionFocusRange { start, end },
         )
     }
     fn FocusedElement(&self) -> Option<u64> {
@@ -424,7 +425,7 @@ struct MouseSpellCheckingContext<'a> {
     context: EditingPositionContext<'a>,
     focused: Option<u64>,
 }
-impl interaction_editing::core::editing::spellcheck::spell_checker::SpellCheckingContext
+impl crate::core::editing::spellcheck::spell_checker::SpellCheckingContext
     for MouseSpellCheckingContext<'_>
 {
     fn EnclosingTextControl(&self, p: &Position<u64>) -> Option<u64> {
@@ -518,9 +519,10 @@ impl PositionTreeScope for MouseSpellCheckingContext<'_> {
     }
 }
 
-pub(super) fn QuerySelectionFocus(
+pub fn QuerySelectionFocus(
     document: &Document,
     layout: LayoutOutput<'_>,
+    focusability: &dyn ElementFocusability,
     selection: Option<DOMSelection>,
     focused: Option<u64>,
 ) -> bool {
@@ -532,12 +534,14 @@ pub(super) fn QuerySelectionFocus(
             ui_locale: None,
             behavior: None,
         },
+        focusability,
         selection,
         focused,
     )
 }
-fn SelectionFocus(
-    ctx: EditingPositionContext<'_>,
+fn SelectionFocus<'a>(
+    ctx: EditingPositionContext<'a>,
+    focusability: &'a dyn ElementFocusability,
     selection: Option<DOMSelection>,
     focused: Option<u64>,
 ) -> bool {
@@ -549,6 +553,7 @@ fn SelectionFocus(
         selection_focus::SelectionHasFocus(&MouseSelectionFocus {
             caret: CaretSelectionFocus {
                 context: ctx,
+                focusability,
                 position: SourcePosition(EditingPositionWithAffinity {
                     position: selection.anchor,
                     affinity: selection.affinity,

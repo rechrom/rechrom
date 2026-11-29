@@ -1,9 +1,15 @@
-//! The facade's retained fragment handle and parser entry points for the translated
-//! editing fragment owner. Parsing and
-//! text creation allocate into that same canonical DocumentFragment arena.
-use crate::ownership::{InteractionDOMMutationEmitter, InteractionDocument};
+//! serialization.cc (CreateFragmentFromMarkup, CreateFragmentFromText,
+//! CreateMarkup) and FrameSelection::SelectedHTMLForClipboard over the
+//! frame's live Document owner. The retained fragment names a node in the
+//! same canonical DocumentFragment arena; parsing and text creation allocate
+//! into it.
+
+use crate::core::editing::commands::editing_document::{
+    EditingDOMMutationEmitter as InteractionDOMMutationEmitter,
+    EditingDocumentOwner as InteractionDocument,
+};
 use dom::persistent_document::{DOMAttribute, DOMNamespace, PersistentDocument};
-use interaction_editing::core::editing::serializers::serialization::{
+use crate::core::editing::serializers::serialization::{
     self, TextFragmentContext,
 };
 
@@ -19,8 +25,8 @@ pub enum FragmentError {
 #[derive(Clone)]
 pub struct RetainedFragment {
     pub root: u64,
-    pub(super) document: InteractionDocument,
-    pub(super) identity: u128,
+    pub document: InteractionDocument,
+    pub identity: u128,
 }
 impl RetainedFragment {
     pub fn IsCurrent(&self) -> bool {
@@ -33,7 +39,7 @@ impl RetainedFragment {
 }
 /// InsertCommands::ExecuteInsertElement allocates an actual detached native
 /// element; attribute strings never pass through the HTML parser.
-pub(crate) fn CreateFragmentFromElement(
+pub fn CreateFragmentFromElement(
     document: &InteractionDocument,
     tag: &str,
     attribute: &str,
@@ -64,7 +70,7 @@ pub(crate) fn CreateFragmentFromElement(
         identity,
     })
 }
-pub(crate) fn FragmentTextContentWithBreaks(fragment: &RetainedFragment) -> Vec<u16> {
+pub fn FragmentTextContentWithBreaks(fragment: &RetainedFragment) -> Vec<u16> {
     let owner = fragment.document.borrow();
     let document = owner.GetDocument();
     fn append(document: &PersistentDocument, index: usize, text: &mut Vec<u16>) {
@@ -144,7 +150,7 @@ pub fn CreateFragmentFromMarkup(
 }
 /// InsertHTML uses serialization.h's default AllowScriptingContent policy;
 /// clipboard imports retain their separate inert/sanitized parser policy.
-pub(crate) fn CreateFragmentForInsertHTML(
+pub fn CreateFragmentForInsertHTML(
     document: &InteractionDocument,
     markup: &[u16],
 ) -> Result<RetainedFragment, FragmentError> {
@@ -183,7 +189,7 @@ fn CreateFragmentFromMarkupPolicy(
     })
 }
 
-use interaction_editing::core::editing::serializers::{
+use crate::core::editing::serializers::{
     markup_accumulator::{self, MarkupDocument},
     markup_formatter::ResolveUrls,
 };
@@ -215,7 +221,7 @@ pub trait MarkupStyleQueries {
     ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError>;
 }
 
-pub use super::page_editing_visible_position::{
+pub use crate::core::editing::editing_position_context::{
     SerializeMarkupBody, SerializeMarkupRange, SerializeMarkupRangeWithAncestor,
 };
 
@@ -227,9 +233,9 @@ pub fn SelectedHtmlForClipboard(
     selection: layout::editing::DOMSelection,
 ) -> Result<
     Vec<u16>,
-    interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError,
+    crate::core::editing::serializers::styled_markup_serializer::SerializationError,
 > {
-    use interaction_editing::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
+    use crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
     SerializeMarkupRange(
         document,
         layout,

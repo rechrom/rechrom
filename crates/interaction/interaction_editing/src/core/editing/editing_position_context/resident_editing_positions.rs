@@ -17,7 +17,7 @@ pub fn QueryPositionForPoint(
     ui_locale: &std::ffi::CStr,
 ) -> Option<HitTestPositionData> {
     let native = layout.PositionForNativeNode(node, point, options)?;
-    let adjusted = super::page_editing_visible_position::AdjustResidentPointPosition(
+    let adjusted = super::AdjustResidentPointPosition(
         document, layout, native, ui_locale,
     )?;
     Project(document, adjusted)
@@ -31,7 +31,7 @@ pub fn QueryCaretPosition(
 ) -> Option<HitTestPositionData> {
     Project(
         document,
-        super::page_editing_visible_position::ResidentHitCaretPosition(
+        super::ResidentHitCaretPosition(
             document, layout, node, query, ui_locale,
         )?,
     )
@@ -44,7 +44,7 @@ pub fn QuerySelectionContains(
     point: &PhysicalOffset,
     hit: impl FnOnce() -> Option<layout::editing::EditingPositionWithAffinity>,
 ) -> bool {
-    super::page_editing_visible_position::ResidentSelectionContains(
+    super::ResidentSelectionContains(
         document, layout, selections, locale, point, hit,
     )
 }

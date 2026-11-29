@@ -1255,7 +1255,7 @@ impl<'a> Interaction<'a> {
     pub(super) fn Dispatcher<'frame>(
         &self,
         document: &InteractionDocument,
-        editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
+        editing_geometry: Option<interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry<'frame>>,
     ) -> EventDispatcher<'a, 'frame> {
         let submit_engine = self.clone();
         let submit_document = document.clone();
@@ -1728,7 +1728,7 @@ impl<'a> Interaction<'a> {
         &self,
         document: &InteractionDocument,
         token: crate::input_type::FormSubmissionToken,
-        geometry: super::page_editing_context::PreparedEditingGeometry<'_>,
+        geometry: interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry<'_>,
     ) -> Result<
         Option<crate::input_type::PrepareFormEntryListResult>,
         crate::input_type::FormDataAdmission,

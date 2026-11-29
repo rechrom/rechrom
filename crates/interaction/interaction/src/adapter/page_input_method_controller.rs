@@ -152,7 +152,7 @@ pub(crate) fn PasteFromClipboard(
             .encode_utf16()
             .collect::<Vec<_>>();
             fragment = Some(
-                crate::adapter::page_selection_markup::CreateFragmentFromMarkup(
+                interaction_editing::core::editing::serializers::selection_markup::CreateFragmentFromMarkup(
                     &target,
                     &markup,
                     0,
@@ -227,7 +227,7 @@ pub(crate) fn ApplyPasteReplacement(
     interaction: Rc<RefCell<UserInteractionState>>,
     emit: InteractionDOMMutationEmitter,
     frame: Rc<PageFrameSelection>,
-    fragment: &super::page_selection_markup::RetainedFragment,
+    fragment: &interaction_editing::core::editing::serializers::selection_markup::RetainedFragment,
     smart: bool,
     match_style: bool,
     transfer: Option<Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>>,
@@ -1463,7 +1463,7 @@ fn DragCommands<'scope, 'listener, 'frame>(
 }
 pub(crate) fn ApplyCommandFragment(
     dispatcher: &EventDispatcher<'_, '_>,
-    fragment: &super::page_selection_markup::RetainedFragment,
+    fragment: &interaction_editing::core::editing::serializers::selection_markup::RetainedFragment,
 ) -> Result<bool, &'static str> {
     if !fragment.IsCurrent() {
         return Ok(false);
@@ -1486,7 +1486,7 @@ pub(crate) fn ExecuteLinkFormatEditorCommand(
 }
 pub(crate) fn ApplyDragReplacement(
     dispatcher: &EventDispatcher<'_, '_>,
-    fragment: &super::page_selection_markup::RetainedFragment,
+    fragment: &interaction_editing::core::editing::serializers::selection_markup::RetainedFragment,
     smart: bool,
     plain: bool,
     transfer: Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>,

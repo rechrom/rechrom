@@ -189,7 +189,7 @@ impl<'listener: 'frame, 'frame> EventHandlerTextInput
                 smart_replace: text.ShouldSmartReplace(),
                 match_style: text.ShouldMatchStyle(),
                 pasting_fragment: text
-                    .PastingFragment::<super::super::page_selection_markup::RetainedFragment>(),
+                    .PastingFragment::<interaction_editing::core::editing::serializers::selection_markup::RetainedFragment>(),
                 data_transfer: text.DataTransfer(),
                 #[cfg(target_os = "android")]
                 confirmed_physical_keyboard: physical,
@@ -371,7 +371,7 @@ struct TextCommands<'scope, 'listener, 'frame> {
 impl<'listener: 'frame, 'frame> EditorCommands<ImeTypingSelection>
     for TextCommands<'_, 'listener, 'frame>
 {
-    type Fragment = super::super::page_selection_markup::RetainedFragment;
+    type Fragment = interaction_editing::core::editing::serializers::selection_markup::RetainedFragment;
     type DataTransfer = Rc<DataTransfer>;
     type TypingStyle =
         interaction_editing::core::editing::editing_style::EditingStyle<cssom::CSSInlineStyle>;

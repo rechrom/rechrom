@@ -30,7 +30,7 @@ impl ResidentFrameSelectionHost {
             engine: &'a RefCell<style::StyleEngine>,
             document: &'a dom::Document,
         }
-        impl interaction::adapter::page_selection_markup::MarkupStyleQueries for Styles<'_> {
+        impl interaction::editing::core::editing::serializers::selection_markup::MarkupStyleQueries for Styles<'_> {
             fn Query(
                 &self,
                 operation: cssom::editing_style::SerializationStyleOperation,
@@ -44,7 +44,7 @@ impl ResidentFrameSelectionHost {
                 )
             }
         }
-        interaction::adapter::page_selection_markup::SerializeMarkupRangeWithAncestor(
+        interaction::editing::core::editing::serializers::selection_markup::SerializeMarkupRangeWithAncestor(
             owner.GetDocument(),
             output,
             &Styles {
@@ -983,9 +983,10 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         let layout = state.Layout().borrow();
         let output = layout.Output()?;
         let owner = state.Document().borrow();
-        interaction::adapter::page_frame_selection::QueryCompositionText(
+        interaction::editing::core::editing::editing_position_context::QueryCompositionText(
             owner.GetDocument(),
             output,
+            &interaction::editing_unit::EditingElementFocusability,
             query,
         )
     }

@@ -5,7 +5,7 @@ use super::gesture_selection::{
     GestureFlatSelection as S, GesturePosition as P, PageGestureSelection,
 };
 use super::*;
-use crate::adapter::page_editing_visible_position::{
+use interaction_editing::core::editing::editing_position_context::{
     CompositionTextQuery, CompositionTextResult, MouseSelectionCursor,
     MouseSelectionGeometryQuery as Q, MouseSelectionGeometryResult as V,
 };
@@ -31,7 +31,7 @@ pub(crate) struct MouseSelectionSettings {
 /// Native frame effects which are outside selection's algorithm/position
 /// owner. Missing effects are errors, never successful placeholder methods.
 pub(crate) trait PageMouseSelectionServices {
-    fn MarkerOwner(&self) -> crate::adapter::page_editing_visible_position::CompositionMarkerOwner;
+    fn MarkerOwner(&self) -> interaction_editing::core::editing::editing_position_context::CompositionMarkerOwner;
     fn Settings(&self) -> MouseSelectionSettings;
     fn ShowContextMenu(&self, kind: SelectionContextMenu) -> Result<(), &'static str>;
     fn MarkSelectionEndpointsForRepaint(
@@ -481,14 +481,14 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
     fn PositionIsValid(&self, p: &P) -> bool {
         self.gesture
             .Query(
-                crate::adapter::page_editing_visible_position::SelectionGeometryQuery::IsValid(
+                interaction_editing::core::editing::editing_position_context::SelectionGeometryQuery::IsValid(
                     p.value,
                 ),
             )
             .is_some_and(|v| {
                 matches!(
                     v,
-                    crate::adapter::page_editing_visible_position::SelectionGeometryResult::Boolean(
+                    interaction_editing::core::editing::editing_position_context::SelectionGeometryResult::Boolean(
                         true
                     )
                 )

@@ -1,13 +1,20 @@
-//! Call-scoped adapters for backward character movement. The translated
-//! VisibleUnits/VisiblePosition owners traverse the live DOM and resident
-//! LayoutObjects; this module retains neither positions nor a projected tree.
-use super::page_editing_context::PreparedEditingGeometry;
+//! The resident Layout reads of Blink editing (step C5b). Blink's
+//! VisibleUnits / VisiblePosition / FrameCaret / FrameSelection code reads
+//! LayoutObjects directly; here [`EditingPositionContext`] borrows the live
+//! Document and the frame's resident `layout::output::LayoutOutput` through
+//! the `layout` facade (as `interaction_scrolling` does) and implements the
+//! editing contexts over them, so the context and its trait impls live in
+//! one crate. The translated VisibleUnits/VisiblePosition owners traverse
+//! the live DOM and resident LayoutObjects; this module retains neither
+//! positions nor a projected tree.
+pub use prepared_editing_geometry::PreparedEditingGeometry;
+use crate::core::editing::frame_selection::SelectionValue;
 use dom::{DOMBoundaryPoint, DOMFormControlClass, DOMNamespace, DOMNodeType, Document};
 use foundation::{
     editable::{self, EditableFeatures},
     LayoutUnit, TextDirection, WritingMode,
 };
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     compare_positions,
     editing_behavior::EditingBehaviorType,
     editing_boundaries::{self, EditableBoundaryContext, EditingPositionRootContext},
@@ -41,14 +48,70 @@ use std::cmp::Ordering;
 
 mod nonlocated_context_menu_geometry;
 pub use nonlocated_context_menu_geometry::{
-    NonLocatedGeometryQuery, NonLocatedGeometryResult,
+    NonLocatedCaret, NonLocatedGeometryQuery, NonLocatedGeometryResult, NonLocatedSelectionFlags,
 };
+pub mod prepared_editing_geometry;
+pub mod resident_editing_positions;
+
+/// A call-scoped FrameSelection value from the canonical owner (the frame's
+/// `layout::editing::SelectionState`), never another stored range.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrameSelectionValue(pub Option<DOMSelection>);
+impl SelectionValue for FrameSelectionValue {
+    fn IsNone(&self) -> bool {
+        self.0.is_none()
+    }
+}
+
+/// Read the shared canonical frame endpoints, projecting an active text
+/// control's existing cached UTF-16 offsets through its real inner editor.
+/// Native geometry assembly uses the same accessor as FrameSelection itself.
+pub fn CurrentDOMSelectionForFocus(
+    document: &Document,
+    selections: &layout::editing::SelectionState,
+) -> Option<DOMSelection> {
+    if let Some(selection) = selections.DOMSelection() {
+        return Some(selection);
+    }
+    if let Some(control) = selections.ActiveControl() {
+        if let Some(selection) = selections.Get(control) {
+            if let Some(control) = document.FindNodeById(control) {
+                if let Some((anchor, focus)) = document
+                    .TextControlInnerEditorPosition(control, selection.anchor)
+                    .zip(document.TextControlInnerEditorPosition(control, selection.focus))
+                {
+                    return Some(DOMSelection {
+                        anchor: EditingPosition::new(anchor.node_id, anchor.offset),
+                        focus: EditingPosition::new(focus.node_id, focus.offset),
+                        affinity: EditingTextAffinity::Downstream,
+                    });
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Element::IsFocusable (element.cc:8838-8903), which SelectionHasFocus
+/// (frame_selection.cc) reads. Element focusability is the Element range
+/// the DefaultActions/Focus units translate (they sit above this crate), so
+/// the caller lends it; the scroll-control pseudo-element check is pure DOM
+/// and stays here.
+pub trait ElementFocusability {
+    fn IsFocusable(
+        &self,
+        document: &Document,
+        layout: LayoutOutput<'_>,
+        focused: Option<u64>,
+        index: usize,
+    ) -> bool;
+}
 mod clipboard_geometry;
 mod markup_geometry;
 pub use markup_geometry::{
     SerializeMarkupBody, SerializeMarkupRange, SerializeMarkupRangeWithAncestor,
 };
-pub(super) mod apply_style_geometry;
+pub mod apply_style_geometry;
 mod composition_text;
 mod editor_selection_geometry;
 mod editor_target_range_geometry;
@@ -56,7 +119,7 @@ pub use editor_selection_geometry::{EditorSelectionGeometryQuery, EditorSelectio
 mod mouse_selection_geometry;
 mod replace_selection_geometry;
 mod selection_geometry;
-pub(super) mod typing_deletion_geometry;
+pub mod typing_deletion_geometry;
 pub use composition_text::{
     CompositionMarkerOwner, CompositionMarkerUpdate, CompositionTextQuery, CompositionTextResult,
     QueryCompositionText,
@@ -69,7 +132,7 @@ pub use selection_geometry::{SelectionGeometryQuery, SelectionGeometryResult};
 pub use typing_deletion_geometry::{TypingDeletionGeometryQuery, TypingDeletionGeometryResult};
 
 #[derive(Clone, Copy)]
-pub(super) struct EditingPositionContext<'a> {
+pub struct EditingPositionContext<'a> {
     document: &'a Document,
     layout: Option<LayoutOutput<'a>>,
     flat: bool,
@@ -79,7 +142,7 @@ pub(super) struct EditingPositionContext<'a> {
 impl<'a> EditingPositionContext<'a> {
     /// Called only after the host's synchronous editing lifecycle barrier.
     /// Platform policy comes from the current Page Settings owner.
-    pub(super) fn NewForSelectionModifier(
+    pub fn NewForSelectionModifier(
         document: &'a Document,
         layout: LayoutOutput<'a>,
         ui_locale: &'a std::ffi::CStr,
@@ -108,13 +171,13 @@ impl<'a> EditingPositionContext<'a> {
         source
     }
 
-    pub(super) fn Dom(&self) -> Self {
+    pub fn Dom(&self) -> Self {
         Self {
             flat: false,
             ..*self
         }
     }
-    pub(super) fn Flat(&self) -> Self {
+    pub fn Flat(&self) -> Self {
         Self {
             flat: true,
             ..*self
@@ -123,8 +186,8 @@ impl<'a> EditingPositionContext<'a> {
     fn Index(&self, node: &u64) -> Option<usize> {
         self.document.FindNodeById(*node)
     }
-    fn Tree(&self) -> interaction_editing::core::editing::editing_strategy::DocumentTree<'a> {
-        interaction_editing::core::editing::editing_strategy::DocumentTree {
+    fn Tree(&self) -> crate::core::editing::editing_strategy::DocumentTree<'a> {
+        crate::core::editing::editing_strategy::DocumentTree {
             document: self.document,
             flat: self.flat,
         }
@@ -625,7 +688,7 @@ impl VisibleLineContext for EditingPositionContext<'_> {
         visible_units_line::StartOfLine(self, p)
     }
     fn CanonicalPositionOf(&self, p: &Position<u64>) -> Position<u64> {
-        interaction_editing::core::editing::visible_position::CanonicalPositionOf(self, p)
+        crate::core::editing::visible_position::CanonicalPositionOf(self, p)
     }
     fn ForwardInlineContentsInFlatTree(&self, p: &Position<u64>) -> Option<Self::InlineContents> {
         text_offset_mapping::FindForwardInlineContents(&self.Flat(), p)
@@ -730,7 +793,7 @@ pub fn CreateVisibleDOMSelectionForFocus(
         position: selection.focus,
         affinity: selection.affinity,
     });
-    let visible = interaction_editing::core::editing::visible_selection::CreateVisibleSelection(
+    let visible = crate::core::editing::visible_selection::CreateVisibleSelection(
         &context,
         &anchor.position,
         &focus.position,
@@ -796,8 +859,8 @@ pub fn ResidentSelectionContains(
     point: &foundation::PhysicalOffset,
     hit: impl FnOnce() -> Option<EditingPositionWithAffinity>,
 ) -> bool {
-    use super::page_frame_selection::FrameSelectionValue;
-    use interaction_editing::core::editing::frame_selection::{
+
+    use crate::core::editing::frame_selection::{
         ContainsSelection, SelectionContainmentSource,
     };
     #[derive(Clone)]
@@ -861,7 +924,7 @@ pub fn ResidentSelectionContains(
                 &focus.position,
             );
             let visible =
-                interaction_editing::core::editing::visible_selection::CreateVisibleSelection(
+                crate::core::editing::visible_selection::CreateVisibleSelection(
                     &self.context,
                     &anchor,
                     &focus,
@@ -915,7 +978,7 @@ pub fn ResidentSelectionContains(
     ContainsSelection(
         &source,
         || {
-            FrameSelectionValue(super::page_frame_selection::CurrentDOMSelectionForFocus(
+            FrameSelectionValue(CurrentDOMSelectionForFocus(
                 document, selections,
             ))
         },
@@ -1111,8 +1174,8 @@ pub fn EndDisplayLockForcedSelectionForFocus(
 fn DOMSelectionRange(
     context: &EditingPositionContext<'_>,
     selection: Option<DOMSelection>,
-) -> interaction_editing::core::editing::ephemeral_range::EphemeralRange<u64> {
-    use interaction_editing::core::editing::ephemeral_range::EphemeralRange;
+) -> crate::core::editing::ephemeral_range::EphemeralRange<u64> {
+    use crate::core::editing::ephemeral_range::EphemeralRange;
     let Some(selection) = selection else {
         return EphemeralRange::default();
     };
@@ -1134,7 +1197,7 @@ fn DOMSelectionRange(
 }
 
 struct DisplayLockSelectionContexts<'a>(&'a Document);
-impl interaction_default::core::display_lock::display_lock_utilities::SelectionChangedContext
+impl crate::core::display_lock::display_lock_utilities::SelectionChangedContext
     for DisplayLockSelectionContexts<'_>
 {
     type Node = u64;
@@ -1154,8 +1217,8 @@ pub fn NotifyDisplayLockForSelectionChangeForFocus(
     old: Option<DOMSelection>,
     new: Option<DOMSelection>,
 ) {
-    use interaction_default::core::display_lock::display_lock_utilities;
-    use interaction_editing::core::editing::ephemeral_range::{
+    use crate::core::display_lock::display_lock_utilities;
+    use crate::core::editing::ephemeral_range::{
         EphemeralRange, ToEphemeralRangeInFlatTree,
     };
     if document.DisplayLockCount() == 0 {
@@ -1220,7 +1283,7 @@ pub fn CommitLayoutSelectionForFocus(
     selection: Option<DOMSelection>,
     hidden: bool,
 ) -> bool {
-    use interaction_editing::core::editing::ephemeral_range::{
+    use crate::core::editing::ephemeral_range::{
         EphemeralRange, ToEphemeralRangeInFlatTree,
     };
     let dom = EditingPositionContext {
@@ -1274,35 +1337,43 @@ pub fn FrameCaretPosition(
 
 struct CaretSelectionFocus<'a> {
     context: EditingPositionContext<'a>,
+    focusability: &'a dyn ElementFocusability,
     position: Position<u64>,
     affinity: TextAffinity,
     focused: u64,
 }
-impl super::page_element_focusability::PageElementFocusLayout for CaretSelectionFocus<'_> {
-    fn HasLayoutObject(&self, id: u64) -> bool {
-        self.context.Layout(&id).is_some()
-    }
-    fn IsUserScrollable(&self, id: u64) -> bool {
-        self.context
-            .Layout(&id)
-            .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable)
-    }
-    fn IsCanvasLayoutObject(&self, id: u64) -> bool {
-        self.context
-            .Layout(&id)
-            .is_some_and(|node| node.FocusNavigationFacts().is_canvas)
-    }
-}
 impl CaretSelectionFocus<'_> {
-    fn Focusability(&self) -> super::page_element_focusability::PageElementFocusability<'_> {
-        super::page_element_focusability::PageElementFocusability::new(
+    /// Element::IsFocusable with the caret's focused element.
+    fn IsFocusableIndex(&self, index: usize) -> bool {
+        self.focusability.IsFocusable(
             self.context.document,
-            self,
+            self.context
+                .layout
+                .expect("selection focus reads the prepared layout"),
             Some(self.focused),
+            index,
         )
     }
+    /// Element::IsScrollControlPseudoElement (element.h): a ::scroll-marker
+    /// or ::scroll-button pseudo-element.
+    fn IsScrollControlPseudoElementIndex(&self, index: usize) -> bool {
+        use layout_style::style::computed_style_constants::PseudoId;
+        self.context
+            .document
+            .PseudoElementFacts(index)
+            .is_some_and(|facts| {
+                matches!(
+                    facts.pseudo_id,
+                    PseudoId::kPseudoIdScrollMarker
+                        | PseudoId::kPseudoIdScrollButtonBlockStart
+                        | PseudoId::kPseudoIdScrollButtonInlineStart
+                        | PseudoId::kPseudoIdScrollButtonInlineEnd
+                        | PseudoId::kPseudoIdScrollButtonBlockEnd
+                )
+            })
+    }
 }
-impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
+impl crate::core::editing::selection_focus::SelectionFocusDOM
     for CaretSelectionFocus<'_>
 {
     fn GetDocument(&self) -> &Document {
@@ -1314,7 +1385,7 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
     }
     fn VisibleFlatSelection(
         &self,
-    ) -> Option<interaction_editing::core::editing::selection_focus::SelectionFocusRange<Position<u64>>>
+    ) -> Option<crate::core::editing::selection_focus::SelectionFocusRange<Position<u64>>>
     {
         let flat = position_conversion::ToPositionInFlatTree(
             &self.context.Dom(),
@@ -1329,7 +1400,7 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
             },
         );
         (!visible.IsNull()).then(|| {
-            interaction_editing::core::editing::selection_focus::SelectionFocusRange {
+            crate::core::editing::selection_focus::SelectionFocusRange {
                 start: visible.DeepEquivalent().clone(),
                 end: visible.DeepEquivalent().clone(),
             }
@@ -1341,7 +1412,7 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
     fn IsScrollControlOrMarkerGroupPseudo(&self, node: u64) -> bool {
         self.context
             .Index(&node)
-            .is_some_and(|i| self.Focusability().IsScrollControlPseudoElement(i))
+            .is_some_and(|i| self.IsScrollControlPseudoElementIndex(i))
     }
     fn SelectionAndFocusedVisiblePositionMatchEnabled(&self) -> bool {
         // runtime_enabled_features.json5: SelectionAndFocusedVisiblePositionMatch
@@ -1351,7 +1422,7 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
     fn IsFocusable(&self, node: u64) -> bool {
         self.context
             .Index(&node)
-            .is_some_and(|i| self.Focusability().IsFocusable(i))
+            .is_some_and(|i| self.IsFocusableIndex(i))
     }
     fn VisiblePositionDeepEquivalent(&self, position: &Position<u64>) -> Option<Position<u64>> {
         let visible = VisiblePosition::Create(
@@ -1367,7 +1438,7 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
         let document = self.context.document;
         let root = document.ShadowRoot(self.context.Index(&node)?)?;
         let root_id = document.Node(root).Id();
-        if interaction_editing::core::editing::selection_focus::ContainsIncludingHostElements(
+        if crate::core::editing::selection_focus::ContainsIncludingHostElements(
             document,
             root_id,
             self.focused,
@@ -1376,7 +1447,7 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
         }
         let mut stack: Vec<_> = document.Node(root).Children().iter().rev().copied().collect();
         while let Some(index) = stack.pop() {
-            if self.Focusability().IsFocusable(index) {
+            if self.IsFocusableIndex(index) {
                 return Some(document.Node(index).Id());
             }
             stack.extend(document.Node(index).Children().iter().rev().copied());
@@ -1390,6 +1461,7 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
 pub fn FrameCaretForSelection(
     document: &Document,
     layout: LayoutOutput<'_>,
+    focusability: &dyn ElementFocusability,
     selections: &layout::editing::SelectionState,
     focused: Option<u64>,
 ) -> Option<layout::editing::TextCaret> {
@@ -1402,7 +1474,7 @@ pub fn FrameCaretForSelection(
             return None;
         }
         let raw_selection =
-            super::page_frame_selection::CurrentDOMSelectionForFocus(document, selections)?;
+            CurrentDOMSelectionForFocus(document, selections)?;
         let position = FrameCaretPosition(document, layout, Some(raw_selection))?;
         let source_position = SourcePosition(position);
         let editing_offset = source_position
@@ -1464,9 +1536,10 @@ pub fn FrameCaretForSelection(
     let source = source_position.position;
     EditableBoundaryContext::RootEditableElementOf(&context, &source)?;
     if !context.IsEditableNodeValue(source.AnchorNode()?)
-        || !interaction_editing::core::editing::selection_focus::SelectionHasFocus(
+        || !crate::core::editing::selection_focus::SelectionHasFocus(
             &CaretSelectionFocus {
                 context,
+                focusability,
                 position: source.clone(),
                 affinity: source_position.affinity,
                 focused,
@@ -1567,10 +1640,10 @@ pub fn CaretBoundsForSelectionForFocus(
     document: &Document,
     layout: LayoutOutput<'_>,
     selection: Option<DOMSelection>,
-    reveal_extent: interaction_editing::core::editing::frame_selection::RevealExtentOption,
+    reveal_extent: crate::core::editing::frame_selection::RevealExtentOption,
     bar_width: f64,
 ) -> foundation::gfx::Rect {
-    use interaction_editing::core::editing::frame_selection::RevealExtentOption;
+    use crate::core::editing::frame_selection::RevealExtentOption;
     let _lifecycle = document.Lifecycle().DisallowTransition();
     let Some(selection) = selection else {
         return Default::default();
@@ -1626,7 +1699,7 @@ pub fn CaretBoundsForSelectionForFocus(
 /// SelectionModifier::ModifyExtendingBackwardInternal(kCharacter), source
 /// selection_modifier.cc:654-664, with the original flat-tree visible focus.
 /// The caller already owns a prepared Layout result and holds a live DOM read.
-pub(crate) fn PreviousVisibleTextControlOffset(
+pub fn PreviousVisibleTextControlOffset(
     document: &Document,
     control: usize,
     caret: usize,
@@ -1683,7 +1756,7 @@ pub(crate) fn PreviousVisibleTextControlOffset(
 
 // Source HitTestResult.cc:221-244,273-278: pseudo/default positions still use
 // the canonical DOM VisibleUnits owner and current resident Layout facts.
-pub(super) fn ResidentHitCaretPosition(
+pub fn ResidentHitCaretPosition(
     document: &Document,
     layout: LayoutOutput<'_>,
     node: u64,
@@ -1717,7 +1790,7 @@ pub(super) fn ResidentHitCaretPosition(
     };
     NativePosition(&position, TextAffinity::Downstream)
 }
-pub(super) fn AdjustResidentPointPosition(
+pub fn AdjustResidentPointPosition(
     document: &Document,
     layout: LayoutOutput<'_>,
     native: EditingPositionWithAffinity,
@@ -1734,7 +1807,7 @@ pub(super) fn AdjustResidentPointPosition(
     NativePosition(&adjusted.position, adjusted.affinity)
 }
 
-impl interaction_editing::core::editing::commands::editor_command_target_ranges::BackwardDeletionContext
+impl crate::core::editing::commands::editor_command_target_ranges::BackwardDeletionContext
     for EditingPositionContext<'_>
 {
     fn CharacterDataUTF16ForDeletion(&self, node: &u64) -> std::rc::Rc<[u16]> {
@@ -1783,7 +1856,7 @@ impl LineMovementContext for EditingPositionContext<'_> {
         // AbstractLineBox::CreateFor normalizes in flat strategy, then resolves
         // the original DOM position on the resident LayoutObject.
         let adjusted =
-            interaction_editing::core::editing::inline_box_position::ComputeInlineAdjustedPosition(
+            crate::core::editing::inline_box_position::ComputeInlineAdjustedPosition(
                 self,
                 position.clone(),
                 Rule::CanCross,
@@ -1954,7 +2027,7 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
     }
     fn AbsoluteCaretBounds(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
         let dom = self.Dom();
-        interaction_editing::core::editing::visible_units_commands::CommandPositionContext::AbsoluteCaretBounds(
+        crate::core::editing::visible_units_commands::CommandPositionContext::AbsoluteCaretBounds(
             &dom, &PositionWithAffinity { position: self.DomPosition(&position.position), affinity: position.affinity },
         )
     }

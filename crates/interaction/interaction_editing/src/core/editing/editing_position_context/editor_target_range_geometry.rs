@@ -1,7 +1,7 @@
 //! Read-only EditorCommand target ranges over the resident selection geometry.
 //! Chromium: editor_command.cc:221-259; editing_utilities.cc:1750-1764.
 use super::*;
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     commands::{
         editor_command_input_type::SelectionModifyDirection,
         editor_command_target_ranges::ComputeTargetRangeSelection,
@@ -10,7 +10,7 @@ use interaction_editing::core::editing::{
 };
 use std::ffi::CStr;
 
-pub(super) fn Query(
+pub fn Query(
     document: &Document,
     layout: LayoutOutput<'_>,
     locale: &CStr,

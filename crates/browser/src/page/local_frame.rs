@@ -338,7 +338,7 @@ impl ChildResidentEditingPositions {
             .expect("embedding interaction text settings")
     }
 }
-impl interaction::adapter::resident_editing_positions::ResidentEditingPositionQueries
+impl interaction::editing::core::editing::editing_position_context::resident_editing_positions::ResidentEditingPositionQueries
     for ChildResidentEditingPositions
 {
     fn VisibleContentRectExcludingScrollbars(&self) -> foundation::gfx::RectF {
@@ -388,7 +388,7 @@ impl interaction::adapter::resident_editing_positions::ResidentEditingPositionQu
         let settings = Self::Settings(&domain);
         let document = runtime.document.borrow();
         let layout = runtime.layout.borrow();
-        interaction::adapter::resident_editing_positions::QueryPositionForPoint(
+        interaction::editing::core::editing::editing_position_context::resident_editing_positions::QueryPositionForPoint(
             document.GetDocument(),
             layout.Output()?,
             unsafe { node.Get().as_ref() }?,
@@ -411,7 +411,7 @@ impl interaction::adapter::resident_editing_positions::ResidentEditingPositionQu
         let settings = Self::Settings(&domain);
         let document = runtime.document.borrow();
         let layout = runtime.layout.borrow();
-        interaction::adapter::resident_editing_positions::QueryCaretPosition(
+        interaction::editing::core::editing::editing_position_context::resident_editing_positions::QueryCaretPosition(
             document.GetDocument(),
             layout.Output()?,
             node,
@@ -427,7 +427,7 @@ impl interaction::adapter::resident_editing_positions::ResidentEditingPositionQu
         let Some(output) = layout.Output() else {
             return false;
         };
-        interaction::adapter::resident_editing_positions::QuerySelectionContains(
+        interaction::editing::core::editing::editing_position_context::resident_editing_positions::QuerySelectionContains(
             document.GetDocument(),
             output,
             &runtime.editing.selections,

@@ -5,3 +5,5 @@ pub mod serialization;
 pub mod markup_range;
 pub mod styled_markup_accumulator;
 pub mod styled_markup_serializer;
+
+pub mod selection_markup;

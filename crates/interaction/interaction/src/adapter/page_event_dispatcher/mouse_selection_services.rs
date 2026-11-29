@@ -3,12 +3,12 @@
 //! original retained owners; EventHandler owns context-menu placement.
 use super::mouse_selection::{MouseSelectionSettings, PageMouseSelectionServices};
 use super::*;
+use interaction_editing::core::editing::editing_position_context::{
+    CompositionMarkerOwner, CompositionTextQuery as Q, CompositionTextResult as V,
+    MouseSelectionGeometryQuery as MQ, MouseSelectionGeometryResult as MV,
+    NonLocatedGeometryQuery as NQ, NonLocatedGeometryResult as NV,
+};
 use crate::adapter::{
-    page_editing_visible_position::{
-        CompositionMarkerOwner, CompositionTextQuery as Q, CompositionTextResult as V,
-        MouseSelectionGeometryQuery as MQ, MouseSelectionGeometryResult as MV,
-        NonLocatedGeometryQuery as NQ, NonLocatedGeometryResult as NV,
-    },
     page_nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates,
     page_pointer_hit_test::PagePointerGeometry,
     page_pointer_scroll_controls::PagePointerScrollControlOwners,
@@ -413,7 +413,7 @@ impl EventDispatcher<'_, '_> {
     pub(crate) fn CreatePasteTextFragment(
         &self,
         text: &[u16],
-    ) -> Result<crate::adapter::page_selection_markup::RetainedFragment, &'static str> {
+    ) -> Result<interaction_editing::core::editing::serializers::selection_markup::RetainedFragment, &'static str> {
         let frame = &self.frame_selection;
         frame.PrepareEditing();
         let Some(selection) = frame.Current() else {
@@ -426,7 +426,7 @@ impl EventDispatcher<'_, '_> {
         };
         context.default_paragraph_separator =
             self.units.editing.editor.ime_typing.editor.DefaultParagraphSeparator();
-        crate::adapter::page_selection_markup::CreateFragmentFromText(
+        interaction_editing::core::editing::serializers::selection_markup::CreateFragmentFromText(
             &self.document,
             &self.emit,
             &context,
@@ -436,7 +436,7 @@ impl EventDispatcher<'_, '_> {
     }
     pub(crate) fn ApplyPasteReplacement(
         &self,
-        fragment: &crate::adapter::page_selection_markup::RetainedFragment,
+        fragment: &interaction_editing::core::editing::serializers::selection_markup::RetainedFragment,
         smart: bool,
         match_style: bool,
         transfer: Option<Rc<DataTransfer>>,

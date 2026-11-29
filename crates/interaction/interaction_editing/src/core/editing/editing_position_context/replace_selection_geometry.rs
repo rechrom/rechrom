@@ -1,6 +1,6 @@
 //! Scalar resident leaves for ReplaceSelectionCommand and smart replacement.
 use super::*;
-pub(super) fn CharacterCodePointAtVisibleBoundary(
+pub fn CharacterCodePointAtVisibleBoundary(
     document: &Document,
     layout: LayoutOutput<'_>,
     position: EditingPositionWithAffinity,
@@ -57,7 +57,7 @@ pub(super) fn CharacterCodePointAtVisibleBoundary(
     u32::from(first)
 }
 
-pub(super) fn CharacterAtVisibleBoundary(
+pub fn CharacterAtVisibleBoundary(
     document: &Document,
     layout: LayoutOutput<'_>,
     position: EditingPositionWithAffinity,

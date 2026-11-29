@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! serialization.cc:783–949. A private inert Document owns the staging tree;
 //! the embedding lends only its Style/Layout lifecycle, never another Page.
-use super::page_selection_markup::{FragmentError, RetainedFragment};
+use interaction_editing::core::editing::serializers::selection_markup::{FragmentError, RetainedFragment};
 use crate::ownership::InteractionDocument;
 use dom::{persistent_document::DOMNamespace, Document, DOM};
 use html::{markup_fragment, parser::parser_content_policy::ParserContentPolicy};

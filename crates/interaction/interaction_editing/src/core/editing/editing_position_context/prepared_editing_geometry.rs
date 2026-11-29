@@ -1,8 +1,8 @@
 //! Borrowed geometry for the current interaction transaction. Layout retains
 //! its resident objects; no editing model or command backend is reconstructed.
-use crate::ownership::{InteractionDocument, ReadNode};
+use crate::core::editing::backspace_state_machine::PreviousBackwardDeletionOffset;
+use crate::core::editing::commands::editing_document::EditingDocumentOwner;
 use dom::{DOMBoundaryPoint, DOMNodeType};
-use interaction_editing::core::editing::backspace_state_machine::PreviousBackwardDeletionOffset;
 use layout::output::LayoutOutput;
 
 #[derive(Clone, Copy)]
@@ -16,20 +16,23 @@ pub struct PreparedEditingGeometry<'a> {
 ///
 /// A text-node boundary or BR enters the translated visible-position movement
 /// using the current resident Layout result. Missing preparation is explicit.
-pub(crate) fn PreviousTextControlDeletionOffset(
-    document: &InteractionDocument,
+pub fn PreviousTextControlDeletionOffset(
+    document: &EditingDocumentOwner,
     control: u64,
     caret: usize,
     geometry: Option<PreparedEditingGeometry<'_>>,
 ) -> Option<usize> {
-    ReadNode(document, control, |document, _, control| {
+    let owner = document.borrow();
+    let document = owner.GetDocument();
+    let control = document.FindNodeById(control)?;
+    {
         let point = document.TextControlInnerEditorPosition(control, caret)?;
         let text = document.FindNodeById(point.node_id)?;
         if caret == 0 {
             return Some(0);
         }
         if document.Node(text).Type() != DOMNodeType::kText || point.offset == 0 {
-            return super::page_editing_visible_position::PreviousVisibleTextControlOffset(
+            return super::PreviousVisibleTextControlOffset(
                 document, control, caret, geometry?,
             );
         }
@@ -42,8 +45,7 @@ pub(crate) fn PreviousTextControlDeletionOffset(
                 offset,
             },
         )
-    })
-    .flatten()
+    }
 }
 impl<'a> PreparedEditingGeometry<'a> {
     pub fn new(output: LayoutOutput<'a>) -> Self {

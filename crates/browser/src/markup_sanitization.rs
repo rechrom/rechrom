@@ -3,9 +3,11 @@
 //! document. This lifecycle has a fixed viewport and no resource/script loader,
 //! Paint, Compositor, render target, scheduler, or Page presentation owner.
 use dom::{Document, DOM};
-use interaction::adapter::{
-    page_markup_sanitization::{MarkupSanitizationHost, MarkupSanitizationLifecycle},
-    page_selection_markup::{FragmentError, MarkupStyleQueries, SerializeMarkupBody},
+use interaction::adapter::page_markup_sanitization::{
+    MarkupSanitizationHost, MarkupSanitizationLifecycle,
+};
+use interaction::editing::core::editing::serializers::selection_markup::{
+    FragmentError, MarkupStyleQueries, SerializeMarkupBody,
 };
 use layout::{LayoutEngine, input::ConstraintSpace};
 use std::{cell::RefCell, rc::Rc};

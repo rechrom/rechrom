@@ -3070,7 +3070,7 @@ impl PageState {
                 .ResumeFormSubmission(
                     document,
                     token,
-                    interaction::adapter::page_editing_context::PreparedEditingGeometry::new(
+                    interaction::editing::core::editing::editing_position_context::PreparedEditingGeometry::new(
                         output,
                     ),
                 )
@@ -3104,7 +3104,7 @@ impl PageState {
                     interaction.ResumeFormSubmission(
                         document,
                         submission.token,
-                        interaction::adapter::page_editing_context::PreparedEditingGeometry::new(
+                        interaction::editing::core::editing::editing_position_context::PreparedEditingGeometry::new(
                             output,
                         ),
                     )
@@ -6717,9 +6717,10 @@ impl Page {
             let layout = self.state.layout_engine.borrow();
             let document = self.state.document.borrow();
             layout.Output().and_then(|output| {
-                interaction::adapter::page_frame_selection::FrameCaretForSelection(
+                interaction::editing::core::editing::editing_position_context::FrameCaretForSelection(
                     document.GetDocument(),
                     output,
+                    &interaction::editing_unit::EditingElementFocusability,
                     &self.state.layout_editing.selections,
                     focused_node,
                 )

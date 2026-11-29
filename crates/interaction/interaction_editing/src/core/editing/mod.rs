@@ -63,4 +63,6 @@ pub mod selection_modifier_line;
 
 pub mod editing_utilities;
 
+pub mod editing_position_context;
+
 pub mod visible_units_paragraph;

@@ -4,17 +4,17 @@
 use super::*;
 use dom::persistent_document::DOMShadowRootMode;
 use dom::{DOMAutofillState, DOMStaticRange};
-use interaction_editing::core::editing::markers::{
+use crate::core::editing::markers::{
     document_marker_controller::{DocumentMarkerController, MarkerEffect, MarkerType, MarkerTypes},
     styleable_marker::StyleableMarker,
 };
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     commands::structural_editing_context::{
         StructuralBooleanQuery, StructuralNodeFacts, StructuralPositionQuery,
     },
     position_units_paragraph::{self, ParagraphContext, ParagraphLayoutFacts, ParagraphTextFacts},
 };
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     ime::input_method_controller::PlainTextRange,
     iterators::{
         text_iterator::{
@@ -85,13 +85,13 @@ impl ParagraphContext for EditingPositionContext<'_> {
 #[derive(Clone)]
 pub struct CompositionMarkerOwner(Rc<DocumentMarkerController<u64>>);
 impl CompositionMarkerOwner {
-    pub(crate) fn SourceController(&self) -> &DocumentMarkerController<u64> {
+    pub fn SourceController(&self) -> &DocumentMarkerController<u64> {
         &self.0
     }
-    pub(crate) fn new(document: u128) -> Self {
+    pub fn new(document: u128) -> Self {
         Self(Rc::new(DocumentMarkerController::new(document)))
     }
-    pub(crate) fn MoveMarkers(
+    pub fn MoveMarkers(
         &self,
         from: u64,
         length: usize,
@@ -132,17 +132,17 @@ enum CompositionMarkerOperation {
     AddImeSpans {
         root: u64,
         offset: usize,
-        spans: Vec<interaction_editing::core::editing::ime::ime_text_span::ImeTextSpan>,
+        spans: Vec<crate::core::editing::ime::ime_text_span::ImeTextSpan>,
     },
 }
 impl CompositionMarkerUpdate {
-    pub(crate) fn new(owner: CompositionMarkerOwner, range: Option<DOMStaticRange>) -> Self {
+    pub fn new(owner: CompositionMarkerOwner, range: Option<DOMStaticRange>) -> Self {
         Self {
             owner,
             operation: CompositionMarkerOperation::ReplaceComposition(range),
         }
     }
-    pub(crate) fn RemoveSuggestionsOnFinish(
+    pub fn RemoveSuggestionsOnFinish(
         owner: CompositionMarkerOwner,
         range: DOMStaticRange,
     ) -> Self {
@@ -151,17 +151,17 @@ impl CompositionMarkerUpdate {
             operation: CompositionMarkerOperation::RemoveSuggestionsOnFinish(range),
         }
     }
-    pub(crate) fn RemoveAutocorrect(owner: CompositionMarkerOwner) -> Self {
+    pub fn RemoveAutocorrect(owner: CompositionMarkerOwner) -> Self {
         Self {
             owner,
             operation: CompositionMarkerOperation::RemoveAutocorrect,
         }
     }
-    pub(crate) fn AddImeSpans(
+    pub fn AddImeSpans(
         owner: CompositionMarkerOwner,
         root: u64,
         offset: usize,
-        spans: Vec<interaction_editing::core::editing::ime::ime_text_span::ImeTextSpan>,
+        spans: Vec<crate::core::editing::ime::ime_text_span::ImeTextSpan>,
     ) -> Self {
         Self {
             owner,
@@ -174,7 +174,7 @@ impl CompositionMarkerUpdate {
     }
 }
 
-impl interaction_editing::core::editing::ime::input_method_controller::ImeTextSpanContext
+impl crate::core::editing::ime::input_method_controller::ImeTextSpanContext
     for EditingPositionContext<'_>
 {
     type FlatContext = Self;
@@ -217,7 +217,7 @@ impl interaction_editing::core::editing::ime::input_method_controller::ImeTextSp
     }
 }
 
-impl interaction_editing::core::editing::visible_units_line::EndOfLineContext
+impl crate::core::editing::visible_units_line::EndOfLineContext
     for EditingPositionContext<'_>
 {
     fn NativeEndOfLine(&self, position: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
@@ -230,7 +230,7 @@ impl interaction_editing::core::editing::visible_units_line::EndOfLineContext
             .unwrap_or_default()
     }
 }
-impl interaction_editing::core::editing::visible_units_commands::CommandPositionContext
+impl crate::core::editing::visible_units_commands::CommandPositionContext
     for EditingPositionContext<'_>
 {
     type CaretQuad = (foundation::gfx::QuadF, bool);
@@ -316,23 +316,23 @@ pub enum CompositionTextQuery {
     SelectAllFacts { selection: Option<DOMSelection>, focused: Option<u64> },
     ModifySelection {
         selection: DOMSelection,
-        state: interaction_editing::core::editing::frame_selection_modify::SelectionModificationState,
-        alteration: interaction_editing::core::editing::selection_modifier::SelectionModifyAlteration,
-        direction: interaction_editing::core::editing::commands::editor_command_input_type::SelectionModifyDirection,
-        granularity: interaction_editing::core::editing::text_granularity::TextGranularity,
-        behavior: interaction_editing::core::editing::editing_behavior::EditingBehaviorType,
+        state: crate::core::editing::frame_selection_modify::SelectionModificationState,
+        alteration: crate::core::editing::selection_modifier::SelectionModifyAlteration,
+        direction: crate::core::editing::commands::editor_command_input_type::SelectionModifyDirection,
+        granularity: crate::core::editing::text_granularity::TextGranularity,
+        behavior: crate::core::editing::editing_behavior::EditingBehaviorType,
         ui_locale: std::ffi::CString,
     },
     EditorCommandTargetRange {
         selection: Option<DOMSelection>,
         directional: bool,
-        extend: Option<(interaction_editing::core::editing::commands::editor_command_input_type::SelectionModifyDirection, interaction_editing::core::editing::text_granularity::TextGranularity)>,
-        behavior: interaction_editing::core::editing::editing_behavior::EditingBehaviorType,
+        extend: Option<(crate::core::editing::commands::editor_command_input_type::SelectionModifyDirection, crate::core::editing::text_granularity::TextGranularity)>,
+        behavior: crate::core::editing::editing_behavior::EditingBehaviorType,
         ui_locale: std::ffi::CString,
     },
     TypingDeletion {
         query: super::typing_deletion_geometry::TypingDeletionGeometryQuery,
-        behavior: interaction_editing::core::editing::editing_behavior::EditingBehaviorType,
+        behavior: crate::core::editing::editing_behavior::EditingBehaviorType,
         ui_locale: std::ffi::CString,
     },
     ApplyStyleGeometry(super::apply_style_geometry::ApplyStyleGeometryQuery),
@@ -420,8 +420,8 @@ pub enum CompositionTextQuery {
 pub enum CompositionTextResult {
     NodeWritingMode(Option<foundation::WritingMode>),
     EditorSelectionGeometry(super::EditorSelectionGeometryResult),
-    SelectAllFacts(interaction_editing::core::editing::frame_selection_select_all::SelectAllFacts),
-    ModifiedSelection(interaction_editing::core::editing::frame_selection_modify::PreparedSelectionModification<super::super::page_frame_selection::FrameSelectionValue>),
+    SelectAllFacts(crate::core::editing::frame_selection_select_all::SelectAllFacts),
+    ModifiedSelection(crate::core::editing::frame_selection_modify::PreparedSelectionModification<super::FrameSelectionValue>),
     EditorCommandTargetRange(Option<DOMStaticRange>),
     TypingDeletion(super::typing_deletion_geometry::TypingDeletionGeometryResult),
     ApplyStyleGeometry(super::apply_style_geometry::ApplyStyleGeometryResult),
@@ -431,11 +431,11 @@ pub enum CompositionTextResult {
     SimplifyMarkupInline(Option<bool>),
     ReplacementVisibleText(bool),
     ReplacementListItemNumber(Option<i32>),
-    ReplacementBlockPlaceholder(interaction_editing::core::editing::commands::break_blockquote_command::BlockPlaceholderFacts),
+    ReplacementBlockPlaceholder(crate::core::editing::commands::break_blockquote_command::BlockPlaceholderFacts),
     ReplacementBoundaryCodePoint(u32),
     ReplacementBoundaryCharacter(u16),
     FragmentFromTextContext(
-        interaction_editing::core::editing::serializers::serialization::TextFragmentContext<
+        crate::core::editing::serializers::serialization::TextFragmentContext<
             u64,
         >,
     ),
@@ -760,6 +760,7 @@ fn CreateRangeWithBehavior(
 pub fn QueryCompositionText(
     document: &Document,
     layout: LayoutOutput<'_>,
+    focusability: &dyn ElementFocusability,
     query: CompositionTextQuery,
 ) -> Option<CompositionTextResult> {
     let _lifecycle = document.Lifecycle().DisallowTransition();
@@ -872,9 +873,9 @@ pub fn QueryCompositionText(
             let selection = CreateVisibleDOMSelectionForFocus(document, layout, selection);
             let start = selection.map(|s| DOMSelectionStart(&context, s));
             let has_focus = super::mouse_selection_geometry::QuerySelectionFocus(
-                document, layout, selection, focused,
+                document, layout, focusability, selection, focused,
             );
-            let hidden = interaction_editing::core::editing::frame_selection::SelectionIsHidden(
+            let hidden = crate::core::editing::frame_selection::SelectionIsHidden(
                 has_focus,
                 start.as_ref().and_then(|s| s.AnchorNode()).copied(),
                 selection.is_some_and(|s| s.anchor != s.focus),
@@ -930,7 +931,7 @@ pub fn QueryCompositionText(
                                 .is_some_and(|facts| facts.has_non_collapsed_text))
                 });
             Some(CompositionTextResult::SelectAllFacts(
-                interaction_editing::core::editing::frame_selection_select_all::SelectAllFacts {
+                crate::core::editing::frame_selection_select_all::SelectAllFacts {
                     visible_selection_is_none: selection.is_none(),
                     hidden,
                     editable_root,
@@ -961,9 +962,9 @@ pub fn QueryCompositionText(
             let (anchor, focus, affinity) =
                 super::selection_geometry::FlatSelection(&flat, selection);
             Some(CompositionTextResult::ModifiedSelection(
-                interaction_editing::core::editing::frame_selection_modify::PrepareSelectionModification(
+                crate::core::editing::frame_selection_modify::PrepareSelectionModification(
                     &flat, VisibleSelection { anchor, focus, affinity }, state, alteration, direction, granularity,
-                    |selection| super::super::page_frame_selection::FrameSelectionValue(
+                    |selection| super::FrameSelectionValue(
                         NativePosition(&selection.anchor, selection.affinity).zip(NativePosition(&selection.focus, selection.affinity)).map(|(anchor, focus)| DOMSelection { anchor: anchor.position, focus: focus.position, affinity: anchor.affinity })
                     ),
                 )
@@ -1003,7 +1004,7 @@ pub fn QueryCompositionText(
                 affinity: EditingTextAffinity::Downstream,
             })
             .position;
-            Some(CompositionTextResult::StructuralBoolean(interaction_editing::core::editing::visible_units_commands::LineBreakExistsAtPosition(&context,&p)))
+            Some(CompositionTextResult::StructuralBoolean(crate::core::editing::visible_units_commands::LineBreakExistsAtPosition(&context,&p)))
         }
         CompositionTextQuery::ReplacementVisibleText(node) => Some(
             CompositionTextResult::ReplacementVisibleText(context.Layout(&node).is_some_and(|n| {
@@ -1018,7 +1019,7 @@ pub fn QueryCompositionText(
             ))
         }
         CompositionTextQuery::ReplacementBlockPlaceholder(node) => {
-            use interaction_editing::core::editing::commands::break_blockquote_command::BlockPlaceholderFacts;
+            use crate::core::editing::commands::break_blockquote_command::BlockPlaceholderFacts;
             let facts = context
                 .Layout(&node)
                 .and_then(|n| n.EditingBlockFlowPlaceholderFacts());
@@ -1039,11 +1040,11 @@ pub fn QueryCompositionText(
             })
             .position;
             let p = if forward {
-                interaction_editing::core::editing::position_iterator::NextGraphemePosition(
+                crate::core::editing::position_iterator::NextGraphemePosition(
                     &context, &p,
                 )
             } else {
-                interaction_editing::core::editing::position_iterator::PreviousGraphemePosition(
+                crate::core::editing::position_iterator::PreviousGraphemePosition(
                     &context, &p,
                 )
             };
@@ -1093,7 +1094,7 @@ pub fn QueryCompositionText(
             })
             .position;
             let flat = context.Flat();
-            let Some((start,end)) = interaction_editing::core::editing::serializers::serialization::ComputeRangeForSerialization(&context, &flat, &anchor, &focus) else { return Some(CompositionTextResult::Text(Vec::new())); };
+            let Some((start,end)) = crate::core::editing::serializers::serialization::ComputeRangeForSerialization(&context, &flat, &anchor, &focus) else { return Some(CompositionTextResult::Text(Vec::new())); };
             let mut behavior = TextIteratorBehavior::default();
             behavior
                 .SetEmitsImageAltText(include_image_alt_text)
@@ -1146,7 +1147,7 @@ pub fn QueryCompositionText(
                         !n.IsHTMLElement("body") && !n.IsHTMLElement("html")
                     })
             });
-            Some(CompositionTextResult::FragmentFromTextContext(interaction_editing::core::editing::serializers::serialization::TextFragmentContext {
+            Some(CompositionTextResult::FragmentFromTextContext(crate::core::editing::serializers::serialization::TextFragmentContext {
                 richly_editable: {
                     let mut node = *start.AnchorNode()?;
                     if context.IsDisplayInsideTable(&node) { node = PositionTree::Parent(&context, &node)?; }
@@ -1154,7 +1155,7 @@ pub fn QueryCompositionText(
                 },
                 preserve_newlines,
                 enclosing_block_to_clone: block,
-                default_paragraph_separator: interaction_editing::core::editing::editor::EditorParagraphSeparator::kIsDiv,
+                default_paragraph_separator: crate::core::editing::editor::EditorParagraphSeparator::kIsDiv,
             }))
         }
         CompositionTextQuery::NodeWritingMode(node) => {
@@ -1167,7 +1168,7 @@ pub fn QueryCompositionText(
         CompositionTextQuery::SelectionFocus { selection, focused } => {
             Some(CompositionTextResult::SelectionFocus(
                 super::mouse_selection_geometry::QuerySelectionFocus(
-                    document, layout, selection, focused,
+                    document, layout, focusability, selection, focused,
                 ),
             ))
         }
@@ -1197,11 +1198,11 @@ pub fn QueryCompositionText(
                 &flat,
                 &SourcePosition(position).position,
             );
-            Some(CompositionTextResult::PotentialSuggestionTap(interaction_editing::core::editing::text_suggestion_controller::HasPotentialSuggestionTap(&flat,owner.SourceController(),&caret)))
+            Some(CompositionTextResult::PotentialSuggestionTap(crate::core::editing::text_suggestion_controller::HasPotentialSuggestionTap(&flat,owner.SourceController(),&caret)))
         }
         CompositionTextQuery::MouseSelectionGeometry { query, ui_locale } => {
             super::mouse_selection_geometry::QueryMouseSelectionGeometry(
-                document, layout, query, &ui_locale,
+                document, layout, focusability, query, &ui_locale,
             )
             .map(CompositionTextResult::MouseSelectionGeometry)
         }
@@ -1225,7 +1226,7 @@ pub fn QueryCompositionText(
                 }),
             );
             let visible =
-                interaction_editing::core::editing::visible_selection::CreateVisibleSelection(
+                crate::core::editing::visible_selection::CreateVisibleSelection(
                     &context,
                     base.DeepEquivalent(),
                     extent.DeepEquivalent(),
@@ -1239,7 +1240,7 @@ pub fn QueryCompositionText(
             other,
             query,
         } => {
-            use interaction_editing::core::editing::visible_units_commands as commands;
+            use crate::core::editing::visible_units_commands as commands;
             let source = SourcePosition(EditingPositionWithAffinity {
                 position,
                 affinity: EditingTextAffinity::Downstream,
@@ -1464,8 +1465,8 @@ pub fn QueryCompositionText(
                     let (start, end) = RangePositions(range);
                     update.owner.0.RemoveSuggestionMarkerInRangeOnFinish(&context, &start, &end)
                 }
-                CompositionMarkerOperation::RemoveAutocorrect => update.owner.0.RemoveSuggestionMarkerByType(interaction_editing::core::editing::markers::styleable_marker::SuggestionType::Autocorrect),
-                CompositionMarkerOperation::AddImeSpans { root, offset, spans } => interaction_editing::core::editing::ime::input_method_controller::AddImeTextSpans(&context, &update.owner.0, &spans, &root, offset),
+                CompositionMarkerOperation::RemoveAutocorrect => update.owner.0.RemoveSuggestionMarkerByType(crate::core::editing::markers::styleable_marker::SuggestionType::Autocorrect),
+                CompositionMarkerOperation::AddImeSpans { root, offset, spans } => crate::core::editing::ime::input_method_controller::AddImeTextSpans(&context, &update.owner.0, &spans, &root, offset),
             };
             let mut ranges: Vec<_> = update
                 .owner

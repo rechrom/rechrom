@@ -17,3 +17,12 @@ cssom = { path = "../../cssom" }
 
 foundation = { path = "../../foundation" }
 font_engine = { path = "../../font_engine" }
+
+# The resident Layout reads of Blink editing (EditingPositionContext) go
+# through the Layout facade, as interaction_scrolling's do.
+layout = { path = "../../layout/layout" }
+layout_style = { path = "../../layout/layout_style" }
+# serialization.cc's CreateFragmentFromMarkup runs the HTML fragment parser.
+html = { path = "../../document/html" }
+# HitTestResult's editing positions (hit_test_result.cc:203-280).
+interaction_hit_testing = { path = "../interaction_hit_testing" }

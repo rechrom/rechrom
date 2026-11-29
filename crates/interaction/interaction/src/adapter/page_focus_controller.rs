@@ -33,7 +33,7 @@ pub(crate) use interaction_focus::core::dom::element::{
     StoreElementFocusedState, StoreFocusWithinUpToAncestor,
 };
 
-pub use super::page_editing_visible_position::{
+pub use interaction_editing::core::editing::editing_position_context::{
     BeginDisplayLockForcedSelectionForFocus, CaretBoundsForSelectionForFocus,
     CommitLayoutSelectionForFocus, CreateVisibleDOMSelectionForFocus,
     EnclosingTextControlForSelectionForFocus, EndDisplayLockForcedSelectionForFocus,

@@ -28,11 +28,9 @@ pub mod page_pointer_hit_test;
 /// held per frame by the ScrollingUnit.
 pub use interaction_scrolling::core::frame::local_frame_scroll::LocalFrameScrollOwners;
 
-pub mod page_editing_context;
 
 pub mod source_input_managers;
 
-mod page_editing_visible_position;
 
 pub mod page_input_method_controller;
 pub mod page_keyboard_event_manager;
@@ -42,12 +40,10 @@ mod cursor_image;
 
 pub mod page_pointer_scroll_controls;
 
-pub mod resident_editing_positions;
 
 
 pub mod page_nonlocated_context_menu_coordinates;
 
-pub mod page_selection_markup;
 
 pub mod page_markup_sanitization;
 

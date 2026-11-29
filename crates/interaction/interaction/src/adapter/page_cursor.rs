@@ -515,13 +515,13 @@ pub struct PreparedResidentCursorQuery<'a> {
     pub child_frames: &'a dyn PreparedLocalChildFrameQueries,
     pub native_paths: std::sync::Arc<dyn foundation::native_path::NativePathFactory>,
     pub editing_positions:
-        Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
+        Rc<dyn interaction_editing::core::editing::editing_position_context::resident_editing_positions::ResidentEditingPositionQueries>,
 }
 
 /// The LocalFrame facts cursor policy reads, each answered by the frame's
 /// editing owner for that one query.
 struct CursorPolicyFrame<'a> {
-    queries: &'a dyn super::resident_editing_positions::ResidentEditingPositionQueries,
+    queries: &'a dyn interaction_editing::core::editing::editing_position_context::resident_editing_positions::ResidentEditingPositionQueries,
     screen: CursorScreenInfo,
 }
 impl source_cursor::CursorPolicyFrame for CursorPolicyFrame<'_> {
@@ -711,7 +711,7 @@ pub struct PreparedResidentCursorHit {
     result: ResidentDOMCursorResult,
     location: ResidentCursorLocation,
     gap: CursorGap,
-    editing: Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
+    editing: Rc<dyn interaction_editing::core::editing::editing_position_context::resident_editing_positions::ResidentEditingPositionQueries>,
 }
 /// EventHandler::SelectCursor's hit test for a cursor update at `point`.
 pub fn PrepareResidentCursor(

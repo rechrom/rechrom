@@ -505,7 +505,7 @@ impl LocalFrameRuntime {
                     engine.ResumeFormSubmission(
                         &document,
                         submission.token,
-                        interaction::adapter::page_editing_context::PreparedEditingGeometry::new(
+                        interaction::editing::core::editing::editing_position_context::PreparedEditingGeometry::new(
                             output,
                         ),
                     )

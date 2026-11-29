@@ -136,7 +136,7 @@ impl EventDispatcher<'_, '_> {
                 return editor::ExecuteLinkFormatEditorCommand(self, action, value, applied_input)
                     .map_err(EditorCommandError::RequiredPort);
             }
-            use super::super::page_selection_markup as markup;
+            use interaction_editing::core::editing::serializers::selection_markup as markup;
             let fragment = match action {
                 F::InsertCommands_ExecuteInsertHtml => {
                     let text = value.encode_utf16().collect::<Vec<_>>();

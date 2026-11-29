@@ -3,7 +3,7 @@
 use super::*;
 use font_engine::text::implementation::word_break_iterator::SentenceBreakIterator;
 use font_engine::text::implementation::word_break_iterator::{kTextBreakDone, WordBreakIterator};
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     editing_strategy::{self, SelectionStyleContext},
     position_units_word::{self, WordBreakContext},
     selection_adjuster::{WordGranularityContext, WordInclusion, WordSide},
@@ -89,7 +89,7 @@ impl WordBreakContext for EditingPositionContext<'_> {
         .map(|boundary| boundary as usize)
     }
 }
-impl interaction_editing::core::editing::position_units_sentence::SentenceBreakContext
+impl crate::core::editing::position_units_sentence::SentenceBreakContext
     for EditingPositionContext<'_>
 {
     fn FollowingSentenceBoundary(&self, text: &[u16], offset: usize) -> Option<usize> {
@@ -109,22 +109,22 @@ impl interaction_editing::core::editing::position_units_sentence::SentenceBreakC
         .map(|boundary| boundary as usize)
     }
 }
-impl interaction_editing::core::editing::selection_adjuster::GranularityContext
+impl crate::core::editing::selection_adjuster::GranularityContext
     for EditingPositionContext<'_>
 {
     fn ComparePositions(&self, a: &Position<u64>, b: &Position<u64>) -> Option<Ordering> {
         EditableBoundaryContext::ComparePositions(self, a, b)
     }
     fn StartOfSentence(&self, p: &Position<u64>) -> Position<u64> {
-        interaction_editing::core::editing::position_units_sentence::StartOfSentencePosition(
+        crate::core::editing::position_units_sentence::StartOfSentencePosition(
             self, p,
         )
     }
     fn EndOfSentence(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
-        interaction_editing::core::editing::position_units_sentence::EndOfVisibleSentence(self,p,interaction_editing::core::editing::position_units_sentence::SentenceTrailingSpaceBehavior::IncludeSpace)
+        crate::core::editing::position_units_sentence::EndOfVisibleSentence(self,p,crate::core::editing::position_units_sentence::SentenceTrailingSpaceBehavior::IncludeSpace)
     }
     fn EndOfLine(&self, p: &PositionWithAffinity<u64>) -> PositionWithAffinity<u64> {
-        interaction_editing::core::editing::visible_units_line::EndOfLine(self, p)
+        crate::core::editing::visible_units_line::EndOfLine(self, p)
     }
     fn StartOfParagraph(&self, p: &VisiblePosition<u64>) -> VisiblePosition<u64> {
         visible_units_commands::StartOfParagraph(self, p)
@@ -270,7 +270,7 @@ impl WordGranularityContext for EditingPositionContext<'_> {
             .is_some_and(|n| n.EditingParagraphLayoutFacts().is_enclosing_block)
     }
 }
-pub(super) fn FlatSelection(
+pub fn FlatSelection(
     ctx: &EditingPositionContext<'_>,
     s: DOMSelection,
 ) -> (Position<u64>, Position<u64>, TextAffinity) {
@@ -288,7 +288,7 @@ pub(super) fn FlatSelection(
         a.affinity,
     )
 }
-pub(super) fn DomSelection(
+pub fn DomSelection(
     ctx: &EditingPositionContext<'_>,
     s: visible_selection::VisibleSelection<u64>,
 ) -> Option<DOMSelection> {
@@ -298,7 +298,7 @@ pub(super) fn DomSelection(
         s.affinity,
     )
 }
-pub(super) fn QuerySelectionGeometry(
+pub fn QuerySelectionGeometry(
     document: &Document,
     layout: LayoutOutput<'_>,
     query: SelectionGeometryQuery,
@@ -362,14 +362,14 @@ pub(super) fn QuerySelectionGeometry(
             } else {
                 (a, f)
             };
-            let mut behavior=interaction_editing::core::editing::iterators::text_iterator_behavior::TextIteratorBehavior::default();
+            let mut behavior=crate::core::editing::iterators::text_iterator_behavior::TextIteratorBehavior::default();
             behavior.SetEmitsObjectReplacementCharacter(
                 start
                     .AnchorNode()
                     .is_some_and(|n| ctx.IsEditableNodeValue(n)),
             );
             SelectionGeometryResult::Text(
-                interaction_editing::core::editing::iterators::text_iterator::PlainText(
+                crate::core::editing::iterators::text_iterator::PlainText(
                     &ctx, &start, &end, behavior,
                 ),
             )

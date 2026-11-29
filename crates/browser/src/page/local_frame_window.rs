@@ -223,7 +223,7 @@ impl LocalFrameScriptFactory {
                     .ResumeFormSubmission(
                         document,
                         token,
-                        interaction::adapter::page_editing_context::PreparedEditingGeometry::new(
+                        interaction::editing::core::editing::editing_position_context::PreparedEditingGeometry::new(
                             output,
                         ),
                     )
@@ -255,7 +255,7 @@ impl LocalFrameScriptFactory {
                 }
                 let prepared = {
                     let layout = runtime.layout.borrow();
-                    layout.Output().map(|output| engine.ResumeFormSubmission(document, submission.token, interaction::adapter::page_editing_context::PreparedEditingGeometry::new(output)))
+                    layout.Output().map(|output| engine.ResumeFormSubmission(document, submission.token, interaction::editing::core::editing::editing_position_context::PreparedEditingGeometry::new(output)))
                 };
                 match prepared {
                     Some(Ok(Some(interaction::input_type::PrepareFormEntryListResult::Ready(pending)))) => engine.FinishFormSubmission(document, pending, submission.parameters),

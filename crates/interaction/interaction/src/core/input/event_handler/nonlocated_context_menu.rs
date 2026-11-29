@@ -14,17 +14,10 @@ use interaction_input::{
     },
     ui::base::mojom::menu_source_type::MenuSourceType,
 };
-#[derive(Clone, Copy)]
-pub struct NonLocatedSelectionFlags {
-    pub is_range: bool,
-    pub has_editable_root: bool,
-    pub is_caret: bool,
-}
-#[derive(Clone, Copy)]
-pub struct NonLocatedCaret {
-    pub absolute_rect: gfx::Rect,
-    pub horizontal: bool,
-}
+/// FrameSelection's selection facts; EditingUnit reads them from Layout.
+pub use interaction_editing::core::editing::editing_position_context::{
+    NonLocatedCaret, NonLocatedSelectionFlags,
+};
 pub trait NonLocatedContextMenuSource<N: Clone = NodeRef> {
     fn HasDocument(&self) -> bool;
     fn FocusedElement(&self) -> Option<N>;

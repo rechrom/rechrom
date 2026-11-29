@@ -2,7 +2,7 @@
 //! retain source identities/DOM position values, never a Layout/Paint loan.
 use super::*;
 use foundation::{Persistent, PhysicalOffset};
-use interaction::adapter::resident_editing_positions::{self, ResidentEditingPositionQueries};
+use interaction::editing::core::editing::editing_position_context::resident_editing_positions::{self, ResidentEditingPositionQueries};
 use interaction::hit_test::core::layout::hit_test_result::{
     CaretPositionQuery, HitTestPositionData,
 };

@@ -484,7 +484,7 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         let Some(id) = self.SourceId(node) else {
             return;
         };
-        let markup = match crate::adapter::page_selection_markup::CreateMarkup(
+        let markup = match interaction_editing::core::editing::serializers::selection_markup::CreateMarkup(
             &self.pointer.dispatcher.document,
             id,
             interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls::All,
@@ -499,7 +499,7 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         transfer.WriteURLUTF16(url.GetString(), &title.Utf8(), &markup);
     }
     fn WriteSelection(&self, transfer: &DataTransfer) {
-        use crate::adapter::page_editing_visible_position::{
+        use interaction_editing::core::editing::editing_position_context::{
             CompositionTextQuery as Q, CompositionTextResult as V,
         };
         let frame = &self.pointer.dispatcher.frame_selection;
@@ -517,7 +517,7 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         let (in_control, base) = {
             let owner = self.pointer.dispatcher.document.borrow();
             let d = owner.GetDocument();
-            (crate::adapter::page_editing_visible_position::EnclosingTextControlForSelectionForFocus(d,Some(selection)).is_some(),d.DocumentURL().to_owned())
+            (interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(d,Some(selection)).is_some(),d.DocumentURL().to_owned())
         };
         let html = if in_control {
             None
@@ -556,7 +556,7 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         let Some(id) = self.SourceId(node) else {
             return false;
         };
-        let markup = match crate::adapter::page_selection_markup::CreateMarkup(
+        let markup = match interaction_editing::core::editing::serializers::selection_markup::CreateMarkup(
             &self.pointer.dispatcher.document,
             id,
             interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls::All,
@@ -613,7 +613,7 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         self.pointer.frame.DragBoundingBox(self.SourceId(n)?)
     }
     fn SelectEnclosingAnchorIfContentEditable(&self) {
-        use crate::adapter::page_editing_visible_position::{
+        use interaction_editing::core::editing::editing_position_context::{
             CompositionTextQuery as Q, CompositionTextResult as V, NonLocatedGeometryQuery as NQ,
             NonLocatedGeometryResult as NV,
         };

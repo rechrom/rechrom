@@ -1,4 +1,3 @@
-pub mod display_lock;
 pub mod dom;
 // Editing moved to interaction_editing (C5b); the default actions keep
 // naming it at its Blink path.

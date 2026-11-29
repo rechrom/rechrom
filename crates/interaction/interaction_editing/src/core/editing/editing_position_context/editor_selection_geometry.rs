@@ -1,6 +1,6 @@
 //! Native leaves for Editor selection commands, over the resident owners.
 use super::*;
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     commands::{editor_selection_commands as commands, move_commands},
     selection_modifier::{
         NoXPosForVerticalArrowNavigation, SelectionModifier, SelectionModifyAlteration,
@@ -59,7 +59,7 @@ fn Native(
         affinity: anchor.affinity,
     })
 }
-pub(super) fn Query(
+pub fn Query(
     document: &Document,
     layout: LayoutOutput<'_>,
     locale: &std::ffi::CStr,

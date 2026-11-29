@@ -1,7 +1,7 @@
 //! DragController's live DOM/FrameSelection/Editor leaves. Source policy is in
 //! default::DragController; every layout/DOM loan ends before listener entry.
 use super::*;
-use crate::adapter::page_editing_visible_position::{
+use interaction_editing::core::editing::editing_position_context::{
     CompositionTextQuery as Q, CompositionTextResult as V, MouseSelectionGeometryQuery as MQ,
     MouseSelectionGeometryResult as MV,
 };
@@ -67,7 +67,7 @@ impl DragCaretPosition for DropCaret {
         )
     }
 }
-impl DragFragment for crate::adapter::page_selection_markup::RetainedFragment {
+impl DragFragment for interaction_editing::core::editing::serializers::selection_markup::RetainedFragment {
     fn AsAny(&self) -> &dyn std::any::Any {
         self
     }
@@ -339,7 +339,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
                     let text = d.CreateTextUTF16(&label);
                     d.AppendChild(anchor, text);
                     d.AppendChild(root, anchor);
-                    let fragment = crate::adapter::page_selection_markup::RetainedFragment {
+                    let fragment = interaction_editing::core::editing::serializers::selection_markup::RetainedFragment {
                         root: d.Node(root).Id(),
                         document: dispatcher.document.clone(),
                         identity,
@@ -365,7 +365,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             .ime_typing
             .editor
             .DefaultParagraphSeparator();
-        let fragment = crate::adapter::page_selection_markup::CreateFragmentFromText(
+        let fragment = interaction_editing::core::editing::serializers::selection_markup::CreateFragmentFromText(
             &dispatcher.document,
             &dispatcher.emit,
             &context,
@@ -480,7 +480,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         if insert {
             let fragment = fragment
                 .AsAny()
-                .downcast_ref::<crate::adapter::page_selection_markup::RetainedFragment>()
+                .downcast_ref::<interaction_editing::core::editing::serializers::selection_markup::RetainedFragment>()
                 .ok_or("DragData fragment owner mismatch")?;
             crate::adapter::page_input_method_controller::ApplyDragReplacement(
                 p.dispatcher,

@@ -13,26 +13,18 @@ use interaction_editing::core::editing::{
     },
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
 };
-use layout::editing::{DOMSelection, EditingPosition, EditingTextAffinity, SelectionState};
+use layout::editing::{DOMSelection, EditingPosition, SelectionState};
 use std::rc::{Rc, Weak};
 
-pub use super::page_editing_visible_position::{
+pub use interaction_editing::core::editing::editing_position_context::{
     CaretSelectionForContentsHit, CompositionMarkerOwner, CompositionMarkerUpdate,
     CompositionTextQuery, CompositionTextResult, QueryCompositionText, TypingDeletionGeometryQuery,
     TypingDeletionGeometryResult,
 };
-pub use super::page_editing_visible_position::{
-    DragCaretForSelection, FrameCaretForSelection, FrameCaretPosition,
+pub use interaction_editing::core::editing::editing_position_context::{
+    CurrentDOMSelectionForFocus, DragCaretForSelection, FrameCaretForSelection,
+    FrameCaretPosition, FrameSelectionValue,
 };
-
-/// A call-scoped value from the canonical owner, never another stored range.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FrameSelectionValue(pub Option<DOMSelection>);
-impl SelectionValue for FrameSelectionValue {
-    fn IsNone(&self) -> bool {
-        self.0.is_none()
-    }
-}
 
 #[derive(Clone, Copy, Default)]
 pub struct FrameSelectionSettings {
@@ -211,34 +203,6 @@ struct CanonicalSelectionOwner {
     host: Rc<dyn PageFrameSelectionHost>,
 }
 
-/// Read the shared canonical frame endpoints, projecting an active text
-/// control's existing cached UTF-16 offsets through its real inner editor.
-/// Native geometry assembly uses the same accessor as FrameSelection itself.
-pub fn CurrentDOMSelectionForFocus(
-    document: &dom::Document,
-    selections: &SelectionState,
-) -> Option<DOMSelection> {
-    if let Some(selection) = selections.DOMSelection() {
-        return Some(selection);
-    }
-    if let Some(control) = selections.ActiveControl() {
-        if let Some(selection) = selections.Get(control) {
-            if let Some(control) = document.FindNodeById(control) {
-                if let Some((anchor, focus)) = document
-                    .TextControlInnerEditorPosition(control, selection.anchor)
-                    .zip(document.TextControlInnerEditorPosition(control, selection.focus))
-                {
-                    return Some(DOMSelection {
-                        anchor: EditingPosition::new(anchor.node_id, anchor.offset),
-                        focus: EditingPosition::new(focus.node_id, focus.offset),
-                        affinity: EditingTextAffinity::Downstream,
-                    });
-                }
-            }
-        }
-    }
-    None
-}
 impl SelectionOwner<FrameSelectionValue> for CanonicalSelectionOwner {
     fn Current(&self) -> FrameSelectionValue {
         let owner = self.document.borrow();

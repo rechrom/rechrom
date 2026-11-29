@@ -1,11 +1,11 @@
 //! Call-scoped SelectionController gesture ports over the canonical
 //! FrameSelection and live native position queries.
 use super::*;
+use interaction_editing::core::editing::editing_position_context::{
+    CompositionTextQuery, CompositionTextResult, SelectionGeometryQuery as Query,
+    SelectionGeometryResult as Value,
+};
 use crate::adapter::{
-    page_editing_visible_position::{
-        CompositionTextQuery, CompositionTextResult, SelectionGeometryQuery as Query,
-        SelectionGeometryResult as Value,
-    },
     page_frame_selection::PageFrameSelection,
     page_pointer_hit_test::{InteractionTextSettings, PagePointerGeometry, PointerHitResult},
 };

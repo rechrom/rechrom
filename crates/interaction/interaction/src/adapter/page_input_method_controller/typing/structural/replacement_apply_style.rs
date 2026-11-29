@@ -1,7 +1,7 @@
 //! ApplyStyleCommand's native leaves share the existing elementary command,
 //! compiled CSS declaration and CompositeEditCommand undo owners.
 use super::*;
-use crate::adapter::page_editing_visible_position::apply_style_geometry::{
+use interaction_editing::core::editing::editing_position_context::apply_style_geometry::{
     ApplyStyleGeometryQuery as GQ, ApplyStyleGeometryResult as GR,
 };
 use cssom::editing_style::{

@@ -58,6 +58,47 @@ impl FrameEditing {
     }
 }
 
+/// Element::IsFocusable (element.cc:8838-8903) lent to the editing reads
+/// (SelectionHasFocus, FrameCaret::ShouldShowCaret): the Element focus
+/// virtuals live with the DefaultActions/Focus Element range, above
+/// `interaction_editing`.
+pub struct EditingElementFocusability;
+
+struct EditingFocusLayout<'a>(layout::output::LayoutOutput<'a>);
+impl crate::adapter::page_element_focusability::PageElementFocusLayout for EditingFocusLayout<'_> {
+    fn HasLayoutObject(&self, id: u64) -> bool {
+        self.0.Node(id).is_some()
+    }
+    fn IsUserScrollable(&self, id: u64) -> bool {
+        self.0
+            .Node(id)
+            .is_some_and(|node| node.FocusNavigationFacts().is_user_scrollable)
+    }
+    fn IsCanvasLayoutObject(&self, id: u64) -> bool {
+        self.0
+            .Node(id)
+            .is_some_and(|node| node.FocusNavigationFacts().is_canvas)
+    }
+}
+
+impl interaction_editing::core::editing::editing_position_context::ElementFocusability
+    for EditingElementFocusability
+{
+    fn IsFocusable(
+        &self,
+        document: &dom::Document,
+        layout: layout::output::LayoutOutput<'_>,
+        focused: Option<u64>,
+        index: usize,
+    ) -> bool {
+        let layout = EditingFocusLayout(layout);
+        crate::adapter::page_element_focusability::PageElementFocusability::new(
+            document, &layout, focused,
+        )
+        .IsFocusable(index)
+    }
+}
+
 #[derive(Default)]
 pub struct EditingUnit {
     frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEditing>>>,

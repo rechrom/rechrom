@@ -214,7 +214,7 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
     }
     fn Control(&self) -> Option<u64> {
         let document = self.dispatcher.document.borrow();
-        crate::adapter::page_editing_visible_position::EnclosingTextControlForSelectionForFocus(
+        interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(
             document.GetDocument(),
             self.dispatcher.FrameSelection().Current(),
         )

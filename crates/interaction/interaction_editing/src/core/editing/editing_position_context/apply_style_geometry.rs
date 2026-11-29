@@ -1,7 +1,7 @@
 //! Read-only resident geometry leaves for ApplyStyleCommand. TextIterator's
 //! original selection-indexing behavior is shared in both index directions.
 use super::*;
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     editing_boundaries,
     iterators::{
         text_iterator::{RangeLength, TextIterator},
@@ -51,7 +51,7 @@ fn Compare(
 ) -> Option<std::cmp::Ordering> {
     compare_positions::CompareDOMPositions(c, a, b)
 }
-pub(super) fn Query(
+pub fn Query(
     document: &Document,
     layout: LayoutOutput<'_>,
     query: ApplyStyleGeometryQuery,

@@ -1,9 +1,9 @@
 //! Layout and style reads for source StyledMarkupSerializer. The existing
 //! Position/VisiblePosition, TextIterator and paragraph owners prepare the range.
-use super::super::page_selection_markup::MarkupStyleQueries;
+use crate::core::editing::serializers::selection_markup::MarkupStyleQueries;
 use super::*;
 use cssom::editing_style::SerializationStyleOperation as StyleOp;
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     iterators::{text_iterator, text_iterator_behavior::TextIteratorBehavior},
     serializers::{
         markup_accumulator::MarkupDocument,
@@ -139,7 +139,7 @@ fn SourceSelection(selection: DOMSelection) -> (Position<u64>, Position<u64>) {
         .position,
     )
 }
-impl interaction_editing::core::editing::serializers::markup_range::MarkupRangeContext
+impl crate::core::editing::serializers::markup_range::MarkupRangeContext
     for EditingPositionContext<'_>
 {
     fn IsHTMLTag(&self, node: u64, name: &str) -> bool {
@@ -216,7 +216,7 @@ impl interaction_editing::core::editing::serializers::markup_range::MarkupRangeC
         };
         let (anchor, focus) = SourceSelection(selection);
         let Some((normalized_start, normalized_end)) =
-            interaction_editing::core::editing::visible_selection::NormalizeSelectionRange(
+            crate::core::editing::visible_selection::NormalizeSelectionRange(
                 &dom, &anchor, &focus,
             )
         else {
@@ -232,7 +232,7 @@ fn PrepareRange(
     annotate: bool,
     constraining_ancestor: Option<u64>,
 ) -> Option<MarkupRange<usize>> {
-    let range = interaction_editing::core::editing::serializers::markup_range::PrepareRangeWithConstrainingAncestor(
+    let range = crate::core::editing::serializers::markup_range::PrepareRangeWithConstrainingAncestor(
         context, start, end, annotate, constraining_ancestor,
     )?;
     let offset = |offset: TextOffset<u64>| {

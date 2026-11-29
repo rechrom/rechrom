@@ -1,10 +1,10 @@
 //! ClipboardEvent target and Editor::CanEditRichly read the canonical visible
 //! DOM selection within the same call-scoped native position owner.
 use super::*;
-use interaction_editing::core::editing::commands::clipboard_commands::{
+use crate::core::editing::commands::clipboard_commands::{
     self, ClipboardEventTargetContext,
 };
-pub(super) fn QueryClipboardSelection(
+pub fn QueryClipboardSelection(
     document: &Document,
     layout: LayoutOutput<'_>,
     selection: Option<DOMSelection>,
@@ -29,7 +29,7 @@ pub(super) fn QueryClipboardSelection(
         type Node = u64;
         fn SelectionIsHidden(&self) -> bool {
             let start = self.visible.map(|s| DOMSelectionStart(&self.ctx, s));
-            interaction_editing::core::editing::frame_selection::SelectionIsHidden(
+            crate::core::editing::frame_selection::SelectionIsHidden(
                 self.has_focus,
                 start.as_ref().and_then(|s| s.AnchorNode()).copied(),
                 self.visible.is_some_and(|s| s.anchor != s.focus),

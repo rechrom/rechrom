@@ -3,10 +3,24 @@
 //! The caller borrows FrameSelection's current endpoints and prepared Layout;
 //! VisibleSelection and the original LayoutNode queries own canonicalization.
 use super::*;
-use crate::core::input::event_handler::nonlocated_context_menu::{
-    NonLocatedCaret, NonLocatedSelectionFlags,
-};
 use foundation::gfx;
+
+/// The selection facts EventHandler::ShowNonLocatedContextMenu
+/// (event_handler.cc:2239-2382) reads from FrameSelection; EventHandler
+/// (`core/input/event_handler/nonlocated_context_menu.rs`) re-exports them.
+#[derive(Clone, Copy)]
+pub struct NonLocatedSelectionFlags {
+    pub is_range: bool,
+    pub has_editable_root: bool,
+    pub is_caret: bool,
+}
+/// A selection endpoint's absolute caret rect and writing direction
+/// (event_handler.cc:153-165 MiddleSelectionCaret).
+#[derive(Clone, Copy)]
+pub struct NonLocatedCaret {
+    pub absolute_rect: gfx::Rect,
+    pub horizontal: bool,
+}
 
 pub enum NonLocatedGeometryQuery {
     Selection(Option<DOMSelection>),

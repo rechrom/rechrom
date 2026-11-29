@@ -1173,7 +1173,7 @@ pub struct DispatchTurn<'listener, 'frame> {
         Option<&'listener dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
     listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
     submit_form: Option<SubmitFormContinuation<'listener>>,
-    editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
+    editing_geometry: Option<interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry<'frame>>,
     editing_geometry_revision: Option<u64>,
     /// The input's accumulated DOM dispatch result (EventHandler entry points).
     input_dispatch_result: RefCell<Option<Rc<Cell<DispatchEventResult>>>>,
@@ -1203,7 +1203,7 @@ impl<'listener, 'frame> DispatchTurn<'listener, 'frame> {
         >,
         listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
         submit_form: Option<SubmitFormContinuation<'listener>>,
-        editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
+        editing_geometry: Option<interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry<'frame>>,
         editing_geometry_revision: Option<u64>,
     ) -> Self {
         Self {

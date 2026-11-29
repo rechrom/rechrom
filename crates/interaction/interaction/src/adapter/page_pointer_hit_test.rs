@@ -109,7 +109,7 @@ pub struct PreparedPointerHitTest<'a> {
     pub text_settings: Option<&'a InteractionTextSettings>,
     pub native_paths: std::sync::Arc<dyn foundation::native_path::NativePathFactory>,
     pub editing_positions:
-        std::rc::Rc<dyn super::resident_editing_positions::ResidentEditingPositionQueries>,
+        std::rc::Rc<dyn interaction_editing::core::editing::editing_position_context::resident_editing_positions::ResidentEditingPositionQueries>,
 }
 impl PreparedPointerHitTest<'_> {
     /// Source EventHandler capture and link projection reuse the same resident
