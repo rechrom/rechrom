@@ -11,13 +11,13 @@
 //! then pass `InteractionAssembly` to `Interaction::new`.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
     rc::Rc,
 };
 
 use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 use interaction_event_dispatch::core::dom::events::event_dispatcher::{
-    DispatchDocument, DispatchPathAccess, DispatchPathRef, EventDispatchObserver, EventDispatcher,
+    DispatchDocument, DispatchPathAccess, EventDispatchObserver, EventDispatcher,
     EventDispatcherContext, NodeDefaultActions, ScopedEventQueue, SimulatedEventFactory,
     SimulatedNodeDefaultActions,
 };
@@ -34,10 +34,7 @@ use interaction_input::public::common::input::web_pointer_event::TouchState;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 use interaction_input::public::common::input::web_pointer_properties::PointerType;
 
-use super::event::{
-    Event, EventDispatchState, EventProjection, EventProjectionOptions, EventTargetResolver,
-    UnresolvedEventTarget,
-};
+use super::event::{EventProjection, EventTargetResolver};
 use super::frame_aligned_input_queue::BorrowedInputPacket;
 use super::input_event::{
     CompositionEvent, ConvertedWebInputEvent, FocusEvent, InputEvent, TextInputEvent,
@@ -90,12 +87,6 @@ impl From<WebInputConversionError> for InteractionError {
     }
 }
 
-impl From<UnresolvedEventTarget> for InteractionError {
-    fn from(error: UnresolvedEventTarget) -> Self {
-        Self::UnresolvedTarget(error.0)
-    }
-}
-
 /// Raw input does not expose a DOM target or propagation flags. Do not infer
 /// those facts from WebInputEventResult's handled/canceled disposition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,12 +105,8 @@ pub trait InteractionStateOwner {
 /// identity and listener registrations remain with their original owners.
 pub trait InteractionDOMEvents {
     fn State(&self) -> InteractionState;
-    fn Dispatch(
-        &self,
-        event: &mut Event,
-        target: u64,
-        options: &EventProjectionOptions,
-    ) -> Result<InteractionResult, InteractionError>;
+    /// Node::DispatchEvent of an already created Blink Event at `target`.
+    fn Dispatch(&self, event: EventRef, target: u64) -> Result<InteractionResult, InteractionError>;
 }
 
 /// Fallible Page ports retain the first source-leaf failure while satisfying
@@ -257,13 +244,8 @@ impl InteractionDOMEvents for InteractionDOMDispatch<'_> {
     fn State(&self) -> InteractionState {
         self.State()
     }
-    fn Dispatch(
-        &self,
-        event: &mut Event,
-        target: u64,
-        options: &EventProjectionOptions,
-    ) -> Result<InteractionResult, InteractionError> {
-        self.Dispatch(event, target, options)
+    fn Dispatch(&self, event: EventRef, target: u64) -> Result<InteractionResult, InteractionError> {
+        self.Dispatch(event, target)
     }
 }
 
@@ -276,39 +258,28 @@ impl<'scope> InteractionDOMDispatch<'scope> {
         self.ports.state.State()
     }
 
-    pub fn Dispatch(
-        &self,
-        event: &mut Event,
-        target: u64,
-        options: &EventProjectionOptions,
-    ) -> Result<InteractionResult, InteractionError> {
-        self.DispatchWithLocalEvents(event, target, options, self.ports.local_events.as_ref())
+    pub fn Dispatch(&self, event: EventRef, target: u64) -> Result<InteractionResult, InteractionError> {
+        self.DispatchWithLocalEvents(event, target, self.ports.local_events.as_ref())
     }
 
     /// Borrows the binding's current runtime invocation scope. Source dispatch,
     /// path, activation and default processing still use this same assembly.
     pub fn DispatchWithLocalEvents(
         &self,
-        event: &mut Event,
+        event: EventRef,
         target: u64,
-        options: &EventProjectionOptions,
         local_events: &dyn LocalEventDispatch,
     ) -> Result<InteractionResult, InteractionError> {
+        let projection = EventProjection::FromCanonical(event);
         Self::DispatchWithPorts(
-            event,
+            &projection,
             target,
             self.ports.targets.clone(),
-            options,
-            |projection, event, target_owner| {
-                let path_access = ProjectionPathAccess {
-                    source: self.ports.paths.as_ref(),
-                    projection,
-                    compatibility: event,
-                };
+            |projection, target_owner| {
                 let observer = PropagationSnapshot(Cell::new(false));
                 let hook = projection.DispatchHook(self.ports.nested_mouse.as_ref());
                 let context = EventDispatcherContext {
-                    paths: &path_access,
+                    paths: self.ports.paths.as_ref(),
                     defaults: self.ports.defaults.as_ref(),
                     document: self.ports.document.as_ref(),
                     local_events,
@@ -321,7 +292,6 @@ impl<'scope> InteractionDOMDispatch<'scope> {
                 };
                 let canonical = projection.EventRef();
                 if target == 0 {
-                    projection.AttachPath(event, None);
                     local_events.DispatchWindowEvent(target_owner, &canonical);
                     observer.DidFinishPropagation(&canonical);
                 } else {
@@ -332,69 +302,37 @@ impl<'scope> InteractionDOMDispatch<'scope> {
         )
     }
 
-    /// Owns the canonical Event projection and its synchronous dispatch scope.
-    /// The caller borrows its existing dispatch/default/listener ports only
-    /// for this transaction. WebAPI's EventTarget keeps listener registration
-    /// and selection; no second listener map or projection registry is needed.
+    /// Dispatches the Blink Event the projection names at `target` (0 is the
+    /// Window) inside the caller's synchronous dispatch scope, then reads the
+    /// result from that same Event: its final target (Blink keeps it unless
+    /// dispatch retargeted it out of a shadow tree) and defaultPrevented.
+    /// WebAPI's EventTarget keeps listener registration and selection.
     pub(crate) fn DispatchWithPorts(
-        event: &mut Event,
+        projection: &EventProjection,
         target: u64,
         targets: Rc<dyn EventTargetResolver>,
-        options: &EventProjectionOptions,
-        dispatch: impl FnOnce(&EventProjection, &Event, &EventTargetRef) -> bool,
+        dispatch: impl FnOnce(&EventProjection, &EventTargetRef) -> bool,
     ) -> Result<InteractionResult, InteractionError> {
         let target_owner = targets
             .ResolveTarget(target)
             .ok_or(InteractionError::UnresolvedTarget(target))?;
-        event.target_node_id = target;
-        let projection = EventProjection::new(event, targets, options)?;
-        event.canonical = Some(projection.EventRef());
-        let _cleanup = ProjectionCleanup(event.dispatch_state.clone());
-        let propagation_stopped = dispatch(&projection, event, &target_owner);
-        projection.Finish(event);
-        // Materialize the binding-visible result before the cleanup guard is
-        // dropped. A Ref returned directly from the result expression would
-        // otherwise live through local destruction and collide with the
-        // guard's mutable cleanup borrow.
-        let target_node_id = event.dispatch_state.borrow().final_target;
+        let event = projection.EventRef();
+        event.borrow_mut().SetTarget(Some(target_owner.clone()));
+        let propagation_stopped = dispatch(projection, &target_owner);
+        let (target_node_id, default_prevented) = {
+            let owner = event.borrow();
+            let base = owner.BaseEvent();
+            (
+                base.target().as_ref().and_then(|target| targets.NodeId(target)),
+                base.defaultPrevented(),
+            )
+        };
         Ok(InteractionResult {
             target_node_id,
-            default_prevented: event.default_prevented,
+            default_prevented,
             propagation_stopped,
             input_result: None,
         })
-    }
-}
-
-// A retained compatibility event must not keep a dispatch path alive if its
-// listener unwinds. This owns only the compatibility view, never the canonical
-// Event or source propagation state. The ordinary exit still uses Finish.
-struct ProjectionCleanup(Rc<RefCell<EventDispatchState>>);
-
-impl Drop for ProjectionCleanup {
-    fn drop(&mut self) {
-        let mut state = self.0.borrow_mut();
-        state.path = None;
-        state.finished = true;
-    }
-}
-
-struct ProjectionPathAccess<'a> {
-    source: &'a dyn DispatchPathAccess,
-    projection: &'a EventProjection,
-    compatibility: &'a Event,
-}
-
-impl DispatchPathAccess for ProjectionPathAccess<'_> {
-    fn InitEventPath(&self, node: &EventTargetRef, event: &EventRef) -> DispatchPathRef {
-        let path = self.source.InitEventPath(node, event);
-        self.projection
-            .AttachPath(self.compatibility, Some(path.clone()));
-        path
-    }
-
-    fn EventTargetRespectingTargetRules(&self, node: &EventTargetRef) -> EventTargetRef {
-        self.source.EventTargetRespectingTargetRules(node)
     }
 }
 
@@ -748,11 +686,10 @@ impl<'scope, R: EventHandlerHitResult, E: ?Sized> Interaction<'scope, R, E> {
 
     pub fn DispatchDOMEvent(
         &self,
-        event: &mut Event,
+        event: EventRef,
         target: u64,
-        options: &EventProjectionOptions,
     ) -> Result<InteractionResult, InteractionError> {
-        self.owners.dom_events.Dispatch(event, target, options)
+        self.owners.dom_events.Dispatch(event, target)
     }
 
     pub fn DispatchFocusWithLocalEvents(

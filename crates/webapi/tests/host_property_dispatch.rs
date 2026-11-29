@@ -71,7 +71,7 @@ fn run_steps(scripts: &[&str]) {
         .SetSyntheticEventHandler(Some(Rc::new(move |event, target, runtime| {
             let dom = weak_dom.upgrade().unwrap();
             let invocation = interaction::event::EventListenerInvocation {
-                event,
+                event: &event,
                 target_node_id: target,
                 current_target_node_id: target,
                 phase: interaction::event::EventPhase::kAtTarget,
@@ -84,12 +84,9 @@ fn run_steps(scripts: &[&str]) {
                 runtime,
                 &mut |error| panic!("listener error: {error:?}"),
             );
-            event.default_prevented |= result.prevent_default;
-            *event.dispatch_state.borrow_mut() = interaction::event_path::EventDispatchState {
-                path: None,
-                final_target: Some(target),
-                finished: true,
-            };
+            if result.prevent_default {
+                event.borrow_mut().preventDefault();
+            }
         })));
     let window = Rc::new(RefCell::new(WindowJavaScriptBindings::new(
         dom.clone(),

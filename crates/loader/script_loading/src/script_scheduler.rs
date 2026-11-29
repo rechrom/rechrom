@@ -11,7 +11,7 @@ use html::document_parser::DocumentParser;
 use html::html_parser::{HTMLParserStatus, ParserScript};
 use html::html_parser_host::ParserElementPhase;
 use html::{HTMLParserHost, ParserElementEvent};
-use interaction::event::{EventListenerInvocation, EventPhase, EventType, MakeSyntheticEvent};
+use interaction::event::{EventListenerInvocation, EventPhase, EventType};
 use javascript::javascript_runtime::{JavaScriptException, JavaScriptRealm, JavaScriptRuntime};
 use resource::ResourceFetcher;
 use std::cell::RefCell;
@@ -1394,24 +1394,28 @@ impl ScriptScheduler {
         let tree = self.document.borrow();
         let root = tree.GetDocument().Node(tree.GetDocument().Root()).Id();
         drop(tree);
-        let mut event = MakeSyntheticEvent(kind, root);
-        // Document lifecycle dispatch owns one canonical Event across every
+        // Document lifecycle dispatch owns one Blink Event across every
         // listener phase. Open keeps the current parser runtime, while WebAPI
         // supplies the embedding clock used by the native Interaction owner.
-        self.bindings.borrow().PrepareLifecycleEvent(&mut event);
-        let dispatch = |event: &mut interaction::event::Event,
-                        current,
-                        phase,
-                        capture,
-                        runtime: &mut dyn JavaScriptRuntime,
-                        client: &mut dyn ScriptLoadClient| {
+        let event = self
+            .bindings
+            .borrow()
+            .CreateLifecycleEvent(interaction::event::EventTypeName(kind));
+        let bubbles = event.borrow().BaseEvent().bubbles();
+        let mut propagation_stopped = false;
+        let mut immediate_propagation_stopped = false;
+        let mut dispatch = |current,
+                            phase,
+                            capture,
+                            runtime: &mut dyn JavaScriptRuntime,
+                            client: &mut dyn ScriptLoadClient| {
             self.bindings
                 .borrow()
-                .PrepareLifecycleEventInvocation(event, phase, capture);
+                .PrepareLifecycleEventInvocation(&event, phase, capture);
             let result = DOMJavaScriptBindings::DispatchEventListeners(
                 &self.bindings,
                 &EventListenerInvocation {
-                    event,
+                    event: &event,
                     target_node_id: root,
                     current_target_node_id: current,
                     phase,
@@ -1426,38 +1430,27 @@ impl ScriptScheduler {
                 },
             );
             self.ReportHostErrors(client);
-            event.propagation_stopped |= result.stop_propagation;
-            event.immediate_propagation_stopped |= result.stop_immediate_propagation;
+            propagation_stopped |= result.stop_propagation;
+            immediate_propagation_stopped |= result.stop_immediate_propagation;
+            (propagation_stopped, immediate_propagation_stopped)
         };
         if kind == EventType::kLoad {
-            dispatch(&mut event, 0, EventPhase::kAtTarget, true, runtime, client);
-            if !event.immediate_propagation_stopped {
-                dispatch(&mut event, 0, EventPhase::kAtTarget, false, runtime, client);
+            let (_, immediate) = dispatch(0, EventPhase::kAtTarget, true, runtime, client);
+            if !immediate {
+                dispatch(0, EventPhase::kAtTarget, false, runtime, client);
             }
         } else {
-            dispatch(&mut event, 0, EventPhase::kCapturing, true, runtime, client);
-            if !event.propagation_stopped {
-                dispatch(
-                    &mut event,
-                    root,
-                    EventPhase::kAtTarget,
-                    true,
-                    runtime,
-                    client,
-                );
-                if !event.immediate_propagation_stopped {
-                    dispatch(
-                        &mut event,
-                        root,
-                        EventPhase::kAtTarget,
-                        false,
-                        runtime,
-                        client,
-                    );
+            let (mut stopped, _) = dispatch(0, EventPhase::kCapturing, true, runtime, client);
+            if !stopped {
+                let (after_capture, immediate) =
+                    dispatch(root, EventPhase::kAtTarget, true, runtime, client);
+                stopped = after_capture;
+                if !immediate {
+                    stopped = dispatch(root, EventPhase::kAtTarget, false, runtime, client).0;
                 }
             }
-            if event.bubbles && !event.propagation_stopped {
-                dispatch(&mut event, 0, EventPhase::kBubbling, false, runtime, client);
+            if bubbles && !stopped {
+                dispatch(0, EventPhase::kBubbling, false, runtime, client);
             }
         }
         self.bindings.borrow().FinishLifecycleEvent(&event);

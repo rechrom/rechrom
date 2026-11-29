@@ -6,7 +6,7 @@ pub use super::interaction_contract::{
     InteractionState,
 };
 use crate::{
-    event::{Event, EventListenerDispatcher, EventListenerInterestRef},
+    event::{EventListenerDispatcher, EventListenerInterestRef},
     event_dispatcher::EventDispatcher,
     input_event::*,
     ownership::{InteractionDOMMutationEmitter, InteractionDocument, ReadNode},
@@ -1816,20 +1816,40 @@ impl<'a> Interaction<'a> {
     }
 
     // cpp: interaction/interaction_engine.cc:237-244
-    pub fn DispatchDOMEvent(
+    /// The frame's EventDispatchUnit clock, for an embedder that creates a
+    /// Blink Event (its timestamp) before handing it to DispatchNativeDOMEvent.
+    pub fn EventClock(
         &self,
-        event: &mut Event,
+    ) -> Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock> {
+        self.units.event_dispatch.clock.clone()
+    }
+
+    /// Node::DispatchEvent of a Blink Event the embedder created for a
+    /// user-agent event (resource load/error, selectionchange, scroll):
+    /// EventTarget::DispatchEvent marks it trusted, then the frame's
+    /// EventDispatcher dispatches that same Event.
+    pub fn DispatchNativeDOMEvent(
+        &self,
+        event: interaction_event_dispatch::core::dom::events::event::EventRef,
         target: u64,
         document: &InteractionDocument,
-    ) -> InteractionResult {
+    ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult
+    {
+        event.borrow_mut().BaseEventMut().SetTrusted(true);
+        self.DispatchEventForBindings(event, target, document)
+    }
+
+    /// EventTarget::dispatchEventForBindings: a script's own Event, already
+    /// marked untrusted by the bindings, dispatched at `target`.
+    pub fn DispatchEventForBindings(
+        &self,
+        event: interaction_event_dispatch::core::dom::events::event::EventRef,
+        target: u64,
+        document: &InteractionDocument,
+    ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult
+    {
         let _emit_state = self.ExitGuard();
-        let result = self.Dispatcher(document, None).Dispatch(event, target);
-        InteractionResult {
-            target_node_id: result.target_node_id,
-            default_prevented: result.default_prevented,
-            propagation_stopped: result.propagation_stopped,
-            input_result: None,
-        }
+        self.Dispatcher(document, None).DispatchNative(target, event)
     }
 }
 
@@ -1889,20 +1909,31 @@ impl super::page_focus_navigation::FocusDocumentEventTarget for FocusDocumentEve
     ) -> Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch> {
         Rc::new(self.engine.Dispatcher(&self.document, None))
     }
-    fn Dispatch(
+    fn DispatchElementFocusEvent(
         &self,
-        event: &mut crate::event::Event,
         target: u64,
+        event_type: &'static str,
+        related_target: Option<u64>,
+        focus_type: interaction_focus::public::mojom::input::focus_type::FocusType,
         listeners: Option<crate::event::EventListenerDispatcher<'_>>,
     ) {
-        if let Some(listeners) = listeners {
-            self.engine.WithScopedListeners(listeners).DispatchDOMEvent(
-                event,
-                target,
-                &self.document,
-            );
-        } else {
-            self.engine.DispatchDOMEvent(event, target, &self.document);
-        }
+        use interaction_focus::core::page::focus_controller::FocusEventDispatch;
+        let engine = self.engine.WithOptionalScopedListeners(listeners);
+        let _emit_state = engine.ExitGuard();
+        engine
+            .Dispatcher(&self.document, None)
+            .DispatchElementFocusEvent(target, event_type, related_target, focus_type);
+    }
+    fn DispatchWindowFocusEvent(
+        &self,
+        event_type: &'static str,
+        listeners: Option<crate::event::EventListenerDispatcher<'_>>,
+    ) {
+        use interaction_focus::core::page::focus_controller::FocusEventDispatch;
+        let engine = self.engine.WithOptionalScopedListeners(listeners);
+        let _emit_state = engine.ExitGuard();
+        engine
+            .Dispatcher(&self.document, None)
+            .DispatchWindowFocusEvent(event_type);
     }
 }

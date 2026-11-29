@@ -1283,7 +1283,7 @@ impl DOMJavaScriptBindings {
                 .cloned();
             target
         };
-        let (Some(target), Some(event)) = (target, invocation.event.canonical.as_ref()) else {
+        let (Some(target), event) = (target, invocation.event) else {
             return Default::default();
         };
         target.FireEventListenersWithInvoker(event, Some(script.EventListenerInvoker()));

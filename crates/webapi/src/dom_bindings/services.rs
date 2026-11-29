@@ -1,6 +1,6 @@
 use super::*;
 use interaction::event::{
-    Event, EventListenerInvocation, EventListenerResult, EventPhase, EventType, EventTypeName,
+    EventListenerInvocation, EventListenerResult, EventPhase,
 };
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm,
@@ -53,8 +53,15 @@ pub type FormDataConstructor = Rc<
     >,
 >;
 
-pub type SyntheticEventHandler =
-    Rc<dyn Fn(&mut Event, HostObjectId, &mut dyn JavaScriptHostRuntime)>;
+/// Dispatches a script-dispatched Blink Event at its target (the embedder's
+/// Node::DispatchEvent for EventTarget::dispatchEventForBindings).
+pub type SyntheticEventHandler = Rc<
+    dyn Fn(
+        interaction::dispatch::core::dom::events::event::EventRef,
+        HostObjectId,
+        &mut dyn JavaScriptHostRuntime,
+    ),
+>;
 pub type DocumentEditorCommandHandler = Rc<
     dyn Fn(
         interaction::DocumentEditorCommandOperation,
@@ -207,8 +214,13 @@ impl interaction::dispatch::core::dom::events::event::EventClock for StandaloneE
 }
 
 // cpp: webapi/dom_bindings.h:84-111
+// A JavaScript Event wrapper over the dispatched Blink Event itself: identity
+// (EventRef::Identity), type, flags, path, target, submitter and related
+// target are read from that Event. Only the binding's view for the running
+// listener (target, currentTarget and phase as that listener sees them, its
+// passive state and the stop requests it made) lives here.
 struct BoundEvent {
-    event: Event,
+    native: interaction::dispatch::core::dom::events::event::EventRef,
     target: HostObjectId,
     current_target: HostObjectId,
     phase: EventPhase,
@@ -218,32 +230,83 @@ struct BoundEvent {
     stop_immediate_propagation: bool,
 }
 
-fn event_path_value(event: &Event, current_target: HostObjectId) -> HostValue {
-    let nodes = event.canonical.as_ref().map_or_else(
-        || {
-            let state = event.dispatch_state.borrow();
-            state
-                .path
-                .as_ref()
-                .map_or_else(Vec::new, |path| path.ComposedPath(current_target))
-        },
-        |native| {
-            use interaction::dispatch::core::dom::events::event::EventTargetKind;
-            native
+/// The binding identity of a dispatch target (Window is object 0).
+fn NativeTargetId(
+    target: &interaction::dispatch::core::dom::events::event::EventTargetRef,
+) -> Option<HostObjectId> {
+    use interaction::dispatch::core::dom::events::event::EventTargetKind;
+    match target.Kind() {
+        EventTargetKind::Window => Some(0),
+        EventTargetKind::Node => target.NodeId(),
+        EventTargetKind::Other => None,
+    }
+}
+
+impl BoundEvent {
+    /// The dispatch that bound this wrapper has ended: no listener runs and
+    /// the Event is not being dispatched.
+    fn Finished(&self) -> bool {
+        !self.dispatching && !self.native.borrow().BaseEvent().IsBeingDispatched()
+    }
+    /// Event::target after dispatch (Blink keeps it unless dispatch retargeted
+    /// it out of a shadow tree), or the running listener's target.
+    fn Target(&self) -> Option<HostObjectId> {
+        if self.Finished() {
+            self.native
                 .borrow()
                 .BaseEvent()
-                .composedPath(true)
-                .into_iter()
-                .filter_map(|target| match target.Kind() {
-                    EventTargetKind::Window => Some(0),
-                    EventTargetKind::Node => target.NodeId(),
-                    // A generic EventTarget has a singleton path and no DOM
-                    // node identity; its binding identity is currentTarget.
-                    EventTargetKind::Other => Some(current_target),
-                })
-                .collect()
-        },
-    );
+                .target()
+                .as_ref()
+                .and_then(NativeTargetId)
+        } else {
+            Some(self.target)
+        }
+    }
+    /// Event::Trace: while dispatching, every node of the Event's own
+    /// EventPath (including those composedPath() hides) and the listener's
+    /// targets; afterwards the final target. Submitter and relatedTarget in
+    /// both cases.
+    fn References(&self) -> Vec<HostObjectId> {
+        let finished = self.Finished();
+        let owner = self.native.borrow();
+        let base = owner.BaseEvent();
+        let mut targets = Vec::new();
+        if finished {
+            targets.extend(base.target().as_ref().and_then(NativeTargetId));
+        } else {
+            if base.HasEventPath() {
+                let path = base.GetEventPath();
+                let nodes = path.borrow().NodeTargets();
+                targets.extend(nodes.iter().filter_map(NativeTargetId));
+            }
+            targets.push(self.target);
+            targets.push(self.current_target);
+        }
+        targets.extend(owner.Submitter().as_ref().and_then(NativeTargetId));
+        targets.extend(owner.relatedTarget().as_ref().and_then(NativeTargetId));
+        targets.retain(|&id| id != 0);
+        targets
+    }
+}
+
+fn event_path_value(
+    native: &interaction::dispatch::core::dom::events::event::EventRef,
+    current_target: HostObjectId,
+) -> HostValue {
+    use interaction::dispatch::core::dom::events::event::EventTargetKind;
+    let nodes = native
+        .borrow()
+        .BaseEvent()
+        .composedPath(true)
+        .into_iter()
+        .filter_map(|target| match target.Kind() {
+            EventTargetKind::Window => Some(0),
+            EventTargetKind::Node => target.NodeId(),
+            // A generic EventTarget has a singleton path and no DOM
+            // node identity; its binding identity is currentTarget.
+            EventTargetKind::Other => Some(current_target),
+        })
+        .collect::<Vec<_>>();
     let mut values = Vec::with_capacity(nodes.len() + 1);
     values.push(("length".into(), HostValue::Number(nodes.len() as f64)));
     values.extend(
@@ -256,11 +319,11 @@ fn event_path_value(event: &Event, current_target: HostObjectId) -> HostValue {
 }
 
 // cpp: webapi/dom_bindings.h:139-141
-// Constructed JS Events retain their realm identity while sharing the native
-// bound-event state used for path, phase and action flags during dispatch.
+// A dispatchEvent() whose JavaScript handle is not a bound native wrapper:
+// listeners receive that handle for the Event of this native identity.
 #[derive(Clone)]
 struct SyntheticDispatch {
-    identity: u64,
+    identity: usize,
     handle: HostValue,
     target: HostObjectId,
 }
@@ -270,7 +333,6 @@ struct SyntheticDispatch {
 #[derive(Default)]
 pub(super) struct BoundEvents {
     records: HashMap<HostObjectId, BoundEvent>,
-    identities: HashMap<u64, HostObjectId>,
     native_identities: HashMap<usize, HostObjectId>,
     active: std::collections::HashSet<HostObjectId>,
     pending: Vec<javascript::javascript_runtime::HostObjectTraceChange>,
@@ -280,18 +342,15 @@ impl BoundEvents {
         native: &interaction::dispatch::core::dom::events::event::EventRef,
         fallback_target: HostObjectId,
     ) -> (HostObjectId, HostObjectId, EventPhase) {
-        use interaction::dispatch::core::dom::events::event::{EventTargetKind, PhaseType};
+        use interaction::dispatch::core::dom::events::event::PhaseType;
 
         let owner = native.borrow();
         let base = owner.BaseEvent();
         let project =
             |target: Option<interaction::dispatch::core::dom::events::event::EventTargetRef>| {
                 target
-                    .and_then(|target| match target.Kind() {
-                        EventTargetKind::Window => Some(0),
-                        EventTargetKind::Node => target.NodeId(),
-                        EventTargetKind::Other => None,
-                    })
+                    .as_ref()
+                    .and_then(NativeTargetId)
                     .unwrap_or(fallback_target)
             };
         let phase = match base.eventPhase() {
@@ -310,41 +369,18 @@ impl BoundEvents {
         fallback_target: HostObjectId,
     ) {
         let (target, current_target, phase) = Self::NativeDispatchState(native, fallback_target);
-        let owner = native.borrow();
-        let base = owner.BaseEvent();
+        let dispatching = native.borrow().BaseEvent().IsBeingDispatched();
         let bound = self.records.get_mut(&id).expect("native Event wrapper");
-        bound.event.target_node_id = target;
-        bound.event.current_target_node_id = current_target;
-        bound.event.phase = phase;
-        bound.event.custom_type = base.r#type().into();
-        bound.event.trusted = base.isTrusted();
-        bound.event.default_prevented = base.defaultPrevented();
         bound.target = target;
         bound.current_target = current_target;
         bound.phase = phase;
-        bound.dispatching = base.IsBeingDispatched();
-        drop(owner);
+        bound.dispatching = dispatching;
         self.PublishReferences(id);
     }
 
     fn PublishReferences(&mut self, id: HostObjectId) {
         use javascript::javascript_runtime::HostObjectTraceChange as C;
-        let bound = self.records.get(&id).expect("bound Event");
-        let state = bound.event.dispatch_state.borrow();
-        let mut targets = state.path.as_ref().map_or_else(Vec::new, |path| {
-            path.Nodes().filter(|&id| id != 0).collect()
-        });
-        targets.extend(
-            [
-                Some(bound.target),
-                Some(bound.current_target),
-                bound.event.submitter_node_id,
-                bound.event.related_target_node_id,
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|&id| id != 0),
-        );
+        let targets = self.records.get(&id).expect("bound Event").References();
         self.pending.push(C::ReferenceList {
             owner: id,
             targets: targets.into(),
@@ -355,7 +391,7 @@ impl BoundEvents {
         &self,
         id: u64,
     ) -> Option<interaction::dispatch::core::dom::events::event::EventRef> {
-        self.records.get(&id)?.event.canonical.clone()
+        Some(self.records.get(&id)?.native.clone())
     }
     pub(super) fn BindConstructedNative(
         &mut self,
@@ -364,11 +400,6 @@ impl BoundEvents {
     ) -> u64 {
         let id = self.BindNative(native, 0, allocate);
         self.EndNative(id);
-        self.records[&id]
-            .event
-            .dispatch_state
-            .borrow_mut()
-            .final_target = None;
         id
     }
     pub(super) fn BindNative(
@@ -385,46 +416,16 @@ impl BoundEvents {
             }
         }
         let id = existing.unwrap_or_else(allocate);
-        let identity = existing.map_or(native.Identity() as u64, |id| {
-            self.records[&id].event.identity
-        });
-        let dispatch_state = existing
-            .map(|id| self.records[&id].event.dispatch_state.clone())
-            .unwrap_or_default();
-        {
-            let mut state = dispatch_state.borrow_mut();
-            state.finished = false;
-            state.final_target = None;
-        }
-        let owner = native.borrow();
-        let base = owner.BaseEvent();
         let (target, current_target, phase) = Self::NativeDispatchState(native, target);
-        let event = Event {
-            r#type: EventType::kCustom,
-            custom_type: base.r#type().into(),
-            interface_name: owner.InterfaceName().into(),
-            canonical: Some(native.clone()),
-            identity,
-            dispatch_state,
-            target_node_id: target,
-            current_target_node_id: current_target,
-            phase,
-            bubbles: base.bubbles(),
-            cancelable: base.cancelable(),
-            composed: base.composed(),
-            trusted: base.isTrusted(),
-            default_prevented: base.defaultPrevented(),
-            ..Default::default()
-        };
-        self.identities.insert(identity, id);
+        let dispatching = native.borrow().BaseEvent().IsBeingDispatched();
         self.Insert(
             id,
             BoundEvent {
-                event,
+                native: native.clone(),
                 target,
                 current_target,
                 phase,
-                dispatching: base.IsBeingDispatched(),
+                dispatching,
                 passive_listener: false,
                 stop_propagation: false,
                 stop_immediate_propagation: false,
@@ -443,14 +444,9 @@ impl BoundEvents {
         bound.dispatching = false;
         bound.phase = EventPhase::kNone;
         bound.passive_listener = false;
-        let mut state = bound.event.dispatch_state.borrow_mut();
-        state.finished = true;
-        state.final_target = Some(bound.target);
     }
     fn Insert(&mut self, id: HostObjectId, bound: BoundEvent) {
-        if let Some(native) = bound.event.canonical.as_ref() {
-            self.native_identities.insert(native.Identity(), id);
-        }
+        self.native_identities.insert(bound.native.Identity(), id);
         use javascript::javascript_runtime::HostObjectTraceChange as C;
         let started = self.active.insert(id);
         self.records.insert(id, bound);
@@ -472,25 +468,17 @@ impl BoundEvents {
         &mut self,
     ) -> Vec<javascript::javascript_runtime::HostObjectTraceChange> {
         use javascript::javascript_runtime::HostObjectTraceChange as C;
+        let records = &self.records;
+        let pending = &mut self.pending;
         self.active.retain(|&id| {
-            let bound = &self.records[&id];
-            let state = bound.event.dispatch_state.borrow();
-            if !state.finished {
+            let bound = &records[&id];
+            if !bound.Finished() {
                 return true;
             }
-            let targets = [
-                state.final_target,
-                bound.event.submitter_node_id,
-                bound.event.related_target_node_id,
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|&id| id != 0)
-            .collect::<Vec<_>>();
-            self.pending.extend([
+            pending.extend([
                 C::ReferenceList {
                     owner: id,
-                    targets: targets.into(),
+                    targets: bound.References().into(),
                 },
                 C::Root {
                     id,
@@ -504,10 +492,7 @@ impl BoundEvents {
     }
     pub(super) fn Retire(&mut self, id: HostObjectId) {
         if let Some(bound) = self.records.remove(&id) {
-            self.identities.remove(&bound.event.identity);
-            if let Some(native) = bound.event.canonical.as_ref() {
-                self.native_identities.remove(&native.Identity());
-            }
+            self.native_identities.remove(&bound.native.Identity());
         }
         self.active.remove(&id);
     }
@@ -558,11 +543,11 @@ impl DOMServices {
             .borrow()
             .records
             .get(&id)
-            .map(|event| event.event.interface_name.clone())
+            .map(|event| event.native.borrow().InterfaceName().to_owned())
     }
     pub(super) fn MemoryCounts(&self) -> (usize, usize) {
         let events = self.events.borrow();
-        (events.records.len(), events.identities.len())
+        (events.records.len(), events.native_identities.len())
     }
     pub fn new(host: DOMBindingsHost) -> Self {
         Self {
@@ -583,24 +568,23 @@ impl DOMJavaScriptBindings {
     /// Document lifecycle events originate in Open while it owns the current
     /// parser runtime. Chromium still creates one native Event before capture,
     /// target and bubble listener selection; every phase and retained wrapper
-    /// observes that same owner. This restores that canonical edge before the
-    /// direct current-runtime listener path is entered.
-    pub fn PrepareLifecycleEvent(&self, event: &mut Event) {
-        if event.canonical.is_some() {
-            return;
-        }
-        assert!(matches!(
-            event.r#type,
-            EventType::kDOMContentLoaded | EventType::kReadyStateChange | EventType::kLoad
-        ));
+    /// observes that same owner.
+    ///
+    /// Creates the trusted Blink Event of a document lifecycle step, as
+    /// Document / LocalDOMWindow / ScriptLoader create it:
+    /// Event::CreateBubble(kDOMContentLoaded), and Event::Create for
+    /// readystatechange and load.
+    pub fn CreateLifecycleEvent(
+        &self,
+        event_type: &str,
+    ) -> interaction::dispatch::core::dom::events::event::EventRef {
         use interaction::dispatch::core::dom::events::event::{
             Bubbles, Cancelable, ComposedMode, Event as NativeEvent, EventRef,
         };
-        let name = if event.custom_type.is_empty() {
-            EventTypeName(event.r#type)
-        } else {
-            &event.custom_type
-        };
+        assert!(matches!(
+            event_type,
+            "DOMContentLoaded" | "readystatechange" | "load"
+        ));
         let timestamp = self
             .services
             .host
@@ -609,26 +593,18 @@ impl DOMJavaScriptBindings {
             .expect("DOM bindings retain their embedding event clock")
             .Now();
         let mut native = NativeEvent::new(
-            name,
-            if event.bubbles {
+            event_type,
+            if event_type == "DOMContentLoaded" {
                 Bubbles::kYes
             } else {
                 Bubbles::kNo
             },
-            if event.cancelable {
-                Cancelable::kYes
-            } else {
-                Cancelable::kNo
-            },
-            if event.composed {
-                ComposedMode::kComposed
-            } else {
-                ComposedMode::kScoped
-            },
+            Cancelable::kNo,
+            ComposedMode::kScoped,
             timestamp,
         );
-        native.SetTrusted(event.trusted);
-        event.canonical = Some(EventRef::new(native));
+        native.SetTrusted(true);
+        EventRef::new(native)
     }
 
     /// Open drives document lifecycle propagation while the parser owns the
@@ -637,15 +613,11 @@ impl DOMJavaScriptBindings {
     /// each invocation of the canonical Event.
     pub fn PrepareLifecycleEventInvocation(
         &self,
-        event: &Event,
+        native: &interaction::dispatch::core::dom::events::event::EventRef,
         phase: EventPhase,
         capture_listeners: bool,
     ) {
         use interaction::dispatch::core::dom::events::event::PhaseType;
-        let native = event
-            .canonical
-            .as_ref()
-            .expect("lifecycle dispatch retains the canonical Event");
         let mut owner = native.borrow_mut();
         let event = owner.BaseEventMut();
         if event.eventPhase() == PhaseType::kAtTarget {
@@ -668,12 +640,11 @@ impl DOMJavaScriptBindings {
         }
     }
 
-    pub fn FinishLifecycleEvent(&self, event: &Event) {
+    pub fn FinishLifecycleEvent(
+        &self,
+        native: &interaction::dispatch::core::dom::events::event::EventRef,
+    ) {
         use interaction::dispatch::core::dom::events::event::PhaseType;
-        let native = event
-            .canonical
-            .as_ref()
-            .expect("lifecycle dispatch retains the canonical Event");
         let mut owner = native.borrow_mut();
         let event = owner.BaseEventMut();
         if event.eventPhase() == PhaseType::kAtTarget {
@@ -747,18 +718,18 @@ impl DOMJavaScriptBindings {
             };
             let services = &mut this.services;
             let mut events = services.events.borrow_mut();
-            let id = if let Some(&id) = events.identities.get(&invocation.event.identity) {
+            // The wrapper's identity is the dispatched Event's own.
+            let id = if let Some(&id) = events.native_identities.get(&invocation.event.Identity()) {
                 id
             } else {
                 let id = services.next_event_object_id;
                 services.next_event_object_id += 1;
-                events.identities.insert(invocation.event.identity, id);
                 id
             };
             events.Insert(
                 id,
                 BoundEvent {
-                    event: invocation.event.clone(),
+                    native: invocation.event.clone(),
                     target: invocation.target_node_id,
                     current_target: invocation.current_target_node_id,
                     phase: invocation.phase,
@@ -775,7 +746,7 @@ impl DOMJavaScriptBindings {
             let state = this.services.synthetic.borrow();
             state
                 .as_ref()
-                .filter(|active| active.identity == invocation.event.identity)
+                .filter(|active| active.identity == invocation.event.Identity())
                 .map(|active| (this.services.synthetic.clone(), active.handle.clone()))
         };
         let argument = synthetic
@@ -800,11 +771,7 @@ impl DOMJavaScriptBindings {
                 (self.invoke.borrow_mut())(listener, event);
             }
         }
-        let native = invocation
-            .event
-            .canonical
-            .as_ref()
-            .expect("listener dispatch retains the canonical Event");
+        let native = invocation.event;
         let mut invoke = |selected: &EventListenerRef, native: &EventRef| {
             let listener = Listener::From(selected.as_ref());
             let Some(callback) = listener.callback.Resolve() else {
@@ -819,9 +786,6 @@ impl DOMJavaScriptBindings {
                 let mut events = this.services.events.borrow_mut();
                 let bound = events.records.get_mut(&event_id).unwrap();
                 bound.passive_listener = passive;
-                // EventTarget may select a trusted legacy event type. The
-                // wrapper reads that same temporary source Event::type value.
-                bound.event.custom_type = native.borrow().BaseEvent().r#type().to_owned();
             }
             if synthetic.is_some() {
                 let update = bindings
@@ -904,7 +868,7 @@ impl DOMJavaScriptBindings {
         bound.phase = EventPhase::kNone;
         bound.passive_listener = false;
         EventListenerResult {
-            prevent_default: bound.event.default_prevented,
+            prevent_default: bound.native.borrow().BaseEvent().defaultPrevented(),
             stop_propagation: bound.stop_propagation,
             stop_immediate_propagation: bound.stop_immediate_propagation,
         }
@@ -956,6 +920,7 @@ impl DOMJavaScriptBindings {
             _ => None,
         };
         let uninitialized = handle_native
+            .as_ref()
             .is_some_and(|native| !native.borrow().BaseEvent().WasInitialized());
         if uninitialized {
             return Box::new(|_: &mut dyn JavaScriptHostRuntime| {
@@ -1005,106 +970,78 @@ impl DOMJavaScriptBindings {
         if !self.runtime_realm.IsValid() {
             return invalid();
         }
-        // Redispatch a retained native wrapper through its original identity.
-        // Constructed JS Events use the synthetic handle projection below.
+        // EventTarget::dispatchEventForBindings (event_target.cc): the script's
+        // own Event is dispatched, marked untrusted. A bound wrapper that is
+        // still being dispatched throws InvalidStateError.
         if let HostValue::Object(object) = handle {
-            if let Some(bound) = self
-                .services
-                .events
-                .borrow_mut()
-                .records
-                .get_mut(&object.id)
-            {
+            if let Some(bound) = self.services.events.borrow().records.get(&object.id) {
                 if bound.dispatching {
                     return invalid();
                 }
-                bound.event.trusted = false;
-                let mut event = bound.event.clone();
-                event.propagation_stopped = false;
-                event.immediate_propagation_stopped = false;
+                let native = bound.native.clone();
                 return Box::new(move |runtime| {
-                    dispatch(&mut event, receiver, runtime);
-                    Self::value(HostValue::Boolean(!event.default_prevented))
+                    {
+                        let mut owner = native.borrow_mut();
+                        let base = owner.BaseEventMut();
+                        base.SetTrusted(false);
+                        base.SetStopPropagation(false);
+                        base.SetStopImmediatePropagation(false);
+                    }
+                    dispatch(native.clone(), receiver, runtime);
+                    let canceled = native.borrow().BaseEvent().defaultPrevented();
+                    Self::value(HostValue::Boolean(!canceled))
                 });
             }
         }
-        let mut event = Event {
-            r#type: EventType::kCustom,
-            custom_type: kind.clone(),
-            target_node_id: receiver,
-            bubbles: *bubbles,
-            cancelable: *cancelable,
-            composed: *composed,
-            trusted: false,
-            ..Default::default()
-        };
-        for candidate in [
-            EventType::kMouseMove,
-            EventType::kMouseDown,
-            EventType::kMouseUp,
-            EventType::kClick,
-            EventType::kDoubleClick,
-            EventType::kContextMenu,
-            EventType::kMouseEnter,
-            EventType::kMouseLeave,
-            EventType::kMouseOver,
-            EventType::kMouseOut,
-            EventType::kPointerMove,
-            EventType::kPointerDown,
-            EventType::kPointerUp,
-            EventType::kPointerCancel,
-            EventType::kPointerEnter,
-            EventType::kPointerLeave,
-            EventType::kWheel,
-            EventType::kKeyDown,
-            EventType::kKeyPress,
-            EventType::kKeyUp,
-            EventType::kCompositionStart,
-            EventType::kCompositionUpdate,
-            EventType::kCompositionEnd,
-            EventType::kTextInput,
-            EventType::kBeforeInput,
-            EventType::kInput,
-            EventType::kChange,
-            EventType::kFocus,
-            EventType::kFocusIn,
-            EventType::kBlur,
-            EventType::kFocusOut,
-            EventType::kSubmit,
-            EventType::kReset,
-            EventType::kDOMContentLoaded,
-            EventType::kReadyStateChange,
-            EventType::kLoad,
-        ] {
-            if kind == EventTypeName(candidate) {
-                event.r#type = candidate;
-                break;
-            }
-        }
+        // A handle that is not a bound wrapper: its retained native Event, or
+        // (for a JavaScript object with no native Event) a plain Event of the
+        // script-given type and flags. Listeners receive the script handle.
+        let native = handle_native.unwrap_or_else(|| {
+            use interaction::dispatch::core::dom::events::event::{
+                Bubbles, Cancelable, ComposedMode, Event as NativeEvent, EventRef,
+            };
+            let timestamp = self
+                .services
+                .host
+                .event_clock
+                .as_ref()
+                .expect("DOM bindings retain their embedding event clock")
+                .Now();
+            EventRef::new(NativeEvent::new(
+                kind.clone(),
+                if *bubbles { Bubbles::kYes } else { Bubbles::kNo },
+                if *cancelable { Cancelable::kYes } else { Cancelable::kNo },
+                if *composed { ComposedMode::kComposed } else { ComposedMode::kScoped },
+                timestamp,
+            ))
+        });
         let state = self.services.synthetic.clone();
         let handle = handle.clone();
         let event_state = self.services.event_state.clone();
         Box::new(move |runtime| {
+            native.borrow_mut().BaseEventMut().SetTrusted(false);
             let previous = state.borrow_mut().replace(SyntheticDispatch {
-                identity: event.identity,
+                identity: native.Identity(),
                 handle: handle.clone(),
                 target: receiver,
             });
-            dispatch(&mut event, receiver, runtime);
+            dispatch(native.clone(), receiver, runtime);
             let update = event_state.borrow().clone();
             if let Some(update) = update {
+                let final_target = native
+                    .borrow()
+                    .BaseEvent()
+                    .target()
+                    .as_ref()
+                    .and_then(NativeTargetId);
                 runtime.Call(
                     &update,
                     &HostValue::Object(HostObjectRef { id: 0 }),
                     &[
                         handle,
-                        event
-                            .dispatch_state
-                            .borrow()
-                            .final_target
-                            .map_or(HostValue::Null(JavaScriptNull), |id| {
-                                HostValue::Object(HostObjectRef { id })
-                            }),
+                        final_target.map_or(HostValue::Null(JavaScriptNull), |id| {
+                            HostValue::Object(HostObjectRef { id })
+                        }),
                         HostValue::Null(JavaScriptNull),
                         HostValue::Number(0.0),
                         HostValue::Boolean(false),
@@ -1112,7 +1049,8 @@ impl DOMJavaScriptBindings {
                 );
             }
             *state.borrow_mut() = previous;
-            Self::value(HostValue::Boolean(!event.default_prevented))
+            let canceled = native.borrow().BaseEvent().defaultPrevented();
+            Self::value(HostValue::Boolean(!canceled))
         })
     }
 
@@ -1120,8 +1058,8 @@ impl DOMJavaScriptBindings {
     pub(super) fn GetBoundEvent(&self, receiver: HostObjectId, member: &str) -> Option<HostResult> {
         let events = self.services.events.borrow();
         let bound = events.records.get(&receiver)?;
-        let event = &bound.event;
-        if let Some(native) = event.canonical.as_ref() {
+        let native = &bound.native;
+        {
             let owner = native.borrow();
             let base = owner.BaseEvent();
             let value = match member {
@@ -1218,18 +1156,11 @@ impl DOMJavaScriptBindings {
                     name: member.into(),
                 })
             }
-            "target" => {
-                let state = event.dispatch_state.borrow();
-                if state.finished {
-                    state
-                        .final_target
-                        .map_or(HostValue::Null(JavaScriptNull), |id| {
-                            HostValue::Object(HostObjectRef { id })
-                        })
-                } else {
-                    HostValue::Object(HostObjectRef { id: bound.target })
-                }
-            }
+            "target" => bound
+                .Target()
+                .map_or(HostValue::Null(JavaScriptNull), |id| {
+                    HostValue::Object(HostObjectRef { id })
+                }),
             "currentTarget" => {
                 if bound.dispatching {
                     HostValue::Object(HostObjectRef {
@@ -1295,9 +1226,7 @@ impl DOMJavaScriptBindings {
             let Some(bound) = events.records.get_mut(&receiver) else {
                 return Some(Self::type_error("Illegal Event invocation"));
             };
-            let Some(native) = bound.event.canonical.as_ref() else {
-                return Some(Self::type_error("Event has no native owner"));
-            };
+            let native = &bound.native;
             if native.borrow().BaseEvent().IsBeingDispatched() {
                 return Some(HostResult::default());
             }
@@ -1305,11 +1234,6 @@ impl DOMJavaScriptBindings {
                 .borrow_mut()
                 .BaseEventMut()
                 .initEvent(kind, *bubbles, *cancelable);
-            bound.event.custom_type = kind.clone();
-            bound.event.bubbles = *bubbles;
-            bound.event.cancelable = *cancelable;
-            bound.event.default_prevented = false;
-            bound.event.trusted = false;
             bound.stop_propagation = false;
             bound.stop_immediate_propagation = false;
             return Some(HostResult::default());
@@ -1380,7 +1304,7 @@ impl DOMJavaScriptBindings {
                 return Some(Self::type_error("Illegal invocation"));
             };
             return Some(Self::value(if bound.dispatching {
-                event_path_value(&bound.event, bound.current_target)
+                event_path_value(&bound.native, bound.current_target)
             } else {
                 HostValue::Record(vec![("length".into(), HostValue::Number(0.0))])
             }));
@@ -1487,12 +1411,10 @@ impl DOMJavaScriptBindings {
         }
         // cpp: webapi/dom_bindings.cc:685-699
         if let Some(bound) = self.services.events.borrow_mut().records.get_mut(&receiver) {
+            // Event::preventDefault itself honours cancelable and the
+            // passive listener mode.
             match member {
-                "preventDefault" => {
-                    if bound.event.cancelable && !bound.passive_listener {
-                        bound.event.default_prevented = true;
-                    }
-                }
+                "preventDefault" => {}
                 "stopPropagation" => bound.stop_propagation = true,
                 "stopImmediatePropagation" => {
                     bound.stop_propagation = true;
@@ -1500,10 +1422,10 @@ impl DOMJavaScriptBindings {
                 }
                 _ => return Some(Self::type_error("unknown Event method")),
             }
-            if let Some(native) = bound.event.canonical.as_ref() {
+            {
                 // Event methods update the source owner synchronously, before
                 // the author callback can reenter dispatch or default actions.
-                let mut owner = native.borrow_mut();
+                let mut owner = bound.native.borrow_mut();
                 let event = owner.BaseEventMut();
                 match member {
                     "preventDefault" => event.preventDefault(),
@@ -1968,7 +1890,6 @@ mod tests {
     use super::*;
     use dom::dom_mutation::ApplyDOMMutations;
     use dom::persistent_document::ResolvedNodeStyle;
-    use interaction::event::{EventType, MakeSyntheticEvent};
     use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
     use layout::input::{Display, ExtendedStyle, Position, TextDirection};
 
@@ -1976,23 +1897,31 @@ mod tests {
         let result = runtime.Evaluate(realm, source, "services-test.js");
         assert!(result.Succeeded(), "{:?}", result.exception);
     }
-    fn native_click(document: Rc<RefCell<DOM>>, target: HostObjectId) -> Event {
-        use interaction::adapter::event::{EventProjection, EventProjectionOptions};
-        use interaction::dispatch::core::dom::events::event::PhaseType;
-        let mut event = MakeSyntheticEvent(EventType::kClick, target);
-        let projection = EventProjection::new(
-            &event,
-            interaction::DomEventTargets::new(document),
-            &EventProjectionOptions::default(),
-        )
-        .unwrap();
-        let native = projection.EventRef();
+    fn native_click(
+        document: Rc<RefCell<DOM>>,
+        target: HostObjectId,
+    ) -> interaction::dispatch::core::dom::events::event::EventRef {
+        use interaction::dispatch::core::dom::events::event::{
+            Event, EventClock, EventInit, EventRef, PhaseType,
+        };
+        let clock = StandaloneEventClock::new();
+        let native = EventRef::new(Event::CreateWithInitializer(
+            "click",
+            &EventInit {
+                bubbles: true,
+                cancelable: true,
+                composed: true,
+            },
+            &clock as &dyn EventClock,
+        ));
+        {
+            let mut owner = native.borrow_mut();
+            owner.SetTarget(interaction::DomEventTargets::new(document).ResolveTarget(target));
+            let base = owner.BaseEventMut();
+            base.SetTrusted(true);
+            base.SetEventPhase(PhaseType::kAtTarget);
+        }
         native
-            .borrow_mut()
-            .BaseEventMut()
-            .SetEventPhase(PhaseType::kAtTarget);
-        event.canonical = Some(native);
-        event
     }
     #[test]
     fn listener_snapshot_reentry_once_passive_errors_and_event_lifetime() {

@@ -29,9 +29,9 @@ use super::{
     },
 };
 use crate::{
-    editing_owners::{PageEditingOwners, SyntheticEventDispatcher},
+    editing_owners::PageEditingOwners,
     event::{
-        Event, EventListenerDispatcher, EventListenerInterestRef, EventType, MakeSyntheticEvent,
+        EventListenerDispatcher, EventListenerInterestRef,
     },
     focus_controller::FocusController,
     input_type::InputTypeContext,
@@ -41,6 +41,12 @@ use crate::{
 impl interaction_focus::core::page::focus_controller::FocusEventDispatch
     for EventDispatcher<'_, '_>
 {
+    // Source element.cc DispatchFocusEvent / DispatchBlurEvent (FocusEvent,
+    // Bubbles::kNo, EventDispatcher::DispatchEvent) and DispatchFocusInEvent /
+    // DispatchFocusOutEvent (FocusEvent, Bubbles::kYes, DispatchScopedEvent),
+    // each with the Document's window as view, detail 0 and the other
+    // element as related target.
+    // TODO: FocusParams::source_capabilities is not carried by this entry.
     fn DispatchElementFocusEvent(
         &self,
         target: u64,
@@ -48,20 +54,26 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
         related_target: Option<u64>,
         _focus_type: interaction_default::public::mojom::input::focus_type::FocusType,
     ) {
-        let kind = match event_type {
-            "blur" => EventType::kBlur,
-            "focusout" => EventType::kFocusOut,
-            "focus" => EventType::kFocus,
-            "focusin" => EventType::kFocusIn,
-            _ => EventType::kCustom,
+        use interaction_event_dispatch::core::{
+            dom::events::event::Bubbles, events::focus_event::FocusEvent as NativeFocusEvent,
         };
-        let mut event = MakeSyntheticEvent(kind, target);
-        if kind == EventType::kCustom {
-            event.custom_type = event_type.into();
-            event.bubbles = true;
+        let scoped = !matches!(event_type, "focus" | "blur");
+        let mut event = NativeFocusEvent::new(
+            event_type,
+            if scoped { Bubbles::kYes } else { Bubbles::kNo },
+            Some(self.targets.WindowView()),
+            0,
+            related_target.and_then(|id| self.targets.ResolveTarget(id)),
+            None,
+            self.units.event_dispatch.clock.as_ref(),
+        );
+        event.BaseEventMut().SetTrusted(true);
+        let event = EventRef::new(event);
+        if scoped {
+            ports::DispatchScoped(self, event, target);
+        } else {
+            ports::DispatchCanonical(self, event, target);
         }
-        event.related_target_node_id = related_target;
-        self.Dispatch(&mut event, target);
     }
 
     fn DispatchElementFocusEventInDocument(
@@ -83,21 +95,14 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
             .as_ref()
             .and_then(|navigation| navigation.DocumentEvents(document));
         if let Some(destination) = destination {
-            let kind = match event_type {
-                "blur" => EventType::kBlur,
-                "focusout" => EventType::kFocusOut,
-                "focus" => EventType::kFocus,
-                "focusin" => EventType::kFocusIn,
-                _ => EventType::kCustom,
-            };
-            let mut event = MakeSyntheticEvent(kind, target);
-            if kind == EventType::kCustom {
-                event.custom_type = event_type.into();
-                event.bubbles = true;
-            }
-            event.related_target_node_id = related_target;
             let listeners = self.listeners.borrow().clone();
-            destination.Dispatch(&mut event, target, listeners);
+            destination.DispatchElementFocusEvent(
+                target,
+                event_type,
+                related_target,
+                focus_type,
+                listeners,
+            );
         }
     }
     fn DispatchWindowFocusEventInDocument(&self, document: u128, event_type: &'static str) {
@@ -112,19 +117,22 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
             .as_ref()
             .and_then(|navigation| navigation.DocumentEvents(document));
         if let Some(destination) = destination {
-            let mut event = MakeSyntheticEvent(EventType::kCustom, 0);
-            event.custom_type = event_type.into();
             let listeners = self.listeners.borrow().clone();
-            destination.Dispatch(&mut event, 0, listeners);
+            destination.DispatchWindowFocusEvent(event_type, listeners);
         }
     }
     fn StopNodeAutoscroll(&self, node: u64) {
         crate::adapter::page_input_type::StopSelectControlAutoscroll(&self.Context(), node);
     }
+    // Source focus_controller.cc FocusHasChanged / DispatchEventsOnWindowAndFocusedElement:
+    // the window gets DispatchEvent(*Event::Create(kFocus or kBlur)).
     fn DispatchWindowFocusEvent(&self, event_type: &'static str) {
-        let mut event = MakeSyntheticEvent(EventType::kCustom, 0);
-        event.custom_type = event_type.into();
-        self.Dispatch(&mut event, 0);
+        let mut event = interaction_event_dispatch::core::dom::events::event::Event::CreateWithType(
+            event_type,
+            self.units.event_dispatch.clock.as_ref(),
+        );
+        event.SetTrusted(true);
+        ports::DispatchCanonical(self, EventRef::new(event), 0);
     }
 }
 use dom::UserInteractionState;
@@ -1103,15 +1111,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         ) else {
             return DispatchEventResult::default();
         };
-        let nested = self.clone();
-        let dispatch: SyntheticEventDispatcher<'_> = Rc::new(move |event, id| {
-            nested.Dispatch(event, id);
-        });
         let focus = FocusController::new(
             self.document.clone(),
             self.units.state.clone(),
             self.units.editing.editor.clone(),
-            dispatch,
             self.units.default_actions.default_action_state.clone(),
             self.focus_services.clone(),
         )
@@ -1718,6 +1721,11 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         self.DispatchCanonicalEventTarget(target, event)
     }
 
+    /// Dispatches an already created Blink Event at `target`.
+    pub(crate) fn DispatchNative(&self, target: u64, event: EventRef) -> NativeDispatchEventResult {
+        ports::DispatchCanonical(self, event, target)
+    }
+
     fn DispatchCanonicalEventTarget(
         &self,
         target: &EventTargetRef,
@@ -1740,15 +1748,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let Some(id) = self.targets.NodeId(target) else {
             return;
         };
-        let nested = self.clone();
-        let dispatch: SyntheticEventDispatcher<'_> = Rc::new(move |event, id| {
-            nested.Dispatch(event, id);
-        });
         FocusController::new(
             self.document.clone(),
             self.units.state.clone(),
             self.units.editing.editor.clone(),
-            dispatch,
             self.units.default_actions.default_action_state.clone(),
             self.focus_services.clone(),
         )
@@ -2042,15 +2045,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
 
     pub(super) fn Context<'scope>(&'scope self) -> InputTypeContext<'scope> {
-        let nested = self.clone();
-        let dispatch: SyntheticEventDispatcher<'scope> = Rc::new(move |event, id| {
-            nested.Dispatch(event, id);
-        });
         let focus = FocusController::new(
             self.document.clone(),
             self.units.state.clone(),
             self.units.editing.editor.clone(),
-            dispatch,
             self.units.default_actions.default_action_state.clone(),
             self.focus_services.clone(),
         )
@@ -2200,10 +2198,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             Ok(())
         }
     }
-    pub fn Dispatch(&self, event: &mut Event, target: u64) -> DispatchEventResult {
-        ports::Dispatch(self, event, target)
-    }
-
     pub fn SetElementUnderMouseAndDispatchBoundaryEvents(
         &self,
         pointer: &crate::core::input::pointer_event_manager::MousePointerEventManager,
@@ -2379,10 +2373,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         over_scrollbar: bool,
         frame_view_scrollbar: bool,
     ) -> interaction_event_dispatch::core::input::event_handling_util::WebInputEventResult {
-        let nested = self.clone();
-        let dispatch: SyntheticEventDispatcher<'_> = Rc::new(move |event, id| {
-            nested.Dispatch(event, id);
-        });
         let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
         let focus_dispatcher = self.clone();
         let ports = super::page_mouse_focus::PageMouseFocus::new(
@@ -2391,7 +2381,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             self.units.state.clone(),
             self.units.editing.editor.clone(),
             self.units.editing.selections.clone(),
-            dispatch,
             self.units.default_actions.default_action_state.clone(),
             frame,
             self.focus_services.clone(),

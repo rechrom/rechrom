@@ -31,7 +31,7 @@ use foundation::content_security_policy::CSPRequestPolicy;
 use image_decoder::image_decoder::ImageDecoder;
 use image_resource::DocumentImageDecoder;
 pub use interaction::cursor::Cursor;
-use interaction::event::{EventListenerInvocation, EventType, MakeSyntheticEvent};
+use interaction::event::{EventListenerInvocation, EventType};
 pub use interaction::frame_aligned_input_queue::DispatchedFrameInput;
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptHostRuntime, JavaScriptRealm, JavaScriptResult,
@@ -8774,23 +8774,19 @@ impl DocumentResourceFetcherClient for ScopedResourceClient<'_> {
         self.state.QueueStyleSheetEvent(id, signature, loaded);
     }
 }
-fn MakeResourceElementEvent(id: u64, loaded: bool) -> ::interaction::event::Event {
-    let mut event = MakeSyntheticEvent(
-        if loaded {
-            EventType::kLoad
-        } else {
-            EventType::kCustom
-        },
-        id,
-    );
-    if !loaded {
-        event.custom_type = "error".into();
-    }
-    event.bubbles = false;
-    event.cancelable = false;
-    event.composed = false;
-    event.trusted = true;
-    event
+// Source image_loader.cc DispatchPendingLoadEvent / DispatchPendingErrorEvent
+// and html_link_element.cc DispatchPendingEvent: DispatchEvent(*Event::Create(
+// kLoad or kError)), a plain Event that neither bubbles nor cancels.
+fn ResourceElementEvent(
+    engine: &::interaction::Interaction<'_>,
+    loaded: bool,
+) -> ::interaction::dispatch::core::dom::events::event::EventRef {
+    use ::interaction::dispatch::core::dom::events::event::{Event, EventRef};
+    let clock = engine.EventClock();
+    EventRef::new(Event::CreateWithType(
+        if loaded { "load" } else { "error" },
+        clock.as_ref(),
+    ))
 }
 struct JavaScriptResourceClient<'a> {
     state: Rc<PageState>,
@@ -8815,8 +8811,23 @@ impl DocumentResourceFetcherClient for JavaScriptResourceClient<'_> {
 }
 impl JavaScriptResourceClient<'_> {
     fn DispatchSelectionchangeEventTask(&mut self, id: u64) {
-        let mut event = MakeSyntheticEvent(EventType::kCustom, id);
-        event.custom_type = "selectionchange".into();
+        // The flags the compatibility Event gave selectionchange (bubbling,
+        // cancelable, composed) are kept until the Blink creator
+        // (FrameSelection / TextControlElement selectionchange scheduling)
+        // is translated.
+        let event = {
+            use ::interaction::dispatch::core::dom::events::event::{Event, EventInit, EventRef};
+            let clock = self.engine.EventClock();
+            EventRef::new(Event::CreateWithInitializer(
+                "selectionchange",
+                &EventInit {
+                    bubbles: true,
+                    cancelable: true,
+                    composed: true,
+                },
+                clock.as_ref(),
+            ))
+        };
         let runtime = RefCell::new(&mut *self.runtime);
         let listeners = Rc::new(
             |invocation: &EventListenerInvocation<'_>,
@@ -8831,15 +8842,15 @@ impl JavaScriptResourceClient<'_> {
                 )
             },
         );
-        self.engine.WithScopedListeners(listeners).DispatchDOMEvent(
-            &mut event,
+        self.engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
+            event,
             id,
             &self.state.document.Handle(),
         );
     }
 
     fn DispatchImageEventTask(&mut self, id: u64, loaded: bool) {
-        let mut event = MakeResourceElementEvent(id, loaded);
+        let event = ResourceElementEvent(&self.engine, loaded);
         let runtime = RefCell::new(&mut *self.runtime);
         let listeners = Rc::new(
             |invocation: &EventListenerInvocation<'_>,
@@ -8854,8 +8865,8 @@ impl JavaScriptResourceClient<'_> {
                 )
             },
         );
-        self.engine.WithScopedListeners(listeners).DispatchDOMEvent(
-            &mut event,
+        self.engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
+            event,
             id,
             &self.state.document.Handle(),
         );
@@ -8864,7 +8875,7 @@ impl JavaScriptResourceClient<'_> {
         // full microtask checkpoint and exception reporting, exactly once.
     }
     fn DispatchStyleSheetEventTask(&mut self, id: u64, loaded: bool) {
-        let mut event = MakeResourceElementEvent(id, loaded);
+        let event = ResourceElementEvent(&self.engine, loaded);
         let runtime = RefCell::new(&mut *self.runtime);
         let listeners = Rc::new(
             |invocation: &EventListenerInvocation<'_>,
@@ -8879,8 +8890,8 @@ impl JavaScriptResourceClient<'_> {
                 )
             },
         );
-        self.engine.WithScopedListeners(listeners).DispatchDOMEvent(
-            &mut event,
+        self.engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(
+            event,
             id,
             &self.state.document.Handle(),
         );

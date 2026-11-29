@@ -5,8 +5,7 @@
 //! order and detects synchronous changes made by those listeners.
 
 use crate::{
-    editing_owners::{PageEditingOwners, SyntheticEventDispatcher},
-    event::{EventType, MakeSyntheticEvent},
+    editing_owners::PageEditingOwners,
     ownership::{InteractionDocument, ReadNode},
 };
 use dom::UserInteractionState;
@@ -107,7 +106,6 @@ pub struct FocusController<'a> {
     document: InteractionDocument,
     state: Rc<RefCell<UserInteractionState>>,
     editor: Rc<PageEditingOwners>,
-    dispatch: Option<SyntheticEventDispatcher<'a>>,
     focus_dispatch:
         Option<Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a>>,
     default_action_state: Rc<crate::input_type::DefaultActionState>,
@@ -209,7 +207,6 @@ impl<'a> FocusController<'a> {
         document: InteractionDocument,
         state: Rc<RefCell<UserInteractionState>>,
         editor: Rc<PageEditingOwners>,
-        dispatch: SyntheticEventDispatcher<'a>,
         default_action_state: Rc<crate::input_type::DefaultActionState>,
         services: Rc<DocumentFocusServices>,
     ) -> Self {
@@ -217,7 +214,6 @@ impl<'a> FocusController<'a> {
             document,
             state,
             editor,
-            dispatch: Some(dispatch),
             focus_dispatch: None,
             default_action_state,
             services,
@@ -234,7 +230,6 @@ impl<'a> FocusController<'a> {
             document,
             state,
             editor,
-            dispatch: None,
             focus_dispatch: None,
             default_action_state,
             services,
@@ -500,34 +495,24 @@ impl DocumentFocusOwner<FocusElementIdentity> for FocusController<'_> {
             self.default_action_state
                 .ResetSelectTypeAheadForBlur(element.id);
         }
-        if let Some(events) = scope.focus_events {
-            let document = self.document.borrow().GetDocument().RootHandle().Identity();
-            events.DispatchElementFocusEventInDocument(
-                document,
-                element.id,
-                kind,
-                related.map(|element| element.id),
-                params.r#type,
-            );
-            return;
-        }
-        let event_type = match kind {
-            "blur" => EventType::kBlur,
-            "focusout" => EventType::kFocusOut,
-            "focus" => EventType::kFocus,
-            "focusin" => EventType::kFocusIn,
-            _ => EventType::kCustom,
-        };
-        let mut event = MakeSyntheticEvent(event_type, element.id);
-        if event_type == EventType::kCustom {
-            event.custom_type = kind.into();
-            event.bubbles = true;
-        }
-        event.related_target_node_id = related.map(|element| element.id);
-        self.dispatch
-            .as_ref()
-            .expect("focus transaction requires a call-scoped event dispatcher")(
-            &mut event, element.id,
+        // The scope's FocusEventDispatch, else this Document's own; both
+        // create the Blink FocusEvent (Element::DispatchFocusEvent and
+        // friends) and dispatch it.
+        let events: &dyn interaction_focus::core::page::focus_controller::FocusEventDispatch =
+            match scope.focus_events {
+                Some(events) => events,
+                None => self
+                    .focus_dispatch
+                    .as_deref()
+                    .expect("focus transaction requires a FocusEventDispatch"),
+            };
+        let document = self.document.borrow().GetDocument().RootHandle().Identity();
+        events.DispatchElementFocusEventInDocument(
+            document,
+            element.id,
+            kind,
+            related.map(|element| element.id),
+            params.r#type,
         );
     }
     fn BlurEditContext(&self, element: &FocusElementIdentity) {

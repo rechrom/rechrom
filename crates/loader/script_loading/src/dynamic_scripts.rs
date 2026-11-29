@@ -4,7 +4,7 @@ use crate::script_scheduler::ScriptLoadClient;
 use document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceLoader};
 use dom::{Document, DOM};
 use html::html_parser::ParserScript;
-use interaction::event::{EventListenerInvocation, EventPhase, EventType, MakeSyntheticEvent};
+use interaction::event::{EventListenerInvocation, EventPhase};
 use javascript::javascript_runtime::{JavaScriptRealm, JavaScriptRuntime};
 use resource::ResourceFetcher;
 use std::{
@@ -514,12 +514,12 @@ impl DynamicScriptTasks {
                         return;
                     }
                     service.RunScript(id, runtime, realm, &client);
-                    let mut event = MakeSyntheticEvent(EventType::kLoad, id);
                     // DynamicScript load dispatch bypasses Interaction's full
                     // EventDispatcher because Open still owns this parser task.
-                    // Retain the same canonical native Event that EventTarget
-                    // listener selection and the JavaScript wrapper consume.
-                    service.bindings.borrow().PrepareLifecycleEvent(&mut event);
+                    // One Blink Event (ScriptLoader's Event::Create(kLoad)) is
+                    // what EventTarget listener selection and the JavaScript
+                    // wrapper consume.
+                    let event = service.bindings.borrow().CreateLifecycleEvent("load");
                     service.bindings.borrow().PrepareLifecycleEventInvocation(
                         &event,
                         EventPhase::kAtTarget,

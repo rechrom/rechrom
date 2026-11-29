@@ -1152,14 +1152,14 @@ fn DispatchDOMEvent(
             .and_then(|domain| domain.InteractionForDocument(&document.Handle()))
     });
     if let Some(owner) = owner {
-        let mut event = MakeSyntheticEvent(kind, id);
-        if kind == EventType::kCustom {
-            event.custom_type = "error".into();
-        }
         runtime
             .WithHostRuntime(realm, &mut |runtime| {
                 owner.WithScriptRuntime(runtime, |engine| {
-                    engine.DispatchDOMEvent(&mut event, id, &document.Handle());
+                    engine.DispatchNativeDOMEvent(
+                        LoadOrErrorEvent(engine, kind),
+                        id,
+                        &document.Handle(),
+                    );
                 });
             })
             .unwrap_or_else(|error| std::panic::panic_any(error));
@@ -1189,13 +1189,24 @@ fn DispatchDOMEvent(
             )
         },
     );
-    let mut event = MakeSyntheticEvent(kind, id);
-    if kind == EventType::kCustom {
-        event.custom_type = "error".into();
-    }
+    let event = LoadOrErrorEvent(engine, kind);
     engine
         .WithScopedListeners(listeners)
-        .DispatchDOMEvent(&mut event, id, &document.Handle());
+        .DispatchNativeDOMEvent(event, id, &document.Handle());
+}
+// Source html_frame_owner_element.cc / html_script_element.cc callers:
+// DispatchEvent(*Event::Create(kLoad or kError)), a plain Event that neither
+// bubbles nor cancels. `kind` is kLoad, or kCustom for error.
+fn LoadOrErrorEvent(
+    engine: &interaction::Interaction<'_>,
+    kind: EventType,
+) -> interaction::dispatch::core::dom::events::event::EventRef {
+    use interaction::dispatch::core::dom::events::event::{Event, EventRef};
+    let clock = engine.EventClock();
+    EventRef::new(Event::CreateWithType(
+        if kind == EventType::kLoad { "load" } else { "error" },
+        clock.as_ref(),
+    ))
 }
 
 pub(super) fn FrameCredentialless(frame: &LocalFrame) -> bool {
@@ -1302,9 +1313,19 @@ impl LocalFrameWindow {
                 let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>, source_document: &interaction::ownership::InteractionDocument, _: &interaction::ownership::InteractionDOMMutationEmitter| {
                     interaction.DispatchListeners(source_document, invocation, &mut **runtime.borrow_mut(), realm, &mut |error| { if let Some(page) = page.upgrade() { page.client.borrow_mut().DidReportScriptError(error); } })
                 });
-                let mut event = MakeSyntheticEvent(EventType::kCustom, target);
-                event.custom_type = "selectionchange".into();
-                engine.WithScopedListeners(listeners).DispatchDOMEvent(&mut event, target, &document.Handle());
+                // The compatibility Event's flags (bubbling, cancelable,
+                // composed) are kept until the Blink selectionchange creator
+                // is translated.
+                let event = {
+                    use interaction::dispatch::core::dom::events::event::{Event, EventInit, EventRef};
+                    let clock = engine.EventClock();
+                    EventRef::new(Event::CreateWithInitializer(
+                        "selectionchange",
+                        &EventInit { bubbles: true, cancelable: true, composed: true },
+                        clock.as_ref(),
+                    ))
+                };
+                engine.WithScopedListeners(listeners).DispatchNativeDOMEvent(event, target, &document.Handle());
             }
         }), None);
     }
