@@ -160,6 +160,13 @@ impl InteractionScrollOwner {
         let (frame, runtime) = (frame.upgrade()?, runtime.upgrade()?);
         frame.IsCurrentRuntime(&runtime).then_some((frame, runtime))
     }
+    /// The ScrollingUnit's key for this frame: None for the root frame.
+    pub(super) fn FrameIdentity(&self) -> Option<interaction::InteractionFrameId> {
+        match self {
+            Self::Root(_) => None,
+            Self::Child { frame, .. } => frame.upgrade().map(|frame| frame.state.Identity()),
+        }
+    }
     pub(super) fn Page(&self) -> Option<Rc<PageState>> {
         match self {
             Self::Root(page) => page.upgrade(),

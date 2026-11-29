@@ -4,7 +4,10 @@
 //! ScrollableArea of the frame's view). Page installs a frame's registry when
 //! its document installs; scroll requests and the animation tick reach it here.
 //!
-//! Step C7b (in progress): the blocking wheel-listener regions the root frame
+//! Step C7b (in progress): each frame's user ScrollAnimators (Blink's
+//! ScrollableArea::GetScrollAnimator, one per ScrollableArea of the frame,
+//! installed when the frame's ScrollManager is assembled), the blocking
+//! wheel-listener regions the root frame
 //! last committed (EventHandlerRegistry's listener membership projected onto
 //! ObjectPainter's recorded hit-test rectangles) and the wheel DOM
 //! acknowledgement value the Page posts back to the compositor.
@@ -13,6 +16,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use dom::Document;
 use interaction_scrolling::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry;
+use interaction_scrolling::core::scroll::scroll_animator::UserScrollAnimatorRegistry;
 use paint::paint_engine::PaintArtifact;
 
 use crate::InteractionFrameId;
@@ -27,6 +31,8 @@ use blocking_wheel_event_regions::{BlockingWheelEventRegions, WheelEventRegionRe
 pub struct ScrollingUnit {
     root_animators: RefCell<Option<Rc<ProgrammaticScrollAnimatorRegistry>>>,
     frame_animators: RefCell<HashMap<InteractionFrameId, Rc<ProgrammaticScrollAnimatorRegistry>>>,
+    root_user_animators: RefCell<Option<Rc<UserScrollAnimatorRegistry>>>,
+    frame_user_animators: RefCell<HashMap<InteractionFrameId, Rc<UserScrollAnimatorRegistry>>>,
     blocking_wheel_event_regions: RefCell<WheelEventRegionResolver>,
 }
 
@@ -61,6 +67,39 @@ impl ScrollingUnit {
 
     pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
         self.frame_animators.borrow_mut().remove(&frame);
+        self.frame_user_animators.borrow_mut().remove(&frame);
+    }
+
+    /// The frame's ScrollManager was (re)assembled for its current layout
+    /// viewport: its user ScrollAnimators start empty and replace the previous
+    /// view's. `None` names the root frame.
+    pub fn InstallUserScrollAnimators(
+        &self,
+        frame: Option<InteractionFrameId>,
+        animators: UserScrollAnimatorRegistry,
+    ) -> Rc<UserScrollAnimatorRegistry> {
+        let animators = Rc::new(animators);
+        match frame {
+            None => {
+                self.root_user_animators.replace(Some(animators.clone()));
+            }
+            Some(frame) => {
+                self.frame_user_animators
+                    .borrow_mut()
+                    .insert(frame, animators.clone());
+            }
+        }
+        animators
+    }
+
+    pub fn UserScrollAnimators(
+        &self,
+        frame: Option<InteractionFrameId>,
+    ) -> Option<Rc<UserScrollAnimatorRegistry>> {
+        match frame {
+            None => self.root_user_animators.borrow().clone(),
+            Some(frame) => self.frame_user_animators.borrow().get(&frame).cloned(),
+        }
     }
 
     /// The root frame's blocking wheel regions for the compositor's

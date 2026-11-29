@@ -1153,7 +1153,8 @@ impl interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatorSink
 struct PageInteractionScrollRuntime {
     owner: local_frame_scroll::InteractionScrollOwner,
     layout: Rc<dyn interaction::adapter::page_scroll_manager::PageLogicalScrollLayout>,
-    animators: interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatorRegistry,
+    /// This frame's ScrollAnimators, owned by the engine's ScrollingUnit.
+    animators: Rc<interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatorRegistry>,
 }
 
 impl PageInteractionScrollRuntime {
@@ -1162,14 +1163,23 @@ impl PageInteractionScrollRuntime {
         layout: Rc<dyn interaction::adapter::page_scroll_manager::PageLogicalScrollLayout>,
     ) -> Self {
         let sink = Rc::new(PageUserScrollAnimatorSink(owner.clone()));
+        let animators =
+            interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatorRegistry::new(
+                sink,
+                Arc::new(Default::default()),
+            );
+        let animators = match owner.Page() {
+            Some(page) => page
+                .interaction_engine
+                .Scrolling()
+                .InstallUserScrollAnimators(owner.FrameIdentity(), animators),
+            // A detached owner's runtime never runs; it keeps its own.
+            None => Rc::new(animators),
+        };
         Self {
             owner,
             layout,
-            animators:
-                interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatorRegistry::new(
-                    sink,
-                    Arc::new(Default::default()),
-                ),
+            animators,
         }
     }
 
