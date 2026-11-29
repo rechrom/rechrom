@@ -176,6 +176,28 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 | **E1** | Iteration build; run A2 and compare | |
 | **E2** | Fat-LTO Release; run A2; push | |
 
+### Why the "b" steps are large
+
+The adapter layer exists because no translated package depends on `dom`:
+each reaches the DOM through its own port traits, and `src/adapter/`
+implements them (396 impls).
+
+| Package | Port traits | Depends on `dom` | Lines |
+|---|---|---|---|
+| `interaction_event_dispatch` | 102 | no | 16,452 |
+| `interaction_hit_testing` | 76 | no | 11,929 |
+| `interaction_default` | 369 | no | 72,486 |
+| `interaction_scrolling` | 41 | no | 5,157 |
+
+Each "b" step therefore gives one package the `dom` dependency (an allowed
+upstream edge: `dom` depends on no interaction crate) and rewrites its Blink
+classes to hold DOM nodes as Blink's `Member<Node>` / `EventTarget`, deleting
+the port traits and their adapter impls. Order: `interaction_event_dispatch`
+(C3b), `interaction_hit_testing` (C2b), `interaction_scrolling` (C7b), then
+`interaction_default` with its split (C4b, C5b, C6b), then the facade's
+EventHandler managers (C8b).
+
+
 ### Page host methods today
 
 Page implements these traits for the engine today; the C steps remove them.
