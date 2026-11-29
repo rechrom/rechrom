@@ -1,18 +1,155 @@
-# `interaction` Chromium translation plan
+# `interaction`: InteractionEngine
 
-`interaction` is the source-aligned production interaction facade. Each
-Page retains one facade instance; the package retains its translated dispatch,
-default-action and input-manager state and borrows the live DOM/Layout/Paint
-owners needed by one transaction. Browser only routes those typed owners and
-the resulting `InteractionOutput`; it does not own a second interaction object
-graph. The former `interaction` crate was removed at the dependency cutover.
-Source-owner cutover is tracked by the code paths themselves. The obsolete
-node-id cursor entry and compatibility TextEditor/default-action path have been
-removed. Cursor selection has one resident Layout/Paint/EventHandler route;
-text editing uses the translated KeyboardEventManager/Editor/InputMethodController
-route over the retained Page editing owners.
+`interaction` is the Page-facing interaction engine. Each Page owns one
+`InteractionEngine`. Host input goes in as `InteractionMutation`; everything
+that leaves comes out as `InteractionOutputs` (effects, `DOMMutation`,
+`InteractionStateMutation`, compositor tasks). The one injected service is
+`DispatchHost`, because DOM event listeners run in the middle of dispatch.
 
-## Source baseline
+Inside, the engine is made of eight **units**. A unit is a real entity, not a
+folder:
+
+- it owns private state and guarantees invariants over it;
+- it keeps those invariants true while the DOM changes under it
+  (`◇ SynchronousMutationObserver` lifecycle);
+- it has one input trait (`…UnitInput`) whose methods are Chromium method
+  names, and it may call only the units its layer allows.
+
+Each unit holds translated Chromium classes. Those classes are unchanged
+translations at their Blink paths and call each other directly inside the unit.
+
+## Ownership and call graph
+
+```text
+LEGEND  ◆ Rechrom unit / class: owns and wires, no algorithms
+        ○ Chromium class: translated 1:1 at its Blink path
+        ◇ Chromium virtual interface or engine edge
+        ──▶ call through cx.units.<unit>.<method>    ┄┄▶ Chromium observer / virtual (upward)
+
+                         InteractionMutation                    InteractionOutputs
+                                 │                                      ▲
+╔════════════════════════ ◆ InteractionEngine (crate interaction) ══════╪═════════════════════════╗
+║   owns units by value · cx per call · fans DOM lifecycle out to all units                       ║
+║                                 │                                      │                         ║
+║  L1  ┌─────────────────── ◆ EventHandlingUnit ────────────────────┐   │                         ║
+║      │ queue · mouse · pointer capture · hover · touch · drag ·   │   │                         ║
+║      │ autoscroll                                                 │   │                         ║
+║      └───┬──────────────┬────────────┬──────────────┬─────────────┘   │                         ║
+║  L2  ┌───▼──────────┐ ┌─▼────────────┐ ┌──────────┐ ┌▼─────────────┐   │                         ║
+║      │◆DefaultActions│▶│ ◆ Editing    │▶│ ◆ Focus  │ │ ◆ Scrolling  │   │                         ║
+║      │ popup·activ.· │ │ selection·   │ │ focused· │ │ latch·chain· │   │                         ║
+║      │ validation·   │ │ editor·IME   │◀┄│ window·  │ │ registry     │   │                         ║
+║      │ submission    │ │ (◇FocusChangedObserver)    │ │              │   │                         ║
+║      └───┬───────────┘ └─┬────────────┘ └────┬─────┘ └──┬───────────┘   │                         ║
+║  L3  ┌───▼─────────────┐ ┌▼──────────────────▼┐ ┌───────▼──────────┐    │                         ║
+║      │ ◆ HitTesting    │ │ ◆ EventDispatch    │ │ ◆ Output         │────┘                         ║
+║      │ cache·generation│ │ in-flight stack    │ │ chrome/frame     │                              ║
+║      │ (leaf)          │ │ ─▶ ◇ DispatchHost  │ │ client · sink    │                              ║
+║      └─────────────────┘ │ ┄▶ DefaultActions  │ │ (leaf)           │                              ║
+║                          └────────────────────┘ └──────────────────┘                              ║
+║   all units ◇ SynchronousMutationObserver ◀── DOM lifecycle fan-out                              ║
+╚═══════════════════════════════════════════════════════════════════════════════════════════════════╝
+        ║ borrowed for one Advance only: DOM, Layout fragments, DispatchHost
+```
+
+Rules:
+
+1. `InteractionEngine` owns every unit by value; units never hold each other.
+2. A unit reaches another only through `cx.units` during a call.
+   `cx: &InteractionCx { units, turn: TurnScope { dom, layout, host } }`;
+   `TurnScope` is never stored.
+3. Layer 1 → 2 → 3. Inside layer 2 only DefaultActions → Editing → Focus;
+   Scrolling stands alone.
+4. Nothing calls up, except through a Chromium interface:
+   EventDispatch ┄▶ DefaultActions (`Node::DefaultEventHandler`, a Blink
+   virtual) and Focus ┄▶ Editing (`FocusChangedObserver`).
+5. Nothing leaves the engine except through `OutputUnit` → `InteractionOutputs`.
+6. Inside a unit, Chromium classes hold concrete `Rc<Class>` members (Blink's
+   `Member<>`). `dyn` appears only at unit inputs and at Chromium's own virtual
+   families (`InputType`, `SelectType`, `ScrollableArea`, `ChromeClient`,
+   `LocalFrameClient`, `GranularityStrategy`). No port traits, no closures, no
+   matching on tag strings.
+
+## Units
+
+| Unit (crate) | Layer | Owns | Guarantees | Input (Chromium names) | May call |
+|---|---|---|---|---|---|
+| `EventHandlingUnit` (`interaction_event_handling`) | L1 | `MainThreadEventQueue`; mouse state (position, button, click count, click node); pointer capture; hover node; touch and gesture sequence; `DragController`; `AutoscrollController` | one input event in flight; every press ends in release or cancel; hover and capture nodes are connected or None | `HandleInputEvent`, `QueueInputEvent`, `DispatchRafAlignedInput`, `DragEnded`, `AutoscrollTick` | all units |
+| `DefaultActionsUnit` (`interaction_default_actions`) | L2 | open `<select>` popup; activation in progress; shown validation message; form submission in progress (`FormController`) | at most one open popup; `PopupClosed` matches it; pre/run activation paired | `HasActivationBehavior`, `LegacyPreActivationBehavior`, `RunActivationBehavior`, `DefaultEventHandler`, `DidSelectPopupOption` | Editing, Focus, EventDispatch, Output |
+| `EditingUnit` (`interaction_editing`) | L2 | `FrameSelection`, `SelectionController`, `Editor` (undo, typing style), `InputMethodController` (composition) | selection is a valid range in the bound document; composition stays inside editable content; every edit leaves as `DOMMutation` with beforeinput/input | `HandleMousePress/Dragged/ReleaseEvent`, `HandleKeyboardEvent`, `InsertText`, `ExecuteCommand`, `SetComposition`, `CommitText`, `◇ FocusChangedObserver` | Focus, HitTesting, EventDispatch, Output |
+| `FocusUnit` (`interaction_focus`) | L2 | `FocusController`: focused element and frame, window active/focused, sequential navigation start, last focus type | focused element is focusable, connected and in the bound document, or None; blur precedes focus | `SetFocusedElement`, `AdvanceFocus`, `FocusedElement`, `SetActive`, `SetFocused` | EventDispatch, Output, `┄▶ FocusChangedObserver` |
+| `ScrollingUnit` (`interaction_scrolling`) | L2 | wheel latch; gesture scroll chain; `ScrollManager`, `MouseWheelEventManager`, `EventHandlerRegistry` | at most one active gesture scroll; registry counts match live listeners; one ack per compositor wheel | `HandleWheelEvent`, `HandleGestureScrollEvent`, `LogicalScroll`, `HasBlockingWheelListener` | HitTesting, EventDispatch, Output |
+| `EventDispatchUnit` (`interaction_event_dispatch`) | L3 | in-flight event stack and per-event dispatch flags (listener lists live on DOM EventTargets) | an event is never dispatched twice at once; listeners run only via `DispatchHost`; defaults run after listeners, in path order | `DispatchEvent`, `DispatchSimulatedClick` | `◇ DispatchHost`, `┄▶ DefaultActions` |
+| `HitTestingUnit` (`interaction_hit_testing`) | L3 | `HitTestCache` and its layout generation | read-only over Layout; results valid only for the current layout generation | `HitTestResultAtLocation`, `SelectCursor`, `PositionForPoint`, `AdjustTouchTarget` | none (leaf) |
+| `OutputUnit` (`interaction_output`) | L3 | `InteractionChromeClient` (◇ ChromeClient), `InteractionFrameClient` (◇ LocalFrameClient), `OutputSink` | empty at the start of every Advance; drained in emission order | `SetCursor`, `OpenPopupMenu`, `ShowValidationMessage`, `StartDragging`, `StartAutoscroll`, `BeginNavigation`, `SubmitForm`, `PushDOMMutation`, `PushStateMutation`, `PostToCompositor` | none (leaf) |
+
+`interaction_input` holds values only (the WebInputEvent family, `TimeTicks`,
+`MainThreadEventQueue` tasks) and the `OutputUnitInput` trait, so every unit
+can push output without depending on a higher crate.
+
+## Lifecycle
+
+```text
+  DOM change / document bind
+          │
+  InteractionEngine ──fan-out──▶ every unit: ◇ SynchronousMutationObserver
+          ├─ DidBindDocument(doc)      all units reset for doc
+          ├─ NodeWillBeRemoved(node)   EventHandling: drop hover/capture/click node
+          │                            Focus: blur if the focused element is inside
+          │                            Editing: move selection out of node
+          │                            Scrolling: drop latch inside node
+          │                            DefaultActions: close the popup of a removed <select>
+          │                            HitTesting: invalidate cache
+          ├─ DidChangeLayout(gen)      HitTesting: bump cache generation
+          └─ WillDetachDocument        all units drop node references
+```
+
+## Crates
+
+```text
+                          browser::Page
+                                │
+                         interaction (engine, mutation, outputs)
+                                │
+                  interaction_event_handling                                   L1
+          ┌──────────────┬──────┴────────┬────────────────┐
+ interaction_default_actions ─▶ interaction_editing ─▶ interaction_focus   interaction_scrolling   L2
+          └──────────────┴──────┬────────┴────────────────┴───────┘
+        ┌───────────────────────┼─────────────────────────┐
+ interaction_hit_testing  interaction_event_dispatch  interaction_output       L3
+        └───────────────────────┼─────────────────────────┘
+                         interaction_input                                   values
+```
+
+The crate edges are the call rules: an upward call does not compile.
+
+## Plan
+
+Each step is one coherent change, checked with one `cargo check`. The
+iteration build and a headless interaction matrix (click, typing, Tab focus,
+`<select>` popup, wheel scroll, drag selection, form validation, link
+navigation) run once at the end, then the fat-LTO Release build.
+
+| # | Step | Status |
+|---|---|---|
+| 1 | Write this design | done |
+| 2 | Crate layout: move the facade to `crates/interaction/interaction`; rename `interaction_hit_test` → `interaction_hit_testing`, `interaction_dispatch` → `interaction_event_dispatch`, `interaction_scroll` → `interaction_scrolling` | |
+| 3 | Edge: `InteractionMutation`, `InteractionOutputs`, `DispatchHost`; `OutputUnit` in `interaction_output`; Page `RouteInteractionEffects` replaces the Page host traits for cursor, chrome, select popup, validation, drag and autoscroll | |
+| 4 | `EventDispatchUnit` + `DefaultActionsUnit`: `NodeDefaultActions` implemented in the default-actions crate by matching the element class; delete `PageDispatchPorts`, `PageSimulatedClickPorts` and `page_default_event_handler` | |
+| 5 | Split `interaction_default` into `interaction_default_actions`, `interaction_editing`, `interaction_focus`; `FocusChangedObserver` is the Focus → Editing edge | |
+| 6 | `FocusUnit` + `EditingUnit`: absorb `page_focus_*`, `page_frame_selection`, `page_editing_*`, `page_input_method_*`, `resident_editing_positions` | |
+| 7 | `ScrollingUnit`: absorb `page_scroll_manager`, `page_main_thread_scroll`, `page_wheel_event_regions`, `page_pointer_scroll_controls` | |
+| 8 | `HitTestingUnit`: absorb `resident_hit_metadata`, `page_pointer_hit_test`, `page_cursor` | |
+| 9 | `EventHandlingUnit`: move `core/input` and `core/frame` to `interaction_event_handling`; replace the `Rc<dyn …Port>` members with concrete classes; absorb `page_event_handler_*` | |
+| 10 | Lifecycle fan-out (`SynchronousMutationObserver`); delete `src/adapter/` | |
+
+
+# Translation reference
+
+The sections below record the Chromium sources each package translates. They
+keep the current crate names until step 2 renames them.
+
+### Source baseline
 
 - Chromium checkout: `/Users/zhenghuaiyu/chromium/src`
 - Chromium revision: `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`
@@ -38,61 +175,8 @@ traits may change the number of Rust lines. They must not change source method
 order, lifecycle, state ownership, or algorithm branches. Rechrom adapters are
 kept in the package facade and are never mixed into translated source modules.
 
-## Package graph and directory shape
 
-```text
-interaction_input
-    ^
-    +-- interaction_dispatch
-    +-- interaction_default ----> interaction_dispatch
-    +-- interaction_scroll  ----> interaction_hit_test
-    +-- interaction_hit_test
-                  ^
-                  |
-            interaction
-```
-
-The root `interaction` crate is the Page-facing facade. Child crates do not
-call Page, Style, Layout, Paint, Compositor, or Renderer lifecycle methods.
-Hit testing and scrolling borrow the canonical resident Layout/Paint owners;
-they do not build a second document or fragment tree.
-
-```text
-crates/interaction/
-  Cargo.toml
-  README.md
-  src/
-    lib.rs
-    core/input/                         # translated orchestration managers
-    core/events/web_input_event_conversion.rs
-    adapter/                            # Rechrom-only boundary adapters
-  interaction_input/src/
-    public/common/input/
-    common/input/
-    platform/widget/input/
-  interaction_dispatch/src/
-    core/dom/events/
-    core/events/
-    core/input/
-  interaction_hit_test/src/
-    core/layout/
-    core/layout/svg/
-    core/paint/
-    core/page/
-  interaction_default/src/
-    core/page/
-    core/editing/
-    core/html/
-    core/html/forms/
-  interaction_scroll/src/
-    core/events/
-    core/frame/
-    core/input/
-    core/scroll/
-    core/paint/
-```
-
-## `interaction_input`
+### `interaction_input`
 
 Owns host-event values, coalescing rules, timestamps/phases, and frame-aligned
 main-thread admission. It has no DOM or rendering dependency.
@@ -126,7 +210,7 @@ redeclared without provenance:
 `web_gesture_event` and touch/drag platform events are follow-up translation
 scope beyond the initial facade contract.
 
-## `interaction_dispatch`
+### `interaction_dispatch`
 
 Owns DOM Event values, listener registration state, immutable dispatch paths,
 retargeting contexts, capture/target/bubble propagation, cancellation, and
@@ -165,7 +249,7 @@ Listener and dispatch modules:
 | `core/input/boundary_event_dispatcher.rs` | `core/input/boundary_event_dispatcher.{h,cc}` |
 | `core/input/event_handling_util.rs` | `core/input/event_handling_util.{h,cc}` |
 
-## `interaction_hit_test`
+### `interaction_hit_test`
 
 Owns hit-test request/location/result semantics and traversal decisions. It
 borrows Layout's resident fragments and Paint's canonical property/transform
@@ -201,7 +285,7 @@ Shared-source translated ranges, kept as modules with the same Chromium name:
 Any required non-hit-test painter code stays in `paint`; this crate calls it
 through borrowed canonical values rather than duplicating it.
 
-## `interaction_default`
+### `interaction_default`
 
 Owns focus transitions and source default actions for controls, activation,
 text editing, selection, and form submission.
@@ -257,7 +341,7 @@ action ranges. DOM storage, parsing, style, and shadow-tree ownership remain in
 their existing packages. Additional Chromium input types (date/time, color,
 file, image and picker families) are the first post-cutover expansion.
 
-## `interaction_scroll`
+### `interaction_scroll`
 
 Owns the Blink main-thread wheel path, blocking-listener region decisions,
 scroll chaining/default action, and typed scroll updates. Compositor scrolling
@@ -282,7 +366,7 @@ Shared-source translated ranges:
 `WheelEvent` itself lives in `interaction_dispatch`; the raw
 `WebMouseWheelEvent` lives in `interaction_input`.
 
-## Root `interaction` facade
+### Root `interaction` facade
 
 The facade translates the input managers that orchestrate the five stages and
 keeps Rechrom-only assembly in `src/adapter/`:
@@ -300,30 +384,7 @@ keeps Rechrom-only assembly in `src/adapter/`:
 `PaintFragmentCursor`, and output callbacks into the translated types. It does
 not reimplement source decisions.
 
-## Translation and cutover order
-
-1. **Scaffold:** create the six crates and source-shaped directories without
-   routing production traffic to them.
-2. **Input:** translate raw event values and coalescing/queue behavior.
-3. **Dispatch:** translate Event, listener/path state, propagation, and boundary
-   events.
-4. **Hit test:** translate query values first, then the resident-fragment
-   traversal ranges.
-5. **Default actions:** translate focus/editing foundations, then concrete
-   controls in activation dependency order.
-6. **Scroll:** translate wheel dispatch, listener regions, scroll-chain
-   selection, and typed offset results.
-7. **Facade:** translate the event managers and add only the minimal Rechrom
-   adapters needed to retain the current `InteractionOutput` contract.
-8. **Cutover:** point `browser` and other consumers at `interaction`, run the
-   existing interaction/browser checks once as a focused batch, and remove all
-   predecessor entry points so the facade has one production route.
-
-Compilation is performed at coherent package boundaries rather than after each
-source block. Browser-level verification is reserved for the integrated
-cutover unless a concrete intermediate failure requires it.
-
-## Progress report format
+### Progress report format
 
 Every implementation report uses source lines from the pinned revision:
 
