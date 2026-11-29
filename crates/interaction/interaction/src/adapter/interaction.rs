@@ -712,7 +712,7 @@ impl<'a> Interaction<'a> {
         };
         let targets = dispatch_state.Targets();
         let document = targets.DocumentOwner();
-        let selection = super::page_frame_selection::PageFrameSelection::new(
+        let selection = crate::editing_unit::frame_selection::PageFrameSelection::new(
             document.clone(),
             self.units.editing.selections.clone(),
             self.units.editing.editor.clone(),
@@ -879,7 +879,7 @@ impl<'a> Interaction<'a> {
     }
     pub fn FrameSelectionOwner(
         &self,
-    ) -> Option<Rc<super::page_frame_selection::PageFrameSelection>> {
+    ) -> Option<Rc<crate::editing_unit::frame_selection::PageFrameSelection>> {
         self.units.editing.FrameSelection()
     }
     /// ◆ EditingUnit: this frame's editing owners, which the unit registers
@@ -973,7 +973,7 @@ impl<'a> Interaction<'a> {
     /// DomSelection::toString uses the same resident text iterator as copy and
     /// editing commands, rather than walking a JavaScript-side Range model.
     pub fn DOMSelectionText(&self) -> Vec<u16> {
-        use super::page_frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R};
+        use crate::editing_unit::frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R};
         let Some(frame) = self.FrameSelectionOwner() else {
             return Vec::new();
         };

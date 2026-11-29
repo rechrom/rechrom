@@ -1446,11 +1446,11 @@ impl LocalFrame {
         let position = hit.Result().GetPosition().map(|position| position.Value());
         let layout = runtime.layout.borrow();
         let owner = runtime.document.borrow();
-        let selection = interaction::adapter::page_frame_selection::CurrentDOMSelectionForFocus(
+        let selection = interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
             &runtime.editing.selections,
         )?;
-        interaction::adapter::page_frame_selection::CaretSelectionForContentsHit(
+        interaction::editing_unit::frame_selection::CaretSelectionForContentsHit(
             owner.GetDocument(),
             layout.Output()?,
             selection,

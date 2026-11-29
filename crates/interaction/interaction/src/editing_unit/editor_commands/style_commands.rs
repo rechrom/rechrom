@@ -1,5 +1,5 @@
 //! Menu/key-binding style commands enter the retained Editor and ApplyStyle.
-use super::{EditorCommandError, EventDispatcher};
+use crate::adapter::page_event_dispatcher::{EditorCommandError, EventDispatcher};
 use interaction_editing::core::editing::commands::{
     editor_command_input_type::{CommandInputTypeContext, InputTypeFromCommandType},
     editor_command_table::{EditingCommandType, EditorCommandSource},
@@ -7,7 +7,7 @@ use interaction_editing::core::editing::commands::{
 };
 use interaction_event_dispatch::core::events::input_event::InputType as I;
 impl EventDispatcher<'_, '_> {
-    pub(super) fn ExecuteStyleCommand(
+    pub(crate) fn ExecuteStyleCommand(
         &self,
         command_type: EditingCommandType,
         value: &str,
@@ -26,15 +26,15 @@ impl EventDispatcher<'_, '_> {
                 return Ok(true);
             }
             if (source == EditorCommandSource::kMenuOrKeyBinding
-                && !super::super::page_input_method_controller::CanExecuteEditingCommand(self))
-                || !super::super::page_input_method_controller::PasteCanEditRichly(self)
+                && !crate::editing_unit::input_method_controller::CanExecuteEditingCommand(self))
+                || !crate::editing_unit::input_method_controller::PasteCanEditRichly(self)
             {
                 return Ok(false);
             }
             struct InputContext<'a, 'b, 'c>(&'a EventDispatcher<'b, 'c>);
             impl CommandInputTypeContext for InputContext<'_, '_, '_> {
                 fn CanEditRichly(&self) -> bool {
-                    super::super::page_input_method_controller::PasteCanEditRichly(self.0)
+                    crate::editing_unit::input_method_controller::PasteCanEditRichly(self.0)
                 }
                 fn VisibleSelectionIsRange(&self) -> bool {
                     self.0
@@ -71,7 +71,7 @@ impl EventDispatcher<'_, '_> {
                 return Ok(true);
             }
             self.FrameSelection().PrepareEditing();
-            super::super::page_input_method_controller::ExecuteStyleEditorCommand(
+            crate::editing_unit::input_method_controller::ExecuteStyleEditorCommand(
                 self, command, value,
             )
             .map_err(EditorCommandError::RequiredPort)

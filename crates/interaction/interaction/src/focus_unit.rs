@@ -45,10 +45,8 @@ use interaction_focus::{
 };
 use layout::editing::DOMSelection;
 
-use crate::adapter::{
-    page_event_dispatcher::EventDispatcher,
-    page_frame_selection::{PageFrameSelection, PageFrameSelectionHost},
-};
+use crate::adapter::page_event_dispatcher::EventDispatcher;
+use crate::editing_unit::frame_selection::{PageFrameSelection, PageFrameSelectionHost};
 use crate::editing_unit::editing_owners::{self, PageEditingOwners};
 use crate::ownership::InteractionDocument;
 

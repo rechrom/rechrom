@@ -178,7 +178,8 @@ impl SelectionControllerOwner<S> for PageMouseSelection<'_, '_, '_> {
             foundation::LayoutUnit::FromDoubleRound(p.0),
             foundation::LayoutUnit::FromDoubleRound(p.1),
         );
-        match self.gesture.frame.ContainsPoint(
+        match crate::event_handling_unit::operations::gesture_selection::ContainsPoint(
+            self.gesture.frame.clone(),
             self.gesture.dispatcher.document.clone(),
             self.geometry.clone(),
             settings,

@@ -303,7 +303,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         if rich || move_selection {
             if let Some((html, base)) = data.HTML() {
                 let target = dispatcher.targets.DocumentOwner();
-                if let Some(fragment)=crate::adapter::page_markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(frame.MarkupSanitizationHost().as_ref(),&target,&html,0,html.len(),&base).map_err(|_|"DragData HTML sanitization")? {return Ok(Some((Rc::new(fragment),false)));}
+                if let Some(fragment)=interaction_editing::core::editing::serializers::markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(frame.MarkupSanitizationHost().as_ref(),&target,&html,0,html.len(),&base).map_err(|_|"DragData HTML sanitization")? {return Ok(Some((Rc::new(fragment),false)));}
             }
             if rich && data.Contains("text/uri-list") {
                 if let Some(url) = data.URLs().first() {
@@ -370,7 +370,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         Ok(Some((Rc::new(fragment), true)))
     }
     pub(crate) fn BeginDragAndDropCommandGroup(&self) {
-        crate::adapter::page_input_method_controller::BeginDragCommandGroup(
+        crate::editing_unit::input_method_controller::BeginDragCommandGroup(
             self.source.pointer.dispatcher,
         );
     }
@@ -382,7 +382,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         let p = self.source.pointer;
         let frame = &p.dispatcher.frame_selection;
         let Some(target) =
-            crate::adapter::page_input_method_controller::PasteEventTarget(p.dispatcher, false)
+            crate::editing_unit::input_method_controller::PasteEventTarget(p.dispatcher, false)
         else {
             return Ok(true);
         };
@@ -401,7 +401,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             return Ok(true);
         }
         if allowed {
-            crate::adapter::page_input_method_controller::DeleteDraggedSelection(
+            crate::editing_unit::input_method_controller::DeleteDraggedSelection(
                 p.dispatcher,
                 smart,
             )?;
@@ -477,7 +477,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
                 .AsAny()
                 .downcast_ref::<interaction_editing::core::editing::serializers::selection_markup::RetainedFragment>()
                 .ok_or("DragData fragment owner mismatch")?;
-            crate::adapter::page_input_method_controller::ApplyDragReplacement(
+            crate::editing_unit::input_method_controller::ApplyDragReplacement(
                 p.dispatcher,
                 fragment,
                 smart,

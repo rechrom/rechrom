@@ -1,7 +1,7 @@
 //! Call-scoped TypingCommand deletion ports. Geometry is queried against the
 //! current resident owner; every elementary mutation is applied synchronously
 //! through the existing StructuralCommand and CompositeEditCommand undo owner.
-use super::super::super::page_frame_selection::{
+use crate::editing_unit::frame_selection::{
     TypingDeletionGeometryQuery as GeometryQuery, TypingDeletionGeometryResult as GeometryResult,
 };
 use super::*;
@@ -14,16 +14,10 @@ use interaction_editing::core::editing::{
         },
     },
     editor::EditorKillRingContext,
-    frame_selection::SelectionValue,
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
 };
 
-impl SelectionValue for ImeTypingSelection {
-    fn IsNone(&self) -> bool {
-        self.0.anchor.node_id.is_none()
-    }
-}
 impl Host<'_, '_, '_, '_> {
     fn DeletionGeometry(&self, query: GeometryQuery) -> EditResult<GeometryResult> {
         let settings = self
@@ -239,7 +233,7 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_, '_, '_> {
     }
 }
 
-pub(in crate::adapter::page_input_method_controller) fn Delete(
+pub(in crate::editing_unit::input_method_controller) fn Delete(
     commands: &PageCompositionCommands<'_, '_, '_>,
     granularity: TextGranularity,
     forward: bool,
@@ -275,7 +269,7 @@ pub(in crate::adapter::page_input_method_controller) fn Delete(
         )
 }
 
-pub(in crate::adapter::page_input_method_controller) fn DeleteRange(
+pub(in crate::editing_unit::input_method_controller) fn DeleteRange(
     commands: &PageCompositionCommands<'_, '_, '_>,
     forward: bool,
     kill_ring: bool,

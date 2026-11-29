@@ -31,7 +31,7 @@ impl ParagraphMoveHost for MovingParagraphHost<'_, '_, '_, '_, '_> {
             .SerializeParagraphForMove(selection, constraining_ancestor)
             .map_err(|_| EditingAborted)?;
         let sanitizer = self.host.Frame().MarkupSanitizationHost();
-        crate::adapter::page_markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(
+        interaction_editing::core::editing::serializers::markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(
             &*sanitizer, &self.context.dom.document, &markup, 0, markup.len(), "",
         ).map(|fragment| fragment.map(|fragment| fragment.root)).map_err(|_| EditingAborted)
     }

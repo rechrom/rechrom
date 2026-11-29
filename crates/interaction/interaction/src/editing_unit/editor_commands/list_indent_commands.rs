@@ -1,12 +1,12 @@
 //! EditorCommand execution into the live list/indent CompositeEditCommand.
-use super::{EditorCommandError, EventDispatcher};
+use crate::adapter::page_event_dispatcher::{EditorCommandError, EventDispatcher};
 use interaction_editing::core::editing::commands::{
     editor_command_table::{EditingCommandType as C, EditorCommandSource},
     indent_outdent_command::{IndentOutdentCommand, IndentType},
     insert_list_command::{InsertListCommand, ListType},
 };
 impl EventDispatcher<'_, '_> {
-    pub(super) fn ExecuteListIndentCommand(
+    pub(crate) fn ExecuteListIndentCommand(
         &self,
         command: C,
         source: EditorCommandSource,
@@ -20,8 +20,8 @@ impl EventDispatcher<'_, '_> {
         };
         Some((|| {
             if (source == EditorCommandSource::kMenuOrKeyBinding
-                && !super::super::page_input_method_controller::CanExecuteEditingCommand(self))
-                || !super::super::page_input_method_controller::PasteCanEditRichly(self)
+                && !crate::editing_unit::input_method_controller::CanExecuteEditingCommand(self))
+                || !crate::editing_unit::input_method_controller::PasteCanEditRichly(self)
             {
                 return Ok(false);
             }
@@ -36,7 +36,7 @@ impl EventDispatcher<'_, '_> {
                 return Ok(false);
             }
             self.FrameSelection().PrepareEditing();
-            super::super::page_input_method_controller::ExecuteListIndentEditorCommand(
+            crate::editing_unit::input_method_controller::ExecuteListIndentEditorCommand(
                 self, command, input_type,
             )
             .map_err(EditorCommandError::Aborted)

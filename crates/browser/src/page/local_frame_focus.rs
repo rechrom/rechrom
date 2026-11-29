@@ -468,7 +468,7 @@ impl FocusNavigationFramePort for ChildFocusServices {
 impl FrameFocusEmbedder for ChildFocusServices {
     fn FrameSelectionHost(
         &self,
-    ) -> Rc<dyn interaction::adapter::page_frame_selection::PageFrameSelectionHost> {
+    ) -> Rc<dyn interaction::editing_unit::frame_selection::PageFrameSelectionHost> {
         super::frame_selection_host::ResidentFrameSelectionHost::Child(
             &self.frame.upgrade().expect("retained Frame"),
             &self.runtime.upgrade().expect("retained Document"),
@@ -642,7 +642,7 @@ impl LocalFrame {
             let document = owner.GetDocumentMut();
             let target = if text_control {
                 let selection =
-                    interaction::adapter::page_frame_selection::CurrentDOMSelectionForFocus(
+                    interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
                         document,
                         &runtime.editing.selections,
                     );
@@ -698,7 +698,7 @@ impl interaction::editing::core::editing::frame_selection::FrameOwnerSelectionSo
     }
     fn SelectionIsRange(&self) -> bool {
         let owner = self.runtime.document.borrow();
-        interaction::adapter::page_frame_selection::CurrentDOMSelectionForFocus(
+        interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
             &self.runtime.editing.selections,
         )
@@ -717,7 +717,7 @@ impl interaction::editing::core::editing::frame_selection::FrameOwnerSelectionSo
         };
         let owner = self.runtime.document.borrow();
         let document = owner.GetDocument();
-        let selection = interaction::adapter::page_frame_selection::CurrentDOMSelectionForFocus(
+        let selection = interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
             document,
             &self.runtime.editing.selections,
         );

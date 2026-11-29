@@ -45,7 +45,7 @@ pub(super) use style_commands::ExecuteStyle;
 struct FrameEditingLifecycle {
     frame: std::rc::Weak<PageFrameSelection>,
     selections: Rc<SelectionState>,
-    markers: Option<super::super::super::page_frame_selection::CompositionMarkerOwner>,
+    markers: Option<crate::editing_unit::frame_selection::CompositionMarkerOwner>,
 }
 impl EditingDocumentLifecycle for FrameEditingLifecycle {
     fn HasFrame(&self) -> bool {
@@ -498,15 +498,7 @@ fn Context(
     let lifecycle = Rc::new(FrameEditingLifecycle {
         frame: frame.clone(),
         selections: host.commands.selection.selections.clone(),
-        markers: host
-            .commands
-            .selection
-            .editor
-            .ime_typing
-            .markers
-            .borrow()
-            .as_ref()
-            .map(|(_, owner)| owner.clone()),
+        markers: host.commands.selection.editor.ime_typing.CurrentMarkerOwner(),
     });
     StructuralCommand {
         dom: Rc::new(CommandDOM {

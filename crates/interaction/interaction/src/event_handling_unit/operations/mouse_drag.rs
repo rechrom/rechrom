@@ -386,7 +386,8 @@ impl DraggableNodeContext for PageMouseDrag<'_, '_, '_, '_> {
             return false;
         };
         let frame = &self.pointer.dispatcher.frame_selection;
-        match frame.ContainsPoint(
+        match crate::event_handling_unit::operations::gesture_selection::ContainsPoint(
+            frame.clone(),
             self.pointer.dispatcher.document.clone(),
             self.pointer.geometry.clone(),
             settings,

@@ -1,7 +1,7 @@
 //! ClipboardCommands' menu/keybinding ports borrow live selection and dispatch
 //! owners. Native clipboard bytes cross the host boundary only as values.
-use super::*;
-use crate::adapter::page_frame_selection::{CompositionTextQuery as Q, CompositionTextResult as V};
+use crate::adapter::page_event_dispatcher::*;
+use crate::editing_unit::frame_selection::{CompositionTextQuery as Q, CompositionTextResult as V};
 use interaction_editing::core::editing::commands::{
     clipboard_commands::{
         self as commands, ClipboardHtml, CopyCutCommands, PasteCommands, PrimaryClipboardSnapshot,
@@ -22,10 +22,10 @@ pub(crate) fn Execute(
 ) -> Option<Result<bool, &'static str>> {
     ExecuteFromSource(dispatcher, command, Source::kMenuOrKeyBinding)
 }
-pub(super) fn CanReadClipboard(dispatcher: &EventDispatcher<'_, '_>, source: Source) -> bool {
+pub(crate) fn CanReadClipboard(dispatcher: &EventDispatcher<'_, '_>, source: Source) -> bool {
     commands::CanReadClipboard(dispatcher.FrameSelection().ClipboardAccessPolicy(), source)
 }
-pub(super) fn CanWriteClipboard(dispatcher: &EventDispatcher<'_, '_>, source: Source) -> bool {
+pub(crate) fn CanWriteClipboard(dispatcher: &EventDispatcher<'_, '_>, source: Source) -> bool {
     let policy = dispatcher.FrameSelection().ClipboardAccessPolicy();
     if commands::CanWriteClipboard(policy, source, false) {
         return true;
@@ -42,7 +42,7 @@ pub(super) fn CanWriteClipboard(dispatcher: &EventDispatcher<'_, '_>, source: So
         .IsActive(dispatcher.EventClock().Now());
     commands::CanWriteClipboard(policy, source, active)
 }
-pub(super) fn IsEnabled(
+pub(crate) fn IsEnabled(
     dispatcher: &EventDispatcher<'_, '_>,
     function: EnabledFunction,
     source: Source,
@@ -73,7 +73,7 @@ pub(super) fn IsEnabled(
         _ => Ok(false),
     }
 }
-pub(super) fn ExecuteFromSource(
+pub(crate) fn ExecuteFromSource(
     dispatcher: &EventDispatcher<'_, '_>,
     command: F,
     source: Source,
@@ -207,7 +207,7 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
     }
     fn Target(&self) -> Option<EventTargetRef> {
         self.dispatcher.FrameSelection().PrepareEditing();
-        super::super::page_input_method_controller::PasteEventTarget(
+        crate::editing_unit::input_method_controller::PasteEventTarget(
             self.dispatcher,
             self.source == Source::kDom || self.Focus(),
         )
@@ -381,7 +381,7 @@ impl PasteCommands for ClipboardCommandsOwner<'_, '_, '_> {
         self.Focus()
     }
     fn CanEditRichly(&self) -> bool {
-        super::super::page_input_method_controller::PasteCanEditRichly(self.dispatcher)
+        crate::editing_unit::input_method_controller::PasteCanEditRichly(self.dispatcher)
     }
     fn DispatchBeforeInput(
         &self,
@@ -396,14 +396,14 @@ impl PasteCommands for ClipboardCommandsOwner<'_, '_, '_> {
         self.ActiveEditContext()
     }
     fn PasteFromClipboard(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<(), Self::Error> {
-        super::super::page_input_method_controller::PasteFromClipboard(
+        crate::editing_unit::input_method_controller::PasteFromClipboard(
             self.dispatcher,
             snapshot,
             self.transfer.borrow_mut().take(),
         )
     }
     fn PasteAsPlainText(&self, snapshot: &PrimaryClipboardSnapshot) -> Result<(), Self::Error> {
-        super::super::page_input_method_controller::PastePlainText(self.dispatcher, snapshot)
+        crate::editing_unit::input_method_controller::PastePlainText(self.dispatcher, snapshot)
     }
 }
 impl CopyCutCommands for ClipboardCommandsOwner<'_, '_, '_> {
@@ -502,7 +502,7 @@ impl CopyCutCommands for ClipboardCommandsOwner<'_, '_, '_> {
         self.ActiveEditContext()
     }
     fn DeleteSelection(&self) -> Result<(), Self::Error> {
-        super::super::page_input_method_controller::DeleteCutSelection(
+        crate::editing_unit::input_method_controller::DeleteCutSelection(
             self.dispatcher,
             self.Smart(),
         )

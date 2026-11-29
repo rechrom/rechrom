@@ -5,8 +5,8 @@ use interaction_editing::core::editing::editing_position_context::{
     CompositionTextQuery, CompositionTextResult, SelectionGeometryQuery as Query,
     SelectionGeometryResult as Value,
 };
+use crate::editing_unit::frame_selection::PageFrameSelection;
 use crate::adapter::{
-    page_frame_selection::PageFrameSelection,
     page_pointer_hit_test::{InteractionTextSettings, PagePointerGeometry, PointerHitResult},
 };
 use interaction_editing::core::editing::{
@@ -137,7 +137,7 @@ pub enum GestureSelectionError {
 
 /// FrameSelection::Contains uses the existing SelectionEditor endpoints and
 /// a second native read-only active hit test, exactly at the source query.
-pub(crate) fn ContainsPoint(
+pub fn ContainsPoint(
     frame: Rc<PageFrameSelection>,
     document: InteractionDocument,
     geometry: Rc<dyn PagePointerGeometry>,
@@ -145,7 +145,7 @@ pub(crate) fn ContainsPoint(
     point: foundation::PhysicalOffset,
     has_layout_view: bool,
 ) -> Result<bool, GestureSelectionError> {
-    use crate::adapter::page_frame_selection::FrameSelectionValue;
+    use crate::editing_unit::frame_selection::FrameSelectionValue;
     use interaction_editing::core::editing::frame_selection::SelectionContainmentSource;
     struct Source {
         frame: Rc<PageFrameSelection>,

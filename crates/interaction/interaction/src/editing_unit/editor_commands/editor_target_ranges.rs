@@ -1,6 +1,6 @@
 //! DOM ownership adapter for InputEvent's source StaticRange -> Range ->
 //! StaticRange lifecycle. Geometry remains in the resident editing query.
-use super::{EditorCommandError, EventDispatcher};
+use crate::adapter::page_event_dispatcher::{EditorCommandError, EventDispatcher};
 use crate::ownership::InteractionDocument;
 use dom::{DOMRangeHandle, DOMStaticRange};
 use interaction_event_dispatch::core::events::input_event_range::{
@@ -111,7 +111,7 @@ pub fn StaticRangeForInputEvent(
     }))
 }
 impl EventDispatcher<'_, '_> {
-    pub(super) fn EditorCommandTargetRanges(
+    pub(crate) fn EditorCommandTargetRanges(
         &self,
         command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
@@ -145,7 +145,7 @@ impl EventDispatcher<'_, '_> {
         target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
         prepared: bool,
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
-        use crate::adapter::page_frame_selection::{CompositionTextQuery, CompositionTextResult};
+        use crate::editing_unit::frame_selection::{CompositionTextQuery, CompositionTextResult};
         use interaction_editing::core::editing::commands::editor_command_input_type::DeletionTargetGranularity;
         let Some(node) = target.NodeId() else {
             return Ok(None);

@@ -72,7 +72,7 @@ impl<'a, 'listener, 'frame> PageMouseSelectionServicesOwner<'a, 'listener, 'fram
     pub(crate) fn Controls(&self) -> Rc<PagePointerScrollControlOwners> {
         self.controls.clone()
     }
-    fn Frame(&self) -> &crate::adapter::page_frame_selection::PageFrameSelection {
+    fn Frame(&self) -> &crate::editing_unit::frame_selection::PageFrameSelection {
         &self.dispatcher.frame_selection
     }
     fn Fault(&self, leaf: &'static str) {
@@ -441,7 +441,7 @@ impl EventDispatcher<'_, '_> {
         match_style: bool,
         transfer: Option<Rc<DataTransfer>>,
     ) -> Result<(), &'static str> {
-        crate::adapter::page_input_method_controller::ApplyPasteReplacement(
+        crate::editing_unit::input_method_controller::ApplyPasteReplacement(
             self,
             self.document.clone(),
             self.units.editing.editor.clone(),

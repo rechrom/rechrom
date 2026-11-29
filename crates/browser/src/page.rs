@@ -1672,7 +1672,7 @@ impl PageMouseFrameGeometry {
         state: &PageState,
     ) -> Option<layout::editing::DOMSelection> {
         let owner = state.document.borrow();
-        interaction::adapter::page_frame_selection::CurrentDOMSelectionForFocus(
+        interaction::editing_unit::frame_selection::CurrentDOMSelectionForFocus(
             owner.GetDocument(),
             &state.layout_editing.selections,
         )
@@ -1703,7 +1703,7 @@ impl PageMouseFrameGeometry {
 impl interaction::focus_unit::FrameFocusEmbedder for PageMouseFrameGeometry {
     fn FrameSelectionHost(
         &self,
-    ) -> Rc<dyn interaction::adapter::page_frame_selection::PageFrameSelectionHost> {
+    ) -> Rc<dyn interaction::editing_unit::frame_selection::PageFrameSelectionHost> {
         frame_selection_host::ResidentFrameSelectionHost::Root(self.0.clone())
     }
 
@@ -6686,7 +6686,7 @@ impl Page {
             self.state.EnsureLayoutOutput();
             let layout = self.state.layout_engine.borrow();
             let document = self.state.document.borrow();
-            interaction::adapter::page_frame_selection::DragCaretForSelection(
+            interaction::editing_unit::frame_selection::DragCaretForSelection(
                 document.GetDocument(),
                 layout.Output()?,
                 Some(selection),

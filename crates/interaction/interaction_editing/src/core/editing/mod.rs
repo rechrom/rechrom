@@ -65,4 +65,7 @@ pub mod editing_utilities;
 
 pub mod editing_position_context;
 
+pub mod editing_owners;
+pub mod local_frame_selection;
+
 pub mod visible_units_paragraph;
