@@ -17,7 +17,7 @@ use super::event_handler::{
     gesture::UnboundedGestureTarget, EventHandlerFrame, EventHandlerTurn, HitTestResult as Hit,
     MouseEventWithHitTestResults, NodeRef,
 };
-use super::gesture_manager::GestureEventWithHitTestResults;
+use super::gesture_manager::{GestureEventWithHitTestResults, GestureManagerState};
 use super::keyboard_event_manager::KeyboardEventManagerState;
 use super::mouse_event_manager::MouseEventManagerState;
 use super::touch_adjustment::{NodeRef as AdjustmentNode, TouchAdjustmentCandidateType};
@@ -41,6 +41,7 @@ pub struct EventHandlerManagerStates {
     pub selection: Rc<SelectionControllerState>,
     pub mouse: Rc<MouseEventManagerState>,
     pub keyboard: Rc<KeyboardEventManagerState>,
+    pub gesture: Rc<GestureManagerState>,
 }
 
 /// EventHandler's manager members, constructed once per frame
@@ -62,11 +63,12 @@ impl EventHandlerManagers {
         Self {
             selection_controller: Rc::new(FrameSelectionController {
                 frame_: frame.clone(),
-                state_: states.selection,
+                state_: states.selection.clone(),
             }),
             mouse_event_manager: Rc::new(FrameMouseEventManager {
                 frame_: frame.clone(),
                 state_: states.mouse,
+                selection_: states.selection.clone(),
             }),
             keyboard_event_manager: Rc::new(FrameKeyboardEventManager {
                 frame_: frame.clone(),
@@ -77,6 +79,7 @@ impl EventHandlerManagers {
             }),
             gesture_manager: Rc::new(FrameGestureManager {
                 frame_: frame.clone(),
+                state_: states.gesture,
             }),
             gesture_targeting: Rc::new(FrameGestureTargeting { frame_: frame }),
         }
@@ -92,6 +95,10 @@ pub struct FrameSelectionController {
 pub struct FrameMouseEventManager {
     frame_: Rc<()>,
     state_: Rc<MouseEventManagerState>,
+    /// The frame EventHandler's SelectionController state, which
+    /// MouseEventManager reaches as frame_->GetEventHandler().
+    /// GetSelectionController() (mouse_event_manager.cc:1256-1263).
+    selection_: Rc<SelectionControllerState>,
 }
 /// Blink's KeyboardEventManager member of EventHandler (keyboard_event_manager_).
 pub struct FrameKeyboardEventManager {
@@ -106,6 +113,7 @@ pub struct FramePointerEventManager {
 /// Blink's GestureManager member of EventHandler (gesture_manager_).
 pub struct FrameGestureManager {
     frame_: Rc<()>,
+    state_: Rc<GestureManagerState>,
 }
 /// EventHandler's gesture-targeting leaves for one frame.
 pub struct FrameGestureTargeting {
@@ -145,24 +153,16 @@ pub trait MouseEventManagerDispatch<'scope> {
     fn HandleMousePressEventUpdateStates(&self, event: &WebMouseEvent);
     fn SetMousePressNode(&self, node: NodeRef);
     fn MousePressNode(&self) -> Option<NodeRef>;
-    fn SetClickCount(&self, count: i32);
     fn SetMouseDownElement(&self, node: Option<NodeRef>);
-    fn InvalidateClick(&self);
     fn HandleMouseFocus(&self, result: &Hit, capabilities: &InputDeviceCapabilitiesRef) -> WebInputEventResult;
     fn HandleMousePressEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult;
-    fn SetLastKnownMousePosition(&self, event: &WebMouseEvent);
     fn HandleSvgPanIfNeeded(&self, release: bool);
-    fn ClearDragHeuristicState(&self);
     fn HandleMouseDraggedEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult;
-    fn ReleaseMousePress(&self);
     fn HandleMouseReleaseEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult;
-    fn HandleMouseReleaseEventUpdateStates(&self);
     fn SetElementUnderMouseAndDispatchMouseUp(&self, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult;
     fn GetElementUnderMouse(&self) -> Option<NodeRef>;
-    fn SetMouseDownMayStartAutoscroll(&self);
     fn RecomputeMouseHoverStateIfNeeded(&self);
     fn MarkHoverStateDirty(&self);
-    fn SetLastMousePositionAsUnknown(&self);
     fn DispatchContextMenuEvent(&self, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult;
 }
 
@@ -205,11 +205,8 @@ pub trait PointerEventManagerDispatch<'scope> {
 pub trait GestureManagerDispatch<'scope> {
     fn HandleTouchDragEnd(&self, event: &WebMouseEvent, operation_is_none: bool);
     fn GetPointerIdFromWebGestureEvent(&self, event: &WebGestureEvent) -> i32;
-    fn Clear(&self);
     fn GetHitTypeForGestureType(&self, event_type: Type) -> u32;
     fn HandleGestureEventInFrame(&self, event: &GestureEventWithHitTestResults<Hit>) -> WebInputEventResult;
-    fn GestureContextMenuDeferred(&self) -> bool;
-    fn ResetLongTapContextMenuStates(&self);
 }
 
 /// The frame dispatcher's operations for EventHandler's gesture-targeting leaves.
@@ -281,14 +278,16 @@ impl FrameMouseEventManager {
     pub fn MousePressed<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
         self.state_.MousePressed()
     }
-    pub fn SetClickCount<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, count: i32) {
-        MouseEventManagerDispatch::SetClickCount(&*turn.Dispatcher(&self.frame_), count)
+    // Source: mouse_event_manager.cc:1290-1292
+    pub fn SetClickCount<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, count: i32) {
+        self.state_.SetClickCount(count)
     }
     pub fn SetMouseDownElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: Option<NodeRef>) {
         MouseEventManagerDispatch::SetMouseDownElement(&*turn.Dispatcher(&self.frame_), node)
     }
-    pub fn InvalidateClick<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        MouseEventManagerDispatch::InvalidateClick(&*turn.Dispatcher(&self.frame_))
+    // Source: mouse_event_manager.cc:1265-1268
+    pub fn InvalidateClick<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
+        self.state_.InvalidateClick()
     }
     pub fn HandleMouseFocus<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit, capabilities: &InputDeviceCapabilitiesRef) -> WebInputEventResult {
         MouseEventManagerDispatch::HandleMouseFocus(&*turn.Dispatcher(&self.frame_), result, capabilities)
@@ -296,26 +295,32 @@ impl FrameMouseEventManager {
     pub fn HandleMousePressEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         MouseEventManagerDispatch::HandleMousePressEvent(&*turn.Dispatcher(&self.frame_), event)
     }
-    pub fn SetLastKnownMousePosition<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent) {
-        MouseEventManagerDispatch::SetLastKnownMousePosition(&*turn.Dispatcher(&self.frame_), event)
+    // Source: mouse_event_manager.cc:671-678
+    pub fn SetLastKnownMousePosition<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent) {
+        self.state_.SetLastKnownMousePosition(event)
     }
     pub fn HandleSvgPanIfNeeded<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, release: bool) {
         MouseEventManagerDispatch::HandleSvgPanIfNeeded(&*turn.Dispatcher(&self.frame_), release)
     }
-    pub fn ClearDragHeuristicState<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        MouseEventManagerDispatch::ClearDragHeuristicState(&*turn.Dispatcher(&self.frame_))
+    // Source: mouse_event_manager.cc:1248-1254
+    pub fn ClearDragHeuristicState<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
+        self.state_.ClearDragHeuristicState()
     }
     pub fn HandleMouseDraggedEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         MouseEventManagerDispatch::HandleMouseDraggedEvent(&*turn.Dispatcher(&self.frame_), event)
     }
-    pub fn ReleaseMousePress<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        MouseEventManagerDispatch::ReleaseMousePress(&*turn.Dispatcher(&self.frame_))
+    // Source: mouse_event_manager.cc:1274-1276
+    pub fn ReleaseMousePress<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
+        self.state_.ReleaseMousePress()
     }
     pub fn HandleMouseReleaseEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         MouseEventManagerDispatch::HandleMouseReleaseEvent(&*turn.Dispatcher(&self.frame_), event)
     }
-    pub fn HandleMouseReleaseEventUpdateStates<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        MouseEventManagerDispatch::HandleMouseReleaseEventUpdateStates(&*turn.Dispatcher(&self.frame_))
+    // Source: mouse_event_manager.cc:1256-1263
+    pub fn HandleMouseReleaseEventUpdateStates<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
+        self.state_.ClearDragHeuristicState();
+        self.state_.InvalidateClick();
+        self.selection_.SetMouseDownMayStartSelect(false);
     }
     pub fn SetElementUnderMouseAndDispatchMouseUp<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult {
         MouseEventManagerDispatch::SetElementUnderMouseAndDispatchMouseUp(&*turn.Dispatcher(&self.frame_), target, event)
@@ -326,8 +331,9 @@ impl FrameMouseEventManager {
     pub fn MouseDownMayStartDrag<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
         self.state_.MouseDownMayStartDrag()
     }
-    pub fn SetMouseDownMayStartAutoscroll<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        MouseEventManagerDispatch::SetMouseDownMayStartAutoscroll(&*turn.Dispatcher(&self.frame_))
+    // Source: mouse_event_manager.h:155-157
+    pub fn SetMouseDownMayStartAutoscroll<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
+        self.state_.SetMouseDownMayStartAutoscroll()
     }
     pub fn RecomputeMouseHoverStateIfNeeded<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
         MouseEventManagerDispatch::RecomputeMouseHoverStateIfNeeded(&*turn.Dispatcher(&self.frame_))
@@ -338,8 +344,9 @@ impl FrameMouseEventManager {
     pub fn IsMousePositionUnknown<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
         self.state_.IsMousePositionUnknown()
     }
-    pub fn SetLastMousePositionAsUnknown<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        MouseEventManagerDispatch::SetLastMousePositionAsUnknown(&*turn.Dispatcher(&self.frame_))
+    // Source: mouse_event_manager.cc:680-682
+    pub fn SetLastMousePositionAsUnknown<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
+        self.state_.SetLastMousePositionAsUnknown()
     }
     pub fn LastKnownMousePositionInViewport<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> HitTestLocation {
         HitTestLocation::FromPointF(self.state_.LastKnownMousePositionInViewport())
@@ -449,8 +456,9 @@ impl FrameGestureManager {
     pub fn GetPointerIdFromWebGestureEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebGestureEvent) -> i32 {
         GestureManagerDispatch::GetPointerIdFromWebGestureEvent(&*turn.Dispatcher(&self.frame_), event)
     }
-    pub fn Clear<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        GestureManagerDispatch::Clear(&*turn.Dispatcher(&self.frame_))
+    // Source: gesture_manager.cc GestureManager::Clear
+    pub fn Clear<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
+        self.state_.Clear()
     }
     pub fn GetHitTypeForGestureType<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event_type: Type) -> u32 {
         GestureManagerDispatch::GetHitTypeForGestureType(&*turn.Dispatcher(&self.frame_), event_type)
@@ -458,11 +466,13 @@ impl FrameGestureManager {
     pub fn HandleGestureEventInFrame<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &GestureEventWithHitTestResults<Hit>) -> WebInputEventResult {
         GestureManagerDispatch::HandleGestureEventInFrame(&*turn.Dispatcher(&self.frame_), event)
     }
-    pub fn GestureContextMenuDeferred<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        GestureManagerDispatch::GestureContextMenuDeferred(&*turn.Dispatcher(&self.frame_))
+    // Source: gesture_manager.h GestureContextMenuDeferred
+    pub fn GestureContextMenuDeferred<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
+        self.state_.GestureContextMenuDeferred()
     }
-    pub fn ResetLongTapContextMenuStates<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        GestureManagerDispatch::ResetLongTapContextMenuStates(&*turn.Dispatcher(&self.frame_))
+    // Source: gesture_manager.cc GestureManager::ResetLongTapContextMenuStates
+    pub fn ResetLongTapContextMenuStates<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
+        self.state_.ResetLongTapContextMenuStates()
     }
 }
 

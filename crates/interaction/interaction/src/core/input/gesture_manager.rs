@@ -213,6 +213,15 @@ impl Default for GestureManagerState {
     }
 }
 impl GestureManagerState {
+    pub fn ResetLongTapContextMenuStates(&self) {
+        self.gesture_context_menu_deferred_.set(false);
+        self.long_press_position_in_root_frame_
+            .set(PointF::default());
+        self.drag_in_progress_.set(false);
+    }
+    pub fn GestureContextMenuDeferred(&self) -> bool {
+        self.gesture_context_menu_deferred_.get()
+    }
     pub fn Clear(&self) {
         self.suppress_mouse_events_from_gestures_.set(false);
         self.suppress_selection_on_repeated_tap_down_.set(false);
@@ -276,10 +285,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
         self.state.Clear();
     }
     pub fn ResetLongTapContextMenuStates(&self) {
-        self.gesture_context_menu_deferred_.set(false);
-        self.long_press_position_in_root_frame_
-            .set(PointF::default());
-        self.drag_in_progress_.set(false);
+        self.state.ResetLongTapContextMenuStates();
     }
     pub fn FocusedFrameChanged(&self) {
         self.lost_focus_during_drag_
@@ -289,7 +295,7 @@ impl<'a, R: GestureHitResult + 'static, S: ?Sized + 'static> GestureManager<'a, 
         GetHitTypeForGestureType(event_type, self.frame_.ActiveElementExists())
     }
     pub fn GestureContextMenuDeferred(&self) -> bool {
-        self.gesture_context_menu_deferred_.get()
+        self.state.GestureContextMenuDeferred()
     }
     pub fn HandleGestureEventInFrame(
         &self,

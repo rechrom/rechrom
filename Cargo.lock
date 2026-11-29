@@ -2200,8 +2200,12 @@ dependencies = [
  "dom",
  "font_engine",
  "foundation",
+ "html",
  "interaction_event_dispatch",
+ "interaction_hit_testing",
  "interaction_input",
+ "layout",
+ "layout_style",
 ]
 
 [[package]]

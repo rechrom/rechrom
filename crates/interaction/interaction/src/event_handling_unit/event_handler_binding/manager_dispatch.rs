@@ -112,14 +112,8 @@ impl<'scope> MouseEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn MousePressNode(&self) -> Option<NodeRef> {
         self.operations.mouse_event_manager.MousePressNode(&*self.registry)
     }
-    fn SetClickCount(&self, count: i32) {
-        self.operations.mouse_event_manager.SetClickCount(&*self.registry, count)
-    }
     fn SetMouseDownElement(&self, node: Option<NodeRef>) {
         self.operations.mouse_event_manager.SetMouseDownElement(&*self.registry, node)
-    }
-    fn InvalidateClick(&self) {
-        self.operations.mouse_event_manager.InvalidateClick(&*self.registry)
     }
     fn HandleMouseFocus(&self, result: &Hit, capabilities: &InputDeviceCapabilitiesRef) -> WebInputEventResult {
         self.operations.mouse_event_manager.HandleMouseFocus(&*self.registry, result, capabilities)
@@ -127,26 +121,14 @@ impl<'scope> MouseEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn HandleMousePressEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         self.operations.mouse_event_manager.HandleMousePressEvent(&*self.registry, event)
     }
-    fn SetLastKnownMousePosition(&self, event: &WebMouseEvent) {
-        self.operations.mouse_event_manager.SetLastKnownMousePosition(&*self.registry, event)
-    }
     fn HandleSvgPanIfNeeded(&self, release: bool) {
         self.operations.mouse_event_manager.HandleSvgPanIfNeeded(&*self.registry, release)
-    }
-    fn ClearDragHeuristicState(&self) {
-        self.operations.mouse_event_manager.ClearDragHeuristicState(&*self.registry)
     }
     fn HandleMouseDraggedEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         self.operations.mouse_event_manager.HandleMouseDraggedEvent(&*self.registry, event)
     }
-    fn ReleaseMousePress(&self) {
-        self.operations.mouse_event_manager.ReleaseMousePress(&*self.registry)
-    }
     fn HandleMouseReleaseEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         self.operations.mouse_event_manager.HandleMouseReleaseEvent(&*self.registry, event)
-    }
-    fn HandleMouseReleaseEventUpdateStates(&self) {
-        self.operations.mouse_event_manager.HandleMouseReleaseEventUpdateStates(&*self.registry)
     }
     fn SetElementUnderMouseAndDispatchMouseUp(&self, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult {
         self.operations.mouse_event_manager.SetElementUnderMouseAndDispatchMouseUp(&*self.registry, target, event)
@@ -154,17 +136,11 @@ impl<'scope> MouseEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn GetElementUnderMouse(&self) -> Option<NodeRef> {
         self.operations.mouse_event_manager.GetElementUnderMouse(&*self.registry)
     }
-    fn SetMouseDownMayStartAutoscroll(&self) {
-        self.operations.mouse_event_manager.SetMouseDownMayStartAutoscroll(&*self.registry)
-    }
     fn RecomputeMouseHoverStateIfNeeded(&self) {
         self.operations.mouse_event_manager.RecomputeMouseHoverStateIfNeeded(&*self.registry)
     }
     fn MarkHoverStateDirty(&self) {
         self.operations.mouse_event_manager.MarkHoverStateDirty(&*self.registry)
-    }
-    fn SetLastMousePositionAsUnknown(&self) {
-        self.operations.mouse_event_manager.SetLastMousePositionAsUnknown(&*self.registry)
     }
     fn DispatchContextMenuEvent(&self, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult {
         self.operations.mouse_event_manager.DispatchContextMenuEvent(&*self.registry, target, event)
@@ -265,20 +241,11 @@ impl<'scope> GestureManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn GetPointerIdFromWebGestureEvent(&self, event: &WebGestureEvent) -> i32 {
         self.operations.gesture_manager.GetPointerIdFromWebGestureEvent(&*self.registry, event)
     }
-    fn Clear(&self) {
-        self.operations.gesture_manager.Clear(&*self.registry)
-    }
     fn GetHitTypeForGestureType(&self, event_type: Type) -> u32 {
         self.operations.gesture_manager.GetHitTypeForGestureType(&*self.registry, event_type)
     }
     fn HandleGestureEventInFrame(&self, event: &GestureEventWithHitTestResults<Hit>) -> WebInputEventResult {
         self.operations.gesture_manager.HandleGestureEventInFrame(&*self.registry, event)
-    }
-    fn GestureContextMenuDeferred(&self) -> bool {
-        self.operations.gesture_manager.GestureContextMenuDeferred(&*self.registry)
-    }
-    fn ResetLongTapContextMenuStates(&self) {
-        self.operations.gesture_manager.ResetLongTapContextMenuStates(&*self.registry)
     }
 }
 

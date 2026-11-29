@@ -507,25 +507,11 @@ impl PageMouseEventManagerOperations {
         let c = self.0.Call(turn);
         c.Node(c.owners.mouse.MousePressNode())
     }
-    pub fn SetClickCount<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, count: i32) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.owners.mouse.SetClickCount(count);
-            Ok(())
-        });
-    }
     pub fn SetMouseDownElement<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: Option<NodeRef>) {
         let c = self.0.Call(turn);
         let target = node.as_ref().and_then(|n| c.Target(n));
         c.Run((), || {
             c.owners.mouse.SetMouseDownElement(target.as_ref());
-            Ok(())
-        });
-    }
-    pub fn InvalidateClick<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.owners.mouse.InvalidateClick();
             Ok(())
         });
     }
@@ -596,25 +582,11 @@ impl PageMouseEventManagerOperations {
                 .Press(&event.event, &event.location, &event.result)
         })
     }
-    pub fn SetLastKnownMousePosition<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebMouseEvent) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.owners.mouse.SetLastKnownMousePosition(event);
-            Ok(())
-        });
-    }
     pub fn HandleSvgPanIfNeeded<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, release: bool) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.Mouse()
                 .HandleSvgPanIfNeeded(&c.view, release);
-            Ok(())
-        });
-    }
-    pub fn ClearDragHeuristicState<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.owners.mouse.ClearDragHeuristicState();
             Ok(())
         });
     }
@@ -629,13 +601,6 @@ impl PageMouseEventManagerOperations {
                 .Drag(&event.event, &event.location, &event.result)
         })
     }
-    pub fn ReleaseMousePress<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.owners.mouse.ReleaseMousePress();
-            Ok(())
-        });
-    }
     pub fn HandleMouseReleaseEvent<'scope>(
         &self,
         turn: &dyn PageEventHandlerFrameRegistry<'scope>,
@@ -646,13 +611,6 @@ impl PageMouseEventManagerOperations {
             c.Defaults()
                 .Release(&event.event, &event.location, &event.result)
         })
-    }
-    pub fn HandleMouseReleaseEventUpdateStates<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.owners.HandleMouseReleaseEventUpdateStates();
-            Ok(())
-        });
     }
     pub fn SetElementUnderMouseAndDispatchMouseUp<'scope>(
         &self,
@@ -678,13 +636,6 @@ impl PageMouseEventManagerOperations {
         let c = self.0.Call(turn);
         c.Node(c.owners.mouse.GetElementUnderMouse())
     }
-    pub fn SetMouseDownMayStartAutoscroll<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.owners.mouse.SetMouseDownMayStartAutoscroll();
-            Ok(())
-        });
-    }
     pub fn RecomputeMouseHoverStateIfNeeded<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithPointer((), |_, pointer| {
@@ -702,13 +653,6 @@ impl PageMouseEventManagerOperations {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.Mouse().MarkHoverStateDirty(&c.view);
-            Ok(())
-        });
-    }
-    pub fn SetLastMousePositionAsUnknown<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            c.owners.mouse.SetLastMousePositionAsUnknown();
             Ok(())
         });
     }
@@ -756,10 +700,6 @@ impl PageGestureManagerOperations {
             manager.GetPointerIdFromWebGestureEvent(event)
         })
     }
-    pub fn Clear<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.WithGesture((), |manager, _| manager.Clear());
-    }
     pub fn GetHitTypeForGestureType<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event_type: Type) -> u32 {
         let c = self.0.Call(turn);
         c.WithGesture(0, |manager, _| manager.GetHitTypeForGestureType(event_type))
@@ -783,13 +723,5 @@ impl PageGestureManagerOperations {
                 },
             })
         })
-    }
-    pub fn GestureContextMenuDeferred<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> bool {
-        let c = self.0.Call(turn);
-        c.WithGesture(false, |manager, _| manager.GestureContextMenuDeferred())
-    }
-    pub fn ResetLongTapContextMenuStates<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
-        let c = self.0.Call(turn);
-        c.WithGesture((), |manager, _| manager.ResetLongTapContextMenuStates());
     }
 }

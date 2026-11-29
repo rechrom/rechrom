@@ -129,6 +129,7 @@ impl FrameEventHandling {
                         selection: self.source_input.selection.clone(),
                         mouse: self.source_input.mouse.clone(),
                         keyboard: self.source_input.keyboard.clone(),
+                        gesture: self.source_input.gesture.clone(),
                     },
                 )
             })
