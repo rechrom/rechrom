@@ -40,7 +40,7 @@ pub enum PointerGeometryError {
 #[derive(Clone)]
 pub struct InteractionTextSettings {
     pub smart_insert_delete_enabled: bool,
-    pub editing_behavior: interaction_default::core::editing::editing_behavior::EditingBehaviorType,
+    pub editing_behavior: interaction_editing::core::editing::editing_behavior::EditingBehaviorType,
     pub ui_locale: std::ffi::CString,
 }
 /// Page lends its resident owners for one method call and releases them before

@@ -912,9 +912,9 @@ impl CursorScrollManager for interaction_scrolling::core::input::scroll_manager:
     }
 }
 impl<S, H> CursorSelectionController
-    for interaction_default::core::editing::selection_controller::SelectionController<'_, S, H>
+    for interaction_editing::core::editing::selection_controller::SelectionController<'_, S, H>
 where
-    S: interaction_default::core::editing::selection_controller::FlatSelection,
+    S: interaction_editing::core::editing::selection_controller::FlatSelection,
 {
     fn MouseDownMayStartSelect(&self) -> bool {
         self.MouseDownMayStartSelect()

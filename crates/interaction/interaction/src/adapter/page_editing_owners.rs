@@ -10,7 +10,7 @@ use crate::{
 };
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::unicode::WordBoundaryRange;
-use interaction_default::core::editing::commands::typing_command::NormalizeTextForInsertionBorrowed;
+use interaction_editing::core::editing::commands::typing_command::NormalizeTextForInsertionBorrowed;
 use std::borrow::Cow;
 use std::rc::Rc;
 pub type SyntheticEventDispatcher<'a> = Rc<dyn Fn(&mut Event, u64) + 'a>;

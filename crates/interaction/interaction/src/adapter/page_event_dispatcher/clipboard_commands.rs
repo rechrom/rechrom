@@ -2,7 +2,7 @@
 //! owners. Native clipboard bytes cross the host boundary only as values.
 use super::*;
 use crate::adapter::page_frame_selection::{CompositionTextQuery as Q, CompositionTextResult as V};
-use interaction_default::core::editing::commands::{
+use interaction_editing::core::editing::commands::{
     clipboard_commands::{
         self as commands, ClipboardHtml, CopyCutCommands, PasteCommands, PrimaryClipboardSnapshot,
     },
@@ -247,7 +247,7 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
             .InteractionTextSettings()
             .is_some_and(|s| s.smart_insert_delete_enabled)
             && frame.SelectionControllerFlags().0
-                == interaction_default::core::editing::text_granularity::TextGranularity::kWord
+                == interaction_editing::core::editing::text_granularity::TextGranularity::kWord
     }
     fn ClipboardSnapshot(
         &self,
@@ -326,7 +326,7 @@ impl PasteCommands for ClipboardCommandsOwner<'_, '_, '_> {
     fn Behavior(
         &self,
     ) -> Result<
-        interaction_default::core::editing::editing_behavior::EditingBehaviorType,
+        interaction_editing::core::editing::editing_behavior::EditingBehaviorType,
         Self::Error,
     > {
         self.dispatcher

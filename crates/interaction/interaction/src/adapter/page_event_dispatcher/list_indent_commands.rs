@@ -1,6 +1,6 @@
 //! EditorCommand execution into the live list/indent CompositeEditCommand.
 use super::{EditorCommandError, EventDispatcher};
-use interaction_default::core::editing::commands::{
+use interaction_editing::core::editing::commands::{
     editor_command_table::{EditingCommandType as C, EditorCommandSource},
     indent_outdent_command::{IndentOutdentCommand, IndentType},
     insert_list_command::{InsertListCommand, ListType},

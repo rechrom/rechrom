@@ -10,7 +10,7 @@ use crate::adapter::page_editing_visible_position::{
     MouseSelectionGeometryQuery as Q, MouseSelectionGeometryResult as V,
 };
 use crate::adapter::page_pointer_hit_test::{PagePointerGeometry, PointerHitResult as H};
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     gesture_selection::{GestureSelectionGeometry as G, GestureSelectionOwner as O},
     selection_controller::{
         self as source, FlatPositionIterator, FlatSelection, PreparedSelectionGeometry,
@@ -155,7 +155,7 @@ impl SelectionControllerOwner<S> for PageMouseSelection<'_, '_, '_> {
         O::ShouldConsiderSelectionAsDirectional(&self.gesture)
     }
     fn ShouldToggleMenuWhenCaretTapped(&self) -> bool {
-        self.gesture.settings.as_ref().is_some_and(|s|s.editing_behavior==interaction_default::core::editing::editing_behavior::EditingBehaviorType::ChromeOS)
+        self.gesture.settings.as_ref().is_some_and(|s|s.editing_behavior==interaction_editing::core::editing::editing_behavior::EditingBehaviorType::ChromeOS)
     }
     fn IsSelectTrailingWhitespaceEnabled(&self) -> bool {
         self.services.Settings().select_trailing_whitespace
@@ -384,7 +384,7 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
     fn AnnotationAtHit(
         &self,
         h: &H,
-    ) -> Option<interaction_default::core::editing::selection_hit_test::MarkerAnnotationType> {
+    ) -> Option<interaction_editing::core::editing::selection_hit_test::MarkerAnnotationType> {
         if h.InnerNode().is_none() || h.InnerNodeFrame().is_none() {
             return None;
         }

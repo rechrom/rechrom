@@ -7,7 +7,7 @@ use foundation::{
     editable::{self, EditableFeatures},
     LayoutUnit, TextDirection, WritingMode,
 };
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     compare_positions,
     editing_behavior::EditingBehaviorType,
     editing_boundaries::{self, EditableBoundaryContext, EditingPositionRootContext},
@@ -661,7 +661,7 @@ impl VisibleLineContext for EditingPositionContext<'_> {
         visible_units_line::StartOfLine(self, p)
     }
     fn CanonicalPositionOf(&self, p: &Position<u64>) -> Position<u64> {
-        interaction_default::core::editing::visible_position::CanonicalPositionOf(self, p)
+        interaction_editing::core::editing::visible_position::CanonicalPositionOf(self, p)
     }
     fn ForwardInlineContentsInFlatTree(&self, p: &Position<u64>) -> Option<Self::InlineContents> {
         text_offset_mapping::FindForwardInlineContents(&self.Flat(), p)
@@ -766,7 +766,7 @@ pub fn CreateVisibleDOMSelectionForFocus(
         position: selection.focus,
         affinity: selection.affinity,
     });
-    let visible = interaction_default::core::editing::visible_selection::CreateVisibleSelection(
+    let visible = interaction_editing::core::editing::visible_selection::CreateVisibleSelection(
         &context,
         &anchor.position,
         &focus.position,
@@ -833,7 +833,7 @@ pub fn ResidentSelectionContains(
     hit: impl FnOnce() -> Option<EditingPositionWithAffinity>,
 ) -> bool {
     use super::page_frame_selection::FrameSelectionValue;
-    use interaction_default::core::editing::frame_selection::{
+    use interaction_editing::core::editing::frame_selection::{
         ContainsSelection, SelectionContainmentSource,
     };
     #[derive(Clone)]
@@ -897,7 +897,7 @@ pub fn ResidentSelectionContains(
                 &focus.position,
             );
             let visible =
-                interaction_default::core::editing::visible_selection::CreateVisibleSelection(
+                interaction_editing::core::editing::visible_selection::CreateVisibleSelection(
                     &self.context,
                     &anchor,
                     &focus,
@@ -1147,8 +1147,8 @@ pub fn EndDisplayLockForcedSelectionForFocus(
 fn DOMSelectionRange(
     context: &EditingPositionContext<'_>,
     selection: Option<DOMSelection>,
-) -> interaction_default::core::editing::ephemeral_range::EphemeralRange<u64> {
-    use interaction_default::core::editing::ephemeral_range::EphemeralRange;
+) -> interaction_editing::core::editing::ephemeral_range::EphemeralRange<u64> {
+    use interaction_editing::core::editing::ephemeral_range::EphemeralRange;
     let Some(selection) = selection else {
         return EphemeralRange::default();
     };
@@ -1190,9 +1190,9 @@ pub fn NotifyDisplayLockForSelectionChangeForFocus(
     old: Option<DOMSelection>,
     new: Option<DOMSelection>,
 ) {
-    use interaction_default::core::{
-        display_lock::display_lock_utilities,
-        editing::ephemeral_range::{EphemeralRange, ToEphemeralRangeInFlatTree},
+    use interaction_default::core::display_lock::display_lock_utilities;
+    use interaction_editing::core::editing::ephemeral_range::{
+        EphemeralRange, ToEphemeralRangeInFlatTree,
     };
     if document.DisplayLockCount() == 0 {
         return;
@@ -1256,7 +1256,7 @@ pub fn CommitLayoutSelectionForFocus(
     selection: Option<DOMSelection>,
     hidden: bool,
 ) -> bool {
-    use interaction_default::core::editing::ephemeral_range::{
+    use interaction_editing::core::editing::ephemeral_range::{
         EphemeralRange, ToEphemeralRangeInFlatTree,
     };
     let dom = EditingPositionContext {
@@ -1338,7 +1338,7 @@ impl CaretSelectionFocus<'_> {
         )
     }
 }
-impl interaction_default::core::editing::selection_focus::SelectionFocusDOM
+impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
     for CaretSelectionFocus<'_>
 {
     type Node = u64;
@@ -1351,7 +1351,7 @@ impl interaction_default::core::editing::selection_focus::SelectionFocusDOM
     fn VisibleFlatSelection(
         &self,
     ) -> Option<
-        interaction_default::core::editing::selection_focus::SelectionFocusRange<Self::Position>,
+        interaction_editing::core::editing::selection_focus::SelectionFocusRange<Self::Position>,
     > {
         let flat = position_conversion::ToPositionInFlatTree(
             &self.context.Dom(),
@@ -1366,7 +1366,7 @@ impl interaction_default::core::editing::selection_focus::SelectionFocusDOM
             },
         );
         (!visible.IsNull()).then(|| {
-            interaction_default::core::editing::selection_focus::SelectionFocusRange {
+            interaction_editing::core::editing::selection_focus::SelectionFocusRange {
                 start: visible.DeepEquivalent().clone(),
                 end: visible.DeepEquivalent().clone(),
             }
@@ -1585,7 +1585,7 @@ pub fn FrameCaretForSelection(
     let source = source_position.position;
     EditableBoundaryContext::RootEditableElementOf(&context, &source)?;
     if !context.IsEditableNodeValue(source.AnchorNode()?)
-        || !interaction_default::core::editing::selection_focus::SelectionHasFocus(
+        || !interaction_editing::core::editing::selection_focus::SelectionHasFocus(
             &CaretSelectionFocus {
                 context,
                 position: source.clone(),
@@ -1688,10 +1688,10 @@ pub fn CaretBoundsForSelectionForFocus(
     document: &Document,
     layout: LayoutOutput<'_>,
     selection: Option<DOMSelection>,
-    reveal_extent: interaction_default::core::editing::frame_selection::RevealExtentOption,
+    reveal_extent: interaction_editing::core::editing::frame_selection::RevealExtentOption,
     bar_width: f64,
 ) -> foundation::gfx::Rect {
-    use interaction_default::core::editing::frame_selection::RevealExtentOption;
+    use interaction_editing::core::editing::frame_selection::RevealExtentOption;
     let _lifecycle = document.Lifecycle().DisallowTransition();
     let Some(selection) = selection else {
         return Default::default();
@@ -1855,7 +1855,7 @@ pub(super) fn AdjustResidentPointPosition(
     NativePosition(&adjusted.position, adjusted.affinity)
 }
 
-impl interaction_default::core::editing::commands::editor_command_target_ranges::BackwardDeletionContext
+impl interaction_editing::core::editing::commands::editor_command_target_ranges::BackwardDeletionContext
     for EditingPositionContext<'_>
 {
     fn CharacterDataUTF16ForDeletion(&self, node: &u64) -> std::rc::Rc<[u16]> {
@@ -1904,7 +1904,7 @@ impl LineMovementContext for EditingPositionContext<'_> {
         // AbstractLineBox::CreateFor normalizes in flat strategy, then resolves
         // the original DOM position on the resident LayoutObject.
         let adjusted =
-            interaction_default::core::editing::inline_box_position::ComputeInlineAdjustedPosition(
+            interaction_editing::core::editing::inline_box_position::ComputeInlineAdjustedPosition(
                 self,
                 position.clone(),
                 Rule::CanCross,
@@ -2075,7 +2075,7 @@ impl SelectionModifierContext for EditingPositionContext<'_> {
     }
     fn AbsoluteCaretBounds(&self, position: &PositionWithAffinity<u64>) -> foundation::gfx::Rect {
         let dom = self.Dom();
-        interaction_default::core::editing::visible_units_commands::CommandPositionContext::AbsoluteCaretBounds(
+        interaction_editing::core::editing::visible_units_commands::CommandPositionContext::AbsoluteCaretBounds(
             &dom, &PositionWithAffinity { position: self.DomPosition(&position.position), affinity: position.affinity },
         )
     }

@@ -9,7 +9,7 @@ use crate::adapter::{
     page_frame_selection::PageFrameSelection,
     page_pointer_hit_test::{InteractionTextSettings, PagePointerGeometry, PointerHitResult},
 };
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     gesture_selection::{
         GestureSelectionController, GestureSelectionGeometry, GestureSelectionOwner,
         GestureSelectionState,
@@ -146,7 +146,7 @@ pub(crate) fn ContainsPoint(
     has_layout_view: bool,
 ) -> Result<bool, GestureSelectionError> {
     use crate::adapter::page_frame_selection::FrameSelectionValue;
-    use interaction_default::core::editing::frame_selection::SelectionContainmentSource;
+    use interaction_editing::core::editing::frame_selection::SelectionContainmentSource;
     struct Source {
         frame: Rc<PageFrameSelection>,
         document: InteractionDocument,

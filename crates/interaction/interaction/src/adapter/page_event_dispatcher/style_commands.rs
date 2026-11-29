@@ -1,6 +1,6 @@
 //! Menu/key-binding style commands enter the retained Editor and ApplyStyle.
 use super::{EditorCommandError, EventDispatcher};
-use interaction_default::core::editing::commands::{
+use interaction_editing::core::editing::commands::{
     editor_command_input_type::{CommandInputTypeContext, InputTypeFromCommandType},
     editor_command_table::{EditingCommandType, EditorCommandSource},
     style_commands::{IsStyleCommand, StyleWithCssValue},

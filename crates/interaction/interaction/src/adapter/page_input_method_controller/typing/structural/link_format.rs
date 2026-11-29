@@ -1,13 +1,13 @@
 //! Native command leaves retain the existing elementary command and undo owner.
 use super::*;
-use interaction_default::core::editing::commands::{
+use interaction_editing::core::editing::commands::{
     editor_command_table::ExecuteFunction as F,
     format_block_command::{FormatBlockCommand, FormatBlockContext},
     link_format_commands::{self, LinkFormatContext},
 };
 impl FormatBlockContext for StructuralCommand {
     fn CopyFormatBlockStyle(&self, from: u64, to: u64) -> EditResult {
-        use interaction_default::core::editing::commands::apply_style_command::ApplyStyleContext;
+        use interaction_editing::core::editing::commands::apply_style_command::ApplyStyleContext;
         let style = self
             .dom
             .Read(from, |_, node, _| node.AttributeValueUTF16("style"))

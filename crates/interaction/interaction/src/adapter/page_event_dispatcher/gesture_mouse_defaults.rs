@@ -14,7 +14,7 @@ use crate::adapter::{
 use crate::core::input::mouse_event_manager::{
     MouseDefaultHitTest, MouseEventManager, MousePressDefaultPort, MouseReleaseDefaultPort,
 };
-use interaction_default::core::editing::selection_controller::{
+use interaction_editing::core::editing::selection_controller::{
     MouseEventWithSelectionHit, SelectionGeometry,
 };
 use interaction_event_dispatch::core::input::event_handling_util::WebInputEventResult;
@@ -200,13 +200,13 @@ impl MouseDefaultHitTest for MouseDefaultHit<'_> {
             .ResolveTarget(self.result.InnerNode()?.DOMNodeId()?)
     }
     fn DefaultIsSelectionOverLink(&self) -> bool {
-        interaction_default::core::editing::selection_controller::IsSelectionOverLink(
+        interaction_editing::core::editing::selection_controller::IsSelectionOverLink(
             self.event,
             self.result.IsOverLink(),
         )
     }
     fn DefaultIsExtendingSelection(&self) -> bool {
-        interaction_default::core::editing::selection_controller::IsExtendingSelection(
+        interaction_editing::core::editing::selection_controller::IsExtendingSelection(
             self.event,
             self.result.IsOverLink(),
             self.result.GetImage().is_some(),
@@ -448,7 +448,7 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
             // transiently unstyled endpoint must not escape the synchronous
             // input transaction as a terminal Page error.
             Err(
-                interaction_default::core::editing::serializers::styled_markup_serializer::SerializationError::MissingStyle,
+                interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError::MissingStyle,
             ) => true,
             Err(error) => {
                 self.parent

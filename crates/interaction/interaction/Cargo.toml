@@ -14,6 +14,7 @@ foundation = { path = "../../foundation" }
 dom = { path = "../../dom" }
 cssom = { path = "../../cssom" }
 interaction_default = { path = "../interaction_default" }
+interaction_editing = { path = "../interaction_editing" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_hit_testing = { path = "../interaction_hit_testing" }
 interaction_input = { path = "../interaction_input" }

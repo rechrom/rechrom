@@ -226,7 +226,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             editable,
             range: selection.is_some_and(|s| s.anchor != s.focus),
             word_granularity: frame.SelectionControllerFlags().0
-                == interaction_default::core::editing::text_granularity::TextGranularity::kWord,
+                == interaction_editing::core::editing::text_granularity::TextGranularity::kWord,
         }
     }
     pub(super) fn DispatchDropTextInput(

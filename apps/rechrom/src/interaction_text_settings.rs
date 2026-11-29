@@ -2,7 +2,7 @@
 //! Source RendererBlinkPlatformImpl::DefaultLocale, cc:416-418;
 //! text_break_iterator_internal_icu.cc:30-44; web_preferences.h:147-160.
 //! These are application/platform settings, never inferred from document lang.
-use interaction::default::core::editing::editing_behavior::EditingBehaviorType;
+use interaction::editing::core::editing::editing_behavior::EditingBehaviorType;
 use std::{ffi::CString, io};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct InteractionTextSettings {

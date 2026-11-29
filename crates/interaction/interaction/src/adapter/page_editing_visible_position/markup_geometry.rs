@@ -3,7 +3,7 @@
 use super::super::page_selection_markup::{MarkupStyleQueries, NativeMarkupDocument};
 use super::*;
 use cssom::editing_style::SerializationStyleOperation as StyleOp;
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     iterators::{text_iterator, text_iterator_behavior::TextIteratorBehavior},
     serializers::{
         markup_accumulator::{MarkupAttribute, MarkupDocument, MarkupNodeKind},
@@ -25,7 +25,7 @@ impl MarkupDocument for NativeStyledMarkup<'_> {
     type Node = usize;
     fn SerializationType(
         &self,
-    ) -> interaction_default::core::editing::serializers::markup_formatter::SerializationType {
+    ) -> interaction_editing::core::editing::serializers::markup_formatter::SerializationType {
         self.native.SerializationType()
     }
     fn ElementNamespace(&self, n: usize) -> &[u16] {
@@ -216,7 +216,7 @@ fn SourceSelection(selection: DOMSelection) -> (Position<u64>, Position<u64>) {
         .position,
     )
 }
-impl interaction_default::core::editing::serializers::markup_range::MarkupRangeContext
+impl interaction_editing::core::editing::serializers::markup_range::MarkupRangeContext
     for EditingPositionContext<'_>
 {
     fn IsHTMLTag(&self, node: u64, name: &str) -> bool {
@@ -293,7 +293,7 @@ impl interaction_default::core::editing::serializers::markup_range::MarkupRangeC
         };
         let (anchor, focus) = SourceSelection(selection);
         let Some((normalized_start, normalized_end)) =
-            interaction_default::core::editing::visible_selection::NormalizeSelectionRange(
+            interaction_editing::core::editing::visible_selection::NormalizeSelectionRange(
                 &dom, &anchor, &focus,
             )
         else {
@@ -309,7 +309,7 @@ fn PrepareRange(
     annotate: bool,
     constraining_ancestor: Option<u64>,
 ) -> Option<MarkupRange<usize>> {
-    let range = interaction_default::core::editing::serializers::markup_range::PrepareRangeWithConstrainingAncestor(
+    let range = interaction_editing::core::editing::serializers::markup_range::PrepareRangeWithConstrainingAncestor(
         context, start, end, annotate, constraining_ancestor,
     )?;
     let offset = |offset: TextOffset<u64>| {

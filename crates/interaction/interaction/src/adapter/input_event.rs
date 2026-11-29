@@ -399,7 +399,7 @@ pub struct KeyEvent {
     /// Native embedder key-binding commands (Chromium's EditCommand side
     /// channel). Typed IDs preserve delivery order without exposing selectors.
     pub edit_commands:
-        Vec<interaction_default::core::editing::commands::editor_command_table::EditingCommandType>,
+        Vec<interaction_editing::core::editing::commands::editor_command_table::EditingCommandType>,
     pub r#type: KeyEventType,
     pub key: String,
     /// UI Events `code`, derived from the physical key rather than the active
@@ -530,7 +530,7 @@ pub fn DomCodeForKey(key: &str) -> String {
 }
 #[derive(Clone, Debug, Default)]
 pub struct CompositionEvent {
-    pub spans: Vec<interaction_default::core::editing::ime::ime_text_span::ImeTextSpan>,
+    pub spans: Vec<interaction_editing::core::editing::ime::ime_text_span::ImeTextSpan>,
     /// UTF-16 code-unit offsets within preedit, matching Blink's input contract.
     pub selection: Option<(usize, usize)>,
     pub r#type: CompositionEventType,
@@ -539,7 +539,7 @@ pub struct CompositionEvent {
 }
 #[derive(Clone, Debug, Default)]
 pub struct TextInputEvent {
-    pub spans: Vec<interaction_default::core::editing::ime::ime_text_span::ImeTextSpan>,
+    pub spans: Vec<interaction_editing::core::editing::ime::ime_text_span::ImeTextSpan>,
     pub text: String,
     pub target_node_id: Option<u64>,
 }

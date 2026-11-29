@@ -1,7 +1,7 @@
 //! Read-only EditorCommand target ranges over the resident selection geometry.
 //! Chromium: editor_command.cc:221-259; editing_utilities.cc:1750-1764.
 use super::*;
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     commands::{
         editor_command_input_type::SelectionModifyDirection,
         editor_command_target_ranges::ComputeTargetRangeSelection,

@@ -10,8 +10,8 @@ use crate::{
     ownership::{InteractionDocument, ReadNode},
 };
 use dom::UserInteractionState;
-use interaction_default::core::editing::frame_selection::{RevealExtentOption, SelectionAlignment};
-use interaction_default::core::editing::set_selection_options::SetSelectionOptions;
+use interaction_editing::core::editing::frame_selection::{RevealExtentOption, SelectionAlignment};
+use interaction_editing::core::editing::set_selection_options::SetSelectionOptions;
 use interaction_default::{
     core::{
         dom::{

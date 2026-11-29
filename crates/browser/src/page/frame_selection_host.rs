@@ -17,10 +17,10 @@ impl ResidentFrameSelectionHost {
     fn SerializeEditingRange(
         &self,
         selection: layout::editing::DOMSelection,
-        options: interaction::default::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions,
+        options: interaction::editing::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions,
         constraining_ancestor: Option<u64>,
-    ) -> Result<Vec<u16>, interaction::default::core::editing::serializers::styled_markup_serializer::SerializationError>{
-        use interaction::default::core::editing::serializers::styled_markup_serializer::SerializationError;
+    ) -> Result<Vec<u16>, interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
+        use interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError;
         let state = self.Owners().ok_or(SerializationError::MissingLayout)?;
         state.EnsureLayoutOutput();
         let layout = state.Layout().borrow();
@@ -292,7 +292,7 @@ impl FrameSelectionOwners {
     fn CaretBounds(
         &self,
         selection: Option<layout::editing::DOMSelection>,
-        extent: interaction::default::core::editing::frame_selection::RevealExtentOption,
+        extent: interaction::editing::core::editing::frame_selection::RevealExtentOption,
     ) -> foundation::gfx::Rect {
         self.EnsureLayoutOutput();
         let layout = self.Layout().borrow();
@@ -373,7 +373,7 @@ impl FrameSelectionOwners {
     }
 }
 impl
-    interaction::default::core::editing::frame_selection::SelectionFocusEffects<
+    interaction::editing::core::editing::frame_selection::SelectionFocusEffects<
         interaction::adapter::page_frame_selection::FrameSelectionValue,
     > for ResidentFrameSelectionHost
 {
@@ -521,7 +521,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
     fn FocusEffects(
         &self,
     ) -> Rc<
-        dyn interaction::default::core::editing::frame_selection::SelectionFocusEffects<
+        dyn interaction::editing::core::editing::frame_selection::SelectionFocusEffects<
             interaction::adapter::page_frame_selection::FrameSelectionValue,
         >,
     > {
@@ -552,8 +552,8 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
     ) -> Rc<dyn interaction::adapter::page_markup_sanitization::MarkupSanitizationHost> {
         Rc::new(crate::markup_sanitization::BrowserMarkupSanitizationHost)
     }
-    fn SelectedHtmlForClipboard(&self,selection:layout::editing::DOMSelection)->Result<Vec<u16>,interaction::default::core::editing::serializers::styled_markup_serializer::SerializationError>{
-        use interaction::default::core::editing::serializers::{
+    fn SelectedHtmlForClipboard(&self,selection:layout::editing::DOMSelection)->Result<Vec<u16>,interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
+        use interaction::editing::core::editing::serializers::{
             markup_formatter::ResolveUrls, styled_markup_accumulator::CreateMarkupOptions,
         };
         self.SerializeEditingRange(
@@ -568,16 +568,16 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
             None,
         )
     }
-    fn SerializeParagraphForMove(&self, selection: layout::editing::DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, interaction::default::core::editing::serializers::styled_markup_serializer::SerializationError>{
-        self.SerializeEditingRange(selection, interaction::default::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions { convert_blocks_to_inlines: true, ..Default::default() }, constraining_ancestor)
+    fn SerializeParagraphForMove(&self, selection: layout::editing::DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
+        self.SerializeEditingRange(selection, interaction::editing::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions { convert_blocks_to_inlines: true, ..Default::default() }, constraining_ancestor)
     }
     fn ReadPrimarySelection(
         &self,
     ) -> Result<
-        interaction::default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
-        use interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError;
+        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError;
         let state = self.Owners().ok_or(ClipboardHostError::Unavailable)?;
         let result = state.page.client.borrow().ReadPrimarySelection();
         result
@@ -585,7 +585,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
 
     fn ClipboardAccessPolicy(
         &self,
-    ) -> interaction::default::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
+    ) -> interaction::editing::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
     {
         let Some(state) = self.Owners() else {
             return Default::default();
@@ -596,22 +596,22 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
     fn ReadClipboard(
         &self,
     ) -> Result<
-        interaction::default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
-        use interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError;
+        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError;
         let state = self.Owners().ok_or(ClipboardHostError::Unavailable)?;
         let result = state.page.client.borrow().ReadClipboard();
         result
     }
     fn WriteClipboard(
         &self,
-        snapshot: &interaction::default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        snapshot: &interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
     ) -> Result<
         (),
-        interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
-        use interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError;
+        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError;
         let state = self.Owners().ok_or(ClipboardHostError::Unavailable)?;
         let result = state.page.client.borrow().WriteClipboard(snapshot);
         result
@@ -700,7 +700,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
     fn Settings(&self) -> interaction::adapter::page_frame_selection::FrameSelectionSettings {
         interaction::adapter::page_frame_selection::FrameSelectionSettings {
             features:
-                interaction::default::core::editing::frame_selection::FrameSelectionFeatures {
+                interaction::editing::core::editing::frame_selection::FrameSelectionFeatures {
                     bidi_visual_order_caret_movement:
                         foundation::RuntimeEnabledFeatures::BidiVisualOrderCaretMovementEnabled(),
                     notify_unchanged: true,
@@ -736,7 +736,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
 
     fn EditorFrameClient(
         &self,
-    ) -> Option<Rc<dyn interaction::default::core::editing::editor::EditorFrameClient>> {
+    ) -> Option<Rc<dyn interaction::editing::core::editing::editor::EditorFrameClient>> {
         None
     }
 
@@ -970,7 +970,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         };
         state.CaretBounds(
             state.CurrentSelection(),
-            interaction::default::core::editing::frame_selection::RevealExtentOption::kDoNotRevealExtent,
+            interaction::editing::core::editing::frame_selection::RevealExtentOption::kDoNotRevealExtent,
         )
     }
 
@@ -999,7 +999,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         };
         state.CaretBounds(
             selection,
-            interaction::default::core::editing::frame_selection::RevealExtentOption::kRevealExtent,
+            interaction::editing::core::editing::frame_selection::RevealExtentOption::kRevealExtent,
         )
     }
 
@@ -1024,9 +1024,9 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
         &self,
         node_id: u64,
         rect: foundation::gfx::Rect,
-        alignment: interaction::default::core::editing::frame_selection::SelectionAlignment,
+        alignment: interaction::editing::core::editing::frame_selection::SelectionAlignment,
     ) {
-        use interaction::default::core::editing::frame_selection::SelectionAlignment as A;
+        use interaction::editing::core::editing::frame_selection::SelectionAlignment as A;
         use layout::scroll::{ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewParams};
         let Some(state) = self.Owners() else {
             return;

@@ -2403,29 +2403,29 @@ impl PageClient for Client {
     fn ReadPrimarySelection(
         &self,
     ) -> Result<
-        interaction::default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
-        use interaction::default::core::editing::commands::clipboard_commands::ClipboardHost;
+        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHost;
         self.primary_clipboard.ReadPrimarySelection()
     }
     fn ReadClipboard(
         &self,
     ) -> Result<
-        interaction::default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
-        use interaction::default::core::editing::commands::clipboard_commands::ClipboardHost;
+        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHost;
         self.primary_clipboard.ReadClipboard()
     }
     fn WriteClipboard(
         &self,
-        snapshot: &interaction::default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        snapshot: &interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
     ) -> Result<
         (),
-        interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
-        use interaction::default::core::editing::commands::clipboard_commands::ClipboardHost;
+        use interaction::editing::core::editing::commands::clipboard_commands::ClipboardHost;
         self.primary_clipboard.WriteClipboard(snapshot)
     }
     fn DidAutoscroll(

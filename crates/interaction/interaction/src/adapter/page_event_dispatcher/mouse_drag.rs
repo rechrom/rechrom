@@ -15,7 +15,7 @@ use crate::core::input::mouse_event_manager::{
 use crate::core::input::pointer_event_manager::PointerEventDOMPort;
 use foundation::{gfx, EUserDrag};
 
-use interaction_default::core::editing::gesture_selection::GestureSelectionGeometry;
+use interaction_editing::core::editing::gesture_selection::GestureSelectionGeometry;
 use interaction_default::core::page::drag_controller::{
     DragLayoutCursor, DragOverlay, DragSourceContext, DraggableNodeContext, SystemDragRequest,
     SystemDragSupport,
@@ -487,7 +487,7 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         let markup = match crate::adapter::page_selection_markup::CreateMarkup(
             &self.pointer.dispatcher.document,
             id,
-            interaction_default::core::editing::serializers::markup_formatter::ResolveUrls::All,
+            interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls::All,
         ) {
             Ok(markup) => markup,
             Err(_) => {
@@ -559,7 +559,7 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         let markup = match crate::adapter::page_selection_markup::CreateMarkup(
             &self.pointer.dispatcher.document,
             id,
-            interaction_default::core::editing::serializers::markup_formatter::ResolveUrls::All,
+            interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls::All,
         ) {
             Ok(markup) => markup,
             Err(_) => {

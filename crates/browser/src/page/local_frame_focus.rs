@@ -651,7 +651,7 @@ impl LocalFrame {
         let Some(domain) = self.domain.upgrade() else {
             return;
         };
-        interaction::default::core::editing::frame_selection::SelectFrameElementInParentIfFullySelected(
+        interaction::editing::core::editing::frame_selection::SelectFrameElementInParentIfFullySelected(
             &NativeFrameOwnerSelection { frame: self, runtime, domain },
         );
     }
@@ -671,7 +671,7 @@ struct NativeParentSelectionOwner {
     element: dom::persistent_document::DOMOwnerHandle,
     parent: dom::persistent_document::DOMOwnerHandle,
 }
-impl interaction::default::core::editing::frame_selection::FrameOwnerSelectionSource
+impl interaction::editing::core::editing::frame_selection::FrameOwnerSelectionSource
     for NativeFrameOwnerSelection<'_>
 {
     type Frame = u64;

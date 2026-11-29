@@ -113,7 +113,7 @@ pub fn StaticRangeForInputEvent(
 impl EventDispatcher<'_, '_> {
     pub(super) fn EditorCommandTargetRanges(
         &self,
-        command: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
         if command.Descriptor().is_none() || !self.FrameSelection().IsAvailable() {
             return Ok(None);
@@ -134,19 +134,19 @@ impl EventDispatcher<'_, '_> {
         // original target is a plain text control and yields no ranges.
         self.FrameSelection().PrepareEditing();
         self.TargetRangesForEditingCommand(
-            interaction_default::core::editing::commands::editor_command_table::EditingCommandType::InsertText,
+            interaction_editing::core::editing::commands::editor_command_table::EditingCommandType::InsertText,
             target,
             true,
         )
     }
     fn TargetRangesForEditingCommand(
         &self,
-        command: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
         target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
         prepared: bool,
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
         use crate::adapter::page_frame_selection::{CompositionTextQuery, CompositionTextResult};
-        use interaction_default::core::editing::commands::editor_command_input_type::DeletionTargetGranularity;
+        use interaction_editing::core::editing::commands::editor_command_input_type::DeletionTargetGranularity;
         let Some(node) = target.NodeId() else {
             return Ok(None);
         };

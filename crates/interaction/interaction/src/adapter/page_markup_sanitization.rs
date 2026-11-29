@@ -5,7 +5,7 @@ use super::page_selection_markup::{FragmentError, NativeMarkupDocument, Retained
 use crate::ownership::InteractionDocument;
 use dom::{persistent_document::DOMNamespace, Document, DOM};
 use html::{markup_fragment, parser::parser_content_policy::ParserContentPolicy};
-use interaction_default::core::editing::serializers::{
+use interaction_editing::core::editing::serializers::{
     markup_accumulator,
     markup_formatter::ResolveUrls,
     serialization::{self, MarkupSanitizationContext},

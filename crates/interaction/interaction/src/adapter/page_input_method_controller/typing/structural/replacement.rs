@@ -1,7 +1,7 @@
 //! ReplaceSelectionCommand's native live-DOM ports reuse the same elementary
 //! commands, marker controller and CompositeEditCommand undo owner as editing.
 use super::*;
-use interaction_default::core::editing::commands::replace_selection_command::{
+use interaction_editing::core::editing::commands::replace_selection_command::{
     self as source, GeneralReplacementContext, ReplaceSelectionCommand, ReplaceSelectionOptions,
     ReplacementApplyError, ReplacementFacts, ReplacementFragment, ReplacementFragmentDOM,
     ReplacementRange, TrivialReplacementContext,
@@ -408,7 +408,7 @@ impl GeneralReplacementContext for StructuralCommand {
             .unwrap_or(false)
     }
     fn RebalanceReplacementWhitespace(&self, position: &Position<u64>) -> EditResult {
-        interaction_default::core::editing::commands::replacement_position::RebalanceWhitespaceAt(
+        interaction_editing::core::editing::commands::replacement_position::RebalanceWhitespaceAt(
             self, position,
         )
     }
@@ -418,7 +418,7 @@ impl GeneralReplacementContext for StructuralCommand {
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult {
-        interaction_default::core::editing::commands::apply_style_command::ApplyStyleRange(
+        interaction_editing::core::editing::commands::apply_style_command::ApplyStyleRange(
             self, style, start, end,
         )
     }
@@ -428,7 +428,7 @@ impl GeneralReplacementContext for StructuralCommand {
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult {
-        interaction_default::core::editing::commands::apply_style_command::ApplyStyledElement(
+        interaction_editing::core::editing::commands::apply_style_command::ApplyStyledElement(
             self, element, start, end,
         )
     }
@@ -450,7 +450,7 @@ impl GeneralReplacementContext for StructuralCommand {
         })
     }
     fn WrapReplacementContentsInDummySpan(&self, node: u64) -> EditResult<u64> {
-        self.Apply(Rc::new(interaction_default::core::editing::commands::simple_edit_commands::WrapContentsInDummySpanCommand::new(self.dom.clone(),node)))?;
+        self.Apply(Rc::new(interaction_editing::core::editing::commands::simple_edit_commands::WrapContentsInDummySpanCommand::new(self.dom.clone(),node)))?;
         self.ChildAt(&node, 0).ok_or(EditingAborted)
     }
     fn HasLinkHref(&self, node: u64) -> bool {
@@ -493,7 +493,7 @@ impl GeneralReplacementContext for StructuralCommand {
     }
 }
 
-impl interaction_default::core::editing::commands::replacement_smart::SmartReplacementContext
+impl interaction_editing::core::editing::commands::replacement_smart::SmartReplacementContext
     for StructuralCommand
 {
     fn CharacterCodePointAtBoundary(&self, p: &Position<u64>, before: bool) -> u32 {
@@ -519,7 +519,7 @@ impl interaction_default::core::editing::commands::replacement_smart::SmartRepla
         cfg!(target_os = "macos")
     }
 }
-impl interaction_default::core::editing::commands::replacement_markup::ReplacementMarkupContext
+impl interaction_editing::core::editing::commands::replacement_markup::ReplacementMarkupContext
     for StructuralCommand
 {
     fn IsHTMLElement(&self, node: u64) -> bool {
@@ -550,7 +550,7 @@ impl interaction_default::core::editing::commands::replacement_markup::Replaceme
         )
     }
 }
-impl interaction_default::core::editing::commands::break_blockquote_command::BreakBlockquoteContext
+impl interaction_editing::core::editing::commands::break_blockquote_command::BreakBlockquoteContext
     for StructuralCommand
 {
     fn ListItemNumber(&self, node: u64) -> Option<i32> {
@@ -576,7 +576,7 @@ impl interaction_default::core::editing::commands::break_blockquote_command::Bre
     fn BlockPlaceholderFacts(
         &self,
         node: u64,
-    ) -> interaction_default::core::editing::commands::break_blockquote_command::BlockPlaceholderFacts
+    ) -> interaction_editing::core::editing::commands::break_blockquote_command::BlockPlaceholderFacts
     {
         match self.dom.Query(Query::ReplacementBlockPlaceholder(node)) {
             Some(ResultValue::ReplacementBlockPlaceholder(f)) => f,
@@ -596,7 +596,7 @@ impl interaction_default::core::editing::commands::break_blockquote_command::Bre
         }
     }
     fn RebalanceBreakWhitespace(&self, p: &Position<u64>) -> EditResult {
-        interaction_default::core::editing::commands::replacement_position::RebalanceWhitespaceAt(
+        interaction_editing::core::editing::commands::replacement_position::RebalanceWhitespaceAt(
             self, p,
         )
     }

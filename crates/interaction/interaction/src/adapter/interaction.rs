@@ -90,7 +90,7 @@ pub(crate) struct FrameFocus {
 pub(crate) struct FrameEditing {
     pub(super) editor: Rc<PageEditingOwners>,
     pub(super) selections: Rc<SelectionState>,
-    pub(super) input_method_state: Rc<RefCell<Rc< interaction_default::core::editing::ime::input_method_controller::InputMethodControllerState, >>>,
+    pub(super) input_method_state: Rc<RefCell<Rc< interaction_editing::core::editing::ime::input_method_controller::InputMethodControllerState, >>>,
 }
 
 /// The frame's part of the DefaultActionsUnit: control state and form navigation.
@@ -150,13 +150,13 @@ pub struct TextControlSelectionSnapshot {
 pub struct PreparedDocumentEditorCommand<'a> {
     // Drop queued events before clearing the source recursion flag.
     _events: interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'a>,
-    _command: interaction_default::core::editing::editor::EditorExecCommandScope,
+    _command: interaction_editing::core::editing::editor::EditorExecCommandScope,
     dispatcher: EventDispatcher<'a, 'a>,
-    command: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+    command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
 }
 impl PreparedDocumentEditorCommand<'_> {
     pub fn IsValueInterpretedAsHtml(&self) -> bool {
-        use interaction_default::core::editing::commands::editor_command_table::{
+        use interaction_editing::core::editing::commands::editor_command_table::{
             EditingCommandType as C, EditorCommandSource as S,
         };
         self.command == C::InsertHTML
@@ -168,7 +168,7 @@ impl PreparedDocumentEditorCommand<'_> {
         &self,
         value: &str,
     ) -> Result<bool, super::page_event_dispatcher::EditorCommandError> {
-        self.dispatcher.ExecuteEditorCommandFromSource(self.command, value, interaction_default::core::editing::commands::editor_command_table::EditorCommandSource::kDom)
+        self.dispatcher.ExecuteEditorCommandFromSource(self.command, value, interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kDom)
     }
 }
 /// A constructor continuation carries no DOM/Layout borrow and no navigation
@@ -914,7 +914,7 @@ impl<'a> Interaction<'a> {
     /// publishes its live endpoints through the translated FrameSelection
     /// lifecycle, including typing closure, focus and selectionchange effects.
     pub fn SetDOMSelectionFromRange(&self, range: Option<dom::DOMStaticRange>) -> bool {
-        use interaction_default::core::editing::set_selection_options::{
+        use interaction_editing::core::editing::set_selection_options::{
             SetSelectionBy, SetSelectionOptions,
         };
         use layout::editing::{EditingPosition, EditingTextAffinity};
@@ -1012,7 +1012,7 @@ impl<'a> Interaction<'a> {
                 focus: layout::editing::EditingPosition::new(focus.node_id, focus.offset),
                 affinity: layout::editing::EditingTextAffinity::Downstream,
             }),
-            interaction_default::core::editing::set_selection_options::SetSelectionOptions {
+            interaction_editing::core::editing::set_selection_options::SetSelectionOptions {
                 should_close_typing: true,
                 do_not_set_focus: true,
                 ..Default::default()
@@ -1143,7 +1143,7 @@ impl<'a> Interaction<'a> {
     /// interactions and document lifecycle resets retain this Editor owner.
     pub fn SetKillRing(
         &self,
-        ring: Rc<dyn interaction_default::core::editing::kill_ring::KillRingPlatform>,
+        ring: Rc<dyn interaction_editing::core::editing::kill_ring::KillRingPlatform>,
     ) {
         self.units.editing.editor.ime_typing.editor.SetKillRing(ring);
     }
@@ -1154,7 +1154,7 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         select_inserted: bool,
     ) -> Result<bool, super::page_event_dispatcher::EditorCommandError> {
-        use interaction_default::core::editing::commands::editor_command_table::EditingCommandType;
+        use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType;
         self.Dispatcher(document, None)
             .ExecuteEditorCommand(if select_inserted {
                 EditingCommandType::YankAndSelect
@@ -1171,7 +1171,7 @@ impl<'a> Interaction<'a> {
         name: &str,
         value: &str,
     ) -> Result<DocumentEditorCommandResult, super::page_event_dispatcher::EditorCommandError> {
-        use interaction_default::core::editing::commands::editor_command_table::{
+        use interaction_editing::core::editing::commands::editor_command_table::{
             EditingCommandType, EditingTriState, EditorCommandSource,
         };
         let command = EditingCommandType::FromCommandName(&name.encode_utf16().collect::<Vec<_>>());
@@ -1217,7 +1217,7 @@ impl<'a> Interaction<'a> {
         Option<PreparedDocumentEditorCommand<'a>>,
         super::page_event_dispatcher::EditorCommandError,
     > {
-        use interaction_default::core::editing::commands::editor_command_table::EditingCommandType;
+        use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType;
         let dispatcher = self.Dispatcher(document, None);
         if !dispatcher.FrameSelection().IsAvailable() {
             return Ok(None);

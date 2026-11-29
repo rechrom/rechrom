@@ -5,7 +5,7 @@ use cssom::editing_style::{
     ApplyStyleOperation as Op, ApplyStyleResult as Out, EditingStylePropertyValue,
 };
 use foundation::{CSSPropertyID as P, CSSValueID as V};
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     commands::{
         editor_command_table::*,
         paragraph_editing_context::{EditResult, EditingAborted},
@@ -318,7 +318,7 @@ impl EditorCommandQueryContext for CommandQuery<'_, '_, '_> {
     }
     fn SelectAllEnabled(&self, source: EditorCommandSource) -> Result<bool, &'static str> {
         match self.0.FrameSelection().CompositionText(Q::SelectAllFacts { selection: self.0.FrameSelection().Current(), focused: self.0.KeyboardState().borrow().focused_node_id }) {
-            Some(R::SelectAllFacts(facts)) => Ok(interaction_default::core::editing::frame_selection_select_all::EnabledSelectAllForSource(&facts, if source == EditorCommandSource::kDom { interaction_default::core::editing::set_selection_options::SetSelectionBy::kSystem } else { interaction_default::core::editing::set_selection_options::SetSelectionBy::kUser })),
+            Some(R::SelectAllFacts(facts)) => Ok(interaction_editing::core::editing::frame_selection_select_all::EnabledSelectAllForSource(&facts, if source == EditorCommandSource::kDom { interaction_editing::core::editing::set_selection_options::SetSelectionBy::kSystem } else { interaction_editing::core::editing::set_selection_options::SetSelectionBy::kUser })),
             _ => Err("resident SelectAll geometry"),
         }
     }
@@ -395,7 +395,7 @@ impl EventDispatcher<'_, '_> {
                 .editor
                 .DefaultParagraphSeparator()
             {
-                interaction_default::core::editing::editor::EditorParagraphSeparator::kIsDiv => {
+                interaction_editing::core::editing::editor::EditorParagraphSeparator::kIsDiv => {
                     "div".into()
                 }
                 _ => "p".into(),

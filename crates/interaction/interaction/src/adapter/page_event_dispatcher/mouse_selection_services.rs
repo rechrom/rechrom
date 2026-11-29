@@ -19,7 +19,7 @@ use crate::core::input::event_handler::nonlocated_context_menu::{
     NonLocatedSelectionFlags,
 };
 use foundation::gfx;
-use interaction_default::core::editing::selection_controller::SelectionContextMenu;
+use interaction_editing::core::editing::selection_controller::SelectionContextMenu;
 use interaction_event_dispatch::{
     core::clipboard::data_transfer::DataTransfer,
     public::platform::web_input_event_result::WebInputEventResult,
@@ -229,7 +229,7 @@ impl PageMouseSelectionServices for PageMouseSelectionServicesOwner<'_, '_, '_> 
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str> {
         super::clipboard_commands::Execute(
             self.dispatcher,
-            interaction_default::core::editing::commands::editor_command_table::ExecuteFunction::ClipboardCommands_ExecutePasteGlobalSelection,
+            interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction::ClipboardCommands_ExecutePasteGlobalSelection,
         )
         .expect("clipboard command descriptor")
     }

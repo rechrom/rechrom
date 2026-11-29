@@ -19,8 +19,8 @@ use dom::{
     DOMStaticRange,
 };
 use dom::{DOMBoundaryPoint, DOMNodeType, DOMRangeHandle, UserInteractionState};
-use interaction_default::core::editing::set_selection_options::SetSelectionOptions;
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::set_selection_options::SetSelectionOptions;
+use interaction_editing::core::editing::{
     commands::typing_command::TextCompositionType,
     ime::input_method_controller::{
         CompositionCommands, CompositionEndpoint, CompositionEvents, CompositionNode,
@@ -76,7 +76,7 @@ pub(crate) fn PasteCanEditRichly(dispatcher: &EventDispatcher<'_, '_>) -> bool {
 }
 pub(crate) fn PastePlainText(
     dispatcher: &EventDispatcher<'_, '_>,
-    snapshot:&interaction_default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+    snapshot:&interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
 ) -> Result<(), &'static str> {
     let frame = dispatcher.FrameSelection();
     // Target lookup is performed after beforeinput, which may move selection.
@@ -124,7 +124,7 @@ pub(crate) fn PastePlainText(
 }
 pub(crate) fn PasteFromClipboard(
     dispatcher: &EventDispatcher<'_, '_>,
-    snapshot:&interaction_default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+    snapshot:&interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
     transfer: Option<Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>>,
 ) -> Result<(), &'static str> {
     use base64::Engine as _;
@@ -787,7 +787,7 @@ impl PageCompositionCommands<'_, '_, '_> {
 }
 // Source: input_method_controller.cc:476-499,1103-1157,1358-1375.
 impl CompositionCommands for PageCompositionCommands<'_, '_, '_> {
-    type ImeTextSpan = interaction_default::core::editing::ime::ime_text_span::ImeTextSpan;
+    type ImeTextSpan = interaction_editing::core::editing::ime::ime_text_span::ImeTextSpan;
     fn IsAvailable(&self) -> bool {
         self.selection.Root().is_some_and(|root| {
             ReadNode(&self.document, root, |document, _, index| {
@@ -1162,8 +1162,8 @@ pub(crate) fn ExecuteYank(
     emit: InteractionDOMMutationEmitter,
     frame: Rc<PageFrameSelection>,
     select_inserted: bool,
-) -> Result<bool, interaction_default::core::editing::kill_ring::RequiredKillRingPlatform> {
-    use interaction_default::core::editing::kill_ring::EditorYankContext;
+) -> Result<bool, interaction_editing::core::editing::kill_ring::RequiredKillRingPlatform> {
+    use interaction_editing::core::editing::kill_ring::EditorYankContext;
     struct Context<'a, 'b, 'c>(PageCompositionCommands<'a, 'b, 'c>, u128);
     impl EditorYankContext for Context<'_, '_, '_> {
         fn DispatchBeforeInputInsertFromYank(&self, text: &foundation::String) -> bool {
@@ -1269,10 +1269,10 @@ pub(crate) fn CanExecuteEditingCommand(dispatcher: &EventDispatcher<'_, '_>) -> 
 
 pub(crate) fn ExecuteTypingEditorCommand(
     dispatcher: &EventDispatcher<'_, '_>,
-    command: interaction_default::core::editing::commands::editor_command_table::ExecuteFunction,
+    command: interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction,
     value: &str,
 ) -> bool {
-    use interaction_default::core::editing::commands::editor_command_table::ExecuteFunction as F;
+    use interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction as F;
     let text_event = match command {
         F::InsertCommands_ExecuteInsertTab | F::InsertCommands_ExecuteInsertBacktab => {
             Some(([9], false))
@@ -1387,13 +1387,13 @@ pub(crate) fn ReplaceEditorSelectionText(
     let fragment = dispatcher.CreatePasteTextFragment(text)?;
     let commands = EditorSelectionCommands(dispatcher);
     let _events = dispatcher.EditorCommandEventQueueScope();
-    typing::ReplaceFragmentWithOptions(&commands,fragment.root,interaction_default::core::editing::commands::replace_selection_command::ReplaceSelectionOptions {prevent_nesting:true,match_style:true,..Default::default()},input_type,None)
+    typing::ReplaceFragmentWithOptions(&commands,fragment.root,interaction_editing::core::editing::commands::replace_selection_command::ReplaceSelectionOptions {prevent_nesting:true,match_style:true,..Default::default()},input_type,None)
 }
 pub(crate) fn DeleteEditorSelection(
     dispatcher: &EventDispatcher<'_, '_>,
 ) -> Result<
     (),
-    interaction_default::core::editing::commands::paragraph_editing_context::EditingAborted,
+    interaction_editing::core::editing::commands::paragraph_editing_context::EditingAborted,
 > {
     let commands = EditorSelectionCommands(dispatcher);
     let Some(frame) = commands.selection.frame.as_ref() else {
@@ -1428,7 +1428,7 @@ pub(crate) struct DragCommandOwners {
 
 pub(crate) fn ExecuteStyleEditorCommand(
     dispatcher: &EventDispatcher<'_, '_>,
-    command: interaction_default::core::editing::commands::editor_command_table::ExecuteFunction,
+    command: interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction,
     value: &str,
 ) -> Result<bool, &'static str> {
     let commands = PageCompositionCommands {
@@ -1475,14 +1475,14 @@ pub(crate) fn ApplyCommandFragment(
     }
     let _events = dispatcher.EditorCommandEventQueueScope();
     typing::ReplaceFragmentWithOptions(&DragCommands(dispatcher), fragment.root,
-        interaction_default::core::editing::commands::replace_selection_command::ReplaceSelectionOptions {
+        interaction_editing::core::editing::commands::replace_selection_command::ReplaceSelectionOptions {
             prevent_nesting: true, ..Default::default()
         }, InputType::kNone, None)?;
     Ok(true)
 }
 pub(crate) fn ExecuteLinkFormatEditorCommand(
     dispatcher: &EventDispatcher<'_, '_>,
-    action: interaction_default::core::editing::commands::editor_command_table::ExecuteFunction,
+    action: interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction,
     value: &str,
     input_type: InputType,
 ) -> Result<bool, &'static str> {
@@ -1500,7 +1500,7 @@ pub(crate) fn ApplyDragReplacement(
         return Ok(());
     }
     typing::ReplaceFragmentWithOptions(&DragCommands(dispatcher),fragment.root,
-        interaction_default::core::editing::commands::replace_selection_command::ReplaceSelectionOptions {
+        interaction_editing::core::editing::commands::replace_selection_command::ReplaceSelectionOptions {
             select_replacement:true,prevent_nesting:true,smart_replace:smart,match_style:plain,..Default::default()
         },InputType::kInsertFromDrop,Some(transfer))
 }
@@ -1518,11 +1518,11 @@ pub(crate) fn DeleteCutSelection(
 }
 pub(crate) fn ExecuteListIndentEditorCommand(
     dispatcher: &EventDispatcher<'_, '_>,
-    command: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+    command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
     input_type: InputType,
 ) -> Result<
     bool,
-    interaction_default::core::editing::commands::paragraph_editing_context::EditingAborted,
+    interaction_editing::core::editing::commands::paragraph_editing_context::EditingAborted,
 > {
     let _events = dispatcher.EditorCommandEventQueueScope();
     typing::ListIndent(&DragCommands(dispatcher), command, input_type)
@@ -1532,8 +1532,8 @@ pub(crate) fn BeginDragCommandGroup(dispatcher: &EventDispatcher<'_, '_>) {
         return;
     };
     let selection = typing::ImeTypingSelection(selection);
-    let group=interaction_default::core::editing::commands::composite_edit_command::CompositeEditCommand::new(selection.clone(),selection);
-    group.SetCommandKind(interaction_default::core::editing::commands::composite_edit_command::CompositeCommandKind::DragAndDrop);
+    let group=interaction_editing::core::editing::commands::composite_edit_command::CompositeEditCommand::new(selection.clone(),selection);
+    group.SetCommandKind(interaction_editing::core::editing::commands::composite_edit_command::CompositeCommandKind::DragAndDrop);
     dispatcher
         .DragCommandOwners()
         .editor
@@ -1553,16 +1553,16 @@ pub(crate) fn ExecuteDeleteWithDirection(
     interaction: Rc<RefCell<UserInteractionState>>,
     emit: InteractionDOMMutationEmitter,
     frame: Rc<PageFrameSelection>,
-    granularity: interaction_default::core::editing::text_granularity::TextGranularity,
+    granularity: interaction_editing::core::editing::text_granularity::TextGranularity,
     forward: bool,
     kill_ring: bool,
     is_typing_action: bool,
     range_only: bool,
 ) -> Result<
     bool,
-    interaction_default::core::editing::commands::paragraph_editing_context::EditingAborted,
+    interaction_editing::core::editing::commands::paragraph_editing_context::EditingAborted,
 > {
-    use interaction_default::core::editing::frame_selection::{
+    use interaction_editing::core::editing::frame_selection::{
         RevealExtentOption, SelectionAlignment,
     };
     let retained = editor.ime_typing.editor.clone();

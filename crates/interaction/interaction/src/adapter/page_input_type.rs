@@ -221,7 +221,7 @@ pub struct InputTypeContext<'a> {
     pub editing_geometry: Option<crate::adapter::page_editing_context::PreparedEditingGeometry<'a>>,
     pub editing_geometry_revision: Option<u64>,
     pub default_action_state: Rc<DefaultActionState>,
-    pub selection_controller_state: Rc<interaction_default::core::editing::selection_controller::SelectionControllerState>,
+    pub selection_controller_state: Rc<interaction_editing::core::editing::selection_controller::SelectionControllerState>,
     pub emit_mutation: InteractionDOMMutationEmitter,
     pub interaction_state: Rc<RefCell<UserInteractionState>>,
     pub editor: Rc<PageEditingOwners>,

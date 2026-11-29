@@ -4,7 +4,7 @@
 //! defaults and composition share the original TypingCommand and EditorState.
 use super::*;
 use crate::core::input::event_handler::{self, EventHandlerTextInput};
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     commands::{
         edit_command::PasswordEchoBehavior, replace_selection_command::ReplaceSelectionOptions,
     },
@@ -374,7 +374,7 @@ impl<'listener: 'frame, 'frame> EditorCommands<ImeTypingSelection>
     type Fragment = super::super::page_selection_markup::RetainedFragment;
     type DataTransfer = Rc<DataTransfer>;
     type TypingStyle =
-        interaction_default::core::editing::editing_style::EditingStyle<cssom::CSSInlineStyle>;
+        interaction_editing::core::editing::editing_style::EditingStyle<cssom::CSSInlineStyle>;
     fn HandleTextInputEvent(&self, text: &[u16], underlying: Option<&EventRef>) -> bool {
         self.context
             .HandleTextInputEvent(text, underlying.cloned(), TextEventInputType::Keyboard)
