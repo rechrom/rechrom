@@ -25,7 +25,7 @@ impl PageBeginFrame {
         self.inputs.RequestUnbufferedInputEvents();
     }
     pub(super) fn WithInputClock(
-        clock: Arc<dyn interaction::adapter::host_event_clock::HostInputClock>,
+        clock: Arc<dyn interaction::host_event_clock::HostInputClock>,
     ) -> Self {
         let state = Self::default();
         state.inputs.SetClock(clock);

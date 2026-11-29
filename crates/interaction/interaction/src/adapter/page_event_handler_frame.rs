@@ -10,11 +10,11 @@
 //! EventHandler's nodes and results are interaction_hit_testing's concrete
 //! Node and HitTestResult; `PageEventHandlerNodes` only names the dispatch
 //! EventTarget of a node of this frame's Document, and back.
+use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use super::{
     dom_event::DomEventTargets,
     event::EventTargetResolver,
     page_pointer_hit_test::{PagePointerGeometry, PointerHitResult},
-    page_pointer_scroll_controls::PagePointerScrollControlOwners,
 };
 use crate::{
     core::input::event_handler::{
@@ -88,7 +88,7 @@ pub trait PageEventHandlerFrameRegistry<'scope> {
     fn CurrentKey(
         &self,
     ) -> Option<(
-        &super::input_event::KeyEvent,
+        &crate::input_event::KeyEvent,
         &interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent,
     )>;
     /// The frame's Page activity (Page::GetFocusController().IsActive()).

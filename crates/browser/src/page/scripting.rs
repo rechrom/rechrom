@@ -628,7 +628,7 @@ impl PageScripts {
                 .unwrap_or_else(|error| {
                     let message = error.to_string();
                     failure = Some(error);
-                    Err(interaction::adapter::native_interaction::InteractionError::SourceInput(
+                    Err(interaction::native_interaction::InteractionError::SourceInput(
                         message,
                     ))
                 })
@@ -675,7 +675,7 @@ impl PageScripts {
         mutation: ::interaction::InteractionMutation<'_>,
         fragments: Option<interaction::adapter::interaction::InteractionFragmentSource<'_>>,
     ) -> io::Result<
-        Result<::interaction::InteractionResult, interaction::adapter::native_interaction::InteractionError>,
+        Result<::interaction::InteractionResult, interaction::native_interaction::InteractionError>,
     > {
         let interaction = self.owners.interaction.clone();
         let state = self.owners.state.clone();

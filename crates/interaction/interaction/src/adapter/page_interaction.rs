@@ -3,16 +3,16 @@
 //! transaction, including nested listener dispatch.
 use std::{cell::RefCell, ops::Deref, rc::Rc};
 
+use crate::native_interaction::InteractionError;
+use crate::frame_aligned_input_queue::{BorrowedInputPacket, OwnedInputPacket};
+use crate::input_event::InputEvent;
 use super::{
     event::EventListenerDispatcher,
-    frame_aligned_input_queue::{BorrowedInputPacket, OwnedInputPacket},
-    input_event::InputEvent,
     interaction as stages,
     interaction_contract::{
         InteractionDOMMutationEmitter, InteractionDocument, InteractionOutputEmitter,
         InteractionResult,
     },
-    native_interaction::InteractionError,
     page_event_handler_binding::{PageEventHandlerEmbedding, PageEventHandlerSource},
 };
 

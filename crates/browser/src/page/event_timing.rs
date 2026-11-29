@@ -117,7 +117,7 @@ impl PageState {
         if let Some(performance) = timing.ExistingEventTimingSource() {
             performance.RebindEnvironmentForInitialWindowReuse(environment);
         } else {
-            use interaction::adapter::host_event_clock::HostInputClock;
+            use interaction::host_event_clock::HostInputClock;
             let origin = self
                 .compositor_executor.TimeForInstant(timing.MonotonicOrigin());
             timing.BindEventTimingEnvironment(

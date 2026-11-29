@@ -1091,7 +1091,7 @@ impl QueuePayloadAccess for HostPorts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::adapter::input_event::{MouseEvent, WheelEvent};
+    use crate::input_event::{MouseEvent, WheelEvent};
     use std::time::Duration;
 
     #[test]

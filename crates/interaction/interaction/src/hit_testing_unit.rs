@@ -16,9 +16,14 @@
 
 use std::{cell::RefCell, rc::Rc};
 
+/// EventHandler::SelectCursor / SelectAutoCursor over the resident owners
+/// (formerly `adapter::page_cursor`).
+pub mod cursor;
+mod cursor_image;
+
 use crate::adapter::interaction::Interaction;
-use crate::adapter::page_cursor::{
-    self, CursorScreenInfo, PreparedResidentCursorHit, PreparedResidentCursorQuery,
+use cursor::{
+    CursorScreenInfo, PreparedResidentCursorHit, PreparedResidentCursorQuery,
     ResidentCursorError, ResidentCursorHitResult, ResidentCursorImageFailure,
     ResidentCursorScrollOwner,
 };
@@ -70,7 +75,7 @@ impl HitTestingUnit {
         point: layout::input::Offset,
         query: PreparedResidentCursorQuery<'_>,
     ) -> Result<PreparedResidentCursorHit, ResidentCursorError> {
-        page_cursor::PrepareResidentCursor(document, point, query)
+        cursor::PrepareResidentCursor(document, point, query)
     }
 
     /// EventHandler::SelectCursor then WebFrameWidgetImpl::SetCursor
@@ -86,7 +91,7 @@ impl HitTestingUnit {
         image_failures: &mut Vec<ResidentCursorImageFailure>,
     ) -> Result<Option<Cursor>, ResidentCursorError> {
         let selected =
-            page_cursor::SelectPreparedResidentCursor(interaction, hit, scroll, screen, image_failures)?;
+            cursor::SelectPreparedResidentCursor(interaction, hit, scroll, screen, image_failures)?;
         if let Some(cursor) = &selected {
             self.SetCursor(cursor.clone());
         }
@@ -105,7 +110,7 @@ impl HitTestingUnit {
         screen: CursorScreenInfo,
         image_failures: &mut Vec<ResidentCursorImageFailure>,
     ) -> Result<Option<Cursor>, ResidentCursorError> {
-        let selected = page_cursor::SelectEventHandlerCursor(
+        let selected = cursor::SelectEventHandlerCursor(
             interaction,
             location,
             result,

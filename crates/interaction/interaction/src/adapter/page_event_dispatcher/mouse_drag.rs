@@ -2,9 +2,9 @@
 //! canonical owners; each native Layout query releases its borrow before JS.
 use super::pointer_input::PagePointerContext;
 use super::*;
+use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::adapter::{
     page_pointer_hit_test::{PagePointerGeometry, PointerHitResult},
-    page_pointer_scroll_controls::PagePointerScrollControlOwners,
     source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::mouse_event_manager::{

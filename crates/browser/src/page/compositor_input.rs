@@ -132,7 +132,7 @@ pub fn InputWidgetScale(scale: f64) -> f32 {
 pub fn CanonicalFlingWheelInput(
     event: &interaction::input::public::common::input::web_mouse_wheel_event::WebMouseWheelEvent,
 ) -> (interaction::input_event::WheelEvent, CompositorInput) {
-    let wheel = interaction::adapter::generated_fling_input::WheelHostSidecar(event);
+    let wheel = interaction::generated_fling_input::WheelHostSidecar(event);
     let timestamp = CompositorTimeTicks::FromMicroseconds(event.TimeStamp().ToInternalValue());
     // FlingController's canonical WebMouseWheelEvent already carries the
     // root-widget position produced by InputRouter's one-time scaling.

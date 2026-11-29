@@ -5,8 +5,8 @@ use std::{cell::RefCell, rc::Rc};
 
 mod manager_dispatch;
 
+use crate::native_interaction::InteractionHost;
 use super::{
-    native_interaction::InteractionHost,
     page_event_handler_frame::{
         PageEventHandlerCoordinates, PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
         PageEventHandlerHitTestLifecycle,
@@ -44,20 +44,19 @@ pub struct PageEventHandlerSource {
     pub(super) embedding: Rc<dyn PageEventHandlerEmbedding>,
 }
 
+use crate::frame_aligned_input_queue::BorrowedInputPacket;
+use crate::input_event::{
+    CompositionEvent, ConvertedWebInputEvent, FocusEvent, InputEvent, TextInputEvent, WheelEvent,
+};
+use crate::native_interaction::{
+    Interaction as NativeInteraction, InteractionAssembly, InteractionError,
+    InteractionFocusInput, InteractionInputCompletion, InteractionInputMethod,
+    InteractionInputResult, InteractionWheelInput, InteractionWidgetKeyboardInput,
+};
 use super::{
     event::EventListenerDispatcher,
-    frame_aligned_input_queue::BorrowedInputPacket,
-    input_event::{
-        CompositionEvent, ConvertedWebInputEvent, FocusEvent, InputEvent, TextInputEvent,
-        WheelEvent,
-    },
     interaction::InteractionFragmentSource,
     interaction_contract::{InteractionOutputEmitter, InteractionResult},
-    native_interaction::{
-        Interaction as NativeInteraction, InteractionAssembly, InteractionError,
-        InteractionFocusInput, InteractionInputCompletion, InteractionInputMethod,
-        InteractionInputResult, InteractionWheelInput, InteractionWidgetKeyboardInput,
-    },
     page_event_dispatcher::{
         event_handler_frame_services::{
             PageEventHandlerChrome, PageEventHandlerDocumentState, PageEventHandlerInput,
@@ -572,7 +571,7 @@ impl<'scope> PageEventHandlerFrameRegistry<'scope> for BindingRegistry<'scope> {
         self.packet
             .map_or(0, |packet| packet.Event().Event().GetModifiers())
     }
-    fn CurrentKey(&self) -> Option<(&super::input_event::KeyEvent, &WebKeyboardEvent)> {
+    fn CurrentKey(&self) -> Option<(&crate::input_event::KeyEvent, &WebKeyboardEvent)> {
         match (self.input, self.key.as_ref()) {
             (Some(InputEvent::Key(host)), Some(web)) => Some((host, web)),
             _ => None,
@@ -616,7 +615,7 @@ pub(super) fn DispatchPageInput<'scope>(
 ) -> Result<InteractionResult, InteractionError> {
     let key = match (input, packet) {
         (InputEvent::Key(_), Some(packet)) => {
-            match super::native_interaction::ConvertedPacket(input, packet)? {
+            match crate::native_interaction::ConvertedPacket(input, packet)? {
                 ConvertedWebInputEvent::Keyboard(web) => Some(web),
                 _ => None,
             }

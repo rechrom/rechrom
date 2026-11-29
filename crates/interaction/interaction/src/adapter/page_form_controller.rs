@@ -316,7 +316,7 @@ mod tests {
         let engine = Interaction::new(
             Rc::new(|_| panic!("custom restoration only enqueues native reactions")),
             None,
-            Rc::new(super::super::host_event_clock::HostEventClock),
+            Rc::new(crate::host_event_clock::HostEventClock),
         );
         let controller = PageFormController::Install(document.clone(), engine);
         (document, controller, element)

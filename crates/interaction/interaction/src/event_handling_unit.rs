@@ -14,6 +14,18 @@
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
+/// The widget's host input values (the embedding's side of the browser's
+/// WebInputEvent IPC); re-exported as `interaction::input_event`.
+pub mod input_event;
+/// The embedding's monotonic clock for host input timestamps.
+pub mod host_event_clock;
+/// The source-generated fling wheel's host routing sidecar.
+pub mod generated_fling_input;
+/// The widget's MainThreadEventQueue admission and frame-aligned dispatch
+/// (main_thread_event_queue.{h,cc}); re-exported as
+/// `interaction::frame_aligned_input_queue`.
+pub mod frame_aligned_input_queue;
+
 use crate::adapter::interaction::PointerInputBinding;
 use crate::adapter::source_input_managers::ResidentCursorOwners;
 use crate::core::frame::web_frame_widget_impl::WidgetKeyboardState;

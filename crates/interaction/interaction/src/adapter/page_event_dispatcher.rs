@@ -24,9 +24,9 @@ pub(crate) mod mouse_drag;
 use super::{
     dom_event::{DomEventPaths, DomEventTargets},
     event::EventTargetResolver,
-    input_event::{
-        CompositionEvent as HostCompositionEvent, FocusEvent, FocusEventType, TextInputEvent,
-    },
+};
+use crate::input_event::{
+    CompositionEvent as HostCompositionEvent, FocusEvent, FocusEventType, TextInputEvent,
 };
 use crate::{
     editing_owners::PageEditingOwners,

@@ -48,11 +48,11 @@ pub(super) enum PageInteractionTask {
     },
     Popup(PopupTask),
     Gesture(GestureTimerTask),
-    Scrollbar(interaction::adapter::page_pointer_scroll_controls::ScrollbarTimerTask),
+    Scrollbar(interaction::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask),
     ChildScrollbar {
         frame: u64,
         generation: u64,
-        task: interaction::adapter::page_pointer_scroll_controls::ScrollbarTimerTask,
+        task: interaction::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask,
     },
 }
 
@@ -66,7 +66,7 @@ impl PageInteractionTask {
             interaction::InteractionMutation<'_>,
         ) -> Result<
             interaction::InteractionResult,
-            interaction::adapter::native_interaction::InteractionError,
+            interaction::native_interaction::InteractionError,
         >,
     ) -> Result<io::Result<()>, Self> {
         use interaction::InteractionMutation as M;
@@ -555,7 +555,7 @@ impl Page {
                             // The frame's Window went away before the timer ran.
                             Ok(_)
                             | Err(
-                                interaction::adapter::native_interaction::InteractionError::DetachedFrame,
+                                interaction::native_interaction::InteractionError::DetachedFrame,
                             ) => {}
                             Err(error) => return Err(io::Error::other(error)),
                         }

@@ -33,6 +33,9 @@ use crate::InteractionFrameId;
 pub mod blocking_wheel_event_regions;
 pub mod wheel_event_regions;
 pub mod wheel_dom_acknowledgement;
+/// The frame's native scrollbar and resizer pointer controls (formerly
+/// `adapter::page_pointer_scroll_controls`).
+pub mod pointer_scroll_controls;
 
 use blocking_wheel_event_regions::{BlockingWheelEventRegions, WheelEventRegionResolver};
 

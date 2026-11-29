@@ -34,13 +34,13 @@ use interaction_input::public::common::input::web_pointer_event::TouchState;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 use interaction_input::public::common::input::web_pointer_properties::PointerType;
 
-use super::event::{EventProjection, EventTargetResolver};
-use super::frame_aligned_input_queue::BorrowedInputPacket;
-use super::input_event::{
+use crate::adapter::event::{EventProjection, EventTargetResolver};
+use crate::frame_aligned_input_queue::BorrowedInputPacket;
+use crate::input_event::{
     CompositionEvent, ConvertedWebInputEvent, FocusEvent, InputEvent, TextInputEvent,
     WebInputConversionError, WheelEvent,
 };
-use super::interaction_contract::{InteractionOutputEmitter, InteractionResult, InteractionState};
+use crate::adapter::interaction_contract::{InteractionOutputEmitter, InteractionResult, InteractionState};
 use crate::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
 use crate::core::input::event_handler::{EventHandler, EventHandlerTurn};
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
@@ -152,8 +152,8 @@ pub trait InteractionHost {
     ) -> Result<WebMouseWheelEvent, InteractionError>;
     fn TransformGestureEvent(
         &self,
-        event: &super::input_event::WebGestureEvent,
-    ) -> Result<super::input_event::WebGestureEvent, InteractionError>;
+        event: &crate::input_event::WebGestureEvent,
+    ) -> Result<crate::input_event::WebGestureEvent, InteractionError>;
 }
 
 pub trait InteractionWidgetKeyboardInput {
@@ -537,7 +537,7 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
                 let InputEvent::Pointer(host) = input else {
                     unreachable!()
                 };
-                let convert = |sample: &super::input_event::PointerEvent| {
+                let convert = |sample: &crate::input_event::PointerEvent| {
                     owners
                         .host
                         .TransformPointerEvent(&sample.ToWebEvent(timestamp)?)
@@ -582,7 +582,7 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
                     let InputEvent::Touch(host) = input else {
                         unreachable!()
                     };
-                    let convert = |sample: &super::input_event::TouchEvent| -> Result<Box<dyn WebInputEventPayload>, InteractionError> {
+                    let convert = |sample: &crate::input_event::TouchEvent| -> Result<Box<dyn WebInputEventPayload>, InteractionError> {
                         Ok(Box::new(sample.ToWebEvent(timestamp)?))
                     };
                     let coalesced = if let Some(packet) = packet {
@@ -745,7 +745,7 @@ impl<'scope, E: ?Sized> Interaction<'scope, E> {
     }
 }
 
-pub(super) fn ConvertedPacket(
+pub(crate) fn ConvertedPacket(
     input: &InputEvent,
     packet: BorrowedInputPacket<'_>,
 ) -> Result<ConvertedWebInputEvent, InteractionError> {
@@ -755,7 +755,7 @@ pub(super) fn ConvertedPacket(
         InputEvent::Mouse(_) => ConvertedWebInputEvent::Mouse(payload.downcast_ref::<WebMouseEvent>().ok_or_else(invalid)?.clone()),
         InputEvent::Pointer(_) => ConvertedWebInputEvent::Pointer(payload.downcast_ref::<WebPointerEvent>().ok_or_else(invalid)?.clone()),
         InputEvent::Touch(_) => ConvertedWebInputEvent::Touch(payload.downcast_ref::<interaction_input::public::common::input::web_touch_event::WebTouchEvent>().ok_or_else(invalid)?.clone()),
-        InputEvent::Gesture(_) => ConvertedWebInputEvent::Gesture(payload.downcast_ref::<super::input_event::WebGestureEvent>().ok_or_else(invalid)?.clone()),
+        InputEvent::Gesture(_) => ConvertedWebInputEvent::Gesture(payload.downcast_ref::<crate::input_event::WebGestureEvent>().ok_or_else(invalid)?.clone()),
         InputEvent::Wheel(_) => ConvertedWebInputEvent::Wheel(payload.downcast_ref::<WebMouseWheelEvent>().ok_or_else(invalid)?.clone()),
         InputEvent::Key(_) => ConvertedWebInputEvent::Keyboard(payload.downcast_ref::<interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent>().ok_or_else(invalid)?.clone()),
         _ => return Err(InteractionError::InvalidPacket("host-only input has no raw packet")),

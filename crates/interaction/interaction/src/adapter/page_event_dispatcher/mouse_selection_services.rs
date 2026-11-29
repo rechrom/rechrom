@@ -8,10 +8,10 @@ use interaction_editing::core::editing::editing_position_context::{
     MouseSelectionGeometryQuery as MQ, MouseSelectionGeometryResult as MV,
     NonLocatedGeometryQuery as NQ, NonLocatedGeometryResult as NV,
 };
+use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::adapter::{
     page_nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates,
     page_pointer_hit_test::PagePointerGeometry,
-    page_pointer_scroll_controls::PagePointerScrollControlOwners,
     source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::event_handler::nonlocated_context_menu::{

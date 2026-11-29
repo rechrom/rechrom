@@ -177,7 +177,7 @@ impl Page {
         point: Offset,
         kind: WidgetPointQuery,
     ) -> io::Result<WidgetPointResult> {
-        use interaction::adapter::page_cursor::{
+        use interaction::hit_testing_unit::cursor::{
             PreparedResidentCursorQuery, QueryPreparedResidentBlockBounds,
             QueryPreparedResidentScrollContainer,
         };
