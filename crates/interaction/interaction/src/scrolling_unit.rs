@@ -27,6 +27,9 @@ pub mod wheel_dom_acknowledgement;
 
 use blocking_wheel_event_regions::{BlockingWheelEventRegions, WheelEventRegionResolver};
 
+// Chromium retains wheel event regions in the committed layer tree; the unit
+// keeps the root-scroll equivalent until either listener identity or committed
+// fragment geometry changes.
 #[derive(Default)]
 pub struct ScrollingUnit {
     root_animators: RefCell<Option<Rc<ProgrammaticScrollAnimatorRegistry>>>,

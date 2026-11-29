@@ -5223,9 +5223,6 @@ pub struct Page {
         dom::persistent_document::DOMOwnerHandle,
         u64,
     )>,
-    // Chromium retains wheel event regions in the committed layer tree. Keep
-    // the flattened root-scroll equivalent until either listener identity or
-    // committed fragment geometry changes.
     #[cfg(test)]
     cursor_hit_test_queries: usize,
 
