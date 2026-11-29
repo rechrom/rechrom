@@ -166,7 +166,7 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 | **C5a** | `EditingUnit`, owned by `InteractionEngine`, names the root frame's FrameSelection; the Page-side `resident_frame_selection` slot goes | done |
 | **C5b** | `EditingUnit` (split crate `interaction_editing`): `FrameSelection`, `SelectionController`, `Editor`, `InputMethodController` owned by the unit per frame; delete `page_frame_selection`, `page_editing_*`, `page_input_method_*`, `resident_editing_positions` | in progress: (1) `interaction_editing` holds `core/editing/**` (and WTF `line_ending`) at the Blink paths; `interaction_default` depends on it; the facade re-exports it as `interaction::editing`. (2) `EditingUnit` keeps each attached frame's `FrameEditing` (FrameSelection, Editor and typing state, InputMethodController state, text-control selections), registered by `AttachFrame` and dropped by `DetachFrame`; the FrameSelection slot moves there from the focus services, the dispatcher reads it from the unit, Page asks `Editing().FrameSelection(frame)` and its `SetFrameSelection` call goes. Left: the port model (about 135 editing traits, implemented by the facade adapters) gives way to concrete DOM once C2b/C3b give hit testing and dispatch concrete nodes (the visible-position ports read Layout, not only DOM); then the listed adapters and Page `frame_selection_host` / `resident_editing_positions` go; `SelectionControllerState` still sits in the DefaultActions/EventHandling state |
 | **C6a** | Default-action dispatch by element class: `HTMLElementClass` (Blink's HTMLElementFactory classes, `html_tag_names.json5`) names each element once, and `HasActivationBehavior`, `LegacyPreActivationBehavior`, `RunActivationBehavior` and `DefaultEventHandler` match on it in place of the tag-string chain; each arm falls through to the HTMLElement / Node defaults as Blink's overrides call their base | done |
-| **C6b** | `DefaultActionsUnit` (split crate `interaction_default_actions`): `NodeDefaultActions` implemented in the unit; popup and activation state owned there; the facade's own InputType implementations (`page_input_type`, about 2,000 lines beside `interaction_default`'s translated input types) merge into the translated ones; delete `page_default_event_handler`, its three closures, Page `SelectControlHost`, `AnchorNavigationHost`; validation and form-navigation clients (they return values) move here from C1 | in progress: the checkable, text-field, button, select and temporal facade InputTypes follow Blink's keyboard handling (no synthesized keypress; Space/keyup simulated click; implicit submission on keypress `'\r'` / textInput `"\n"`); rest in "Plan for the rest of C3b and C6b" |
+| **C6b** | `DefaultActionsUnit` (split crate `interaction_default_actions`): `NodeDefaultActions` implemented in the unit; popup and activation state owned there; the facade's own InputType implementations (`page_input_type`, about 2,000 lines beside `interaction_default`'s translated input types) merge into the translated ones; delete `page_default_event_handler`, its three closures, Page `SelectControlHost`, `AnchorNavigationHost`; validation and form-navigation clients (they return values) move here from C1 | in progress: the checkable, text-field, button, select and temporal facade InputTypes follow Blink keyboard handling; select/form outputs and ValidationMessageClient are OutputUnit effects (`8b9c0718`, `4d01ac3f`); open: NodeDefaultActions in the unit, the InputType merge, AnchorNavigationHost, FormNavigationPreparation (see plan) |
 | **C7a** | `ScrollingUnit`, owned by `InteractionEngine`, holds each frame's ProgrammaticScrollAnimators (root and per child frame, dropped when the frame detaches); the root `PageState` and child-runtime registries go | done |
 | **C7b** | `ScrollingUnit` (crate `interaction_scrolling`): `ScrollManager`, `MouseWheelEventManager`, `EventHandlerRegistry`, wheel latch owned by the unit; delete `page_scroll_manager`, `page_main_thread_scroll`, wheel-region adapters, Page `PageScrollRuntime` and scroll sinks | in progress (`c8da4310`..`584dc145`, not yet `cargo check`ed): `interaction_scrolling` depends on `dom` and `layout`. `MouseWheelEventManager` reads the DOM for its target (`WheelNodeQueries`, `WheelDOMDispatch`, `WheelDocument::DocumentElement` gone). The frame's ScrollManager assembly (Node / LayoutBox / ScrollableArea over the live LayoutEngine, RootFrameViewport, wheel traversal, user ScrollAnimators) is the package's `core/frame/local_frame_scroll.rs`; `ScrollingUnit` assembles and keeps each frame's `LocalFrameScrollOwners`, and owns the blocking wheel-region resolver and the wheel DOM acknowledgement value. `page_scroll_manager`, `page_main_thread_scroll` and the wheel-region adapters are gone; Page's `PageLogicalScrollLayout`, `PageScrollRuntime`, `PageScrollFrameState` and user ScrollAnimator sink became one `LocalFrameScrollHost` (the LayoutEngine lent per call, plus frame facts) and synchronous `ScrollEffect` outputs (`SetOffset`, `ScrollFinished`, `ProgrammaticScroll`, `RequestAnimationFrame`, `MarkHoverStateDirty`). Left: `FrameScrolling` (the frame's wheel routing and owners handle in `FrameUnits`) still holds clones bound by `BindNativeWheelEventHandler`; the C7a `ProgrammaticScrollAnimatorSink` (root and child) is still a Page impl; the host's mouse, keyboard, autoscroll and parent-frame bubbling reads wait for C8b; `EventHandlerRegistry` stays in `webapi`'s bindings |
 | **C8a** | The root frame's `Interaction` is reached through the engine's frame registry (`PageState::RootInteraction`); Page's duplicate `popup_source_interaction` slot goes | done |
@@ -266,6 +266,17 @@ Folding it into one per-Document owner on `FocusUnit` is C4b work.
    the unit with `page_default_event_handler.rs` and `anchor.rs`; the
    middle-click autoscroll, TextEvent and keyboard tails stay calls into
    EventHandling / Editing through the unit's call edges.
+   What blocks the move today: `DefaultEventHandler` and the facade
+   InputTypes run on `InputTypeContext`, whose members are facade owners
+   (`PageEditingOwners`, the per-Document `page_focus_controller`
+   wrapper, `PreparedEditingGeometry` over Layout, `DomEventTargets`,
+   `DefaultActionState`, the dispatch closures into `ports.rs`). The unit
+   in `interaction_default` can take them only once they are unit-owned
+   values it may depend on: the Document focus owner on `FocusUnit` (C4b),
+   the editing owners on `EditingUnit` (C5b), and the dispatcher closures
+   as `EventDispatchUnit` calls (the one-`EventDispatcher` C3b step, which
+   also deletes `PageDispatchPorts` / `PageSimulatedClickPorts`). Until
+   then giving `interaction_default` the `dom` edge moves nothing.
 3. *One InputType model.* The facade types merge into the translated ones,
    whose `*Operations` traits they already implement: `CheckableInputType`
    into `base_checkable_input_type` / `checkbox_input_type` /
@@ -281,22 +292,31 @@ Folding it into one per-Document owner on `FocusUnit` is C4b work.
    on the way: the search type's OnSearch task and
    `DispatchFormControlChangeEvent` before implicit submission, and the
    select keyboard submission's underlying event.
-4. *Page hosts.* `SelectControlHost`: its O methods (popup update,
-   accessibility notifications, selection-changed and form-state notices,
-   reset) become `OutputUnit` effects; `HasLayoutObject` / `HasLayoutBox` are
-   turn borrows; `PostUserInteractionTask` is an engine task.
-   `AnchorNavigationHost`: `SendPings`, `HandleDownloadAttribute`,
-   `CreateHyperlinkFrameLoadRequest` + `FindOrCreateFrameForNavigation`
-   become `OutputUnit` effects (`BeginNavigation`); the modifier and
-   server-map reads are turn borrows; the delayed navigation task is an
-   engine timer. `ValidationMessageClient`: Blink's
-   ValidationMessageClientImpl is Page (engine) state, so its show / hide
-   state moves into `OutputUnit` with `ShowValidationMessage` /
-   `HideValidationMessage` effects; the overlay and its re-anchoring at
-   UpdatePrePaint stay with the Page. `FormNavigationPreparation` is not an
-   output: it is the target frame's synchronous FrameLoader check (cancel
-   parsing, readystatechange, client-navigation reset) and becomes a
-   `DispatchHost` frame-lifecycle request.
+4. *Page hosts.* Done for two: the `SelectControlHost` outputs (popup
+   update, AXObjectCache control notifications, selection-changed, form tool
+   cancel, form reset, NotifyFormStateChanged's DidUpdateCurrentHistoryItem)
+   and `ValidationMessageClient` (show / hide) are `ChromeEffect`s emitted
+   through the frame's `OutputEmitter` (`8b9c0718`, `4d01ac3f`); Page applies
+   them in `PageState::ApplyInteractionOutput`. `SelectControlHost` keeps
+   only turn borrows (layout facts, the ExistingAXObjectCache gate, the
+   locale string), the user-interaction task runner and the two Layout
+   requests (`ScrollOptionIntoView`, the inner-element style); the task
+   runner becomes an engine task with C8b. Open:
+   `AnchorNavigationHost` is mostly not outputs:
+   `CreateHyperlinkFrameLoadRequest` and `FindOrCreateFrameForNavigation`
+   return the request and the target frame synchronously, as FrameLoader
+   does, and `SendPings` / `HandleDownloadAttribute` run Page-side
+   translations (`anchor_element_utils`, PingLoader, download) in the
+   current script invocation. They become `OutputUnit` effects only once
+   those translations move behind the frame client (a `BeginNavigation` /
+   `SendPings` / `Download` value carrying the completed request); the
+   modifier and server-map reads are turn borrows and the delayed navigation
+   task an engine timer. `FormNavigationPreparation` is the target frame's
+   synchronous FrameLoader check (cancel parsing, readystatechange,
+   client-navigation reset) and becomes a `DispatchHost` frame-lifecycle
+   request; that needs the turn's `DispatchHost` reachable from the default
+   actions, which today run inside the frame's dispatcher without it (C8b
+   gives the turn scope to the units).
 5. *Rename* `interaction_default` → `interaction_default_actions` once
    `core/editing` and `core/page/focus_*` have moved to their own crates
    (C4b, C5b); renaming before then conflicts with those moves.
