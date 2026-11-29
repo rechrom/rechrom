@@ -37,7 +37,9 @@ class EventTarget {
   dispatchEvent(event) {
     invoke(this, '__eventTargetBrand');
     invoke(event, '__eventBrand');
-    return invoke(this, 'dispatchEvent', String(event.type), !!event.bubbles, !!event.cancelable, !!event.composed, event, undefined, true, false);
+    const result = invoke(this, 'dispatchEvent', String(event.type), !!event.bubbles, !!event.cancelable, !!event.composed, event, undefined, true, false);
+    if (result && result.exceptionName) throw new DOMException(result.message, result.exceptionName);
+    return result;
   }
 }
 install('EventTarget', EventTarget.prototype);
