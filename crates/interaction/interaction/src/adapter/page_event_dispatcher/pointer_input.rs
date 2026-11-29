@@ -324,7 +324,7 @@ impl PointerEventDOMPort for PagePointerContext<'_, '_, '_> {
         .and_then(|hit| self.Target(hit).target_element)
     }
     fn NodeEventContexts(&self, event: &EventRef) -> Rc<dyn pointer::PointerNodeEventContexts> {
-        self.dispatcher.paths.PointerNodeEventContexts(event)
+        super::super::dom_event::PointerNodeEventContexts(event)
     }
     fn AppendTouchIdForCanceledPointerDown(&self, frame: &Rc<()>, id: u32) {
         if Rc::ptr_eq(frame, &self.owners.pointer_frame.identity) {

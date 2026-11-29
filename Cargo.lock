@@ -2190,6 +2190,7 @@ name = "interaction_event_dispatch"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
+ "dom",
  "fileapi",
  "foundation",
  "interaction_input",

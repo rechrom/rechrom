@@ -1,6 +1,7 @@
 pub mod add_event_listener_options_resolved;
 pub mod event;
 pub mod event_dispatch_forbidden_scope;
+pub mod node_event_targets;
 pub mod event_dispatch_result;
 pub mod event_dispatcher;
 pub mod event_init;
