@@ -25,11 +25,9 @@ use crate::{
     hit_testing_unit::pointer_hit_test::PagePointerGeometry,
     event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
-use interaction_input::public::common::input::{
-    web_mouse_event::WebMouseEvent, web_pointer_properties::PointF,
-};
+use interaction_input::public::common::input::web_pointer_properties::PointF;
 use crate::core::input::{
-    event_handler::{HitTestResult as Hit, NodeRef},
+    event_handler::HitTestResult as Hit,
     event_handler_managers::{
         GestureHitFrame, GestureManagerFrame, GestureManagerPorts, MouseDefaultFramePorts,
         MouseEventManagerFrame, SelectionControllerFrame,
@@ -133,8 +131,6 @@ impl FrameManagerState {
         let binding = turn;
         let view = PageEventHandlerMouseView {
             dispatcher: services.dispatcher.clone(),
-            registry: binding,
-            identity: &self.identity,
             modifiers: binding.Modifiers(),
             page_active: binding.PageActive(&self.identity),
             cursor_visible: binding.CursorVisible(&self.identity),
@@ -143,7 +139,6 @@ impl FrameManagerState {
         InputCall {
             dispatcher: services.dispatcher,
             owners: &self.owners,
-            nodes: services.nodes,
             geometry: services.geometry,
             controls: services.controls,
             scroll: services.scroll,
@@ -206,7 +201,6 @@ pub(crate) fn EventHandlerManagersFinish(
 pub(crate) struct InputCall<'a, 'scope> {
     dispatcher: EventDispatcher<'scope, 'scope>,
     owners: &'a ResidentCursorOwners,
-    nodes: Rc<PageEventHandlerNodes>,
     geometry: Rc<dyn PagePointerGeometry>,
     controls: Rc<PagePointerScrollControlOwners>,
     scroll: Rc<ScrollManager>,
@@ -341,19 +335,17 @@ impl MouseEventManagerFrame for InputCall<'_, '_> {
         run: &mut dyn FnMut(&MouseFocusPorts<'_>, &dyn MouseFocusHitTest),
     ) {
         self.Run((), || {
-            if self.dispatcher.units.focus.focus_navigation.borrow().is_none() {
-                return Err(PointerInputError::SourceLeaf(
-                    "FocusController LocalFrame owner",
-                ));
-            }
+            let navigation = self.dispatcher.units.focus.focus_navigation.borrow().clone().ok_or(
+                PointerInputError::SourceLeaf("FocusController LocalFrame owner"),
+            )?;
             let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
                 self.dispatcher.document.clone(),
                 self.dispatcher.targets.clone(),
-                self.dispatcher.units.state.clone(),
                 self.dispatcher.units.editing.editor.clone(),
                 self.dispatcher.units.editing.selections.clone(),
                 self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone(),
                 self.dispatcher.focus_services.clone(),
+                navigation,
                 Rc::new(|| {
                     if let Err(error) = self.dispatcher.FocusNativeDocumentView() {
                         self.Fault(error);

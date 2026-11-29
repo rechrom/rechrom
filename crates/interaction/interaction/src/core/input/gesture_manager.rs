@@ -145,7 +145,7 @@ pub trait GestureFrame<R> {
     fn HasView(&self) -> bool;
     fn HasPage(&self) -> bool;
     fn IsLocalRoot(&self) -> bool;
-    fn LocalRootGestureManager(&self) -> Rc<dyn GesturePointerIdLookup>;
+    fn LocalRootGestureManager(&self) -> Rc<dyn GesturePointerIdLookup + '_>;
     fn ConvertFromRootFrame(&self, point: PointF) -> HitTestLocation;
     fn HitTestResultInFrame(&self, location: &HitTestLocation, request: u32) -> R;
     fn HitTestResultAtLocation(&self, location: &HitTestLocation) -> R;

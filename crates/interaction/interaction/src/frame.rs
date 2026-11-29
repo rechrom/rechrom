@@ -604,7 +604,6 @@ impl<'a> Interaction<'a> {
         self.units.event_handling.source_input.EventHandlerState().ClearRetainedState();
         self.units.event_handling.source_input.pointer.Clear();
         self.units.event_handling.source_input.gesture.Clear();
-        self.units.event_handling.source_input.gesture_target.Clear();
         self.units.event_handling.source_input
             .pointer_frame
             .activation
@@ -1532,19 +1531,6 @@ impl<'a> Interaction<'a> {
             *self.units.event_handling.pointer_input_error.borrow_mut() = Some(error);
         }
     }
-    pub fn RunGestureTimerTask(
-        &self,
-        document: &InteractionDocument,
-        task: crate::event_handling_unit::frame_interfaces::gesture_input::GestureTimerTask,
-    ) -> Result<(), String> {
-        let _emit_state = self.ExitGuard();
-        crate::event_handling_unit::frame_interfaces::gesture_input::RunGestureTimerTask(
-            &self.Dispatcher(document, None),
-            &self.units.event_handling.source_input,
-            task,
-        )
-    }
-
     pub fn SetPopoverOpen(
         &self,
         document: &InteractionDocument,

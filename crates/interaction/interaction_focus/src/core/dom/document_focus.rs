@@ -162,6 +162,10 @@ impl DocumentFocus {
     pub fn DOMOwner(&self) -> &DOMOwner {
         &self.document
     }
+    /// The Document's interaction state (its focused element).
+    pub fn InteractionState(&self) -> &Rc<RefCell<UserInteractionState>> {
+        &self.state
+    }
     /// The Editor / FrameSelection / control-state leaves of this Document.
     pub fn Client(&self) -> &Rc<dyn DocumentFocusClient> {
         &self.client

@@ -670,6 +670,8 @@ impl FrameMouseEventManager {
         let manager = self.Manager();
         frame.WithDragPorts(&mut |ports| {
             manager.RecomputeMouseHoverStateWithPorts(
+                turn,
+                &self.frame_,
                 frame.View(),
                 frame.Features(),
                 ports.drag,

@@ -280,13 +280,22 @@ struct BindingRegistry<'scope> {
 }
 // The turn lends each bound frame's LocalFrame and dispatcher. A frame is
 // bound before any of its EventHandler's entry points can run (the input's
-// own frame first, other frames through FrameForIdentity).
+// own frame first, other frames through TryFrame).
 impl<'scope> EventHandlerTurn<'scope> for BindingRegistry<'scope> {
     fn Frame(&self, frame: &Rc<()>) -> Rc<dyn EventHandlerFrame<'scope> + 'scope> {
         self.Bound(frame).frame.clone()
     }
     fn TryFrame(&self, frame: &Rc<()>) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        PageEventHandlerFrameRegistry::FrameForIdentity(self, frame)
+        match self.Bind(frame) {
+            Ok(binding) => Some(binding.frame.clone()),
+            Err(error) => {
+                let mut slot = self.error.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(error);
+                }
+                None
+            }
+        }
     }
     fn Dispatcher(
         &self,
@@ -467,21 +476,6 @@ impl Drop for RegistryCleanup<'_> {
     }
 }
 impl<'scope> PageEventHandlerFrameRegistry<'scope> for BindingRegistry<'scope> {
-    fn FrameForIdentity(
-        &self,
-        identity: &Rc<()>,
-    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        match self.Bind(identity) {
-            Ok(binding) => Some(binding.frame.clone()),
-            Err(error) => {
-                let mut slot = self.error.borrow_mut();
-                if slot.is_none() {
-                    *slot = Some(error);
-                }
-                None
-            }
-        }
-    }
     fn Turn(&self) -> &dyn EventHandlerTurn<'scope> {
         self
     }

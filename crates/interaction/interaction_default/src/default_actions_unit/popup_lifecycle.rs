@@ -39,7 +39,7 @@ use interaction_event_dispatch::core::events::interest_event::InterestEvent;
 use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
 use interaction_event_dispatch::core::events::toggle_event::ToggleEvent;
 use interaction_focus::core::dom::document_focus::DocumentFocus;
-use interaction_focus::core::dom::focus_delegate::{self, FocusDelegateEnvironment};
+use interaction_focus::core::dom::focus_delegate::{self, FocusDelegateEnvironment, FocusDelegateTree};
 use interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation;
 use interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
@@ -972,7 +972,7 @@ impl MenuSafeTriangleEnvironment for PopupLifecycle<'_> {
     }
 }
 
-impl FocusDelegateEnvironment for PopupLifecycle<'_> {
+impl FocusDelegateTree for PopupLifecycle<'_> {
     fn ShadowRoot(&self, node: u64) -> Option<u64> {
         self.Read(|d| {
             d.FindNodeById(node)
@@ -1082,6 +1082,8 @@ impl FocusDelegateEnvironment for PopupLifecycle<'_> {
             .expect("popup focus uses the current canonical FocusController")
             .AdjustedTabIndex(node)
     }
+}
+impl FocusDelegateEnvironment for PopupLifecycle<'_> {
     fn Connected(&self, node: u64) -> bool {
         DialogLifecycleEnvironment::Connected(self, node)
     }
@@ -1630,11 +1632,11 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
     }
     fn FocusOnShow(&self, node: u64) {
         self.focus.lifecycle.UpdateStyleAndLayoutTreeForElement(node);
-        if FocusDelegateEnvironment::IsDialog(self, node) {
+        if FocusDelegateTree::IsDialog(self, node) {
             focus_delegate::SetFocusForDialog(self, node);
             return;
         }
-        let control = if FocusDelegateEnvironment::IsAutofocusable(self, node) {
+        let control = if FocusDelegateTree::IsAutofocusable(self, node) {
             Some(node)
         } else {
             focus_delegate::GetAutofocusDelegate(self, node)

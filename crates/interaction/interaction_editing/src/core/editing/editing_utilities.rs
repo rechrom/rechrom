@@ -92,3 +92,76 @@ pub fn StringWithRebalancedWhitespace(
     }
     output
 }
+
+/// A DOMSelection endpoint as its DOM boundary point (Position::
+/// ToOffsetInAnchor over the live Document).
+fn DOMSelectionBoundaryPoint(
+    document: &dom::Document,
+    position: layout::editing::EditingPosition,
+) -> Option<dom::DOMBoundaryPoint> {
+    use layout::editing::EditingPositionAnchorType;
+    let node_id = position.node_id?;
+    let index = document.FindNodeById(node_id)?;
+    match position.anchor {
+        EditingPositionAnchorType::OffsetInAnchor => Some(dom::DOMBoundaryPoint {
+            node_id,
+            offset: position.offset,
+        }),
+        EditingPositionAnchorType::BeforeAnchor | EditingPositionAnchorType::AfterAnchor => {
+            let parent = document.Node(index).Parent()?;
+            let child = document
+                .Node(parent)
+                .Children()
+                .iter()
+                .position(|&child| child == index)?;
+            Some(dom::DOMBoundaryPoint {
+                node_id: document.Node(parent).Id(),
+                offset: child + usize::from(position.anchor == EditingPositionAnchorType::AfterAnchor),
+            })
+        }
+        EditingPositionAnchorType::AfterChildren => Some(dom::DOMBoundaryPoint {
+            node_id,
+            offset: document.Node(index).Children().len(),
+        }),
+    }
+}
+
+// Source: editing_utilities.cc IsNodeFullyContained: the range's start is at
+// or before Position::BeforeNode(node) and Position::AfterNode(node) is at or
+// before its end. The range is the frame selection's normalized DOM range
+// (mouse_event_manager.cc:541-639, HandleMouseFocus).
+pub fn IsNodeFullyContainedInDOMSelection(
+    document: &dom::Document,
+    selection: &layout::editing::DOMSelection,
+    node: usize,
+) -> bool {
+    use std::cmp::Ordering;
+    let Some(parent) = document.Node(node).Parent() else {
+        return false;
+    };
+    let Some(child) = document.Node(parent).Children().iter().position(|&child| child == node)
+    else {
+        return false;
+    };
+    let (Some(anchor), Some(focus)) = (
+        DOMSelectionBoundaryPoint(document, selection.anchor),
+        DOMSelectionBoundaryPoint(document, selection.focus),
+    ) else {
+        return false;
+    };
+    let (start, end) =
+        if document.CompareBoundaryPoints(anchor, focus).ok() == Some(Ordering::Greater) {
+            (focus, anchor)
+        } else {
+            (anchor, focus)
+        };
+    let parent_id = document.Node(parent).Id();
+    let before = dom::DOMBoundaryPoint { node_id: parent_id, offset: child };
+    let after = dom::DOMBoundaryPoint { node_id: parent_id, offset: child + 1 };
+    document
+        .CompareBoundaryPoints(start, before)
+        .is_ok_and(|order| order != Ordering::Greater)
+        && document
+            .CompareBoundaryPoints(after, end)
+            .is_ok_and(|order| order != Ordering::Greater)
+}
