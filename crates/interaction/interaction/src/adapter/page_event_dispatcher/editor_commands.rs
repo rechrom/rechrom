@@ -7,12 +7,12 @@ use crate::adapter::page_editing_visible_position::{
 use crate::adapter::page_frame_selection::{
     CompositionTextQuery as Q, CompositionTextResult as R, FrameSelectionValue as S,
 };
-use interaction_default::core::editing::commands::{
+use interaction_editing::core::editing::commands::{
     editor_command_table::{EditingCommandType, EditorCommandSource},
     editor_selection_commands::{self, MarkCommandContext, TransposeCommandContext},
 };
-use interaction_default::core::editing::set_selection_options::SetSelectionOptions;
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::set_selection_options::SetSelectionOptions;
+use interaction_editing::core::editing::{
     commands::{
         editor_command_input_type::SelectionModifyDirection, editor_command_table::ExecuteFunction,
     },
@@ -180,7 +180,7 @@ struct MovementContext<'a, 'listener, 'frame>(
     std::cell::Cell<Option<&'static str>>,
 );
 impl
-    interaction_default::core::editing::frame_selection_select_all::FrameSelectionSelectAllContext<
+    interaction_editing::core::editing::frame_selection_select_all::FrameSelectionSelectAllContext<
         S,
     > for MovementContext<'_, '_, '_>
 {
@@ -192,7 +192,7 @@ impl
     }
     fn Facts(
         &self,
-    ) -> Option<interaction_default::core::editing::frame_selection_select_all::SelectAllFacts>
+    ) -> Option<interaction_editing::core::editing::frame_selection_select_all::SelectAllFacts>
     {
         match self.0.FrameSelection().CompositionText(Q::SelectAllFacts {
             selection: self.0.FrameSelection().Current(),
@@ -453,9 +453,9 @@ impl EventDispatcher<'_, '_> {
     pub(super) fn ExecuteSelectionCommand(
         &self,
         command: ExecuteFunction,
-        source: interaction_default::core::editing::commands::editor_command_table::EditorCommandSource,
+        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
     ) -> Option<Result<bool, EditorCommandError>> {
-        use interaction_default::core::editing::{
+        use interaction_editing::core::editing::{
             commands::editor_command_table::EditorCommandSource as Source,
             set_selection_options::SetSelectionBy,
         };
@@ -475,7 +475,7 @@ impl EventDispatcher<'_, '_> {
             ExecuteFunction::ExecuteSelectAll => {
                 self.FrameSelection().PrepareEditing();
                 let context = MovementContext(self, std::cell::Cell::new(None));
-                use interaction_default::core::editing::frame_selection_select_all::{
+                use interaction_editing::core::editing::frame_selection_select_all::{
                     EnabledSelectAllForSource, FrameSelectionSelectAllContext,
                 };
                 let Some(facts) = context.Facts() else {
@@ -532,7 +532,7 @@ impl EventDispatcher<'_, '_> {
         command: ExecuteFunction,
     ) -> Option<Result<bool, EditorCommandError>> {
         if let Some((alteration, direction)) =
-            interaction_default::core::editing::commands::move_commands::PageMovement(command)
+            interaction_editing::core::editing::commands::move_commands::PageMovement(command)
         {
             return Some((|| {
                 self.FrameSelection().PrepareEditing();
@@ -555,12 +555,12 @@ impl EventDispatcher<'_, '_> {
                 let Some(selection) = selection else {
                     return Ok(false);
                 };
-                self.FrameSelection().SetSelection(Some(selection),interaction_default::core::editing::commands::move_commands::PageMovementSelectionOptions(alteration,settings.editing_behavior));
+                self.FrameSelection().SetSelection(Some(selection),interaction_editing::core::editing::commands::move_commands::PageMovementSelectionOptions(alteration,settings.editing_behavior));
                 Ok(true)
             })());
         }
         let (alteration, direction, granularity, returns_modified) =
-            interaction_default::core::editing::commands::move_commands::Movement(command)?;
+            interaction_editing::core::editing::commands::move_commands::Movement(command)?;
         self.FrameSelection().PrepareEditing();
         if !self.FrameSelection().IsAvailable() {
             return Some(Ok(false));

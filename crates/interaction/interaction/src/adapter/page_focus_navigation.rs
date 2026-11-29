@@ -267,7 +267,7 @@ impl PageFocusNavigationActions {
     /// Query the native visible selection and flat parent at each source call;
     /// release all owner borrows before the synchronous focus transaction.
     pub(crate) fn SetFocusedNodeForSelection(&self) {
-        interaction_default::core::editing::selection_focus::SetFocusedNodeIfNeeded(self);
+        interaction_editing::core::editing::selection_focus::SetFocusedNodeIfNeeded(self);
     }
 
     fn Controller(&self) -> page_focus_controller::FocusController<'static> {
@@ -295,7 +295,7 @@ impl PageFocusNavigationActions {
     }
 }
 
-impl interaction_default::core::editing::selection_focus::FocusedNodeSelectionSource
+impl interaction_editing::core::editing::selection_focus::FocusedNodeSelectionSource
     for PageFocusNavigationActions
 {
     type Element = u64;

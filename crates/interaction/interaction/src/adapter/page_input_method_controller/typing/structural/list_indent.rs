@@ -1,6 +1,6 @@
 //! Native leaves for the source list/indent composite command families.
 use super::*;
-use interaction_default::core::editing::commands::{
+use interaction_editing::core::editing::commands::{
     composite_edit_command::ParagraphMoveHost,
     editor_command_table::EditingCommandType,
     indent_outdent_command::{IndentOutdentCommand, IndentType},
@@ -35,7 +35,7 @@ impl ParagraphMoveHost for MovingParagraphHost<'_, '_, '_, '_, '_> {
             &*sanitizer, &self.context.dom.document, &markup, 0, markup.len(), "",
         ).map(|fragment| fragment.map(|fragment| fragment.root)).map_err(|_| EditingAborted)
     }
-    fn PrepareFragment(&self, fragment: Option<u64>, root: u64) -> EditResult<interaction_default::core::editing::commands::replace_selection_command::ReplacementFragment>{
+    fn PrepareFragment(&self, fragment: Option<u64>, root: u64) -> EditResult<interaction_editing::core::editing::commands::replace_selection_command::ReplacementFragment>{
         replacement::PrepareMovingFragment(self.host, self.context, fragment, root)
     }
     fn RangeLength(&self, start: &Position<u64>, end: &Position<u64>) -> EditResult<usize> {

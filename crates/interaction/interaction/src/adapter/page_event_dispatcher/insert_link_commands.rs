@@ -1,7 +1,7 @@
 //! InsertCommands and link/format commands share the existing native parser,
 //! CompositeEditCommand, ReplaceSelection and ApplyStyle owners.
 use super::{EditorCommandError, EventDispatcher};
-use interaction_default::core::editing::commands::{
+use interaction_editing::core::editing::commands::{
     editor_command_input_type::{CommandInputTypeContext, InputTypeFromCommandType},
     editor_command_table::{EditingCommandType, EditorCommandSource, ExecuteFunction as F},
 };

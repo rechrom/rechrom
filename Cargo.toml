@@ -107,6 +107,7 @@ members = [
     "crates/webapi",
     "crates/interaction/interaction_input",
     "crates/interaction/interaction_event_dispatch",
+    "crates/interaction/interaction_editing",
     "crates/interaction/interaction_default",
     "crates/interaction/interaction_hit_testing",
     "crates/interaction/interaction_scrolling",

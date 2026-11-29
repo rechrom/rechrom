@@ -11,6 +11,7 @@ url = "2"
 navigation_history = { path = "../../document/navigation_history" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_input = { path = "../interaction_input" }
+interaction_editing = { path = "../interaction_editing" }
 
 foundation = { path = "../../foundation" }
 font_engine = { path = "../../font_engine" }

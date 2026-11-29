@@ -331,7 +331,7 @@ struct PageCompositionCapabilities {
 struct PageCompositionEventQueueScope<'scope> {
     _scope: EventQueueScope<'scope>,
 }
-impl interaction_default::core::editing::ime::input_method_controller::ScopedCompositionEvents
+impl interaction_editing::core::editing::ime::input_method_controller::ScopedCompositionEvents
     for PageCompositionEventQueueScope<'_>
 {
 }
@@ -1091,7 +1091,7 @@ pub struct EventDispatcher<'listener, 'frame> {
     pub(crate) interaction_output: Option<super::interaction_contract::InteractionOutputEmitter>,
     pub(crate) input_frame: Option<Rc<super::source_input_managers::PointerFrameInputState>>,
     pub(crate) editor_scroll: Option<Rc<super::page_scroll_manager::PageScrollManagerOwners>>,
-    pub(crate) input_method_state: Option<Rc<interaction_default::core::editing::ime::input_method_controller::InputMethodControllerState>>,
+    pub(crate) input_method_state: Option<Rc<interaction_editing::core::editing::ime::input_method_controller::InputMethodControllerState>>,
     document: InteractionDocument,
     emit: InteractionDOMMutationEmitter,
     listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
@@ -1100,6 +1100,8 @@ pub struct EventDispatcher<'listener, 'frame> {
     paths: DomEventPaths,
     scoped_queue: Rc<ScopedEventQueueOwner>,
     focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
+    /// ◆ EditingUnit: the frame's FrameSelection for the current Document.
+    frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
     editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
     editing_geometry_revision: Option<u64>,
     keyboard_default: Rc<RefCell<Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>>>>,
@@ -1109,9 +1111,9 @@ pub struct EventDispatcher<'listener, 'frame> {
 }
 #[derive(Debug)]
 pub enum EditorCommandError {
-    KillRing(interaction_default::core::editing::kill_ring::RequiredKillRingPlatform),
+    KillRing(interaction_editing::core::editing::kill_ring::RequiredKillRingPlatform),
     Aborted(
-        interaction_default::core::editing::commands::paragraph_editing_context::EditingAborted,
+        interaction_editing::core::editing::commands::paragraph_editing_context::EditingAborted,
     ),
     RequiredPort(&'static str),
 }
@@ -1187,7 +1189,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             self.input_method_state
                 .clone()
                 .expect("native dispatcher has InputMethodController state"),
-            Some(self.focus_services.selection.clone()),
+            Some(self.frame_selection.clone()),
             event,
             &super::page_input_method_controller::PageCompositionGeometry(&prepare),
         )
@@ -1209,7 +1211,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             self.input_method_state
                 .clone()
                 .expect("native dispatcher has InputMethodController state"),
-            Some(self.focus_services.selection.clone()),
+            Some(self.frame_selection.clone()),
             event,
             &super::page_input_method_controller::PageCompositionGeometry(&prepare),
         )
@@ -1219,7 +1221,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         self.input_dispatch_result = Some(result);
     }
     pub(crate) fn FrameSelection(&self) -> &Rc<super::page_frame_selection::PageFrameSelection> {
-        &self.focus_services.selection
+        &self.frame_selection
     }
     /// The canonical descriptor selects source execution; native selectors
     /// never create a second name-to-operation table in the dispatcher.
@@ -1241,24 +1243,24 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
     pub(crate) fn ExecuteEditorCommand(
         &self,
-        command: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
     ) -> Result<bool, EditorCommandError> {
         self.ExecuteEditorCommandWithValue(command, "")
     }
     pub(crate) fn ExecuteEditorCommandWithValue(
         &self,
-        command: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
         value: &str,
     ) -> Result<bool, EditorCommandError> {
-        self.ExecuteEditorCommandFromSource(command, value, interaction_default::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding)
+        self.ExecuteEditorCommandFromSource(command, value, interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding)
     }
     pub(crate) fn ExecuteEditorCommandFromSource(
         &self,
-        command: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
         value: &str,
-        source: interaction_default::core::editing::commands::editor_command_table::EditorCommandSource,
+        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
     ) -> Result<bool, EditorCommandError> {
-        use interaction_default::core::editing::{
+        use interaction_editing::core::editing::{
             commands::{
                 editor_command_input_type::{CommandInputTypeContext, InputTypeFromCommandType},
                 editor_command_table::ExecuteFunction as F,
@@ -1268,7 +1270,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let Some(descriptor) = command.Descriptor() else {
             return Ok(false);
         };
-        if source == interaction_default::core::editing::commands::editor_command_table::EditorCommandSource::kDom {
+        if source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kDom {
             let can_execute = descriptor
                 .CanExecute(&editor_command_queries::CommandQuery(self), source)
                 .map_err(EditorCommandError::RequiredPort)?;
@@ -1277,7 +1279,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             }
         }
         if descriptor.execute == F::ExecuteDefaultParagraphSeparator {
-            use interaction_default::core::editing::editor::EditorParagraphSeparator;
+            use interaction_editing::core::editing::editor::EditorParagraphSeparator;
             let separator = if value.eq_ignore_ascii_case("div") {
                 Some(EditorParagraphSeparator::kIsDiv)
             } else if value.eq_ignore_ascii_case("p") {
@@ -1327,7 +1329,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 | F::InsertCommands_ExecuteInsertText
         ) {
             if !matches!(descriptor.execute, F::ExecuteUndo | F::ExecuteRedo)
-                && source == interaction_default::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
+                && source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
                 && !super::page_input_method_controller::CanExecuteEditingCommand(self)
             {
                 return Ok(false);
@@ -1365,7 +1367,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             {
                 return Ok(false);
             }
-            if source == interaction_default::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding && self
+            if source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding && self
                 .input_method_state
                 .as_ref()
                 .is_some_and(|state| state.GetActiveEditContext().is_some())
@@ -1412,7 +1414,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             F::ExecuteYank | F::ExecuteYankAndSelect => None,
             _ => return Ok(false),
         };
-        if source == interaction_default::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
+        if source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
             && !super::page_input_method_controller::CanExecuteEditingCommand(self) {
             return Ok(false);
         }
@@ -1452,7 +1454,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 .as_ref()
                 .and_then(|state| state.GetActiveEditContext())
             {
-                use interaction_default::core::editing::commands::editor_command_table::EditingCommandType as C;
+                use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType as C;
                 match command {
                     C::DeleteBackward => {
                         context.DeleteBackward();
@@ -1546,24 +1548,24 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
     pub(super) fn EditingBeforeInputFromSource(
         &self,
-        command: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
         input_type: NativeInputType,
-        source: interaction_default::core::editing::commands::editor_command_table::EditorCommandSource,
+        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
     ) -> Result<bool, EditorCommandError> {
-        if source == interaction_default::core::editing::commands::editor_command_table::EditorCommandSource::kDom {
+        if source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kDom {
             return Ok(true);
         }
         self.EditingBeforeInput(command, input_type)
     }
     fn EditingBeforeInput(
         &self,
-        command: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
         input_type: NativeInputType,
     ) -> Result<bool, EditorCommandError> {
         if input_type == NativeInputType::kNone {
             return Ok(true);
         }
-        use interaction_default::core::editing::commands::editor_command_table::EditingCommandType as C;
+        use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType as C;
         let history_root =
             if foundation::RuntimeEnabledFeatures::UseUndoStepElementDispatchBeforeInputEnabled()
                 && matches!(command, C::Undo | C::Redo)
@@ -1655,6 +1657,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         );
         let targets = state_owner.targets.clone();
         let paths = state_owner.paths.clone();
+        let frame_selection = units
+            .editing
+            .FrameSelection()
+            .expect("FrameSelection is bound for the current Document");
         Self {
             input_dispatch_result: None,
             interaction_output: None,
@@ -1672,6 +1678,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             units,
             submit_form,
             focus_services,
+            frame_selection,
             editing_geometry,
             editing_geometry_revision,
             keyboard_default: Rc::new(RefCell::new(None)),
@@ -1887,7 +1894,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             selections: self.units.editing.selections.clone(),
             interaction: self.units.state.clone(),
             emit: self.emit.clone(),
-            frame: self.focus_services.selection.clone(),
+            frame: self.frame_selection.clone(),
         }
     }
     pub(crate) fn CompositionBeforeInput(
@@ -1939,7 +1946,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     pub(crate) fn CompositionEventQueueScope(
         &self,
     ) -> Box<
-        dyn interaction_default::core::editing::ime::input_method_controller::ScopedCompositionEvents
+        dyn interaction_editing::core::editing::ime::input_method_controller::ScopedCompositionEvents
             + '_,
     >{
         Box::new(PageCompositionEventQueueScope {

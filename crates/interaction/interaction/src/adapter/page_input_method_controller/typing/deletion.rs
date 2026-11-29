@@ -5,7 +5,7 @@ use super::super::super::page_frame_selection::{
     TypingDeletionGeometryQuery as GeometryQuery, TypingDeletionGeometryResult as GeometryResult,
 };
 use super::*;
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     commands::{
         paragraph_editing_context::{EditResult, EditingAborted},
         typing_command::{kKillRing, kSmartDelete},

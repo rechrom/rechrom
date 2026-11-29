@@ -2,7 +2,7 @@
 //! text creation allocate into that same canonical DocumentFragment arena.
 use crate::ownership::{InteractionDOMMutationEmitter, InteractionDocument};
 use dom::persistent_document::{DOMAttribute, DOMNamespace, PersistentDocument};
-use interaction_default::core::editing::serializers::serialization::{
+use interaction_editing::core::editing::serializers::serialization::{
     self, FragmentDocument, TextFragmentContext,
 };
 
@@ -212,7 +212,7 @@ fn CreateFragmentFromMarkupPolicy(
     })
 }
 
-use interaction_default::core::editing::serializers::{
+use interaction_editing::core::editing::serializers::{
     markup_accumulator::{self, MarkupAttribute, MarkupDocument, MarkupNodeKind},
     markup_formatter::{ResolveUrls, SerializationType},
 };
@@ -402,9 +402,9 @@ pub fn SelectedHtmlForClipboard(
     selection: layout::editing::DOMSelection,
 ) -> Result<
     Vec<u16>,
-    interaction_default::core::editing::serializers::styled_markup_serializer::SerializationError,
+    interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError,
 > {
-    use interaction_default::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
+    use interaction_editing::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
     SerializeMarkupRange(
         document,
         layout,

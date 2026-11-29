@@ -2,7 +2,7 @@
 //! its resident objects; no editing model or command backend is reconstructed.
 use crate::ownership::{InteractionDocument, ReadNode};
 use dom::{DOMBoundaryPoint, DOMNodeType};
-use interaction_default::core::editing::backspace_state_machine::PreviousBackwardDeletionOffset;
+use interaction_editing::core::editing::backspace_state_machine::PreviousBackwardDeletionOffset;
 use layout::output::LayoutOutput;
 
 #[derive(Clone, Copy)]

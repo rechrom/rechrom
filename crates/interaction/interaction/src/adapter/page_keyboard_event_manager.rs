@@ -466,7 +466,7 @@ impl PageKeyboardDocumentServices for PageKeyboardDocumentServicesForDispatch<'_
 struct PageKeyboardEditor<'listener, 'frame> {
     dispatcher: EventDispatcher<'listener, 'frame>,
     edit_commands: RefCell<
-        Vec<interaction_default::core::editing::commands::editor_command_table::EditingCommandType>,
+        Vec<interaction_editing::core::editing::commands::editor_command_table::EditingCommandType>,
     >,
     error: Rc<RefCell<Option<&'static str>>>,
 }

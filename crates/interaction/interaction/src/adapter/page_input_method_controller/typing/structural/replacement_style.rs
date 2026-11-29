@@ -3,7 +3,7 @@
 //! execute source elementary mutations on the canonical Document/undo owner.
 use super::*;
 use cssom::editing_style::{ReplacementStyleOperation as Op, ReplacementStyleResult as Out};
-use interaction_default::core::editing::commands::{
+use interaction_editing::core::editing::commands::{
     replace_node_with_span_command::{ReplaceNodeWithSpanCommand, SpanReplacementDOM},
     replacement_style::{ReplacementStyleContext, ReplacementWhiteSpaceFacts},
     simplify_markup_command::SimplifyMarkupContext,

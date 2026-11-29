@@ -5,7 +5,7 @@
 // Source: third_party/blink/renderer/core/editing/editor.cc:114-134,145-214,256-319,486-559
 // Corresponding declarations: editor.h:83-86,105-109,128-138,166,198-210.
 
-use crate::core::html::forms::text_field_input_type::TextString;
+type TextString = Vec<u16>;
 use interaction_event_dispatch::core::dom::events::event::EventRef;
 use interaction_event_dispatch::core::events::input_event::InputType;
 use std::{

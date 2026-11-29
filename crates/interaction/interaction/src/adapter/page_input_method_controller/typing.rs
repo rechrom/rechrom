@@ -2,7 +2,7 @@
 //! Source: typing_command.cc:402-537; insert_text_command.cc:149-184,219-287;
 //! insert_into_text_node_command.cc:35-55; delete_selection_command.cc.
 use super::*;
-use interaction_default::core::editing::commands::{
+use interaction_editing::core::editing::commands::{
     composite_edit_command::CompositeEditCommand,
     edit_command::PasswordEchoBehavior,
     typing_command::{TypingCommand, TypingCommandHost, TypingSelection},
@@ -11,9 +11,9 @@ mod deletion;
 mod structural;
 pub(super) use deletion::{Delete, DeleteRange};
 type NativeEditingStyle =
-    interaction_default::core::editing::editing_style::EditingStyle<cssom::CSSInlineStyle>;
+    interaction_editing::core::editing::editing_style::EditingStyle<cssom::CSSInlineStyle>;
 type NativeEditorState =
-    interaction_default::core::editing::editor::EditorState<ImeTypingSelection, NativeEditingStyle>;
+    interaction_editing::core::editing::editor::EditorState<ImeTypingSelection, NativeEditingStyle>;
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct ImeTypingSelection(pub DOMSelection);
@@ -24,8 +24,8 @@ impl TypingSelection for ImeTypingSelection {
 }
 #[derive(Default)]
 pub(crate) struct ImeTypingState {
-    pub text_suggestion: interaction_default::core::editing::text_suggestion_controller::TextSuggestionControllerState,
-    pub text_suggestion_host: RefCell<Option<Rc<dyn interaction_default::core::editing::text_suggestion_controller::TextSuggestionHost>>>,
+    pub text_suggestion: interaction_editing::core::editing::text_suggestion_controller::TextSuggestionControllerState,
+    pub text_suggestion_host: RefCell<Option<Rc<dyn interaction_editing::core::editing::text_suggestion_controller::TextSuggestionHost>>>,
     pub editor: Rc<NativeEditorState>,
     pub typing: TypingCommand<ImeTypingSelection>,
     markers: RefCell<
@@ -341,7 +341,7 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_, '_, '_> {
         );
         struct History<'a, 'b, 'scope, 'listener, 'frame>(&'a Host<'b, 'scope, 'listener, 'frame>);
         impl
-            interaction_default::core::editing::commands::undo_stack::UndoStackRegistrationContext<
+            interaction_editing::core::editing::commands::undo_stack::UndoStackRegistrationContext<
                 ImeTypingSelection,
             > for History<'_, '_, '_, '_, '_>
         {
@@ -426,7 +426,7 @@ pub(super) fn InsertNewline(
             .editor
             .PreventRevealSelection()
     {
-        use interaction_default::core::editing::frame_selection::{
+        use interaction_editing::core::editing::frame_selection::{
             RevealExtentOption, SelectionAlignment,
         };
         host.Frame().RevealSelection(
@@ -459,7 +459,7 @@ pub(super) fn InsertQuotedNewline(commands: &PageCompositionCommands<'_, '_, '_>
 
 pub(super) fn ExecuteStyle(
     commands: &PageCompositionCommands<'_, '_, '_>,
-    command: interaction_default::core::editing::commands::editor_command_table::ExecuteFunction,
+    command: interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction,
     value: &str,
 ) -> Result<bool, &'static str> {
     let Some(root) = commands.selection.Root() else {
@@ -493,7 +493,7 @@ pub(super) fn ExecuteStyle(
 
 pub(super) fn LinkFormat(
     commands: &PageCompositionCommands<'_, '_, '_>,
-    action: interaction_default::core::editing::commands::editor_command_table::ExecuteFunction,
+    action: interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction,
     value: &str,
     input_type: InputType,
 ) -> Result<bool, &'static str> {
@@ -525,7 +525,7 @@ pub(super) fn LinkFormat(
             false,
             false,
         );
-        if action != interaction_default::core::editing::commands::editor_command_table::ExecuteFunction::ExecuteFormatBlock {
+        if action != interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction::ExecuteFormatBlock {
             commands.selection.editor.ime_typing.editor.ClearTypingStyle();
         }
     }
@@ -535,7 +535,7 @@ pub(super) fn LinkFormat(
 struct History<'a, 'scope, 'listener, 'frame>(
     &'a PageCompositionCommands<'scope, 'listener, 'frame>,
 );
-impl interaction_default::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelection>
+impl interaction_editing::core::editing::commands::undo_step::UndoStepContext<ImeTypingSelection>
     for History<'_, '_, '_, '_>
 {
     type Node = u64;
@@ -665,7 +665,7 @@ impl interaction_default::core::editing::commands::undo_step::UndoStepContext<Im
     fn RegisterRedoStep(
         &self,
         step: Rc<
-            interaction_default::core::editing::commands::undo_step::UndoStep<ImeTypingSelection>,
+            interaction_editing::core::editing::commands::undo_step::UndoStep<ImeTypingSelection>,
         >,
     ) {
         self.0
@@ -679,7 +679,7 @@ impl interaction_default::core::editing::commands::undo_step::UndoStepContext<Im
     fn RegisterUndoStep(
         &self,
         step: Rc<
-            interaction_default::core::editing::commands::undo_step::UndoStep<ImeTypingSelection>,
+            interaction_editing::core::editing::commands::undo_step::UndoStep<ImeTypingSelection>,
         >,
     ) {
         self.0
@@ -697,13 +697,13 @@ impl interaction_default::core::editing::commands::undo_step::UndoStepContext<Im
     }
 }
 impl
-    interaction_default::core::editing::commands::undo_stack::UndoStackRegistrationContext<
+    interaction_editing::core::editing::commands::undo_stack::UndoStackRegistrationContext<
         ImeTypingSelection,
     > for History<'_, '_, '_, '_>
 {
     type Node = u64;
     fn RootEditableElement(&self, selection: &ImeTypingSelection) -> Option<u64> {
-        interaction_default::core::editing::commands::undo_step::UndoStepContext::RootEditableElement(self, selection)
+        interaction_editing::core::editing::commands::undo_step::UndoStepContext::RootEditableElement(self, selection)
     }
     fn SetHasUndoStack(&self, node: &u64, value: bool) {
         let owner = self.0.document.borrow();
@@ -806,14 +806,14 @@ pub(super) fn ReplaceFragment(
     transfer: Option<Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>>,
 ) -> Result<(), &'static str> {
     ReplaceFragmentWithOptions(commands, fragment,
-        interaction_default::core::editing::commands::replace_selection_command::ReplaceSelectionOptions {
+        interaction_editing::core::editing::commands::replace_selection_command::ReplaceSelectionOptions {
             smart_replace: smart, match_style, prevent_nesting: true, sanitize_fragment: true, ..Default::default()
         }, InputType::kInsertFromPaste, transfer)
 }
 pub(super) fn ReplaceFragmentWithOptions(
     commands: &PageCompositionCommands<'_, '_, '_>,
     fragment: u64,
-    options: interaction_default::core::editing::commands::replace_selection_command::ReplaceSelectionOptions,
+    options: interaction_editing::core::editing::commands::replace_selection_command::ReplaceSelectionOptions,
     input_type: InputType,
     transfer: Option<Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>>,
 ) -> Result<(), &'static str> {
@@ -873,13 +873,13 @@ pub(super) fn DeleteSelectionWithInputType(
 }
 pub(super) fn ListIndent(
     commands: &PageCompositionCommands<'_, '_, '_>,
-    action: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+    action: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
     input_type: InputType,
 ) -> Result<
     bool,
-    interaction_default::core::editing::commands::paragraph_editing_context::EditingAborted,
+    interaction_editing::core::editing::commands::paragraph_editing_context::EditingAborted,
 > {
-    use interaction_default::core::editing::commands::paragraph_editing_context::EditingAborted;
+    use interaction_editing::core::editing::commands::paragraph_editing_context::EditingAborted;
     let Some(root) = commands.selection.Root() else {
         return Ok(false);
     };

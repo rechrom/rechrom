@@ -1,0 +1,12 @@
+[package]
+name = "interaction_editing"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_event_dispatch = { path = "../interaction_event_dispatch" }
+interaction_input = { path = "../interaction_input" }
+
+foundation = { path = "../../foundation" }
+font_engine = { path = "../../font_engine" }

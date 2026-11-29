@@ -6,7 +6,6 @@ pub use super::interaction_contract::{
     InteractionState,
 };
 use crate::{
-    editing_owners::PageEditingOwners,
     event::{Event, EventListenerDispatcher, EventListenerInterestRef},
     event_dispatcher::EventDispatcher,
     input_event::*,
@@ -14,7 +13,6 @@ use crate::{
 };
 use dom::InteractionStateMutation;
 use interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting;
-use layout::editing::SelectionState;
 use layout::input::Offset;
 use layout::paint::PaintFragmentCursor;
 use std::{cell::RefCell, ops::Range, rc::Rc};
@@ -57,7 +55,7 @@ pub(crate) struct FrameUnits {
     pub(super) event_handling: FrameEventHandling,
     pub(super) event_dispatch: FrameEventDispatch,
     pub(super) focus: FrameFocus,
-    pub(super) editing: FrameEditing,
+    pub(super) editing: Rc<crate::editing_unit::FrameEditing>,
     pub(super) default_actions: FrameDefaultActions,
     pub(super) scrolling: FrameScrolling,
 }
@@ -84,13 +82,6 @@ pub(crate) struct FrameEventDispatch {
 pub(crate) struct FrameFocus {
     pub(super) focus_services: Rc<RefCell<Option<Rc<super::page_focus_controller::DocumentFocusServices>>>>,
     pub(super) focus_navigation: Rc<RefCell<Option<Rc<super::page_focus_navigation::PageFocusNavigation>>>>,
-}
-
-/// The frame's part of the EditingUnit: editing owners, selections and IME state.
-pub(crate) struct FrameEditing {
-    pub(super) editor: Rc<PageEditingOwners>,
-    pub(super) selections: Rc<SelectionState>,
-    pub(super) input_method_state: Rc<RefCell<Rc< interaction_default::core::editing::ime::input_method_controller::InputMethodControllerState, >>>,
 }
 
 /// The frame's part of the DefaultActionsUnit: control state and form navigation.
@@ -150,13 +141,13 @@ pub struct TextControlSelectionSnapshot {
 pub struct PreparedDocumentEditorCommand<'a> {
     // Drop queued events before clearing the source recursion flag.
     _events: interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'a>,
-    _command: interaction_default::core::editing::editor::EditorExecCommandScope,
+    _command: interaction_editing::core::editing::editor::EditorExecCommandScope,
     dispatcher: EventDispatcher<'a, 'a>,
-    command: interaction_default::core::editing::commands::editor_command_table::EditingCommandType,
+    command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
 }
 impl PreparedDocumentEditorCommand<'_> {
     pub fn IsValueInterpretedAsHtml(&self) -> bool {
-        use interaction_default::core::editing::commands::editor_command_table::{
+        use interaction_editing::core::editing::commands::editor_command_table::{
             EditingCommandType as C, EditorCommandSource as S,
         };
         self.command == C::InsertHTML
@@ -168,7 +159,7 @@ impl PreparedDocumentEditorCommand<'_> {
         &self,
         value: &str,
     ) -> Result<bool, super::page_event_dispatcher::EditorCommandError> {
-        self.dispatcher.ExecuteEditorCommandFromSource(self.command, value, interaction_default::core::editing::commands::editor_command_table::EditorCommandSource::kDom)
+        self.dispatcher.ExecuteEditorCommandFromSource(self.command, value, interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kDom)
     }
 }
 /// A constructor continuation carries no DOM/Layout borrow and no navigation
@@ -222,7 +213,6 @@ impl<'a> Interaction<'a> {
         selections: Rc<layout::editing::SelectionState>,
         clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
     ) -> Self {
-        let editor = Rc::new(PageEditingOwners::WithSelectionState(selections.clone()));
         Self {
             units: Rc::new(FrameUnits {
                 emit,
@@ -245,11 +235,7 @@ impl<'a> Interaction<'a> {
                     focus_services: Rc::new(RefCell::new(None)),
                     focus_navigation: Rc::new(RefCell::new(None)),
                 },
-                editing: FrameEditing {
-                    editor,
-                    selections,
-                    input_method_state: Rc::new(RefCell::new(Rc::new(Default::default()))),
-                },
+                editing: Rc::new(crate::editing_unit::FrameEditing::new(selections)),
                 default_actions: FrameDefaultActions {
                     default_action_state: Rc::new(Default::default()),
                     form_navigation_preparation: Rc::new(RefCell::new(None)),
@@ -668,8 +654,7 @@ impl<'a> Interaction<'a> {
         // InputMethodController belongs to LocalFrame's current Document. A
         // replacement document receives fresh composition/range state while
         // scoped Interaction clones continue to share that current owner.
-        *self.units.editing.input_method_state.borrow_mut() = Rc::new(Default::default());
-        self.units.editing.editor.ime_typing.Reset();
+        self.units.editing.DidBindDocument();
         *self.units.focus.focus_services.borrow_mut() = None;
         *self.units.focus.focus_navigation.borrow_mut() = None;
         let dispatch_state = crate::event_dispatcher::PageDispatchState::ForDocument(
@@ -712,6 +697,7 @@ impl<'a> Interaction<'a> {
             self.units.editing.editor.clone(),
             lifecycle.FrameSelectionHost(),
         );
+        self.units.editing.BindFrameSelection(selection.clone());
         let services = Rc::new(super::page_focus_controller::DocumentFocusServices {
             layout: layout.clone(),
             lifecycle,
@@ -859,10 +845,12 @@ impl<'a> Interaction<'a> {
     pub fn FrameSelectionOwner(
         &self,
     ) -> Option<Rc<super::page_frame_selection::PageFrameSelection>> {
-        self.units.focus.focus_services
-            .borrow()
-            .as_ref()
-            .map(|services| services.selection.clone())
+        self.units.editing.FrameSelection()
+    }
+    /// ◆ EditingUnit: this frame's editing owners, which the unit registers
+    /// when the frame attaches.
+    pub(crate) fn FrameEditing(&self) -> Rc<crate::editing_unit::FrameEditing> {
+        self.units.editing.clone()
     }
     /// Script-facing Selection reads project the retained FrameSelection's
     /// original DOM positions.  WebAPI receives boundary values only; it does
@@ -914,7 +902,7 @@ impl<'a> Interaction<'a> {
     /// publishes its live endpoints through the translated FrameSelection
     /// lifecycle, including typing closure, focus and selectionchange effects.
     pub fn SetDOMSelectionFromRange(&self, range: Option<dom::DOMStaticRange>) -> bool {
-        use interaction_default::core::editing::set_selection_options::{
+        use interaction_editing::core::editing::set_selection_options::{
             SetSelectionBy, SetSelectionOptions,
         };
         use layout::editing::{EditingPosition, EditingTextAffinity};
@@ -1012,7 +1000,7 @@ impl<'a> Interaction<'a> {
                 focus: layout::editing::EditingPosition::new(focus.node_id, focus.offset),
                 affinity: layout::editing::EditingTextAffinity::Downstream,
             }),
-            interaction_default::core::editing::set_selection_options::SetSelectionOptions {
+            interaction_editing::core::editing::set_selection_options::SetSelectionOptions {
                 should_close_typing: true,
                 do_not_set_focus: true,
                 ..Default::default()
@@ -1143,7 +1131,7 @@ impl<'a> Interaction<'a> {
     /// interactions and document lifecycle resets retain this Editor owner.
     pub fn SetKillRing(
         &self,
-        ring: Rc<dyn interaction_default::core::editing::kill_ring::KillRingPlatform>,
+        ring: Rc<dyn interaction_editing::core::editing::kill_ring::KillRingPlatform>,
     ) {
         self.units.editing.editor.ime_typing.editor.SetKillRing(ring);
     }
@@ -1154,7 +1142,7 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         select_inserted: bool,
     ) -> Result<bool, super::page_event_dispatcher::EditorCommandError> {
-        use interaction_default::core::editing::commands::editor_command_table::EditingCommandType;
+        use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType;
         self.Dispatcher(document, None)
             .ExecuteEditorCommand(if select_inserted {
                 EditingCommandType::YankAndSelect
@@ -1171,7 +1159,7 @@ impl<'a> Interaction<'a> {
         name: &str,
         value: &str,
     ) -> Result<DocumentEditorCommandResult, super::page_event_dispatcher::EditorCommandError> {
-        use interaction_default::core::editing::commands::editor_command_table::{
+        use interaction_editing::core::editing::commands::editor_command_table::{
             EditingCommandType, EditingTriState, EditorCommandSource,
         };
         let command = EditingCommandType::FromCommandName(&name.encode_utf16().collect::<Vec<_>>());
@@ -1217,7 +1205,7 @@ impl<'a> Interaction<'a> {
         Option<PreparedDocumentEditorCommand<'a>>,
         super::page_event_dispatcher::EditorCommandError,
     > {
-        use interaction_default::core::editing::commands::editor_command_table::EditingCommandType;
+        use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType;
         let dispatcher = self.Dispatcher(document, None);
         if !dispatcher.FrameSelection().IsAvailable() {
             return Ok(None);

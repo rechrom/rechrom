@@ -454,7 +454,7 @@ pub trait PageClient {
     }
     fn ClipboardAccessPolicy(
         &self,
-    ) -> interaction::default::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
+    ) -> interaction::editing::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
     {
         Default::default()
     }
@@ -485,27 +485,27 @@ pub trait PageClient {
     fn ReadPrimarySelection(
         &self,
     ) -> Result<
-        interaction::default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
-        Err(interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError::Unavailable)
+        Err(interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError::Unavailable)
     }
     fn ReadClipboard(
         &self,
     ) -> Result<
-        interaction::default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
-        Err(interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError::Unavailable)
+        Err(interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError::Unavailable)
     }
     fn WriteClipboard(
         &self,
-        _snapshot: &interaction::default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        _snapshot: &interaction::editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
     ) -> Result<
         (),
-        interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
-        Err(interaction::default::core::editing::commands::clipboard_commands::ClipboardHostError::Unavailable)
+        Err(interaction::editing::core::editing::commands::clipboard_commands::ClipboardHostError::Unavailable)
     }
     /// LocalFrameClient/ChromeClient input-host notifications. Standalone
     /// Pages have no remote widget; the application implementation routes the
@@ -751,7 +751,7 @@ struct PageDomainServices {
     web_view_zoom: RefCell<interaction::default::core::exported::web_view_zoom::WebViewZoom>,
     native_event_handler_host: native_event_handler_host::NativeEventHandlerHostState,
     native_file_reader: RefCell<Option<Arc<dyn fileapi::NativeFileReader>>>,
-    kill_ring: RefCell<Option<Rc<dyn interaction::default::core::editing::kill_ring::KillRingPlatform>>>,
+    kill_ring: RefCell<Option<Rc<dyn interaction::editing::core::editing::kill_ring::KillRingPlatform>>>,
     document_input_queue: std::cell::OnceCell<interaction::frame_aligned_input_queue::FrameAlignedInputQueue>,
     context_menu_widget_geometry: Cell<Option<interaction::adapter::page_nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry>>,
     frame_owner_loading_client: std::cell::OnceCell<Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient>>,
@@ -2117,7 +2117,7 @@ impl PageMouseFrameGeometry {
     fn CaretBounds(
         state: &PageState,
         selection: Option<layout::editing::DOMSelection>,
-        extent: interaction::default::core::editing::frame_selection::RevealExtentOption,
+        extent: interaction::editing::core::editing::frame_selection::RevealExtentOption,
     ) -> foundation::gfx::Rect {
         state.EnsureLayoutOutput();
         let layout = state.layout_engine.borrow();
@@ -7338,14 +7338,14 @@ impl Page {
     }
     pub fn SetKillRing(
         &self,
-        ring: Rc<dyn interaction::default::core::editing::kill_ring::KillRingPlatform>,
+        ring: Rc<dyn interaction::editing::core::editing::kill_ring::KillRingPlatform>,
     ) {
         *self.state.kill_ring.borrow_mut() = Some(ring.clone());
         self.interaction.SetKillRing(ring);
     }
     pub fn SetInteractionTextSettings(
         &mut self,
-        editing_behavior: interaction::default::core::editing::editing_behavior::EditingBehaviorType,
+        editing_behavior: interaction::editing::core::editing::editing_behavior::EditingBehaviorType,
         ui_locale: &std::ffi::CStr,
         smart_insert_delete_enabled: bool,
     ) {

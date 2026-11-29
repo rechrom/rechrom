@@ -1,7 +1,7 @@
 //! Read-only resident geometry leaves for ApplyStyleCommand. TextIterator's
 //! original selection-indexing behavior is shared in both index directions.
 use super::*;
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     editing_boundaries,
     iterators::{
         text_iterator::{RangeLength, TextIterator},

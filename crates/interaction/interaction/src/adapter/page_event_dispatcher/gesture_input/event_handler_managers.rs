@@ -30,7 +30,7 @@ use crate::core::input::{
     pointer_event_manager::{PointerEventManager, PointerMouseManager},
 };
 pub use gesture_targeting_binding::PageEventHandlerGestureTargeting;
-use interaction_default::core::editing::selection_controller::{
+use interaction_editing::core::editing::selection_controller::{
     IsSelectionOverLink,
 };
 use interaction_event_dispatch::core::{

@@ -8,7 +8,7 @@ use crate::adapter::{
         PageEventHandlerTextInput, TextInputError,
     },
 };
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     commands::editor_command_table::EditingCommandType,
     editor_key_bindings::{self, EditorKeyboardContext},
     ime::active_edit_context::ActiveEditContext,

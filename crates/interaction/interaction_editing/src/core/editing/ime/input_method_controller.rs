@@ -9,7 +9,7 @@
 
 use super::super::commands::typing_command::TextCompositionType;
 use super::active_edit_context::ActiveEditContext;
-use crate::core::html::forms::text_field_input_type::TextString;
+type TextString = Vec<u16>;
 use interaction_event_dispatch::core::{
     dom::events::{event::EventTargetRef, event_dispatch_result::DispatchEventResult},
     events::input_event::InputType,

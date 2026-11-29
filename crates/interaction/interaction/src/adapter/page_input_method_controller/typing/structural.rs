@@ -10,7 +10,7 @@ pub(super) use list_indent::ApplyListIndent;
 mod link_format;
 mod style_commands;
 use foundation::QualifiedName;
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     commands::{
         delete_selection_command::DeleteSelectionCommand,
         insert_line_break_command::InsertLineBreak,
@@ -578,7 +578,7 @@ impl StructuralEditingContext for StructuralCommand {
             if self.dom.Read(node, |_, _, _| ()).is_none() {
                 return Err(EditingAborted);
             }
-            interaction_default::core::editing::commands::composite_edit_command::InsertNodeAt(
+            interaction_editing::core::editing::commands::composite_edit_command::InsertNodeAt(
                 self, node, &insertion,
             )?;
             insertion = Position::FirstPositionInNode(node);
@@ -593,7 +593,7 @@ impl StructuralEditingContext for StructuralCommand {
                     Some(CommandAttributeValue::Text(value)),
                 )))?;
             }
-            interaction_default::core::editing::commands::composite_edit_command::InsertNodeAt(
+            interaction_editing::core::editing::commands::composite_edit_command::InsertNodeAt(
                 self, font, &insertion,
             )?;
             insertion = Position::FirstPositionInNode(font);
@@ -611,7 +611,7 @@ impl StructuralEditingContext for StructuralCommand {
                 name,
                 Some(CommandAttributeValue::Inline(application.declaration)),
             )))?;
-            interaction_default::core::editing::commands::composite_edit_command::InsertNodeAt(
+            interaction_editing::core::editing::commands::composite_edit_command::InsertNodeAt(
                 self, span, &insertion,
             )?;
             insertion = Position::FirstPositionInNode(span);
@@ -811,7 +811,7 @@ impl StructuralEditingContext for StructuralCommand {
     }
     fn CreateDefaultParagraphElement(&self) -> EditResult<u64> {
         self.CreateElement(
-            interaction_default::core::editing::editor::DefaultParagraphElementTag(
+            interaction_editing::core::editing::editor::DefaultParagraphElementTag(
                 self.dom.editor.DefaultParagraphSeparator(),
             ),
         )
@@ -976,7 +976,7 @@ pub(super) fn Replace(
         )
     } else if !text.is_empty() {
         let text_node = SimpleEditingDOM::CreateText(&*ctx.dom, text);
-        interaction_default::core::editing::commands::composite_edit_command::InsertNodeAt(
+        interaction_editing::core::editing::commands::composite_edit_command::InsertNodeAt(
             &ctx, text_node, &position,
         )
         .ok()?;
@@ -997,7 +997,7 @@ pub(super) fn Replace(
             .TypingStyle()
             .map(|style| style.borrow().clone());
         if let Some(style) = typing {
-            use interaction_default::core::editing::commands::apply_style_command::{
+            use interaction_editing::core::editing::commands::apply_style_command::{
                 ApplyStyleContext, ApplyStyleRange,
             };
             ctx.SetApplyStyleSelection(&start, &end);
@@ -1094,7 +1094,7 @@ pub(super) fn QuotedParagraph(
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
 ) -> Option<ImeTypingSelection> {
     let ctx = Context(host, command);
-    let position=interaction_default::core::editing::commands::break_blockquote_command::BreakBlockquoteCommand::InsertParagraphSeparatorInQuotedContent(&ctx,(CommandDOM::Source(selection.0.anchor),CommandDOM::Source(selection.0.focus))).ok()?;
+    let position=interaction_editing::core::editing::commands::break_blockquote_command::BreakBlockquoteCommand::InsertParagraphSeparatorInQuotedContent(&ctx,(CommandDOM::Source(selection.0.anchor),CommandDOM::Source(selection.0.focus))).ok()?;
     match position {
         Some(position) => End(&ctx, position),
         None => Some(selection.clone()),
@@ -1106,10 +1106,10 @@ pub(super) fn SelectionStartsInTableStructure(
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
 ) -> bool {
     let ctx = Context(host, command);
-    interaction_default::core::editing::commands::break_blockquote_command::BreakBlockquoteCommand::SelectionStartsInTableStructure(&ctx,(CommandDOM::Source(selection.0.anchor),CommandDOM::Source(selection.0.focus)))
+    interaction_editing::core::editing::commands::break_blockquote_command::BreakBlockquoteCommand::SelectionStartsInTableStructure(&ctx,(CommandDOM::Source(selection.0.anchor),CommandDOM::Source(selection.0.focus)))
 }
 
-impl interaction_default::core::editing::commands::typing_deletion_structural::TypingDeletionStructuralContext for StructuralCommand {
+impl interaction_editing::core::editing::commands::typing_deletion_structural::TypingDeletionStructuralContext for StructuralCommand {
     fn SetFrameSelectionBeforeRootRemoval(&self, position: &Position<u64>) {
         if let Some(position) = CommandDOM::Native(position) {
             if let Some(frame) = self.dom.frame.upgrade() {
@@ -1121,14 +1121,14 @@ impl interaction_default::core::editing::commands::typing_deletion_structural::T
 
 pub(super) fn RawDeletionSelection(
     selection: &ImeTypingSelection,
-) -> interaction_default::core::editing::visible_selection::VisibleSelection<u64> {
-    interaction_default::core::editing::visible_selection::VisibleSelection {
+) -> interaction_editing::core::editing::visible_selection::VisibleSelection<u64> {
+    interaction_editing::core::editing::visible_selection::VisibleSelection {
         anchor: CommandDOM::Source(selection.0.anchor),
         focus: CommandDOM::Source(selection.0.focus),
         affinity: if selection.0.affinity == EditingTextAffinity::Upstream {
-            interaction_default::core::editing::position::TextAffinity::Upstream
+            interaction_editing::core::editing::position::TextAffinity::Upstream
         } else {
-            interaction_default::core::editing::position::TextAffinity::Downstream
+            interaction_editing::core::editing::position::TextAffinity::Downstream
         },
     }
 }
@@ -1142,7 +1142,7 @@ pub(super) fn DeletionStructural(
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     operation: DeletionStructuralOperation,
 ) -> EditResult<bool> {
-    use interaction_default::core::editing::commands::typing_deletion_structural as source;
+    use interaction_editing::core::editing::commands::typing_deletion_structural as source;
     let context = Context(host, command);
     let ending = command.EndingSelection();
     if ending.0.anchor != ending.0.focus {
@@ -1151,7 +1151,7 @@ pub(super) fn DeletionStructural(
     let position = CommandDOM::Source(ending.0.anchor);
     match operation {
         DeletionStructuralOperation::MailBlockquote => source::BreakOutOfEmptyMailBlockquotedParagraph(&context,&position),
-        DeletionStructuralOperation::EmptyList => Ok(interaction_default::core::editing::commands::composite_edit_command::BreakOutOfEmptyListItem(&context,&position)?.is_some()),
+        DeletionStructuralOperation::EmptyList => Ok(interaction_editing::core::editing::commands::composite_edit_command::BreakOutOfEmptyListItem(&context,&position)?.is_some()),
         DeletionStructuralOperation::EmptyRoot => source::MakeEditableRootEmpty(&context,&position),
     }
 }

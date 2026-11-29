@@ -149,7 +149,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             return Ok(None);
         }
         let p = event.PositionInRootFrame();
-        let frame = &self.source.pointer.dispatcher.focus_services.selection;
+        let frame = &self.source.pointer.dispatcher.frame_selection;
         let Some(selection) =
             frame.CaretSelectionForViewportPoint((p.x().round() as i32, p.y().round() as i32))
         else {
@@ -197,7 +197,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
     }
     pub(super) fn SelectionFacts(&self) -> DragSelectionFacts {
         let p = self.source.pointer;
-        let frame = &p.dispatcher.focus_services.selection;
+        let frame = &p.dispatcher.frame_selection;
         frame.PrepareEditing();
         let selection = frame.Current();
         let editable = frame.VisibleSelectionRootEditableElement().is_some();
@@ -226,7 +226,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             editable,
             range: selection.is_some_and(|s| s.anchor != s.focus),
             word_granularity: frame.SelectionControllerFlags().0
-                == interaction_default::core::editing::text_granularity::TextGranularity::kWord,
+                == interaction_editing::core::editing::text_granularity::TextGranularity::kWord,
         }
     }
     pub(super) fn DispatchDropTextInput(
@@ -303,7 +303,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             .downcast_ref::<DropCaret>()
             .ok_or("DragCaret owner mismatch")?;
         let dispatcher = self.source.pointer.dispatcher;
-        let frame = &dispatcher.focus_services.selection;
+        let frame = &dispatcher.frame_selection;
         let rich = caret.IsRichlyEditable();
         if rich || move_selection {
             if let Some((html, base)) = data.HTML() {
@@ -385,7 +385,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         smart: bool,
     ) -> Result<bool, &'static str> {
         let p = self.source.pointer;
-        let frame = &p.dispatcher.focus_services.selection;
+        let frame = &p.dispatcher.frame_selection;
         let Some(target) =
             crate::adapter::page_input_method_controller::PasteEventTarget(p.dispatcher, false)
         else {
@@ -432,7 +432,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         if !connected {
             return false;
         }
-        let frame = &self.source.pointer.dispatcher.focus_services.selection;
+        let frame = &self.source.pointer.dispatcher.frame_selection;
         frame.SetSelection(caret.Selection(), Default::default());
         frame.PrepareEditing();
         frame.VisibleSelectionRootEditableElement().is_some()
@@ -446,7 +446,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         plain: bool,
     ) -> Result<bool, &'static str> {
         let p = self.source.pointer;
-        let frame = &p.dispatcher.focus_services.selection;
+        let frame = &p.dispatcher.frame_selection;
         let connected = p.dispatcher.targets.NodeId(target).is_some_and(|id| {
             let owner = p.dispatcher.document.borrow();
             let d = owner.GetDocument();
@@ -496,8 +496,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         self.source
             .pointer
             .dispatcher
-            .focus_services
-            .selection
+            .frame_selection
             .VisibleSelectionRootEditableElement()
             .and_then(|id| self.source.pointer.dispatcher.targets.ResolveTarget(id))
     }

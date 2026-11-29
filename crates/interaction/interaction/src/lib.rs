@@ -56,6 +56,7 @@ pub mod ownership {
     };
 }
 pub use interaction_default as default;
+pub use interaction_editing as editing;
 pub use interaction_event_dispatch as dispatch;
 pub use interaction_hit_testing as hit_test;
 pub use interaction_input as input;

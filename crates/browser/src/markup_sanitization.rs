@@ -102,7 +102,7 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         };
         SerializeMarkupBody(document.GetDocument(), output, &styles, body)
             .map_err(|error| match error {
-                interaction::default::core::editing::serializers::styled_markup_serializer::SerializationError::UnsupportedResource => FragmentError::UnsupportedResource,
+                interaction::editing::core::editing::serializers::styled_markup_serializer::SerializationError::UnsupportedResource => FragmentError::UnsupportedResource,
                 _ => FragmentError::RequiresStyleSanitization,
             })
     }

@@ -76,13 +76,13 @@ fn fixture() -> Page {
         None,
     );
     let editing_behavior = if cfg!(target_os = "macos") {
-        interaction::default::core::editing::editing_behavior::EditingBehaviorType::Mac
+        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Mac
     } else if cfg!(target_os = "windows") {
-        interaction::default::core::editing::editing_behavior::EditingBehaviorType::Windows
+        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Windows
     } else if cfg!(target_os = "android") {
-        interaction::default::core::editing::editing_behavior::EditingBehaviorType::Android
+        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Android
     } else {
-        interaction::default::core::editing::editing_behavior::EditingBehaviorType::Unix
+        interaction::editing::core::editing::editing_behavior::EditingBehaviorType::Unix
     };
     page.SetInteractionTextSettings(editing_behavior, c"en-US", cfg!(target_os = "macos"));
     page.Open("https://shadow-publication.test/", 16384, 4096)

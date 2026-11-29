@@ -58,7 +58,7 @@ impl Drop for HandlingInputEventScope {
     }
 }
 
-use interaction_default::core::editing::selection_controller::SelectionControllerState;
+use interaction_editing::core::editing::selection_controller::SelectionControllerState;
 use interaction_input::public::common::input::{
     web_input_event::Type, web_mouse_event::WebMouseEvent, web_pointer_properties::PointF,
 };

@@ -2155,6 +2155,7 @@ dependencies = [
  "html",
  "image_resource",
  "interaction_default",
+ "interaction_editing",
  "interaction_event_dispatch",
  "interaction_hit_testing",
  "interaction_input",
@@ -2175,6 +2176,7 @@ dependencies = [
  "foundation",
  "icu_bidi",
  "image_resource",
+ "interaction_editing",
  "interaction_event_dispatch",
  "interaction_input",
  "intersection_observer",
@@ -2183,6 +2185,16 @@ dependencies = [
  "navigation_history",
  "resize_observer",
  "url",
+]
+
+[[package]]
+name = "interaction_editing"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "foundation",
+ "interaction_event_dispatch",
+ "interaction_input",
 ]
 
 [[package]]

@@ -2,7 +2,7 @@
 //! geometry for one query. Original modifier state survives as an opaque source
 //! owner; it contains positions, never Document/Layout borrows or copied trees.
 use super::*;
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     commands::{
         typing_command::TypingSelection,
         typing_deletion::{
@@ -110,11 +110,11 @@ impl<'a> TypingDeletionGeometryContext<Selection> for Geometry<'a> {
         )
     }
     fn EnclosingTableCell(&self, position: &Position<u64>) -> Option<u64> {
-        use interaction_default::core::editing::selection_adjuster::WordGranularityContext;
+        use interaction_editing::core::editing::selection_adjuster::WordGranularityContext;
         WordGranularityContext::EnclosingTableCell(&self.dom, position)
     }
     fn TableElementJustBefore(&self, position: &VisiblePosition<u64>) -> Option<u64> {
-        use interaction_default::core::editing::selection_adjuster::WordGranularityContext;
+        use interaction_editing::core::editing::selection_adjuster::WordGranularityContext;
         WordGranularityContext::TableElementJustBefore(&self.dom, position)
     }
     fn TableElementJustAfter(&self, position: &VisiblePosition<u64>) -> Option<u64> {

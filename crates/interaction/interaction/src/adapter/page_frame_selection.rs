@@ -4,7 +4,7 @@
 
 pub use super::page_event_dispatcher::gesture_selection::GestureSelectionError;
 use crate::ownership::InteractionDocument;
-use interaction_default::core::editing::{
+use interaction_editing::core::editing::{
     editor::EditorFrameClient,
     frame_selection::{
         FrameSelection, FrameSelectionFeatures, RevealExtentOption, SelectionAlignment,
@@ -98,7 +98,7 @@ pub trait PageFrameSelectionHost {
     ) -> Result<crate::core::input::keyboard_event_manager::NativeKeyboardModifiers, &'static str>;
     fn ClipboardAccessPolicy(
         &self,
-    ) -> interaction_default::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
+    ) -> interaction_editing::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
     {
         Default::default()
     }
@@ -110,8 +110,8 @@ pub trait PageFrameSelectionHost {
         &self,
         node: Option<u64>,
     ) -> layout::scroll::SuppressScrollAnchorScope;
-    fn SelectedHtmlForClipboard(&self,selection:DOMSelection)->Result<Vec<u16>,interaction_default::core::editing::serializers::styled_markup_serializer::SerializationError>;
-    fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, interaction_default::core::editing::serializers::styled_markup_serializer::SerializationError>;
+    fn SelectedHtmlForClipboard(&self,selection:DOMSelection)->Result<Vec<u16>,interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError>;
+    fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError>;
     fn MarkupSanitizationHost(
         &self,
     ) -> Rc<dyn super::page_markup_sanitization::MarkupSanitizationHost>;
@@ -147,21 +147,21 @@ pub trait PageFrameSelectionHost {
     fn ReadPrimarySelection(
         &self,
     ) -> Result<
-        interaction_default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction_default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     >;
     fn ReadClipboard(
         &self,
     ) -> Result<
-        interaction_default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction_default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     >;
     fn WriteClipboard(
         &self,
-        snapshot: &interaction_default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        snapshot: &interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
     ) -> Result<
         (),
-        interaction_default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     >;
     fn HasFrame(&self) -> bool;
     /// FocusController's retained frame identity comparison, independent of
@@ -468,7 +468,7 @@ pub struct PageFrameSelection {
         std::cell::OnceCell<Weak<super::page_focus_navigation::PageFocusNavigationActions>>,
 }
 impl PageFrameSelection {
-    pub(crate) fn SelectAll<C: interaction_default::core::editing::frame_selection_select_all::FrameSelectionSelectAllContext<FrameSelectionValue>>(&self, context: &C, by: SetSelectionBy) -> Result<(), &'static str>{
+    pub(crate) fn SelectAll<C: interaction_editing::core::editing::frame_selection_select_all::FrameSelectionSelectAllContext<FrameSelectionValue>>(&self, context: &C, by: SetSelectionBy) -> Result<(), &'static str>{
         self.frame.SelectAll(
             context,
             by,
@@ -500,15 +500,15 @@ impl PageFrameSelection {
             .RespondToChangedContents(self, self.Current().as_ref());
     }
     pub(crate) fn Modify<
-        C: interaction_default::core::editing::frame_selection_modify::FrameSelectionCommandContext<
+        C: interaction_editing::core::editing::frame_selection_modify::FrameSelectionCommandContext<
             FrameSelectionValue,
         >,
     >(
         &self,
         context: &C,
-        alteration: interaction_default::core::editing::selection_modifier::SelectionModifyAlteration,
-        direction: interaction_default::core::editing::commands::editor_command_input_type::SelectionModifyDirection,
-        granularity: interaction_default::core::editing::text_granularity::TextGranularity,
+        alteration: interaction_editing::core::editing::selection_modifier::SelectionModifyAlteration,
+        direction: interaction_editing::core::editing::commands::editor_command_input_type::SelectionModifyDirection,
+        granularity: interaction_editing::core::editing::text_granularity::TextGranularity,
     ) -> bool {
         self.frame.Modify(
             context,
@@ -604,13 +604,13 @@ impl PageFrameSelection {
     pub(crate) fn SelectionIsDirectional(&self) -> bool {
         self.frame.is_directional.get()
     }
-    pub fn SelectedHtmlForClipboard(&self)->Result<Vec<u16>,interaction_default::core::editing::serializers::styled_markup_serializer::SerializationError>{
+    pub fn SelectedHtmlForClipboard(&self)->Result<Vec<u16>,interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
         match self.Current() {
             Some(selection) => self.host.SelectedHtmlForClipboard(selection),
             None => Ok(Vec::new()),
         }
     }
-    pub(crate) fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, interaction_default::core::editing::serializers::styled_markup_serializer::SerializationError>{
+    pub(crate) fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError>{
         self.host
             .SerializeParagraphForMove(selection, constraining_ancestor)
     }
@@ -658,7 +658,7 @@ impl PageFrameSelection {
     pub(crate) fn SelectionControllerFlags(
         &self,
     ) -> (
-        interaction_default::core::editing::text_granularity::TextGranularity,
+        interaction_editing::core::editing::text_granularity::TextGranularity,
         bool,
     ) {
         (
@@ -681,7 +681,7 @@ impl PageFrameSelection {
             .SelectFrameElementInParentIfFullySelected();
     }
     pub(crate) fn ContainsWithSource<
-        C: interaction_default::core::editing::frame_selection::SelectionContainmentSource<
+        C: interaction_editing::core::editing::frame_selection::SelectionContainmentSource<
             FrameSelectionValue,
         >,
     >(
@@ -780,31 +780,31 @@ impl PageFrameSelection {
     pub(crate) fn ReadPrimarySelection(
         &self,
     ) -> Result<
-        interaction_default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction_default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
         self.host.ReadPrimarySelection()
     }
     pub(crate) fn ReadClipboard(
         &self,
     ) -> Result<
-        interaction_default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
-        interaction_default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
         self.host.ReadClipboard()
     }
     pub(crate) fn ClipboardAccessPolicy(
         &self,
-    ) -> interaction_default::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
+    ) -> interaction_editing::core::editing::commands::clipboard_commands::ClipboardAccessPolicy
     {
         self.host.ClipboardAccessPolicy()
     }
     pub(crate) fn WriteClipboard(
         &self,
-        snapshot: &interaction_default::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
+        snapshot: &interaction_editing::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
     ) -> Result<
         (),
-        interaction_default::core::editing::commands::clipboard_commands::ClipboardHostError,
+        interaction_editing::core::editing::commands::clipboard_commands::ClipboardHostError,
     > {
         self.host.WriteClipboard(snapshot)
     }
@@ -938,7 +938,7 @@ impl PageFrameSelection {
         self.frame.RevealSelection(self, alignment, extent);
     }
 }
-impl interaction_default::core::editing::editor::EditorChangedContentsContext<DOMSelection>
+impl interaction_editing::core::editing::editor::EditorChangedContentsContext<DOMSelection>
     for PageFrameSelection
 {
     fn HandleAXEditableTextContentChanged(&self, anchor: Option<&DOMSelection>) {

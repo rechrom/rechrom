@@ -164,7 +164,7 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 | **C4a** | `FocusUnit`, owned by `InteractionEngine`, holds the Page's one Blink `FocusController` (Page-level in Blink); the Page-side `LocalFrameDomain::focus_controller` slot and its nine readers go through the unit | done |
 | **C4b** | `FocusUnit` (split crate `interaction_focus`): the adapter's per-call `page_focus_controller::FocusController` wrapper (built at five call sites with different ports) becomes a borrow of the unit; the `FocusPage` / `FocusFrame` / `FocusDocument` / `FocusElement` port model gives way to concrete DOM; delete `page_focus_*`, `page_mouse_focus`, Page `FocusNavigationLayout` | |
 | **C5a** | `EditingUnit`, owned by `InteractionEngine`, names the root frame's FrameSelection; the Page-side `resident_frame_selection` slot goes | done |
-| **C5b** | `EditingUnit` (split crate `interaction_editing`): `FrameSelection`, `SelectionController`, `Editor`, `InputMethodController` owned by the unit per frame; delete `page_frame_selection`, `page_editing_*`, `page_input_method_*`, `resident_editing_positions` | |
+| **C5b** | `EditingUnit` (split crate `interaction_editing`): `FrameSelection`, `SelectionController`, `Editor`, `InputMethodController` owned by the unit per frame; delete `page_frame_selection`, `page_editing_*`, `page_input_method_*`, `resident_editing_positions` | in progress: (1) `interaction_editing` holds `core/editing/**` (and WTF `line_ending`) at the Blink paths; `interaction_default` depends on it; the facade re-exports it as `interaction::editing`. (2) `EditingUnit` keeps each attached frame's `FrameEditing` (FrameSelection, Editor and typing state, InputMethodController state, text-control selections), registered by `AttachFrame` and dropped by `DetachFrame`; the FrameSelection slot moves there from the focus services, the dispatcher reads it from the unit, Page asks `Editing().FrameSelection(frame)` and its `SetFrameSelection` call goes. Left: the port model (about 135 editing traits, implemented by the facade adapters) gives way to concrete DOM once C2b/C3b give hit testing and dispatch concrete nodes (the visible-position ports read Layout, not only DOM); then the listed adapters and Page `frame_selection_host` / `resident_editing_positions` go; `SelectionControllerState` still sits in the DefaultActions/EventHandling state |
 | **C6a** | Default-action dispatch by element class: `HTMLElementClass` (Blink's HTMLElementFactory classes, `html_tag_names.json5`) names each element once, and `HasActivationBehavior`, `LegacyPreActivationBehavior`, `RunActivationBehavior` and `DefaultEventHandler` match on it in place of the tag-string chain; each arm falls through to the HTMLElement / Node defaults as Blink's overrides call their base | done |
 | **C6b** | `DefaultActionsUnit` (split crate `interaction_default_actions`): `NodeDefaultActions` implemented in the unit; popup and activation state owned there; the facade's own InputType implementations (`page_input_type`, about 2,000 lines beside `interaction_default`'s translated input types) merge into the translated ones; delete `page_default_event_handler`, its three closures, Page `SelectControlHost`, `AnchorNavigationHost`; validation and form-navigation clients (they return values) move here from C1 | |
 | **C7a** | `ScrollingUnit`, owned by `InteractionEngine`, holds each frame's ProgrammaticScrollAnimators (root and per child frame, dropped when the frame detaches); the root `PageState` and child-runtime registries go | done |
@@ -463,14 +463,24 @@ through borrowed canonical values rather than duplicating it.
 
 ### `interaction_default`
 
-Owns focus transitions and source default actions for controls, activation,
-text editing, selection, and form submission.
+Owns focus transitions and source default actions for controls, activation
+and form submission. Text editing and selection are `interaction_editing`.
 
-Focus and editing sources:
+Focus sources:
 
 | Rust module | Chromium sources |
 | --- | --- |
 | `core/page/focus_controller.rs` | `core/page/focus_controller.{h,cc}` focus-transition ranges |
+
+### `interaction_editing`
+
+Owns Blink editing (step C5b): FrameSelection, SelectionController, Editor
+and the editing commands, InputMethodController, visible positions,
+iterators, markers and serializers, at their `core/editing` paths.
+`interaction_default` depends on it, never the reverse.
+
+| Rust module | Chromium sources |
+| --- | --- |
 | `core/editing/editor.rs` | `core/editing/editor.{h,cc}` keyboard/text default-action ranges |
 | `core/editing/frame_selection.rs` | `core/editing/frame_selection.{h,cc}` selection mutation ranges |
 | `core/editing/selection_controller.rs` | `core/editing/selection_controller.{h,cc}` pointer-selection ranges |
