@@ -104,7 +104,7 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
     fn GetActiveEditContext(&self) -> Option<Rc<dyn ActiveEditContext>> {
         self.editor
             .dispatcher
-            .input_method_state
+            .InputMethodState()
             .as_ref()
             .and_then(|state| state.GetActiveEditContext())
     }

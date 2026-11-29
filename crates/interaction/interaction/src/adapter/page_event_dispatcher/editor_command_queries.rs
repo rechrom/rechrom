@@ -104,7 +104,7 @@ impl StyleCommandQueryContext for CommandQuery<'_, '_, '_> {
     }
     fn HasActiveEditContext(&self) -> bool {
         self.0
-            .input_method_state
+            .InputMethodState()
             .as_ref()
             .is_some_and(|s| s.GetActiveEditContext().is_some())
     }

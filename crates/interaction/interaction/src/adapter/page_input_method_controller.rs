@@ -241,7 +241,7 @@ pub(crate) fn ApplyPasteReplacement(
         selections,
         interaction,
         frame: Some(frame),
-        input_frame: dispatcher.input_frame.clone(),
+        input_frame: dispatcher.InputFrame(),
     });
     let commands = PageCompositionCommands {
         document,
@@ -1028,7 +1028,7 @@ fn WithController<'scope, 'listener: 'scope, 'frame: 'scope>(
         selections,
         interaction: interaction.clone(),
         frame,
-        input_frame: dispatcher.input_frame.clone(),
+        input_frame: dispatcher.InputFrame(),
     });
     InputMethodController::WithState(
         Rc::new(PageCompositionEvents {
@@ -1214,7 +1214,7 @@ pub(crate) fn ExecuteYank(
         selections,
         interaction,
         frame: Some(frame),
-        input_frame: dispatcher.input_frame.clone(),
+        input_frame: dispatcher.InputFrame(),
     });
     state.ExecuteYank(
         &Context(
@@ -1235,7 +1235,7 @@ pub(crate) fn ExecuteYank(
 /// command lifecycle barrier, using the current shared FrameSelection owner.
 pub(crate) fn CanExecuteEditingCommand(dispatcher: &EventDispatcher<'_, '_>) -> bool {
     if dispatcher
-        .input_method_state
+        .InputMethodState()
         .as_ref()
         .is_some_and(|state| state.GetActiveEditContext().is_some())
     {
@@ -1248,7 +1248,7 @@ pub(crate) fn CanExecuteEditingCommand(dispatcher: &EventDispatcher<'_, '_>) -> 
         editor: dispatcher.EditingOwners(),
         interaction: dispatcher.KeyboardState(),
         frame: Some(dispatcher.FrameSelection().clone()),
-        input_frame: dispatcher.input_frame.clone(),
+        input_frame: dispatcher.InputFrame(),
     };
     selection.CanEdit()
         && matches!(
@@ -1313,7 +1313,7 @@ pub(crate) fn ExecuteTypingEditorCommand(
             interaction: dispatcher.KeyboardState(),
             editor: dispatcher.EditingOwners(),
             frame: Some(dispatcher.FrameSelection().clone()),
-            input_frame: dispatcher.input_frame.clone(),
+            input_frame: dispatcher.InputFrame(),
         }),
         emit: dispatcher.EditorCommandMutationEmitter(),
         ending: RefCell::new(None),
@@ -1368,7 +1368,7 @@ fn EditorSelectionCommands<'scope, 'listener: 'scope, 'frame: 'scope>(
             interaction: dispatcher.KeyboardState(),
             editor: dispatcher.EditingOwners(),
             frame: Some(dispatcher.FrameSelection().clone()),
-            input_frame: dispatcher.input_frame.clone(),
+            input_frame: dispatcher.InputFrame(),
         }),
         emit: dispatcher.EditorCommandMutationEmitter(),
         ending: RefCell::new(None),
@@ -1435,7 +1435,7 @@ pub(crate) fn ExecuteStyleEditorCommand(
             interaction: dispatcher.KeyboardState(),
             editor: dispatcher.EditingOwners(),
             frame: Some(dispatcher.FrameSelection().clone()),
-            input_frame: dispatcher.input_frame.clone(),
+            input_frame: dispatcher.InputFrame(),
         }),
         emit: dispatcher.EditorCommandMutationEmitter(),
         ending: RefCell::new(None),
@@ -1455,7 +1455,7 @@ fn DragCommands<'scope, 'listener, 'frame>(
             selections: owners.selections,
             interaction: owners.interaction,
             frame: Some(owners.frame),
-            input_frame: dispatcher.input_frame.clone(),
+            input_frame: dispatcher.InputFrame(),
         }),
         emit: owners.emit,
         ending: RefCell::new(None),
@@ -1567,7 +1567,7 @@ pub(crate) fn ExecuteDeleteWithDirection(
         selections,
         interaction,
         frame: Some(frame.clone()),
-        input_frame: dispatcher.input_frame.clone(),
+        input_frame: dispatcher.InputFrame(),
     });
     if !selection.CanEdit() {
         return Ok(true);

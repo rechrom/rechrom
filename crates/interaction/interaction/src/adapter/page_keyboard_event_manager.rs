@@ -541,7 +541,7 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
         // activate the same LocalFrame user-activation owner before listeners.
         let dispatcher = &self.editor.dispatcher;
         dispatcher
-            .input_frame
+            .InputFrame()
             .as_ref()
             .expect("keyboard input requires its LocalFrame activation owner")
             .activation

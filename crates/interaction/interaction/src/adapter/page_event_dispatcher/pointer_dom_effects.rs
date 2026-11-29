@@ -93,7 +93,7 @@ struct Effects<'a, 'listener, 'frame> {
 impl HistoryUserActivation for Effects<'_, '_, '_> {
     fn IsHistoryUserActivationActive(&self) -> bool {
         self.dispatcher
-            .input_frame
+            .InputFrame()
             .as_ref()
             .expect("CloseWatcher requires its LocalFrame owner")
             .history_activation
@@ -102,9 +102,7 @@ impl HistoryUserActivation for Effects<'_, '_, '_> {
     }
     fn ConsumeHistoryUserActivation(&self) {
         self.dispatcher
-            .interaction_output
-            .as_ref()
-            .expect("CloseWatcher requires its Page effect route")(
+            .InteractionOutput()(
             crate::InteractionOutput::Effect(
                 crate::InteractionEffect::ConsumeHistoryUserActivation,
             ),
@@ -332,9 +330,7 @@ pub(crate) fn SetHadUserInteraction(dispatcher: &EventDispatcher<'_, '_>, value:
     RecordHadUserInteraction(dispatcher, value, now);
     if value {
         dispatcher
-            .interaction_output
-            .as_ref()
-            .expect("LocalFrame activation effect route")(crate::InteractionOutput::Effect(
+            .InteractionOutput()(crate::InteractionOutput::Effect(
             crate::InteractionEffect::NotifyHistoryUserActivation(now),
         ));
     }
@@ -345,8 +341,7 @@ pub(crate) fn RecordHadUserInteraction(
     now: interaction_input::base::time::time::TimeTicks,
 ) {
     let frame = dispatcher
-        .input_frame
-        .as_ref()
+        .InputFrame()
         .expect("LocalFrame activation owner");
     if value {
         frame.history_activation.borrow_mut().Activate(now);

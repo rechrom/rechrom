@@ -277,6 +277,8 @@ struct BoundFrame<'scope> {
     input: NativeInteraction<'scope, super::page_editing_owners::PageEditingOwners>,
     completion: Rc<Completion<'scope>>,
     nodes: Rc<PageEventHandlerNodes>,
+    /// The frame's dispatcher bound to this input.
+    dispatcher: EventDispatcher<'scope, 'scope>,
     _state: super::interaction::EmitStateMutationAtExit,
     _handling: Option<super::source_input_managers::HandlingInputEventScope>,
 }
@@ -328,6 +330,12 @@ impl<'scope> EventHandlerTurn<'scope> for BindingRegistry<'scope> {
     {
         self.Bound(frame).completion.targeting.clone()
     }
+    fn Dispatcher(
+        &self,
+        frame: &Rc<()>,
+    ) -> Rc<dyn crate::core::input::event_handler::LocalFrameEventDispatch + 'scope> {
+        Rc::new(self.Bound(frame).dispatcher.clone())
+    }
 }
 impl<'scope> BindingRegistry<'scope> {
     fn Bound(&self, identity: &Rc<()>) -> Rc<BoundFrame<'scope>> {
@@ -350,9 +358,13 @@ impl<'scope> BindingRegistry<'scope> {
         let stage = source
             .interaction
             .WithOptionalScopedListeners(self.listeners.clone());
-        let mut dispatcher = stage.Dispatcher(&source.document, None);
-        dispatcher.script_invocation = self.script_invocation;
-        dispatcher.BindInputDispatchResult(self.result.clone());
+        // The frame's one dispatcher (EventDispatchUnit), lent this input's
+        // turn: its listener scope, script invocation and result slot.
+        let dispatcher = stage.DispatcherForInput(
+            &source.document,
+            self.script_invocation,
+            self.result.clone(),
+        );
         let owners = &stage.units.event_handling.source_input;
         let handling = self
             .input
@@ -565,6 +577,7 @@ impl<'scope> BindingRegistry<'scope> {
             input,
             completion,
             nodes,
+            dispatcher: dispatcher.clone(),
             _state: stage.ExitGuard(),
             _handling: handling,
         });

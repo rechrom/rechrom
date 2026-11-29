@@ -1275,9 +1275,6 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
     ) -> EventDispatcher<'a, 'frame> {
-        let emit = self.units.emit.clone();
-        let dom: InteractionDOMMutationEmitter =
-            Rc::new(move |m| emit(InteractionOutput::DocumentMutation(m.clone())));
         let submit_engine = self.clone();
         let submit_document = document.clone();
         let submit_form = Rc::new(move |result| {
@@ -1318,26 +1315,58 @@ impl<'a> Interaction<'a> {
                 }
             }
         });
-        let mut dispatcher = EventDispatcher::new(
-            document.clone(),
-            dom,
+        let editing_geometry_revision =
+            editing_geometry.map(|_| document.borrow().GetMeasurementGeometryRevision());
+        let turn = Rc::new(super::page_event_dispatcher::DispatchTurn::new(
+            self.script_invocation,
             self.listeners.clone(),
-            self.units.clone(),
             Some(submit_form),
-            self.units.event_dispatch.dispatch_state.clone(),
             editing_geometry,
-            self.units.focus.focus_services
+            editing_geometry_revision,
+        ));
+        EventDispatcher::ForTurn(self.units.clone(), self.FrameDispatcher(document), turn)
+    }
+
+    /// The frame's dispatcher lent to one EventHandler input: the input's
+    /// script invocation and its accumulated dispatch result are the turn's.
+    pub(super) fn DispatcherForInput(
+        &self,
+        document: &InteractionDocument,
+        script_invocation: Option<
+            &'a dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
+        >,
+        result: Rc<std::cell::Cell<super::page_event_dispatcher::DispatchEventResult>>,
+    ) -> EventDispatcher<'a, 'a> {
+        let scoped = Interaction {
+            units: self.units.clone(),
+            script_invocation,
+            listeners: self.listeners.clone(),
+        };
+        let dispatcher = scoped.Dispatcher(document, None);
+        dispatcher.BindInputDispatchResult(result);
+        dispatcher
+    }
+
+    /// ◆ EventDispatchUnit: the frame's one dispatcher for `document`,
+    /// constructed once per Document and kept by the unit.
+    pub(super) fn FrameDispatcher(
+        &self,
+        document: &InteractionDocument,
+    ) -> Rc<super::page_event_dispatcher::FrameEventDispatcher> {
+        self.units.event_dispatch.Dispatcher(
+            document,
+            &self.units.emit,
+            self.units
+                .focus
+                .focus_services
                 .borrow()
                 .clone()
                 .expect("focus services are bound for the current Document"),
-        );
-        dispatcher.input_method_state = Some(self.units.editing.input_method_state.borrow().clone());
-        dispatcher.script_invocation = self.script_invocation;
-        dispatcher.event_timing = self.units.event_dispatch.event_timing.borrow().clone();
-        dispatcher.input_frame = Some(self.units.event_handling.source_input.pointer_frame.clone());
-        dispatcher.interaction_output = Some(self.units.emit.clone());
-        dispatcher.editor_scroll = self.units.scrolling.native_scroll.borrow().clone();
-        dispatcher
+            self.units
+                .editing
+                .FrameSelection()
+                .expect("FrameSelection is bound for the current Document"),
+        )
     }
 
     /// Publishes native view activation through the same call-scoped event

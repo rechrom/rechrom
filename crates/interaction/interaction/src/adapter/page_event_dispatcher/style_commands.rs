@@ -58,7 +58,7 @@ impl EventDispatcher<'_, '_> {
             }
             if source == EditorCommandSource::kMenuOrKeyBinding
                 && self
-                    .input_method_state
+                    .InputMethodState()
                     .as_ref()
                     .is_some_and(|state| state.GetActiveEditContext().is_some())
                 && matches!(

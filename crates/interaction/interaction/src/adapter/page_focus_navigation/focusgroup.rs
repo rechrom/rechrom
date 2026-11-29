@@ -370,7 +370,7 @@ impl DirectionalFocusgroupTree for KeyboardFocusgroup<'_, '_, '_> {
 impl FocusgroupContext for KeyboardFocusgroup<'_, '_, '_> {
     fn CaretBrowsingEnabled(&self) -> bool {
         self.dispatcher
-            .input_frame
+            .InputFrame()
             .as_ref()
             .expect("keyboard LocalFrame input owner")
             .caret_browsing_enabled
@@ -380,7 +380,7 @@ impl FocusgroupContext for KeyboardFocusgroup<'_, '_, '_> {
         self.FocusedElement() == Some(node)
             && self
                 .dispatcher
-                .input_method_state
+                .InputMethodState()
                 .as_ref()
                 .is_some_and(|state| state.GetActiveEditContext().is_some())
     }

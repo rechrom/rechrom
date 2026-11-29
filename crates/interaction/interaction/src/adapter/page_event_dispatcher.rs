@@ -95,7 +95,7 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
             .as_ref()
             .and_then(|navigation| navigation.DocumentEvents(document));
         if let Some(destination) = destination {
-            let listeners = self.listeners.borrow().clone();
+            let listeners = self.turn.listeners.borrow().clone();
             destination.DispatchElementFocusEvent(
                 target,
                 event_type,
@@ -117,7 +117,7 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
             .as_ref()
             .and_then(|navigation| navigation.DocumentEvents(document));
         if let Some(destination) = destination {
-            let listeners = self.listeners.borrow().clone();
+            let listeners = self.turn.listeners.borrow().clone();
             destination.DispatchWindowFocusEvent(event_type, listeners);
         }
     }
@@ -1089,35 +1089,150 @@ impl PageDispatchState {
         self.targets.clone()
     }
 }
-// cpp: interaction/event_dispatcher.h:26-40
-// cpp: interaction/event_dispatcher.cc:10-20
-#[derive(Clone)]
-pub struct EventDispatcher<'listener, 'frame> {
-    /// The frame's persistent interaction state (`adapter::interaction::FrameUnits`).
-    pub(crate) units: Rc<super::interaction::FrameUnits>,
-    pub(crate) script_invocation: Option<&'listener dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
-    input_dispatch_result: Option<Rc<Cell<DispatchEventResult>>>,
-    pub(crate) event_timing: Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>>,
-    pub(crate) interaction_output: Option<super::interaction_contract::InteractionOutputEmitter>,
-    pub(crate) input_frame: Option<Rc<super::source_input_managers::PointerFrameInputState>>,
-    pub(crate) editor_scroll: Option<Rc<super::LocalFrameScrollOwners>>,
-    pub(crate) input_method_state: Option<Rc<interaction_editing::core::editing::ime::input_method_controller::InputMethodControllerState>>,
+/// ◆ EventDispatchUnit: the frame's event dispatcher for its current
+/// Document, constructed once per Document and kept by the frame's
+/// `FrameEventDispatch` (`event_dispatch_unit.rs`). It holds only durable
+/// owners: the Document, its dispatch state (EventTargets, event paths and the
+/// scoped event queue), the DOM mutation emitter, the Document's focus
+/// services and the frame's FrameSelection. Nothing of one input lives here;
+/// a dispatch takes the input's [`DispatchTurn`].
+pub struct FrameEventDispatcher {
+    state: Rc<PageDispatchState>,
     document: InteractionDocument,
     emit: InteractionDOMMutationEmitter,
-    listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
-    submit_form: Option<Rc<dyn Fn(Result<Option<crate::input_type::PrepareFormEntryListResult>, crate::input_type::FormDataAdmission>) + 'listener>>,
     targets: Rc<DomEventTargets>,
     paths: DomEventPaths,
     scoped_queue: Rc<ScopedEventQueueOwner>,
     focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
     /// ◆ EditingUnit: the frame's FrameSelection for the current Document.
     frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
+}
+
+impl FrameEventDispatcher {
+    /// The frame's dispatcher kept in `slot` when it still belongs to the same
+    /// Document state, focus services and FrameSelection; else a new one
+    /// replacing it (a new Document was bound).
+    pub(crate) fn ForDocument(
+        slot: &RefCell<Option<Rc<Self>>>,
+        state: Rc<PageDispatchState>,
+        output: &super::interaction_contract::InteractionOutputEmitter,
+        focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
+        frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
+    ) -> Rc<Self> {
+        if let Some(dispatcher) = slot.borrow().as_ref() {
+            if Rc::ptr_eq(&dispatcher.state, &state)
+                && Rc::ptr_eq(&dispatcher.focus_services, &focus_services)
+                && Rc::ptr_eq(&dispatcher.frame_selection, &frame_selection)
+            {
+                return dispatcher.clone();
+            }
+        }
+        let output = output.clone();
+        let emit: InteractionDOMMutationEmitter = Rc::new(move |mutation| {
+            output(crate::InteractionOutput::DocumentMutation(mutation.clone()))
+        });
+        let dispatcher = Rc::new(Self {
+            document: state.document.clone(),
+            targets: state.targets.clone(),
+            paths: state.paths.clone(),
+            scoped_queue: state.scoped_queue.clone(),
+            state,
+            emit,
+            focus_services,
+            frame_selection,
+        });
+        *slot.borrow_mut() = Some(dispatcher.clone());
+        dispatcher
+    }
+}
+
+/// The form-submission continuation of one turn (it captures the turn's
+/// interaction stage).
+pub(crate) type SubmitFormContinuation<'listener> = Rc<
+    dyn Fn(
+            Result<
+                Option<crate::input_type::PrepareFormEntryListResult>,
+                crate::input_type::FormDataAdmission,
+            >,
+        ) + 'listener,
+>;
+
+/// The per-input part of event dispatch: what one input (or one script or
+/// embedding call) lends the frame's [`FrameEventDispatcher`] for its
+/// duration. Constructed at the start of the call and dropped at its end;
+/// never kept by a unit.
+///
+/// The Node default-handler edges below are the call-scoped EventHandler /
+/// KeyboardEventManager / Editor owners Node::DefaultEventHandler reaches
+/// (node.cc:3406-3437); those managers are still rebuilt per input (C8b), so
+/// the turn carries the current one.
+pub struct DispatchTurn<'listener, 'frame> {
+    pub(crate) script_invocation:
+        Option<&'listener dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
+    listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
+    submit_form: Option<SubmitFormContinuation<'listener>>,
     editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
     editing_geometry_revision: Option<u64>,
-    keyboard_default: Rc<RefCell<Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>>>>,
-    text_input_default: Rc<RefCell<Option<Rc<dyn Fn(&EventRef) + 'frame>>>>,
-    editing_command_event: Rc<RefCell<Option<EventRef>>>,
-    middle_click_default: Rc<RefCell<Option<Rc<dyn Fn(u64) + 'frame>>>>,
+    /// The input's accumulated DOM dispatch result (EventHandler entry points).
+    input_dispatch_result: RefCell<Option<Rc<Cell<DispatchEventResult>>>>,
+    keyboard_default: RefCell<Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>>>,
+    text_input_default: RefCell<Option<Rc<dyn Fn(&EventRef) + 'frame>>>,
+    editing_command_event: RefCell<Option<EventRef>>,
+    middle_click_default: RefCell<Option<Rc<dyn Fn(u64) + 'frame>>>,
+    /// The in-flight dispatch stack: one entry per EventDispatcher::Dispatch
+    /// running in this turn (a nested dispatch pushes above its caller and
+    /// pops before control returns to it).
+    in_flight: RefCell<Vec<ports::InFlightDispatch<'frame>>>,
+    /// The listener scope outlives the turn's frame borrows.
+    _scopes: std::marker::PhantomData<&'frame &'listener ()>,
+}
+
+impl<'listener, 'frame> DispatchTurn<'listener, 'frame> {
+    pub(crate) fn new(
+        script_invocation: Option<
+            &'listener dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
+        >,
+        listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
+        submit_form: Option<SubmitFormContinuation<'listener>>,
+        editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
+        editing_geometry_revision: Option<u64>,
+    ) -> Self {
+        Self {
+            script_invocation,
+            listeners,
+            submit_form,
+            editing_geometry,
+            editing_geometry_revision,
+            input_dispatch_result: RefCell::new(None),
+            keyboard_default: RefCell::new(None),
+            text_input_default: RefCell::new(None),
+            editing_command_event: RefCell::new(None),
+            middle_click_default: RefCell::new(None),
+            in_flight: RefCell::new(Vec::new()),
+            _scopes: std::marker::PhantomData,
+        }
+    }
+}
+
+/// The frame's dispatcher lent to one turn: the durable
+/// [`FrameEventDispatcher`] (reached through `Deref`), the frame's units and
+/// the turn's [`DispatchTurn`]. Clones share all three; it is never kept past
+/// the turn.
+// cpp: interaction/event_dispatcher.h:26-40
+// cpp: interaction/event_dispatcher.cc:10-20
+#[derive(Clone)]
+pub struct EventDispatcher<'listener, 'frame> {
+    /// The frame's persistent interaction state (`adapter::interaction::FrameUnits`).
+    pub(crate) units: Rc<super::interaction::FrameUnits>,
+    frame: Rc<FrameEventDispatcher>,
+    pub(crate) turn: Rc<DispatchTurn<'listener, 'frame>>,
+}
+
+impl std::ops::Deref for EventDispatcher<'_, '_> {
+    type Target = FrameEventDispatcher;
+    fn deref(&self) -> &FrameEventDispatcher {
+        &self.frame
+    }
 }
 #[derive(Debug)]
 pub enum EditorCommandError {
@@ -1180,7 +1295,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         event: &HostCompositionEvent,
     ) -> DispatchEventResult {
         let prepare = |_: u32| {
-            if let Some(geometry) = self.editing_geometry {
+            if let Some(geometry) = self.turn.editing_geometry {
                 geometry.AssertPrepared();
             }
         };
@@ -1191,7 +1306,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             self.units.editing.selections.clone(),
             self.units.state.clone(),
             self.emit.clone(),
-            self.input_method_state
+            self.InputMethodState()
                 .clone()
                 .expect("native dispatcher has InputMethodController state"),
             Some(self.frame_selection.clone()),
@@ -1202,7 +1317,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
 
     pub(crate) fn DispatchHostTextInput(&self, event: &TextInputEvent) -> DispatchEventResult {
         let prepare = |_: u32| {
-            if let Some(geometry) = self.editing_geometry {
+            if let Some(geometry) = self.turn.editing_geometry {
                 geometry.AssertPrepared();
             }
         };
@@ -1213,7 +1328,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             self.units.editing.selections.clone(),
             self.units.state.clone(),
             self.emit.clone(),
-            self.input_method_state
+            self.InputMethodState()
                 .clone()
                 .expect("native dispatcher has InputMethodController state"),
             Some(self.frame_selection.clone()),
@@ -1222,8 +1337,8 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         )
     }
 
-    pub(crate) fn BindInputDispatchResult(&mut self, result: Rc<Cell<DispatchEventResult>>) {
-        self.input_dispatch_result = Some(result);
+    pub(crate) fn BindInputDispatchResult(&self, result: Rc<Cell<DispatchEventResult>>) {
+        *self.turn.input_dispatch_result.borrow_mut() = Some(result);
     }
     pub(crate) fn FrameSelection(&self) -> &Rc<super::page_frame_selection::PageFrameSelection> {
         &self.frame_selection
@@ -1373,7 +1488,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 return Ok(false);
             }
             if source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding && self
-                .input_method_state
+                .InputMethodState()
                 .as_ref()
                 .is_some_and(|state| state.GetActiveEditContext().is_some())
                 && matches!(
@@ -1455,7 +1570,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 return Ok(false);
             }
             if let Some(context) = self
-                .input_method_state
+                .InputMethodState()
                 .as_ref()
                 .and_then(|state| state.GetActiveEditContext())
             {
@@ -1634,100 +1749,72 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         }
     }
 
-    pub(crate) fn new(
-        document: InteractionDocument,
-        emit: InteractionDOMMutationEmitter,
-        listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
+    /// The frame's dispatcher `frame` lent to `turn`.
+    pub(crate) fn ForTurn(
         units: Rc<super::interaction::FrameUnits>,
-        submit_form: Option<
-            Rc<
-                dyn Fn(
-                        Result<
-                            Option<crate::input_type::PrepareFormEntryListResult>,
-                            crate::input_type::FormDataAdmission,
-                        >,
-                    ) + 'listener,
-            >,
-        >,
-        dispatch_state: Rc<RefCell<Option<Rc<PageDispatchState>>>>,
-        editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
-        focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
+        frame: Rc<FrameEventDispatcher>,
+        turn: Rc<DispatchTurn<'listener, 'frame>>,
     ) -> Self {
-        let editing_geometry_revision =
-            editing_geometry.map(|_| document.borrow().GetMeasurementGeometryRevision());
-        let state_owner = PageDispatchState::ForDocument(
-            &dispatch_state,
-            document.clone(),
-            units.event_dispatch.listener_interest.clone(),
-        );
-        let targets = state_owner.targets.clone();
-        let paths = state_owner.paths.clone();
-        let frame_selection = units
-            .editing
-            .FrameSelection()
-            .expect("FrameSelection is bound for the current Document");
-        Self {
-            input_dispatch_result: None,
-            interaction_output: None,
-            event_timing: None,
-            editor_scroll: None,
-            input_frame: None,
-            script_invocation: None,
-            input_method_state: None,
-            targets,
-            paths,
-            scoped_queue: state_owner.scoped_queue.clone(),
-            document,
-            emit,
-            listeners,
-            units,
-            submit_form,
-            focus_services,
-            frame_selection,
-            editing_geometry,
-            editing_geometry_revision,
-            keyboard_default: Rc::new(RefCell::new(None)),
-            text_input_default: Rc::new(RefCell::new(None)),
-            editing_command_event: Rc::new(RefCell::new(None)),
-            middle_click_default: Rc::new(RefCell::new(None)),
-        }
+        Self { units, frame, turn }
     }
 
+    // The frame's durable owners, read from their units at the point of use
+    // (each unit rebinds its slot when a Document is bound).
+    pub(crate) fn InputMethodState(
+        &self,
+    ) -> Option<Rc<interaction_editing::core::editing::ime::input_method_controller::InputMethodControllerState>>
+    {
+        Some(self.units.editing.input_method_state.borrow().clone())
+    }
+    pub(crate) fn InputFrame(&self) -> Option<Rc<super::source_input_managers::PointerFrameInputState>> {
+        Some(self.units.event_handling.source_input.pointer_frame.clone())
+    }
+    pub(crate) fn EditorScroll(&self) -> Option<Rc<super::LocalFrameScrollOwners>> {
+        self.units.scrolling.native_scroll.borrow().clone()
+    }
+    pub(crate) fn EventTiming(
+        &self,
+    ) -> Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>> {
+        self.units.event_dispatch.event_timing.borrow().clone()
+    }
+    pub(crate) fn InteractionOutput(&self) -> &super::interaction_contract::InteractionOutputEmitter {
+        &self.units.emit
+    }
     /// Installs Node::DefaultEventHandler's call-scoped EventHandler keyboard
-    /// edge. The callback is shared by dispatcher clones created for nested
-    /// events, but never survives this synchronous input transaction.
+    /// edge on the turn. Dispatcher clones of the turn share it; it never
+    /// survives the synchronous input transaction.
     // Source: node.cc:3406-3422; event_handler.cc:2468-2471.
     pub(crate) fn SetKeyboardDefaultHandler(
         &self,
         handler: Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>>,
     ) {
-        *self.keyboard_default.borrow_mut() = handler;
+        *self.turn.keyboard_default.borrow_mut() = handler;
     }
 
     pub(super) fn KeyboardDefaultHandler(
         &self,
     ) -> Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>> {
-        self.keyboard_default.borrow().clone()
+        self.turn.keyboard_default.borrow().clone()
     }
 
     pub(crate) fn SetTextInputDefaultHandler(
         &self,
         handler: Option<Rc<dyn Fn(&EventRef) + 'frame>>,
     ) {
-        *self.text_input_default.borrow_mut() = handler;
+        *self.turn.text_input_default.borrow_mut() = handler;
     }
     pub(crate) fn SetMiddleClickDefaultHandler(&self, handler: Rc<dyn Fn(u64) + 'frame>) {
-        *self.middle_click_default.borrow_mut() = Some(handler);
+        *self.turn.middle_click_default.borrow_mut() = Some(handler);
     }
     pub(crate) fn MiddleClickDefaultHandler(&self) -> Option<Rc<dyn Fn(u64) + 'frame>> {
-        self.middle_click_default.borrow().clone()
+        self.turn.middle_click_default.borrow().clone()
     }
     pub(crate) fn TextInputDefaultHandler(&self) -> Option<Rc<dyn Fn(&EventRef) + 'frame>> {
-        self.text_input_default.borrow().clone()
+        self.turn.text_input_default.borrow().clone()
     }
 
     pub(crate) fn ReplaceEditingCommandEvent(&self, event: Option<EventRef>) -> Option<EventRef> {
-        self.editing_command_event.replace(event)
+        self.turn.editing_command_event.replace(event)
     }
 
     /// Source EventTarget::GetAttributeEventListener read against the original
@@ -2061,7 +2148,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         data: &[u16],
         line_break: bool,
     ) -> Option<NativeDispatchEventResult> {
-        let underlying = self.editing_command_event.borrow().clone();
+        let underlying = self.turn.editing_command_event.borrow().clone();
         let target = if let Some(event) = underlying.as_ref() {
             event.borrow().BaseEvent().RawTarget()
         } else {
@@ -2086,7 +2173,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         )
     }
 
-    pub(super) fn Context<'scope>(&'scope self) -> InputTypeContext<'scope> {
+    pub(super) fn Context(&self) -> InputTypeContext<'frame> {
         let focus = FocusController::new(
             self.document.clone(),
             self.units.state.clone(),
@@ -2105,11 +2192,11 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let user_agent_click_dispatcher = self.clone();
         InputTypeContext {
             anchor_navigation: self
-                .input_frame
+                .InputFrame()
                 .as_ref()
                 .and_then(|frame| frame.anchor_navigation.borrow().clone()),
             event_targets: self.targets.clone(),
-            script_invocation: self.script_invocation,
+            script_invocation: self.turn.script_invocation,
             close_dialog: Rc::new(move |dialog, result| {
                 pointer_dom_effects::CloseDialogForForm(&dialog_dispatcher, dialog, &result);
             }),
@@ -2124,8 +2211,8 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 // not require accessibility geometry.
                 let _ = ports::DispatchSimulated(&simulated_dispatcher, target, underlying);
             }),
-            editing_geometry: self.editing_geometry,
-            editing_geometry_revision: self.editing_geometry_revision,
+            editing_geometry: self.turn.editing_geometry,
+            editing_geometry_revision: self.turn.editing_geometry_revision,
             selection_controller_state: self.units.event_handling.source_input.selection.clone(),
             begin_event_queue_scope: Rc::new(move || {
                 Box::new(queue_dispatcher.ScopedQueueBinding().Scope())
@@ -2146,7 +2233,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             clock: self.units.event_dispatch.clock.clone(),
             output: self.units.output.borrow().clone(),
             default_action_state: self.units.default_actions.default_action_state.clone(),
-            submit_form: self.submit_form.clone(),
+            submit_form: self.turn.submit_form.clone(),
             document: self.document.clone(),
             emit_mutation: self.emit.clone(),
             interaction_state: self.units.state.clone(),
@@ -2464,5 +2551,38 @@ impl interaction_default::core::loader::frame_navigation_lifecycle::FrameLifecyc
         );
         event.SetTrusted(true);
         ports::DispatchCanonical(self, EventRef::new(event), target);
+    }
+}
+
+/// The frame's dispatcher as core/input names it (`LocalFrameEventDispatch`).
+impl crate::core::input::event_handler::LocalFrameEventDispatch for EventDispatcher<'_, '_> {
+    fn DispatchEvent(&self, target: &EventTargetRef, event: EventRef) -> NativeDispatchEventResult {
+        self.DispatchCanonicalEventTarget(target, event).0
+    }
+    fn DispatchScopedEvent(&self, target: &EventTargetRef, event: EventRef) {
+        interaction_event_dispatch::core::dom::node::Node::DispatchScopedEvent(
+            target,
+            event,
+            &self.paths,
+            self,
+        );
+    }
+    fn DispatchSimulatedClick(
+        &self,
+        target: &EventTargetRef,
+        underlying: Option<&EventRef>,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+    ) -> Result<(), interaction_event_dispatch::core::events::simulated_event_util::RequiredSimulatedEventInput>
+    {
+        let Some(id) = self.targets.NodeId(target) else {
+            return Ok(());
+        };
+        match underlying {
+            Some(underlying) => ports::DispatchSimulated(self, id, underlying),
+            None => ports::DispatchSimulatedWithoutUnderlying(self, id, scope),
+        }
+    }
+    fn Clock(&self) -> &dyn interaction_event_dispatch::core::dom::events::event::EventClock {
+        self.units.event_dispatch.clock.as_ref()
     }
 }
