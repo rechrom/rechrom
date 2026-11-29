@@ -69,7 +69,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseFrameServices<'a, 'listener, 'frame>
 impl EventDispatcher<'_, '_> {
     pub(crate) fn FocusNativeDocumentView(&self) -> Result<(), PointerInputError> {
         let navigation =
-            self.focus_navigation
+            self.units.focus.focus_navigation
                 .borrow()
                 .clone()
                 .ok_or(PointerInputError::SourceLeaf(

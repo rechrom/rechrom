@@ -135,7 +135,7 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
         };
         let transfer = DataTransfer::Create();
         let mut event =
-            ClipboardEvent::new(kind, Some(transfer.clone()), self.dispatcher.clock.as_ref());
+            ClipboardEvent::new(kind, Some(transfer.clone()), self.dispatcher.units.event_dispatch.clock.as_ref());
         event.BaseEventMut().SetTrusted(true);
         let result = self
             .dispatcher
@@ -204,7 +204,7 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
         matches!(
             frame.CompositionText(Q::SelectionFocus {
                 selection: frame.Current(),
-                focused: self.dispatcher.state.borrow().focused_node_id,
+                focused: self.dispatcher.units.state.borrow().focused_node_id,
             }),
             Some(V::SelectionFocus(true))
         )
@@ -306,7 +306,7 @@ impl<'a, 'listener, 'frame> ClipboardCommandsOwner<'a, 'listener, 'frame> {
             transfer,
             EventIsComposing::kNotComposing,
             None,
-            self.dispatcher.clock.as_ref(),
+            self.dispatcher.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         self.dispatcher.DispatchCanonicalEventTarget(&target, EventRef::new(event)).0 == interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult::kNotCanceled
@@ -357,7 +357,7 @@ impl PasteCommands for ClipboardCommandsOwner<'_, '_, '_> {
         let mut event = ClipboardEvent::new(
             "paste",
             Some(transfer.clone()),
-            self.dispatcher.clock.as_ref(),
+            self.dispatcher.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         let result = self

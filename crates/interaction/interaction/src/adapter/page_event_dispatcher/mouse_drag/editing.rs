@@ -206,7 +206,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
                 frame.CompositionText(Q::MouseSelectionGeometry {
                     query: MQ::SelectionFocus {
                         selection,
-                        focused: p.dispatcher.state.borrow().focused_node_id
+                        focused: p.dispatcher.units.state.borrow().focused_node_id
                     },
                     ui_locale: settings.ui_locale
                 }),
@@ -268,7 +268,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             Some(self.source.pointer.dispatcher.targets.WindowView()),
             &text,
             TextEventInputType::Drop,
-            self.source.pointer.dispatcher.clock.as_ref(),
+            self.source.pointer.dispatcher.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         self.source
@@ -361,7 +361,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             return Err("DragData text fragment context");
         };
         context.default_paragraph_separator = dispatcher
-            .editor
+            .units.editing.editor
             .ime_typing
             .editor
             .DefaultParagraphSeparator();
@@ -462,7 +462,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             Some(transfer.clone()),
             EventIsComposing::kNotComposing,
             None,
-            p.dispatcher.clock.as_ref(),
+            p.dispatcher.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         let insert = p.DispatchCanonical(target, EventRef::new(event))
@@ -567,7 +567,7 @@ impl interaction_default::core::html::forms::file_input_type::FileInputDropOpera
         directory: std::sync::Arc<interaction_event_dispatch::core::fileapi::file::File>,
     ) -> Result<(), &'static str> {
         self.dispatcher
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .clone()
             .as_ref()

@@ -51,7 +51,7 @@ pub struct Interaction<'a> {
 }
 
 /// The frame's persistent interaction state, by unit.
-pub(super) struct FrameUnits {
+pub(crate) struct FrameUnits {
     pub(super) emit: InteractionOutputEmitter,
     pub(super) state: Rc<RefCell<InteractionState>>,
     pub(super) event_handling: FrameEventHandling,
@@ -63,7 +63,7 @@ pub(super) struct FrameUnits {
 }
 
 /// The frame's part of the EventHandlingUnit: input managers, pointer binding and mouse frame geometry.
-pub(super) struct FrameEventHandling {
+pub(crate) struct FrameEventHandling {
     pub(super) source_input: super::source_input_managers::ResidentCursorOwners,
     pub(super) pointer_binding: Rc<RefCell<Option<PointerInputBinding>>>,
     pub(super) pointer_input_error: Rc<RefCell<Option<crate::event_dispatcher::PointerInputError>>>,
@@ -72,7 +72,7 @@ pub(super) struct FrameEventHandling {
 }
 
 /// The frame's part of the EventDispatchUnit: clock, event timing, listener interest and dispatch state.
-pub(super) struct FrameEventDispatch {
+pub(crate) struct FrameEventDispatch {
     pub(super) clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
     pub(super) event_timing: Rc<RefCell<Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>>>>,
     pub(super) listener_interest: Rc<RefCell<Option<EventListenerInterestRef>>>,
@@ -81,26 +81,26 @@ pub(super) struct FrameEventDispatch {
 }
 
 /// The frame's part of the FocusUnit: document focus services and focus navigation.
-pub(super) struct FrameFocus {
+pub(crate) struct FrameFocus {
     pub(super) focus_services: Rc<RefCell<Option<Rc<super::page_focus_controller::DocumentFocusServices>>>>,
     pub(super) focus_navigation: Rc<RefCell<Option<Rc<super::page_focus_navigation::PageFocusNavigation>>>>,
 }
 
 /// The frame's part of the EditingUnit: editing owners, selections and IME state.
-pub(super) struct FrameEditing {
+pub(crate) struct FrameEditing {
     pub(super) editor: Rc<PageEditingOwners>,
     pub(super) selections: Rc<SelectionState>,
     pub(super) input_method_state: Rc<RefCell<Rc< interaction_default::core::editing::ime::input_method_controller::InputMethodControllerState, >>>,
 }
 
 /// The frame's part of the DefaultActionsUnit: control state and form navigation.
-pub(super) struct FrameDefaultActions {
+pub(crate) struct FrameDefaultActions {
     pub(super) default_action_state: Rc<crate::input_type::DefaultActionState>,
     pub(super) form_navigation_preparation: Rc<RefCell<Option<Rc<dyn super::interaction_contract::FormNavigationPreparation>>>>,
 }
 
 /// The frame's part of the ScrollingUnit: wheel routing and scroll managers.
-pub(super) struct FrameScrolling {
+pub(crate) struct FrameScrolling {
     pub(super) native_wheel: Rc<RefCell<Option<Rc<EventHandlerScrollRouting>>>>,
     pub(super) native_scroll: Rc<RefCell<Option<Rc<super::page_scroll_manager::PageScrollManagerOwners>>>>,
 }
@@ -1291,19 +1291,10 @@ impl<'a> Interaction<'a> {
             document.clone(),
             dom,
             self.listeners.clone(),
-            self.units.event_dispatch.listener_interest.clone(),
-            self.units.event_handling.mouse_frame_geometry.clone(),
-            self.units.event_handling.source_input.mouse.clone(),
-            self.units.focus.focus_navigation.clone(),
-            self.units.state.clone(),
-            self.units.editing.editor.clone(),
-            self.units.editing.selections.clone(),
+            self.units.clone(),
             Some(submit_form),
-            self.units.default_actions.default_action_state.clone(),
             self.units.event_dispatch.dispatch_state.clone(),
             editing_geometry,
-            self.units.event_handling.source_input.selection.clone(),
-            self.units.event_dispatch.clock.clone(),
             self.units.focus.focus_services
                 .borrow()
                 .clone()

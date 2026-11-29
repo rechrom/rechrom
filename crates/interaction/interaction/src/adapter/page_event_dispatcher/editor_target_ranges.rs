@@ -120,7 +120,7 @@ impl EventDispatcher<'_, '_> {
         }
         let Some(target) = self
             .targets
-            .EventTargetNodeForDocument(self.state.borrow().focused_node_id)
+            .EventTargetNodeForDocument(self.units.state.borrow().focused_node_id)
         else {
             return Ok(None);
         };

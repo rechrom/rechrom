@@ -75,7 +75,7 @@ pub(crate) fn HandleTouchDrag(
         let context = PageMouseDrag { pointer };
         let manager = MouseEventManager::WithState(owners.mouse.clone());
         let event = manager.PrepareDragDropMouseEvent(
-            dispatcher.clock.as_ref(),
+            dispatcher.units.event_dispatch.clock.as_ref(),
             &gesture.event,
             pointer_id,
         );
@@ -825,7 +825,7 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
     fn NotifyDropUserActivation(&self) {
         self.source.pointer.owners.pointer_frame.activation.borrow_mut().Activate(
             interaction_input::public::common::frame::user_activation_state::UserActivationNotificationType::kInteraction,
-            self.source.pointer.dispatcher.clock.Now(),
+            self.source.pointer.dispatcher.units.event_dispatch.clock.Now(),
         );
         super::pointer_dom_effects::SetHadUserInteraction(self.source.pointer.dispatcher, true);
     }
@@ -924,7 +924,7 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
                 .pointer_frame
                 .activation
                 .borrow()
-                .IsActive(self.source.pointer.dispatcher.clock.Now()),
+                .IsActive(self.source.pointer.dispatcher.units.event_dispatch.clock.Now()),
         )
     }
     fn HasView(&self) -> bool {

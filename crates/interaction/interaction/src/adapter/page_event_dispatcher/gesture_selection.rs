@@ -273,7 +273,7 @@ impl<'a, 'listener, 'frame> PageGestureSelection<'a, 'listener, 'frame> {
     ) -> Self {
         let state = {
             let mut slot = dispatcher
-                .selection_controller_state
+                .units.event_handling.source_input.selection
                 .gesture_owner
                 .borrow_mut();
             slot.get_or_insert_with(|| Rc::new(GestureSelectionState::<GesturePosition>::default()))
@@ -655,7 +655,7 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
     fn DispatchSelectStart(&self, n: &EventTargetRef) -> NativeDispatchEventResult {
         let event = interaction_event_dispatch::core::dom::events::event::Event::CreateCancelableBubble(
             "selectstart",
-            self.dispatcher.clock.as_ref(),
+            self.dispatcher.units.event_dispatch.clock.as_ref(),
         );
         self.dispatcher
             .DispatchCanonicalEventTarget(n, EventRef::new(event))

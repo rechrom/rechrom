@@ -78,7 +78,7 @@ impl interaction_default::core::page::focus_controller::FocusEventDispatch
             return;
         }
         let destination = self
-            .focus_navigation
+            .units.focus.focus_navigation
             .borrow()
             .as_ref()
             .and_then(|navigation| navigation.DocumentEvents(document));
@@ -107,7 +107,7 @@ impl interaction_default::core::page::focus_controller::FocusEventDispatch
             return;
         }
         let destination = self
-            .focus_navigation
+            .units.focus.focus_navigation
             .borrow()
             .as_ref()
             .and_then(|navigation| navigation.DocumentEvents(document));
@@ -396,7 +396,7 @@ struct PageWheelDocumentQuery<'scope, 'listener, 'frame, 'fragment> {
 
 impl PageWheelDocumentQuery<'_, '_, '_, '_> {
     fn FrameGeometry(&self) -> Option<MouseFrameGeometryRef> {
-        self.dispatcher.mouse_frame_geometry.borrow().clone()
+        self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone()
     }
 }
 
@@ -902,7 +902,7 @@ impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
         let boundary_dom = PageBoundaryDOM {
             document: &self.dispatcher.document,
             targets: &self.dispatcher.targets,
-            listener_interest: &self.dispatcher.listener_interest,
+            listener_interest: &self.dispatcher.units.event_dispatch.listener_interest,
         };
         crate::core::input::mouse_event_manager::MouseEventManager::WithState(mouse.clone())
             .SetElementUnderMouseWithDispatch(
@@ -1083,6 +1083,8 @@ impl PageDispatchState {
 // cpp: interaction/event_dispatcher.cc:10-20
 #[derive(Clone)]
 pub struct EventDispatcher<'listener, 'frame> {
+    /// The frame's persistent interaction state (`adapter::interaction::FrameUnits`).
+    pub(crate) units: Rc<super::interaction::FrameUnits>,
     pub(crate) script_invocation: Option<&'listener dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
     input_dispatch_result: Option<Rc<Cell<DispatchEventResult>>>,
     pub(crate) event_timing: Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>>,
@@ -1090,25 +1092,14 @@ pub struct EventDispatcher<'listener, 'frame> {
     pub(crate) input_frame: Option<Rc<super::source_input_managers::PointerFrameInputState>>,
     pub(crate) editor_scroll: Option<Rc<super::page_scroll_manager::PageScrollManagerOwners>>,
     pub(crate) input_method_state: Option<Rc<interaction_default::core::editing::ime::input_method_controller::InputMethodControllerState>>,
-    clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
     document: InteractionDocument,
     emit: InteractionDOMMutationEmitter,
     listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
-    listener_interest: Rc<RefCell<Option<EventListenerInterestRef>>>,
-    mouse_frame_geometry: Rc<RefCell<Option<MouseFrameGeometryRef>>>,
-    mouse_state: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
-    focus_navigation: Rc<RefCell<Option<Rc<super::page_focus_navigation::PageFocusNavigation>>>>,
-    state: Rc<RefCell<UserInteractionState>>,
-    editor: Rc<PageEditingOwners>,
-    selections: Rc<SelectionState>,
     submit_form: Option<Rc<dyn Fn(Result<Option<crate::input_type::PrepareFormEntryListResult>, crate::input_type::FormDataAdmission>) + 'listener>>,
     targets: Rc<DomEventTargets>,
     paths: DomEventPaths,
     scoped_queue: Rc<ScopedEventQueueOwner>,
-    default_action_state: Rc<crate::input_type::DefaultActionState>,
     focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
-    selection_controller_state:
-        Rc<interaction_default::core::editing::selection_controller::SelectionControllerState>,
     editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
     editing_geometry_revision: Option<u64>,
     keyboard_default: Rc<RefCell<Option<Rc<dyn Fn(&KeyboardEventRef, u64) + 'frame>>>>,
@@ -1146,7 +1137,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let Some(target) = self.HostInputElement(
             (event.target_node_id != 0)
                 .then_some(event.target_node_id)
-                .or(self.state.borrow().focused_node_id),
+                .or(self.units.state.borrow().focused_node_id),
         ) else {
             return DispatchEventResult::default();
         };
@@ -1156,10 +1147,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         });
         let focus = FocusController::new(
             self.document.clone(),
-            self.state.clone(),
-            self.editor.clone(),
+            self.units.state.clone(),
+            self.units.editing.editor.clone(),
             dispatch,
-            self.default_action_state.clone(),
+            self.units.default_actions.default_action_state.clone(),
             self.focus_services.clone(),
         )
         .WithFocusDispatch(Rc::new(self.clone()));
@@ -1189,9 +1180,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         super::page_input_method_controller::DispatchPageCompositionEvent(
             self.document.clone(),
             self,
-            self.editor.clone(),
-            self.selections.clone(),
-            self.state.clone(),
+            self.units.editing.editor.clone(),
+            self.units.editing.selections.clone(),
+            self.units.state.clone(),
             self.emit.clone(),
             self.input_method_state
                 .clone()
@@ -1211,9 +1202,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         super::page_input_method_controller::DispatchPageTextInputEvent(
             self.document.clone(),
             self,
-            self.editor.clone(),
-            self.selections.clone(),
-            self.state.clone(),
+            self.units.editing.editor.clone(),
+            self.units.editing.selections.clone(),
+            self.units.state.clone(),
             self.emit.clone(),
             self.input_method_state
                 .clone()
@@ -1233,10 +1224,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     /// The canonical descriptor selects source execution; native selectors
     /// never create a second name-to-operation table in the dispatcher.
     pub(crate) fn EditingSelectionState(&self) -> Rc<SelectionState> {
-        self.selections.clone()
+        self.units.editing.selections.clone()
     }
     pub(crate) fn EditingOwners(&self) -> Rc<PageEditingOwners> {
-        self.editor.clone()
+        self.units.editing.editor.clone()
     }
     pub(crate) fn EditorCommandMutationEmitter(&self) -> InteractionDOMMutationEmitter {
         self.emit.clone()
@@ -1295,7 +1286,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 None
             };
             if let Some(separator) = separator {
-                self.editor
+                self.units.editing.editor
                     .ime_typing
                     .editor
                     .SetDefaultParagraphSeparator(separator);
@@ -1486,9 +1477,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             super::page_input_method_controller::ExecuteDeleteWithDirection(
                 self,
                 self.document.clone(),
-                self.editor.clone(),
-                self.selections.clone(),
-                self.state.clone(),
+                self.units.editing.editor.clone(),
+                self.units.editing.selections.clone(),
+                self.units.state.clone(),
                 self.emit.clone(),
                 self.FrameSelection().clone(),
                 granularity,
@@ -1503,9 +1494,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             super::page_input_method_controller::ExecuteYank(
                 self,
                 self.document.clone(),
-                self.editor.clone(),
-                self.selections.clone(),
-                self.state.clone(),
+                self.units.editing.editor.clone(),
+                self.units.editing.selections.clone(),
+                self.units.state.clone(),
                 self.emit.clone(),
                 self.FrameSelection().clone(),
                 descriptor.execute == F::ExecuteYankAndSelect,
@@ -1522,7 +1513,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             .FrameSelection()
             .Current()
             .and_then(|selection| selection.focus.node_id)
-            .or(self.state.borrow().focused_node_id);
+            .or(self.units.state.borrow().focused_node_id);
         let Some(node) = node else {
             return Ok(foundation::WritingMode::kHorizontalTb);
         };
@@ -1577,7 +1568,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             if foundation::RuntimeEnabledFeatures::UseUndoStepElementDispatchBeforeInputEnabled()
                 && matches!(command, C::Undo | C::Redo)
             {
-                let stack = self.editor.ime_typing.editor.GetUndoStack();
+                let stack = self.units.editing.editor.ime_typing.editor.GetUndoStack();
                 let step = if command == C::Undo {
                     stack.LastUndoStep()
                 } else {
@@ -1598,7 +1589,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             .and_then(|root| self.targets.ResolveTarget(root))
             .or_else(|| {
                 self.targets
-                    .EventTargetNodeForDocument(self.state.borrow().focused_node_id)
+                    .EventTargetNodeForDocument(self.units.state.borrow().focused_node_id)
             })
         else {
             return Ok(true);
@@ -1609,7 +1600,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             None,
             EventIsComposing::kNotComposing,
             ranges.as_deref(),
-            self.clock.as_ref(),
+            self.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         Ok(self
@@ -1620,12 +1611,12 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     pub(crate) fn EventClock(
         &self,
     ) -> &dyn interaction_event_dispatch::core::dom::events::event::EventClock {
-        self.clock.as_ref()
+        self.units.event_dispatch.clock.as_ref()
     }
     fn MouseCoordinateContext(&self) -> MouseCoordinateContext {
         let window = self.targets.WindowView();
         MouseCoordinateContext {
-            views: self.mouse_frame_geometry.borrow().as_ref().map(|frame| {
+            views: self.units.event_handling.mouse_frame_geometry.borrow().as_ref().map(|frame| {
                 Rc::new(PageMouseViewGeometry {
                     window,
                     window_document: self.targets.WindowDocument(),
@@ -1640,15 +1631,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         document: InteractionDocument,
         emit: InteractionDOMMutationEmitter,
         listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
-        listener_interest: Rc<RefCell<Option<EventListenerInterestRef>>>,
-        mouse_frame_geometry: Rc<RefCell<Option<MouseFrameGeometryRef>>>,
-        mouse_state: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
-        focus_navigation: Rc<
-            RefCell<Option<Rc<super::page_focus_navigation::PageFocusNavigation>>>,
-        >,
-        state: Rc<RefCell<UserInteractionState>>,
-        editor: Rc<PageEditingOwners>,
-        selections: Rc<SelectionState>,
+        units: Rc<super::interaction::FrameUnits>,
         submit_form: Option<
             Rc<
                 dyn Fn(
@@ -1659,13 +1642,8 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                     ) + 'listener,
             >,
         >,
-        default_action_state: Rc<crate::input_type::DefaultActionState>,
         dispatch_state: Rc<RefCell<Option<Rc<PageDispatchState>>>>,
         editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
-        selection_controller_state: Rc<
-            interaction_default::core::editing::selection_controller::SelectionControllerState,
-        >,
-        clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
         focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
     ) -> Self {
         let editing_geometry_revision =
@@ -1673,7 +1651,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let state_owner = PageDispatchState::ForDocument(
             &dispatch_state,
             document.clone(),
-            listener_interest.clone(),
+            units.event_dispatch.listener_interest.clone(),
         );
         let targets = state_owner.targets.clone();
         let paths = state_owner.paths.clone();
@@ -1685,24 +1663,15 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             input_frame: None,
             script_invocation: None,
             input_method_state: None,
-            clock,
             targets,
             paths,
             scoped_queue: state_owner.scoped_queue.clone(),
             document,
             emit,
             listeners,
-            listener_interest,
-            mouse_frame_geometry,
-            mouse_state,
-            focus_navigation,
-            state,
-            editor,
-            selections,
+            units,
             submit_form,
-            default_action_state,
             focus_services,
-            selection_controller_state,
             editing_geometry,
             editing_geometry_revision,
             keyboard_default: Rc::new(RefCell::new(None)),
@@ -1753,7 +1722,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     /// retained listener map, used by ReplacementFragment's preparation gate.
     pub(crate) fn HasAttributeEventListener(&self, node: u64, event_type: &str) -> bool {
         let document = self.document.borrow().GetDocument().RootHandle();
-        self.listener_interest
+        self.units.event_dispatch.listener_interest
             .borrow()
             .as_ref()
             .is_some_and(|interest| interest.HasAttributeEventListener(document, node, event_type))
@@ -1764,7 +1733,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
 
     pub(crate) fn KeyboardState(&self) -> Rc<RefCell<UserInteractionState>> {
-        self.state.clone()
+        self.units.state.clone()
     }
 
     pub(crate) fn DispatchCanonicalKeyboardEvent(
@@ -1810,10 +1779,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         });
         FocusController::new(
             self.document.clone(),
-            self.state.clone(),
-            self.editor.clone(),
+            self.units.state.clone(),
+            self.units.editing.editor.clone(),
             dispatch,
-            self.default_action_state.clone(),
+            self.units.default_actions.default_action_state.clone(),
             self.focus_services.clone(),
         )
         .WithFocusDispatch(Rc::new(self.clone()))
@@ -1853,14 +1822,14 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             return;
         };
         if !self
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .as_ref()
             .is_some_and(|geometry| geometry.HasLayoutObject(id))
         {
             return;
         }
-        self.state.borrow_mut().focus_visible_node_id = Some(id);
+        self.units.state.borrow_mut().focus_visible_node_id = Some(id);
         self.document
             .borrow_mut()
             .GetDocumentMut()
@@ -1873,8 +1842,8 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
 
     pub(crate) fn KeyboardFrameHasComposition(&self) -> Option<bool> {
-        let focused = self.state.borrow().focused_node_id?;
-        Some(self.editor.HasComposition(focused))
+        let focused = self.units.state.borrow().focused_node_id?;
+        Some(self.units.editing.editor.HasComposition(focused))
     }
 
     pub(crate) fn CompositionDispatchEvent(
@@ -1892,7 +1861,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             Some(self.targets.WindowView()),
             Rc::from(data),
             &capabilities,
-            self.clock.as_ref(),
+            self.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         let event = EventRef::new(event);
@@ -1914,9 +1883,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     ) -> super::page_input_method_controller::DragCommandOwners {
         super::page_input_method_controller::DragCommandOwners {
             document: self.document.clone(),
-            editor: self.editor.clone(),
-            selections: self.selections.clone(),
-            interaction: self.state.clone(),
+            editor: self.units.editing.editor.clone(),
+            selections: self.units.editing.selections.clone(),
+            interaction: self.units.state.clone(),
             emit: self.emit.clone(),
             frame: self.focus_services.selection.clone(),
         }
@@ -1937,7 +1906,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 EventIsComposing::kNotComposing
             },
             None,
-            self.clock.as_ref(),
+            self.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         self.DispatchCanonicalEventTarget(target, EventRef::new(event))
@@ -1959,7 +1928,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             Rc::from(data),
             EventIsComposing::kNotComposing,
             ranges.as_deref(),
-            self.clock.as_ref(),
+            self.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         Ok(self
@@ -2005,7 +1974,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 Some(transfer),
                 EventIsComposing::kNotComposing,
                 None,
-                self.clock.as_ref(),
+                self.units.event_dispatch.clock.as_ref(),
             )
         } else {
             NativeInputEvent::CreateInputUTF16(
@@ -2017,7 +1986,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                     EventIsComposing::kNotComposing
                 },
                 None,
-                self.clock.as_ref(),
+                self.units.event_dispatch.clock.as_ref(),
             )
         };
         event.BaseEventMut().SetTrusted(true);
@@ -2051,7 +2020,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             } else {
                 TextEventInputType::Keyboard
             },
-            self.clock.as_ref(),
+            self.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         self.DispatchCanonicalEventTarget(target, EventRef::new(event))
@@ -2068,7 +2037,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             Some(self.targets.WindowView()),
             data,
             TextEventInputType::IncrementalInsertion,
-            self.clock.as_ref(),
+            self.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         self.DispatchCanonicalEventTarget(target, EventRef::new(event))
@@ -2085,7 +2054,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             event.borrow().BaseEvent().RawTarget()
         } else {
             self.targets
-                .EventTargetNodeForDocument(self.state.borrow().focused_node_id)
+                .EventTargetNodeForDocument(self.units.state.borrow().focused_node_id)
         }?;
         let mut event = TextEvent::new(
             Some(self.targets.WindowView()),
@@ -2095,7 +2064,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             } else {
                 TextEventInputType::Keyboard
             },
-            self.clock.as_ref(),
+            self.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         event.BaseEventMut().SetUnderlyingEvent(underlying);
@@ -2112,10 +2081,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         });
         let focus = FocusController::new(
             self.document.clone(),
-            self.state.clone(),
-            self.editor.clone(),
+            self.units.state.clone(),
+            self.units.editing.editor.clone(),
             dispatch.clone(),
-            self.default_action_state.clone(),
+            self.units.default_actions.default_action_state.clone(),
             self.focus_services.clone(),
         )
         .WithFocusDispatch(Rc::new(self.clone()));
@@ -2148,19 +2117,19 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             }),
             editing_geometry: self.editing_geometry,
             editing_geometry_revision: self.editing_geometry_revision,
-            selection_controller_state: self.selection_controller_state.clone(),
+            selection_controller_state: self.units.event_handling.source_input.selection.clone(),
             begin_event_queue_scope: Rc::new(move || {
                 Box::new(queue_dispatcher.ScopedQueueBinding().Scope())
             }),
             dispatch_scoped_synthetic: Rc::new(move |event, target| {
                 ports::DispatchScoped(&scoped_dispatcher, event, target);
             }),
-            default_action_state: self.default_action_state.clone(),
+            default_action_state: self.units.default_actions.default_action_state.clone(),
             submit_form: self.submit_form.clone(),
             document: self.document.clone(),
             emit_mutation: self.emit.clone(),
-            interaction_state: self.state.clone(),
-            editor: self.editor.clone(),
+            interaction_state: self.units.state.clone(),
+            editor: self.units.editing.editor.clone(),
             focus_controller: focus,
             dispatch_synthetic: dispatch,
         }
@@ -2173,7 +2142,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let Some(target) = self.targets.NodeId(target) else {
             return false;
         };
-        self.listener_interest
+        self.units.event_dispatch.listener_interest
             .borrow()
             .as_ref()
             .is_some_and(|interest| interest.HasEventListeners(document, target, event_type))
@@ -2267,7 +2236,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let boundary_dom = PageBoundaryDOM {
             document: &self.document,
             targets: &self.targets,
-            listener_interest: &self.listener_interest,
+            listener_interest: &self.units.event_dispatch.listener_interest,
         };
         let dispatch = PageMouseBoundaryDispatch {
             dispatcher: self,
@@ -2313,7 +2282,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         ),
         interaction_hit_testing::resident::ResidentCursorGeometryError,
     > {
-        let frame_geometry = self.mouse_frame_geometry.borrow().clone();
+        let frame_geometry = self.units.event_handling.mouse_frame_geometry.borrow().clone();
         let query = PageWheelTargetQuery {
             document: PageWheelDocumentQuery {
                 dispatcher: self,
@@ -2408,7 +2377,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let boundary_dom = PageBoundaryDOM {
             document: &self.document,
             targets: &self.targets,
-            listener_interest: &self.listener_interest,
+            listener_interest: &self.units.event_dispatch.listener_interest,
         };
         pointer.SendMousePointerEvent(
             &dispatch,
@@ -2439,16 +2408,16 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let dispatch: SyntheticEventDispatcher<'_> = Rc::new(move |event, id| {
             nested.Dispatch(event, id);
         });
-        let frame = self.mouse_frame_geometry.borrow().clone();
+        let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
         let focus_dispatcher = self.clone();
         let ports = super::page_mouse_focus::PageMouseFocus::new(
             self.document.clone(),
             self.targets.clone(),
-            self.state.clone(),
-            self.editor.clone(),
-            self.selections.clone(),
+            self.units.state.clone(),
+            self.units.editing.editor.clone(),
+            self.units.editing.selections.clone(),
             dispatch,
-            self.default_action_state.clone(),
+            self.units.default_actions.default_action_state.clone(),
             frame,
             self.focus_services.clone(),
             Rc::new(move || {

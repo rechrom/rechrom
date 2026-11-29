@@ -104,7 +104,7 @@ impl<'a, 'listener, 'frame> PagePointerContext<'a, 'listener, 'frame> {
         PageBoundaryDOM {
             document: &self.dispatcher.document,
             targets: &self.dispatcher.targets,
-            listener_interest: &self.dispatcher.listener_interest,
+            listener_interest: &self.dispatcher.units.event_dispatch.listener_interest,
         }
     }
     pub(super) fn MouseDispatch<'scope>(
@@ -120,7 +120,7 @@ impl<'a, 'listener, 'frame> PagePointerContext<'a, 'listener, 'frame> {
         &self,
         read: impl FnOnce(&dyn crate::event::EventListenerInterest) -> bool,
     ) -> bool {
-        let interest = self.dispatcher.listener_interest.borrow().clone();
+        let interest = self.dispatcher.units.event_dispatch.listener_interest.borrow().clone();
         interest
             .as_ref()
             .is_some_and(|interest| read(interest.as_ref()))
@@ -373,7 +373,7 @@ impl PointerEventEnvironment for PagePointerContext<'_, '_, '_> {
         if Rc::ptr_eq(frame, &self.owners.pointer_frame.identity) {
             self.owners.pointer_frame.activation.borrow_mut().Activate(
                 UserActivationNotificationType::kInteraction,
-                self.dispatcher.clock.Now(),
+                self.dispatcher.units.event_dispatch.clock.Now(),
             );
             super::pointer_dom_effects::SetHadUserInteraction(self.dispatcher, true);
         } else {
@@ -670,7 +670,7 @@ impl TouchEventEnvironment for PagePointerContext<'_, '_, '_> {
         false
     }
     fn HasBlockingTouchHandlerInAncestorPath(&self, node: &EventTargetRef) -> bool {
-        let Some(interest) = self.dispatcher.listener_interest.borrow().clone() else {
+        let Some(interest) = self.dispatcher.units.event_dispatch.listener_interest.borrow().clone() else {
             return false;
         };
         let owner = self.dispatcher.document.borrow();
@@ -745,7 +745,7 @@ impl PointerAdjustmentDOMFacts for PagePointerContext<'_, '_, '_> {
         crate::adapter::page_element_focusability::PageElementFocusability::new(
             d,
             &FocusGeometry(self.frame.as_ref()),
-            self.dispatcher.state.borrow().focused_node_id,
+            self.dispatcher.units.state.borrow().focused_node_id,
         )
         .IsMouseFocusable(index)
     }
@@ -766,7 +766,7 @@ impl EventDispatcher<'_, '_> {
         ) -> Result<T, PointerInputError>,
     ) -> Result<(T, DispatchEventResult), PointerInputError> {
         let frame = self
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .clone()
             .ok_or(PointerInputError::MissingGeometry)?;

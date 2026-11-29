@@ -94,7 +94,7 @@ pub(crate) fn RunGestureTimerTask(
             .borrow_mut()
             .GetDocumentMut()
             .UpdateHoverActiveState(false, true, target);
-        let mut state = dispatcher.state.borrow_mut();
+        let mut state = dispatcher.units.state.borrow_mut();
         state.hovered_node_id = update.hovered_node_id;
         state.pressed_node_id = update.active_node_id;
     }
@@ -271,7 +271,7 @@ impl Context<'_, '_, '_, '_> {
         if update.notify_element_activated {
             self.pointer.owners.gesture_target.NotifyElementActivated();
         }
-        let mut state = self.pointer.dispatcher.state.borrow_mut();
+        let mut state = self.pointer.dispatcher.units.state.borrow_mut();
         state.hovered_node_id = update.hovered_node_id;
         state.pressed_node_id = update.active_node_id;
     }
@@ -388,7 +388,7 @@ impl gesture_targeting::GestureTargetingQuery<PageGestureHit> for Context<'_, '_
         gesture_manager::GetHitTypeForGestureType(kind, self.ActiveElementExists())
     }
     fn Now(&self) -> TimeTicks {
-        self.pointer.dispatcher.clock.Now()
+        self.pointer.dispatcher.units.event_dispatch.clock.Now()
     }
     fn LastShowPressTimestamp(&self) -> Option<TimeTicks> {
         self.pointer.owners.gesture_target.last_show_press.get()
@@ -431,7 +431,7 @@ impl GestureFrame<PageGestureHit> for Context<'_, '_, '_, '_> {
     fn ActiveElementExists(&self) -> bool {
         self.pointer
             .dispatcher
-            .state
+            .units.state
             .borrow()
             .pressed_node_id
             .is_some()
@@ -754,7 +754,7 @@ impl GestureMouse<PageGestureHit> for Context<'_, '_, '_, '_> {
             Button::kNoButton,
             0,
             WebInputEvent::kIsCompatibilityEventForTouch,
-            self.pointer.dispatcher.clock.Now(),
+            self.pointer.dispatcher.units.event_dispatch.clock.Now(),
             interaction_event_dispatch::core::events::mouse_event::MenuSourceType::kTouch,
             WebMouseEvent::kMousePointerId,
         );
@@ -932,7 +932,7 @@ impl EventDispatcher<'_, '_> {
                     owners
                         .gesture_target
                         .last_show_press
-                        .set(Some(self.clock.Now()));
+                        .set(Some(self.units.event_dispatch.clock.Now()));
                 }
                 let result = gesture.HandleGestureEventInFrame(&targeted);
                 if let Some(error) = selection.TakeError() {

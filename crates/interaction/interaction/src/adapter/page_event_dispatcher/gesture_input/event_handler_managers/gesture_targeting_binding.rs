@@ -71,7 +71,7 @@ impl<'scope> EventHandlerGestureTargeting<'scope, Hit>
     for PageEventHandlerGestureTargeting<'scope, '_, '_>
 {
     fn Now(&self) -> TimeTicks {
-        self.dispatcher.clock.Now()
+        self.dispatcher.units.event_dispatch.clock.Now()
     }
     fn InnerNodeFrame(&self, result: &Hit) -> Option<Frame<'scope>> {
         use crate::core::input::event_handler::EventHandlerHitResult;
@@ -97,7 +97,7 @@ impl<'scope> EventHandlerGestureTargeting<'scope, Hit>
         node
     }
     fn HoverElement(&self) -> Option<NodeRef> {
-        let id = self.dispatcher.state.borrow().hovered_node_id?;
+        let id = self.dispatcher.units.state.borrow().hovered_node_id?;
         let node = self.nodes.NodeForId(id);
         if node.is_none() {
             self.errors.Fault(PointerInputError::DetachedTarget);

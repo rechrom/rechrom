@@ -55,7 +55,7 @@ impl<'listener, 'frame> PageEventHandlerPointer<'listener, 'frame> {
     ) -> Result<Rc<Self>, PointerInputError> {
         let geometry = geometry.ok_or(PointerInputError::MissingGeometry)?;
         let controls = controls.ok_or(PointerInputError::MissingScrollControls)?;
-        if dispatcher.mouse_frame_geometry.borrow().is_none() {
+        if dispatcher.units.event_handling.mouse_frame_geometry.borrow().is_none() {
             return Err(PointerInputError::MissingGeometry);
         }
         assert!(Rc::ptr_eq(nodes.Targets(), &dispatcher.targets));

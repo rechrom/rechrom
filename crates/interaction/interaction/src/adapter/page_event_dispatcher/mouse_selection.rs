@@ -74,7 +74,7 @@ impl<'a, 'listener, 'frame> PageMouseSelection<'a, 'listener, 'frame> {
             self.clone(),
             self.clone(),
             foundation::RuntimeEnabledFeatures::LeftClickToHandleSuggestionEnabled(),
-            self.gesture.dispatcher.selection_controller_state.clone(),
+            self.gesture.dispatcher.units.event_handling.source_input.selection.clone(),
             &self.gesture.state,
         )
     }
@@ -363,7 +363,7 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
         let Some(p) = G::PositionOfHit(&self.gesture, h, false) else {
             return false;
         };
-        let focused = self.gesture.dispatcher.state.borrow().focused_node_id;
+        let focused = self.gesture.dispatcher.units.state.borrow().focused_node_id;
         self.Query(Q::Misspelled {
             position: p.value,
             owner: self.services.MarkerOwner(),
@@ -431,7 +431,7 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
     fn HasView(&self) -> bool {
         self.gesture
             .dispatcher
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .as_ref()
             .is_some_and(|g| g.HasFrameView())
@@ -441,7 +441,7 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
         let frame = self
             .gesture
             .dispatcher
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .clone();
         match frame.and_then(|g| g.ConvertFromRootFrame(PointF::new(p.0 as f32, p.1 as f32))) {
@@ -471,7 +471,7 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
     }
     fn SelectionHasFocus(&self) -> bool {
         self.gesture.frame.PrepareEditing();
-        let focused = self.gesture.dispatcher.state.borrow().focused_node_id;
+        let focused = self.gesture.dispatcher.units.state.borrow().focused_node_id;
         self.Query(Q::SelectionFocus {
             selection: self.gesture.frame.Current(),
             focused,

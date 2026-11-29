@@ -57,7 +57,7 @@ impl EventDispatcher<'_, '_> {
                 direction,
                 granularity,
                 None,
-                self.mouse_state
+                self.units.event_handling.source_input.mouse
                     .MousePressNode()
                     .and_then(|node| node.NodeId())
                     .map(|node| scroll.KeyboardScrollNode(node)),

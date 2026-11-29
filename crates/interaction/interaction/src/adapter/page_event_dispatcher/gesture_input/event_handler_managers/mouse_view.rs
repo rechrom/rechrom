@@ -16,7 +16,7 @@ pub(super) struct PageEventHandlerMouseView<'scope, 'listener, 'frame> {
 }
 impl PageEventHandlerMouseView<'_, '_, '_> {
     fn Coordinates(&self, point: PointF, integer: bool) -> PointF {
-        let frame = self.dispatcher.mouse_frame_geometry.borrow().clone();
+        let frame = self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone();
         let Some(frame) = frame else {
             self.errors.Fault(PointerInputError::MissingGeometry);
             return point;
@@ -41,7 +41,7 @@ impl PageEventHandlerMouseView<'_, '_, '_> {
 impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_, '_> {
     fn HasView(&self) -> bool {
         self.dispatcher
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .as_ref()
             .is_some_and(|f| f.HasFrameView())
@@ -73,7 +73,7 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_, '_> {
         }
     }
     fn IsPointerLocked(&self) -> bool {
-        let frame = self.dispatcher.mouse_frame_geometry.borrow().clone();
+        let frame = self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone();
         match frame {
             Some(frame) => frame.PointerLockPosition().is_some(),
             None => {
@@ -94,7 +94,7 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_, '_> {
     fn ViewportToFrame(&self, point: PointF) -> PointF {
         // VisualViewport first maps viewport CSS coordinates into root-frame
         // space; LocalFrameView then maps that result into this frame.
-        let frame = self.dispatcher.mouse_frame_geometry.borrow().clone();
+        let frame = self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone();
         let Some(coordinates) = frame.and_then(|f| f.NonLocatedContextMenuCoordinates()) else {
             self.errors.Fault(PointerInputError::SourceLeaf(
                 "VisualViewport::ViewportToRootFrame mouse",

@@ -98,7 +98,7 @@ impl PageEventHandlerHoverState for PageEventHandlerDocumentState<'_, '_, '_> {
             .borrow_mut()
             .GetDocumentMut()
             .UpdateHoverActiveState(active, update_active_chain, id);
-        let mut state = self.dispatcher.state.borrow_mut();
+        let mut state = self.dispatcher.units.state.borrow_mut();
         state.hovered_node_id = update.hovered_node_id;
         state.pressed_node_id = update.active_node_id;
     }

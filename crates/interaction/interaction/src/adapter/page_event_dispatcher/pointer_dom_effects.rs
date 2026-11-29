@@ -240,7 +240,7 @@ impl CloseWatcherEnvironment for Effects<'_, '_, '_> {
                             cancelable,
                             ..Default::default()
                         },
-                        self.dispatcher.clock.as_ref(),
+                        self.dispatcher.units.event_dispatch.clock.as_ref(),
                     );
                 event.SetTrusted(true);
                 let event = EventRef::new(event);
@@ -259,7 +259,7 @@ impl CloseWatcherEnvironment for Effects<'_, '_, '_> {
                             cancelable,
                             ..Default::default()
                         },
-                        self.dispatcher.clock.as_ref(),
+                        self.dispatcher.units.event_dispatch.clock.as_ref(),
                     );
                 event.SetTrusted(true);
                 let event = EventRef::new(event);
@@ -310,7 +310,7 @@ impl CloseWatcherEnvironment for Effects<'_, '_, '_> {
                     interaction_event_dispatch::core::dom::events::event::Event::CreateWithInitializer(
                         "close",
                         &EventInit::default(),
-                        self.dispatcher.clock.as_ref(),
+                        self.dispatcher.units.event_dispatch.clock.as_ref(),
                     );
                 event.SetTrusted(true);
                 super::ports::DispatchCloseWatcher(self.dispatcher, EventRef::new(event), &target);
@@ -323,7 +323,7 @@ impl CloseWatcherEnvironment for Effects<'_, '_, '_> {
 // LocalFrame::SetHadUserInteraction: history activation and stack allowance
 // advance together, independently from transient activation consumption.
 pub(crate) fn SetHadUserInteraction(dispatcher: &EventDispatcher<'_, '_>, value: bool) {
-    let now = dispatcher.clock.Now();
+    let now = dispatcher.units.event_dispatch.clock.Now();
     RecordHadUserInteraction(dispatcher, value, now);
     if value {
         dispatcher
@@ -491,7 +491,7 @@ impl Effects<'_, '_, '_> {
             if new_open { "open" } else { "closed" },
             source,
             references,
-            self.dispatcher.clock.as_ref(),
+            self.dispatcher.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         let event = EventRef::new(event);
@@ -730,14 +730,14 @@ impl MenuSafeTriangleEnvironment for Effects<'_, '_, '_> {
         })
     }
     fn LastMousePosition(&self) -> Option<foundation::gfx::PointF> {
-        if self.dispatcher.mouse_state.IsMousePositionUnknown() {
+        if self.dispatcher.units.event_handling.source_input.mouse.IsMousePositionUnknown() {
             return None;
         }
         // This Page is the local frame root and has an inactive VisualViewport,
         // so EventHandler::ViewportToFrame retains the same widget coordinates.
         let point = self
             .dispatcher
-            .mouse_state
+            .units.event_handling.source_input.mouse
             .LastKnownMousePositionInViewport();
         Some(foundation::gfx::PointF::new(point.x(), point.y()))
     }
@@ -986,7 +986,7 @@ impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
         })
     }
     fn FocusedElement(&self) -> Option<u64> {
-        self.dispatcher.state.borrow().focused_node_id
+        self.dispatcher.units.state.borrow().focused_node_id
     }
     fn ShadowIncludingInclusiveAncestor(&self, ancestor: u64, node: u64) -> bool {
         self.Read(|d| {
@@ -1062,7 +1062,7 @@ impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
                 super::super::page_element_focusability::PageElementFocusability::new(
                     d,
                     self.dispatcher.focus_services.layout.as_ref(),
-                    self.dispatcher.state.borrow().focused_node_id,
+                    self.dispatcher.units.state.borrow().focused_node_id,
                 )
                 .IsFocusable(index)
             })
@@ -1071,7 +1071,7 @@ impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
     fn AdjustedTabIndex(&self, node: u64) -> i32 {
         let navigation = self
             .dispatcher
-            .focus_navigation
+            .units.focus.focus_navigation
             .borrow()
             .clone()
             .expect("popup focus uses the current canonical FocusController");
@@ -1285,7 +1285,7 @@ impl DialogLifecycleEnvironment for Effects<'_, '_, '_> {
     fn ContainsFocused(&self, node: u64) -> bool {
         self.Read(|d| {
             self.dispatcher
-                .state
+                .units.state
                 .borrow()
                 .focused_node_id
                 .and_then(|id| d.FindNodeById(id))
@@ -1666,7 +1666,7 @@ impl PopoverLifecycleEnvironment for Effects<'_, '_, '_> {
         if let Some(previous) = previous {
             let contains = self.Read(|d| {
                 self.dispatcher
-                    .state
+                    .units.state
                     .borrow()
                     .focused_node_id
                     .and_then(|id| d.FindNodeById(id))
@@ -1685,7 +1685,7 @@ impl PopoverLifecycleEnvironment for Effects<'_, '_, '_> {
         }
     }
     fn FocusedElement(&self) -> Option<u64> {
-        self.dispatcher.state.borrow().focused_node_id
+        self.dispatcher.units.state.borrow().focused_node_id
     }
     fn RememberPreviouslyFocused(&self, node: u64, focused: Option<u64>) {
         self.Write(|d| {
@@ -2097,7 +2097,7 @@ impl InterestEnvironment for Effects<'_, '_, '_> {
             cancelable,
             !references,
             references,
-            self.dispatcher.clock.as_ref(),
+            self.dispatcher.units.event_dispatch.clock.as_ref(),
         );
         event.BaseEventMut().SetTrusted(true);
         let event = EventRef::new(event);
@@ -2289,7 +2289,7 @@ pub fn RunPopupTask(
                 interaction_event_dispatch::core::dom::events::event::Event::CreateWithInitializer(
                     "close",
                     &EventInit::default(),
-                    dispatcher.clock.as_ref(),
+                    dispatcher.units.event_dispatch.clock.as_ref(),
                 );
             event.SetTrusted(true);
             super::ports::DispatchCanonical(dispatcher, EventRef::new(event), node);

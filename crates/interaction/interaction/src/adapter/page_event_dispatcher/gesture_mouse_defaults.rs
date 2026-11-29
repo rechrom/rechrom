@@ -181,7 +181,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         // transaction so the final mouse event reaches caret/selection Paint.
         self.dispatcher
             .FrameSelection()
-            .ActivateFocusedTextControlSelection(self.dispatcher.state.borrow().focused_node_id);
+            .ActivateFocusedTextControlSelection(self.dispatcher.units.state.borrow().focused_node_id);
         Ok(result)
     }
 }
@@ -391,7 +391,7 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
         n: &EventTargetRef,
     ) -> Option<crate::core::input::mouse_event_manager::MouseDragLayoutRef> {
         let id = self.parent.dispatcher.targets.NodeId(n)?;
-        let frame = self.parent.dispatcher.mouse_frame_geometry.borrow();
+        let frame = self.parent.dispatcher.units.event_handling.mouse_frame_geometry.borrow();
         Some(Rc::new(MouseSelectionDragLayout(
             frame.as_ref()?.AutoscrollLayoutForNode(id)?,
         )))
@@ -564,7 +564,7 @@ impl interaction_default::core::page::autoscroll_controller::SelectionAutoscroll
         if let Some(frame) = self
             .parent
             .dispatcher
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .as_ref()
         {

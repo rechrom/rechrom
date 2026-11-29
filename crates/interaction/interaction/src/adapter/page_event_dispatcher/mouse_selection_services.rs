@@ -93,7 +93,7 @@ impl<'a, 'listener, 'frame> PageMouseSelectionServicesOwner<'a, 'listener, 'fram
     fn Coordinates(&self) -> Option<NativeContextMenuFrameCoordinates> {
         let value = self
             .dispatcher
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .as_ref()
             .and_then(|f| f.NonLocatedContextMenuCoordinates());
@@ -144,7 +144,7 @@ impl<'a, 'listener, 'frame> PageMouseSelectionServicesOwner<'a, 'listener, 'fram
             self.Frame().CompositionText(Q::MouseSelectionGeometry {
                 query: MQ::SelectionFocus {
                     selection: self.Frame().Current(),
-                    focused: self.dispatcher.state.borrow().focused_node_id
+                    focused: self.dispatcher.units.state.borrow().focused_node_id
                 },
                 ui_locale: settings.ui_locale
             }),
@@ -164,7 +164,7 @@ impl PageMouseSelectionServices for PageMouseSelectionServicesOwner<'_, '_, '_> 
     }
     fn MarkerOwner(&self) -> CompositionMarkerOwner {
         self.dispatcher
-            .editor
+            .units.editing.editor
             .ime_typing
             .MarkerOwner(self.document_identity)
     }
@@ -196,7 +196,7 @@ impl PageMouseSelectionServices for PageMouseSelectionServicesOwner<'_, '_, '_> 
         if !self.Frame().IsAvailable()
             || self
                 .dispatcher
-                .editor
+                .units.editing.editor
                 .ime_typing
                 .text_suggestion
                 .is_suggestion_menu_open
@@ -215,7 +215,7 @@ impl PageMouseSelectionServices for PageMouseSelectionServicesOwner<'_, '_, '_> 
             // retained host is optional on other platforms, as in Blink.
             if let Some(host) = self
                 .dispatcher
-                .editor
+                .units.editing.editor
                 .ime_typing
                 .text_suggestion_host
                 .borrow()
@@ -240,7 +240,7 @@ impl PageMouseSelectionServices for PageMouseSelectionServicesOwner<'_, '_, '_> 
 impl NonLocatedEventHandler<EventTargetRef> for PageMouseSelectionServicesOwner<'_, '_, '_> {
     fn HasView(&self) -> bool {
         self.dispatcher
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .as_ref()
             .is_some_and(|f| f.HasFrameView())
@@ -267,7 +267,7 @@ impl NonLocatedEventHandler<EventTargetRef> for PageMouseSelectionServicesOwner<
         if update.notify_element_activated {
             self.owners.gesture_target.NotifyElementActivated();
         }
-        let mut state = self.dispatcher.state.borrow_mut();
+        let mut state = self.dispatcher.units.state.borrow_mut();
         state.hovered_node_id = update.hovered_node_id;
         state.pressed_node_id = update.active_node_id;
     }
@@ -301,7 +301,7 @@ impl NonLocatedContextMenuSource<EventTargetRef> for PageMouseSelectionServicesO
     fn FocusedElement(&self) -> Option<EventTargetRef> {
         self.dispatcher
             .targets
-            .ResolveTarget(self.dispatcher.state.borrow().focused_node_id?)
+            .ResolveTarget(self.dispatcher.units.state.borrow().focused_node_id?)
     }
     fn SelectionFlags(&self) -> NonLocatedSelectionFlags {
         self.MenuSelection().0
@@ -339,7 +339,7 @@ impl NonLocatedContextMenuSource<EventTargetRef> for PageMouseSelectionServicesO
         let Some(coords) = self.Coordinates() else {
             return vec![];
         };
-        let frame = self.dispatcher.mouse_frame_geometry.borrow();
+        let frame = self.dispatcher.units.event_handling.mouse_frame_geometry.borrow();
         rects
             .into_iter()
             .filter_map(
@@ -355,7 +355,7 @@ impl NonLocatedContextMenuSource<EventTargetRef> for PageMouseSelectionServicesO
     }
     fn ConvertRectFromRootFrame(&self, rect: gfx::Rect) -> gfx::Rect {
         self.dispatcher
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .as_ref()
             .and_then(|f| f.NonLocatedRectFromRootFrame(rect))
@@ -366,7 +366,7 @@ impl NonLocatedContextMenuSource<EventTargetRef> for PageMouseSelectionServicesO
     }
     fn ConvertPointToRootFrame(&self, point: gfx::Point) -> gfx::Point {
         self.dispatcher
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .as_ref()
             .and_then(|f| f.NonLocatedPointToRootFrame(point))
@@ -406,7 +406,7 @@ impl NonLocatedContextMenuSource<EventTargetRef> for PageMouseSelectionServicesO
             .show_context_menu_on_mouse_up
     }
     fn Now(&self) -> TimeTicks {
-        self.dispatcher.clock.Now()
+        self.dispatcher.units.event_dispatch.clock.Now()
     }
 }
 impl EventDispatcher<'_, '_> {
@@ -425,7 +425,7 @@ impl EventDispatcher<'_, '_> {
             return Err("CreateFragmentFromText context");
         };
         context.default_paragraph_separator =
-            self.editor.ime_typing.editor.DefaultParagraphSeparator();
+            self.units.editing.editor.ime_typing.editor.DefaultParagraphSeparator();
         crate::adapter::page_selection_markup::CreateFragmentFromText(
             &self.document,
             &self.emit,
@@ -444,9 +444,9 @@ impl EventDispatcher<'_, '_> {
         crate::adapter::page_input_method_controller::ApplyPasteReplacement(
             self,
             self.document.clone(),
-            self.editor.clone(),
-            self.selections.clone(),
-            self.state.clone(),
+            self.units.editing.editor.clone(),
+            self.units.editing.selections.clone(),
+            self.units.state.clone(),
             self.emit.clone(),
             self.focus_services.selection.clone(),
             fragment,

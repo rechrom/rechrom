@@ -92,13 +92,13 @@ impl<'scope, 'listener, 'frame> PageEventHandlerInputManagers<'scope, 'listener,
     ) -> Result<Rc<Self>, PointerInputError> {
         let geometry = geometry.ok_or(PointerInputError::MissingGeometry)?;
         let controls = controls.ok_or(PointerInputError::MissingScrollControls)?;
-        if dispatcher.mouse_frame_geometry.borrow().is_none() {
+        if dispatcher.units.event_handling.mouse_frame_geometry.borrow().is_none() {
             return Err(PointerInputError::MissingGeometry);
         }
         assert!(Rc::ptr_eq(nodes.Targets(), &dispatcher.targets));
         assert!(Rc::ptr_eq(
             &owners.selection,
-            &dispatcher.selection_controller_state
+            &dispatcher.units.event_handling.source_input.selection
         ));
         Ok(Rc::new(Self {
             dispatcher: dispatcher.clone(),
@@ -428,7 +428,7 @@ impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
         capabilities: &InputDeviceCapabilitiesRef,
     ) -> WebInputEventResult {
         self.Run(WebInputEventResult::kNotHandled, || {
-            if self.dispatcher.focus_navigation.borrow().is_none() {
+            if self.dispatcher.units.focus.focus_navigation.borrow().is_none() {
                 return Err(PointerInputError::SourceLeaf(
                     "FocusController LocalFrame owner",
                 ));
@@ -440,12 +440,12 @@ impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
             let ports = crate::adapter::page_mouse_focus::PageMouseFocus::new(
                 self.dispatcher.document.clone(),
                 self.dispatcher.targets.clone(),
-                self.dispatcher.state.clone(),
-                self.dispatcher.editor.clone(),
-                self.dispatcher.selections.clone(),
+                self.dispatcher.units.state.clone(),
+                self.dispatcher.units.editing.editor.clone(),
+                self.dispatcher.units.editing.selections.clone(),
                 dispatch,
-                self.dispatcher.default_action_state.clone(),
-                self.dispatcher.mouse_frame_geometry.borrow().clone(),
+                self.dispatcher.units.default_actions.default_action_state.clone(),
+                self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone(),
                 self.dispatcher.focus_services.clone(),
                 Rc::new(|| {
                     if let Err(error) = self.dispatcher.FocusNativeDocumentView() {
@@ -577,7 +577,7 @@ impl EventHandlerMouse<Hit> for PageEventHandlerInputManagers<'_, '_, '_> {
                 self.view.as_ref(),
                 self.features.as_ref(),
                 &drag,
-                self.dispatcher.clock.as_ref(),
+                self.dispatcher.units.event_dispatch.clock.as_ref(),
             );
             Ok(())
         });

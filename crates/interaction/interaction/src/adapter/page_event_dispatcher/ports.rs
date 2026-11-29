@@ -35,7 +35,7 @@ use std::{
 
 impl super::super::native_interaction::InteractionDOMEvents for PageEventDispatcher<'_, '_> {
     fn State(&self) -> crate::InteractionState {
-        *self.state.borrow()
+        *self.units.state.borrow()
     }
 
     fn Dispatch(
@@ -58,7 +58,7 @@ pub(super) fn Dispatch(
         event,
         target,
         &EventProjectionOptions {
-            timestamp: dispatcher.clock.Now(),
+            timestamp: dispatcher.units.event_dispatch.clock.Now(),
             view: Some(dispatcher.targets.WindowView()),
             ..Default::default()
         },
@@ -148,7 +148,7 @@ pub(super) fn DispatchScoped(
         &event,
         dispatcher.targets.clone(),
         &EventProjectionOptions {
-            timestamp: dispatcher.clock.Now(),
+            timestamp: dispatcher.units.event_dispatch.clock.Now(),
             view: Some(dispatcher.targets.WindowView()),
             ..Default::default()
         },
@@ -190,7 +190,7 @@ pub(super) fn DispatchFormData(
 ) {
     let mut event = interaction_event_dispatch::core::events::form_data_event::FormDataEvent::new(
         data,
-        dispatcher.clock.as_ref(),
+        dispatcher.units.event_dispatch.clock.as_ref(),
     );
     use interaction_event_dispatch::core::dom::events::event::EventInterface;
     // EventTarget::DispatchEvent's internal (non-bindings) trust assignment.
@@ -235,7 +235,7 @@ pub(super) fn DispatchCloseWatcher(
                     current_target_node_id: self.id,
                     phase: binding.phase,
                     capture_listeners: binding.capture_listeners,
-                    focused_node_id: self.dispatcher.state.borrow().focused_node_id,
+                    focused_node_id: self.dispatcher.units.state.borrow().focused_node_id,
                     event: &binding,
                 };
                 let result = listener(
@@ -393,7 +393,7 @@ pub(super) fn DispatchDOMActivate(
         native,
         Some(dispatcher.targets.WindowView()),
         detail,
-        dispatcher.clock.as_ref(),
+        dispatcher.units.event_dispatch.clock.as_ref(),
         node.IsConnected(),
         foundation::RuntimeEnabledFeatures::DOMActivateBubblesInheritanceEnabled(),
     );
@@ -451,7 +451,7 @@ impl PageDispatchPorts<'_, '_, '_> {
             return;
         };
         let event = self.Event();
-        let focused_node_id = self.dispatcher.state.borrow().focused_node_id;
+        let focused_node_id = self.dispatcher.units.state.borrow().focused_node_id;
         let invocation = EventListenerInvocation {
             target_node_id: event.target_node_id,
             current_target_node_id: event.current_target_node_id,
@@ -692,7 +692,7 @@ impl MouseNestedDispatch for PageDispatchPorts<'_, '_, '_> {
         }
     }
     fn Now(&self) -> TimeTicks {
-        self.dispatcher.clock.Now()
+        self.dispatcher.units.event_dispatch.clock.Now()
     }
 }
 
@@ -726,7 +726,7 @@ fn AccessibilityCoordinates(
     // Clone the provider before querying: no facade RefCell borrow crosses
     // the owner query or a subsequent synchronous event dispatch.
     let frame = dispatcher
-        .mouse_frame_geometry
+        .units.event_handling.mouse_frame_geometry
         .borrow()
         .clone()
         .ok_or(RequiredSimulatedEventInput::AccessibilityCoordinates)?;
@@ -809,7 +809,7 @@ impl SimulatedEventFactory for PageDispatchPorts<'_, '_, '_> {
                 coordinates,
                 now: underlying_event
                     .is_none()
-                    .then(|| self.dispatcher.clock.Now()),
+                    .then(|| self.dispatcher.units.event_dispatch.clock.Now()),
                 accessibility_coordinates: AccessibilityCoordinates(
                     self.dispatcher,
                     node,
@@ -849,7 +849,7 @@ impl SimulatedNodeDefaultActions for PageSimulatedClickPorts<'_, '_, '_> {
 
     fn SetActive(&self, node: &EventTargetRef, active: bool) {
         let id = self.NodeId(node);
-        let mut state = self.dispatcher.state.borrow_mut();
+        let mut state = self.dispatcher.units.state.borrow_mut();
         if active {
             state.pressed_node_id = Some(id);
         } else if state.pressed_node_id == Some(id) {
@@ -884,7 +884,7 @@ impl SimulatedEventFactory for PageSimulatedClickPorts<'_, '_, '_> {
                     self.dispatcher.targets.InputDeviceCapabilities(false),
                 ),
                 coordinates: self.dispatcher.MouseCoordinateContext(),
-                now: Some(self.dispatcher.clock.Now()),
+                now: Some(self.dispatcher.units.event_dispatch.clock.Now()),
                 accessibility_coordinates: AccessibilityCoordinates(
                     self.dispatcher,
                     node,
@@ -908,7 +908,7 @@ impl SimulatedNodeDefaultActions for PageDispatchPorts<'_, '_, '_> {
     }
     fn SetActive(&self, node: &EventTargetRef, active: bool) {
         let id = self.NodeId(node);
-        let mut state = self.dispatcher.state.borrow_mut();
+        let mut state = self.dispatcher.units.state.borrow_mut();
         if active {
             state.pressed_node_id = Some(id);
         } else if state.pressed_node_id == Some(id) {
