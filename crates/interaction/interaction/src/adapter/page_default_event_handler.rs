@@ -7,7 +7,7 @@ use crate::{
     input_type::{
         ActivationState, CreateInputType, InputType, InputTypeContext, IsDisabledFormControl,
     },
-    ownership::{IsElement, ReadNode},
+    ownership::ReadNode,
 };
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use interaction_default::{
@@ -23,6 +23,7 @@ use interaction_default::{
             SearchCancelInputOperations, SearchFieldCancelButtonElement,
         },
     },
+    core::html::html_element_class::HTMLElementClass,
     core::html::html_summary_element::HTMLSummaryElement,
     public::mojom::input::focus_type::FocusType,
     public::web::web_autofill_state::WebAutofillState,
@@ -103,8 +104,19 @@ impl<'a> DefaultEventHandler<'a> {
         })
         .flatten()
     }
-    fn Element(&self, id: u64, name: &str) -> bool {
-        ReadNode(&self.context.document, id, |_, n, _| IsElement(n, name)).unwrap_or(false)
+    /// The Blink class HTMLElementFactory constructed this element as; the
+    /// default actions below match on it in place of Blink's virtual calls.
+    fn ClassOf(&self, id: u64) -> HTMLElementClass {
+        ReadNode(&self.context.document, id, |_, n, _| {
+            if n.Type() == dom::persistent_document::DOMNodeType::kElement
+                && n.Namespace() == dom::persistent_document::DOMNamespace::kHTML
+            {
+                HTMLElementClass::ForHTMLLocalName(n.Name())
+            } else {
+                HTMLElementClass::Other
+            }
+        })
+        .unwrap_or(HTMLElementClass::Other)
     }
     fn MainDetailsForSummary(&self, id: u64) -> Option<(u64, bool)> {
         ReadNode(&self.context.document, id, |document, node, index| {
@@ -138,16 +150,13 @@ impl<'a> DefaultEventHandler<'a> {
         if IsDisabledFormControl(&self.context.document, node) {
             return false;
         }
-        if anchor::IsLink(&self.context, node) {
-            return true;
+        match self.ClassOf(node) {
+            // HTMLAnchorElement::HasActivationBehavior: a link.
+            class if class.IsAnchor() && anchor::IsLink(&self.context, node) => true,
+            HTMLElementClass::Label => self.LabelControl(node).is_some(),
+            HTMLElementClass::Summary if self.MainDetailsForSummary(node).is_some() => true,
+            _ => self.TypeFor(node).HasActivationBehavior(),
         }
-        if self.Element(node, "label") {
-            return self.LabelControl(node).is_some();
-        }
-        if self.MainDetailsForSummary(node).is_some() {
-            return true;
-        }
-        self.TypeFor(node).HasActivationBehavior()
     }
     // cpp: interaction/default_event_handler.cc:81-90
     pub fn LegacyPreActivationBehavior(
@@ -155,11 +164,12 @@ impl<'a> DefaultEventHandler<'a> {
         node: u64,
         event: &mut Event,
     ) -> Option<DefaultActivationState<'a>> {
-        if self.Element(node, "label") {
-            return None;
-        }
-        if self.MainDetailsForSummary(node).is_some() {
-            return Some(DefaultActivationState::default());
+        match self.ClassOf(node) {
+            HTMLElementClass::Label => return None,
+            HTMLElementClass::Summary if self.MainDetailsForSummary(node).is_some() => {
+                return Some(DefaultActivationState::default());
+            }
+            _ => {}
         }
         let input_type = self.TypeFor(node);
         let input_state = input_type.LegacyPreActivationBehavior(event);
@@ -175,11 +185,10 @@ impl<'a> DefaultEventHandler<'a> {
         event: &mut Event,
         state: Option<&DefaultActivationState<'a>>,
     ) {
-        if self.MainDetailsForSummary(node).is_some() {
-            return;
-        }
-        if self.Element(node, "label") {
-            return;
+        match self.ClassOf(node) {
+            HTMLElementClass::Summary if self.MainDetailsForSummary(node).is_some() => return,
+            HTMLElementClass::Label => return,
+            _ => {}
         }
         if let Some(state) = state {
             if let Some(input_type) = &state.input_type {
@@ -192,75 +201,85 @@ impl<'a> DefaultEventHandler<'a> {
         if event.default_handled || event.default_prevented {
             return;
         }
-        if anchor::HandleDefaultEvent(&self.context, node, event) {
-            return;
-        }
-        if let Some((details, open)) = self.MainDetailsForSummary(node) {
-            event.default_handled = HTMLSummaryElement::HandleDOMActivate(
-                true,
-                event.r#type == EventType::kCustom && event.custom_type == "DOMActivate",
-                || self.ClickTargetIsControlInsideSummary(event.target_node_id, node),
-                || {
-                    (self.context.emit_mutation)(&DOMMutation {
-                        mutation_type: if open {
-                            DOMMutationType::kRemoveAttribute
-                        } else {
-                            DOMMutationType::kSetAttribute
+        // Each arm is that class's DefaultEventHandler; an arm that does not
+        // handle the event falls through to HTMLElement / Node below, as
+        // Blink's overrides call their base class.
+        match self.ClassOf(node) {
+            class if class.IsAnchor() => {
+                if anchor::HandleDefaultEvent(&self.context, node, event) {
+                    return;
+                }
+            }
+            HTMLElementClass::Summary => {
+                if let Some((details, open)) = self.MainDetailsForSummary(node) {
+                    event.default_handled = HTMLSummaryElement::HandleDOMActivate(
+                        true,
+                        event.r#type == EventType::kCustom && event.custom_type == "DOMActivate",
+                        || self.ClickTargetIsControlInsideSummary(event.target_node_id, node),
+                        || {
+                            (self.context.emit_mutation)(&DOMMutation {
+                                mutation_type: if open {
+                                    DOMMutationType::kRemoveAttribute
+                                } else {
+                                    DOMMutationType::kSetAttribute
+                                },
+                                target_node_id: details,
+                                name: "open".into(),
+                                ..Default::default()
+                            })
                         },
-                        target_node_id: details,
-                        name: "open".into(),
-                        ..Default::default()
-                    })
-                },
-            );
-            if event.default_handled {
-                return;
+                    );
+                    if event.default_handled {
+                        return;
+                    }
+                }
             }
-        }
-        // cpp: SearchFieldCancelButtonElement::DefaultEventHandler. The real
-        // retained UA-shadow button clears its search host on a primary click,
-        // dispatches the SetValueForUser change event, then the search event.
-        if event.r#type == EventType::kClick
-            && event.target_node_id == node
-            && event.button == MouseButton::kPrimary
-        {
-            if let Some(host) = self.SearchCancelButtonHost(node) {
-                let input = SearchCancelHost {
-                    context: &self.context,
-                    host,
-                };
-                event.default_handled = SearchFieldCancelButtonElement::HandleDefaultEventWithInput(
-                    &input,
-                    true,
-                    Some(0),
+            HTMLElementClass::Label => {
+                let state = self.context.default_action_state.Label(node);
+                event.default_handled = HTMLLabelElement::HandleDefaultEventWithOperations(
+                    &state,
+                    &PageLabelDefault {
+                        handler: self,
+                        label: node,
+                        event,
+                    },
+                    event.r#type == EventType::kClick,
+                    event.trusted,
                 );
-                return;
+                if event.default_handled {
+                    return;
+                }
             }
-        }
-        if self.Element(node, "label") {
-            let state = self.context.default_action_state.Label(node);
-            event.default_handled = HTMLLabelElement::HandleDefaultEventWithOperations(
-                &state,
-                &PageLabelDefault {
-                    handler: self,
-                    label: node,
-                    event,
-                },
-                event.r#type == EventType::kClick,
-                event.trusted,
-            );
-            if event.default_handled {
-                return;
+            class if class.IsFormControl() => {
+                if IsDisabledFormControl(&self.context.document, node) {
+                    return;
+                }
+                self.TypeFor(node).HandleDefaultEvent(event);
             }
-        }
-        if ["input", "textarea", "select", "button"]
-            .iter()
-            .any(|n| self.Element(node, n))
-        {
-            if IsDisabledFormControl(&self.context.document, node) {
-                return;
+            HTMLElementClass::Other => {
+                // cpp: SearchFieldCancelButtonElement::DefaultEventHandler. The
+                // retained UA-shadow cancel button of <input type=search> clears
+                // its host on a primary click, dispatches the SetValueForUser
+                // change event, then the search event.
+                if event.r#type == EventType::kClick
+                    && event.target_node_id == node
+                    && event.button == MouseButton::kPrimary
+                {
+                    if let Some(host) = self.SearchCancelButtonHost(node) {
+                        let input = SearchCancelHost {
+                            context: &self.context,
+                            host,
+                        };
+                        event.default_handled = SearchFieldCancelButtonElement::HandleDefaultEventWithInput(
+                            &input,
+                            true,
+                            Some(0),
+                        );
+                        return;
+                    }
+                }
             }
-            self.TypeFor(node).HandleDefaultEvent(event);
+            _ => {}
         }
         if !event.default_handled
             && event.r#type == EventType::kClick
