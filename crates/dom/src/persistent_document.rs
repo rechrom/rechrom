@@ -7112,6 +7112,7 @@ impl PersistentDocument {
         if lifecycle_change.namespace.is_empty() && lifecycle_change.name == "hidden" {
             self.RecordFragmentAnchorContentChanged();
         }
+        self.DetailsOpenAttributeChanged(element, &lifecycle_change);
         self.attribute_lifecycle.Record(lifecycle_change);
         if id_changed {
             self.UpdateElementIdInTreeScope(
@@ -7560,6 +7561,7 @@ impl PersistentDocument {
         if lifecycle_change.namespace.is_empty() && lifecycle_change.name == "hidden" {
             self.RecordFragmentAnchorContentChanged();
         }
+        self.DetailsOpenAttributeChanged(element, &lifecycle_change);
         self.attribute_lifecycle.Record(lifecycle_change);
         if let Some(id) = removed_tree_scope_id.as_deref() {
             self.UpdateElementIdInTreeScope(element, Some(id), None);

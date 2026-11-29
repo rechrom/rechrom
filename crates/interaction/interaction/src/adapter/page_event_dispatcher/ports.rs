@@ -313,6 +313,12 @@ pub(super) fn DispatchDOMActivate(
         node.IsConnected(),
         foundation::RuntimeEnabledFeatures::DOMActivateBubblesInheritanceEnabled(),
     );
+    // Node::DispatchDOMActivateEvent dispatches through Node::DispatchScopedEvent
+    // (node.cc:3364-3367,3391), which marks the event trusted before
+    // EventDispatcher::DispatchScopedEvent. Without it DispatchEventPostProcess
+    // (event_dispatcher.cc:423) skips every DOMActivate default handler:
+    // <summary> toggling, submit/reset buttons and link activation.
+    event.borrow_mut().BaseEventMut().SetTrusted(true);
     EventDispatcher::DispatchScopedEventWithQueue(
         &node,
         event.clone(),
