@@ -113,11 +113,17 @@ pub struct InteractionEngine {
     frames: RefCell<Vec<(InteractionFrameId, Interaction<'static>)>>,
     output: interaction_output::OutputUnit,
     hit_testing: crate::hit_testing_unit::HitTestingUnit,
+    focus: crate::focus_unit::FocusUnit,
 }
 
 impl InteractionEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// ◆ FocusUnit: the Page's FocusController.
+    pub fn Focus(&self) -> &crate::focus_unit::FocusUnit {
+        &self.focus
     }
 
     /// ◆ HitTestingUnit: what is under the pointer, and the cursor it shows.

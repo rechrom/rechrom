@@ -41,8 +41,6 @@ pub(crate) struct LocalFrameDomain {
     pub(super) form_state_tasks:
         RefCell<std::collections::VecDeque<(Weak<LocalFrameRuntime>, Box<dyn FnOnce()>)>>,
     pub(super) focus_frames: RefCell<HashMap<u64, Rc<super::local_frame_focus::NativeFocusFrame>>>,
-    pub(super) focus_controller:
-        RefCell<Option<Rc<interaction::default::core::page::focus_controller::FocusController>>>,
     pub(super) navigation_lifecycle: Rc<
         interaction::default::core::loader::frame_navigation_lifecycle::FrameNavigationLifecycle,
     >,
@@ -851,7 +849,6 @@ impl LocalFrameDomain {
             focus_identity: Rc::new(()),
             focus_frames: Default::default(),
             form_state_tasks: Default::default(),
-            focus_controller: Default::default(),
             navigation_lifecycle: Default::default(),
             frames: Default::default(),
             root_view: Rc::new(LocalFrameView::new()),
@@ -1117,6 +1114,14 @@ impl LocalFrameDomain {
         if let Some(page) = self.page.upgrade() {
             page.interaction_engine.DetachFrame(&frame.state.Identity());
         }
+    }
+}
+impl LocalFrameDomain {
+    /// The Page's FocusController, owned by the interaction engine's FocusUnit.
+    pub(super) fn FocusControllerOwner(
+        &self,
+    ) -> Option<Rc<interaction::default::core::page::focus_controller::FocusController>> {
+        self.page.upgrade()?.interaction_engine.Focus().Controller()
     }
 }
 impl LocalFrame {

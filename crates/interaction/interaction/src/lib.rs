@@ -8,6 +8,7 @@
 pub mod adapter;
 pub mod core;
 pub mod engine;
+pub mod focus_unit;
 pub mod hit_testing_unit;
 
 pub use engine::{

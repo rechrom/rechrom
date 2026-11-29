@@ -381,9 +381,7 @@ impl
         self.Owners().is_some_and(|owners| {
             owners.page.local_frames.get().is_some_and(|domain| {
                 domain
-                    .focus_controller
-                    .borrow()
-                    .as_ref()
+                    .FocusControllerOwner()
                     .is_some_and(|controller| controller.IsActive())
             })
         })
@@ -763,7 +761,7 @@ impl interaction::adapter::page_frame_selection::PageFrameSelectionHost
             return false;
         };
         let domain = owner.page.local_frames.get().expect("native FrameTree");
-        let Some(controller) = domain.focus_controller.borrow().clone() else {
+        let Some(controller) = domain.FocusControllerOwner() else {
             return false;
         };
         let Some(own) = domain.FocusFrame(owner.Token()) else {

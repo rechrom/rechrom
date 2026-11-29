@@ -112,7 +112,7 @@ impl NativeEventHandlerFrame {
     }
     fn FocusFrameIdentity(&self, main_frame_fallback: bool) -> Option<Rc<()>> {
         let domain = self.domain.upgrade()?;
-        let controller = domain.focus_controller.borrow().clone();
+        let controller = domain.FocusControllerOwner();
         let frame = match controller {
             Some(controller) if main_frame_fallback => controller.FocusedOrMainFrame()?,
             Some(controller) => controller.FocusedFrame()?,

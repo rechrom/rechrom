@@ -169,12 +169,10 @@ pub(super) fn InstallRootDocumentInteraction(
             state.local_frames.get().unwrap().root,
         ),
     )));
-    *state
-        .local_frames
-        .get()
-        .expect("native FrameTree")
-        .focus_controller
-        .borrow_mut() = interaction.FocusControllerOwner();
+    state
+        .interaction_engine
+        .Focus()
+        .SetController(interaction.FocusControllerOwner());
     if let Some(controller) = interaction.FocusControllerOwner() {
         let domain = state.local_frames.get().expect("native FrameTree");
         controller.SetFocusedFrame(domain.FocusFrame(domain.root), false);

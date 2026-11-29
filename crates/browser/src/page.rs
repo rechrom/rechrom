@@ -2153,7 +2153,7 @@ impl interaction::adapter::page_focus_controller::DocumentFocusLifecycle
     )> {
         let page = self.0.upgrade()?;
         let domain = page.local_frames.get()?;
-        let controller = domain.focus_controller.borrow().clone()?;
+        let controller = domain.FocusControllerOwner()?;
         Some((
             controller,
             domain.FocusFrame(domain.root)?,

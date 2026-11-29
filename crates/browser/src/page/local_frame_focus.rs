@@ -216,7 +216,7 @@ impl FocusNavigationFrameTree for NativeFocusFrameTree {
         domain.FocusFrame(child.State().Identity())
     }
     fn Controller(&self) -> Option<Rc<FocusController>> {
-        self.domain.upgrade()?.focus_controller.borrow().clone()
+        self.domain.upgrade()?.FocusControllerOwner()
     }
     fn DocumentEvents(&self, identity: u128) -> Option<Rc<dyn FocusDocumentEventTarget>> {
         let domain = self.domain.upgrade()?;
@@ -470,7 +470,7 @@ impl DocumentFocusLifecycle for ChildFocusServices {
     ) -> Option<(Rc<FocusController>, FocusFrameRef, FocusElementRef)> {
         let (frame, _) = self.Owners()?;
         let domain = frame.domain.upgrade()?;
-        let controller = domain.focus_controller.borrow().clone()?;
+        let controller = domain.FocusControllerOwner()?;
         Some((
             controller,
             domain.FocusFrame(frame.state.Identity())?,
@@ -616,7 +616,7 @@ impl LocalFrame {
         let Some(domain) = self.domain.upgrade() else {
             return;
         };
-        let controller = domain.focus_controller.borrow().clone();
+        let controller = domain.FocusControllerOwner();
         if let (Some(controller), Some(frame)) =
             (controller, domain.FocusFrame(self.state.Identity()))
         {
@@ -765,7 +765,7 @@ impl interaction::default::core::editing::frame_selection::FrameOwnerSelectionSo
             })
     }
     fn FocusParent(&self, parent: &u64) -> bool {
-        let controller = self.domain.focus_controller.borrow().clone();
+        let controller = self.domain.FocusControllerOwner();
         let Some(controller) = controller else {
             return false;
         };
