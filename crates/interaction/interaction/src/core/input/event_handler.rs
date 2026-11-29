@@ -999,6 +999,13 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// LocalFrame::GetPage() (local_frame.h): the frame's Page, its Settings,
     /// ChromeClient, FocusController and VisualViewport facts.
     fn GetPage(&self) -> Rc<dyn crate::core::frame::local_frame_view::LocalFramePage + '_>;
+    /// The frame's LocalDOMWindow view geometry MouseEvent reads while it
+    /// initializes its coordinates (mouse_event.cc
+    /// SetCoordinatesFromWebPointerProperties: the window's frame view zoom,
+    /// layout viewport scroll offset and root-frame conversion).
+    fn MouseCoordinateContext(
+        &self,
+    ) -> interaction_event_dispatch::core::events::mouse_event::MouseCoordinateContext;
     /// Records that a source leaf this call needs has no Rechrom owner; the
     /// input fails at its end.
     fn MissingSourceLeaf(&self, leaf: &'static str);

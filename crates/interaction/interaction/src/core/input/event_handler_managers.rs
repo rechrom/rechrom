@@ -459,43 +459,24 @@ impl GestureHitResult for FrameGestureHit {
 /// EventHandler's SelectionController member, which the GestureManager
 /// member holds ([`GestureSelectionMember`]).
 pub struct GestureManagerPorts<'a> {
-    /// The frame's view, Settings and embedding leaves of frame_.
-    pub frame: Rc<dyn GestureFrameHost + 'a>,
     pub scroll: Rc<ScrollManager>,
     pub mouse: Rc<dyn GestureMouse<FrameGestureHit> + 'a>,
     pub pointer: Rc<dyn GesturePointer + 'a>,
     /// The frame's resolution of this call's hit-test results.
     pub hit: Rc<dyn GestureHitFrame>,
 }
-/// The leaves of GestureManager's frame_ that still read the frame's pointer
-/// dispatch (the pointer-stream DOM dispatch and user activation, the
-/// click's common ancestor and client coordinates). The LocalFrame,
-/// Document, LocalFrameView, Page, Settings, VisualViewport, selection
-/// geometry, EventHandler, ChromeClient and AXObjectCache leaves are core's
-/// ([`GestureLocalFrame`]).
-pub trait GestureFrameHost {
-    fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
-    fn NotifyUserActivation(&self, node: Option<&EventTargetRef>);
-    fn CommonAncestorForClick(
-        &self,
-        node: &EventTargetRef,
-        other: &EventTargetRef,
-    ) -> Option<EventTargetRef>;
-    fn ClientCoordinates(&self, event: &WebMouseEvent) -> (f64, f64);
-}
 
 /// GestureManager's frame_ for one member call: the LocalFrame, its
-/// Document, EventHandler, ChromeClient and AXObjectCache read through the
-/// input's turn, and the frame's view and embedding leaves through its host.
-struct GestureLocalFrame<'h, 't, 'scope> {
-    host: Rc<dyn GestureFrameHost + 'h>,
+/// Document, EventHandler, LocalFrameView, Page, ChromeClient and
+/// AXObjectCache, read through the input's turn and the frame's dispatcher.
+struct GestureLocalFrame<'t, 'scope> {
     turn: &'t dyn EventHandlerTurn<'scope>,
     frame: &'t Rc<()>,
     dispatcher: Rc<dyn LocalFrameEventDispatch<'scope> + 'scope>,
     document: Rc<DomEventTargets>,
     hit: Rc<dyn GestureHitFrame>,
 }
-impl<'scope> GestureLocalFrame<'_, '_, 'scope> {
+impl<'scope> GestureLocalFrame<'_, 'scope> {
     fn LocalFrame(&self) -> Rc<dyn EventHandlerFrame<'scope> + 'scope> {
         self.turn.Frame(self.frame)
     }
@@ -519,7 +500,7 @@ impl GesturePointerIdLookup for LocalRootGestureManager<'_, '_> {
             .GetPointerIdFromWebGestureEvent(self.turn, event)
     }
 }
-impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_, '_> {
+impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_> {
     // Source: gesture_manager.cc:105: frame_->GetDocument()->
     // GetActiveElement() (document.h active_element_).
     fn ActiveElementExists(&self) -> bool {
@@ -638,11 +619,25 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_, '_> {
             .TargetNodeId(target)
             .map(|_| self.document.WindowView())
     }
+    // Source: gesture_manager.cc HandleGestureEventInFrame:
+    // event_target->DispatchEvent(*gesture_dom_event), EventTarget::
+    // DispatchEvent's trusted dispatch (event_target.cc) through the frame's
+    // dispatcher.
     fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult {
-        self.host.DispatchEvent(target, event)
+        event.borrow_mut().BaseEventMut().SetTrusted(true);
+        self.dispatcher.DispatchEvent(target, event.clone())
     }
-    fn NotifyUserActivation(&self, node: Option<&EventTargetRef>) {
-        self.host.NotifyUserActivation(node)
+    // Source: gesture_manager.cc HandleGestureTap / HandleGestureLongPress:
+    // LocalFrame::NotifyUserActivation(frame_, kInteraction), the frame's
+    // user activation as the pointer stream notifies it
+    // (PointerEventManager's frame environment, lent by the dispatcher).
+    fn NotifyUserActivation(&self, _: Option<&EventTargetRef>) {
+        match self.dispatcher.PointerFrame() {
+            Some(pointer) => pointer.NotifyUserActivation(&pointer.CurrentFrame()),
+            None => self
+                .dispatcher
+                .MissingSourceLeaf("LocalFrame::NotifyUserActivation gesture"),
+        }
     }
     // Node::GetLayoutObject() of the frame Document's node, read on its live
     // LayoutObject.
@@ -664,10 +659,47 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_, '_> {
         node: &EventTargetRef,
         other: &EventTargetRef,
     ) -> Option<EventTargetRef> {
-        self.host.CommonAncestorForClick(node, other)
+        // Source: gesture_manager.cc HandleGestureTap: tapped_node->
+        // CommonAncestor(*tapped_element, event_handling_util::
+        // ParentForClickEvent), the flat-tree parent walk (node.cc
+        // CommonAncestor, event_handling_util.cc ParentForClickEvent) on the
+        // frame Document.
+        let ancestors = self.document.ReadNode(node, |document, index| {
+            let mut ancestors = std::collections::HashSet::new();
+            let mut current = Some(index);
+            while let Some(index) = current {
+                ancestors.insert(index);
+                current = document.FlatTreeParent(index);
+            }
+            ancestors
+        })?;
+        self.document.RelatedNode(other, |document, index| {
+            let mut current = Some(index);
+            while let Some(index) = current {
+                if ancestors.contains(&index) {
+                    return Some(index);
+                }
+                current = document.FlatTreeParent(index);
+            }
+            None
+        })
     }
+    // Source: gesture_manager.cc HandleGestureTap: the click targets'
+    // MouseEvent client coordinates of the tap
+    // (MouseEvent::SetCoordinatesFromWebPointerProperties, mouse_event.cc)
+    // in the frame Document's window.
     fn ClientCoordinates(&self, event: &WebMouseEvent) -> (f64, f64) {
-        self.host.ClientCoordinates(event)
+        let window = self.document.WindowView();
+        let coordinates = self.dispatcher.MouseCoordinateContext();
+        let mut initializer =
+            interaction_event_dispatch::core::events::mouse_event_init::MouseEventInit::default();
+        interaction_event_dispatch::core::events::mouse_event::MouseEvent::SetCoordinatesFromWebPointerProperties(
+            &event.pointer_properties,
+            Some(&window),
+            coordinates.views.as_deref(),
+            &mut initializer,
+        );
+        (initializer.client_x, initializer.client_y)
     }
     // Source: gesture_manager.cc:414-415: frame_->View()->
     // RegisterTapEvent(tapped_element), which reports to the view's
@@ -1444,7 +1476,6 @@ impl FrameGestureManager {
             .GestureFrame()
             .WithManagerPorts(&mut |ports| {
                 let frame = Rc::new(GestureLocalFrame {
-                    host: ports.frame,
                     turn,
                     frame: &self.frame_,
                     dispatcher: dispatcher.clone(),

@@ -378,7 +378,6 @@ impl GestureManagerFrame for InputCall<'_, '_> {
                 error: context.errors.clone(),
             });
             run(GestureManagerPorts {
-                frame: context.clone(),
                 scroll: self.scroll.clone(),
                 mouse: context.clone(),
                 pointer: Rc::new(PointerBorrow(pointer)),

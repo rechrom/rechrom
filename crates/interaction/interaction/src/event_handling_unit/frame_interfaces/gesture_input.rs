@@ -9,9 +9,9 @@ use crate::core::input::{
     gesture_manager::{
         GestureEventWithHitTestResults, GestureHitResult, GestureMouse, GesturePointer,
     },
-    mouse_event_manager::{DragHandlingResult, MouseClickDispatchPort},
+    mouse_event_manager::DragHandlingResult,
     pointer_event_manager::{
-        PointerEventEnvironment, PointerEventManager, PointerMouseManager,
+        PointerEventManager, PointerMouseManager,
     },
 };
 use interaction_event_dispatch::core::{
@@ -82,38 +82,6 @@ struct Context<'scope, 'call, 'listener, 'frame> {
     pointer: &'scope PagePointerContext<'call, 'listener, 'frame>,
     errors: Rc<RefCell<Option<PointerInputError>>>,
 }
-impl crate::core::input::event_handler_managers::GestureFrameHost for Context<'_, '_, '_, '_> {
-    fn DispatchEvent(
-        &self,
-        target: &EventTargetRef,
-        event: &EventRef,
-    ) -> NativeDispatchEventResult {
-        self.pointer.DispatchCanonical(target, event.clone())
-    }
-    fn NotifyUserActivation(&self, _: Option<&EventTargetRef>) {
-        PointerEventEnvironment::NotifyUserActivation(
-            self.pointer,
-            &self.pointer.owners.pointer_frame.identity,
-        );
-    }
-    fn CommonAncestorForClick(
-        &self,
-        a: &EventTargetRef,
-        b: &EventTargetRef,
-    ) -> Option<EventTargetRef> {
-        MouseClickDispatchPort::CommonAncestorForClick(&self.pointer.MouseDispatch(), a, b)
-    }
-    fn ClientCoordinates(&self, event: &WebMouseEvent) -> (f64, f64) {
-        let window = self.pointer.dispatcher.targets.WindowView();
-        let coordinates = self.pointer.dispatcher.MouseCoordinateContext();
-        let mut initializer =
-            interaction_event_dispatch::core::events::mouse_event_init::MouseEventInit::default();
-        interaction_event_dispatch::core::events::mouse_event::MouseEvent::SetCoordinatesFromWebPointerProperties(
-            &event.pointer_properties,Some(&window),coordinates.views.as_deref(),&mut initializer);
-        (initializer.client_x, initializer.client_y)
-    }
-}
-
 struct PointerBorrow<'a>(&'a PointerEventManager<'a>);
 impl GesturePointer for PointerBorrow<'_> {
     fn PrimaryPointerdownCanceled(&self, id: u32) -> bool {

@@ -147,6 +147,11 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn GetPage(&self) -> Rc<dyn LocalFramePage + '_> {
         Rc::new(PageLocalFramePage { bound: self })
     }
+    fn MouseCoordinateContext(
+        &self,
+    ) -> interaction_event_dispatch::core::events::mouse_event::MouseCoordinateContext {
+        self.dispatcher.MouseCoordinateContext()
+    }
     fn MissingSourceLeaf(&self, leaf: &'static str) {
         self.operations
             .gesture_targeting
