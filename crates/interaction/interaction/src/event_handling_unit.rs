@@ -17,6 +17,8 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 use crate::adapter::interaction::PointerInputBinding;
 use crate::adapter::source_input_managers::ResidentCursorOwners;
 use crate::core::frame::web_frame_widget_impl::WidgetKeyboardState;
+use crate::adapter::page_event_dispatcher::gesture_input::event_handler_managers::PageEventHandlerOperations;
+use crate::core::input::event_handler_managers::EventHandlerManagerStates;
 use crate::core::input::event_handler::{
     EventHandler, EventHandlerManagers, EventHandlerMembers, EventHandlerTaskRunner,
     EventHandlerTimers,
@@ -53,6 +55,9 @@ pub(crate) struct FrameEventHandling {
     /// touch, gesture, gesture targeting), constructed once for the frame
     /// (event_handler.cc:269-302) and kept across EventHandler rebuilds.
     managers: RefCell<Option<EventHandlerManagers>>,
+    /// The frame dispatcher's operations those members still run on, with
+    /// their per-input failure sinks; constructed once with the members.
+    operations: RefCell<Option<Rc<PageEventHandlerOperations>>>,
 }
 
 impl FrameEventHandling {
@@ -67,6 +72,7 @@ impl FrameEventHandling {
             timers: RefCell::new(None),
             handler: RefCell::new(None),
             managers: RefCell::new(None),
+            operations: RefCell::new(None),
         }
     }
 
@@ -86,17 +92,42 @@ impl FrameEventHandling {
         self.timers.borrow().clone()
     }
 
-    /// The frame's EventHandler managers, constructed on first use.
+    /// The frame's EventHandler managers, constructed on first use over the
+    /// frame's retained manager states.
     pub(crate) fn Managers(&self, identity: &Rc<()>) -> EventHandlerManagers {
         self.managers
             .borrow_mut()
             .get_or_insert_with(|| {
-                crate::adapter::page_event_dispatcher::gesture_input::event_handler_managers::CreateEventHandlerManagers(
+                EventHandlerManagers::new(
                     identity.clone(),
-                    &self.source_input,
+                    EventHandlerManagerStates {
+                        selection: self.source_input.selection.clone(),
+                        mouse: self.source_input.mouse.clone(),
+                        keyboard: self.source_input.keyboard.clone(),
+                    },
                 )
             })
             .clone()
+    }
+
+    /// The frame dispatcher's operations for the members, constructed on
+    /// first use.
+    pub(crate) fn Operations(&self, identity: &Rc<()>) -> Rc<PageEventHandlerOperations> {
+        self.operations
+            .borrow_mut()
+            .get_or_insert_with(|| {
+                Rc::new(PageEventHandlerOperations::new(
+                    identity.clone(),
+                    &self.source_input,
+                ))
+            })
+            .clone()
+    }
+
+    /// LocalFrame::GetEventHandler(): the frame's EventHandler, once
+    /// constructed.
+    pub(crate) fn CurrentEventHandler(&self) -> Option<Rc<EventHandler>> {
+        self.handler.borrow().clone()
     }
 
     /// The frame's EventHandler over these owners: the one already

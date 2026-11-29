@@ -12,12 +12,13 @@ use super::gesture_input::event_handler_managers::{FrameCallServices, InputError
 use super::{EventDispatcher, PointerInputError};
 use crate::{
     adapter::{
-        page_event_handler_frame::PageEventHandlerNodes, page_pointer_hit_test::PagePointerGeometry,
+        page_event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes},
+        page_pointer_hit_test::PagePointerGeometry,
         page_pointer_scroll_controls::PagePointerScrollControlOwners,
         source_input_managers::ResidentCursorOwners,
     },
     core::input::{
-        event_handler::{EventHandlerFrame, EventHandlerTurn, NodeRef},
+        event_handler::{EventHandlerFrame, NodeRef},
         pointer_event_manager::PointerEventManager,
     },
 };
@@ -33,12 +34,12 @@ use std::rc::Rc;
 
 /// Blink's PointerEventManager member of EventHandler (pointer_event_manager_).
 /// A failed input stays failed until the turn drains it through Finish.
-pub struct FramePointerEventManager {
+pub struct PagePointerEventManagerOperations {
     identity: Rc<()>,
     owners: ResidentCursorOwners,
     errors: InputErrors,
 }
-impl FramePointerEventManager {
+impl PagePointerEventManagerOperations {
     pub(crate) fn new(identity: Rc<()>, owners: &ResidentCursorOwners) -> Self {
         Self {
             identity,
@@ -49,7 +50,7 @@ impl FramePointerEventManager {
     pub(crate) fn Finish(&self) -> Result<(), PointerInputError> {
         self.errors.Finish()
     }
-    fn Call<'a, 'scope>(&'a self, turn: &'a dyn EventHandlerTurn<'scope>) -> PointerCall<'a, 'scope> {
+    fn Call<'a, 'scope>(&'a self, turn: &'a dyn PageEventHandlerFrameRegistry<'scope>) -> PointerCall<'a, 'scope> {
         let services = FrameCallServices::Bind(turn, &self.identity);
         PointerCall {
             dispatcher: services.dispatcher,
@@ -113,37 +114,37 @@ impl PointerCall<'_, '_> {
         }
     }
 }
-impl FramePointerEventManager {
-    pub fn Clear<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+impl PagePointerEventManagerOperations {
+    pub fn Clear<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.Call(turn);
         c.Run((), |manager| manager.Clear());
         if !c.Failed() {
             c.controls.Clear();
         }
     }
-    pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, container: &NodeRef) {
+    pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, container: &NodeRef) {
         let c = self.Call(turn);
         if let Some(target) = c.Target(container) {
             c.Run((), |manager| manager.NodeChildrenWillBeRemoved(&target));
         }
     }
-    pub fn NodeWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) {
+    pub fn NodeWillBeRemoved<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: &NodeRef) {
         let c = self.Call(turn);
         if let Some(target) = c.Target(node) {
             c.Run((), |manager| manager.NodeWillBeRemoved(&target));
         }
     }
-    pub fn HandlePseudoElementRemoval<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, pseudo: &NodeRef) {
+    pub fn HandlePseudoElementRemoval<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, pseudo: &NodeRef) {
         let c = self.Call(turn);
         if let Some(target) = c.Target(pseudo) {
             c.Run((), |manager| manager.HandlePseudoElementRemoval(&target));
         }
     }
-    pub fn CurrentTouchDownElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn CurrentTouchDownElement<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<NodeRef> {
         let c = self.Call(turn);
         c.Node(c.Run(None, |manager| manager.CurrentTouchDownElement()))
     }
-    pub fn FlushEvents<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> WebInputEventResult {
+    pub fn FlushEvents<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> WebInputEventResult {
         let c = self.Call(turn);
         c.Run(WebInputEventResult::kNotHandled, |manager| {
             manager.FlushEvents()
@@ -151,7 +152,7 @@ impl FramePointerEventManager {
     }
     pub fn HandlePointerEvent<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         event: &WebPointerEvent,
         coalesced: &[WebPointerEvent],
         predicted: &[WebPointerEvent],
@@ -161,22 +162,22 @@ impl FramePointerEventManager {
             manager.HandlePointerEvent(event, coalesced, predicted)
         })
     }
-    pub fn GetMouseCaptureTarget<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn GetMouseCaptureTarget<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<NodeRef> {
         let c = self.Call(turn);
         c.Node(c.Run(None, |manager| manager.GetMouseCaptureTarget()))
     }
-    pub fn IsAnyTouchActive<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
+    pub fn IsAnyTouchActive<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> bool {
         let c = self.Call(turn);
         c.Run(false, |manager| manager.IsAnyTouchActive())
     }
-    pub fn SendMouseAndPointerBoundaryEvents<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) {
+    pub fn SendMouseAndPointerBoundaryEvents<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) {
         let c = self.Call(turn);
         let target = target.as_ref().and_then(|node| c.Target(node));
         c.Run((), |manager| {
             manager.SendMouseAndPointerBoundaryEvents(target, event)
         });
     }
-    pub fn SendEffectivePanActionAtPointer<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, node: Option<NodeRef>) {
+    pub fn SendEffectivePanActionAtPointer<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebMouseEvent, node: Option<NodeRef>) {
         let c = self.Call(turn);
         let target = node.as_ref().and_then(|node| c.Target(node));
         // EventHandler.cc:1230 flattens the mouse event before constructing the
@@ -186,13 +187,13 @@ impl FramePointerEventManager {
             manager.SendEffectivePanActionAtPointer(&event, target)
         });
     }
-    pub fn RemoveLastMousePosition<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn RemoveLastMousePosition<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.Call(turn);
         c.Run((), |manager| manager.RemoveLastMousePosition());
     }
     pub fn IsPointerIdActiveOnFrame<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         id: PointerId,
         frame: &Rc<dyn EventHandlerFrame<'scope> + 'scope>,
     ) -> bool {
@@ -201,38 +202,38 @@ impl FramePointerEventManager {
             manager.IsPointerIdActiveOnFrame(id, &frame.Identity())
         })
     }
-    pub fn AppendTouchIdForCanceledPointerDown<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: u32) {
+    pub fn AppendTouchIdForCanceledPointerDown<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, id: u32) {
         let c = self.Call(turn);
         c.Run((), |manager| {
             manager.AppendTouchIdForCanceledPointerDown(id)
         });
     }
-    pub fn IsActive<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId) -> bool {
+    pub fn IsActive<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, id: PointerId) -> bool {
         let c = self.Call(turn);
         c.Run(false, |manager| manager.IsActive(id))
     }
-    pub fn SetPointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) -> bool {
+    pub fn SetPointerCapture<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, id: PointerId, target: &NodeRef) -> bool {
         let c = self.Call(turn);
         let Some(target) = c.Target(target) else {
             return false;
         };
         c.Run(false, |manager| manager.SetPointerCapture(id, target))
     }
-    pub fn ReleasePointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) -> bool {
+    pub fn ReleasePointerCapture<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, id: PointerId, target: &NodeRef) -> bool {
         let c = self.Call(turn);
         let Some(target) = c.Target(target) else {
             return false;
         };
         c.Run(false, |manager| manager.ReleasePointerCapture(id, &target))
     }
-    pub fn HasPointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) -> bool {
+    pub fn HasPointerCapture<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, id: PointerId, target: &NodeRef) -> bool {
         let c = self.Call(turn);
         let Some(target) = c.Target(target) else {
             return false;
         };
         c.Run(false, |manager| manager.HasPointerCapture(id, &target))
     }
-    pub fn ElementRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: &NodeRef) {
+    pub fn ElementRemoved<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, target: &NodeRef) {
         let c = self.Call(turn);
         if let Some(target) = c.Target(target) {
             c.Run((), |manager| manager.ElementRemoved(&target));
@@ -240,7 +241,7 @@ impl FramePointerEventManager {
     }
     pub fn SendMousePointerEvent<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         target: Option<NodeRef>,
         event_type: Type,
         event: &WebMouseEvent,
@@ -257,7 +258,7 @@ impl FramePointerEventManager {
     }
     pub fn DirectDispatchMousePointerEvent<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         target: NodeRef,
         event: &WebMouseEvent,
         event_type: &str,
@@ -272,7 +273,7 @@ impl FramePointerEventManager {
             manager.DirectDispatchMousePointerEvent(target, event, event_type, coalesced, predicted)
         })
     }
-    pub fn ReleaseMousePointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn ReleaseMousePointerCapture<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.Call(turn);
         c.Run((), |manager| manager.ReleaseMousePointerCapture());
     }

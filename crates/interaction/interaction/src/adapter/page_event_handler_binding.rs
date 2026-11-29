@@ -3,6 +3,8 @@
 //! inside Interaction. No borrowed dispatch scope is retained by the host.
 use std::{cell::RefCell, rc::Rc};
 
+mod manager_dispatch;
+
 use super::{
     native_interaction::InteractionHost,
     page_event_handler_frame::{
@@ -72,7 +74,7 @@ use crate::core::frame::web_frame_widget_impl::{
     FocusedPluginKeyboardState, WidgetKeyboardContext, WidgetKeyboardState,
 };
 use crate::core::input::event_handler::{
-    EventHandler, EventHandlerFrame, EventHandlerManagers, EventHandlerMembers,
+    EventHandler, EventHandlerFrame, EventHandlerMembers,
     EventHandlerTimerTask, EventHandlerTurn,
 };
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
@@ -200,7 +202,7 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
         };
         frame
             .completion
-            .managers
+            .operations
             .mouse_event_manager
             .ShowKeyboardContextMenu(
                 &frame.handler,
@@ -246,12 +248,12 @@ impl InteractionWheelInput for WheelInput<'_> {
 
 /// Drains the frame's EventHandler members' failures of this input.
 struct Completion {
-    managers: EventHandlerManagers,
+    operations: Rc<super::page_event_dispatcher::gesture_input::event_handler_managers::PageEventHandlerOperations>,
 }
 impl InteractionInputCompletion for Completion {
     fn Finish(&self) -> Result<(), InteractionError> {
         super::page_event_dispatcher::gesture_input::event_handler_managers::EventHandlerManagersFinish(
-            &self.managers,
+            &self.operations,
         )
     }
 }
@@ -295,11 +297,13 @@ impl<'scope> EventHandlerTurn<'scope> for BindingRegistry<'scope> {
     fn Dispatcher(
         &self,
         frame: &Rc<()>,
-    ) -> Rc<dyn crate::core::input::event_handler::LocalFrameEventDispatch + 'scope> {
-        Rc::new(self.Bound(frame).dispatcher.clone())
-    }
-    fn Binding(&self) -> &dyn PageEventHandlerFrameRegistry<'scope> {
-        self
+    ) -> Rc<dyn crate::core::input::event_handler::LocalFrameEventDispatch<'scope> + 'scope> {
+        let bound = self.Bound(frame);
+        Rc::new(manager_dispatch::BoundFrameDispatch {
+            dispatcher: bound.dispatcher.clone(),
+            registry: self.self_.upgrade().expect("live input registry"),
+            operations: bound.completion.operations.clone(),
+        })
     }
 }
 impl<'scope> BindingRegistry<'scope> {
@@ -399,7 +403,7 @@ impl<'scope> BindingRegistry<'scope> {
                 .NativeDispatchState(&local_root_source.document),
             scroll_manager: scroll.ScrollManager(),
             scroll_routing: routing.clone(),
-            managers: managers.clone(),
+            managers,
         });
         let middle_click_frame = source.embedding.MiddleClickAutoscrollFrame();
         // Blink's middle-click controller belongs to Page, including events
@@ -432,37 +436,18 @@ impl<'scope> BindingRegistry<'scope> {
             source.document.clone(),
             handler.clone(),
         )?;
-        if let Some(middle_click_frame) = middle_click_frame {
-            let native_handler = Rc::downgrade(&handler);
-            let turn = self.self_.clone();
-            let document = source.document.clone();
-            let geometry = pointer_binding.geometry.clone();
-            let frame_geometry = stage.NativeMouseFrameGeometry().ok_or_else(|| {
-                InteractionError::SourceInput(
-                    "middle-click requires native FrameView geometry".into(),
-                )
-            })?;
-            dispatcher.SetMiddleClickDefaultHandler(Rc::new(move |node| {
-                let link = {
-                    let owner = document.borrow();
-                    let document = owner.GetDocument();
-                    document.FindNodeById(node).is_some_and(|index| document.EnclosingLinkEventParentOrSelf(index).is_some())
-                };
-                if link { return; }
-                geometry.PrepareLifecycleExceptPaint().unwrap_or_else(|error| std::panic::panic_any(InteractionError::SourceInput(format!("middle-click lifecycle: {error:?}"))));
-                let Some(layout) = frame_geometry.AutoscrollLayoutForNode(node).and_then(|layout| layout.FindAutoscrollable(true)) else { return };
-                let Some(handler) = native_handler.upgrade() else { return };
-                let Some(turn) = turn.upgrade() else { return };
-                let controller = interaction_default::core::page::autoscroll_controller::AutoscrollController::WithState(middle_click_frame.as_ref(), &middle_click_state);
-                handler.StartMiddleClickAutoscroll(&*turn, layout, &controller);
-            }));
-        }
+        // Node::DefaultEventHandler reaches this frame's EventHandler with
+        // this input's turn (node.cc:3406-3437).
+        let event_handler_turn: Weak<dyn EventHandlerTurn<'scope> + 'scope> = self.self_.clone();
+        dispatcher.SetEventHandlerTurn(event_handler_turn);
         let wheel = Rc::new(WheelInput {
             dispatcher: dispatcher.clone(),
             routing,
             fragments: self.fragments,
         });
-        let completion = Rc::new(Completion { managers });
+        let completion = Rc::new(Completion {
+            operations: stage.units.event_handling.Operations(identity),
+        });
         let input = NativeInteraction::new(InteractionAssembly {
             handler: handler.clone(),
             turn: self.self_.clone(),

@@ -1,38 +1,39 @@
-//! EventHandler's SelectionController, MouseEventManager and GestureManager
-//! members. Chromium: event_handler.cc:269-302,327-351,856-1356,1689-1749,
-//! 2470-2493,2583; mouse_event_manager.cc:135-157,376-526,541-775,
-//! 818-939,1130-1163,1256-1263; selection_controller.h:79-81,
+//! The frame dispatcher's operations for EventHandler's SelectionController,
+//! MouseEventManager and GestureManager members (core/input/
+//! event_handler_managers.rs). Chromium: event_handler.cc:269-302,327-351,
+//! 856-1356,1689-1749,2470-2493,2583; mouse_event_manager.cc:135-157,
+//! 376-526,541-775,818-939,1130-1163,1256-1263; selection_controller.h:79-81,
 //! selection_controller.cc:1430-1524; gesture_manager.cc:79-835.
 //!
-//! Each member is constructed once per frame with its EventHandlingUnit entry
-//! (Blink's EventHandler constructor creates them once, event_handler.cc:
-//! 269-302) and holds the frame's retained manager states. Every call takes
-//! the input's turn and binds the frame's dispatcher for that call only; no
-//! listener scope or Layout loan is retained. Infallible source interfaces
-//! record their first failure, which the turn drains through
-//! [`EventHandlerManagersFinish`] before returning an input result.
+//! The operation owners are constructed once per frame with its
+//! EventHandlingUnit entry and hold the frame's retained manager states. The
+//! members reach them through the input's turn (`EventHandlerTurn::
+//! Dispatcher`, the binding's `BoundFrameDispatch`), which binds the frame's
+//! dispatcher for that call only; no listener scope or Layout loan is
+//! retained. Infallible source interfaces record their first failure, which
+//! the turn drains through [`EventHandlerManagersFinish`] before returning an
+//! input result.
 mod context_menu;
 mod gesture_targeting_binding;
 mod mouse_view;
 use super::super::*;
 use super::{Context, PageGestureHit, PointerBorrow, SelectionPorts};
 use crate::adapter::{
-    page_event_handler_frame::PageEventHandlerNodes,
+    page_event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes},
     page_pointer_hit_test::PagePointerGeometry,
     page_pointer_scroll_controls::PagePointerScrollControlOwners,
     source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::{
     event_handler::{
-        EventHandlerManagers, EventHandlerTurn, HitTestResult as Hit,
+        HitTestResult as Hit,
         MouseEventWithHitTestResults, NodeRef,
     },
     gesture_manager::{GestureEventWithHitTestResults, GestureManager},
     mouse_event_manager::MouseEventManager,
     pointer_event_manager::{PointerEventManager, PointerMouseManager},
 };
-pub use gesture_targeting_binding::FrameGestureTargeting;
-use interaction_editing::core::editing::selection_controller::IsSelectionOverLink;
+pub use gesture_targeting_binding::PageGestureTargetingOperations;
 use interaction_event_dispatch::core::{
     clipboard::data_transfer::DragOperation, events::ui_event::InputDeviceCapabilitiesRef,
     input::event_handling_util::WebInputEventResult,
@@ -91,8 +92,8 @@ pub(crate) struct FrameCallServices<'scope> {
 impl<'scope> FrameCallServices<'scope> {
     /// The frame's services for this call. The turn bound the frame (and
     /// checked its geometry and scroll owners) before its EventHandler ran.
-    pub(crate) fn Bind(turn: &dyn EventHandlerTurn<'scope>, identity: &Rc<()>) -> Self {
-        let dispatcher = turn.Binding().InputDispatcher(identity);
+    pub(crate) fn Bind(turn: &dyn PageEventHandlerFrameRegistry<'scope>, identity: &Rc<()>) -> Self {
+        let dispatcher = turn.InputDispatcher(identity);
         let pointer = dispatcher
             .units
             .event_handling
@@ -120,13 +121,13 @@ impl<'scope> FrameCallServices<'scope> {
 }
 
 impl FrameManagerState {
-    fn Call<'a, 'scope>(&'a self, turn: &'a dyn EventHandlerTurn<'scope>) -> InputCall<'a, 'scope> {
+    fn Call<'a, 'scope>(&'a self, turn: &'a dyn PageEventHandlerFrameRegistry<'scope>) -> InputCall<'a, 'scope> {
         let services = FrameCallServices::Bind(turn, &self.identity);
         debug_assert!(Rc::ptr_eq(
             &self.owners.selection,
             &services.dispatcher.units.event_handling.source_input.selection
         ));
-        let binding = turn.Binding();
+        let binding = turn;
         let view = PageEventHandlerMouseView {
             dispatcher: services.dispatcher.clone(),
             registry: binding,
@@ -150,53 +151,61 @@ impl FrameManagerState {
     }
 }
 
-/// Blink's SelectionController member of EventHandler (selection_controller_).
-pub struct FrameSelectionController(Rc<FrameManagerState>);
-/// Blink's MouseEventManager member of EventHandler (mouse_event_manager_).
-pub struct FrameMouseEventManager(Rc<FrameManagerState>);
-/// Blink's GestureManager member of EventHandler (gesture_manager_).
-pub struct FrameGestureManager(Rc<FrameManagerState>);
+/// The dispatcher's operations for the SelectionController member.
+pub struct PageSelectionControllerOperations(Rc<FrameManagerState>);
+/// The dispatcher's operations for the MouseEventManager member.
+pub struct PageMouseEventManagerOperations(Rc<FrameManagerState>);
+/// The dispatcher's operations for the GestureManager member.
+pub struct PageGestureManagerOperations(Rc<FrameManagerState>);
 
-/// EventHandler's managers for one frame, in its constructor's order
-/// (event_handler.cc:269-302), over the frame's retained manager states.
-pub(crate) fn CreateEventHandlerManagers(
-    identity: Rc<()>,
-    owners: &ResidentCursorOwners,
-) -> EventHandlerManagers {
-    let shared = Rc::new(FrameManagerState {
-        identity: identity.clone(),
-        owners: owners.clone(),
-        errors: InputErrors::default(),
-    });
-    EventHandlerManagers {
-        selection_controller: Rc::new(FrameSelectionController(shared.clone())),
-        mouse_event_manager: Rc::new(FrameMouseEventManager(shared.clone())),
-        keyboard_event_manager: Rc::new(
-            crate::adapter::page_keyboard_event_manager::FrameKeyboardEventManager::new(
-                identity.clone(),
-                owners,
-            ),
-        ),
-        pointer_event_manager: Rc::new(
-            super::super::event_handler_pointer::FramePointerEventManager::new(
-                identity.clone(),
-                owners,
-            ),
-        ),
-        gesture_manager: Rc::new(FrameGestureManager(shared)),
-        gesture_targeting: Rc::new(FrameGestureTargeting::new(identity, owners)),
+/// The frame dispatcher's operations for EventHandler's members, constructed
+/// once per frame over the frame's retained manager states.
+pub(crate) struct PageEventHandlerOperations {
+    pub(crate) selection_controller: PageSelectionControllerOperations,
+    pub(crate) mouse_event_manager: PageMouseEventManagerOperations,
+    pub(crate) keyboard_event_manager:
+        crate::adapter::page_keyboard_event_manager::PageKeyboardEventManagerOperations,
+    pub(crate) pointer_event_manager:
+        super::super::event_handler_pointer::PagePointerEventManagerOperations,
+    pub(crate) gesture_manager: PageGestureManagerOperations,
+    pub(crate) gesture_targeting: PageGestureTargetingOperations,
+}
+
+impl PageEventHandlerOperations {
+    pub(crate) fn new(identity: Rc<()>, owners: &ResidentCursorOwners) -> Self {
+        let shared = Rc::new(FrameManagerState {
+            identity: identity.clone(),
+            owners: owners.clone(),
+            errors: InputErrors::default(),
+        });
+        Self {
+            selection_controller: PageSelectionControllerOperations(shared.clone()),
+            mouse_event_manager: PageMouseEventManagerOperations(shared.clone()),
+            keyboard_event_manager:
+                crate::adapter::page_keyboard_event_manager::PageKeyboardEventManagerOperations::new(
+                    identity.clone(),
+                    owners,
+                ),
+            pointer_event_manager:
+                super::super::event_handler_pointer::PagePointerEventManagerOperations::new(
+                    identity.clone(),
+                    owners,
+                ),
+            gesture_manager: PageGestureManagerOperations(shared),
+            gesture_targeting: PageGestureTargetingOperations::new(identity, owners),
+        }
     }
 }
 
 /// Drains every member's failure of the input that just ended; all are
 /// drained even after one has failed.
 pub(crate) fn EventHandlerManagersFinish(
-    managers: &EventHandlerManagers,
+    operations: &PageEventHandlerOperations,
 ) -> Result<(), InteractionError> {
-    let shared = managers.mouse_event_manager.0.errors.Finish();
-    let pointer = managers.pointer_event_manager.Finish();
-    let targeting = managers.gesture_targeting.Finish();
-    let keyboard = managers.keyboard_event_manager.Finish();
+    let shared = operations.mouse_event_manager.0.errors.Finish();
+    let pointer = operations.pointer_event_manager.Finish();
+    let targeting = operations.gesture_targeting.Finish();
+    let keyboard = operations.keyboard_event_manager.Finish();
     shared
         .and(pointer)
         .and(targeting)
@@ -351,26 +360,20 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
 }
 
 
-impl FrameSelectionController {
-    pub fn MouseDownWasSingleClickInSelection<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.0.owners.selection.MouseDownWasSingleClickInSelection()
-    }
-    pub fn InitializeSelectionState<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+impl PageSelectionControllerOperations {
+    pub fn InitializeSelectionState<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithSelection((), |s| s.Controller().InitializeSelectionState());
     }
-    pub fn NotifySelectionChanged<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn NotifySelectionChanged<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithSelection((), |s| s.Controller().NotifySelectionChanged());
     }
-    pub fn HasExtendedSelection<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
+    pub fn HasExtendedSelection<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> bool {
         let c = self.0.Call(turn);
         c.WithSelection(false, |s| s.Controller().HasExtendedSelection())
     }
-    pub fn IsSelectionOverLink<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, result: &Hit, event: &WebMouseEvent) -> bool {
-        IsSelectionOverLink(event, result.IsOverLink())
-    }
-    pub fn PassMousePressEventToSubframe<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) {
+    pub fn PassMousePressEventToSubframe<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &MouseEventWithHitTestResults) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.Defaults()
@@ -379,8 +382,8 @@ impl FrameSelectionController {
     }
 }
 
-impl FrameMouseEventManager {
-    pub fn DragSourceEndedAt<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, operation: DragOperation) {
+impl PageMouseEventManagerOperations {
+    pub fn DragSourceEndedAt<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebMouseEvent, operation: DragOperation) {
         let c = self.0.Call(turn);
         c.Run((), || {
             mouse_drag::EndDrag(
@@ -393,7 +396,7 @@ impl FrameMouseEventManager {
             )
         });
     }
-    pub fn Clear<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn Clear<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithPointer((), |_, pointer| {
             let drag = mouse_drag::PageMouseDrag { pointer };
@@ -401,7 +404,7 @@ impl FrameMouseEventManager {
             Ok(())
         });
     }
-    pub fn SetElementUnderMouse<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) {
+    pub fn SetElementUnderMouse<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) {
         let c = self.0.Call(turn);
         let target = target.as_ref().and_then(|n| c.Target(n));
         c.WithPointer((), |_, ctx| {
@@ -409,7 +412,7 @@ impl FrameMouseEventManager {
             Ok(())
         });
     }
-    pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, container: &NodeRef) {
+    pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, container: &NodeRef) {
         let c = self.0.Call(turn);
         let Some(target) = c.Target(container) else {
             return;
@@ -428,7 +431,7 @@ impl FrameMouseEventManager {
             Ok(())
         });
     }
-    pub fn NodeWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) {
+    pub fn NodeWillBeRemoved<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: &NodeRef) {
         let c = self.0.Call(turn);
         let Some(target) = c.Target(node) else {
             return;
@@ -447,7 +450,7 @@ impl FrameMouseEventManager {
             Ok(())
         });
     }
-    pub fn HandlePseudoElementRemoval<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, pseudo: &NodeRef) {
+    pub fn HandlePseudoElementRemoval<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, pseudo: &NodeRef) {
         let c = self.0.Call(turn);
         let Some(target) = c.Target(pseudo) else {
             return;
@@ -466,7 +469,7 @@ impl FrameMouseEventManager {
             Ok(())
         });
     }
-    pub fn UpdateSelectionForMouseDrag<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn UpdateSelectionForMouseDrag<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithSelection((), |s| {
             let point = c.owners.mouse.LastKnownMousePositionInRootFrame();
@@ -477,7 +480,7 @@ impl FrameMouseEventManager {
             );
         });
     }
-    pub fn HandleMousePressEventUpdateStates<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent) {
+    pub fn HandleMousePressEventUpdateStates<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebMouseEvent) {
         let c = self.0.Call(turn);
         c.Run((), || {
             let p = event.PositionInRootFrame();
@@ -492,7 +495,7 @@ impl FrameMouseEventManager {
             Ok(())
         });
     }
-    pub fn SetMousePressNode<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: NodeRef) {
+    pub fn SetMousePressNode<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: NodeRef) {
         let c = self.0.Call(turn);
         let target = c.Target(&node);
         c.Run((), || {
@@ -500,21 +503,18 @@ impl FrameMouseEventManager {
             Ok(())
         });
     }
-    pub fn MousePressNode<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn MousePressNode<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<NodeRef> {
         let c = self.0.Call(turn);
         c.Node(c.owners.mouse.MousePressNode())
     }
-    pub fn MousePressed<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.0.owners.mouse.MousePressed()
-    }
-    pub fn SetClickCount<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, count: i32) {
+    pub fn SetClickCount<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, count: i32) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.owners.mouse.SetClickCount(count);
             Ok(())
         });
     }
-    pub fn SetMouseDownElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: Option<NodeRef>) {
+    pub fn SetMouseDownElement<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: Option<NodeRef>) {
         let c = self.0.Call(turn);
         let target = node.as_ref().and_then(|n| c.Target(n));
         c.Run((), || {
@@ -522,7 +522,7 @@ impl FrameMouseEventManager {
             Ok(())
         });
     }
-    pub fn InvalidateClick<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn InvalidateClick<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.owners.mouse.InvalidateClick();
@@ -531,7 +531,7 @@ impl FrameMouseEventManager {
     }
     pub fn HandleMouseFocus<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         result: &Hit,
         capabilities: &InputDeviceCapabilitiesRef,
     ) -> WebInputEventResult {
@@ -587,7 +587,7 @@ impl FrameMouseEventManager {
     }
     pub fn HandleMousePressEvent<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult {
         let c = self.0.Call(turn);
@@ -596,14 +596,14 @@ impl FrameMouseEventManager {
                 .Press(&event.event, &event.location, &event.result)
         })
     }
-    pub fn SetLastKnownMousePosition<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent) {
+    pub fn SetLastKnownMousePosition<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebMouseEvent) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.owners.mouse.SetLastKnownMousePosition(event);
             Ok(())
         });
     }
-    pub fn HandleSvgPanIfNeeded<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, release: bool) {
+    pub fn HandleSvgPanIfNeeded<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, release: bool) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.Mouse()
@@ -611,7 +611,7 @@ impl FrameMouseEventManager {
             Ok(())
         });
     }
-    pub fn ClearDragHeuristicState<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn ClearDragHeuristicState<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.owners.mouse.ClearDragHeuristicState();
@@ -620,7 +620,7 @@ impl FrameMouseEventManager {
     }
     pub fn HandleMouseDraggedEvent<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult {
         let c = self.0.Call(turn);
@@ -629,7 +629,7 @@ impl FrameMouseEventManager {
                 .Drag(&event.event, &event.location, &event.result)
         })
     }
-    pub fn ReleaseMousePress<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn ReleaseMousePress<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.owners.mouse.ReleaseMousePress();
@@ -638,7 +638,7 @@ impl FrameMouseEventManager {
     }
     pub fn HandleMouseReleaseEvent<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult {
         let c = self.0.Call(turn);
@@ -647,7 +647,7 @@ impl FrameMouseEventManager {
                 .Release(&event.event, &event.location, &event.result)
         })
     }
-    pub fn HandleMouseReleaseEventUpdateStates<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn HandleMouseReleaseEventUpdateStates<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.owners.HandleMouseReleaseEventUpdateStates();
@@ -656,7 +656,7 @@ impl FrameMouseEventManager {
     }
     pub fn SetElementUnderMouseAndDispatchMouseUp<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         target: Option<NodeRef>,
         event: &WebMouseEvent,
     ) -> WebInputEventResult {
@@ -674,21 +674,18 @@ impl FrameMouseEventManager {
             .1)
         })
     }
-    pub fn GetElementUnderMouse<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn GetElementUnderMouse<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<NodeRef> {
         let c = self.0.Call(turn);
         c.Node(c.owners.mouse.GetElementUnderMouse())
     }
-    pub fn MouseDownMayStartDrag<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.0.owners.mouse.MouseDownMayStartDrag()
-    }
-    pub fn SetMouseDownMayStartAutoscroll<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn SetMouseDownMayStartAutoscroll<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.owners.mouse.SetMouseDownMayStartAutoscroll();
             Ok(())
         });
     }
-    pub fn RecomputeMouseHoverStateIfNeeded<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn RecomputeMouseHoverStateIfNeeded<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithPointer((), |_, pointer| {
             let drag = mouse_drag::PageMouseDrag { pointer };
@@ -701,32 +698,23 @@ impl FrameMouseEventManager {
             Ok(())
         });
     }
-    pub fn MarkHoverStateDirty<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn MarkHoverStateDirty<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.Mouse().MarkHoverStateDirty(&c.view);
             Ok(())
         });
     }
-    pub fn IsMousePositionUnknown<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.0.owners.mouse.IsMousePositionUnknown()
-    }
-    pub fn SetLastMousePositionAsUnknown<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn SetLastMousePositionAsUnknown<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.Run((), || {
             c.owners.mouse.SetLastMousePositionAsUnknown();
             Ok(())
         });
     }
-    pub fn LastKnownMousePositionInViewport<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> HitTestLocation {
-        HitTestLocation::FromPointF(self.0.owners.mouse.LastKnownMousePositionInViewport())
-    }
-    pub fn LastKnownMouseScreenPosition<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> PointF {
-        self.0.owners.mouse.LastKnownMouseScreenPosition()
-    }
     pub fn DispatchContextMenuEvent<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         target: Option<NodeRef>,
         event: &WebMouseEvent,
     ) -> WebInputEventResult {
@@ -755,30 +743,30 @@ impl FrameMouseEventManager {
     }
 }
 
-impl FrameGestureManager {
-    pub fn HandleTouchDragEnd<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, operation_is_none: bool) {
+impl PageGestureManagerOperations {
+    pub fn HandleTouchDragEnd<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebMouseEvent, operation_is_none: bool) {
         let c = self.0.Call(turn);
         c.WithGesture((), |manager, _| {
             manager.HandleTouchDragEnd(event, operation_is_none)
         });
     }
-    pub fn GetPointerIdFromWebGestureEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebGestureEvent) -> i32 {
+    pub fn GetPointerIdFromWebGestureEvent<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebGestureEvent) -> i32 {
         let c = self.0.Call(turn);
         c.WithGesture(0, |manager, _| {
             manager.GetPointerIdFromWebGestureEvent(event)
         })
     }
-    pub fn Clear<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn Clear<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithGesture((), |manager, _| manager.Clear());
     }
-    pub fn GetHitTypeForGestureType<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event_type: Type) -> u32 {
+    pub fn GetHitTypeForGestureType<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event_type: Type) -> u32 {
         let c = self.0.Call(turn);
         c.WithGesture(0, |manager, _| manager.GetHitTypeForGestureType(event_type))
     }
     pub fn HandleGestureEventInFrame<'scope>(
         &self,
-        turn: &dyn EventHandlerTurn<'scope>,
+        turn: &dyn PageEventHandlerFrameRegistry<'scope>,
         event: &GestureEventWithHitTestResults<Hit>,
     ) -> WebInputEventResult {
         let c = self.0.Call(turn);
@@ -796,11 +784,11 @@ impl FrameGestureManager {
             })
         })
     }
-    pub fn GestureContextMenuDeferred<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
+    pub fn GestureContextMenuDeferred<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> bool {
         let c = self.0.Call(turn);
         c.WithGesture(false, |manager, _| manager.GestureContextMenuDeferred())
     }
-    pub fn ResetLongTapContextMenuStates<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
+    pub fn ResetLongTapContextMenuStates<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithGesture((), |manager, _| manager.ResetLongTapContextMenuStates());
     }
