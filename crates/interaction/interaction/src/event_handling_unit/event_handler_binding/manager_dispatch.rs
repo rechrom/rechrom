@@ -148,7 +148,9 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         Rc::new(PageLocalFramePage { bound: self })
     }
     fn MissingSourceLeaf(&self, leaf: &'static str) {
-        self.operations.gesture_targeting.Fault(leaf);
+        self.operations
+            .gesture_targeting
+            .Fault(PointerInputError::SourceLeaf(leaf));
     }
     fn AnchorTrackerOnMouseMove(
         &self,

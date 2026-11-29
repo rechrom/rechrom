@@ -83,33 +83,6 @@ struct Context<'scope, 'call, 'listener, 'frame> {
     errors: Rc<RefCell<Option<PointerInputError>>>,
 }
 impl crate::core::input::event_handler_managers::GestureFrameHost for Context<'_, '_, '_, '_> {
-    // Source: gesture_manager.cc:439-441: AnnotationAgentImpl::
-    // IsOverAnnotation(current_hit_test) == kSharedHighlight
-    // (annotation_agent_impl.cc), the same marker query SelectionController's
-    // geometry answers for the frame's Document.
-    fn IsOverSharedHighlight(&self, hit: &PageGestureHit) -> bool {
-        use interaction_editing::core::editing::{
-            selection_controller::SelectionGeometry, selection_hit_test::MarkerAnnotationType,
-        };
-        let services = super::mouse_selection_services::PageMouseSelectionServicesOwner::new(
-            self.pointer.dispatcher,
-            self.pointer.owners,
-            self.pointer.geometry.clone(),
-            self.pointer.controls.clone(),
-        );
-        let selection = super::mouse_selection_services::PageMouseSelection(
-            self.pointer.dispatcher,
-            self.pointer.geometry.clone(),
-            &services,
-        );
-        let annotation = SelectionGeometry::AnnotationAtHit(selection.as_ref(), &hit.result);
-        if let Some(error) = selection.TakeError() {
-            self.pointer
-                .Fault(PointerInputError::GestureSelection(format!("{error:?}")));
-            return false;
-        }
-        annotation == Some(MarkerAnnotationType::SharedHighlight)
-    }
     fn DispatchEvent(
         &self,
         target: &EventTargetRef,

@@ -207,6 +207,13 @@ pub trait SelectionControllerFrame {
     /// transaction published the selection's DOM endpoints (Rechrom keeps a
     /// text control's selection as UTF-16 offsets on the control).
     fn ActivateFocusedTextControlSelection(&self);
+    /// The document marker annotation at `result`'s position over the
+    /// frame's selection geometry (AnnotationAgentImpl::IsOverAnnotation,
+    /// annotation_agent_impl.cc).
+    fn AnnotationAtHit(
+        &self,
+        result: &Hit,
+    ) -> Option<interaction_editing::core::editing::selection_hit_test::MarkerAnnotationType>;
 }
 
 /// MouseEventManager's press/release/drag hit (mouse_event_manager.cc:
@@ -461,13 +468,12 @@ pub struct GestureManagerPorts<'a> {
     pub hit: Rc<dyn GestureHitFrame>,
 }
 /// The leaves of GestureManager's frame_ that still read the frame's pointer
-/// dispatch and selection geometry (the shared-highlight annotation, the
-/// pointer-stream DOM dispatch and user activation, the click's common
-/// ancestor and client coordinates). The LocalFrame, Document, LocalFrameView,
-/// Page, Settings, VisualViewport, EventHandler, ChromeClient and
-/// AXObjectCache leaves are core's ([`GestureLocalFrame`]).
+/// dispatch (the pointer-stream DOM dispatch and user activation, the
+/// click's common ancestor and client coordinates). The LocalFrame,
+/// Document, LocalFrameView, Page, Settings, VisualViewport, selection
+/// geometry, EventHandler, ChromeClient and AXObjectCache leaves are core's
+/// ([`GestureLocalFrame`]).
 pub trait GestureFrameHost {
-    fn IsOverSharedHighlight(&self, result: &FrameGestureHit) -> bool;
     fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
     fn NotifyUserActivation(&self, node: Option<&EventTargetRef>);
     fn CommonAncestorForClick(
@@ -616,8 +622,14 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_, '_> {
             view.UpdateAllLifecyclePhasesExceptPaint();
         }
     }
+    // Source: gesture_manager.cc:439-441: AnnotationAgentImpl::
+    // IsOverAnnotation(current_hit_test) == kSharedHighlight
+    // (annotation_agent_impl.cc), the marker query of the frame's selection
+    // geometry.
     fn IsOverSharedHighlight(&self, result: &FrameGestureHit) -> bool {
-        self.host.IsOverSharedHighlight(result)
+        use interaction_editing::core::editing::selection_hit_test::MarkerAnnotationType;
+        self.dispatcher.SelectionFrame().AnnotationAtHit(&result.result)
+            == Some(MarkerAnnotationType::SharedHighlight)
     }
     // Source: gesture_manager.cc:137-138: event_target->GetDocument().
     // domWindow() of a node of this frame's Document.

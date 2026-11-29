@@ -15,7 +15,6 @@
 //! the turn drains through [`EventHandlerManagersFinish`] before returning an
 //! input result.
 mod context_menu;
-mod gesture_targeting_binding;
 use super::super::*;
 use super::{Context, PageGestureHitFrame, PointerBorrow};
 use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
@@ -36,7 +35,6 @@ use crate::core::input::{
     },
     pointer_event_manager::PointerEventManager,
 };
-pub use gesture_targeting_binding::PageGestureTargetingOperations;
 use interaction_editing::core::editing::selection_controller::{
     PreparedSelectionGeometry, SelectionControllerEntry,
 };
@@ -143,7 +141,9 @@ pub(crate) struct PageEventHandlerOperations {
     /// The failure sink of the frame's pointer interfaces lent to the
     /// PointerEventManager member (`BoundFrameDispatch::PointerFrame`).
     pub(crate) pointer_errors: InputErrors,
-    pub(crate) gesture_targeting: PageGestureTargetingOperations,
+    /// The failure sink of the leaves the frame has no owner for
+    /// (`LocalFrameEventDispatch::MissingSourceLeaf`).
+    pub(crate) gesture_targeting: InputErrors,
 }
 
 impl PageEventHandlerOperations {
@@ -159,7 +159,7 @@ impl PageEventHandlerOperations {
                     identity,
                 ),
             pointer_errors: InputErrors::default(),
-            gesture_targeting: PageGestureTargetingOperations::default(),
+            gesture_targeting: InputErrors::default(),
         }
     }
 }
@@ -279,6 +279,15 @@ impl SelectionControllerFrame for InputCall<'_, '_> {
         self.dispatcher
             .FrameSelection()
             .ActivateFocusedTextControlSelection(self.dispatcher.units.state.borrow().focused_node_id);
+    }
+    fn AnnotationAtHit(
+        &self,
+        result: &Hit,
+    ) -> Option<interaction_editing::core::editing::selection_hit_test::MarkerAnnotationType> {
+        use interaction_editing::core::editing::selection_controller::SelectionGeometry;
+        self.WithSelection(None, |selection| {
+            SelectionGeometry::AnnotationAtHit(selection.as_ref(), result)
+        })
     }
 }
 
