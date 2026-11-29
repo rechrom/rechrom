@@ -14,7 +14,7 @@ use crate::{
     ownership::InteractionDocument,
 };
 use dom::{DOMBoundaryPoint, Document};
-use interaction_default::core::dom::{
+use interaction_focus::core::dom::{
     element::SelectionBehaviorOnFocus, focus_params::FocusTrigger,
 };
 use interaction_event_dispatch::core::{
@@ -66,7 +66,7 @@ impl<'a> PageMouseFocus<'a> {
         focus_services: Rc<super::page_focus_controller::DocumentFocusServices>,
         focus_document_view: Rc<dyn Fn() + 'a>,
         focus_dispatch: Rc<
-            dyn interaction_default::core::page::focus_controller::FocusEventDispatch + 'a,
+            dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a,
         >,
     ) -> Self {
         let focus = FocusController::new(

@@ -1,0 +1,16 @@
+[package]
+name = "interaction_focus"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+# FocusUnit (crates/interaction/README.md, "Units"): Blink's FocusController,
+# sequential and focusgroup navigation and Document's focus transaction.
+# It never depends on interaction_default or interaction_editing; Editing
+# hears focus changes through FocusChangedObserver (README rule 4).
+[dependencies]
+# Document and Element focus code reads the live DOM arena
+# (core/dom/document.rs, core/dom/element.rs).
+dom = { path = "../../dom" }
+foundation = { path = "../../foundation" }
+interaction_event_dispatch = { path = "../interaction_event_dispatch" }

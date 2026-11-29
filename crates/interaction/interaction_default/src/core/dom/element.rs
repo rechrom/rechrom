@@ -1,11 +1,7 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
-// Source: third_party/blink/renderer/core/dom/element.h:231-235
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SelectionBehaviorOnFocus {
-    kReset,
-    kRestore,
-    kNone,
-}
+// Source: third_party/blink/renderer/core/dom/element.h:231-235 (the value is
+// FocusUnit's, interaction_focus::core::dom::element)
+pub use interaction_focus::core::dom::element::SelectionBehaviorOnFocus;
 
 /// Element's live FrameSelection and LayoutObject leaves. Selection values
 /// retain canonical DOM positions; the Element algorithm owns neither a range

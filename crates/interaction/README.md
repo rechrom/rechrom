@@ -162,7 +162,7 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 | **C3a** | The per-frame `Interaction` splits into the frame's persistent entity and its turn scope: `units: Rc<FrameUnits>` holds the state grouped by owning unit (`event_handling`, `event_dispatch`, `focus`, `editing`, `default_actions`, `scrolling`, plus `emit` and `state`); only `listeners` and `script_invocation` vary between scoped copies | done |
 | **C3b** | `EventDispatchUnit`: one `EventDispatcher` with its in-flight stack; delete `PageDispatchPorts`, `PageSimulatedClickPorts`, `SyntheticEventDispatcher` closures | in progress: script Events native (`9f0c70d0`); the default actions and file-input drop create Blink Events (`e65625b8`, `52e7da7a`); rest in "Plan for the rest of C3b and C6b" |
 | **C4a** | `FocusUnit`, owned by `InteractionEngine`, holds the Page's one Blink `FocusController` (Page-level in Blink); the Page-side `LocalFrameDomain::focus_controller` slot and its nine readers go through the unit | done |
-| **C4b** | `FocusUnit` (split crate `interaction_focus`): the adapter's per-call `page_focus_controller::FocusController` wrapper (built at five call sites with different ports) becomes a borrow of the unit; the `FocusPage` / `FocusFrame` / `FocusDocument` / `FocusElement` port model gives way to concrete DOM; delete `page_focus_*`, `page_mouse_focus`, Page `FocusNavigationLayout` | |
+| **C4b** | `FocusUnit` (split crate `interaction_focus`): the adapter's per-call `page_focus_controller::FocusController` wrapper (built at five call sites with different ports) becomes a borrow of the unit; the `FocusPage` / `FocusFrame` / `FocusDocument` / `FocusElement` port model gives way to concrete DOM; delete `page_focus_*`, `page_mouse_focus`, Page `FocusNavigationLayout` | partly done, not yet `cargo check`ed. (1) Split: `interaction_focus` holds FocusController, focus navigation, focusgroups, FocusParams, Document's focus transaction (`document_focus`), `focus_delegate` and `SelectionBehaviorOnFocus` at their Blink paths; `interaction_default` and the facade depend on it, and it depends on `dom`, `foundation` and `interaction_event_dispatch`. (2) Concrete DOM: the `FocusDocument` / `FocusElement` traits are gone. `core/dom/document.rs` `Document` and `core/dom/element.rs` `Element` (document + node id) read and write the live `Rc<RefCell<dom::DOM>>` directly: focused/active element, sequential starting point, editability, frame-owner and plugin checks, Element::SetFocused and SetHasFocusWithinUpToAncestor, and focus/blur dispatch through the call-scoped dispatcher. The facade's per-element wrapper and its identity caches are deleted. The leaves DOM does not own reach the facade through one `DocumentFocusHost` interface: frame, LocalFrame view/paused, the Document transaction owner, the layout barrier, layout-dependent keyboard focusability, content frame, interest and snap-area updates. Still open: the five per-call `page_focus_controller::FocusController` wrappers, which carry the dispatcher's `SyntheticEventDispatcher` closure and so wait for C3b; `DocumentFocusOwner` (implemented only by that wrapper); `FocusPage` / `FocusFrame` over the Page's FrameTree, which DOM does not own (C8b); `DocumentFocusHost`, `FocusNavigationTree` and the facade's `FocusNavigationActions` / `FocusNavigationSpecialOwners`; deleting `page_focus_*`, `page_mouse_focus` and Page `FocusNavigationLayout` |
 | **C5a** | `EditingUnit`, owned by `InteractionEngine`, names the root frame's FrameSelection; the Page-side `resident_frame_selection` slot goes | done |
 | **C5b** | `EditingUnit` (split crate `interaction_editing`): `FrameSelection`, `SelectionController`, `Editor`, `InputMethodController` owned by the unit per frame; delete `page_frame_selection`, `page_editing_*`, `page_input_method_*`, `resident_editing_positions` | in progress: (1) `interaction_editing` holds `core/editing/**` (and WTF `line_ending`) at the Blink paths; `interaction_default` depends on it; the facade re-exports it as `interaction::editing`. (2) `EditingUnit` keeps each attached frame's `FrameEditing` (FrameSelection, Editor and typing state, InputMethodController state, text-control selections), registered by `AttachFrame` and dropped by `DetachFrame`; the FrameSelection slot moves there from the focus services, the dispatcher reads it from the unit, Page asks `Editing().FrameSelection(frame)` and its `SetFrameSelection` call goes. Left: the port model (about 135 editing traits, implemented by the facade adapters) gives way to concrete DOM once C2b/C3b give hit testing and dispatch concrete nodes (the visible-position ports read Layout, not only DOM); then the listed adapters and Page `frame_selection_host` / `resident_editing_positions` go; `SelectionControllerState` still sits in the DefaultActions/EventHandling state |
 | **C6a** | Default-action dispatch by element class: `HTMLElementClass` (Blink's HTMLElementFactory classes, `html_tag_names.json5`) names each element once, and `HasActivationBehavior`, `LegacyPreActivationBehavior`, `RunActivationBehavior` and `DefaultEventHandler` match on it in place of the tag-string chain; each arm falls through to the HTMLElement / Node defaults as Blink's overrides call their base | done |
@@ -559,14 +559,9 @@ through borrowed canonical values rather than duplicating it.
 
 ### `interaction_default`
 
-Owns focus transitions and source default actions for controls, activation
-and form submission. Text editing and selection are `interaction_editing`.
-
-Focus sources:
-
-| Rust module | Chromium sources |
-| --- | --- |
-| `core/page/focus_controller.rs` | `core/page/focus_controller.{h,cc}` focus-transition ranges |
+Owns source default actions for controls, activation and form submission.
+Focus is `interaction_focus`; text editing and selection are
+`interaction_editing`.
 
 ### `interaction_editing`
 
@@ -680,3 +675,20 @@ next:    web_input_event.cc:1-112
 
 No separate status database is maintained. The source markers in `.rs` files,
 the current diff, and the report above are the source of truth.
+### `interaction_focus`
+
+FocusUnit's Chromium classes (step C4b split them out of
+`interaction_default`). Depends on `dom`, `foundation` and
+`interaction_event_dispatch`.
+
+| Rust module | Chromium sources |
+| --- | --- |
+| `core/page/focus_controller.rs` | `core/page/focus_controller.{h,cc}` focus-transition ranges |
+| `core/page/focus_navigation.rs` | `core/page/focus_controller.cc` scope / tabindex traversal |
+| `core/page/focusgroup_controller.rs`, `focusgroup_controller_utils.rs`, `grid_focusgroup_structure_info.rs` | `core/page/focusgroup_controller*.{h,cc}`, `grid_focusgroup_structure_info.{h,cc}` |
+| `core/dom/document_focus.rs` | `core/dom/document.cc` `SetFocusedElement` / `ClearFocusedElement` |
+| `core/dom/focus_params.rs` | `core/dom/focus_params.h` |
+| `core/dom/focus_delegate.rs` | `core/dom/element.cc` focus delegate, `container_node.cc`, `html_dialog_element.cc` focusing steps |
+| `core/dom/document.rs` | `core/dom/document.{h,cc}` focus members (FocusedElement, ActiveElement, sequential starting point) over the live DOM |
+| `core/dom/element.rs` | `core/dom/element.{h,cc}` `SelectionBehaviorOnFocus`, SetFocused, SetHasFocusWithinUpToAncestor, focus event dispatch |
+

@@ -129,7 +129,7 @@ impl NativeEventHandlerFrame {
             .borrow()
             .iter()
             .find_map(|(token, owner)| {
-                let owner: interaction::default::core::page::focus_controller::FocusFrameRef =
+                let owner: interaction::focus::core::page::focus_controller::FocusFrameRef =
                     owner.clone();
                 Rc::ptr_eq(&owner, &frame).then_some(*token)
             })?;

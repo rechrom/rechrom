@@ -10,9 +10,9 @@ use interaction_default::core::{
         forms::{html_input_element, html_select_element, html_text_area_element},
         html_element::{self, HTMLElementNativeArrowKeyState},
     },
-    page::{
-        focus_navigation::FocusNavigationNode as Node, focusgroup_controller_utils::FocusgroupTree,
-    },
+};
+use interaction_focus::core::page::{
+    focus_navigation::FocusNavigationNode as Node, focusgroup_controller_utils::FocusgroupTree,
 };
 
 use super::{FocusNavigationLayout, FocusNavigationPolicy};
@@ -216,7 +216,7 @@ impl HTMLElementNativeArrowKeyState for NativeArrowKeyElement<'_, '_> {
 }
 
 use crate::adapter::{event::EventTargetResolver, page_event_dispatcher::EventDispatcher};
-use interaction_default::core::page::{
+use interaction_focus::core::page::{
     focusgroup_controller::{self, FocusgroupContext},
     focusgroup_controller_utils::{DirectionalFocusgroupTree, FocusgroupDirection},
     grid_focusgroup_structure_info::{
@@ -405,7 +405,7 @@ impl FocusgroupContext for KeyboardFocusgroup<'_, '_, '_> {
             .expect("prepared grid focusgroup native LayoutTable owner")
     }
     fn Focus(&self, node: Node, direction: FocusgroupDirection) {
-        use interaction_default::core::dom::{
+        use interaction_focus::core::dom::{
             element::SelectionBehaviorOnFocus, focus_params::FocusParams,
         };
         let Some(target) = self.navigation.owner.targets.ResolveTarget(node.0) else {
@@ -413,7 +413,7 @@ impl FocusgroupContext for KeyboardFocusgroup<'_, '_, '_> {
         };
         self.dispatcher.FocusKeyboardTarget(&target, &FocusParams {
             selection_behavior: SelectionBehaviorOnFocus::kReset,
-            r#type: if interaction_default::core::page::focusgroup_controller_utils::IsDirectionForward(direction) { interaction_default::public::mojom::input::focus_type::FocusType::kForward } else { interaction_default::public::mojom::input::focus_type::FocusType::kBackward },
+            r#type: if interaction_focus::core::page::focusgroup_controller_utils::IsDirectionForward(direction) { interaction_default::public::mojom::input::focus_type::FocusType::kForward } else { interaction_default::public::mojom::input::focus_type::FocusType::kBackward },
             ..Default::default()
         });
     }

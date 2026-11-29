@@ -12,11 +12,12 @@ use crate::{
 use dom::UserInteractionState;
 use interaction_editing::core::editing::frame_selection::{RevealExtentOption, SelectionAlignment};
 use interaction_editing::core::editing::set_selection_options::SetSelectionOptions;
-use interaction_default::{
+use interaction_default::core::dom::element::{self, ElementSelectionOnFocus};
+use interaction_focus::{
     core::{
         dom::{
             document_focus::{self, DocumentFocusElement, DocumentFocusOwner},
-            element::{self, ElementSelectionOnFocus, SelectionBehaviorOnFocus},
+            element::SelectionBehaviorOnFocus,
             focus_params::{FocusParams, FocusTrigger},
         },
         page::focus_controller::FocusDispatchScope,
@@ -25,6 +26,13 @@ use interaction_default::{
 };
 use layout::editing::DOMSelection;
 use std::{cell::RefCell, rc::Rc};
+
+// Element::SetFocused / SetHasFocusWithinUpToAncestor are FocusUnit code over
+// the live DOM (interaction_focus core/dom/element.rs).
+pub use interaction_focus::core::dom::element::FocusWithinSnapUpdate;
+pub(crate) use interaction_focus::core::dom::element::{
+    StoreElementFocusedState, StoreFocusWithinUpToAncestor,
+};
 
 pub use super::page_editing_visible_position::{
     BeginDisplayLockForcedSelectionForFocus, CaretBoundsForSelectionForFocus,
@@ -44,9 +52,9 @@ pub trait DocumentFocusLifecycle {
         &self,
         _node: u64,
     ) -> Option<(
-        Rc<interaction_default::core::page::focus_controller::FocusController>,
-        interaction_default::core::page::focus_controller::FocusFrameRef,
-        interaction_default::core::page::focus_controller::FocusElementRef,
+        Rc<interaction_focus::core::page::focus_controller::FocusController>,
+        interaction_focus::core::page::focus_controller::FocusFrameRef,
+        interaction_focus::core::page::focus_controller::FocusElementRef,
     )> {
         None
     }
@@ -73,15 +81,6 @@ pub trait DocumentFocusLifecycle {
     );
 }
 
-/// Element::SetHasFocusWithinUpToAncestor's two source traversals expressed as
-/// stable DOM identities. `editing_fact_nodes` receive the new focus-within
-/// input; `snap_container_candidates` continue past the common ancestor so an
-/// unchanged outer snap container still refreshes its descendant focus data.
-pub struct FocusWithinSnapUpdate {
-    pub editing_fact_nodes: Vec<u64>,
-    pub snap_container_candidates: Vec<u64>,
-}
-
 /// The same live Layout and document lifecycle owners are shared by every
 /// focus entry point, including listener reentry and scoped keyboard dispatch.
 pub struct DocumentFocusServices {
@@ -103,76 +102,6 @@ pub(crate) fn SetSequentialFocusNavigationStartingPoint(
     document.SetSequentialFocusNavigationStartingPoint(node);
 }
 
-pub(crate) fn StoreElementFocusedState(
-    document: &InteractionDocument,
-    state: &Rc<RefCell<UserInteractionState>>,
-    id: u64,
-    focused: bool,
-) {
-    {
-        let mut owner = document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        if let Some(index) = document.FindNodeById(id) {
-            if document.IsElementFocused(index) != focused {
-                document.StoreElementFocused(index, focused);
-                document
-                    .InvalidateFocusPseudo(index, dom::style_state::UserActionPseudoState::Focus);
-                document.InvalidateFocusPseudo(
-                    index,
-                    dom::style_state::UserActionPseudoState::FocusVisible,
-                );
-            }
-            // HTMLInputElement::SetFocused updates the group's retained slot
-            // after HTMLElement has stored its focused user-action flag.
-            if focused {
-                document.UpdateRadioLastFocusedState(index);
-            }
-        }
-    }
-    if !focused {
-        let mut state = state.borrow_mut();
-        if state.focus_visible_node_id == Some(id) {
-            state.focus_visible_node_id = None;
-        }
-    }
-}
-
-pub(crate) fn StoreFocusWithinUpToAncestor(
-    document: &InteractionDocument,
-    id: u64,
-    focused: bool,
-    stop_id: Option<u64>,
-    search_snap_containers: bool,
-) -> FocusWithinSnapUpdate {
-    let mut owner = document.borrow_mut();
-    let document = owner.GetDocumentMut();
-    let mut current = document.FindNodeById(id);
-    let mut reached_ancestor = false;
-    let mut update = FocusWithinSnapUpdate {
-        editing_fact_nodes: Vec::new(),
-        snap_container_candidates: Vec::new(),
-    };
-    while let Some(index) = current.filter(|_| search_snap_containers || !reached_ancestor) {
-        let current_id = document.Node(index).Id();
-        if !reached_ancestor && Some(current_id) != stop_id {
-            if document.HasElementFocusWithin(index) != focused {
-                document.StoreElementFocusWithin(index, focused);
-                document.InvalidateFocusPseudo(
-                    index,
-                    dom::style_state::UserActionPseudoState::FocusWithin,
-                );
-            }
-            update.editing_fact_nodes.push(current_id);
-        }
-        if current_id != id && search_snap_containers {
-            update.snap_container_candidates.push(current_id);
-        }
-        reached_ancestor |= Some(current_id) == stop_id;
-        current = document.UserActionElementParent(index);
-    }
-    update
-}
-
 #[derive(Clone)]
 pub struct FocusController<'a> {
     document: InteractionDocument,
@@ -180,7 +109,7 @@ pub struct FocusController<'a> {
     editor: Rc<PageEditingOwners>,
     dispatch: Option<SyntheticEventDispatcher<'a>>,
     focus_dispatch:
-        Option<Rc<dyn interaction_default::core::page::focus_controller::FocusEventDispatch + 'a>>,
+        Option<Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a>>,
     default_action_state: Rc<crate::input_type::DefaultActionState>,
     services: Rc<DocumentFocusServices>,
 }
@@ -268,13 +197,7 @@ impl DocumentFocusElement for FocusElementIdentity {
         self.id == other.id && Rc::ptr_eq(&self.state, &other.state)
     }
     fn IsRootEditableElement(&self) -> bool {
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        foundation::editable::IsRootEditableElement(
-            &dom::persistent_document::DOMEditableFacts(document),
-            self.id,
-            foundation::editable::EditableFeatures::default(),
-        )
+        interaction_focus::core::dom::element::IsRootEditableElement(&self.document, self.id)
     }
     fn SetFocused(&self, focused: bool, _: FocusType) {
         StoreElementFocusedState(&self.document, &self.state, self.id, focused)
@@ -320,7 +243,7 @@ impl<'a> FocusController<'a> {
     pub(crate) fn WithFocusDispatch(
         mut self,
         dispatch: Rc<
-            dyn interaction_default::core::page::focus_controller::FocusEventDispatch + 'a,
+            dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a,
         >,
     ) -> Self {
         self.focus_dispatch = Some(dispatch);

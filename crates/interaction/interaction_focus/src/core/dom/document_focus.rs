@@ -19,17 +19,17 @@ pub trait DocumentFocusElement: Clone {
 }
 impl DocumentFocusElement for FocusElementRef {
     fn Same(&self, other: &Self) -> bool {
-        std::rc::Rc::ptr_eq(self, other)
+        self == other
     }
     fn IsRootEditableElement(&self) -> bool {
-        self.as_ref().IsRootEditableElement()
+        super::element::Element::IsRootEditableElement(self)
     }
     fn SetFocused(
         &self,
         focused: bool,
         focus_type: crate::public::mojom::input::focus_type::FocusType,
     ) {
-        self.as_ref().SetFocused(focused, focus_type);
+        super::element::Element::SetFocused(self, focused, focus_type);
     }
 }
 

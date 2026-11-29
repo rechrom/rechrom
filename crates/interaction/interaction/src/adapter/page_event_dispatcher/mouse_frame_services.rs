@@ -5,7 +5,7 @@ use crate::adapter::{
     page_pointer_hit_test::PagePointerGeometry, source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::mouse_event_manager::{MouseDragSourceResetPort, MouseEventManager};
-use interaction_default::core::page::focus_controller::FocusDispatchScope;
+use interaction_focus::core::page::focus_controller::FocusDispatchScope;
 
 pub(crate) struct PageGestureMouseFrameServices<'a, 'listener, 'frame> {
     pub(crate) dispatcher: &'a EventDispatcher<'listener, 'frame>,

@@ -9,13 +9,13 @@ use interaction_default::core::html::closewatcher::close_watcher::{
 };
 use interaction_default::core::{
     dom::element_interest::{self, InterestEnvironment},
-    dom::focus_delegate::{self, FocusDelegateEnvironment},
     html::dialog_lifecycle::{self, DialogLifecycleEnvironment},
     html::menu_safe_triangle::{self, MenuSafeTriangleEnvironment, TriangleFacts},
     html::pointer_light_dismiss::{self, LightDismissEnvironment},
     html::popover_lifecycle::{self, PopoverLifecycleEnvironment},
     loader::anchor_element_interaction_tracker::AnchorElementInteractionTracker,
 };
+use interaction_focus::core::dom::focus_delegate::{self, FocusDelegateEnvironment};
 use interaction_event_dispatch::core::dom::events::event_init::EventInit;
 use interaction_event_dispatch::core::events::interest_event::InterestEvent;
 use interaction_event_dispatch::core::events::toggle_event::ToggleEvent;
@@ -502,17 +502,17 @@ impl Effects<'_, '_, '_> {
     fn Focus(&self, node: u64, prevent_scroll: bool) {
         self.FocusWithSelection(
             node,
-            interaction_default::core::dom::element::SelectionBehaviorOnFocus::kRestore,
+            interaction_focus::core::dom::element::SelectionBehaviorOnFocus::kRestore,
             prevent_scroll,
         );
     }
     fn FocusWithSelection(
         &self,
         node: u64,
-        selection_behavior: interaction_default::core::dom::element::SelectionBehaviorOnFocus,
+        selection_behavior: interaction_focus::core::dom::element::SelectionBehaviorOnFocus,
         prevent_scroll: bool,
     ) {
-        use interaction_default::{
+        use interaction_focus::{
             core::{dom::focus_params::FocusParams, page::focus_controller::FocusDispatchScope},
             public::mojom::input::focus_type::FocusType,
         };
@@ -1093,7 +1093,7 @@ impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
         Effects::Focus(self, node, false);
     }
     fn ClearFocusedElement(&self) {
-        use interaction_default::core::page::focus_controller::FocusDispatchScope;
+        use interaction_focus::core::page::focus_controller::FocusDispatchScope;
         self.dispatcher
             .Context()
             .focus_controller
@@ -1296,7 +1296,7 @@ impl DialogLifecycleEnvironment for Effects<'_, '_, '_> {
     fn Focus(&self, node: u64) {
         self.FocusWithSelection(
             node,
-            interaction_default::core::dom::element::SelectionBehaviorOnFocus::kNone,
+            interaction_focus::core::dom::element::SelectionBehaviorOnFocus::kNone,
             true,
         );
     }

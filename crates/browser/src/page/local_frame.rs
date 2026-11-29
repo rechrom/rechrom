@@ -1119,7 +1119,7 @@ impl LocalFrameDomain {
     /// The Page's FocusController, owned by the interaction engine's FocusUnit.
     pub(super) fn FocusControllerOwner(
         &self,
-    ) -> Option<Rc<interaction::default::core::page::focus_controller::FocusController>> {
+    ) -> Option<Rc<interaction::focus::core::page::focus_controller::FocusController>> {
         self.page.upgrade()?.interaction_engine.Focus().Controller()
     }
 }

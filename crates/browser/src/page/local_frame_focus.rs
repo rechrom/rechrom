@@ -12,7 +12,7 @@ use interaction::adapter::{
         FocusNavigationFrameTree, FocusNavigationLayout,
     },
 };
-use interaction::default::core::page::focus_controller::{
+use interaction::focus::core::page::focus_controller::{
     FocusController, FocusDispatchScope, FocusDocumentRef, FocusElementRef, FocusFrame,
     FocusFrameRef,
 };

@@ -230,6 +230,7 @@ const ENGINES: &[Engine] = &[
             "interaction_hit_testing",
             "interaction_event_dispatch",
             "interaction_editing",
+            "interaction_focus",
             "interaction_default",
             "interaction_scrolling",
             "interaction_output",

@@ -684,7 +684,7 @@ impl<'a> Interaction<'a> {
         frame: Rc<dyn super::page_focus_navigation::FocusNavigationFramePort>,
         lifecycle: Rc<dyn super::page_focus_controller::DocumentFocusLifecycle>,
         policy: super::page_focus_navigation::FocusNavigationPolicy,
-        effects: interaction_default::core::page::focus_controller::FocusEffectEmitter,
+        effects: interaction_focus::core::page::focus_controller::FocusEffectEmitter,
     ) -> bool {
         let Some(dispatch_state) = self.units.event_dispatch.dispatch_state.borrow().as_ref().cloned() else {
             return false;
@@ -751,18 +751,18 @@ impl<'a> Interaction<'a> {
     }
     pub fn FocusFrameOwner(
         &self,
-    ) -> Option<interaction_default::core::page::focus_controller::FocusFrameRef> {
+    ) -> Option<interaction_focus::core::page::focus_controller::FocusFrameRef> {
         Some(self.units.focus.focus_navigation.borrow().as_ref()?.Frame())
     }
     pub fn FocusLocalFrameEvents(
         &self,
-    ) -> Option<interaction_default::core::page::focus_controller::FocusFrameRef> {
+    ) -> Option<interaction_focus::core::page::focus_controller::FocusFrameRef> {
         Some(self.units.focus.focus_navigation.borrow().as_ref()?.LocalFrameEvents())
     }
     pub fn FocusElementOwner(
         &self,
         node: u64,
-    ) -> Option<interaction_default::core::page::focus_controller::FocusElementRef> {
+    ) -> Option<interaction_focus::core::page::focus_controller::FocusElementRef> {
         self.units.focus.focus_navigation.borrow().as_ref()?.Element(node)
     }
     pub fn DocumentActiveElementNode(&self) -> Option<u64> {
@@ -820,7 +820,7 @@ impl<'a> Interaction<'a> {
     }
     pub fn FocusControllerOwner(
         &self,
-    ) -> Option<Rc<interaction_default::core::page::focus_controller::FocusController>> {
+    ) -> Option<Rc<interaction_focus::core::page::focus_controller::FocusController>> {
         Some(self.units.focus.focus_navigation.borrow().as_ref()?.ControllerOwner())
     }
     /// The same retained FrameSelection that handles focus, editing and
@@ -1306,7 +1306,7 @@ impl<'a> Interaction<'a> {
             return;
         };
         let dispatcher = self.Dispatcher(document, None);
-        let scope = interaction_default::core::page::focus_controller::FocusDispatchScope {
+        let scope = interaction_focus::core::page::focus_controller::FocusDispatchScope {
             focus_events: Some(&dispatcher),
             ..Default::default()
         };
@@ -1907,7 +1907,7 @@ struct FocusDocumentEvents {
 impl super::page_focus_navigation::FocusDocumentEventTarget for FocusDocumentEvents {
     fn FocusEvents(
         &self,
-    ) -> Rc<dyn interaction_default::core::page::focus_controller::FocusEventDispatch> {
+    ) -> Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch> {
         Rc::new(self.engine.Dispatcher(&self.document, None))
     }
     fn Dispatch(

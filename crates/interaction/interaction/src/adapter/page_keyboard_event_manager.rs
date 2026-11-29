@@ -17,7 +17,7 @@ mod editing_keyboard;
 mod keycodes;
 
 use dom::UserInteractionState;
-use interaction_default::core::dom::focus_params::FocusParams;
+use interaction_focus::core::dom::focus_params::FocusParams;
 use interaction_event_dispatch::core::{
     dom::events::{
         event::{EventRef, EventTargetRef},
@@ -504,7 +504,7 @@ impl<'scope> KeyboardPage<'scope> for PageKeyboardPage {
         &self,
         focus_type: interaction_default::public::mojom::input::focus_type::FocusType,
         capabilities: InputDeviceCapabilitiesRef,
-        scope: &interaction_default::core::page::focus_controller::FocusDispatchScope<'_>,
+        scope: &interaction_focus::core::page::focus_controller::FocusDispatchScope<'_>,
     ) -> bool {
         self.focus
             .as_ref()
@@ -690,7 +690,7 @@ impl<'listener: 'frame, 'frame> crate::core::input::event_handler::EventHandlerK
                 manager.DefaultKeyboardEventHandlerWithFocusScope(
                     event,
                     possible.as_deref(),
-                    &interaction_default::core::page::focus_controller::FocusDispatchScope {
+                    &interaction_focus::core::page::focus_controller::FocusDispatchScope {
                         focus_events: Some(&dispatcher),
                         ..Default::default()
                     },
@@ -713,7 +713,7 @@ impl<'listener: 'frame, 'frame> crate::core::input::event_handler::EventHandlerK
         self.manager.DefaultKeyboardEventHandlerWithFocusScope(
             event,
             possible.as_deref(),
-            &interaction_default::core::page::focus_controller::FocusDispatchScope {
+            &interaction_focus::core::page::focus_controller::FocusDispatchScope {
                 focus_events: Some(&self.dispatcher),
                 ..Default::default()
             },
@@ -722,7 +722,7 @@ impl<'listener: 'frame, 'frame> crate::core::input::event_handler::EventHandlerK
     fn DefaultTabEventHandler(&self, event: &KeyboardEventRef) -> bool {
         self.manager.DefaultTabEventHandlerWithFocusScope(
             event,
-            &interaction_default::core::page::focus_controller::FocusDispatchScope {
+            &interaction_focus::core::page::focus_controller::FocusDispatchScope {
                 focus_events: Some(&self.dispatcher),
                 ..Default::default()
             },
@@ -786,7 +786,7 @@ pub(crate) fn DispatchPageKeyboardEvent<'listener: 'frame, 'frame>(
         default_manager.DefaultKeyboardEventHandlerWithFocusScope(
             event,
             possible.as_deref(),
-            &interaction_default::core::page::focus_controller::FocusDispatchScope {
+            &interaction_focus::core::page::focus_controller::FocusDispatchScope {
                 focus_events: Some(&focus_dispatcher),
                 ..Default::default()
             },

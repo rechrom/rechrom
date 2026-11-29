@@ -144,7 +144,7 @@ pub(super) fn InstallRootDocumentInteraction(
     );
     select_control_host::ResidentSelectControlHost::Root(&state, &interaction);
     let focus_effect_state = Rc::downgrade(&state);
-    let focus_effects: interaction::default::core::page::focus_controller::FocusEffectEmitter =
+    let focus_effects: interaction::focus::core::page::focus_controller::FocusEffectEmitter =
         Rc::new(move |_effect| {
             if let Some(state) = focus_effect_state.upgrade() {
                 // FocusController's current emitted effect is active-state
