@@ -201,14 +201,19 @@ impl PageInteraction {
         bindings: &Rc<RefCell<DOMJavaScriptBindings>>,
         state: Rc<RefCell<UserInteractionState>>,
     ) -> Self {
-        Self::InstallWithEmitter(
-            document,
+        let services = Self::InstallWithEmitter(
+            document.clone(),
             bindings,
             state,
             None,
             Rc::new(Default::default()),
             Rc::new(MonotonicEventClock),
-        )
+        );
+        // No InteractionEngine owns a standalone Interaction, so it binds
+        // its Document itself; a Page frame's engine does this
+        // (InteractionEngine::DidBindDocument).
+        services.engine.BindDocumentInputLifecycle(&document);
+        services
     }
 
     pub(crate) fn InstallWithEmitter(
@@ -272,11 +277,11 @@ impl PageInteraction {
             .map_or((None, None), |(engine, controller)| {
                 (Some(engine), Some(controller))
             });
-        // A retained LocalFrame Interaction was already bound to this exact
-        // Document by its frame owner (InstallFrameInteraction), together with
-        // its focus navigation. Binding the input lifecycle again here would
-        // treat the same Document as a replacement and drop those services.
-        let bound_by_frame_owner = retained_engine.is_some();
+        // The Document bind is not done here: a Page frame's InteractionEngine
+        // fans it out (InteractionEngine::DidBindDocument, from
+        // InstallRootDocumentInteraction or InstallFrameInteraction), and the
+        // standalone `Install` binds its own. Binding again here would treat
+        // the same Document as a replacement and drop its focus services.
         let engine = retained_engine.unwrap_or_else(|| {
             Interaction::WithSelectionState(
                 Rc::new(move |mutation| {
@@ -326,9 +331,6 @@ impl PageInteraction {
         // from the call-scoped JavaScript listener dispatcher. Boundary event
         // phases re-query it after synchronous listener mutation.
         engine.SetEventListenerInterest(Some(Rc::new(bindings.borrow().EventListenerInterest())));
-        if !bound_by_frame_owner {
-            engine.BindDocumentInputLifecycle(&document);
-        }
         let selection_read_engine = engine.clone();
         let selection_read_document = document.clone();
         let selection_write_engine = engine.clone();

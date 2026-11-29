@@ -100,7 +100,16 @@ pub(super) fn InstallRootDocumentInteraction(
         interaction
             .FormControlState()
             .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
-        interaction.BindDocumentInputLifecycle(&state.document.Handle());
+        // LocalFrame::DidAttachDocument: the engine fans the new Document out
+        // to every unit before anything binds over it. A Window's Interaction
+        // was attached and bound when its script owners were created.
+        let domain = state.local_frames.get().expect("native FrameTree");
+        state
+            .interaction_engine
+            .AttachFrame(domain.root, interaction.clone());
+        state
+            .interaction_engine
+            .DidBindDocument(domain.root, true, &state.document.Handle());
         interaction
     };
     interaction.BindWindowPerformance(state.window_performance_timing.EventTimingSource());
@@ -173,12 +182,6 @@ pub(super) fn InstallRootDocumentInteraction(
     if let Some(controller) = interaction.FocusControllerOwner() {
         let domain = state.local_frames.get().expect("native FrameTree");
         controller.SetFocusedFrame(domain.FocusFrame(domain.root), false);
-    }
-    {
-        let domain = state.local_frames.get().expect("native FrameTree");
-        state
-            .interaction_engine
-            .AttachFrame(domain.root, interaction.clone());
     }
     {
         let domain = state.local_frames.get().expect("native FrameTree");

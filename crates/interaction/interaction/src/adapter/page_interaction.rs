@@ -85,8 +85,26 @@ impl<'listener> Interaction<'listener> {
     pub fn NativeFrameSource(&self) -> Option<Rc<PageEventHandlerSource>> {
         self.source.borrow().clone()
     }
+    /// The document bind of an `Interaction` that no `InteractionEngine`
+    /// owns (the standalone `browser::interaction_services::PageInteraction::
+    /// Install`): the same unit steps, in the same order, as
+    /// `InteractionEngine::DidBindDocument`. A Page frame never calls this;
+    /// its engine fans the bind out.
     pub fn BindDocumentInputLifecycle(&self, document: &InteractionDocument) {
-        self.stages.BindDocumentInputLifecycle(document);
+        self.stages.FrameEditing().DidBindDocument();
+        self.ClearEventHandler();
+        self.stages.ClearRetainedWheelTarget();
+        self.stages.DidBindDocumentFocus();
+        self.stages.BindDocumentDefaultActions(document);
+        self.stages.BindDocumentOutput(document);
+        self.stages.ObserveDocument(document);
+    }
+
+    /// ◆ EventHandlingUnit's part of a document bind: EventHandler::Clear
+    /// (event_handler.cc:327-347), including its hover, cursor-update and
+    /// active-interval timers (event_handler.cc:328-330).
+    pub(crate) fn ClearEventHandler(&self) {
+        self.stages.ClearEventHandler();
         let source = self.source.borrow().clone();
         if let Some(source) = source {
             source.nodes.borrow_mut().take();

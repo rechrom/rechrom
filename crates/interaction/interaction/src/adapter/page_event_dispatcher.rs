@@ -600,15 +600,15 @@ impl crate::core::input::mouse_event_manager::MouseRemovalNodeRelations
     }
 }
 
-struct PageNodeRemovalObserver {
+/// ◇ SynchronousMutationObserver of one frame's Document
+/// (core/dom/synchronous_mutation_observer.h): the Document's removal
+/// notifications fan out to the frame's units in Chromium's order. The frame
+/// owns the observer (`FrameEventDispatch::node_removal_observer`); the
+/// observer reaches the frame's units weakly, so neither keeps the other
+/// alive.
+struct FrameDocumentObserver {
     targets: Rc<DomEventTargets>,
-    mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
-    pointer: Rc<crate::core::input::pointer_event_manager::MousePointerEventManager>,
-    wheel: Rc<
-        RefCell<
-            Option<Rc<interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting>>,
-        >,
-    >,
+    units: std::rc::Weak<super::interaction::FrameUnits>,
 }
 
 struct PageBoundaryAncestorChain(Vec<EventTargetRef>);
@@ -916,8 +916,17 @@ impl crate::core::input::pointer_event_manager::MousePointerEventDispatchPort
     }
 }
 
-impl dom::node_removal_observer::DocumentNodeRemovalObserver for PageNodeRemovalObserver {
+impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentObserver {
+    // Document::NodeWillBeRemoved, document.cc:6431-6478. The DOM calls this
+    // after Range's fixup (document.cc:6455-6457) for the connected subtree
+    // root; the frame's part runs in the source's order:
+    // frame->Selection().NodeWillBeRemoved (document.cc:6461), then
+    // frame->GetEventHandler().NodeWillBeRemoved (document.cc:6462-6464,
+    // event_handler.h:92-95: MouseEventManager, then PointerEventManager).
     fn NodeWillBeRemoved(&self, document: &dom::Document, node: usize) {
+        let Some(units) = self.units.upgrade() else {
+            return;
+        };
         let Some(target) = self
             .targets
             .TargetFromBorrowedDocument(document, document.Node(node).Id())
@@ -928,30 +937,46 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for PageNodeRemoval
             document,
             targets: &self.targets,
         };
-        crate::core::input::mouse_event_manager::MouseEventManager::WithState(self.mouse.clone())
-            .NodeWillBeRemovedWithRelations(
-                &relations,
-                foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
-                &target,
-            );
-        self.pointer.NodeWillBeRemovedWithRelations(
+        // ◆ EditingUnit: FrameSelection::NodeWillBeRemoved
+        // (frame_selection.cc:537-553) has no translated body yet; the
+        // selection's DOM boundaries are moved by the Range fixup above.
+        // ◆ EventHandlingUnit: EventHandler::NodeWillBeRemoved.
+        let source_input = &units.event_handling.source_input;
+        crate::core::input::mouse_event_manager::MouseEventManager::WithState(
+            source_input.mouse.clone(),
+        )
+        .NodeWillBeRemovedWithRelations(
             &relations,
             foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
             &target,
         );
-        if let Some(wheel) = self.wheel.borrow().as_ref() {
-            wheel.WheelElementRemoved(Some(&target));
-        }
+        source_input.pointer.NodeWillBeRemovedWithRelations(
+            &relations,
+            foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
+            &target,
+        );
     }
 
+    // Element::RemovedFrom → EventHandler::ElementRemoved
+    // (event_handler.cc:1642-1648), for every removed element of the subtree:
+    // PointerEventManager first (the DOM does not call this during a
+    // state-preserving atomic move), then the ◆ ScrollingUnit's
+    // MouseWheelEventManager drops a wheel latch on the element.
     fn ElementRemoved(&self, document: &dom::Document, node: usize) {
+        let Some(units) = self.units.upgrade() else {
+            return;
+        };
         let Some(target) = self
             .targets
             .TargetFromBorrowedDocument(document, document.Node(node).Id())
         else {
             return;
         };
-        self.pointer.ElementRemoved(&target);
+        units.event_handling.source_input.pointer.ElementRemoved(&target);
+        let wheel = units.scrolling.native_wheel.borrow().clone();
+        if let Some(wheel) = wheel {
+            wheel.WheelElementRemoved(Some(&target));
+        }
     }
 }
 
@@ -1021,23 +1046,14 @@ impl PageDispatchState {
         self.targets.clone()
     }
 
-    pub(crate) fn NodeRemovalObserver(
+    /// The frame's ◇ SynchronousMutationObserver for this Document.
+    pub(crate) fn DocumentObserver(
         &self,
-        mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
-        pointer: Rc<crate::core::input::pointer_event_manager::MousePointerEventManager>,
-        wheel: Rc<
-            RefCell<
-                Option<
-                    Rc<interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting>,
-                >,
-            >,
-        >,
+        units: Rc<super::interaction::FrameUnits>,
     ) -> Rc<dyn dom::node_removal_observer::DocumentNodeRemovalObserver> {
-        Rc::new(PageNodeRemovalObserver {
+        Rc::new(FrameDocumentObserver {
             targets: self.targets.clone(),
-            mouse,
-            pointer,
-            wheel,
+            units: Rc::downgrade(&units),
         })
     }
 
