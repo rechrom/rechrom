@@ -184,8 +184,19 @@ fields: `r#type`, `target_node_id`, `default_handled`, `button`, `key`, ...)
 with the real event in its `canonical` field. Every dispatch projects one
 into the other (`AttachPath`, `EventDispatcherProjection`), and the default
 actions and the facade's InputType implementations read the copy. It is a
-parallel model: C3b and C6b move its readers onto the translated `Event` and
-delete it.
+parallel model. Dispatch is driven by it today: `EventProjection::new` builds
+the Blink event from its fields, and `SyncTo` / `Apply` / `Finish` copy state
+back and forth. The removal, in order:
+
+1. Readers to native: default actions, the facade InputTypes, validation and
+   editing read and write the translated `Event` (type, trusted,
+   defaultPrevented / DefaultHandled, button, key, modifiers, target) through
+   accessors over the live object, never a copy.
+2. Drop the projections: with no reader left, `SyncTo`, `Apply`, `Finish`
+   and `BindingEvent` go.
+3. What remains is a creation request (type, init flags, button, modifiers,
+   key, related target) that `EventProjection::new` turns into the Blink event
+   once: rename it `SyntheticEventInit` and strip the read-back fields.
 
 ### E1 for the structural phase (A–C "a" steps)
 
