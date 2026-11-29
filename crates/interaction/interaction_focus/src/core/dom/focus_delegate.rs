@@ -4,7 +4,10 @@
 // html_dialog_element.cc:58-111,672-705.
 // Traversal operations borrow the existing DOM/flat-tree owner one node at a
 // time. These routines never retain a copied subtree or computed style.
-pub trait FocusDelegateEnvironment {
+/// The DOM / flat-tree and focusability reads of the focus-delegate lookups
+/// (Element::GetFocusableArea / GetFocusDelegate, ContainerNode::
+/// GetAutofocusDelegate).
+pub trait FocusDelegateTree {
     fn ShadowRoot(&self, node: u64) -> Option<u64>;
     fn ShadowRootIsUserAgent(&self, root: u64) -> bool;
     fn DelegatesFocus(&self, node: u64) -> bool;
@@ -18,6 +21,9 @@ pub trait FocusDelegateEnvironment {
     fn IsAutofocusable(&self, node: u64) -> bool;
     fn IsFocusable(&self, node: u64) -> bool;
     fn AdjustedTabIndex(&self, node: u64) -> i32;
+}
+/// The dialog focus steps' writes over the same tree.
+pub trait FocusDelegateEnvironment: FocusDelegateTree {
     fn Connected(&self, node: u64) -> bool;
     fn SetPreviousFocus(&self, dialog: u64, focused: Option<u64>);
     fn Focus(&self, node: u64);
@@ -27,7 +33,7 @@ pub trait FocusDelegateEnvironment {
 }
 
 // Source: element.cc:8345-8370.
-pub fn GetFocusableArea<E: FocusDelegateEnvironment + ?Sized>(
+pub fn GetFocusableArea<E: FocusDelegateTree + ?Sized>(
     e: &E,
     node: u64,
     in_descendant_traversal: bool,
@@ -45,7 +51,7 @@ pub fn GetFocusableArea<E: FocusDelegateEnvironment + ?Sized>(
 }
 
 // Source: container_node.cc:1873-1901.
-pub fn GetAutofocusDelegate<E: FocusDelegateEnvironment + ?Sized>(e: &E, root: u64) -> Option<u64> {
+pub fn GetAutofocusDelegate<E: FocusDelegateTree + ?Sized>(e: &E, root: u64) -> Option<u64> {
     let mut element = e.NextElement(root, None);
     while let Some(node) = element {
         if e.IsAutofocusable(node) {
@@ -65,7 +71,7 @@ pub fn GetAutofocusDelegate<E: FocusDelegateEnvironment + ?Sized>(e: &E, root: u
 
 // Source: element.cc:8372-8403. The parameter participates in the source
 // virtual call chain; the current source body forwards it only recursively.
-pub fn GetFocusDelegate<E: FocusDelegateEnvironment + ?Sized>(
+pub fn GetFocusDelegate<E: FocusDelegateTree + ?Sized>(
     e: &E,
     node: u64,
     _in_descendant_traversal: bool,

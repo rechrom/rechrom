@@ -335,19 +335,17 @@ impl MouseEventManagerFrame for InputCall<'_, '_> {
         run: &mut dyn FnMut(&MouseFocusPorts<'_>, &dyn MouseFocusHitTest),
     ) {
         self.Run((), || {
-            if self.dispatcher.units.focus.focus_navigation.borrow().is_none() {
-                return Err(PointerInputError::SourceLeaf(
-                    "FocusController LocalFrame owner",
-                ));
-            }
+            let navigation = self.dispatcher.units.focus.focus_navigation.borrow().clone().ok_or(
+                PointerInputError::SourceLeaf("FocusController LocalFrame owner"),
+            )?;
             let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
                 self.dispatcher.document.clone(),
                 self.dispatcher.targets.clone(),
-                self.dispatcher.units.state.clone(),
                 self.dispatcher.units.editing.editor.clone(),
                 self.dispatcher.units.editing.selections.clone(),
                 self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone(),
                 self.dispatcher.focus_services.clone(),
+                navigation,
                 Rc::new(|| {
                     if let Err(error) = self.dispatcher.FocusNativeDocumentView() {
                         self.Fault(error);

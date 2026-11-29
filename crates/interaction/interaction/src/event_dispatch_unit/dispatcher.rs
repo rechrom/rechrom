@@ -2192,15 +2192,20 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         frame_view_scrollbar: bool,
     ) -> interaction_event_dispatch::core::input::event_handling_util::WebInputEventResult {
         let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
+        let navigation = self.units.focus.focus_navigation.borrow().clone().unwrap_or_else(|| {
+            std::panic::panic_any(crate::native_interaction::InteractionError::SourceInput(
+                "FocusController LocalFrame owner".into(),
+            ))
+        });
         let focus_dispatcher = self.clone();
         let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
             self.document.clone(),
             self.targets.clone(),
-            self.units.state.clone(),
             self.units.editing.editor.clone(),
             self.units.editing.selections.clone(),
             frame,
             self.focus_services.clone(),
+            navigation,
             Rc::new(move || {
                 focus_dispatcher
                     .FocusNativeDocumentView()
