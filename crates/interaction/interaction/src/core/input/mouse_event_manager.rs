@@ -112,6 +112,26 @@ pub trait MouseRemovalNodeRelations {
     ) -> bool;
 }
 
+/// The frame Document's own Node relations, read on its live Document.
+impl MouseRemovalNodeRelations for DomEventTargets {
+    fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
+        DomEventTargets::ParentNode(self, node)
+    }
+    fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
+        DomEventTargets::ParentOrShadowHostElement(self, node)
+    }
+    fn IsElement(&self, node: &EventTargetRef) -> bool {
+        DomEventTargets::IsElement(self, node)
+    }
+    fn IsShadowIncludingInclusiveAncestorOf(
+        &self,
+        ancestor: &EventTargetRef,
+        node: &EventTargetRef,
+    ) -> bool {
+        DomEventTargets::IsShadowIncludingInclusiveAncestorOf(self, ancestor, node)
+    }
+}
+
 impl<T: MouseNodeRelations + ?Sized> MouseRemovalNodeRelations for T {
     fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
         MouseNodeRelations::ParentNode(self, node)

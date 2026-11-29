@@ -64,9 +64,6 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     fn HasActiveElement(&self) -> bool {
         LocalFrameDOMDispatch::HasActiveElement(&self.dispatcher)
     }
-    fn NodeRelations(&self) -> &dyn crate::core::input::mouse_event_manager::MouseRemovalNodeRelations {
-        &self.dispatcher
-    }
     fn HasFrame(&self) -> bool {
         LocalFrameDOMDispatch::HasFrame(&self.dispatcher)
     }

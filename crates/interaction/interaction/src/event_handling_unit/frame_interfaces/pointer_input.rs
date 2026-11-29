@@ -16,7 +16,6 @@ use crate::core::input::{
         PointerEventFeatures, PointerEventManager, PointerEventTarget, PointerMouseManager,
         PointerPanAction, PointerResizeArea, PointerTouchAction,
     },
-    mouse_event_manager::MouseRemovalNodeRelations as NodeRelations,
     touch_event_manager::{TouchEventEnvironment, TouchEventManager},
 };
 use foundation::{LayoutUnit, PhysicalOffset, PhysicalSize};
@@ -203,24 +202,24 @@ impl PointerEventDOMPort for PagePointerContext<'_, '_, '_> {
     fn HasEventListeners(&self, target: &EventTargetRef, name: &str) -> bool {
         self.dispatcher.HasEventListeners(target, name)
     }
-    // The frame Document's tree relations (LocalFrameDOMDispatch::
-    // NodeRelations: Node::parentNode, ParentOrShadowHostElement,
+    // The frame Document's tree relations, read on its live Document
+    // (Node::parentNode, ParentOrShadowHostElement,
     // IsShadowIncludingInclusiveAncestorOf, IsElement).
     fn IsElement(&self, node: &EventTargetRef) -> bool {
-        NodeRelations::IsElement(self.dispatcher, node)
+        self.dispatcher.targets.IsElement(node)
     }
     fn ParentNode(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
-        NodeRelations::ParentNode(self.dispatcher, node)
+        self.dispatcher.targets.ParentNode(node)
     }
     fn ParentOrShadowHostElement(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
-        NodeRelations::ParentOrShadowHostElement(self.dispatcher, node)
+        self.dispatcher.targets.ParentOrShadowHostElement(node)
     }
     fn IsShadowIncludingInclusiveAncestorOf(
         &self,
         a: &EventTargetRef,
         node: &EventTargetRef,
     ) -> bool {
-        NodeRelations::IsShadowIncludingInclusiveAncestorOf(self.dispatcher, a, node)
+        self.dispatcher.targets.IsShadowIncludingInclusiveAncestorOf(a, node)
     }
     fn OwnerDocument(&self, node: &EventTargetRef) -> EventTargetRef {
         self.dispatcher

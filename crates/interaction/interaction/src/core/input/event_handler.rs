@@ -945,10 +945,6 @@ pub trait LocalFrameDOMDispatch {
     fn HoverElement(&self) -> Option<NodeRef>;
     /// Document::GetActiveElement() is not null (document.h active_element_).
     fn HasActiveElement(&self) -> bool;
-    /// The Document's tree relations (Node::parentNode,
-    /// ParentOrShadowHostElement, IsShadowIncludingInclusiveAncestorOf) over
-    /// the EventTargets the managers retain.
-    fn NodeRelations(&self) -> &dyn super::mouse_event_manager::MouseRemovalNodeRelations;
     /// The Document has a frame (document.h frame_).
     fn HasFrame(&self) -> bool;
     /// The Document's own part of Document::UpdateHoverActiveState

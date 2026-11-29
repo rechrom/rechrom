@@ -341,6 +341,11 @@ impl DomEventTargets {
         Some(self.target(identity.owner, id))
     }
 
+    /// Node::parentNode.
+    pub fn ParentNode(&self, target: &EventTargetRef) -> Option<EventTargetRef> {
+        self.RelatedNode(target, |document, index| document.Node(index).Parent())
+    }
+
     /// Node::IsElementNode.
     pub fn IsElement(&self, target: &EventTargetRef) -> bool {
         self.ReadNode(target, |document, index| {
