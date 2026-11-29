@@ -7,7 +7,6 @@ pub mod host_event_clock;
 pub mod input_event;
 pub mod interaction;
 pub mod interaction_contract;
-pub mod wheel_event_regions;
 
 pub mod native_interaction;
 pub mod page_cursor;
@@ -28,11 +27,9 @@ pub mod page_focus_navigation;
 pub mod page_frame_selection;
 pub mod page_input_type;
 pub mod page_interaction;
-pub mod page_main_thread_scroll;
 pub mod page_mouse_autoscroll;
 pub mod page_pointer_hit_test;
 pub mod page_scroll_manager;
-pub mod page_wheel_event_regions;
 
 pub mod page_editing_context;
 

@@ -5216,7 +5216,6 @@ pub struct Page {
     // Chromium retains wheel event regions in the committed layer tree. Keep
     // the flattened root-scroll equivalent until either listener identity or
     // committed fragment geometry changes.
-    wheel_event_regions: RefCell<::interaction::WheelEventRegionResolver>,
     #[cfg(test)]
     cursor_hit_test_queries: usize,
 
@@ -5667,24 +5666,19 @@ impl Page {
             || (Vec::new(), false),
             |frames| frames.BlockingWheelListenerTargets(),
         );
-        let artifact = self
-            .CurrentPaintArtifact()
-            .filter(|_| !child_pending && !self.state.blocking_wheel_registry_dirty.get());
+        let registry_dirty = child_pending || self.state.blocking_wheel_registry_dirty.get();
+        let artifact = self.CurrentPaintArtifact();
         let owner = self.state.document.borrow();
-        let mut resolver = self.wheel_event_regions.borrow_mut();
-        if child_pending || self.state.blocking_wheel_registry_dirty.get() {
-            resolver.Invalidate();
-        }
-        let regions = resolver.ResolvePlatformWithLocalFrameTargets(
+        self.state.interaction_engine.Scrolling().BlockingWheelEventRegions(
             frame_sequence,
             self.scripts
                 .as_ref()
                 .map_or_else(Vec::new, |scripts| scripts.BlockingWheelListenerTargets()),
             child_targets,
+            registry_dirty,
             owner.GetDocument(),
             artifact.as_deref().map(|artifact| &**artifact),
-        );
-        regions
+        )
     }
 
     // cpp: browser/browser.cc:610-737,1834-1856
@@ -5815,7 +5809,6 @@ impl Page {
             external_compositor: false,
             processed_compositor_scroll_sequence: 0,
             cursor_hit_test: None,
-            wheel_event_regions: RefCell::new(Default::default()),
             #[cfg(test)]
             cursor_hit_test_queries: 0,
             active: true,
@@ -6407,7 +6400,7 @@ impl Page {
         self.cursor_hit_test = None;
         self.hover_state_dirty = self.cursor_position.is_some();
         self.wheel_scroll_active = false;
-        *self.wheel_event_regions.borrow_mut() = Default::default();
+        self.state.interaction_engine.Scrolling().DidInstallNewDocument();
         self.selection_revision = 0;
         self.document_selection = None;
         self.caret_focused_node = None;
