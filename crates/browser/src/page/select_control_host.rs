@@ -3,7 +3,7 @@
 //! and ChromeClient/optional AXObjectCache notifications only.
 use super::local_frame_scroll::InteractionScrollOwner;
 use super::*;
-use interaction::adapter::page_select_control::{SelectAccessibilityClient, SelectControlHost};
+use interaction::adapter::page_select_control::SelectControlHost;
 
 pub(super) struct ResidentSelectControlHost(InteractionScrollOwner);
 impl ResidentSelectControlHost {
@@ -181,49 +181,59 @@ impl SelectControlHost for ResidentSelectControlHost {
             })
             .unwrap_or(false)
     }
-    fn AccessibilityClient(&self) -> Option<Rc<dyn SelectAccessibilityClient>> {
-        let page = self.0.Page()?;
-        let client = page.client.borrow().SelectAccessibilityClient();
-        client
-    }
-    fn NativePopupClient(
-        &self,
-    ) -> Option<Rc<dyn interaction::adapter::page_select_control::NativeSelectPopupClient>> {
-        let page = self.0.Page()?;
-        let client = page.client.borrow().NativeSelectPopupClient();
-        client
-    }
-    fn DidChangeSelectionInSelectControl(&self, select: u64) {
-        let (Some(page), Some(document)) = (self.0.Page(), self.Document()) else {
-            return;
-        };
-        let identity = document.borrow().GetDocument().RootHandle().Identity();
-        page.client
-            .borrow_mut()
-            .DidChangeSelectionInSelectControl(identity, select);
-    }
-    fn FormToolClient(
-        &self,
-    ) -> Option<Rc<dyn interaction::adapter::page_select_control::FormToolClient>> {
-        let page = self.0.Page()?;
-        let client = page.client.borrow().FormToolClient();
-        client
-    }
-    fn FormElementReset(&self, form: u64) {
-        let (Some(page), Some(document)) = (self.0.Page(), self.Document()) else {
-            return;
-        };
-        let identity = document.borrow().GetDocument().RootHandle().Identity();
-        page.client.borrow_mut().DidResetFormElement(identity, form);
-    }
-    fn NotifyFormStateChanged(&self, _: u64) {
-        if let Some(page) = self.0.Page() {
-            page.SaveHistoryState();
-        }
+    fn HasExistingAXObjectCache(&self) -> bool {
+        self.0
+            .Page()
+            .is_some_and(|page| page.client.borrow().SelectAccessibilityClient().is_some())
     }
     fn MultipleOptionsSelectedText(&self, count: usize) -> Rc<[u16]> {
         let page = self.0.Page().expect("live select locale owner");
         let text = page.client.borrow().MultipleOptionsSelectedText(count);
         text
+    }
+}
+
+impl PageState {
+    /// The embedder side of the OutputUnit (ChromeClientImpl,
+    /// LocalFrameClientImpl and the AXObjectCache owner). The default
+    /// actions' outputs reach the PageClient's form, popup and accessibility
+    /// clients; every other ChromeClient effect goes to the PageClient as it
+    /// did before.
+    pub(super) fn ApplyInteractionOutput(&self, effect: EventHandlerChromeEffect) {
+        match effect {
+            EventHandlerChromeEffect::DidChangeSelectionInSelectControl { document, select } => {
+                self.client
+                    .borrow_mut()
+                    .DidChangeSelectionInSelectControl(document, select);
+            }
+            EventHandlerChromeEffect::UpdatePopupFromElement { document, select } => {
+                let client = self.client.borrow().NativeSelectPopupClient();
+                if let Some(client) = client {
+                    client.UpdateFromElement(document, select);
+                }
+            }
+            EventHandlerChromeEffect::ControlAccessibility {
+                document,
+                notification,
+            } => {
+                let client = self.client.borrow().SelectAccessibilityClient();
+                if let Some(client) = client {
+                    client.Notify(document, notification);
+                }
+            }
+            EventHandlerChromeEffect::CancelActiveScriptTool { document, form } => {
+                let client = self.client.borrow().FormToolClient();
+                if let Some(client) = client {
+                    client.CancelActiveScriptTool(document, form);
+                }
+            }
+            EventHandlerChromeEffect::DidResetFormElement { document, form } => {
+                self.client.borrow_mut().DidResetFormElement(document, form);
+            }
+            EventHandlerChromeEffect::DidUpdateCurrentHistoryItem { .. } => {
+                self.SaveHistoryState();
+            }
+            effect => self.client.borrow_mut().DidEventHandlerChromeEffect(effect),
+        }
     }
 }

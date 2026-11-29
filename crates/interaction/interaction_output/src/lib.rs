@@ -7,7 +7,9 @@
 
 pub mod core;
 
-pub use core::page::chrome_client::{ChromeClient, ChromeEffect, MouseOverFacts};
+pub use core::page::chrome_client::{
+    ChromeClient, ChromeEffect, ControlAccessibilityNotification, MouseOverFacts,
+};
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -18,7 +20,22 @@ pub type ChromeEffectSink = Rc<dyn Fn(ChromeEffect)>;
 #[derive(Default)]
 pub struct OutputUnit {
     chrome: ChromeClient,
-    sink: RefCell<Option<ChromeEffectSink>>,
+    sink: Rc<RefCell<Option<ChromeEffectSink>>>,
+}
+
+/// A frame's handle on the OutputUnit: the frame's units emit their outputs
+/// through it, to the same embedder sink and in emission order. It holds no
+/// output across a call.
+#[derive(Clone)]
+pub struct OutputEmitter(Rc<RefCell<Option<ChromeEffectSink>>>);
+
+impl OutputEmitter {
+    pub fn Emit(&self, effect: ChromeEffect) {
+        let sink = self.0.borrow().clone();
+        if let Some(sink) = sink {
+            sink(effect);
+        }
+    }
 }
 
 impl OutputUnit {
@@ -37,6 +54,12 @@ impl OutputUnit {
     /// ChromeClient::ClearToolTip (chrome_client.cc:235-240).
     pub fn ClearToolTip(&self, frame: u64) {
         self.Emit([ChromeClient::ClearToolTip(frame)]);
+    }
+
+    /// The handle a frame's units emit through (given to each frame as it
+    /// attaches).
+    pub fn Emitter(&self) -> OutputEmitter {
+        OutputEmitter(self.sink.clone())
     }
 
     /// An effect the engine side forwards unchanged (pointer-down and

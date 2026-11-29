@@ -2102,6 +2102,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 );
             }),
             clock: self.units.event_dispatch.clock.clone(),
+            output: self.units.output.borrow().clone(),
             default_action_state: self.units.default_actions.default_action_state.clone(),
             submit_form: self.submit_form.clone(),
             document: self.document.clone(),

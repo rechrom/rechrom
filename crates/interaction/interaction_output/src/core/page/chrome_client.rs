@@ -41,6 +41,55 @@ pub enum ChromeEffect {
         text: Option<String>,
         direction: foundation::TextDirection,
     },
+    // The default actions' outputs. `document` is the DOM owner identity of
+    // the frame's Document (child frames keep their own node ids).
+    /// ChromeClient::DidChangeSelectionInSelectControl (chrome_client.h).
+    DidChangeSelectionInSelectControl {
+        document: u128,
+        select: u64,
+    },
+    /// MenuListSelectType::UpdatePopup: the open external PopupMenu that
+    /// ChromeClient::OpenPopupMenu created re-reads its element
+    /// (PopupMenu::UpdateFromElement).
+    UpdatePopupFromElement {
+        document: u128,
+        select: u64,
+    },
+    /// An AXObjectCache notification of a form control (AXObjectCache::
+    /// HandleValueChanged, ListboxActiveIndexChanged, HandleTextChanged,
+    /// HandleUpdateActiveMenuOption). Emitted only when the Document has an
+    /// existing AXObjectCache.
+    ControlAccessibility {
+        document: u128,
+        notification: ControlAccessibilityNotification,
+    },
+    /// HTMLFormElement::reset: the embedder's form tool (autofill) cancels an
+    /// active script tool on the form before reset runs.
+    CancelActiveScriptTool {
+        document: u128,
+        form: u64,
+    },
+    /// HTMLFormElement::reset finished: the embedder's autofill agent hears
+    /// of it (WebLocalFrameClient form reset notice).
+    DidResetFormElement {
+        document: u128,
+        form: u64,
+    },
+    /// HTMLFormControlElementWithState::NotifyFormStateChanged:
+    /// LocalFrameClient::DidUpdateCurrentHistoryItem, so the history item's
+    /// saved form state is refreshed.
+    DidUpdateCurrentHistoryItem {
+        document: u128,
+    },
+}
+
+/// The AXObjectCache notifications a form control's default actions emit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ControlAccessibilityNotification {
+    ControlValueChanged { control: u64 },
+    ListboxActiveIndexChanged { select: u64 },
+    TextChanged { select: u64 },
+    ActiveMenuOptionChanged { select: u64, previous: Option<u64> },
 }
 
 /// What MouseDidMoveOverElement reads from its HitTestLocation and

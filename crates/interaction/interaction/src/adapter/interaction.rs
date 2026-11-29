@@ -59,6 +59,8 @@ pub(crate) struct FrameUnits {
     pub(super) editing: Rc<crate::editing_unit::FrameEditing>,
     pub(super) default_actions: FrameDefaultActions,
     pub(super) scrolling: FrameScrolling,
+    /// The frame's handle on the engine's OutputUnit, given when it attaches.
+    pub(super) output: RefCell<Option<interaction_output::OutputEmitter>>,
 }
 
 /// The frame's part of the EventDispatchUnit: clock, event timing, listener interest and dispatch state.
@@ -230,6 +232,7 @@ impl<'a> Interaction<'a> {
                     native_wheel: Rc::new(RefCell::new(None)),
                     native_scroll: Rc::new(RefCell::new(None)),
                 },
+                output: RefCell::new(None),
             }),
             script_invocation: None,
             listeners: Rc::new(RefCell::new(listeners)),
@@ -839,6 +842,10 @@ impl<'a> Interaction<'a> {
     /// when the frame attaches.
     pub(crate) fn FrameEditing(&self) -> Rc<crate::editing_unit::FrameEditing> {
         self.units.editing.clone()
+    }
+    /// InteractionEngine::AttachFrame hands the frame its OutputUnit handle.
+    pub(crate) fn SetOutput(&self, output: interaction_output::OutputEmitter) {
+        *self.units.output.borrow_mut() = Some(output);
     }
     pub(crate) fn FrameEventHandling(&self) -> Rc<crate::event_handling_unit::FrameEventHandling> {
         self.units.event_handling.clone()

@@ -161,6 +161,7 @@ impl InteractionEngine {
         self.event_handling
             .AttachFrame(frame, interaction.FrameEventHandling());
         self.editing.AttachFrame(frame, interaction.FrameEditing());
+        interaction.SetOutput(self.output.Emitter());
         let mut frames = self.frames.borrow_mut();
         frames.retain(|(id, _)| *id != frame);
         frames.push((frame, interaction));

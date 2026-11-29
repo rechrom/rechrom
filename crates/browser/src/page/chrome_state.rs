@@ -65,6 +65,14 @@ impl PageChromeState {
                 self.tooltip = None;
                 self.tooltip_clear_sequence = Some(self.sequence);
             }
+            // The default actions' outputs are applied by PageState before
+            // they would reach a PageClient (select_control_host.rs).
+            EventHandlerChromeEffect::DidChangeSelectionInSelectControl { .. }
+            | EventHandlerChromeEffect::UpdatePopupFromElement { .. }
+            | EventHandlerChromeEffect::ControlAccessibility { .. }
+            | EventHandlerChromeEffect::CancelActiveScriptTool { .. }
+            | EventHandlerChromeEffect::DidResetFormElement { .. }
+            | EventHandlerChromeEffect::DidUpdateCurrentHistoryItem { .. } => {}
         }
         self.last_effect = Some(effect);
     }

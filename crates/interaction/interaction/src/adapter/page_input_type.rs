@@ -245,8 +245,26 @@ pub struct InputTypeContext<'a> {
     /// Element::DispatchSimulatedClick(nullptr): a simulated click the user
     /// agent creates with no underlying event.
     pub dispatch_simulated_click_without_event: Rc<dyn Fn(u64) + 'a>,
+    /// The frame's OutputUnit handle: ChromeClient, LocalFrameClient and
+    /// AXObjectCache outputs of the default actions leave through it.
+    pub output: Option<interaction_output::OutputEmitter>,
 }
 impl InputTypeContext<'_> {
+    /// Document::ExistingAXObjectCache() is present (a turn borrow of the host).
+    pub(crate) fn HasExistingAXObjectCache(&self) -> bool {
+        let host = self.default_action_state.select_host.borrow().clone();
+        host.is_some_and(|host| host.HasExistingAXObjectCache())
+    }
+    /// The DOM owner identity of this frame's Document, which the outputs name.
+    pub(crate) fn DocumentIdentity(&self) -> u128 {
+        self.document.borrow().GetDocument().RootHandle().Identity()
+    }
+    /// Emits one output through the frame's OutputUnit handle, now.
+    pub(crate) fn EmitOutput(&self, effect: interaction_output::ChromeEffect) {
+        if let Some(output) = &self.output {
+            output.Emit(effect);
+        }
+    }
     /// Node::DispatchEvent for an event the user agent creates:
     /// EventTarget::DispatchEvent marks it trusted before dispatch.
     pub(crate) fn DispatchEvent(&self, target: u64, event: EventRef) -> NativeDispatchEventResult {
@@ -1160,21 +1178,13 @@ impl RangeKeyboardOperations<Decimal> for RangeInputType<'_> {
         (self.c.begin_event_queue_scope)()
     }
     fn NotifyAccessibilityValueChanged(&self) {
-        let host = self.c.default_action_state.select_host.borrow().clone();
-        if let Some(client) = host.and_then(|host| host.AccessibilityClient()) {
-            let document = self
-                .c
-                .document
-                .borrow()
-                .GetDocument()
-                .RootHandle()
-                .Identity();
-            client.Notify(
-                document,
-                super::page_select_control::SelectAccessibilityNotification::ControlValueChanged {
+        if self.c.HasExistingAXObjectCache() {
+            self.c.EmitOutput(interaction_output::ChromeEffect::ControlAccessibility {
+                document: self.c.DocumentIdentity(),
+                notification: super::page_select_control::SelectAccessibilityNotification::ControlValueChanged {
                     control: self.node,
                 },
-            );
+            });
         }
     }
 }
@@ -1212,17 +1222,13 @@ impl PageSelectOperations<'_, '_> {
         &self,
         notification: super::page_select_control::SelectAccessibilityNotification,
     ) {
-        let Some(client) = self.Host().AccessibilityClient() else {
+        if !self.c.HasExistingAXObjectCache() {
             return;
-        };
-        let document = self
-            .c
-            .document
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity();
-        client.Notify(document, notification);
+        }
+        self.c.EmitOutput(interaction_output::ChromeEffect::ControlAccessibility {
+            document: self.c.DocumentIdentity(),
+            notification,
+        });
     }
     fn Inner(&self) -> Option<u64> {
         ReadNode(&self.c.document, self.node, |document, _, select| {
@@ -1234,7 +1240,7 @@ impl PageSelectOperations<'_, '_> {
     }
     fn NotifyMenuActiveOption(&self, option: Option<&u64>) {
         if self.HasLayout(self.node) {
-            if let Some(client) = self.Host().AccessibilityClient() {
+            if self.c.HasExistingAXObjectCache() {
                 let state = self
                     .c
                     .default_action_state
@@ -1244,14 +1250,13 @@ impl PageSelectOperations<'_, '_> {
                     .expect("retained menu-list owner")
                     .menu_active_option
                     .clone();
-                let document = self
-                    .c
-                    .document
-                    .borrow()
-                    .GetDocument()
-                    .RootHandle()
-                    .Identity();
-                state.Update(self, option, |previous| client.Notify(document, super::page_select_control::SelectAccessibilityNotification::ActiveMenuOptionChanged { select: self.node, previous }));
+                let document = self.c.DocumentIdentity();
+                state.Update(self, option, |previous| {
+                    self.c.EmitOutput(interaction_output::ChromeEffect::ControlAccessibility {
+                        document,
+                        notification: super::page_select_control::SelectAccessibilityNotification::ActiveMenuOptionChanged { select: self.node, previous },
+                    })
+                });
             }
         }
     }
@@ -1335,7 +1340,10 @@ impl SelectOptionStateOperations<u64> for PageSelectOperations<'_, '_> {
     }
     fn NotifyFormStateChanged(&self) {
         if self.DocumentIsActive() {
-            self.Host().NotifyFormStateChanged(self.node);
+            // HTMLFormControlElementWithState::NotifyFormStateChanged.
+            self.c.EmitOutput(interaction_output::ChromeEffect::DidUpdateCurrentHistoryItem {
+                document: self.c.DocumentIdentity(),
+            });
         }
     }
     fn UsesMenuList(&self) -> bool {
@@ -1559,7 +1567,10 @@ impl SelectOptionOperations<u64> for PageSelectOperations<'_, '_> {
         ReadNode(&self.c.document, self.node, |d, _, _| d.IsActive()).unwrap_or(false)
     }
     fn DidChangeSelectionInSelectControl(&self) {
-        self.Host().DidChangeSelectionInSelectControl(self.node);
+        self.c.EmitOutput(interaction_output::ChromeEffect::DidChangeSelectionInSelectControl {
+            document: self.c.DocumentIdentity(),
+            select: self.node,
+        });
     }
 }
 impl interaction_default::core::html::forms::select_type::MenuListSelectionOperations<u64>
@@ -1578,18 +1589,10 @@ impl interaction_default::core::html::forms::select_type::MenuListSelectionOpera
         .unwrap_or(false)
     }
     fn UpdatePopupFromElement(&self) {
-        let client = self
-            .Host()
-            .NativePopupClient()
-            .expect("visible native select popup has a native popup owner");
-        let document = self
-            .c
-            .document
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity();
-        client.UpdateFromElement(document, self.node);
+        self.c.EmitOutput(interaction_output::ChromeEffect::UpdatePopupFromElement {
+            document: self.c.DocumentIdentity(),
+            select: self.node,
+        });
     }
     fn HasLayoutObject(&self) -> bool {
         self.HasLayout(self.node)
@@ -2137,25 +2140,19 @@ impl FormResetOperations<u64> for PageFormReset<'_, '_> {
         }
     }
     fn CancelActiveTool(&self) {
-        let host = self.c.default_action_state.select_host.borrow().clone();
-        if let Some(client) = host.and_then(|host| host.FormToolClient()) {
-            let document = self
-                .c
-                .document
-                .borrow()
-                .GetDocument()
-                .RootHandle()
-                .Identity();
-            client.CancelActiveScriptTool(document, self.form);
-        }
+        self.c.EmitOutput(interaction_output::ChromeEffect::CancelActiveScriptTool {
+            document: self.c.DocumentIdentity(),
+            form: self.form,
+        });
     }
     fn HasPage(&self) -> bool {
         self.c.default_action_state.select_host.borrow().is_some()
     }
     fn FormElementReset(&self) {
-        if let Some(host) = self.c.default_action_state.select_host.borrow().clone() {
-            host.FormElementReset(self.form);
-        }
+        self.c.EmitOutput(interaction_output::ChromeEffect::DidResetFormElement {
+            document: self.c.DocumentIdentity(),
+            form: self.form,
+        });
     }
 }
 struct PageControlReset<'a, 'b> {
