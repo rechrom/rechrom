@@ -9,48 +9,15 @@ use interaction_event_dispatch::core::dom::events::{
     event::EventRef, node_event_targets::DomEventTargets,
 };
 
-use super::event::{EventType, EventTypeName};
-use super::input_event::{EventModifiers, MouseButton};
-
-const NAMED_TYPES: &[EventType] = &[
-    EventType::kMouseMove,
-    EventType::kMouseDown,
-    EventType::kMouseUp,
-    EventType::kClick,
-    EventType::kDoubleClick,
-    EventType::kContextMenu,
-    EventType::kMouseEnter,
-    EventType::kMouseLeave,
-    EventType::kMouseOver,
-    EventType::kMouseOut,
-    EventType::kPointerMove,
-    EventType::kPointerRawUpdate,
-    EventType::kPointerDown,
-    EventType::kPointerUp,
-    EventType::kPointerCancel,
-    EventType::kPointerEnter,
-    EventType::kPointerLeave,
-    EventType::kWheel,
-    EventType::kKeyDown,
-    EventType::kKeyPress,
-    EventType::kKeyUp,
-    EventType::kCompositionStart,
-    EventType::kCompositionUpdate,
-    EventType::kCompositionEnd,
-    EventType::kTextInput,
-    EventType::kBeforeInput,
-    EventType::kInput,
-    EventType::kChange,
-    EventType::kFocus,
-    EventType::kFocusIn,
-    EventType::kBlur,
-    EventType::kFocusOut,
-    EventType::kSubmit,
-    EventType::kReset,
-    EventType::kDOMContentLoaded,
-    EventType::kReadyStateChange,
-    EventType::kLoad,
-];
+/// The modifier keys of a UIEventWithKeyState (altKey, ctrlKey, metaKey,
+/// shiftKey).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EventModifiers {
+    pub alt: bool,
+    pub control: bool,
+    pub meta: bool,
+    pub shift: bool,
+}
 
 #[derive(Clone, Copy)]
 pub struct DefaultEvent<'e> {
@@ -71,23 +38,9 @@ impl<'e> DefaultEvent<'e> {
         self.event.borrow().BaseEvent().r#type().to_owned()
     }
 
-    /// The event's type; a name outside the named set is `kCustom`.
-    pub fn Type(&self) -> EventType {
-        let name = self.TypeName();
-        NAMED_TYPES
-            .iter()
-            .copied()
-            .find(|&kind| EventTypeName(kind) == name)
-            .unwrap_or(EventType::kCustom)
-    }
-
-    /// The type name of a `kCustom` event (empty for a named type).
-    pub fn CustomType(&self) -> String {
-        if self.Type() == EventType::kCustom {
-            self.TypeName()
-        } else {
-            String::new()
-        }
+    /// Event::type() == `name` (event_type_names).
+    pub fn IsType(&self, name: &str) -> bool {
+        self.event.borrow().BaseEvent().r#type() == name
     }
 
     pub fn Trusted(&self) -> bool {
@@ -133,18 +86,14 @@ impl<'e> DefaultEvent<'e> {
         )
     }
 
-    pub fn Button(&self) -> MouseButton {
+    /// MouseEvent::button() (a PointerEvent is a MouseEvent); None for any
+    /// other event.
+    pub fn Button(&self) -> Option<i16> {
         let owner = self.event.borrow();
-        let button = owner
+        owner
             .AsMouseEvent()
             .map(|mouse| mouse.button())
-            .or_else(|| owner.AsPointerEvent().map(|pointer| pointer.button()));
-        match button {
-            Some(0) => MouseButton::kPrimary,
-            Some(1) => MouseButton::kMiddle,
-            Some(2) => MouseButton::kSecondary,
-            _ => MouseButton::kNone,
-        }
+            .or_else(|| owner.AsPointerEvent().map(|pointer| pointer.button()))
     }
 
     pub fn Modifiers(&self) -> EventModifiers {

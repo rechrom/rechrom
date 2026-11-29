@@ -6,20 +6,19 @@
 //! selected by EventDispatcher, NodeEventContext, or WindowEventContext.
 //!
 //! The frame's dispatcher (with the input's `DispatchTurn`) is itself the
-//! `EventDispatcherContext` of every dispatch: Node default actions, the
-//! Document's dispatch facts, local listener invocation, the scoped event
-//! queue, simulated-click events and the dispatch observer. What Blink keeps
-//! on the stack of one `EventDispatcher::Dispatch` (the pre-dispatch
-//! activation state, event_dispatcher.cc:212-238, and the propagation result)
-//! is the turn's in-flight entry for that dispatch.
+//! `EventDispatcherContext` of every dispatch (the Document's dispatch facts,
+//! local listener invocation, the scoped event queue, simulated-click events
+//! and the dispatch observer) except the Node default actions, which are the
+//! DefaultActionsUnit's `DefaultActions` held on the dispatch's own stack
+//! with its pre-dispatch activation state (event_dispatcher.cc:212-238); the
+//! dispatcher is their `DefaultActionsHost`. The propagation result is the
+//! turn's in-flight entry for that dispatch.
 
-use crate::adapter::default_event::DefaultEvent;
 use super::{DispatchEventResult, DispatchTurn, EventDispatcher as PageEventDispatcher};
 use crate::{
     adapter::event::{EventProjection, EventTargetResolver},
-    default_event_handler::{DefaultActivationState, DefaultEventHandler},
     event::{EventListenerInvocation, EventPhase},
-    ownership::{IsElement, ReadNode},
+    ownership::ReadNode,
     InteractionEffect, InteractionOutput,
 };
 use interaction_event_dispatch::core::{
@@ -29,9 +28,8 @@ use interaction_event_dispatch::core::{
             event_dispatch_result::DispatchEventResult as NativeResult,
             event_dispatcher::{
                 DispatchAccessibilityCache, DispatchDocument, DispatchFrameView,
-                EventDispatchHandlingState, EventDispatchHandlingStateRef,
                 EventDispatchObserver, EventDispatcher, EventDispatcherContext,
-                NodeDefaultActions, ScopedEventQueue, SimulatedEventFactory,
+                ScopedEventQueue, SimulatedEventFactory,
                 SimulatedNodeDefaultActions,
             },
             event_path::LocalEventDispatch,
@@ -41,6 +39,7 @@ use interaction_event_dispatch::core::{
     },
     events::mouse_event::{MouseEvent, MouseNestedDispatch},
 };
+use interaction_default::default_actions_unit::{DefaultActions, DefaultActionsHost};
 use interaction_input::base::time::time::TimeTicks;
 use std::rc::Rc;
 
@@ -59,13 +58,13 @@ impl super::super::native_interaction::InteractionDOMEvents for PageEventDispatc
     }
 }
 
-/// One `EventDispatcher::Dispatch` running in a turn: its Node default
-/// handler, the pre-dispatch activation state it passes to post-dispatch, and
-/// whether propagation stopped.
+/// One `EventDispatcher::Dispatch` running in a turn: whether its
+/// propagation stopped. Its Node default actions (with the pre-dispatch
+/// activation state) are the DefaultActionsUnit's `DefaultActions` the
+/// dispatch holds on its own stack.
 pub(crate) struct InFlightDispatch<'frame> {
-    handler: Rc<DefaultEventHandler<'frame>>,
-    activation: Option<DefaultActivationState<'frame>>,
     propagation_stopped: bool,
+    _frame: std::marker::PhantomData<&'frame ()>,
 }
 
 /// Pops the dispatch's in-flight entry (and any a failed nested dispatch
@@ -75,16 +74,12 @@ struct InFlightScope<'turn, 'listener, 'frame> {
     depth: usize,
 }
 impl<'turn, 'listener, 'frame> InFlightScope<'turn, 'listener, 'frame> {
-    fn Enter(
-        turn: &'turn DispatchTurn<'listener, 'frame>,
-        handler: DefaultEventHandler<'frame>,
-    ) -> Self {
+    fn Enter(turn: &'turn DispatchTurn<'listener, 'frame>) -> Self {
         let mut stack = turn.in_flight.borrow_mut();
         let depth = stack.len();
         stack.push(InFlightDispatch {
-            handler: Rc::new(handler),
-            activation: None,
             propagation_stopped: false,
+            _frame: std::marker::PhantomData,
         });
         Self { turn, depth }
     }
@@ -98,8 +93,7 @@ impl<'turn, 'listener, 'frame> InFlightScope<'turn, 'listener, 'frame> {
 }
 impl Drop for InFlightScope<'_, '_, '_> {
     fn drop(&mut self) {
-        // Drop the entries after the borrow ends: their handlers own
-        // dispatcher clones and InputTypes.
+        // Drop the entries after the borrow ends.
         let popped: Vec<_> = {
             let mut stack = self.turn.in_flight.borrow_mut();
             let depth = self.depth.min(stack.len());
@@ -117,9 +111,6 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
         f(stack
             .last_mut()
             .expect("a Node default action runs inside its EventDispatcher::Dispatch"))
-    }
-    fn InFlightHandler(&self) -> Rc<DefaultEventHandler<'frame>> {
-        self.InFlight(|entry| entry.handler.clone())
     }
     fn NodeId(&self, target: &EventTargetRef) -> u64 {
         self.targets.NodeId(target).expect("retained Page target")
@@ -164,14 +155,14 @@ fn DispatchNative<'listener, 'frame>(
         target,
         dispatcher.targets.clone(),
         |projection, node| {
-            let in_flight = InFlightScope::Enter(
-                &dispatcher.turn,
-                DefaultEventHandler::new(dispatcher.Context()),
-            );
+            // The DefaultActionsUnit's Node default actions for this
+            // dispatch, on its stack as Blink keeps them.
+            let defaults = DefaultActions::new(dispatcher.Context());
+            let in_flight = InFlightScope::Enter(&dispatcher.turn);
             let hook = projection.DispatchHook(dispatcher);
             let context = EventDispatcherContext {
                 paths: &dispatcher.paths,
-                defaults: dispatcher,
+                defaults: &defaults,
                 document: dispatcher,
                 local_events: dispatcher,
                 scoped_queue: Some(dispatcher),
@@ -446,95 +437,115 @@ impl ExternalEventListenerInvoker for PageEventDispatcher<'_, '_> {
     }
 }
 
-struct ActivationToken;
-impl EventDispatchHandlingState for ActivationToken {}
-impl NodeDefaultActions for PageEventDispatcher<'_, '_> {
-    fn IsHTMLSelectElement(&self, node: &EventTargetRef) -> bool {
-        ReadNode(&self.document, self.NodeId(node), |_, node, _| {
-            IsElement(node, "select")
-        })
-        .unwrap_or(false)
+/// The frame's dispatcher is the DefaultActionsUnit's host for the turn: the
+/// default actions reach the EventDispatchUnit, the FocusUnit and EditingUnit
+/// owners, the turn's resident geometry and the EventHandling default tails
+/// through it, and read the DOM themselves.
+impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'frame> {
+    fn DispatchEvent(&self, target: u64, event: EventRef) -> NativeResult {
+        DispatchCanonical(self, event, target)
     }
-    fn HasActivationBehavior(&self, node: &EventTargetRef) -> bool {
-        self.InFlightHandler().HasActivationBehavior(self.NodeId(node))
+    fn DispatchScopedEvent(&self, target: u64, event: EventRef) {
+        DispatchScoped(self, event, target);
     }
-    fn LegacyPreActivationBehavior(
+    fn DispatchSimulatedClick(&self, target: u64, underlying: &EventRef) {
+        // Control defaults carry their triggering timestamp and do not
+        // require accessibility geometry.
+        let _ = DispatchSimulated(self, target, underlying);
+    }
+    fn DispatchSimulatedClickWithoutEvent(&self, target: u64) {
+        let _ = DispatchSimulatedWithoutUnderlying(
+            self,
+            target,
+            interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope::kFromUserAgent,
+        );
+    }
+    fn DispatchDOMActivate(&self, target: u64, underlying: &EventRef) -> NativeResult {
+        DispatchDOMActivate(self, target, underlying)
+    }
+    fn DispatchFormData(
         &self,
-        node: &EventTargetRef,
-        native: &EventRef,
-    ) -> Option<EventDispatchHandlingStateRef> {
-        let event = DefaultEvent::new(native, &self.targets);
-        let state = self
-            .InFlightHandler()
-            .LegacyPreActivationBehavior(self.NodeId(node), &event);
-        let token = state
-            .as_ref()
-            .map(|_| Rc::new(ActivationToken) as EventDispatchHandlingStateRef);
-        // The state stays with this dispatch across listener reentry; the
-        // token only marks that one exists.
-        self.InFlight(|entry| entry.activation = state);
-        token
-    }
-    fn RunActivationBehavior(
-        &self,
-        node: &EventTargetRef,
-        native: &EventRef,
-        _: Option<&EventDispatchHandlingStateRef>,
+        target: u64,
+        data: Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>,
     ) {
-        let event = DefaultEvent::new(native, &self.targets);
-        // Take the state out before default actions can reenter the dispatcher.
-        let (handler, state) =
-            self.InFlight(|entry| (entry.handler.clone(), entry.activation.take()));
-        handler.RunActivationBehavior(self.NodeId(node), &event, state.as_ref());
+        DispatchFormData(self, target, data);
     }
-    fn DefaultEventHandler(
+    fn BeginEventQueueScope(
         &self,
-        node: &EventTargetRef,
-        native: &EventRef,
-        _: Option<&dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
-    ) {
-        let event = DefaultEvent::new(native, &self.targets);
-        self.InFlightHandler().Handle(self.NodeId(node), &event);
-        if event.DefaultHandled() || event.DefaultPrevented() {
-            return;
-        }
-        let raw_target = native
-            .borrow()
-            .BaseEvent()
-            .RawTarget()
-            .map(|target| self.NodeId(&target));
-        if raw_target != Some(self.NodeId(node)) {
-            return;
-        }
-        if interaction_default::core::dom::node::Node::IsMiddleClickAutoscrollMouseDown(
-            foundation::RuntimeEnabledFeatures::MiddleClickAutoscrollEnabled(),
-            native.borrow().BaseEvent().r#type(),
-            native.borrow().AsMouseEvent().is_some(),
-            native.borrow().AsMouseEvent().map(|event| event.button()),
-        ) {
-            if let Some(start) = self.MiddleClickDefaultHandler() {
-                start(self.NodeId(node));
-            }
-            return;
-        }
-        // Node.cc:3432-3437 forwards the original TextEvent only at its raw
-        // target. Clone the callback before entry to allow listener reentry.
-        if native.borrow().AsTextEvent().is_some() {
-            if let Some(handler) = self.TextInputDefaultHandler() {
-                handler(native);
-            }
-            return;
-        }
-        let Some(keyboard) =
-            native.Typed::<interaction_event_dispatch::core::events::keyboard_event::KeyboardEvent>()
-        else {
-            return;
+    ) -> Box<dyn interaction_default::core::html::forms::input_type::EventQueueScope + '_> {
+        self.FormStateEventQueueScope()
+    }
+    fn CloseDialog(&self, dialog: u64, result: Rc<[u16]>) {
+        super::pointer_dom_effects::CloseDialogForForm(self, dialog, &result);
+    }
+    fn Focus(&self, node: u64, focus_visible: bool) {
+        self.DefaultActionsFocus().Focus(node, focus_visible);
+    }
+    fn FocusWithParams(
+        &self,
+        node: u64,
+        params: &interaction_focus::core::dom::focus_params::FocusParams,
+    ) -> bool {
+        self.DefaultActionsFocus().FocusWithParams(node, params)
+    }
+    fn ValidationAnchorIsFocusable(&self, node: u64) -> bool {
+        self.DefaultActionsFocus().ValidationAnchorIsFocusable(node)
+    }
+    fn DocumentSelectionIsRange(&self) -> bool {
+        self.units.editing.editor.DocumentSelectionIsRange()
+    }
+    fn DidResetControlValue(&self, node: u64) {
+        self.units.editing.editor.DidResetControlValue(&self.document, node);
+    }
+    fn HasEditingGeometry(&self) -> bool {
+        self.turn.editing_geometry.is_some()
+    }
+    fn AssertEditingGeometryPrepared(&self) -> bool {
+        let Some(geometry) = self.turn.editing_geometry else {
+            return false;
         };
+        geometry.AssertPrepared();
+        true
+    }
+    fn EditingGeometryRevision(&self) -> Option<u64> {
+        self.turn.editing_geometry_revision
+    }
+    fn HasLayoutObject(&self, node: u64) -> bool {
+        self.turn
+            .editing_geometry
+            .is_some_and(|geometry| geometry.HasLayoutObject(node))
+    }
+    fn CanStartSelection(&self, node: u64) -> bool {
+        self.turn
+            .editing_geometry
+            .is_some_and(|geometry| geometry.CanStartSelection(node))
+    }
+    fn TextControlValueWithHardLineBreaks(&self, inner_editor: u64) -> Option<Option<Rc<[u16]>>> {
+        self.turn
+            .editing_geometry
+            .map(|geometry| geometry.Output().TextControlValueWithHardLineBreaks(inner_editor))
+    }
+    fn MiddleClickAutoscroll(&self, node: u64) {
+        if let Some(start) = self.MiddleClickDefaultHandler() {
+            start(node);
+        }
+    }
+    fn TextEventDefaultHandler(&self, event: &EventRef) {
+        // Clone the callback before entry to allow listener reentry.
+        if let Some(handler) = self.TextInputDefaultHandler() {
+            handler(event);
+        }
+    }
+    fn KeyboardEventDefaultHandler(
+        &self,
+        event: &interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef,
+        node: u64,
+    ) {
         // Clone before invoking: listener/default reentry may replace the
         // turn's edge but must never conflict with a RefCell borrow.
         let keyboard_default = self.KeyboardDefaultHandler();
         if let Some(handler) = keyboard_default {
-            handler(&keyboard, self.NodeId(node));
+            handler(event, node);
         }
     }
 }

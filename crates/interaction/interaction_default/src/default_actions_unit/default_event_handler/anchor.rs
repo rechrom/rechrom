@@ -2,10 +2,8 @@
 //! Chromium: html_anchor_element.cc:137-206,366-430,441-531; node.cc:3407-3426.
 //! Live DOM facts, canonical EventRef, resident Layout and retained loader host
 //! reach the translated source directly. This adapter makes no navigation policy.
-use crate::adapter::default_event::DefaultEvent;
 use super::*;
-use crate::adapter::event::EventTargetResolver;
-use interaction_default::core::{
+use crate::core::{
     html::{
         anchor_element_utils::{ParseRelAttribute, ReferrerPolicyForAttribute},
         html_anchor_element::*,
@@ -78,13 +76,13 @@ struct DefaultActions<'a, 'scope> {
 }
 impl AnchorDefaultActions for DefaultActions<'_, '_> {
     fn DispatchSimulatedClick(&self, _: &EventRef) {
-        (self.context.dispatch_simulated_click)(self.node, self.event.Native());
+        self.context.host.DispatchSimulatedClick(self.node, self.event.Native());
     }
     fn BaseDefaultEventHandler(&self, event: &EventRef) {
         // Node::DefaultEventHandler only runs the click default for RawTarget.
-        if self.event.Type() == EventType::kClick && self.event.TargetNodeId() == self.node {
+        if self.event.IsType("click") && self.event.TargetNodeId() == self.node {
             if Node::HandleClickDefaultAction(|| {
-                (self.context.dispatch_dom_activate)(self.node, self.event.Native())
+                self.context.host.DispatchDOMActivate(self.node, self.event.Native())
             }) {
                 event.borrow_mut().BaseEventMut().SetDefaultHandled();
             }
@@ -97,7 +95,7 @@ impl AnchorDefaultActions for DefaultActions<'_, '_> {
             (
                 self.context
                     .event_targets
-                    .NodeId(&event.BaseEvent().RawTarget()?)?,
+                    .TargetNodeId(&event.BaseEvent().RawTarget()?)?,
                 *mouse.AbsoluteLocation(),
             )
         };
@@ -116,9 +114,9 @@ impl AnchorDefaultActions for DefaultActions<'_, '_> {
 }
 
 struct AnchorEnvironment {
-    document: crate::ownership::InteractionDocument,
+    document: super::super::InteractionDocument,
     node: u64,
-    targets: Rc<crate::adapter::dom_event::DomEventTargets>,
+    targets: Rc<interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets>,
     state: Rc<RefCell<dom::UserInteractionState>>,
     host: Rc<dyn AnchorNavigationHost>,
 }

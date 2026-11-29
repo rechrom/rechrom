@@ -1,6 +1,5 @@
 pub mod dom_event;
 pub mod event;
-pub mod default_event;
 pub mod frame_aligned_input_queue;
 pub mod generated_fling_input;
 pub mod host_event_clock;
@@ -10,7 +9,6 @@ pub mod interaction_contract;
 
 pub mod native_interaction;
 pub mod page_cursor;
-pub mod page_default_event_handler;
 pub mod page_editing_owners;
 pub mod page_element_focusability;
 pub mod page_event;

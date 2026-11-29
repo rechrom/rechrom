@@ -2173,6 +2173,8 @@ dependencies = [
 name = "interaction_default"
 version = "0.0.1"
 dependencies = [
+ "dom",
+ "fileapi",
  "font_engine",
  "foundation",
  "icu_bidi",
@@ -2181,6 +2183,7 @@ dependencies = [
  "interaction_event_dispatch",
  "interaction_focus",
  "interaction_input",
+ "interaction_output",
  "intersection_observer",
  "layout_geometry",
  "layout_style",

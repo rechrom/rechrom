@@ -527,8 +527,7 @@ impl Effects<'_, '_, '_> {
             params.options = Rc::new(options);
         }
         self.dispatcher
-            .Context()
-            .focus_controller
+            .DefaultActionsFocus()
             .FocusWithParamsAndScope(
                 node,
                 &params,
@@ -1095,8 +1094,7 @@ impl FocusDelegateEnvironment for Effects<'_, '_, '_> {
     fn ClearFocusedElement(&self) {
         use interaction_focus::core::page::focus_controller::FocusDispatchScope;
         self.dispatcher
-            .Context()
-            .focus_controller
+            .DefaultActionsFocus()
             .ClearFocusedElementWithScope(&FocusDispatchScope {
                 focus_events: Some(self.dispatcher),
                 ..Default::default()

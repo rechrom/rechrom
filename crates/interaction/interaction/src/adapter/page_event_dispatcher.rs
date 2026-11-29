@@ -2173,23 +2173,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         )
     }
 
+    /// The DefaultActionsUnit's borrow of this frame's dispatcher for the
+    /// current turn: the live DOM owner, the unit state, the turn's script
+    /// invocation and form continuation, and this dispatcher as its host.
     pub(super) fn Context(&self) -> InputTypeContext<'frame> {
-        let focus = FocusController::new(
-            self.document.clone(),
-            self.units.state.clone(),
-            self.units.editing.editor.clone(),
-            self.units.default_actions.default_action_state.clone(),
-            self.focus_services.clone(),
-        )
-        .WithFocusDispatch(Rc::new(self.clone()));
-        let activate_dispatcher = self.clone();
-        let simulated_dispatcher = self.clone();
-        let scoped_dispatcher = self.clone();
-        let queue_dispatcher = self.clone();
-        let formdata_dispatcher = self.clone();
-        let dialog_dispatcher = self.clone();
-        let event_dispatcher = self.clone();
-        let user_agent_click_dispatcher = self.clone();
         InputTypeContext {
             anchor_navigation: self
                 .InputFrame()
@@ -2197,39 +2184,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 .and_then(|frame| frame.anchor_navigation.borrow().clone()),
             event_targets: self.targets.clone(),
             script_invocation: self.turn.script_invocation,
-            close_dialog: Rc::new(move |dialog, result| {
-                pointer_dom_effects::CloseDialogForForm(&dialog_dispatcher, dialog, &result);
-            }),
-            dispatch_form_data: Rc::new(move |target, data| {
-                ports::DispatchFormData(&formdata_dispatcher, target, data);
-            }),
-            dispatch_dom_activate: Rc::new(move |target, underlying| {
-                ports::DispatchDOMActivate(&activate_dispatcher, target, underlying)
-            }),
-            dispatch_simulated_click: Rc::new(move |target, underlying| {
-                // Control defaults carry their triggering timestamp and do
-                // not require accessibility geometry.
-                let _ = ports::DispatchSimulated(&simulated_dispatcher, target, underlying);
-            }),
-            editing_geometry: self.turn.editing_geometry,
-            editing_geometry_revision: self.turn.editing_geometry_revision,
             selection_controller_state: self.units.event_handling.source_input.selection.clone(),
-            begin_event_queue_scope: Rc::new(move || {
-                Box::new(queue_dispatcher.ScopedQueueBinding().Scope())
-            }),
-            dispatch_scoped_event: Rc::new(move |target, event| {
-                ports::DispatchScoped(&scoped_dispatcher, event, target);
-            }),
-            dispatch_event: Rc::new(move |target, event| {
-                ports::DispatchCanonical(&event_dispatcher, event, target)
-            }),
-            dispatch_simulated_click_without_event: Rc::new(move |target| {
-                let _ = ports::DispatchSimulatedWithoutUnderlying(
-                    &user_agent_click_dispatcher,
-                    target,
-                    interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope::kFromUserAgent,
-                );
-            }),
             clock: self.units.event_dispatch.clock.clone(),
             output: self.units.output.borrow().clone(),
             default_action_state: self.units.default_actions.default_action_state.clone(),
@@ -2237,9 +2192,21 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             document: self.document.clone(),
             emit_mutation: self.emit.clone(),
             interaction_state: self.units.state.clone(),
-            editor: self.units.editing.editor.clone(),
-            focus_controller: focus,
+            host: Rc::new(self.clone()),
         }
+    }
+
+    /// The Document focus owner the default actions focus through (the
+    /// per-call wrapper C4b folds into the FocusUnit).
+    pub(super) fn DefaultActionsFocus(&self) -> FocusController<'frame> {
+        FocusController::new(
+            self.document.clone(),
+            self.units.state.clone(),
+            self.units.editing.editor.clone(),
+            self.units.default_actions.default_action_state.clone(),
+            self.focus_services.clone(),
+        )
+        .WithFocusDispatch(Rc::new(self.clone()))
     }
 
     fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool {
