@@ -42,12 +42,6 @@ pub(super) trait PrescientNetworking {
     fn PrefetchDNS(&self, url: Option<&str>);
 }
 #[derive(Default)]
-struct ToolTipCache {
-    last_point: foundation::PhysicalOffset,
-    last_text: Option<String>,
-    last_node: Option<u128>,
-}
-#[derive(Default)]
 pub(super) struct NativeEventHandlerHostState {
     pub plugins: crate::plugin_registry::PagePluginRegistry,
     pub layout_shift_trackers: RefCell<HashMap<u64, Rc<dyn LayoutShiftInputTracker>>>,
@@ -57,39 +51,11 @@ pub(super) struct NativeEventHandlerHostState {
     pub autofill_clients: RefCell<HashMap<u64, Rc<dyn AutofillInputClient>>>,
     pub record_replay_clients: RefCell<HashMap<u64, Rc<dyn RecordReplayInputClient>>>,
     pub prescient_networking: RefCell<HashMap<u64, Rc<dyn PrescientNetworking>>>,
-    tooltip: RefCell<ToolTipCache>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum EventHandlerChromeEffect {
-    WillDispatchPointerDown {
-        frame: u64,
-        node: u64,
-    },
-    DidDispatchMouseDown {
-        frame: u64,
-        node: u64,
-    },
-    MouseDidMoveOverElement {
-        frame: u64,
-        node: Option<u64>,
-        title: Option<String>,
-        point: (f32, f32),
-        modifiers: i32,
-    },
-    ClearToolTip {
-        frame: u64,
-    },
-    ShowMouseOverUrl {
-        frame: u64,
-        url: Option<String>,
-    },
-    UpdateToolTip {
-        frame: u64,
-        text: Option<String>,
-        direction: foundation::TextDirection,
-    },
-}
+/// The ChromeClient effects now come from the engine's OutputUnit; the name
+/// stays for the embedder's PageClient.
+pub use interaction::output::ChromeEffect as EventHandlerChromeEffect;
 
 thread_local! {
     /// CurrentInputEvent is widget-thread state, including synchronous reentry.
@@ -579,9 +545,9 @@ impl NativeEventHandlerChrome {
     fn Apply(&self, effect: EventHandlerChromeEffect) {
         self.Owners()
             .1
-            .client
-            .borrow_mut()
-            .DidEventHandlerChromeEffect(effect);
+            .interaction_engine
+            .Output()
+            .EmitChromeEffect(effect);
     }
     // Element::DefaultToolTip and the form-control overrides. Validity and
     // FileList remain with their existing owners; this computes no new state.
@@ -794,10 +760,6 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
                 }
             }
         }
-        self.Apply(EventHandlerChromeEffect::ShowMouseOverUrl {
-            frame: self.token,
-            url,
-        });
         let mut direction = foundation::TextDirection::kLtr;
         let mut title = result.Native().Title(&mut direction);
         if title.is_none() {
@@ -814,54 +776,32 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
                 ConvertedWebInputEvent::Keyboard(event) => event.GetModifiers(),
             })
         });
-        self.Apply(EventHandlerChromeEffect::MouseDidMoveOverElement {
-            frame: self.token,
-            node: result
-                .Native()
-                .InnerNode()
-                .and_then(|node| node.DOMNodeId()),
-            title: title.clone(),
-            point: (
-                location.Point().left.ToFloat(),
-                location.Point().top.ToFloat(),
-            ),
-            modifiers,
-        });
-        if result.Native().GetScrollbar().is_some() {
-            self.ClearToolTip();
-            return;
-        }
-        let node = result
-            .Native()
-            .InnerNodeOrImageMapImage()
-            .map(|node| node.DOMIdentity());
-        let cache = page.native_event_handler_host.tooltip.borrow();
-        if cache.last_point == *location.Point() && cache.last_text == title {
-            return;
-        }
-        let clear = cache.last_node != node
-            && cache
-                .last_text
-                .as_ref()
-                .is_some_and(|text| !text.is_empty())
-            && cache.last_text == title;
-        drop(cache);
-        if clear {
-            self.ClearToolTip();
-        }
-        let mut cache = page.native_event_handler_host.tooltip.borrow_mut();
-        cache.last_point = *location.Point();
-        cache.last_text = title.clone();
-        cache.last_node = node;
-        drop(cache);
-        self.Apply(EventHandlerChromeEffect::UpdateToolTip {
-            frame: self.token,
-            text: title,
-            direction,
-        });
+        page.interaction_engine.Output().MouseDidMoveOverElement(
+            self.token,
+            interaction::output::MouseOverFacts {
+                point: *location.Point(),
+                has_scrollbar: result.Native().GetScrollbar().is_some(),
+                inner_node: result
+                    .Native()
+                    .InnerNode()
+                    .and_then(|node| node.DOMNodeId()),
+                inner_node_or_image_map_image: result
+                    .Native()
+                    .InnerNodeOrImageMapImage()
+                    .map(|node| node.DOMIdentity()),
+                absolute_link_url: url,
+                tool_tip: title,
+                tool_tip_direction: direction,
+                modifiers,
+            },
+        );
     }
     fn ClearToolTip(&self) {
-        self.Apply(EventHandlerChromeEffect::ClearToolTip { frame: self.token });
+        self.Owners()
+            .1
+            .interaction_engine
+            .Output()
+            .ClearToolTip(self.token);
     }
 }
 impl PageEventHandlerCursorClient for NativeEventHandlerChrome {

@@ -231,6 +231,7 @@ const ENGINES: &[Engine] = &[
             "interaction_event_dispatch",
             "interaction_default",
             "interaction_scrolling",
+            "interaction_output",
         ],
         // Hit testing walks the live fragments and PaintLayers.
         uses: &["dom", "cssom", "html", "layout", "paint"],

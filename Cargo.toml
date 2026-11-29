@@ -110,6 +110,7 @@ members = [
     "crates/interaction/interaction_default",
     "crates/interaction/interaction_hit_testing",
     "crates/interaction/interaction_scrolling",
+    "crates/interaction/interaction_output",
     "crates/interaction/interaction",
     "crates/animation",
     "crates/page_mutation",

@@ -111,11 +111,17 @@ impl DispatchHost for NoScriptDispatchHost {
 #[derive(Default)]
 pub struct InteractionEngine {
     frames: RefCell<Vec<(InteractionFrameId, Interaction<'static>)>>,
+    output: interaction_output::OutputUnit,
 }
 
 impl InteractionEngine {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// ◆ OutputUnit: everything that leaves the engine.
+    pub fn Output(&self) -> &interaction_output::OutputUnit {
+        &self.output
     }
 
     /// LocalFrame::Init / DocumentLoader::InstallNewDocument: the frame's

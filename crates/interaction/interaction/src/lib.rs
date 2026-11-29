@@ -56,6 +56,7 @@ pub use interaction_event_dispatch as dispatch;
 pub use interaction_hit_testing as hit_test;
 pub use interaction_input as input;
 pub use interaction_scrolling as scroll;
+pub use interaction_output as output;
 
 /// Canonical selected cursor values; native cursor construction belongs to the host.
 pub mod cursor {

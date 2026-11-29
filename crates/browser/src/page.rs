@@ -2932,6 +2932,17 @@ impl PageState {
             programmatic_scroll_animators: Default::default(),
         });
         state.InstallProgrammaticScroll();
+        // ChromeClientImpl: the engine's ChromeClient effects reach the
+        // embedder's PageClient as they are emitted.
+        let chrome_state = Rc::downgrade(&state);
+        state
+            .interaction_engine
+            .Output()
+            .SetChromeEffectSink(Rc::new(move |effect| {
+                if let Some(state) = chrome_state.upgrade() {
+                    state.client.borrow_mut().DidEventHandlerChromeEffect(effect);
+                }
+            }));
         if !replacing {
             let domain = local_frame::LocalFrameDomain::new(Rc::downgrade(&state));
             let frame_client: Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient> =

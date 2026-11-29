@@ -2158,6 +2158,7 @@ dependencies = [
  "interaction_event_dispatch",
  "interaction_hit_testing",
  "interaction_input",
+ "interaction_output",
  "interaction_scrolling",
  "layout",
  "layout_style",
@@ -2214,6 +2215,13 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "foundation_base",
+]
+
+[[package]]
+name = "interaction_output"
+version = "0.0.1"
+dependencies = [
+ "foundation",
 ]
 
 [[package]]

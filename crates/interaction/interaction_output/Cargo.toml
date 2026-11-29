@@ -1,0 +1,8 @@
+[package]
+name = "interaction_output"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+foundation = { path = "../../foundation" }
