@@ -167,6 +167,44 @@ impl PersistentDocument {
         self.AssignSlotNodes(summary_slot, summary_nodes);
         self.AssignSlotNodes(content_slot, content_nodes);
     }
+    // html_details_element.cc:156-216 HTMLDetailsElement::ParseAttribute, the
+    // synchronous `open` branch: the details-content slot's inline
+    // content-visibility follows the attribute. The toggle event and its
+    // pending-event coalescing are queued by Interaction's popup lifecycle
+    // from the same recorded AttributeChange.
+    pub(super) fn DetailsOpenAttributeChanged(
+        &mut self,
+        element: usize,
+        change: &crate::attribute_lifecycle::AttributeChange,
+    ) {
+        if !change.namespace.is_empty() || change.name != "open" {
+            return;
+        }
+        let is_open = change.new_value.is_some();
+        if is_open == change.old_value.is_some() {
+            return;
+        }
+        let Some(content) = self.DetailsContentSlot(element) else {
+            return;
+        };
+        self.SetAttribute(
+            content,
+            DOMAttribute {
+                local_name: "style".into(),
+                value: if is_open {
+                    // RemoveInlineStyleProperty(kContentVisibility).
+                    "display:block"
+                } else {
+                    "content-visibility:hidden;display:block"
+                }
+                .into(),
+                ..Default::default()
+            },
+        );
+        if !is_open {
+            self.SetIsDetailsSlotElement(content);
+        }
+    }
     pub fn DetailsContentSlot(&self, element: usize) -> Option<usize> {
         match &self.arena[element].class {
             super::editing_node::DOMNodeClass::HTMLDetailsElement(data) => data.content_slot,

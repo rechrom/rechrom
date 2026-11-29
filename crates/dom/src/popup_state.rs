@@ -46,6 +46,12 @@ impl Default for DialogData {
         }
     }
 }
+// Source: html_details_element.h pending_toggle_event_ / pending_event_task_.
+#[derive(Default)]
+pub struct DetailsData {
+    pub pending_toggle_event: Option<PopupToggleEvent>,
+    pub pending_event_task: Option<PopupTaskId>,
+}
 pub struct CloseWatcherData {
     pub script_owner: Option<std::rc::Rc<dyn std::any::Any>>,
     pub closed: bool,
@@ -104,6 +110,7 @@ pub struct PopupLifecycleState {
     pub autofocus_candidates: Vec<u64>,
     pub autofocus_processed_flag: bool,
     pub dialogs: HashMap<u64, DialogData>,
+    pub details: HashMap<u64, DetailsData>,
     pub auto_stack: Vec<u64>,
     pub hint_stack: Vec<u64>,
     pub hint_stack_parent: Option<u64>,

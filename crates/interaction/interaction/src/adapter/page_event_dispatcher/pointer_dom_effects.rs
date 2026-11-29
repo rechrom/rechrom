@@ -55,6 +55,11 @@ pub enum PopupTask {
     DialogClose {
         node: u64,
     },
+    /// HTMLDetailsElement::DispatchPendingEvent (html_details_element.cc:58-70).
+    DetailsToggle {
+        node: u64,
+        by_parser: bool,
+    },
     MenuTriangleExpire {
         triangle: MenuTriangleId,
     },
@@ -2294,6 +2299,26 @@ pub fn RunPopupTask(
             event.SetTrusted(true);
             super::ports::DispatchCanonical(dispatcher, EventRef::new(event), node);
         }
+        PopupTask::DetailsToggle { node, by_parser } => {
+            // html_details_element.cc:58-70: take pending_toggle_event_, then
+            // dispatch it, flagging Document::ToggleDuringParsing around a
+            // parser-set `open`.
+            let pending = e.Write(|d| {
+                d.PopupLifecycleStateMut().details.get_mut(&node).and_then(|data| {
+                    data.pending_event_task = None;
+                    data.pending_toggle_event.take()
+                })
+            });
+            if let Some(pending) = pending {
+                if by_parser {
+                    e.Write(|d| d.SetDetailsToggleDuringParsing(true));
+                }
+                e.Toggle(node, "toggle", pending.old_open, pending.new_open, None, false);
+                if by_parser {
+                    e.Write(|d| d.SetDetailsToggleDuringParsing(false));
+                }
+            }
+        }
         PopupTask::MenuTriangleExpire { triangle } => {
             if MenuSafeTriangleEnvironment::Active(&e) == Some(triangle) {
                 menu_safe_triangle::Finish(&e, triangle, true)?;
@@ -2408,6 +2433,54 @@ pub fn ApplyPopupMutation(
     }
 }
 
+/// HTMLDetailsElement::ParseAttribute's asynchronous `open` branch
+/// (html_details_element.cc:165-183): a non-cancelable ToggleEvent posted as
+/// pending_event_task_. A still-pending event keeps its original oldState, and
+/// replacing the TaskHandle cancels the earlier task. The synchronous
+/// details-content style update ran in DOM at the attribute commit.
+fn QueueDetailsToggle(
+    e: &Effects<'_, '_, '_>,
+    change: &dom::attribute_lifecycle::AttributeChange,
+) -> Result<(), PointerDomError> {
+    let is_open = change.new_value.is_some();
+    if is_open == change.old_value.is_some() {
+        return Ok(());
+    }
+    let node = change.node;
+    let services = e.Services()?;
+    let pending = e.Write(|d| {
+        let data = d.PopupLifecycleStateMut().details.entry(node).or_default();
+        let old_open = data
+            .pending_toggle_event
+            .map_or(!is_open, |event| event.old_open);
+        data.pending_toggle_event = Some(PopupToggleEvent {
+            old_open,
+            new_open: is_open,
+            source: None,
+            composed: false,
+        });
+        data.pending_event_task.take()
+    });
+    if let Some(task) = pending {
+        services.CancelTask(task);
+    }
+    let task = services.PostTask(
+        0.0,
+        PopupTask::DetailsToggle {
+            node,
+            by_parser: change.reason == dom::attribute_lifecycle::AttributeModificationReason::ByParser,
+        },
+    );
+    e.Write(|d| {
+        d.PopupLifecycleStateMut()
+            .details
+            .entry(node)
+            .or_default()
+            .pending_event_task = Some(task)
+    });
+    Ok(())
+}
+
 pub fn DrainPopupLifecycle(dispatcher: &EventDispatcher<'_, '_>) -> Result<(), PointerDomError> {
     let e = Effects { dispatcher };
     let queue = e.Read(|d| d.AttributeLifecycle().clone());
@@ -2415,12 +2488,17 @@ pub fn DrainPopupLifecycle(dispatcher: &EventDispatcher<'_, '_>) -> Result<(), P
     while let Some(change) = changes.pop_front() {
         match change {
             dom::attribute_lifecycle::PopupLifecycleChange::Attribute(change) => {
-                let dialog = e.Read(|d| {
-                    d.FindNodeById(change.node)
-                        .is_some_and(|node| d.Node(node).IsHTMLElement("dialog"))
+                let (dialog, details) = e.Read(|d| {
+                    d.FindNodeById(change.node).map_or((false, false), |node| {
+                        let node = d.Node(node);
+                        (node.IsHTMLElement("dialog"), node.IsHTMLElement("details"))
+                    })
                 });
                 match change.name.as_str() {
                     "popover" => popover_lifecycle::UpdatePopoverAttribute(&e, change.node)?,
+                    "open" if details && change.namespace.is_empty() => {
+                        QueueDetailsToggle(&e, &change)?
+                    }
                     "open" if dialog => {
                         let closing = e.Read(|d| {
                             d.PopupLifecycleState()
