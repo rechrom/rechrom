@@ -1,47 +1,13 @@
 //! HitTestResult editing-position leaves using short resident query leases.
 //! Source hit_test_result.cc:203-280; editing_utilities.cc:1437-1466.
-use foundation::{Persistent, PhysicalOffset};
+use foundation::PhysicalOffset;
 use interaction_hit_testing::core::layout::hit_test_result::{
     self as hit, CaretPositionQuery, HitTestPositionData,
 };
 use layout::input::Node;
 use layout::output::LayoutOutput;
-use std::rc::Rc;
-/// The provider borrows the current LayoutOutput for each call and returns only
-/// the original DOM position value. Hit nodes retain neither a LayoutOutput
-/// loan nor a geometry snapshot, including across script/lifecycle reentry.
-pub trait ResidentEditingPositionQueries {
-    /// Resolve another live DOM/native association (for example area→image)
-    /// through Layout's existing attachment index, without keeping its loan.
-    fn VisibleContentRectExcludingScrollbars(&self) -> foundation::gfx::RectF;
-    fn SelectionContains(&self, point: &PhysicalOffset) -> bool;
-    fn UpdateCursorStyleAndLayout(&self);
-    fn UpdateSelectionStyleTree(&self, node: u64);
-    fn ContentLocalToRootAncestorPoint(
-        &self,
-        point: foundation::gfx::PointF,
-    ) -> foundation::gfx::PointF;
-    fn MapContentRectToRootAncestorSpace(
-        &self,
-        rect: foundation::gfx::RectF,
-    ) -> foundation::gfx::RectF;
-    fn NodeOwner(&self, node: u64) -> Option<Persistent<Node>>;
-    fn PositionForPoint(
-        &self,
-        node: &Persistent<Node>,
-        point: &PhysicalOffset,
-    ) -> Option<HitTestPositionData>;
-    fn CaretPosition(&self, node: u64, query: CaretPositionQuery) -> Option<HitTestPositionData>;
-}
-struct ResidentPosition(HitTestPositionData);
-impl hit::HitTestPosition for ResidentPosition {
-    fn Value(&self) -> HitTestPositionData {
-        self.0
-    }
-}
-pub(super) fn Retain(value: Option<HitTestPositionData>) -> hit::PositionWithAffinity {
-    value.map(|value| Rc::new(ResidentPosition(value)) as Rc<dyn hit::HitTestPosition>)
-}
+/// The frame editing owner hit nodes read; declared with the hit nodes.
+pub use interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries;
 pub fn QueryPositionForPoint(
     document: &dom::Document,
     layout: LayoutOutput<'_>,

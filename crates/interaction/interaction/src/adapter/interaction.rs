@@ -15,6 +15,7 @@ use dom::InteractionStateMutation;
 use interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting;
 use layout::input::Offset;
 use layout::paint::PaintFragmentCursor;
+use layout::editing::SelectionState;
 use std::{cell::RefCell, ops::Range, rc::Rc};
 
 pub use interaction_hit_testing::resident::point_queries::ResidentFragmentSource as InteractionFragmentSource;
@@ -1009,18 +1010,6 @@ impl<'a> Interaction<'a> {
             },
         );
         true
-    }
-    /// Source-owner cursor route. A missing resident binding is explicit; no
-    /// compatibility fragment traversal is invoked by this entry.
-    pub fn CursorAtResident<'b>(
-        &self,
-        document: &'b InteractionDocument,
-        point: Offset,
-        paint_engine: &'b paint::PaintEngine,
-        fragments: PaintFragmentCursor<'b>,
-        resolver: &'b dyn super::page_cursor::ResidentCursorResolver,
-    ) -> Result<Option<crate::cursor::Cursor>, super::page_cursor::ResidentCursorError> {
-        super::page_cursor::CursorAtResident(document, point, paint_engine, fragments, resolver)
     }
     /// Native owners shared with full translated managers and cursor reads.
     pub fn SourceInputOwners(&self) -> &super::source_input_managers::ResidentCursorOwners {

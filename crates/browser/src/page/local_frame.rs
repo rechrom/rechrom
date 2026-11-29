@@ -269,7 +269,7 @@ impl LocalChildFrameHitTest for CurrentLocalFrameQuery<'_> {
             .ResidentLayoutView()
             .ok_or_else(|| self.Required())?;
         let output = layout.Output().ok_or_else(|| self.Required())?;
-        let nodes = interaction::adapter::page_cursor::ResidentDOMCursorNodes::new(
+        let nodes = interaction::adapter::page_cursor::ResidentDOMNodes::new(
             runtime.document.Handle(),
             output,
             cursor,
@@ -491,6 +491,13 @@ impl interaction::adapter::resident_editing_positions::ResidentEditingPositionQu
                 })
             },
         )
+    }
+    fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
+        let (_, runtime, _) = self.Owners();
+        let selections = &runtime.editing.selections;
+        selections.DOMSelection().is_none()
+            && selections.Document().is_none()
+            && selections.ActiveControl().is_none()
     }
     fn UpdateSelectionStyleTree(&self, _node: u64) {
         let (_, runtime, _) = self.Owners();

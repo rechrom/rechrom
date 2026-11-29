@@ -121,7 +121,7 @@ pub fn NodeAtPoint<'r>(
             HitTestLocation::WithOffset(location, -offset - source.PhysicalContentBoxRect().offset);
         let request = HitTestRequest::new(
             result.GetHitTestRequest().GetType()
-                | HitTestRequest::<(), dyn super::hit_test_result::HitTestNode>::kChildFrameHitTest,
+                | HitTestRequest::<(), super::hit_test_result::Node>::kChildFrameHitTest,
             result.GetHitTestRequest().GetStopNode(),
             None,
         );

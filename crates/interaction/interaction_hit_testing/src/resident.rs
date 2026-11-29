@@ -1318,6 +1318,9 @@ impl ResidentCursorGeometry<'_> {
 }
 
 pub mod child_frame_query;
+/// The DOM nodes and frame editing services one query reads.
+pub mod dom_nodes;
+pub mod editing_positions;
 /// Owning production point queries; the facade supplies only borrowed inputs.
 pub mod point_queries;
 pub mod query_services;

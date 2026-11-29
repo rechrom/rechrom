@@ -51,6 +51,13 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
             )
             .expect("resident FrameSelection::Contains")
     }
+    fn VisibleSelectionInDomTreeIsNone(&self) -> bool {
+        let state = self.0.upgrade().expect("live cursor frame");
+        let selections = &state.layout_editing.selections;
+        selections.DOMSelection().is_none()
+            && selections.Document().is_none()
+            && selections.ActiveControl().is_none()
+    }
     fn UpdateCursorStyleAndLayout(&self) {
         self.0
             .upgrade()

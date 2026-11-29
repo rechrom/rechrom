@@ -49,7 +49,6 @@ pub mod page_pointer_scroll_controls;
 
 pub mod resident_editing_positions;
 
-mod resident_hit_metadata;
 
 pub mod page_nonlocated_context_menu_coordinates;
 
