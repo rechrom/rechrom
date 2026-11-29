@@ -497,7 +497,8 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
             // A child frame has no native autoscroll producer.
             return;
         }
-        if let Some(owner) = owners.page.mouse_autoscroll.borrow().upgrade() {
+        let owner = owners.page.mouse_autoscroll.borrow().upgrade();
+        if let Some(owner) = owner {
             owner.StopAutoscrollWithNodeRelease(&|node| {
                 if let Some(events) = scope.focus_events {
                     events.StopNodeAutoscroll(node);
