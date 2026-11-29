@@ -942,6 +942,25 @@ impl DOMJavaScriptBindings {
         else {
             return invalid();
         };
+        // EventTarget::dispatchEventForBindings (event_target.cc): an Event
+        // that was never initialized throws InvalidStateError.
+        let uninitialized = match handle {
+            HostValue::Object(object) => self
+                .services
+                .events
+                .borrow()
+                .NativeEvent(object.id)
+                .is_some_and(|native| !native.borrow().BaseEvent().WasInitialized()),
+            _ => false,
+        };
+        if uninitialized {
+            return Box::new(|_: &mut dyn JavaScriptHostRuntime| {
+                Self::popup_error(&dom::error::DOMException {
+                    kind: dom::error::DOMExceptionKind::InvalidStateError,
+                    message: "The event provided is uninitialized.",
+                })
+            });
+        }
         if self.native_abort.NativeTarget(receiver).is_some() {
             let native = arguments
                 .get(5)
@@ -1113,6 +1132,9 @@ impl DOMJavaScriptBindings {
             if let Some(value) = value {
                 return Some(Self::value(value));
             }
+            if let Some(value) = self.ScriptUIEventMember(receiver, native, member) {
+                return Some(Self::value(value));
+            }
             // KeyboardEvent, MouseEvent, WheelEvent and UIEventWithKeyState
             // members read the dispatched Event itself.
             let value = match member {
@@ -1252,6 +1274,12 @@ impl DOMJavaScriptBindings {
             } else {
                 Self::type_error("argument is not an Event")
             });
+        }
+        match member {
+            "__eventCreate" if receiver == 0 => return Some(self.CreateScriptEvent(arguments)),
+            "__uiEventInit" => return Some(self.InitScriptUIEvent(receiver, arguments)),
+            "__mouseEventInit" => return Some(self.InitScriptMouseEvent(receiver, arguments)),
+            _ => {}
         }
         if member == "__eventInit" {
             let [HostValue::String(kind), HostValue::Boolean(bubbles), HostValue::Boolean(cancelable), ..] =

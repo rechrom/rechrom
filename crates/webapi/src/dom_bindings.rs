@@ -22,6 +22,7 @@ mod element_internals;
 mod form_validation;
 mod host_graph;
 mod input_event;
+mod script_event;
 mod range_selection;
 mod services;
 mod text_control_selection;
@@ -1269,6 +1270,12 @@ impl DOMJavaScriptBindings {
         }
     }
     fn set(&mut self, receiver: HostObjectId, member: &str, arguments: &[HostValue]) -> HostResult {
+        // An Event has no host-settable members; script fields of Event
+        // subclasses (CustomEvent.detail, MessageEvent.data, ...) are
+        // ordinary properties of the wrapper.
+        if self.services.IsEvent(receiver) {
+            return Self::unhandled();
+        }
         if member == "selected" {
             let Some(index) = self.node(receiver) else {
                 return Self::type_error("Invalid option receiver");

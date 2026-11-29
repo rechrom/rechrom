@@ -1,7 +1,7 @@
 (function() {
 'use strict';
 const invoke = __domInvoke, install = __domInstall, wrap = __domWrap;
-const callbacks = new WeakMap(), eventStates = new WeakMap();
+const callbacks = new WeakMap();
 function callbackFunction(callback) {
   if (callback == null) return null;
   if (typeof callback === 'function') return callback;
@@ -36,43 +36,34 @@ class EventTarget {
   }
   dispatchEvent(event) {
     invoke(this, '__eventTargetBrand');
-    const state = eventStates.get(event);
-    if (!state) invoke(event, '__eventBrand');
-    return invoke(this, 'dispatchEvent', String(event.type), !!event.bubbles, !!event.cancelable, !!event.composed, event, state?.native, state ? state.initialized : true, !!state);
+    invoke(event, '__eventBrand');
+    return invoke(this, 'dispatchEvent', String(event.type), !!event.bubbles, !!event.cancelable, !!event.composed, event, undefined, true, false);
   }
 }
 install('EventTarget', EventTarget.prototype);
 Object.defineProperty(EventTarget.prototype, Symbol.toStringTag, {value:'EventTarget', configurable:true});
+// Every Event is a translated Blink Event (Event::Create, UIEvent::Create,
+// MouseEvent::Create): the constructor asks the host to create and bind it,
+// and its members are answered by the host from that Event.
+function createNativeEvent(newTarget, base, kind, type, options, extra) {
+  const event = invoke(globalThis, '__eventCreate', kind, String(type), !!options.bubbles, !!options.cancelable, !!options.composed, ...extra);
+  if (newTarget !== base) Object.setPrototypeOf(event, newTarget.prototype);
+  event.timeStamp = globalThis.performance ? performance.now() : 0;
+  return event;
+}
 class Event {
   constructor(type, options = {}) {
-    eventStates.set(this, {target:null,current:null,phase:0,dispatching:false,native:null,initialized:true});
-    this.type = String(type); this.bubbles = !!options.bubbles; this.cancelable = !!options.cancelable;
-    this.composed = !!options.composed; this.defaultPrevented = false; this.isTrusted = false;
-    this.timeStamp = globalThis.performance ? performance.now() : 0;
+    if (options == null) options = {};
+    return createNativeEvent(new.target, Event, 'Event', type, options, []);
   }
-  initEvent(type, bubbles = false, cancelable = false) {
-    const state = eventStates.get(this);
-    if (!state) { invoke(this, '__eventInit', String(type), !!bubbles, !!cancelable); return; }
-    if (state.native ? state.native.currentTarget !== null : state.dispatching) return;
-    if (state.native) invoke(state.native, '__eventInit', String(type), !!bubbles, !!cancelable);
-    state.initialized = true;
-    this.type = String(type); this.bubbles = !!bubbles; this.cancelable = !!cancelable;
-    this.defaultPrevented = false; this.isTrusted = false; this._stop = this._immediate = false;
-  }
-  get target() { const s=eventStates.get(this);return s ? (s.native ? s.native.target : s.target) : invoke(this,'__eventAttribute','target'); }
-  get currentTarget() { const s=eventStates.get(this);return s ? (s.native ? s.native.currentTarget : s.current) : invoke(this,'__eventAttribute','currentTarget'); }
-  get eventPhase() { const s=eventStates.get(this);return s ? (s.native ? s.native.eventPhase : s.phase) : invoke(this,'__eventAttribute','eventPhase'); }
-  composedPath() {
-    const state=eventStates.get(this);
-    if (state) {
-      if (state.native) return Array.from(invoke(state.native, '__eventComposedPath'));
-      return state.dispatching ? [state.current] : [];
-    }
-    return Array.from(invoke(this, '__eventComposedPath'));
-  }
-  preventDefault() { if (this.cancelable && !this._passive) {this.defaultPrevented = true;const native=eventStates.get(this)?.native;if(native)invoke(native,'preventDefault');} }
-  stopPropagation() { this._stop = true;const native=eventStates.get(this)?.native;if(native)invoke(native,'stopPropagation'); }
-  stopImmediatePropagation() { this._stop = this._immediate = true;const native=eventStates.get(this)?.native;if(native)invoke(native,'stopImmediatePropagation'); }
+  initEvent(type, bubbles = false, cancelable = false) { invoke(this, '__eventInit', String(type), !!bubbles, !!cancelable); }
+  get target() { return invoke(this,'__eventAttribute','target'); }
+  get currentTarget() { return invoke(this,'__eventAttribute','currentTarget'); }
+  get eventPhase() { return invoke(this,'__eventAttribute','eventPhase'); }
+  composedPath() { return Array.from(invoke(this, '__eventComposedPath')); }
+  preventDefault() { invoke(this, 'preventDefault'); }
+  stopPropagation() { invoke(this, 'stopPropagation'); }
+  stopImmediatePropagation() { invoke(this, 'stopImmediatePropagation'); }
 }
 globalThis.Event = Event;
 __domInstall('Event', Event.prototype);
@@ -82,25 +73,17 @@ Object.defineProperty(Event.prototype, 'composedPath', {enumerable:true});
 // Constructed UI events keep their WebIDL-owned state in JavaScript; dispatch
 // still crosses the existing Event boundary and therefore preserves the same
 // target/path/default-action ownership as Event.
+function nativeView(view) { return view == null ? null : invoke(globalThis, '__inputEventConvertView', view); }
 class UIEvent extends Event {
   constructor(type, options = {}) {
     if (options == null) options = {};
-    super(type, options);
-    this.view = options.view === undefined ? null : options.view;
-    this.detail = options.detail === undefined ? 0 : Number(options.detail) | 0;
-    this.sourceCapabilities = options.sourceCapabilities === undefined ? null : options.sourceCapabilities;
+    return createNativeEvent(new.target, UIEvent, 'UIEvent', type, options,
+      [nativeView(options.view), options.detail === undefined ? 0 : (+options.detail) | 0]);
   }
   initUIEvent(type, bubbles = false, cancelable = false, view = null, detail = 0) {
-    const state = eventStates.get(this);
-    if (!state) {
-      const nativeView=view==null?null:invoke(globalThis,'__inputEventConvertView',view);
-      invoke(this, '__inputEventInitUIEvent', String(type), !!bubbles, !!cancelable, nativeView, (+detail) | 0);
-      return;
-    }
-    if (state?.dispatching) return;
-    this.type = String(type); this.bubbles = !!bubbles; this.cancelable = !!cancelable;
-    this.view = view; this.detail = Number(detail) | 0;
+    invoke(this, '__uiEventInit', String(type), !!bubbles, !!cancelable, nativeView(view), (+detail) | 0);
   }
+  get sourceCapabilities() { return null; }
   get which() { return 0; }
 }
 globalThis.UIEvent = UIEvent;
@@ -116,43 +99,26 @@ const modifierNames = new Map([
 class MouseEvent extends UIEvent {
   constructor(type, options = {}) {
     if (options == null) options = {};
-    super(type, options);
-    this.screenX = Number(options.screenX ?? 0); this.screenY = Number(options.screenY ?? 0);
-    this.clientX = Number(options.clientX ?? 0); this.clientY = Number(options.clientY ?? 0);
-    this.pageX = this.clientX + (this.view?.scrollX || 0);
-    this.pageY = this.clientY + (this.view?.scrollY || 0);
-    this.x = this.clientX; this.y = this.clientY;
-    this.offsetX = this.clientX; this.offsetY = this.clientY;
-    this.movementX = Number(options.movementX ?? 0) | 0;
-    this.movementY = Number(options.movementY ?? 0) | 0;
-    this.ctrlKey = !!options.ctrlKey; this.shiftKey = !!options.shiftKey;
-    this.altKey = !!options.altKey; this.metaKey = !!options.metaKey;
-    this.modifierAltGraph = !!options.modifierAltGraph;
-    this.modifierCapsLock = !!options.modifierCapsLock;
-    this.modifierFn = !!options.modifierFn; this.modifierNumLock = !!options.modifierNumLock;
-    this.modifierScrollLock = !!options.modifierScrollLock;
-    this.modifierSymbol = !!options.modifierSymbol;
-    this.button = Number(options.button ?? 0) << 16 >> 16;
-    this.buttons = Number(options.buttons ?? 0) & 0xffff;
-    this.relatedTarget = options.relatedTarget === undefined ? null : options.relatedTarget;
-    this.layerX = this.pageX | 0; this.layerY = this.pageY | 0;
+    const n = (value) => Number(value ?? 0);
+    return createNativeEvent(new.target, MouseEvent, 'MouseEvent', type, options, [
+      nativeView(options.view), options.detail === undefined ? 0 : (+options.detail) | 0,
+      n(options.screenX), n(options.screenY), n(options.clientX), n(options.clientY),
+      !!options.ctrlKey, !!options.shiftKey, !!options.altKey, !!options.metaKey,
+      !!options.modifierAltGraph, !!options.modifierCapsLock, !!options.modifierFn,
+      !!options.modifierNumLock, !!options.modifierScrollLock, !!options.modifierSymbol,
+      n(options.button) << 16 >> 16, n(options.buttons) & 0xffff,
+      n(options.movementX) | 0, n(options.movementY) | 0,
+      options.relatedTarget == null ? null : options.relatedTarget]);
   }
-  get which() { return (this.button + 1) >>> 0; }
+  get relatedTarget() { return null; }
   getModifierState(key) { const member = modifierNames.get(String(key)); return member ? !!this[member] : false; }
   initMouseEvent(type, bubbles = false, cancelable = false, view = null, detail = 0,
                  screenX = 0, screenY = 0, clientX = 0, clientY = 0,
                  ctrlKey = false, altKey = false, shiftKey = false, metaKey = false,
                  button = 0, relatedTarget = null) {
-    const state = eventStates.get(this);
-    if (state?.dispatching) return;
-    this.initUIEvent(type, bubbles, cancelable, view, detail);
-    this.screenX = Number(screenX); this.screenY = Number(screenY);
-    this.clientX = Number(clientX); this.clientY = Number(clientY);
-    this.pageX = this.clientX + (view?.scrollX || 0); this.pageY = this.clientY + (view?.scrollY || 0);
-    this.x = this.clientX; this.y = this.clientY; this.offsetX = this.clientX; this.offsetY = this.clientY;
-    this.ctrlKey = !!ctrlKey; this.altKey = !!altKey; this.shiftKey = !!shiftKey; this.metaKey = !!metaKey;
-    this.button = Number(button) << 16 >> 16; this.buttons = 0; this.relatedTarget = relatedTarget;
-    this.layerX = this.pageX | 0; this.layerY = this.pageY | 0;
+    invoke(this, '__mouseEventInit', String(type), !!bubbles, !!cancelable, nativeView(view), (+detail) | 0,
+      (+screenX) | 0, (+screenY) | 0, (+clientX) | 0, (+clientY) | 0,
+      !!ctrlKey, !!altKey, !!shiftKey, !!metaKey, Number(button) << 16 >> 16, relatedTarget);
   }
   get fromElement() { return this.type === 'mouseout' || this.type === 'mouseleave' ? this.target : this.relatedTarget; }
   get toElement() { return this.type === 'mouseout' || this.type === 'mouseleave' ? this.relatedTarget : this.target; }
@@ -161,14 +127,6 @@ globalThis.MouseEvent = MouseEvent;
 __domInstall('MouseEvent', MouseEvent.prototype);
 Object.defineProperty(MouseEvent.prototype, Symbol.toStringTag, {value:'MouseEvent', configurable:true});
 
-__domWrap('__eventState', (event,target,current,phase,passive,native) => {
-  const state=eventStates.get(event);
-  if (!state) throw new TypeError('Invalid event dispatch');
-  state.target=target;state.current=current;state.phase=phase;
-  state.dispatching=current!==null;state.native=native||null;
-  event._passive=passive;
-  if (current===null) event._stop=event._immediate=false;
-});
 wrap('__callEventHandler',function(callback,event){if(callback.call(this,event)===false)event.preventDefault();});
 const customElementConstructionStack=[];
 function constructHTMLElement(newTarget, activeInterface, tag) {
@@ -500,7 +458,9 @@ class HTMLAudioElement extends HTMLMediaElement {
 class Document extends Node {}
 Document.prototype.createEvent = function(type) {
   String(type);
-  const event = new Event(''); eventStates.get(event).initialized = false;
+  const event = invoke(globalThis, '__eventCreate', 'Uninitialized', '');
+  Object.setPrototypeOf(event, Event.prototype);
+  event.timeStamp = globalThis.performance ? performance.now() : 0;
   event.initCustomEvent = function(name,bubbles,cancelable,detail) { this.initEvent(name,bubbles,cancelable); this.detail=detail; };
   return event;
 };
