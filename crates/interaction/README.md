@@ -176,6 +176,17 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 | **E1** | Iteration build; run A2 and compare | |
 | **E2** | Fat-LTO Release; run A2; push | |
 
+### E1 for the structural phase (A–C "a" steps)
+
+Iteration build at `a51c9570` and the headless interaction matrix (button
+click, click focus, insertText, key events, Tab focus, checkbox, label click,
+summary click, required-field submit, hover, wheel scroll, link navigation),
+compared with the pre-refactor binary (`c1493637`): **identical, 10/12 on
+both**, no page errors or panics. The two failures exist before the refactor
+too and are open bugs, not regressions: clicking `<summary>` does not set
+`open` on its `<details>`, and clicking a submit button with an empty
+`required` field does not fire `invalid` (`validity.valueMissing` is true).
+
 ### Why the "b" steps are large
 
 The adapter layer exists because no translated package depends on `dom`:
