@@ -7,8 +7,7 @@ use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwne
 use crate::hit_testing_unit::pointer_hit_test::PointerHitResult;
 use crate::core::input::{
     gesture_manager::{
-        GestureEventWithHitTestResults, GestureFeatures, GestureFrame, GestureHitResult,
-        GestureMouse, GesturePointer, GesturePointerIdLookup,
+        GestureEventWithHitTestResults, GestureHitResult, GestureMouse, GesturePointer,
         GestureScrollableArea, GestureSettings,
     },
     mouse_event_manager::{DragHandlingResult, MouseClickDispatchPort},
@@ -21,7 +20,7 @@ use interaction_event_dispatch::core::{
     input::event_handling_util::WebInputEventResult,
 };
 use interaction_hit_testing::core::layout::{
-    hit_test_location::HitTestLocation, hit_test_request::RequestType,
+    hit_test_location::HitTestLocation,
 };
 use interaction_input::{
     public::common::input::{
@@ -38,15 +37,15 @@ use interaction_input::{
 pub trait GestureTimerServices {
     fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>>;
 }
-/// ChromeClientImpl's optional Autofill/RecordReplay clients and the optional
-/// LocalFrameView TapFriendlinessChecker retain their original source absence.
+/// The optional LocalFrameView TapFriendlinessChecker (gesture_manager.cc:
+/// 414-415) retains its original source absence. The ChromeClient's
+/// Autofill and RecordReplay clients are the frame's EventHandlerFrame
+/// ChromeClient (DidDispatchMouseDown).
 pub trait GestureNodeObserver {
     fn DidReceiveGestureTap(&self, node: u64);
 }
 #[derive(Default)]
 pub struct GestureObservers {
-    pub autofill: Option<Rc<dyn GestureNodeObserver>>,
-    pub record_replay: Option<Rc<dyn GestureNodeObserver>>,
     pub tap_friendliness: Option<Rc<dyn GestureNodeObserver>>,
 }
 /// The frame's gesture embedding: its scrollable areas, Settings and
@@ -130,103 +129,13 @@ impl<'frame> Context<'_, '_, '_, 'frame> {
                 .get_or_insert(PointerInputError::SourceLeaf(name));
         }
     }
-    /// The frame's EventHandler with the input's turn (frame_->
-    /// GetEventHandler()).
-    fn EventHandler(
-        &self,
-    ) -> Option<(
-        Rc<crate::core::input::event_handler::EventHandler>,
-        Rc<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
-    )> {
-        let handler = self.pointer.dispatcher.EventHandlerForTurn();
-        if handler.is_none() {
-            self.Fault("LocalFrame::GetEventHandler outside an input turn");
-        }
-        handler
-    }
-    /// A HitTestResult of this call as GestureManager's result.
-    fn Wrap(&self, result: PointerHitResult) -> PageGestureHit {
-        PageGestureHit::new(
-            result,
-            Rc::new(PageGestureHitFrame {
-                targets: self.pointer.dispatcher.targets.clone(),
-                controls: self.pointer.controls.clone(),
-                error: self.errors.clone(),
-            }),
-        )
-    }
 }
-/// The local root's GestureManager member with the input's turn
-/// (gesture_manager.cc GetPointerIdFromWebGestureEvent:
-/// frame_->LocalFrameRoot().GetEventHandler().GetGestureManager()).
-struct LocalRootGestureManager<'frame> {
-    root: Rc<crate::core::input::event_handler::EventHandler>,
-    turn: Rc<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
-}
-impl GesturePointerIdLookup for LocalRootGestureManager<'_> {
-    fn GetPointerIdFromWebGestureEvent(&self, event: &WebGestureEvent) -> i32 {
-        self.root
-            .GestureManager()
-            .GetPointerIdFromWebGestureEvent(&*self.turn, event)
-    }
-}
-impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
-    fn ActiveElementExists(&self) -> bool {
-        self.pointer
-            .dispatcher
-            .units.state
-            .borrow()
-            .pressed_node_id
-            .is_some()
-    }
+impl crate::core::input::event_handler_managers::GestureFrameHost for Context<'_, '_, '_, '_> {
     fn Settings(&self) -> Option<GestureSettings> {
         Some(self.pointer.owners.gesture_target.settings.get())
     }
-    fn Features(&self) -> GestureFeatures {
-        GestureFeatures {
-            touch_text_editing_redesign:
-                foundation::RuntimeEnabledFeatures::TouchTextEditingRedesignEnabled(),
-            touch_drag_on_short_press:
-                foundation::RuntimeEnabledFeatures::TouchDragOnShortPressEnabled(),
-            touch_drag_and_context_menu:
-                foundation::RuntimeEnabledFeatures::TouchDragAndContextMenuEnabled(),
-            text_fragment_tap_opens_context_menu:
-                foundation::RuntimeEnabledFeatures::TextFragmentTapOpensContextMenuEnabled(),
-            enable_unhandled_tap: false,
-        }
-    }
     fn HasView(&self) -> bool {
         self.pointer.frame.HasFrameView()
-    }
-    fn HasPage(&self) -> bool {
-        self.pointer
-            .dispatcher
-            .document
-            .borrow()
-            .GetDocument()
-            .IsActive()
-    }
-    // The frame's LocalFrame is the input turn's (LocalFrame::IsLocalRoot).
-    fn IsLocalRoot(&self) -> bool {
-        match self.pointer.dispatcher.EventHandlerForTurn() {
-            Some((handler, turn)) => turn.Frame(handler.FrameIdentity()).IsLocalRoot(),
-            None => {
-                self.Fault("LocalFrame::IsLocalRoot outside an input turn");
-                true
-            }
-        }
-    }
-    fn LocalRootGestureManager(&self) -> Rc<dyn GesturePointerIdLookup + '_> {
-        let (handler, turn) = self
-            .pointer
-            .dispatcher
-            .EventHandlerForTurn()
-            .expect("a non-root frame's gesture runs in an input turn");
-        let root = turn
-            .Frame(handler.FrameIdentity())
-            .LocalFrameRoot(&*turn)
-            .Handler();
-        Rc::new(LocalRootGestureManager { root, turn })
     }
     fn ConvertFromRootFrame(&self, point: PointF) -> HitTestLocation {
         HitTestLocation::FromPointF(
@@ -235,34 +144,6 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
                 .ConvertFromRootFrame(point)
                 .unwrap_or(point),
         )
-    }
-    // Source: gesture_manager.cc:278-279,348-349,437-438:
-    // event_handling_util::HitTestResultInFrame(frame_, location, hit_type),
-    // the frame's own hit test (event_handling_util.cc).
-    fn HitTestResultInFrame(&self, location: &HitTestLocation, bits: u32) -> PageGestureHit {
-        let result = match self.EventHandler() {
-            Some((handler, turn)) => turn
-                .Frame(handler.FrameIdentity())
-                .HitTesting()
-                .HitTestResultInFrame(bits, location),
-            None => PointerHitResult::default(),
-        };
-        self.Wrap(result)
-    }
-    // Source: gesture_manager.cc:488-489:
-    // frame_->GetEventHandler().HitTestResultAtLocation(location), with
-    // event_handler.h's default kReadOnly | kActive request.
-    fn HitTestResultAtLocation(&self, location: &HitTestLocation) -> PageGestureHit {
-        let result = match self.EventHandler() {
-            Some((handler, turn)) => handler.HitTestResultAtLocation(
-                &*turn,
-                location,
-                RequestType::kReadOnly as u32 | RequestType::kActive as u32,
-                false,
-            ),
-            None => PointerHitResult::default(),
-        };
-        self.Wrap(result)
     }
     fn UpdateRootLifecycleExceptPaint(&self) -> bool {
         match self.pointer.geometry.PrepareLifecycleExceptPaint() {
@@ -329,20 +210,6 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
             .NodeId(node)
             .is_some_and(|id| self.pointer.frame.HasLayoutObject(id))
     }
-    fn DidDispatchMouseDown(&self, node: &EventTargetRef) {
-        if let Some(id) = self.pointer.dispatcher.targets.NodeId(node) {
-            let (autofill, replay) = {
-                let clients = self.pointer.owners.gesture_target.observers.borrow();
-                (clients.autofill.clone(), clients.record_replay.clone())
-            };
-            if let Some(client) = autofill {
-                client.DidReceiveGestureTap(id);
-            }
-            if let Some(client) = replay {
-                client.DidReceiveGestureTap(id);
-            }
-        }
-    }
     fn CommonAncestorForClick(
         &self,
         a: &EventTargetRef,
@@ -374,20 +241,6 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
             }
         }
     }
-    // Source: gesture_manager.cc:575-577,619-621:
-    // frame_->GetEventHandler().SendContextMenuEvent(mouse_event).
-    fn SendContextMenuEvent(&self, event: &WebMouseEvent) -> WebInputEventResult {
-        match self.pointer.dispatcher.EventHandlerForTurn() {
-            Some((handler, turn)) => handler.SendContextMenuEvent(&*turn, event, None),
-            None => {
-                self.Fault("LocalFrame::GetEventHandler outside an input turn");
-                WebInputEventResult::kNotHandled
-            }
-        }
-    }
-    fn SendContextMenuEventInAllowedScope(&self, event: &WebMouseEvent) {
-        self.SendContextMenuEvent(event);
-    }
     fn ScrollableAreas(&self) -> Vec<Rc<dyn GestureScrollableArea>> {
         match self.pointer.owners.gesture_target.timer.borrow().as_ref() {
             Some(host) => host.ScrollableAreas(),
@@ -397,21 +250,6 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
             }
         }
     }
-    // Source: gesture_manager.cc:682 (WebNode::IsInsideFocusableElementOr
-    // ARIAWidget, web_node.cc:245-248): AXObjectCache's walk over the frame
-    // Document (interaction_focus ax_object_cache).
-    fn IsInsideFocusableElementOrARIAWidget(&self, node: &EventTargetRef) -> bool {
-        self.pointer
-            .dispatcher
-            .targets
-            .NodeId(node)
-            .is_some_and(|id| {
-                self.pointer
-                    .dispatcher
-                    .focus_services
-                    .IsInsideFocusableElementOrARIAWidget(id)
-            })
-    }
     fn RootFrameToViewport(&self, point: PointF) -> Option<PointF> {
         let point = self.pointer.frame.RootFrameToViewport(point);
         if point.is_none() {
@@ -419,11 +257,6 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
         }
         point
     }
-    // Source: gesture_manager.cc:684-694: the frame's BrowserInterfaceBroker
-    // UnhandledTapNotifier, bound only under BUILDFLAG(ENABLE_UNHANDLED_TAP)
-    // (Android; `enable_unhandled_tap` is false on the supported desktop
-    // platforms), so the host receives no message.
-    fn ShowUnhandledTapUI(&self, _: PointF) {}
 }
 
 struct PointerBorrow<'a>(&'a PointerEventManager<'a>);
