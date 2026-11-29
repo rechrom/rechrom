@@ -182,7 +182,6 @@ pub(super) fn InstallRootDocumentInteraction(
             .FrameSelectionOwner()
             .expect("canonical frame selection owner"),
     );
-    *state.popup_source_interaction.borrow_mut() = Some(interaction.clone());
     {
         let domain = state.local_frames.get().expect("native FrameTree");
         state
@@ -555,7 +554,7 @@ impl PageLoaderHost<'_> {
         }
         previous.CancelImageEvents();
         previous.local_frames.get().unwrap().DetachChildren();
-        let previous_interaction = previous.popup_source_interaction.borrow().clone();
+        let previous_interaction = previous.RootInteraction();
         if let Some(interaction) = previous_interaction {
             interaction.CaptureMouseEventsToWidget(false);
         }

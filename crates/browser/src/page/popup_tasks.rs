@@ -458,7 +458,7 @@ impl PageState {
         if self.bindings.borrow().upgrade().is_some() {
             return Ok(false);
         }
-        let engine = self.popup_source_interaction.borrow().clone();
+        let engine = self.RootInteraction();
         match engine {
             Some(engine) => engine
                 .ApplyPopupMutation(&self.document.Handle(), mutation)
@@ -470,7 +470,7 @@ impl PageState {
         if self.bindings.borrow().upgrade().is_some() {
             return;
         }
-        let engine = self.popup_source_interaction.borrow().clone();
+        let engine = self.RootInteraction();
         if let Some(engine) = engine {
             engine
                 .DrainPopupLifecycle(&self.document.Handle())

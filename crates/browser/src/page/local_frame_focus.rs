@@ -236,12 +236,7 @@ impl FocusNavigationFrameTree for NativeFocusFrameTree {
 impl LocalFrameDomain {
     pub(super) fn FocusInteraction(&self, token: u64) -> Option<interaction::Interaction<'static>> {
         if token == self.root {
-            return self
-                .page
-                .upgrade()?
-                .popup_source_interaction
-                .borrow()
-                .clone();
+            return self.page.upgrade()?.RootInteraction();
         }
         let frame = self.Frame(token)?;
         let runtime = frame.runtime.borrow().clone()?;

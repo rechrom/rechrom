@@ -999,7 +999,6 @@ struct PageState {
     pending_form_submissions: RefCell<std::collections::VecDeque<interaction::PreparedFormSubmission>>,
     popup_tasks: popup_tasks::PagePopupTasks,
     popup_interaction: RefCell<Weak<PageInteraction>>,
-    popup_source_interaction: RefCell<Option<interaction::Interaction<'static>>>,
     /// The Page's one interaction engine; frames attach as their documents
     /// install (crates/interaction/README.md, step B2).
     interaction_engine: interaction::InteractionEngine,
@@ -2263,6 +2262,11 @@ impl interaction::adapter::page_focus_controller::DocumentFocusLifecycle
 }
 
 impl PageState {
+    /// The root frame's Interaction, as the engine's frame registry holds it.
+    fn RootInteraction(&self) -> Option<interaction::Interaction<'static>> {
+        let root = self.local_frames.get()?.root;
+        self.interaction_engine.Frame(&root)
+    }
     /// Document::Shutdown releases the resident Layout/Style graph before the
     /// Document lifecycle and Window execution context are retired. Root
     /// navigation keeps PageDomainServices alive, so relying on PageState's
@@ -2869,7 +2873,6 @@ impl PageState {
             popup_tasks: Default::default(),
             pending_form_submissions: Default::default(),
             popup_interaction: Default::default(),
-            popup_source_interaction: Default::default(),
             interaction_engine: Default::default(),
             document,
             style_engine: RefCell::new(style_engine),
@@ -4234,7 +4237,7 @@ impl PageState {
         // owner here before the source callback constructs the retained
         // InputType and may synchronously mutate the same document.
         dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
-        if let Some(interaction) = self.popup_source_interaction.borrow().clone() {
+        if let Some(interaction) = self.RootInteraction() {
             interaction::adapter::page_form_validation::RefreshControlValidity(
                 &self.document.Handle(),
                 &interaction.FormControlState(),
