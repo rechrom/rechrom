@@ -233,7 +233,7 @@ impl TypingDeletionContext<ImeTypingSelection> for Host<'_, '_, '_, '_> {
     }
 }
 
-pub(in crate::adapter::page_input_method_controller) fn Delete(
+pub(in crate::editing_unit::input_method_controller) fn Delete(
     commands: &PageCompositionCommands<'_, '_, '_>,
     granularity: TextGranularity,
     forward: bool,
@@ -269,7 +269,7 @@ pub(in crate::adapter::page_input_method_controller) fn Delete(
         )
 }
 
-pub(in crate::adapter::page_input_method_controller) fn DeleteRange(
+pub(in crate::editing_unit::input_method_controller) fn DeleteRange(
     commands: &PageCompositionCommands<'_, '_, '_>,
     forward: bool,
     kill_ring: bool,

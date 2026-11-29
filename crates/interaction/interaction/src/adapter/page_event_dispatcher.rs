@@ -1,14 +1,10 @@
 //! Page contract adapter for the canonical Chromium EventDispatcher.
 //! Propagation, retargeting, activation order and cleanup stay in dispatch.
 
-pub(crate) mod clipboard_commands;
-mod editor_command_queries;
-mod editor_commands;
-pub(crate) mod editor_target_ranges;
-mod insert_link_commands;
-mod list_indent_commands;
+pub(crate) use crate::editing_unit::editor_commands::{
+    clipboard_commands, editor_command_queries, editor_target_ranges,
+};
 pub mod pointer_dom_effects;
-mod style_commands;
 pub use crate::event_handling_unit::operations::pointer_input::PointerInputError;
 use crate::event_handling_unit::operations::mouse_drag;
 pub(crate) use super::{
@@ -1283,7 +1279,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 geometry.AssertPrepared();
             }
         };
-        super::page_input_method_controller::DispatchPageCompositionEvent(
+        crate::editing_unit::input_method_controller::DispatchPageCompositionEvent(
             self.document.clone(),
             self,
             self.units.editing.editor.clone(),
@@ -1295,7 +1291,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 .expect("native dispatcher has InputMethodController state"),
             Some(self.frame_selection.clone()),
             event,
-            &super::page_input_method_controller::PageCompositionGeometry(&prepare),
+            &crate::editing_unit::input_method_controller::PageCompositionGeometry(&prepare),
         )
     }
 
@@ -1305,7 +1301,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 geometry.AssertPrepared();
             }
         };
-        super::page_input_method_controller::DispatchPageTextInputEvent(
+        crate::editing_unit::input_method_controller::DispatchPageTextInputEvent(
             self.document.clone(),
             self,
             self.units.editing.editor.clone(),
@@ -1317,7 +1313,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 .expect("native dispatcher has InputMethodController state"),
             Some(self.frame_selection.clone()),
             event,
-            &super::page_input_method_controller::PageCompositionGeometry(&prepare),
+            &crate::editing_unit::input_method_controller::PageCompositionGeometry(&prepare),
         )
     }
 
@@ -1434,7 +1430,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         ) {
             if !matches!(descriptor.execute, F::ExecuteUndo | F::ExecuteRedo)
                 && source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
-                && !super::page_input_method_controller::CanExecuteEditingCommand(self)
+                && !crate::editing_unit::input_method_controller::CanExecuteEditingCommand(self)
             {
                 return Ok(false);
             }
@@ -1449,7 +1445,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             struct InputTypeContext<'a, 'b, 'c>(&'a EventDispatcher<'b, 'c>);
             impl CommandInputTypeContext for InputTypeContext<'_, '_, '_> {
                 fn CanEditRichly(&self) -> bool {
-                    super::page_input_method_controller::PasteCanEditRichly(self.0)
+                    crate::editing_unit::input_method_controller::PasteCanEditRichly(self.0)
                 }
                 fn VisibleSelectionIsRange(&self) -> bool {
                     self.0
@@ -1487,7 +1483,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             }
             self.FrameSelection().PrepareEditing();
             return Ok(
-                super::page_input_method_controller::ExecuteTypingEditorCommand(
+                crate::editing_unit::input_method_controller::ExecuteTypingEditorCommand(
                     self,
                     descriptor.execute,
                     value,
@@ -1519,7 +1515,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             _ => return Ok(false),
         };
         if source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
-            && !super::page_input_method_controller::CanExecuteEditingCommand(self) {
+            && !crate::editing_unit::input_method_controller::CanExecuteEditingCommand(self) {
             return Ok(false);
         }
         if descriptor.execute == F::ExecuteDelete
@@ -1534,7 +1530,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             struct InputTypeContext<'a, 'b, 'c>(&'a EventDispatcher<'b, 'c>);
             impl CommandInputTypeContext for InputTypeContext<'_, '_, '_> {
                 fn CanEditRichly(&self) -> bool {
-                    super::page_input_method_controller::PasteCanEditRichly(self.0)
+                    crate::editing_unit::input_method_controller::PasteCanEditRichly(self.0)
                 }
                 fn VisibleSelectionIsRange(&self) -> bool {
                     self.0
@@ -1580,7 +1576,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 }
             }
             self.FrameSelection().PrepareEditing();
-            super::page_input_method_controller::ExecuteDeleteWithDirection(
+            crate::editing_unit::input_method_controller::ExecuteDeleteWithDirection(
                 self,
                 self.document.clone(),
                 self.units.editing.editor.clone(),
@@ -1597,7 +1593,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             .map_err(EditorCommandError::Aborted)
         } else {
             self.FrameSelection().PrepareEditing();
-            super::page_input_method_controller::ExecuteYank(
+            crate::editing_unit::input_method_controller::ExecuteYank(
                 self,
                 self.document.clone(),
                 self.units.editing.editor.clone(),
@@ -1952,8 +1948,8 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
 
     pub(crate) fn DragCommandOwners(
         &self,
-    ) -> super::page_input_method_controller::DragCommandOwners {
-        super::page_input_method_controller::DragCommandOwners {
+    ) -> crate::editing_unit::input_method_controller::DragCommandOwners {
+        crate::editing_unit::input_method_controller::DragCommandOwners {
             document: self.document.clone(),
             editor: self.units.editing.editor.clone(),
             selections: self.units.editing.selections.clone(),

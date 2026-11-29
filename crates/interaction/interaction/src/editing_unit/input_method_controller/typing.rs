@@ -11,7 +11,7 @@ mod deletion;
 mod structural;
 pub(super) use deletion::{Delete, DeleteRange};
 pub(crate) use interaction_editing::core::editing::editing_owners::{
-    ImeTypingSelection, ImeTypingState, NativeEditingStyle, NativeEditorState,
+    ImeTypingSelection, NativeEditingStyle, NativeEditorState,
 };
 
 pub(super) fn UpdateMarkers(

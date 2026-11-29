@@ -22,6 +22,15 @@ pub use interaction_editing::core::editing::editing_owners;
 pub use interaction_editing::core::editing::local_frame_selection as frame_selection;
 use crate::InteractionFrameId;
 
+/// InputMethodController, TypingCommand and the structural editing commands
+/// over the frame's EventDispatcher (D2 interim: they move into
+/// `interaction_editing` once the dispatcher leaves they use are below the
+/// facade).
+pub mod input_method_controller;
+/// Editor::Command execution and its clipboard, query, target-range, link,
+/// list and style families, over the frame's EventDispatcher.
+pub mod editor_commands;
+
 /// FrameSelection keeps the frame's focus transaction owner weakly; the
 /// owner (FocusController's SetFocusedNodeIfNeeded leaf) is the FocusUnit's.
 impl frame_selection::FrameSelectionFocusActions for crate::focus_unit::SelectionFocusActions {

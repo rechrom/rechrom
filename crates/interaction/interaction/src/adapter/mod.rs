@@ -19,7 +19,6 @@ pub use interaction_scrolling::core::frame::local_frame_scroll::LocalFrameScroll
 pub mod source_input_managers;
 
 
-pub mod page_input_method_controller;
 
 
 

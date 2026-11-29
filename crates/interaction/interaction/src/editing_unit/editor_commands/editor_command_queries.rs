@@ -1,5 +1,5 @@
 //! EditorCommand queries use the descriptor and the live FrameSelection/Editor.
-use super::{EditorCommandError, EventDispatcher};
+use crate::adapter::page_event_dispatcher::{EditorCommandError, EventDispatcher};
 use crate::editing_unit::frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R};
 use cssom::editing_style::{
     ApplyStyleOperation as Op, ApplyStyleResult as Out, EditingStylePropertyValue,
@@ -295,7 +295,7 @@ impl EditorCommandQueryContext for CommandQuery<'_, '_, '_> {
             .is_some()
     }
     fn CanEditRichly(&self) -> bool {
-        self.CanEdit() && crate::adapter::page_input_method_controller::PasteCanEditRichly(self.0)
+        self.CanEdit() && crate::editing_unit::input_method_controller::PasteCanEditRichly(self.0)
     }
     fn HasMark(&self) -> bool {
         self.0.EditingOwners().ime_typing.editor.Mark().is_some()

@@ -1,6 +1,14 @@
 //! Native command ports over the existing frame/editor owners.
-use super::{EditorCommandError, EventDispatcher};
-use crate::adapter::event::EventTargetResolver;
+use crate::adapter::page_event_dispatcher::{EditorCommandError, EventDispatcher};
+
+// Editor::Command execution (editor_command.cc) over the frame's
+// EventDispatcher, with its sibling command families.
+pub(crate) mod clipboard_commands;
+pub(crate) mod editor_command_queries;
+pub(crate) mod editor_target_ranges;
+mod insert_link_commands;
+mod list_indent_commands;
+mod style_commands;
 use interaction_editing::core::editing::editing_position_context::{
     EditorSelectionGeometryQuery as EQ, EditorSelectionGeometryResult as ER,
 };
@@ -48,7 +56,7 @@ impl MarkCommandContext for ExtendedContext<'_, '_, '_> {
     fn SetMarkFromCurrentSelection(&self) {
         self.0.EditingOwners().ime_typing.editor.SetMarkSelection(
             self.CurrentVisibleSelection()
-                .map(crate::adapter::page_input_method_controller::ImeTypingSelection),
+                .map(crate::editing_unit::input_method_controller::ImeTypingSelection),
             self.0.FrameSelection().SelectionIsDirectional(),
         );
     }
@@ -71,7 +79,7 @@ impl MarkCommandContext for ExtendedContext<'_, '_, '_> {
             .SetSelection(Some(selection), options);
     }
     fn DeleteSelectionWithKillRing(&self) -> Result<(), EditorCommandError> {
-        crate::adapter::page_input_method_controller::DeleteEditorSelection(self.0)
+        crate::editing_unit::input_method_controller::DeleteEditorSelection(self.0)
             .map_err(EditorCommandError::Aborted)
     }
     fn UpdateStyleAndLayout(&self) {
@@ -117,13 +125,13 @@ impl TransposeCommandContext for ExtendedContext<'_, '_, '_> {
             return Ok(true);
         };
         let range =
-            super::editor_target_ranges::StaticRangeForInputEvent(self.0.document.clone(), *range)
+            editor_target_ranges::StaticRangeForInputEvent(self.0.document.clone(), *range)
                 .map_err(|_| EditorCommandError::RequiredPort("transpose StaticRange"))?;
         let ranges = [range];
-        let mut event = super::NativeInputEvent::CreateBeforeInputUTF16(
-            super::NativeInputType::kInsertTranspose,
+        let mut event = crate::adapter::page_event_dispatcher::NativeInputEvent::CreateBeforeInputUTF16(
+            crate::adapter::page_event_dispatcher::NativeInputType::kInsertTranspose,
             std::rc::Rc::from(text.as_slice()),
-            super::EventIsComposing::kNotComposing,
+            crate::adapter::page_event_dispatcher::EventIsComposing::kNotComposing,
             Some(&ranges),
             self.0.EventClock(),
         );
@@ -166,10 +174,10 @@ impl TransposeCommandContext for ExtendedContext<'_, '_, '_> {
         if !self.IsDocumentAttached() {
             return Ok(());
         }
-        crate::adapter::page_input_method_controller::ReplaceEditorSelectionText(
+        crate::editing_unit::input_method_controller::ReplaceEditorSelectionText(
             self.0,
             text,
-            super::NativeInputType::kInsertTranspose,
+            crate::adapter::page_event_dispatcher::NativeInputType::kInsertTranspose,
         )
         .map_err(EditorCommandError::RequiredPort)
     }
@@ -381,7 +389,7 @@ impl EventDispatcher<'_, '_> {
             )
         })
     }
-    pub(super) fn ExecuteExtendedSelectionCommand(
+    pub(crate) fn ExecuteExtendedSelectionCommand(
         &self,
         command: EditingCommandType,
         source: EditorCommandSource,
@@ -445,12 +453,12 @@ impl EventDispatcher<'_, '_> {
             }
             return editor_selection_commands::ExecuteMarkCommand(&context, execute);
         }
-        if !crate::adapter::page_input_method_controller::CanExecuteEditingCommand(self) {
+        if !crate::editing_unit::input_method_controller::CanExecuteEditingCommand(self) {
             return Some(Ok(false));
         }
         Some(editor_selection_commands::ExecuteTranspose(&context))
     }
-    pub(super) fn ExecuteSelectionCommand(
+    pub(crate) fn ExecuteSelectionCommand(
         &self,
         command: ExecuteFunction,
         source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
@@ -527,7 +535,7 @@ impl EventDispatcher<'_, '_> {
             _ => None,
         }
     }
-    pub(super) fn ExecuteMovementCommand(
+    pub(crate) fn ExecuteMovementCommand(
         &self,
         command: ExecuteFunction,
     ) -> Option<Result<bool, EditorCommandError>> {

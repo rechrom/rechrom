@@ -441,7 +441,7 @@ impl EventDispatcher<'_, '_> {
         match_style: bool,
         transfer: Option<Rc<DataTransfer>>,
     ) -> Result<(), &'static str> {
-        crate::adapter::page_input_method_controller::ApplyPasteReplacement(
+        crate::editing_unit::input_method_controller::ApplyPasteReplacement(
             self,
             self.document.clone(),
             self.units.editing.editor.clone(),

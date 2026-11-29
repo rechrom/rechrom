@@ -370,7 +370,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         Ok(Some((Rc::new(fragment), true)))
     }
     pub(crate) fn BeginDragAndDropCommandGroup(&self) {
-        crate::adapter::page_input_method_controller::BeginDragCommandGroup(
+        crate::editing_unit::input_method_controller::BeginDragCommandGroup(
             self.source.pointer.dispatcher,
         );
     }
@@ -382,7 +382,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         let p = self.source.pointer;
         let frame = &p.dispatcher.frame_selection;
         let Some(target) =
-            crate::adapter::page_input_method_controller::PasteEventTarget(p.dispatcher, false)
+            crate::editing_unit::input_method_controller::PasteEventTarget(p.dispatcher, false)
         else {
             return Ok(true);
         };
@@ -401,7 +401,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             return Ok(true);
         }
         if allowed {
-            crate::adapter::page_input_method_controller::DeleteDraggedSelection(
+            crate::editing_unit::input_method_controller::DeleteDraggedSelection(
                 p.dispatcher,
                 smart,
             )?;
@@ -477,7 +477,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
                 .AsAny()
                 .downcast_ref::<interaction_editing::core::editing::serializers::selection_markup::RetainedFragment>()
                 .ok_or("DragData fragment owner mismatch")?;
-            crate::adapter::page_input_method_controller::ApplyDragReplacement(
+            crate::editing_unit::input_method_controller::ApplyDragReplacement(
                 p.dispatcher,
                 fragment,
                 smart,
