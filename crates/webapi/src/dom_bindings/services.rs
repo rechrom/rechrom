@@ -944,15 +944,19 @@ impl DOMJavaScriptBindings {
         };
         // EventTarget::dispatchEventForBindings (event_target.cc): an Event
         // that was never initialized throws InvalidStateError.
-        let uninitialized = match handle {
-            HostValue::Object(object) => self
-                .services
-                .events
-                .borrow()
-                .NativeEvent(object.id)
-                .is_some_and(|native| !native.borrow().BaseEvent().WasInitialized()),
-            _ => false,
+        let handle_native = match handle {
+            HostValue::Object(object) => self.services.events.borrow().NativeEvent(object.id),
+            HostValue::Retained(owner, _) => owner
+                .downcast_ref::<javascript::javascript_runtime::JavaScriptNativeObjectReference>()
+                .and_then(|reference| {
+                    reference
+                        .NativeOwner::<interaction::dispatch::core::dom::events::event::EventRef>()
+                        .map(|event| event.as_ref().clone())
+                }),
+            _ => None,
         };
+        let uninitialized = handle_native
+            .is_some_and(|native| !native.borrow().BaseEvent().WasInitialized());
         if uninitialized {
             return Box::new(|_: &mut dyn JavaScriptHostRuntime| {
                 Self::popup_error(&dom::error::DOMException {
