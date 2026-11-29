@@ -721,11 +721,22 @@ impl PageScripts {
                             .ApplyPopupMutation(&mutation, runtime)
                             .map_err(|error| io::Error::other(error.to_string()))?
                         {
+                            // This invocation is the mutation's script turn:
+                            // a removal's blur and focusout run in it.
+                            let mut turn = crate::interaction_services::HostRuntimeFocusTurn {
+                                interaction: &self.owners.interaction,
+                                runtime: &mut *runtime,
+                            };
                             self.owners
                                 .state
-                                .ApplyDOMMutation(&mutation, &mut |id, loaded| {
-                                    self.owners.state.QueueImageEvent(id, loaded);
-                                });
+                                .TryApplyDOMMutationInTurn(
+                                    &mutation,
+                                    &mut |id, loaded| {
+                                        self.owners.state.QueueImageEvent(id, loaded);
+                                    },
+                                    Some(&mut turn),
+                                )
+                                .unwrap_or_else(|error| std::panic::panic_any(error));
                         }
                         self.owners
                             .interaction

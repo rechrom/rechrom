@@ -25,5 +25,21 @@ pub trait DocumentNodeRemovalObserver {
     /// Unlike the two callbacks above, the document holds no borrow here:
     /// clearing focus dispatches blur and focusout synchronously, and their
     /// listeners may mutate the tree (the caller re-checks the parent).
+    /// A mutation applied from a script turn runs this step through its
+    /// `MutationFocusTurn` instead; this callback covers the others.
     fn RemoveFocusedElementOfSubtree(&self, _node_id: u64, _among_children_only: bool) {}
+}
+
+/// The turn that applies one DOM mutation, lent by its caller for that
+/// mutation only. ContainerNode::RemoveChild runs
+/// Document::RemoveFocusedElementOfSubtree inside the caller's script
+/// context: when script removes the focused element or an ancestor, the
+/// blur/focusout/DOMFocusOut listeners run synchronously, nested in that call
+/// (container_node.cc:982, document.cc:5788-5822). A caller with a script
+/// turn implements this to run the frame's focus step with the turn's
+/// listeners in scope; for a Document observed by a frame the document calls
+/// it in place of the observer's `RemoveFocusedElementOfSubtree`, with no
+/// borrow held.
+pub trait MutationFocusTurn {
+    fn RemoveFocusedElementOfSubtree(&mut self, node_id: u64, among_children_only: bool);
 }

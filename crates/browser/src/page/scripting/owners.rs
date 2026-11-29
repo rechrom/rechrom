@@ -169,6 +169,23 @@ impl PageWindowScriptFactory {
     }
 }
 
+/// The script turn of one binding mutation, lent to the DOM
+/// (`dom::node_removal_observer::MutationFocusTurn`): the Document's focus
+/// step runs in the host runtime that called the binding. The runtime stays
+/// in the resource client, which the mutation's image events use after the
+/// DOM change; the two never run nested.
+struct ScriptMutationFocusTurn<'a, 'r> {
+    interaction: &'a PageInteraction,
+    client: &'a RefCell<ScopedResourceClient<'r>>,
+}
+impl dom::node_removal_observer::MutationFocusTurn for ScriptMutationFocusTurn<'_, '_> {
+    fn RemoveFocusedElementOfSubtree(&mut self, node_id: u64, among_children_only: bool) {
+        let mut client = self.client.borrow_mut();
+        self.interaction
+            .RemoveFocusedElementOfSubtree(&mut *client.runtime, node_id, among_children_only);
+    }
+}
+
 /// Retained by the original DOM binding, independently of which Window is
 /// current in PageScripts. All backreferences to Frame/executor/bindings are
 /// weak in these source owners; this lease does not form a realm/host cycle.
@@ -245,11 +262,22 @@ impl PageWindowScriptSnapshot {
                     state: state.clone(),
                     runtime,
                 });
-                let result = state.TryApplyDOMMutation(mutation, &mut |id, loaded| {
-                    if let Some(resources) = &resources {
-                        resources.DispatchImageEvent(id, loaded, &mut *client.borrow_mut());
-                    }
-                });
+                // The script turn is lent to the removal's focus step
+                // (container_node.cc:982): blur and focusout listeners run
+                // nested in this binding call, in this host runtime.
+                let mut turn = ScriptMutationFocusTurn {
+                    interaction: &*popup,
+                    client: &client,
+                };
+                let result = state.TryApplyDOMMutationInTurn(
+                    mutation,
+                    &mut |id, loaded| {
+                        if let Some(resources) = &resources {
+                            resources.DispatchImageEvent(id, loaded, &mut *client.borrow_mut());
+                        }
+                    },
+                    Some(&mut turn),
+                );
                 // The normal mutation has released all DOM borrows. Resume
                 // its source lifecycle in this same host runtime before return.
                 let client = client.into_inner();

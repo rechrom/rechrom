@@ -5,6 +5,7 @@
 //! across native event-target/task/platform entry. Page does no tree traversal.
 use crate::{
     dom_mutation::{DOMMutation, DOMMutationError, DOMMutationType, ValidateDOMMutation},
+    node_removal_observer::MutationFocusTurn,
     persistent_document::{DOMNodeType, PersistentDocument},
     DOM,
 };
@@ -51,8 +52,13 @@ impl TreeMutation for PersistentDocument {
         self.Remove(node);
     }
 }
-pub(crate) struct SharedTree<'a>(pub &'a Rc<RefCell<DOM>>);
-impl TreeMutation for SharedTree<'_> {
+/// The script-visible shared arena, with the turn that applies the mutation
+/// (`MutationFocusTurn`) when its caller has one.
+pub(crate) struct SharedTree<'a, 't>(
+    pub &'a Rc<RefCell<DOM>>,
+    pub Option<&'t mut (dyn MutationFocusTurn + 't)>,
+);
+impl TreeMutation for SharedTree<'_, '_> {
     fn Read<R>(&self, read: impl FnOnce(&PersistentDocument) -> R) -> R {
         read(self.0.borrow().GetDocument())
     }
@@ -61,11 +67,19 @@ impl TreeMutation for SharedTree<'_> {
     }
     // Document::RemoveFocusedElementOfSubtree (document.cc:5788-5822) belongs
     // to the frame's focus owner; the document hands it the node with no
-    // borrow held, so blur/focusout listeners can reenter the tree.
+    // borrow held, so blur/focusout listeners can reenter the tree. Only a
+    // Document observed by a frame has a focus owner. The step runs in the
+    // caller's turn when the mutation carries one (blur and focusout reach
+    // the turn's JavaScript listeners, nested in removeChild() as in Blink);
+    // otherwise the frame's observer runs it outside any script turn.
     fn RemoveFocusedElementOfSubtree(&mut self, node: usize, among_children_only: bool) {
         let (observer, id) = self.Read(|d| (d.NodeRemovalObserver(), d.Node(node).Id()));
-        if let Some(observer) = observer {
-            observer.RemoveFocusedElementOfSubtree(id, among_children_only);
+        let Some(observer) = observer else {
+            return;
+        };
+        match self.1.as_deref_mut() {
+            Some(turn) => turn.RemoveFocusedElementOfSubtree(id, among_children_only),
+            None => observer.RemoveFocusedElementOfSubtree(id, among_children_only),
         }
     }
     fn DetachChild(&mut self, node: usize) {
@@ -108,6 +122,8 @@ impl TreeMutation for SharedTree<'_> {
 
 /// The canonical mutation entry used by DocumentEngine. Fragment parsing only
 /// allocates the fragment; replacement/removal uses this same transaction.
+/// `turn` is the caller's script turn, lent for this one mutation
+/// (`MutationFocusTurn`) and never retained.
 pub fn ApplyMutation(
     owner: &Rc<RefCell<DOM>>,
     mutation: &DOMMutation,
@@ -115,8 +131,9 @@ pub fn ApplyMutation(
         &mut PersistentDocument,
         &DOMMutation,
     ) -> Result<(usize, usize), DOMMutationError>,
+    turn: Option<&mut dyn MutationFocusTurn>,
 ) -> Result<(), DOMMutationError> {
-    let mut tree = SharedTree(owner);
+    let mut tree = SharedTree(owner, turn);
     tree.Read(|d| ValidateDOMMutation(d, mutation, true))?;
     let target = tree.Read(|d| {
         d.FindNodeById(mutation.target_node_id)
