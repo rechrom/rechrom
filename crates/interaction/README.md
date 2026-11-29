@@ -176,6 +176,17 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 | **E1** | Iteration build; run A2 and compare | |
 | **E2** | Fat-LTO Release; run A2; push | |
 
+### The compatibility Event (removed with C3b / C6b)
+
+Besides the translated Blink `Event` (`interaction_event_dispatch`), the
+facade keeps a flat Rechrom-only `adapter::event::Event` (about 30 public
+fields: `r#type`, `target_node_id`, `default_handled`, `button`, `key`, ...)
+with the real event in its `canonical` field. Every dispatch projects one
+into the other (`AttachPath`, `EventDispatcherProjection`), and the default
+actions and the facade's InputType implementations read the copy. It is a
+parallel model: C3b and C6b move its readers onto the translated `Event` and
+delete it.
+
 ### E1 for the structural phase (A–C "a" steps)
 
 Iteration build at `a51c9570` and the headless interaction matrix (button
