@@ -1,34 +1,24 @@
 //! Page contract adapter for the canonical Chromium EventDispatcher.
 //! Propagation, retargeting, activation order and cleanup stay in dispatch.
 
-mod clipboard_commands;
+pub(crate) mod clipboard_commands;
 mod editor_command_queries;
 mod editor_commands;
 pub(crate) mod editor_target_ranges;
-pub mod event_handler_frame_services;
-pub mod event_handler_pointer;
-pub(crate) mod gesture_mouse_defaults;
-pub(crate) mod gesture_selection;
 mod insert_link_commands;
 mod list_indent_commands;
-pub(crate) mod mouse_selection;
-pub(crate) mod mouse_selection_services;
 pub mod pointer_dom_effects;
-mod pointer_input;
 mod style_commands;
-pub use pointer_input::PointerInputError;
-pub mod gesture_input;
-pub(crate) mod mouse_frame_services;
-
-pub(crate) mod mouse_drag;
-use super::{
+pub use crate::event_handling_unit::operations::pointer_input::PointerInputError;
+use crate::event_handling_unit::operations::mouse_drag;
+pub(crate) use super::{
     dom_event::{DomEventPaths, DomEventTargets},
     event::EventTargetResolver,
 };
 use crate::input_event::{
     CompositionEvent as HostCompositionEvent, FocusEvent, FocusEventType, TextInputEvent,
 };
-use crate::{
+pub(crate) use crate::{
     editing_owners::PageEditingOwners,
     event::{
         EventListenerDispatcher, EventListenerInterestRef,
@@ -134,11 +124,11 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
         ports::DispatchCanonical(self, EventRef::new(event), 0);
     }
 }
-use dom::UserInteractionState;
-use interaction_event_dispatch::core::dom::events::scoped_event_queue::{
+pub(crate) use dom::UserInteractionState;
+pub(crate) use interaction_event_dispatch::core::dom::events::scoped_event_queue::{
     EventQueueScope, ScopedEventQueueBinding, ScopedEventQueueOwner,
 };
-use interaction_event_dispatch::core::{
+pub(crate) use interaction_event_dispatch::core::{
     dom::events::{
         event::{EventInterface, EventRef, EventTargetRef},
         event_dispatch_result::DispatchEventResult as NativeDispatchEventResult,
@@ -159,19 +149,19 @@ use interaction_event_dispatch::core::{
         BoundaryAncestorChainSnapshot, BoundaryAncestorChainSnapshotRef, BoundaryEventDOM,
     },
 };
-use interaction_hit_testing::resident::point_queries::{
+pub(crate) use interaction_hit_testing::resident::point_queries::{
     DocumentFacts as WheelHitDocumentFacts, HitTest as ResidentWheelHitTest, ResidentFragmentSource,
 };
-use interaction_input::public::common::input::{
+pub(crate) use interaction_input::public::common::input::{
     web_mouse_event::WebMouseEvent, web_mouse_wheel_event::WebMouseWheelEvent,
     web_pointer_properties::PointF,
 };
-use interaction_scrolling::core::input::mouse_wheel_event_manager::{
+pub(crate) use interaction_scrolling::core::input::mouse_wheel_event_manager::{
     MouseWheelEventManager, WheelDocument, WheelFrameView, WheelHitTestResult, WheelTargetQuery,
 };
-use layout::editing::SelectionState;
-use layout::input::Offset;
-use std::{
+pub(crate) use layout::editing::SelectionState;
+pub(crate) use layout::input::Offset;
+pub(crate) use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
@@ -548,9 +538,9 @@ impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_, '_> {
     }
 }
 
-struct MouseRemovalRelations<'a> {
-    document: &'a dom::Document,
-    targets: &'a DomEventTargets,
+pub(crate) struct MouseRemovalRelations<'a> {
+    pub(crate) document: &'a dom::Document,
+    pub(crate) targets: &'a DomEventTargets,
 }
 
 impl MouseRemovalRelations<'_> {
@@ -616,10 +606,10 @@ impl BoundaryAncestorChainSnapshot for PageBoundaryAncestorChain {
     }
 }
 
-struct PageBoundaryDOM<'a> {
-    document: &'a InteractionDocument,
-    targets: &'a DomEventTargets,
-    listener_interest: &'a Rc<RefCell<Option<EventListenerInterestRef>>>,
+pub(crate) struct PageBoundaryDOM<'a> {
+    pub(crate) document: &'a InteractionDocument,
+    pub(crate) targets: &'a DomEventTargets,
+    pub(crate) listener_interest: &'a Rc<RefCell<Option<EventListenerInterestRef>>>,
 }
 
 impl PageBoundaryDOM<'_> {
@@ -678,10 +668,10 @@ impl BoundaryEventDOM for PageBoundaryDOM<'_> {
     }
 }
 
-struct PageMouseBoundaryDispatch<'a, 'listener, 'frame> {
-    dispatcher: &'a EventDispatcher<'listener, 'frame>,
-    coordinates: MouseCoordinateContext,
-    result: Cell<Option<DispatchEventResult>>,
+pub(crate) struct PageMouseBoundaryDispatch<'a, 'listener, 'frame> {
+    pub(crate) dispatcher: &'a EventDispatcher<'listener, 'frame>,
+    pub(crate) coordinates: MouseCoordinateContext,
+    pub(crate) result: Cell<Option<DispatchEventResult>>,
 }
 
 impl crate::core::input::mouse_event_manager::MouseBoundaryEventDispatchPort
@@ -1004,7 +994,7 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
     }
 }
 
-mod ports;
+pub(crate) mod ports;
 // cpp: interaction/event_dispatcher.h:16-21
 #[derive(Clone, Copy, Default, Debug)]
 pub struct DispatchEventResult {
@@ -1018,11 +1008,11 @@ pub struct DispatchEventResult {
 /// The source queue retains pending Events only for its active queue scopes;
 /// no copied path snapshot or listener invocation is stored here.
 pub struct PageDispatchState {
-    document: InteractionDocument,
-    root: dom::persistent_document::DOMOwnerHandle,
-    targets: Rc<DomEventTargets>,
-    paths: DomEventPaths,
-    scoped_queue: Rc<ScopedEventQueueOwner>,
+    pub(crate) document: InteractionDocument,
+    pub(crate) root: dom::persistent_document::DOMOwnerHandle,
+    pub(crate) targets: Rc<DomEventTargets>,
+    pub(crate) paths: DomEventPaths,
+    pub(crate) scoped_queue: Rc<ScopedEventQueueOwner>,
 }
 impl PageDispatchState {
     pub(crate) fn ForDocument(
@@ -1095,18 +1085,18 @@ impl PageDispatchState {
 /// owner and the frame's FrameSelection. Nothing of one input lives here;
 /// a dispatch takes the input's [`DispatchTurn`].
 pub struct FrameEventDispatcher {
-    state: Rc<PageDispatchState>,
-    document: InteractionDocument,
-    emit: InteractionDOMMutationEmitter,
-    targets: Rc<DomEventTargets>,
-    paths: DomEventPaths,
-    scoped_queue: Rc<ScopedEventQueueOwner>,
+    pub(crate) state: Rc<PageDispatchState>,
+    pub(crate) document: InteractionDocument,
+    pub(crate) emit: InteractionDOMMutationEmitter,
+    pub(crate) targets: Rc<DomEventTargets>,
+    pub(crate) paths: DomEventPaths,
+    pub(crate) scoped_queue: Rc<ScopedEventQueueOwner>,
     /// ◆ FocusUnit: the Document's one focus owner (`DocumentFocus`), kept
     /// under its former name: the Document's live Layout, lifecycle and
     /// FrameSelection are read through it at every focus-dependent step.
-    focus_services: Rc<super::page_focus_controller::DocumentFocus>,
+    pub(crate) focus_services: Rc<super::page_focus_controller::DocumentFocus>,
     /// ◆ EditingUnit: the frame's FrameSelection for the current Document.
-    frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
+    pub(crate) frame_selection: Rc<super::page_frame_selection::PageFrameSelection>,
 }
 
 impl FrameEventDispatcher {
@@ -1171,14 +1161,14 @@ pub(crate) type SubmitFormContinuation<'listener> = Rc<
 pub struct DispatchTurn<'listener, 'frame> {
     pub(crate) script_invocation:
         Option<&'listener dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
-    listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
-    submit_form: Option<SubmitFormContinuation<'listener>>,
-    editing_geometry: Option<interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry<'frame>>,
-    editing_geometry_revision: Option<u64>,
+    pub(crate) listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
+    pub(crate) submit_form: Option<SubmitFormContinuation<'listener>>,
+    pub(crate) editing_geometry: Option<interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry<'frame>>,
+    pub(crate) editing_geometry_revision: Option<u64>,
     /// The input's accumulated DOM dispatch result (EventHandler entry points).
-    input_dispatch_result: RefCell<Option<Rc<Cell<DispatchEventResult>>>>,
+    pub(crate) input_dispatch_result: RefCell<Option<Rc<Cell<DispatchEventResult>>>>,
     /// The input's EventHandler turn, when this turn runs an input.
-    event_handler_turn: RefCell<
+    pub(crate) event_handler_turn: RefCell<
         Option<std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>>,
     >,
     /// EventHandler::DefaultTextInputEventHandler while a text-input owner
@@ -1186,14 +1176,14 @@ pub struct DispatchTurn<'listener, 'frame> {
     /// TextEvent. Paste, drop, composition and incremental insertion still
     /// insert from their initiators after dispatch, so Editor::HandleTextEvent
     /// is not yet every TextEvent's default (node.cc:3432-3437).
-    text_input_default: RefCell<Option<Rc<dyn Fn(&EventRef) + 'frame>>>,
-    editing_command_event: RefCell<Option<EventRef>>,
+    pub(crate) text_input_default: RefCell<Option<Rc<dyn Fn(&EventRef) + 'frame>>>,
+    pub(crate) editing_command_event: RefCell<Option<EventRef>>,
     /// The in-flight dispatch stack: one entry per EventDispatcher::Dispatch
     /// running in this turn (a nested dispatch pushes above its caller and
     /// pops before control returns to it).
-    in_flight: RefCell<Vec<ports::InFlightDispatch<'frame>>>,
+    pub(crate) in_flight: RefCell<Vec<ports::InFlightDispatch<'frame>>>,
     /// The listener scope outlives the turn's frame borrows.
-    _scopes: std::marker::PhantomData<&'frame &'listener ()>,
+    pub(crate) _scopes: std::marker::PhantomData<&'frame &'listener ()>,
 }
 
 impl<'listener, 'frame> DispatchTurn<'listener, 'frame> {
@@ -1232,7 +1222,7 @@ impl<'listener, 'frame> DispatchTurn<'listener, 'frame> {
 pub struct EventDispatcher<'listener, 'frame> {
     /// The frame's persistent interaction state (`adapter::interaction::FrameUnits`).
     pub(crate) units: Rc<super::interaction::FrameUnits>,
-    frame: Rc<FrameEventDispatcher>,
+    pub(crate) frame: Rc<FrameEventDispatcher>,
     pub(crate) turn: Rc<DispatchTurn<'listener, 'frame>>,
 }
 
@@ -1668,7 +1658,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             _ => Err("Editor keyboard resident writing-mode geometry"),
         }
     }
-    pub(super) fn EditingBeforeInputFromSource(
+    pub(crate) fn EditingBeforeInputFromSource(
         &self,
         command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
         input_type: NativeInputType,
@@ -1737,7 +1727,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     ) -> &dyn interaction_event_dispatch::core::dom::events::event::EventClock {
         self.units.event_dispatch.clock.as_ref()
     }
-    fn MouseCoordinateContext(&self) -> MouseCoordinateContext {
+    pub(crate) fn MouseCoordinateContext(&self) -> MouseCoordinateContext {
         let window = self.targets.WindowView();
         MouseCoordinateContext {
             views: self.units.event_handling.mouse_frame_geometry.borrow().as_ref().map(|frame| {
@@ -1854,7 +1844,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         ports::DispatchCanonical(self, event, target)
     }
 
-    fn DispatchCanonicalEventTarget(
+    pub(crate) fn DispatchCanonicalEventTarget(
         &self,
         target: &EventTargetRef,
         event: EventRef,
@@ -2167,7 +2157,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     /// The DefaultActionsUnit's borrow of this frame's dispatcher for the
     /// current turn: the live DOM owner, the unit state, the turn's script
     /// invocation and form continuation, and this dispatcher as its host.
-    pub(super) fn Context(&self) -> InputTypeContext<'frame> {
+    pub(crate) fn Context(&self) -> InputTypeContext<'frame> {
         InputTypeContext {
             anchor_navigation: self
                 .InputFrame()
@@ -2189,11 +2179,11 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
 
     /// The frame's Document focus owner (FocusUnit) lent to this turn's
     /// focus event dispatcher, for the default actions' focus edges.
-    pub(super) fn DefaultActionsFocus(&self) -> super::page_focus_controller::DocumentFocusTurn<'frame> {
+    pub(crate) fn DefaultActionsFocus(&self) -> super::page_focus_controller::DocumentFocusTurn<'frame> {
         self.focus_services.ForTurn(Rc::new(self.clone()))
     }
 
-    fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool {
+    pub(crate) fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool {
         let Some(document) = self.targets.OwnerDocumentHandle(target) else {
             return false;
         };
@@ -2205,7 +2195,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             .as_ref()
             .is_some_and(|interest| interest.HasEventListeners(document, target, event_type))
     }
-    pub(super) fn FormStateEventQueueScope<'scope>(
+    pub(crate) fn FormStateEventQueueScope<'scope>(
         &self,
     ) -> Box<dyn interaction_default::core::html::forms::input_type::EventQueueScope + 'scope>
     where
@@ -2456,7 +2446,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     ) -> interaction_event_dispatch::core::input::event_handling_util::WebInputEventResult {
         let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
         let focus_dispatcher = self.clone();
-        let ports = super::page_mouse_focus::PageMouseFocus::new(
+        let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
             self.document.clone(),
             self.targets.clone(),
             self.units.state.clone(),
@@ -2472,10 +2462,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             Rc::new(self.clone()),
         );
         let capabilities = self.targets.InputDeviceCapabilities(event.FromTouch());
-        super::page_mouse_focus::HandleMouseFocus(
+        crate::event_handling_unit::mouse_focus::HandleMouseFocus(
             mouse,
             &ports,
-            &super::page_mouse_focus::PageMouseFocusHit {
+            &crate::event_handling_unit::mouse_focus::PageMouseFocusHit {
                 over_scrollbar,
                 frame_view_scrollbar,
             },

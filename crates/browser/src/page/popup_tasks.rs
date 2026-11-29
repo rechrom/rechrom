@@ -5,7 +5,7 @@
 //! lends the current dispatcher only while that task runs.
 use super::*;
 use foundation::popup_types::PopupTaskId;
-use interaction::adapter::page_event_dispatcher::gesture_input::{
+use interaction::event_handling_unit::operations::gesture_input::{
     GestureTimerServices, GestureTimerTask,
 };
 use interaction::adapter::page_event_dispatcher::pointer_dom_effects::{

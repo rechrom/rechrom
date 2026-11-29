@@ -68,18 +68,18 @@ impl DragCaretPosition for DropCaret {
     }
 }
 impl PageDragTarget<'_, '_, '_, '_> {
-    pub(super) fn HasDocumentAt(&self, event: &WebMouseEvent) -> bool {
+    pub(crate) fn HasDocumentAt(&self, event: &WebMouseEvent) -> bool {
         self.source
             .Hit(event.PositionInRootFrame())
             .and_then(|hit| hit.InnerNode().and_then(|n| n.DOMNodeId()))
             .is_some()
     }
-    pub(super) fn DocumentIsEditable(&self) -> bool {
+    pub(crate) fn DocumentIsEditable(&self) -> bool {
         let owner = self.source.pointer.dispatcher.document.borrow();
         let d = owner.GetDocument();
         d.IsEditableForEditing(d.Root())
     }
-    pub(super) fn EditTarget(
+    pub(crate) fn EditTarget(
         &self,
         event: &WebMouseEvent,
         data: &DragData,
@@ -176,7 +176,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         };
         Ok(Some(DragEditTarget::Editable { element, caret }))
     }
-    pub(super) fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool) {
+    pub(crate) fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool) {
         let Some(id) = self.source.SourceId(target) else {
             return;
         };
@@ -190,7 +190,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             self.source.pointer.frame.DragTargetStateChanged();
         }
     }
-    pub(super) fn SelectionFacts(&self) -> DragSelectionFacts {
+    pub(crate) fn SelectionFacts(&self) -> DragSelectionFacts {
         let p = self.source.pointer;
         let frame = &p.dispatcher.frame_selection;
         frame.PrepareEditing();
@@ -224,7 +224,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
                 == interaction_editing::core::editing::text_granularity::TextGranularity::kWord,
         }
     }
-    pub(super) fn DispatchDropTextInput(
+    pub(crate) fn DispatchDropTextInput(
         &self,
         caret: &dyn DragCaretPosition,
         data: &DragData,
@@ -271,7 +271,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             .DispatchCanonical(&target, EventRef::new(event))
             != NativeDispatchEventResult::kNotCanceled
     }
-    pub(super) fn ReceiveDroppedFiles(
+    pub(crate) fn ReceiveDroppedFiles(
         &self,
         target: &EventTargetRef,
         data: &DragData,
@@ -287,7 +287,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             &data.Files(),
         )
     }
-    pub(super) fn CreateDropFragment(
+    pub(crate) fn CreateDropFragment(
         &self,
         data: &DragData,
         caret: &dyn DragCaretPosition,
@@ -369,12 +369,12 @@ impl PageDragTarget<'_, '_, '_, '_> {
         .map_err(|_| "DragData text fragment")?;
         Ok(Some((Rc::new(fragment), true)))
     }
-    pub(super) fn BeginDragAndDropCommandGroup(&self) {
+    pub(crate) fn BeginDragAndDropCommandGroup(&self) {
         crate::adapter::page_input_method_controller::BeginDragCommandGroup(
             self.source.pointer.dispatcher,
         );
     }
-    pub(super) fn DeleteSelectionAfterDraggingWithEvents(
+    pub(crate) fn DeleteSelectionAfterDraggingWithEvents(
         &self,
         _caret: &dyn DragCaretPosition,
         smart: bool,
@@ -408,7 +408,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         }
         Ok(true)
     }
-    pub(super) fn SetSelectionToDragCaret(&self, caret: &dyn DragCaretPosition) -> bool {
+    pub(crate) fn SetSelectionToDragCaret(&self, caret: &dyn DragCaretPosition) -> bool {
         let Some(caret) = caret.AsAny().downcast_ref::<DropCaret>() else {
             return false;
         };
@@ -432,7 +432,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         frame.PrepareEditing();
         frame.VisibleSelectionRootEditableElement().is_some()
     }
-    pub(super) fn ReplaceSelectionAfterDraggingWithEvents(
+    pub(crate) fn ReplaceSelectionAfterDraggingWithEvents(
         &self,
         target: &EventTargetRef,
         data: &DragData,
@@ -487,7 +487,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
         }
         Ok(true)
     }
-    pub(super) fn RootEditableElement(&self) -> Option<EventTargetRef> {
+    pub(crate) fn RootEditableElement(&self) -> Option<EventTargetRef> {
         self.source
             .pointer
             .dispatcher
@@ -495,7 +495,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
             .VisibleSelectionRootEditableElement()
             .and_then(|id| self.source.pointer.dispatcher.targets.ResolveTarget(id))
     }
-    pub(super) fn UpdateDragStateAfterEdit(&self, root: Option<&EventTargetRef>) {
+    pub(crate) fn UpdateDragStateAfterEdit(&self, root: Option<&EventTargetRef>) {
         let Some(root) = root else {
             return;
         };

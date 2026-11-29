@@ -2,12 +2,10 @@
 //! Source: event_handler.cc:931-933,960,1029,1056-1068,1093-1104,
 //! 1123-1128,1278-1285,2452-2457; document.cc:5766-5840.
 use super::*;
-use crate::adapter::{
-    page_event_handler_frame::{
-        PageEventHandlerFrameChrome, PageEventHandlerFrameDomain, PageEventHandlerFrameInput,
-        PageEventHandlerFrameInputClient, PageEventHandlerFrameRegistry,
-    },
-    page_event_handler_frame::{PageEventHandlerHoverState, PageEventHandlerNodes, RequiredEventHandlerPort},
+use crate::event_handling_unit::event_handler_frame::{
+    PageEventHandlerFrameChrome, PageEventHandlerFrameDomain, PageEventHandlerFrameInput,
+    PageEventHandlerFrameInputClient, PageEventHandlerFrameRegistry, PageEventHandlerHoverState,
+    PageEventHandlerNodes, RequiredEventHandlerPort,
 };
 use crate::core::input::event_handler::{EventHandlerState, EventHandlerTimer, HitTestResult, NodeRef};
 use interaction_default::core::page::autoscroll_controller::{

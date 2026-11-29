@@ -380,15 +380,17 @@ impl InteractionHost for NativeEventHandlerHost {
     }
 }
 
-use interaction::adapter::{
-    page_event_dispatcher::event_handler_frame_services::{
+use interaction::event_handling_unit::{
+    event_handler_binding::{PageEventHandlerEmbedding, PageEventHandlerSource},
+    event_handler_frame::{
+        PageEventHandlerCoordinates, PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
+        PageEventHandlerHitTestLifecycle,
+    },
+    operations::event_handler_frame_services::{
         PageEventHandlerChromeClient, PageEventHandlerCursorClient,
     },
-    page_event_handler_binding::{PageEventHandlerEmbedding, PageEventHandlerSource},
-    page_event_handler_frame::{PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient},
-    page_event_handler_frame::{
-        PageEventHandlerCoordinates, PageEventHandlerHitTestLifecycle,
-    },
+};
+use interaction::adapter::{
     page_event_handler_services::EventHandlerTaskRunner,
     page_pointer_hit_test::PagePointerGeometry,
 };

@@ -5,10 +5,10 @@ use super::local_frame::{LocalFrameDomain, LocalFrameView};
 use super::*;
 use foundation::{gfx, LayoutUnit, PhysicalRect, PhysicalSize};
 use interaction::adapter::event::EventTargetResolver;
-use interaction::adapter::page_event_handler_frame::{
+use interaction::event_handling_unit::event_handler_frame::{
     PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerSubframe,
 };
-use interaction::adapter::page_event_handler_frame::{
+use interaction::event_handling_unit::event_handler_frame::{
     PageEventHandlerCoordinates, PageEventHandlerHitTestLifecycle,
 };
 use interaction::dispatch::core::dom::events::event::EventTargetRef;
@@ -216,7 +216,7 @@ impl NativeEventHandlerFrame {
     pub(super) fn NativeFrameSource(
         &self,
         identity: &Rc<()>,
-    ) -> Option<Rc<interaction::adapter::page_event_handler_binding::PageEventHandlerSource>> {
+    ) -> Option<Rc<interaction::event_handling_unit::event_handler_binding::PageEventHandlerSource>> {
         let domain = self.domain.upgrade()?;
         domain
             .FocusInteraction(domain.EventHandlerFrameToken(identity)?)?

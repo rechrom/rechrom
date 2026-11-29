@@ -58,23 +58,23 @@ impl std::fmt::Display for PointerInputError {
 }
 impl std::error::Error for PointerInputError {}
 
-pub(super) struct PagePointerContext<'a, 'listener, 'frame> {
-    pub(super) dispatcher: &'a EventDispatcher<'listener, 'frame>,
-    pub(super) owners: &'a ResidentCursorOwners,
-    pub(super) geometry: Rc<dyn PagePointerGeometry>,
-    pub(super) controls: Rc<PagePointerScrollControlOwners>,
-    pub(super) frame: MouseFrameGeometryRef,
-    pub(super) result: Cell<Option<DispatchEventResult>>,
-    pub(super) error: RefCell<Option<PointerInputError>>,
+pub(crate) struct PagePointerContext<'a, 'listener, 'frame> {
+    pub(crate) dispatcher: &'a EventDispatcher<'listener, 'frame>,
+    pub(crate) owners: &'a ResidentCursorOwners,
+    pub(crate) geometry: Rc<dyn PagePointerGeometry>,
+    pub(crate) controls: Rc<PagePointerScrollControlOwners>,
+    pub(crate) frame: MouseFrameGeometryRef,
+    pub(crate) result: Cell<Option<DispatchEventResult>>,
+    pub(crate) error: RefCell<Option<PointerInputError>>,
 }
 impl<'a, 'listener, 'frame> PagePointerContext<'a, 'listener, 'frame> {
-    pub(super) fn Fault(&self, error: PointerInputError) {
+    pub(crate) fn Fault(&self, error: PointerInputError) {
         let mut slot = self.error.borrow_mut();
         if slot.is_none() {
             *slot = Some(error);
         }
     }
-    pub(super) fn Read<T>(
+    pub(crate) fn Read<T>(
         &self,
         node: &EventTargetRef,
         read: impl FnOnce(&dom::Document, usize) -> T,
@@ -92,7 +92,7 @@ impl<'a, 'listener, 'frame> PagePointerContext<'a, 'listener, 'frame> {
         };
         Some(read(document, index))
     }
-    pub(super) fn Related(
+    pub(crate) fn Related(
         &self,
         node: &EventTargetRef,
         read: impl FnOnce(&dom::Document, usize) -> Option<usize>,
@@ -100,14 +100,14 @@ impl<'a, 'listener, 'frame> PagePointerContext<'a, 'listener, 'frame> {
         let id = self.Read(node, |d, i| read(d, i).map(|i| d.Node(i).Id()))??;
         self.dispatcher.targets.ResolveTarget(id)
     }
-    pub(super) fn Boundary(&self) -> PageBoundaryDOM<'_> {
+    pub(crate) fn Boundary(&self) -> PageBoundaryDOM<'_> {
         PageBoundaryDOM {
             document: &self.dispatcher.document,
             targets: &self.dispatcher.targets,
             listener_interest: &self.dispatcher.units.event_dispatch.listener_interest,
         }
     }
-    pub(super) fn MouseDispatch<'scope>(
+    pub(crate) fn MouseDispatch<'scope>(
         &'scope self,
     ) -> PageMouseBoundaryDispatch<'scope, 'listener, 'frame> {
         PageMouseBoundaryDispatch {
@@ -125,7 +125,7 @@ impl<'a, 'listener, 'frame> PagePointerContext<'a, 'listener, 'frame> {
             .as_ref()
             .is_some_and(|interest| read(interest.as_ref()))
     }
-    pub(super) fn DispatchCanonical(
+    pub(crate) fn DispatchCanonical(
         &self,
         target: &EventTargetRef,
         event: EventRef,
@@ -142,7 +142,7 @@ impl<'a, 'listener, 'frame> PagePointerContext<'a, 'listener, 'frame> {
         self.result.set(Some(result));
         native
     }
-    pub(super) fn Hit(&self, point: PointF, bits: u32) -> Option<PointerHit> {
+    pub(crate) fn Hit(&self, point: PointF, bits: u32) -> Option<PointerHit> {
         let point = self
             .frame
             .ConvertFromRootFrame(point)
@@ -324,7 +324,7 @@ impl PointerEventDOMPort for PagePointerContext<'_, '_, '_> {
         .and_then(|hit| self.Target(hit).target_element)
     }
     fn NodeEventContexts(&self, event: &EventRef) -> Rc<dyn pointer::PointerNodeEventContexts> {
-        super::super::dom_event::PointerNodeEventContexts(event)
+        crate::adapter::dom_event::PointerNodeEventContexts(event)
     }
     fn AppendTouchIdForCanceledPointerDown(&self, frame: &Rc<()>, id: u32) {
         if Rc::ptr_eq(frame, &self.owners.pointer_frame.identity) {
@@ -755,7 +755,7 @@ impl PointerAdjustmentDOMFacts for PagePointerContext<'_, '_, '_> {
 }
 
 impl EventDispatcher<'_, '_> {
-    pub(super) fn WithPointerManager<T>(
+    pub(crate) fn WithPointerManager<T>(
         &self,
         owners: &ResidentCursorOwners,
         geometry: Rc<dyn PagePointerGeometry>,

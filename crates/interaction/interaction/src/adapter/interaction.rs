@@ -46,7 +46,7 @@ fn ExplicitTarget(input: &InputEvent) -> Option<u64> {
 pub struct Interaction<'a> {
     pub(crate) units: Rc<FrameUnits>,
     script_invocation: Option<&'a dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
-    pub(super) listeners: Rc<RefCell<Option<EventListenerDispatcher<'a>>>>,
+    pub(crate) listeners: Rc<RefCell<Option<EventListenerDispatcher<'a>>>>,
 }
 
 /// The frame's persistent interaction state, by unit.
@@ -160,7 +160,7 @@ pub enum PointerCaptureError {
     InvalidState,
 }
 // cpp: interaction/interaction_engine.cc:149-161
-pub(super) struct EmitStateMutationAtExit {
+pub(crate) struct EmitStateMutationAtExit {
     before: InteractionState,
     current: Rc<RefCell<InteractionState>>,
     emit: InteractionOutputEmitter,
@@ -262,7 +262,7 @@ impl<'a> Interaction<'a> {
         scoped.script_invocation = Some(invocation);
         scoped
     }
-    pub(super) fn ScriptInvocation(
+    pub(crate) fn ScriptInvocation(
         &self,
     ) -> Option<&'a dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation> {
         self.script_invocation
@@ -342,7 +342,7 @@ impl<'a> Interaction<'a> {
                     interaction_hit_testing::core::layout::hit_test_location::HitTestLocation::FromPointF(point),
                     interaction_hit_testing::core::layout::hit_test_request::RequestType::kReadOnly as u32,
                 ).map_err(|error| crate::native_interaction::InteractionError::SourceInput(format!("parent selection hit: {error:?}")))?;
-                super::page_event_dispatcher::gesture_mouse_defaults::PageGestureMouseDefaults::new(
+                crate::event_handling_unit::operations::gesture_mouse_defaults::PageGestureMouseDefaults::new(
                     &dispatcher, &self.units.event_handling.source_input, binding.geometry, binding.controls,
                 ).PassPressToSubframe(&native, &hit.result)
                     .map_err(|error| crate::native_interaction::InteractionError::SourceInput(format!("parent selection press: {error:?}")))?;
@@ -530,7 +530,7 @@ impl<'a> Interaction<'a> {
     {
         self.WithOptionalScopedListeners(Some(listeners))
     }
-    pub(super) fn WithOptionalScopedListeners<'b>(
+    pub(crate) fn WithOptionalScopedListeners<'b>(
         &self,
         listeners: Option<EventListenerDispatcher<'b>>,
     ) -> Interaction<'b>
@@ -659,7 +659,7 @@ impl<'a> Interaction<'a> {
     /// The frame's Interaction outside any turn: no listener dispatcher and
     /// no script invocation. The Document observer runs its dispatching
     /// steps through it.
-    pub(super) fn ForFrameUnits(units: Rc<FrameUnits>) -> Interaction<'static> {
+    pub(crate) fn ForFrameUnits(units: Rc<FrameUnits>) -> Interaction<'static> {
         Interaction {
             units,
             script_invocation: None,
@@ -1252,7 +1252,7 @@ impl<'a> Interaction<'a> {
             command: EditingCommandType::FromCommandName(&name.encode_utf16().collect::<Vec<_>>()),
         }))
     }
-    pub(super) fn Dispatcher<'frame>(
+    pub(crate) fn Dispatcher<'frame>(
         &self,
         document: &InteractionDocument,
         editing_geometry: Option<interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry<'frame>>,
@@ -1311,7 +1311,7 @@ impl<'a> Interaction<'a> {
 
     /// The frame's dispatcher lent to one EventHandler input: the input's
     /// script invocation and its accumulated dispatch result are the turn's.
-    pub(super) fn DispatcherForInput(
+    pub(crate) fn DispatcherForInput(
         &self,
         document: &InteractionDocument,
         script_invocation: Option<
@@ -1331,7 +1331,7 @@ impl<'a> Interaction<'a> {
 
     /// ◆ EventDispatchUnit: the frame's one dispatcher for `document`,
     /// constructed once per Document and kept by the unit.
-    pub(super) fn FrameDispatcher(
+    pub(crate) fn FrameDispatcher(
         &self,
         document: &InteractionDocument,
     ) -> Rc<super::page_event_dispatcher::FrameEventDispatcher> {
@@ -1378,7 +1378,7 @@ impl<'a> Interaction<'a> {
     ) -> Rc<super::dom_event::DomEventTargets> {
         self.units.event_dispatch.DispatchState(document).Targets()
     }
-    pub(super) fn NativeDispatchState(
+    pub(crate) fn NativeDispatchState(
         &self,
         document: &InteractionDocument,
     ) -> Rc<super::page_event_dispatcher::PageDispatchState> {
@@ -1399,7 +1399,7 @@ impl<'a> Interaction<'a> {
     }
     pub fn SetGestureTimerServices(
         &self,
-        services: Rc<dyn super::page_event_dispatcher::gesture_input::GestureTimerServices>,
+        services: Rc<dyn crate::event_handling_unit::operations::gesture_input::GestureTimerServices>,
     ) {
         *self.units.event_handling.source_input.gesture_target.timer.borrow_mut() = Some(services);
     }
@@ -1411,7 +1411,7 @@ impl<'a> Interaction<'a> {
     }
     pub fn SetGestureObservers(
         &self,
-        observers: super::page_event_dispatcher::gesture_input::GestureObservers,
+        observers: crate::event_handling_unit::operations::gesture_input::GestureObservers,
     ) {
         *self.units.event_handling.source_input.gesture_target.observers.borrow_mut() = observers;
     }
@@ -1441,7 +1441,7 @@ impl<'a> Interaction<'a> {
             .geometry
             .PrepareLifecycleExceptPaint()
             .map_err(|e| format!("{e:?}"))?;
-        super::page_event_dispatcher::gesture_mouse_defaults::PageGestureMouseDefaults::new(
+        crate::event_handling_unit::operations::gesture_mouse_defaults::PageGestureMouseDefaults::new(
             &self.Dispatcher(document, None),
             &self.units.event_handling.source_input,
             binding.geometry,
@@ -1457,14 +1457,14 @@ impl<'a> Interaction<'a> {
         files: Result<Vec<std::sync::Arc<fileapi::File>>, fileapi::NativeFileError>,
     ) {
         let _emit_state = self.ExitGuard();
-        super::page_event_dispatcher::mouse_drag::DirectoryFilesChosen(
+        crate::event_handling_unit::operations::mouse_drag::DirectoryFilesChosen(
             &self.Dispatcher(document, None),
             node,
             files,
         );
     }
     pub fn DragCaretSelection(&self) -> Option<layout::editing::DOMSelection> {
-        super::page_event_dispatcher::mouse_drag::CurrentDragCaret(&self.units.event_handling.source_input)
+        crate::event_handling_unit::operations::mouse_drag::CurrentDragCaret(&self.units.event_handling.source_input)
     }
     pub fn HandleTargetDrag(
         &self,
@@ -1487,7 +1487,7 @@ impl<'a> Interaction<'a> {
             .borrow()
             .as_ref()
             .map(|scroll| scroll.ScrollManager());
-        super::page_event_dispatcher::mouse_drag::TargetDrag(
+        crate::event_handling_unit::operations::mouse_drag::TargetDrag(
             &self.Dispatcher(document, None),
             &self.units.event_handling.source_input,
             binding.geometry,
@@ -1508,7 +1508,7 @@ impl<'a> Interaction<'a> {
         let Some(binding) = self.units.event_handling.pointer_binding.borrow().clone() else {
             return;
         };
-        if let Err(error) = super::page_event_dispatcher::mouse_drag::EndDrag(
+        if let Err(error) = crate::event_handling_unit::operations::mouse_drag::EndDrag(
             &self.Dispatcher(document, None),
             &self.units.event_handling.source_input,
             binding.geometry,
@@ -1522,10 +1522,10 @@ impl<'a> Interaction<'a> {
     pub fn RunGestureTimerTask(
         &self,
         document: &InteractionDocument,
-        task: super::page_event_dispatcher::gesture_input::GestureTimerTask,
+        task: crate::event_handling_unit::operations::gesture_input::GestureTimerTask,
     ) -> Result<(), String> {
         let _emit_state = self.ExitGuard();
-        super::page_event_dispatcher::gesture_input::RunGestureTimerTask(
+        crate::event_handling_unit::operations::gesture_input::RunGestureTimerTask(
             &self.Dispatcher(document, None),
             &self.units.event_handling.source_input,
             task,
@@ -1625,7 +1625,7 @@ impl<'a> Interaction<'a> {
         )
     }
 
-    pub(super) fn SaveFormControlState(
+    pub(crate) fn SaveFormControlState(
         &self,
         document: &InteractionDocument,
         node: u64,
@@ -1634,7 +1634,7 @@ impl<'a> Interaction<'a> {
         let result = super::page_input_type::SaveFormControlState(&dispatcher.Context(), node);
         result
     }
-    pub(super) fn RestoreFormControlState(
+    pub(crate) fn RestoreFormControlState(
         &self,
         document: &InteractionDocument,
         node: u64,
@@ -1650,7 +1650,7 @@ impl<'a> Interaction<'a> {
         );
         result
     }
-    pub(super) fn BeginFormStateEventQueueScope(
+    pub(crate) fn BeginFormStateEventQueueScope(
         &self,
         document: &InteractionDocument,
     ) -> Box<dyn interaction_default::core::html::forms::input_type::EventQueueScope + 'a> {
@@ -1821,7 +1821,7 @@ impl<'a> Interaction<'a> {
         self.Dispatcher(document, None)
             .SubmitForm(form, submitter, dispatch_event)
     }
-    pub(super) fn ExitGuard(&self) -> EmitStateMutationAtExit {
+    pub(crate) fn ExitGuard(&self) -> EmitStateMutationAtExit {
         EmitStateMutationAtExit {
             before: self.State(),
             current: self.units.state.clone(),

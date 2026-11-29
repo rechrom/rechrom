@@ -10,7 +10,20 @@
 //! pointer, touch, gesture, selection, drag, autoscroll), its three
 //! task-runner timers, EventHandler's manager members and the widget's
 //! keyboard state. Each manager call takes the input's turn
-//! (`page_event_handler_binding`); see the C8b row for what is left.
+//! (`event_handler_binding`); see the C8b row for what is left.
+//!
+//! The unit also holds the code that binds each input to the frame
+//! (`event_handler_binding`, `event_handler_frame`) and the bodies of the
+//! manager operations that still run on the frame's facade dispatcher
+//! (`operations`, `keyboard_event_manager`, `mouse_focus`); each moves into
+//! its core/input member once the dispatcher services it uses leave the
+//! facade.
+
+pub mod event_handler_binding;
+pub mod event_handler_frame;
+pub mod keyboard_event_manager;
+pub(crate) mod mouse_focus;
+pub mod operations;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -29,7 +42,7 @@ pub mod frame_aligned_input_queue;
 use crate::adapter::interaction::PointerInputBinding;
 use crate::adapter::source_input_managers::ResidentCursorOwners;
 use crate::core::frame::web_frame_widget_impl::WidgetKeyboardState;
-use crate::adapter::page_event_dispatcher::gesture_input::event_handler_managers::PageEventHandlerOperations;
+use crate::event_handling_unit::operations::gesture_input::event_handler_managers::PageEventHandlerOperations;
 use crate::core::input::event_handler_managers::EventHandlerManagerStates;
 use crate::core::input::event_handler::{
     EventHandler, EventHandlerManagers, EventHandlerMembers, EventHandlerTaskRunner,

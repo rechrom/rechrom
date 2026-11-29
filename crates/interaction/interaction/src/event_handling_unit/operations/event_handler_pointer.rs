@@ -12,8 +12,8 @@ use super::gesture_input::event_handler_managers::{FrameCallServices, InputError
 use super::{EventDispatcher, PointerInputError};
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
+    event_handling_unit::event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes},
     adapter::{
-        page_event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes},
         page_pointer_hit_test::PagePointerGeometry,
         source_input_managers::ResidentCursorOwners,
     },

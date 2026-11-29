@@ -11,7 +11,7 @@
 //! Node and HitTestResult; `PageEventHandlerNodes` only names the dispatch
 //! EventTarget of a node of this frame's Document, and back.
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
-use super::{
+use crate::adapter::{
     dom_event::DomEventTargets,
     event::EventTargetResolver,
     page_pointer_hit_test::{PagePointerGeometry, PointerHitResult},
@@ -81,7 +81,7 @@ pub trait PageEventHandlerFrameRegistry<'scope> {
     fn InputDispatcher(
         &self,
         identity: &Rc<()>,
-    ) -> super::page_event_dispatcher::EventDispatcher<'scope, 'scope>;
+    ) -> crate::adapter::page_event_dispatcher::EventDispatcher<'scope, 'scope>;
     /// The input's modifier state (WebInputEvent::GetModifiers), 0 without one.
     fn Modifiers(&self) -> i32;
     /// The input's host key and its converted WebKeyboardEvent, for a key.

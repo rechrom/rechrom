@@ -13,8 +13,8 @@ use super::{
         InteractionDOMMutationEmitter, InteractionDocument, InteractionOutputEmitter,
         InteractionResult,
     },
-    page_event_handler_binding::{PageEventHandlerEmbedding, PageEventHandlerSource},
 };
+use crate::event_handling_unit::event_handler_binding::{PageEventHandlerEmbedding, PageEventHandlerSource};
 
 #[derive(Clone)]
 pub struct Interaction<'listener> {
@@ -146,7 +146,7 @@ impl<'listener> Interaction<'listener> {
                     .ok_or(InteractionError::DetachedFrame)?
             };
             let listeners = self.stages.listeners.borrow().clone();
-            return super::page_event_handler_binding::DispatchPageInput(
+            return crate::event_handling_unit::event_handler_binding::DispatchPageInput(
                 focused,
                 listeners,
                 input,
@@ -157,7 +157,7 @@ impl<'listener> Interaction<'listener> {
         }
         if matches!(input, InputEvent::Focus(_)) {
             let listeners = self.stages.listeners.borrow().clone();
-            return super::page_event_handler_binding::DispatchPageInput(
+            return crate::event_handling_unit::event_handler_binding::DispatchPageInput(
                 source,
                 listeners,
                 input,
@@ -199,7 +199,7 @@ impl<'listener> Interaction<'listener> {
             .pointer_frame
             .EnterHandlingInputEvent();
         let listeners = self.stages.listeners.borrow().clone();
-        super::page_event_handler_binding::DispatchPageInput(
+        crate::event_handling_unit::event_handler_binding::DispatchPageInput(
             source,
             listeners,
             input,
@@ -219,7 +219,7 @@ impl<'listener> Interaction<'listener> {
         if !Rc::ptr_eq(document, &source.document) {
             return Err(InteractionError::DetachedFrame);
         }
-        super::page_event_handler_binding::RecomputePageMouseHoverState(
+        crate::event_handling_unit::event_handler_binding::RecomputePageMouseHoverState(
             source,
             self.stages.listeners.borrow().clone(),
             fragments.into(),
@@ -234,7 +234,7 @@ impl<'listener> Interaction<'listener> {
             InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
         })?;
         let listeners = self.stages.listeners.borrow().clone();
-        super::page_event_handler_binding::RunPageEventHandlerTimer(source, listeners, task)
+        crate::event_handling_unit::event_handler_binding::RunPageEventHandlerTimer(source, listeners, task)
     }
 }
 

@@ -494,7 +494,7 @@ impl
             || owners.page.interaction.borrow().focused_node_id,
             |(_, runtime)| runtime.interaction_state.borrow().focused_node_id,
         );
-        interaction::adapter::page_keyboard_event_manager::UpdatePasswordCapsLockIndicator(
+        interaction::event_handling_unit::keyboard_event_manager::UpdatePasswordCapsLockIndicator(
             &owners.Document().Handle(),
             focused,
             frame_focused_and_active,

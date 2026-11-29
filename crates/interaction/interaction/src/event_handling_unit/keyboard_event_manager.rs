@@ -33,14 +33,14 @@ use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEve
 use interaction_scrolling::core::input::scroll_manager::ScrollEffectEmitter;
 use interaction_scrolling::core::input::scroll_manager::{ScrollManager, ScrollNodeRef};
 
-use super::{
+use crate::adapter::{
     dom_event::DomEventTargets,
     event::EventTargetResolver,
     interaction_contract::{InteractionDocument, ReadNode},
     page_event_dispatcher::{DispatchEventResult as PageDispatchEventResult, EventDispatcher},
     LocalFrameScrollOwners,
 };
-use crate::adapter::page_event_handler_frame::PageEventHandlerFrameRegistry;
+use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
 use crate::core::input::keyboard_event_manager::{
     KeyboardAccessKeyElement, KeyboardDocument, KeyboardEventManager, KeyboardEventManagerState,
     KeyboardNode, KeyboardStringOperations,
@@ -476,7 +476,7 @@ impl<'listener: 'frame, 'frame> KeyboardEditor for PageKeyboardEditor<'listener,
 }
 
 struct PageKeyboardPage {
-    focus: Option<Rc<super::page_focus_navigation::PageFocusNavigation>>,
+    focus: Option<Rc<crate::adapter::page_focus_navigation::PageFocusNavigation>>,
 }
 impl<'scope> KeyboardPage<'scope> for PageKeyboardPage {
     fn IsFocusedOrMainFrame(&self, _frame: &dyn KeyboardFrame<'scope>) -> bool {
@@ -549,7 +549,7 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
                 interaction_input::public::common::frame::user_activation_state::UserActivationNotificationType::kInteraction,
                 dispatcher.EventClock().Now(),
             );
-        super::page_event_dispatcher::pointer_dom_effects::SetHadUserInteraction(dispatcher, true);
+        crate::adapter::page_event_dispatcher::pointer_dom_effects::SetHadUserInteraction(dispatcher, true);
     }
     fn DontSendKeyEventsToJavascript(&self) -> bool {
         false
@@ -566,7 +566,7 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
         })
     }
     fn CloseWatcherEscapeKeyHandler(&self, event: &KeyboardEventRef) {
-        super::page_event_dispatcher::pointer_dom_effects::CloseWatcherEscapeKeyHandler(
+        crate::adapter::page_event_dispatcher::pointer_dom_effects::CloseWatcherEscapeKeyHandler(
             &self.editor.dispatcher,
             event,
         )
@@ -601,7 +601,7 @@ type PendingEditCommands = Rc<
 /// KeyboardEventManager.
 pub struct PageKeyboardEventManagerOperations {
     identity: Rc<()>,
-    owners: super::source_input_managers::ResidentCursorOwners,
+    owners: crate::adapter::source_input_managers::ResidentCursorOwners,
     edit_commands: PendingEditCommands,
     error: Rc<RefCell<Option<&'static str>>>,
 }
@@ -612,7 +612,7 @@ struct KeyboardCall<'scope> {
     dispatcher: EventDispatcher<'scope, 'scope>,
     manager: Rc<KeyboardEventManager<'scope>>,
     document: Rc<PageKeyboardDocument<'scope>>,
-    nodes: Rc<super::page_event_handler_frame::PageEventHandlerNodes>,
+    nodes: Rc<crate::event_handling_unit::event_handler_frame::PageEventHandlerNodes>,
 }
 
 /// Clears the KeyEvent's pending edit commands when it returns.
@@ -626,7 +626,7 @@ impl Drop for PendingEditCommandsScope<'_> {
 impl PageKeyboardEventManagerOperations {
     pub(crate) fn new(
         identity: Rc<()>,
-        owners: &super::source_input_managers::ResidentCursorOwners,
+        owners: &crate::adapter::source_input_managers::ResidentCursorOwners,
     ) -> Self {
         Self {
             identity,
@@ -641,7 +641,7 @@ impl PageKeyboardEventManagerOperations {
     /// The translated manager over the frame's dispatcher for this call.
     fn Call<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> KeyboardCall<'scope> {
         let binding = turn;
-        let services = super::page_event_dispatcher::gesture_input::event_handler_managers::FrameCallServices::Bind(
+        let services = crate::event_handling_unit::operations::gesture_input::event_handler_managers::FrameCallServices::Bind(
             turn,
             &self.identity,
         );

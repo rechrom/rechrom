@@ -3,17 +3,17 @@
 //! svg_document_extensions.cc:103-122. The synthetic event reenters the same
 //! transaction's source EventHandler through its existing frame registry.
 use super::*;
-use crate::adapter::page_event_handler_frame::PageEventHandlerFrameRegistry;
+use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
 use crate::core::input::mouse_event_manager::{MouseFeatures, MouseFrameViewPort};
 
-pub(super) struct PageEventHandlerMouseView<'a, 'scope> {
-    pub(super) dispatcher: EventDispatcher<'scope, 'scope>,
-    pub(super) registry: &'a dyn PageEventHandlerFrameRegistry<'scope>,
-    pub(super) identity: &'a Rc<()>,
-    pub(super) modifiers: i32,
-    pub(super) page_active: bool,
-    pub(super) cursor_visible: Option<bool>,
-    pub(super) errors: &'a InputErrors,
+pub(crate) struct PageEventHandlerMouseView<'a, 'scope> {
+    pub(crate) dispatcher: EventDispatcher<'scope, 'scope>,
+    pub(crate) registry: &'a dyn PageEventHandlerFrameRegistry<'scope>,
+    pub(crate) identity: &'a Rc<()>,
+    pub(crate) modifiers: i32,
+    pub(crate) page_active: bool,
+    pub(crate) cursor_visible: Option<bool>,
+    pub(crate) errors: &'a InputErrors,
 }
 impl PageEventHandlerMouseView<'_, '_> {
     fn Coordinates(&self, point: PointF, integer: bool) -> PointF {
@@ -147,7 +147,7 @@ impl MouseFrameViewPort for PageEventHandlerMouseView<'_, '_> {
     }
 }
 
-pub(super) struct PageEventHandlerMouseFeatures;
+pub(crate) struct PageEventHandlerMouseFeatures;
 impl MouseFeatures for PageEventHandlerMouseFeatures {
     fn LightDismissFromClickEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::LightDismissFromClickEnabled()

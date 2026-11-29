@@ -23,9 +23,8 @@ use crate::adapter::{
     interaction_contract::{InteractionDocument, InteractionResult},
     page_interaction::Interaction,
 };
-use crate::adapter::page_event_dispatcher::{
-    gesture_input::GestureTimerTask, pointer_dom_effects::PopupTask,
-};
+use crate::adapter::page_event_dispatcher::pointer_dom_effects::PopupTask;
+use crate::event_handling_unit::operations::gesture_input::GestureTimerTask;
 use crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask;
 use crate::core::input::event_handler::EventHandlerTimerTask;
 use interaction_default::core::page::drag_controller::{DragTargetAction, DragTargetOperation};

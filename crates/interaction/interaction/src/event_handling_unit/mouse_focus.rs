@@ -4,7 +4,7 @@
 //! core/dom/element.cc:8954-8975,8994-9017.  DOM identity, style, selection
 //! and focus remain in their canonical owners; this adapter retains no tree.
 
-use super::{
+use crate::adapter::{
     dom_event::DomEventTargets, event::EventTargetResolver,
     page_event_dispatcher::MouseFrameGeometryRef, page_focus_controller::DocumentFocus,
 };
@@ -29,8 +29,8 @@ use crate::core::input::mouse_event_manager::{
     MouseFocusPagePort, MouseFocusPort, MouseFocusPorts, MouseFocusSelectionPort,
 };
 
-struct PageMouseFocusLayout<'a>(Option<&'a dyn super::page_event_dispatcher::MouseFrameGeometry>);
-impl super::page_element_focusability::PageElementFocusLayout for PageMouseFocusLayout<'_> {
+struct PageMouseFocusLayout<'a>(Option<&'a dyn crate::adapter::page_event_dispatcher::MouseFrameGeometry>);
+impl crate::adapter::page_element_focusability::PageElementFocusLayout for PageMouseFocusLayout<'_> {
     fn HasLayoutObject(&self, id: u64) -> bool {
         self.0.is_some_and(|frame| frame.HasLayoutObject(id))
     }
@@ -89,7 +89,7 @@ impl<'a> PageMouseFocus<'a> {
 
     fn IsFocusableIndex(&self, document: &Document, index: usize, mouse: bool) -> bool {
         let layout = PageMouseFocusLayout(self.frame.as_deref());
-        let focus = super::page_element_focusability::PageElementFocusability::new(
+        let focus = crate::adapter::page_element_focusability::PageElementFocusability::new(
             document,
             &layout,
             self.state.borrow().focused_node_id,
@@ -216,7 +216,7 @@ impl MouseFocusPort for PageMouseFocus<'_> {
         let document = owner.GetDocument();
         self.IndexIn(document, element).is_some_and(|index| {
             let layout = PageMouseFocusLayout(self.frame.as_deref());
-            super::page_element_focusability::PageElementFocusability::new(
+            crate::adapter::page_element_focusability::PageElementFocusability::new(
                 document,
                 &layout,
                 self.state.borrow().focused_node_id,
@@ -347,7 +347,7 @@ impl MouseFocusPort for PageMouseFocus<'_> {
     // have synchronously detached it before this stage of the transaction.
     fn SetSequentialFocusNavigationStartingPoint(&self, element: Option<&EventTargetRef>) {
         let id = element.and_then(|element| self.targets.NodeId(element));
-        super::page_focus_controller::SetSequentialFocusNavigationStartingPoint(&self.document, id);
+        crate::adapter::page_focus_controller::SetSequentialFocusNavigationStartingPoint(&self.document, id);
     }
 }
 

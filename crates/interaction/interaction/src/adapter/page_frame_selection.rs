@@ -2,7 +2,7 @@
 //! Chromium: core/editing/frame_selection.cc:253-465,1390-1442;
 //! selection_editor.cc:140-170. No selection endpoints are retained here.
 
-pub use super::page_event_dispatcher::gesture_selection::GestureSelectionError;
+pub use crate::event_handling_unit::operations::gesture_selection::GestureSelectionError;
 use crate::ownership::InteractionDocument;
 use interaction_editing::core::editing::{
     editor::EditorFrameClient,
@@ -612,7 +612,7 @@ impl PageFrameSelection {
                 .map(|node| document.Node(node).Id());
             focused
         };
-        super::page_keyboard_event_manager::UpdatePasswordCapsLockIndicator(
+        crate::event_handling_unit::keyboard_event_manager::UpdatePasswordCapsLockIndicator(
             &self.document,
             focused,
             self.FrameIsFocusedAndActive(),
@@ -662,8 +662,8 @@ impl PageFrameSelection {
         settings: super::page_pointer_hit_test::InteractionTextSettings,
         point: foundation::PhysicalOffset,
         has_layout_view: bool,
-    ) -> Result<bool, super::page_event_dispatcher::gesture_selection::GestureSelectionError> {
-        super::page_event_dispatcher::gesture_selection::ContainsPoint(
+    ) -> Result<bool, crate::event_handling_unit::operations::gesture_selection::GestureSelectionError> {
+        crate::event_handling_unit::operations::gesture_selection::ContainsPoint(
             self.clone(),
             document,
             geometry,

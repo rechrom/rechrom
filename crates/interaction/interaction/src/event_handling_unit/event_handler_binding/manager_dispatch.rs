@@ -6,9 +6,8 @@
 use std::rc::Rc;
 
 use super::BindingRegistry;
-use crate::adapter::page_event_dispatcher::{
-    gesture_input::event_handler_managers::PageEventHandlerOperations, EventDispatcher,
-};
+use crate::adapter::page_event_dispatcher::EventDispatcher;
+use crate::event_handling_unit::operations::gesture_input::event_handler_managers::PageEventHandlerOperations;
 use crate::core::input::event_handler::{
     gesture::UnboundedGestureTarget, EventHandlerFrame, HitTestResult as Hit,
     LocalFrameDOMDispatch, LocalFrameEventDispatch, MouseEventWithHitTestResults, NodeRef,
@@ -39,10 +38,10 @@ use interaction_input::public::common::input::{
 
 /// One frame's dispatcher lent to one input's turn
 /// (`EventHandlerTurn::Dispatcher`); dropped when the call returns.
-pub(super) struct BoundFrameDispatch<'scope> {
-    pub(super) dispatcher: EventDispatcher<'scope, 'scope>,
-    pub(super) registry: Rc<BindingRegistry<'scope>>,
-    pub(super) operations: Rc<PageEventHandlerOperations>,
+pub(crate) struct BoundFrameDispatch<'scope> {
+    pub(crate) dispatcher: EventDispatcher<'scope, 'scope>,
+    pub(crate) registry: Rc<BindingRegistry<'scope>>,
+    pub(crate) operations: Rc<PageEventHandlerOperations>,
 }
 
 impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {

@@ -3,7 +3,7 @@
 //! EventHandler retains routing/order; resident touch adjustment borrows Layout
 //! only inside its existing native query, never in the handler's stored members.
 use super::*;
-use crate::adapter::page_event_handler_frame::{
+use crate::event_handling_unit::event_handler_frame::{
     PageEventHandlerFrameDomain, PageEventHandlerFrameRegistry, PageEventHandlerSubframe,
 };
 use crate::core::input::{

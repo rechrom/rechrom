@@ -227,7 +227,7 @@ impl PageMouseSelectionServices for PageMouseSelectionServicesOwner<'_, '_, '_> 
         Ok(())
     }
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str> {
-        super::clipboard_commands::Execute(
+        crate::adapter::page_event_dispatcher::clipboard_commands::Execute(
             self.dispatcher,
             interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction::ClipboardCommands_ExecutePasteGlobalSelection,
         )

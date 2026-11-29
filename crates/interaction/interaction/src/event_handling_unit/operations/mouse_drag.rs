@@ -123,11 +123,11 @@ impl MouseDragEvent for DragHit<'_> {
         self.event
     }
 }
-pub(super) struct PageMouseDrag<'a, 'scope, 'listener, 'frame> {
-    pub(super) pointer: &'a PagePointerContext<'scope, 'listener, 'frame>,
+pub(crate) struct PageMouseDrag<'a, 'scope, 'listener, 'frame> {
+    pub(crate) pointer: &'a PagePointerContext<'scope, 'listener, 'frame>,
 }
 impl<'a, 'scope, 'listener, 'frame> PageMouseDrag<'a, 'scope, 'listener, 'frame> {
-    pub(super) fn Ports(&self) -> MouseDragTransactionPorts<'_, Self> {
+    pub(crate) fn Ports(&self) -> MouseDragTransactionPorts<'_, Self> {
         MouseDragTransactionPorts {
             nodes: self,
             dispatch: self,

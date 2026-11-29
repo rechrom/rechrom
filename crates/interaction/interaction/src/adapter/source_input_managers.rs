@@ -96,7 +96,7 @@ pub struct ResidentCursorOwners {
     pub touch: Rc<TouchEventManagerState>,
     pub pointer_frame: Rc<PointerFrameInputState>,
     pub gesture: Rc<crate::core::input::gesture_manager::GestureManagerState>,
-    pub gesture_target: Rc<super::page_event_dispatcher::gesture_input::GestureTargetState>,
+    pub gesture_target: Rc<crate::event_handling_unit::operations::gesture_input::GestureTargetState>,
 }
 
 impl Default for ResidentCursorOwners {

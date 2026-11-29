@@ -203,7 +203,7 @@ fn DispatchNative<'listener, 'frame>(
 
 // Source event_dispatcher.cc:88-93 assigns the original retained target;
 // ScopedEventQueue decides whether this owner is dispatched now or at flush.
-pub(super) fn DispatchScoped(
+pub(crate) fn DispatchScoped(
     dispatcher: &PageEventDispatcher<'_, '_>,
     event: EventRef,
     target: u64,
@@ -221,7 +221,7 @@ impl ScopedEventQueue for PageEventDispatcher<'_, '_> {
     }
 }
 
-pub(super) fn DispatchQueued(dispatcher: &PageEventDispatcher<'_, '_>, event: EventRef) {
+pub(crate) fn DispatchQueued(dispatcher: &PageEventDispatcher<'_, '_>, event: EventRef) {
     let target = event
         .borrow()
         .BaseEvent()
@@ -232,7 +232,7 @@ pub(super) fn DispatchQueued(dispatcher: &PageEventDispatcher<'_, '_>, event: Ev
 }
 
 /// FormDataEvent retains the mutable native data owner through listener reentry.
-pub(super) fn DispatchFormData(
+pub(crate) fn DispatchFormData(
     dispatcher: &PageEventDispatcher<'_, '_>,
     target: u64,
     data: Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>,
@@ -247,7 +247,7 @@ pub(super) fn DispatchFormData(
     DispatchCanonical(dispatcher, EventRef::new(event), target);
 }
 
-pub(super) fn DispatchCanonical(
+pub(crate) fn DispatchCanonical(
     dispatcher: &PageEventDispatcher<'_, '_>,
     event: EventRef,
     target: u64,
@@ -257,7 +257,7 @@ pub(super) fn DispatchCanonical(
 
 /// CloseWatcher is a direct EventTarget. The existing WebAPI listener owner
 /// performs source listener selection against this same canonical EventRef.
-pub(super) fn DispatchCloseWatcher(
+pub(crate) fn DispatchCloseWatcher(
     dispatcher: &PageEventDispatcher<'_, '_>,
     event: EventRef,
     target: &Rc<interaction_default::core::html::closewatcher::close_watcher::NativeCloseWatcher>,
@@ -304,7 +304,7 @@ pub(super) fn DispatchCloseWatcher(
     )
 }
 
-pub(super) fn DispatchCanonicalWithResult(
+pub(crate) fn DispatchCanonicalWithResult(
     dispatcher: &PageEventDispatcher<'_, '_>,
     event: EventRef,
     target: u64,
@@ -318,7 +318,7 @@ pub(super) fn DispatchCanonicalWithResult(
 /// A control's activation (HTMLElement::DispatchSimulatedClick) with its
 /// triggering event: EventDispatcher::DispatchSimulatedClick over the frame's
 /// dispatcher.
-pub(super) fn DispatchSimulated(
+pub(crate) fn DispatchSimulated(
     dispatcher: &PageEventDispatcher<'_, '_>,
     target: u64,
     underlying: &EventRef,
@@ -342,7 +342,7 @@ pub(super) fn DispatchSimulated(
 /// no underlying event. Keep this separate from control activation, whose
 /// triggering Event identity is required above.
 // Source: event_dispatcher.cc:95-157; element.cc:3258-3265.
-pub(super) fn DispatchSimulatedWithoutUnderlying(
+pub(crate) fn DispatchSimulatedWithoutUnderlying(
     dispatcher: &PageEventDispatcher<'_, '_>,
     target: u64,
     creation_scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
@@ -363,7 +363,7 @@ pub(super) fn DispatchSimulatedWithoutUnderlying(
 
 /// Node::DispatchDOMActivateEvent (`interaction_event_dispatch` Node) at
 /// `target` through the frame's scoped event queue.
-pub(super) fn DispatchDOMActivate(
+pub(crate) fn DispatchDOMActivate(
     dispatcher: &PageEventDispatcher<'_, '_>,
     target: u64,
     underlying: &EventRef,

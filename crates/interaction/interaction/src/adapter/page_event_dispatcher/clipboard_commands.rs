@@ -16,7 +16,7 @@ use interaction_event_dispatch::core::{
     },
 };
 
-pub(super) fn Execute(
+pub(crate) fn Execute(
     dispatcher: &EventDispatcher<'_, '_>,
     command: F,
 ) -> Option<Result<bool, &'static str>> {

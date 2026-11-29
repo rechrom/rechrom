@@ -7,7 +7,7 @@
 // event. Pointer/gesture transactions can bind the same KeyboardEventManager
 // without inventing an empty keyboard event or discarding key identity.
 
-pub(super) fn DomCodeToCodeString(code: i32) -> String {
+pub(crate) fn DomCodeToCodeString(code: i32) -> String {
     match code {
         0x000010 => "Hyper".into(),
         0x000011 => "Super".into(),
@@ -210,7 +210,7 @@ pub(super) fn DomCodeToCodeString(code: i32) -> String {
     }
 }
 
-pub(super) fn DomKeyToKeyString(key: u32) -> String {
+pub(crate) fn DomKeyToKeyString(key: u32) -> String {
     const SYMBOLIC: u32 = 1 << 21;
     const CODEPOINT: u32 = 1 << 22;
     const TYPE_MASK: u32 = SYMBOLIC | CODEPOINT;

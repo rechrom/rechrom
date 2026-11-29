@@ -185,7 +185,7 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
     }
 }
 impl<'listener: 'frame, 'frame> PageKeyboardEditor<'listener, 'frame> {
-    pub(super) fn HandleSourceKeyboardEvent(&self, event: &KeyboardEventRef) {
+    pub(crate) fn HandleSourceKeyboardEvent(&self, event: &KeyboardEventRef) {
         if self.error.borrow().is_some() {
             return;
         }

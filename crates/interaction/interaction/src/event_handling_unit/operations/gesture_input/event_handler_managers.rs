@@ -18,9 +18,9 @@ mod gesture_targeting_binding;
 mod mouse_view;
 use super::super::*;
 use super::{Context, PageGestureHit, PointerBorrow, SelectionPorts};
+use crate::event_handling_unit::event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes};
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::adapter::{
-    page_event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes},
     page_pointer_hit_test::PagePointerGeometry,
     source_input_managers::ResidentCursorOwners,
 };
@@ -164,7 +164,7 @@ pub(crate) struct PageEventHandlerOperations {
     pub(crate) selection_controller: PageSelectionControllerOperations,
     pub(crate) mouse_event_manager: PageMouseEventManagerOperations,
     pub(crate) keyboard_event_manager:
-        crate::adapter::page_keyboard_event_manager::PageKeyboardEventManagerOperations,
+        crate::event_handling_unit::keyboard_event_manager::PageKeyboardEventManagerOperations,
     pub(crate) pointer_event_manager:
         super::super::event_handler_pointer::PagePointerEventManagerOperations,
     pub(crate) gesture_manager: PageGestureManagerOperations,
@@ -182,7 +182,7 @@ impl PageEventHandlerOperations {
             selection_controller: PageSelectionControllerOperations(shared.clone()),
             mouse_event_manager: PageMouseEventManagerOperations(shared.clone()),
             keyboard_event_manager:
-                crate::adapter::page_keyboard_event_manager::PageKeyboardEventManagerOperations::new(
+                crate::event_handling_unit::keyboard_event_manager::PageKeyboardEventManagerOperations::new(
                     identity.clone(),
                     owners,
                 ),
@@ -542,7 +542,7 @@ impl PageMouseEventManagerOperations {
                     "FocusController LocalFrame owner",
                 ));
             }
-            let ports = crate::adapter::page_mouse_focus::PageMouseFocus::new(
+            let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
                 c.dispatcher.document.clone(),
                 c.dispatcher.targets.clone(),
                 c.dispatcher.units.state.clone(),
@@ -573,11 +573,11 @@ impl PageMouseEventManagerOperations {
                             .is_layout_view
                     }
                 };
-            let hit = crate::adapter::page_mouse_focus::PageMouseFocusHit {
+            let hit = crate::event_handling_unit::mouse_focus::PageMouseFocusHit {
                 over_scrollbar: result.GetScrollbar().is_some(),
                 frame_view_scrollbar,
             };
-            Ok(crate::adapter::page_mouse_focus::HandleMouseFocus(
+            Ok(crate::event_handling_unit::mouse_focus::HandleMouseFocus(
                 &c.owners.mouse,
                 &ports,
                 &hit,

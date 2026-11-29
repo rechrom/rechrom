@@ -5,7 +5,7 @@ use interaction_default::core::html::forms::password_input_type::{self, Password
 
 struct Context<'scope> {
     document: &'scope InteractionDocument,
-    host: &'scope dyn super::super::page_frame_selection::PageFrameSelectionHost,
+    host: &'scope dyn crate::adapter::page_frame_selection::PageFrameSelectionHost,
     frame_focused_and_active: bool,
     node: u64,
 }
@@ -21,7 +21,7 @@ impl PasswordCapsLockContext for Context<'_> {
         .unwrap_or(false)
     }
     fn CurrentCapsLockState(&self) -> Result<bool, Self::Error> {
-        struct Platform<'a>(&'a dyn super::super::page_frame_selection::PageFrameSelectionHost);
+        struct Platform<'a>(&'a dyn crate::adapter::page_frame_selection::PageFrameSelectionHost);
         impl crate::core::input::keyboard_event_manager::KeyboardPlatformModifiers for Platform<'_> {
             fn GetCurrentKeyModifiers(
                 &self,
@@ -49,11 +49,11 @@ impl PasswordCapsLockContext for Context<'_> {
         }
     }
     fn SetShouldDoFullPaintInvalidation(&self) {
-        self.host.ApplyEffect(super::super::page_frame_selection::FrameSelectionEffect::InvalidateInputCapsLockIndicatorPaint(self.node));
+        self.host.ApplyEffect(crate::adapter::page_frame_selection::FrameSelectionEffect::InvalidateInputCapsLockIndicatorPaint(self.node));
     }
 }
 
-pub(super) fn CapsLockStateMayHaveChanged(
+pub(crate) fn CapsLockStateMayHaveChanged(
     dispatcher: &EventDispatcher<'_, '_>,
     target: &EventTargetRef,
 ) -> Result<(), &'static str> {
@@ -72,7 +72,7 @@ pub fn UpdatePasswordCapsLockIndicator(
     document: &InteractionDocument,
     focused: Option<u64>,
     frame_focused_and_active: bool,
-    host: &dyn super::super::page_frame_selection::PageFrameSelectionHost,
+    host: &dyn crate::adapter::page_frame_selection::PageFrameSelectionHost,
 ) -> Result<(), &'static str> {
     let Some(node) = focused else {
         return Ok(());

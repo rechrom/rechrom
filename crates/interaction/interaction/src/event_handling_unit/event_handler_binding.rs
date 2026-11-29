@@ -5,14 +5,12 @@ use std::{cell::RefCell, rc::Rc};
 
 mod manager_dispatch;
 
-use crate::native_interaction::InteractionHost;
-use super::{
-    page_event_handler_frame::{
-        PageEventHandlerCoordinates, PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
-        PageEventHandlerHitTestLifecycle,
-    },
-    page_event_handler_services::EventHandlerTaskRunner,
+use crate::adapter::page_event_handler_services::EventHandlerTaskRunner;
+use crate::event_handling_unit::event_handler_frame::{
+    PageEventHandlerCoordinates, PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
+    PageEventHandlerHitTestLifecycle,
 };
+use crate::native_interaction::InteractionHost;
 
 /// Durable scalar and geometry connections to the embedding's live frame.
 /// The per-call Domain view resolves only bindings in this input transaction;
@@ -22,8 +20,8 @@ pub trait PageEventHandlerEmbedding {
     fn Coordinates(&self) -> Rc<dyn PageEventHandlerCoordinates>;
     fn FrameDomain(&self) -> Rc<dyn PageEventHandlerFrameDomain>;
     fn FrameInputClient(&self) -> Rc<dyn PageEventHandlerFrameInputClient>;
-    fn ChromeClient(&self) -> Rc<dyn super::page_event_dispatcher::event_handler_frame_services::PageEventHandlerChromeClient>;
-    fn CursorClient(&self) -> Rc<dyn super::page_event_dispatcher::event_handler_frame_services::PageEventHandlerCursorClient>;
+    fn ChromeClient(&self) -> Rc<dyn crate::event_handling_unit::operations::event_handler_frame_services::PageEventHandlerChromeClient>;
+    fn CursorClient(&self) -> Rc<dyn crate::event_handling_unit::operations::event_handler_frame_services::PageEventHandlerCursorClient>;
     fn MiddleClickAutoscrollFrame(
         &self,
     ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollFrame>>;
@@ -39,9 +37,9 @@ pub trait PageEventHandlerEmbedding {
 /// Interaction/Document owners and frame leaves; a binding lends the current
 /// listener scope rather than retaining a runtime or a Layout loan here.
 pub struct PageEventHandlerSource {
-    pub(super) interaction: super::interaction::Interaction<'static>,
-    pub(super) document: crate::InteractionDocument,
-    pub(super) embedding: Rc<dyn PageEventHandlerEmbedding>,
+    pub(crate) interaction: crate::adapter::interaction::Interaction<'static>,
+    pub(crate) document: crate::InteractionDocument,
+    pub(crate) embedding: Rc<dyn PageEventHandlerEmbedding>,
 }
 
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
@@ -53,21 +51,18 @@ use crate::native_interaction::{
     InteractionFocusInput, InteractionInputCompletion, InteractionInputMethod,
     InteractionInputResult, InteractionWheelInput, InteractionWidgetKeyboardInput,
 };
-use super::{
+use crate::adapter::{
     event::EventListenerDispatcher,
     interaction::InteractionFragmentSource,
     interaction_contract::{InteractionOutputEmitter, InteractionResult},
-    page_event_dispatcher::{
-        event_handler_frame_services::{
-            PageEventHandlerChrome, PageEventHandlerDocumentState, PageEventHandlerInput,
-        },
-        DispatchEventResult, EventDispatcher,
-    },
-    page_event_handler_frame::{
-        PageEventHandlerFrame, PageEventHandlerFrameRegistry,
-        PageEventHandlerFrameServices, PageEventHandlerHitTest, PageEventHandlerNodes,
-        RequiredEventHandlerPort,
-    },
+    page_event_dispatcher::{DispatchEventResult, EventDispatcher},
+};
+use crate::event_handling_unit::event_handler_frame::{
+    PageEventHandlerFrame, PageEventHandlerFrameRegistry, PageEventHandlerFrameServices,
+    PageEventHandlerHitTest, PageEventHandlerNodes, RequiredEventHandlerPort,
+};
+use crate::event_handling_unit::operations::event_handler_frame_services::{
+    PageEventHandlerChrome, PageEventHandlerDocumentState, PageEventHandlerInput,
 };
 use crate::core::frame::web_frame_widget_impl::{
     FocusedPluginKeyboardState, WidgetKeyboardContext, WidgetKeyboardState,
@@ -247,11 +242,11 @@ impl InteractionWheelInput for WheelInput<'_> {
 
 /// Drains the frame's EventHandler members' failures of this input.
 struct Completion {
-    operations: Rc<super::page_event_dispatcher::gesture_input::event_handler_managers::PageEventHandlerOperations>,
+    operations: Rc<crate::event_handling_unit::operations::gesture_input::event_handler_managers::PageEventHandlerOperations>,
 }
 impl InteractionInputCompletion for Completion {
     fn Finish(&self) -> Result<(), InteractionError> {
-        super::page_event_dispatcher::gesture_input::event_handler_managers::EventHandlerManagersFinish(
+        crate::event_handling_unit::operations::gesture_input::event_handler_managers::EventHandlerManagersFinish(
             &self.operations,
         )
     }
@@ -265,8 +260,8 @@ struct BoundFrame<'scope> {
     nodes: Rc<PageEventHandlerNodes>,
     /// The frame's dispatcher bound to this input.
     dispatcher: EventDispatcher<'scope, 'scope>,
-    _state: super::interaction::EmitStateMutationAtExit,
-    _handling: Option<super::source_input_managers::HandlingInputEventScope>,
+    _state: crate::adapter::interaction::EmitStateMutationAtExit,
+    _handling: Option<crate::adapter::source_input_managers::HandlingInputEventScope>,
 }
 
 /// The only scoped frame cache. Entries retain existing state handles and the
@@ -603,7 +598,7 @@ impl BindingRegistry<'_> {
     }
 }
 
-pub(super) fn DispatchPageInput<'scope>(
+pub(crate) fn DispatchPageInput<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     input: &'scope InputEvent,
@@ -660,7 +655,7 @@ pub(super) fn DispatchPageInput<'scope>(
 /// hover update. The source manager owns the current pressed-button state and
 /// constructs the WebMouseEvent; the embedding only supplies the current
 /// resident fragment lease used by hit testing.
-pub(super) fn RecomputePageMouseHoverState<'scope>(
+pub(crate) fn RecomputePageMouseHoverState<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     fragments: InteractionFragmentSource<'scope>,
@@ -689,7 +684,7 @@ pub(super) fn RecomputePageMouseHoverState<'scope>(
     registry.Finish()
 }
 
-pub(super) fn RunPageEventHandlerTimer<'scope>(
+pub(crate) fn RunPageEventHandlerTimer<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     task: &EventHandlerTimerTask,
