@@ -3,7 +3,7 @@
 use crate::adapter::default_event::DefaultEvent;
 use super::temporal_input_locale::TemporalFieldLayout;
 use crate::{
-    event::{EventType, MakeSyntheticEvent},
+    event::EventType,
     input_type::{DefaultActionState, InputTypeContext},
     ownership::{InteractionDocument, ReadNode},
 };
@@ -427,12 +427,15 @@ impl ListedElementValidationOperations for Control<'_, '_> {
         self.value.validity.valid()
     }
     fn DispatchInvalid(&self) -> bool {
-        let mut synthetic = MakeSyntheticEvent(EventType::kCustom, self.id);
-        synthetic.custom_type = "invalid".into();
-        synthetic.bubbles = false;
-        synthetic.cancelable = true;
-        (self.c.dispatch_synthetic)(&mut synthetic, self.id);
-        synthetic.default_prevented
+        // Source listed_element.cc checkValidity:
+        // DispatchEvent(*Event::CreateCancelable(event_type_names::kInvalid));
+        // anything but kNotCanceled suppresses the default action.
+        use interaction_event_dispatch::core::dom::events::{
+            event::{Event, EventRef},
+            event_dispatch_result::DispatchEventResult,
+        };
+        let invalid = Event::CreateCancelable("invalid", self.c.clock.as_ref());
+        self.c.DispatchEvent(self.id, EventRef::new(invalid)) != DispatchEventResult::kNotCanceled
     }
     fn IsConnected(&self) -> bool {
         ReadNode(&self.c.document, self.id, |d, _, i| {
@@ -766,14 +769,9 @@ impl crate::input_type::InputType for PageTemporalInput<'_> {
         } else {
             false
         };
+        // An unhandled keydown is followed by KeyboardEventManager's own
+        // keypress, which the branch above handles.
         if !handled {
-            if event.Type() == EventType::kKeyDown {
-                super::page_input_type::DispatchKeyPress(
-                    event,
-                    self.id,
-                    &self.c.dispatch_synthetic,
-                );
-            }
             return;
         }
         event.SetDefaultHandled();
@@ -798,11 +796,9 @@ impl crate::input_type::InputType for PageTemporalInput<'_> {
             ..Default::default()
         });
         if changed {
-            let mut input = MakeSyntheticEvent(EventType::kInput, self.id);
-            (self.c.dispatch_synthetic)(&mut input, self.id);
+            self.c.DispatchInputEvent(self.id);
         }
-        let mut change = MakeSyntheticEvent(EventType::kChange, self.id);
-        (self.c.dispatch_synthetic)(&mut change, self.id);
+        self.c.DispatchChangeEvent(self.id);
     }
 }
 

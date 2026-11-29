@@ -138,27 +138,15 @@ fn DispatchWithOptions(
 // ScopedEventQueue decides whether this owner is dispatched now or at flush.
 pub(super) fn DispatchScoped(
     dispatcher: &PageEventDispatcher<'_, '_>,
-    mut event: Event,
+    event: EventRef,
     target: u64,
 ) {
     let Some(node) = dispatcher.targets.ResolveTarget(target) else {
         return;
     };
-    event.target_node_id = target;
-    let Ok(projection) = EventProjection::new(
-        &event,
-        dispatcher.targets.clone(),
-        &EventProjectionOptions {
-            timestamp: dispatcher.units.event_dispatch.clock.Now(),
-            view: Some(dispatcher.targets.WindowView()),
-            ..Default::default()
-        },
-    ) else {
-        return;
-    };
     EventDispatcher::DispatchScopedEventWithQueue(
         &node,
-        projection.EventRef(),
+        event,
         &dispatcher.paths,
         &PageScopedEvents(dispatcher),
     );
