@@ -81,6 +81,52 @@ pub fn HasAttribute(document: &InteractionDocument, id: u64, name: &str) -> bool
     ReadNode(document, id, |_, node, _| node.FindAttribute(name).is_some()).unwrap_or(false)
 }
 
+/// Synchronous FrameLoader preparation of the form navigation's target frame
+/// (cancel parsing, readystatechange, client-navigation reset), which
+/// FrameLoader runs before it schedules the navigation. It returns whether
+/// the navigation may proceed, synchronously, so it is a borrowed port and
+/// not an OutputUnit effect; it dispatches only the target frame's lifecycle
+/// events and cannot escape the listener scope.
+pub trait FormNavigationPreparation {
+    fn Prepare(
+        &self,
+        target: &crate::core::loader::frame_load_request::FrameNavigationTarget,
+        events: &dyn crate::core::loader::frame_navigation_lifecycle::FrameLifecycleEventDispatcher,
+    ) -> bool;
+}
+
+/// The frame's part of the DefaultActionsUnit: the control, form, select,
+/// label, anchor and validation state (`DefaultActionState`) the default
+/// actions of every dispatch in this frame share, and the frame's form
+/// navigation preparation.
+pub struct FrameDefaultActions {
+    pub default_action_state: Rc<DefaultActionState>,
+    pub form_navigation_preparation: Rc<RefCell<Option<Rc<dyn FormNavigationPreparation>>>>,
+}
+impl FrameDefaultActions {
+    pub fn new() -> Self {
+        Self {
+            default_action_state: Rc::new(DefaultActionState::default()),
+            form_navigation_preparation: Rc::new(RefCell::new(None)),
+        }
+    }
+    /// The frame's form navigation preparation, if the Page installed one.
+    pub fn FormNavigationPreparation(&self) -> Option<Rc<dyn FormNavigationPreparation>> {
+        self.form_navigation_preparation.borrow().clone()
+    }
+    pub fn SetFormNavigationPreparation(
+        &self,
+        preparation: Option<Rc<dyn FormNavigationPreparation>>,
+    ) {
+        *self.form_navigation_preparation.borrow_mut() = preparation;
+    }
+}
+impl Default for FrameDefaultActions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// What the frame's dispatcher lends the default actions for the current
 /// turn. Every method is one edge Blink's default actions call directly on
 /// an owner this crate does not hold; none of them reads DOM state.

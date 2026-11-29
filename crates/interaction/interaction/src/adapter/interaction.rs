@@ -64,11 +64,9 @@ pub(crate) struct FrameUnits {
 }
 
 
-/// The frame's part of the DefaultActionsUnit: control state and form navigation.
-pub(crate) struct FrameDefaultActions {
-    pub(super) default_action_state: Rc<crate::input_type::DefaultActionState>,
-    pub(super) form_navigation_preparation: Rc<RefCell<Option<Rc<dyn super::interaction_contract::FormNavigationPreparation>>>>,
-}
+/// The frame's part of the DefaultActionsUnit: control state and form
+/// navigation, owned by the unit's crate.
+pub(crate) use interaction_default::default_actions_unit::FrameDefaultActions;
 
 /// The frame's part of the ScrollingUnit: wheel routing and scroll managers.
 pub(crate) struct FrameScrolling {
@@ -201,10 +199,7 @@ impl<'a> Interaction<'a> {
                 event_dispatch: Rc::new(crate::event_dispatch_unit::FrameEventDispatch::new(clock)),
                 focus: crate::focus_unit::FrameFocus::default(),
                 editing: Rc::new(crate::editing_unit::FrameEditing::new(selections)),
-                default_actions: FrameDefaultActions {
-                    default_action_state: Rc::new(Default::default()),
-                    form_navigation_preparation: Rc::new(RefCell::new(None)),
-                },
+                default_actions: FrameDefaultActions::new(),
                 scrolling: FrameScrolling {
                     native_wheel: Rc::new(RefCell::new(None)),
                     native_scroll: Rc::new(RefCell::new(None)),
@@ -1766,7 +1761,7 @@ impl<'a> Interaction<'a> {
                 {
                     return;
                 }
-                let preparation = self.units.default_actions.form_navigation_preparation.borrow().clone();
+                let preparation = self.units.default_actions.FormNavigationPreparation();
                 if preparation.as_ref().is_some_and(|preparation| {
                     !preparation.Prepare(&parameters.target.clone().into(), &dispatcher)
                 }) {
@@ -1784,7 +1779,7 @@ impl<'a> Interaction<'a> {
         &self,
         preparation: Option<Rc<dyn super::interaction_contract::FormNavigationPreparation>>,
     ) {
-        *self.units.default_actions.form_navigation_preparation.borrow_mut() = preparation;
+        self.units.default_actions.SetFormNavigationPreparation(preparation);
     }
 
     fn EmitFormSubmissionError(&self, error: crate::input_type::FormDataAdmission) {

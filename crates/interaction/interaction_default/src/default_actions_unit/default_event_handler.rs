@@ -1,13 +1,16 @@
 //! Node default actions dispatched by the element's Blink class over the
 //! live DOM owner (HTMLElementFactory classes, `HTMLElementClass`).
 mod anchor;
+mod button;
 
 use super::{
     default_event::DefaultEvent,
-    input_types::{
-        ActivationState, CreateInputType, InputType, IsDisabledFormControl,
-    },
+    input_types::IsDisabledFormControl,
     InputTypeContext, ReadNode,
+};
+use crate::core::html::forms::{
+    html_input_element::HTMLInputElement,
+    input_type_view::{ClickHandlingState, InputTypeView},
 };
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use crate::{
@@ -75,11 +78,14 @@ impl SearchCancelInputOperations for SearchCancelHost<'_, '_> {
     }
 }
 
-// cpp: interaction/default_event_handler.h:16-19
+/// What Node::PreDispatchEventHandler handed EventDispatcher for one
+/// dispatch: for an HTMLInputElement, its InputTypeView (whose
+/// is_in_click_handler_ spans the pair) and the ClickHandlingState
+/// (html_input_element.cc:1566-1600).
 #[derive(Default)]
 pub struct DefaultActivationState<'a> {
-    pub input_type: Option<Box<dyn InputType + 'a>>,
-    pub input_state: Option<Box<dyn ActivationState>>,
+    pub input_type_view: Option<Box<dyn InputTypeView<'a> + 'a>>,
+    pub input_state: Option<ClickHandlingState>,
 }
 // cpp: interaction/default_event_handler.h:24-44
 // cpp: interaction/default_event_handler.cc:40-54
@@ -94,9 +100,9 @@ impl<'a> DefaultEventHandler<'a> {
     pub fn Context(&self) -> &InputTypeContext<'a> {
         &self.context
     }
-    // cpp: interaction/default_event_handler.cc:56-65
-    fn TypeFor(&self, node: u64) -> Box<dyn InputType + 'a> {
-        CreateInputType(node, self.context.clone())
+    /// The HTMLInputElement at `node` for this turn.
+    fn InputElement(&self, node: u64) -> HTMLInputElement<'a> {
+        HTMLInputElement::new(self.context.clone(), node)
     }
     // cpp: interaction/default_event_handler.cc:11-32,67-72
     fn LabelControl(&self, label: u64) -> Option<u64> {
@@ -149,7 +155,9 @@ impl<'a> DefaultEventHandler<'a> {
             class if class.IsAnchor() && anchor::IsLink(&self.context, node) => true,
             HTMLElementClass::Label => self.LabelControl(node).is_some(),
             HTMLElementClass::Summary if self.MainDetailsForSummary(node).is_some() => true,
-            _ => self.TypeFor(node).HasActivationBehavior(),
+            HTMLElementClass::Input => self.InputElement(node).HasActivationBehavior(),
+            HTMLElementClass::Button => button::HasActivationBehavior(),
+            _ => false,
         }
     }
     // cpp: interaction/default_event_handler.cc:81-90
@@ -163,14 +171,20 @@ impl<'a> DefaultEventHandler<'a> {
             HTMLElementClass::Summary if self.MainDetailsForSummary(node).is_some() => {
                 return Some(DefaultActivationState::default());
             }
+            HTMLElementClass::Input => {
+                // HTMLInputElement::PreDispatchEventHandler: the view stays
+                // with this dispatch until PostDispatchEventHandler.
+                let element = self.InputElement(node);
+                let view = element.CreateInputTypeView();
+                let input_state = element.LegacyPreActivationBehavior(&*view, event);
+                return Some(DefaultActivationState {
+                    input_type_view: Some(view),
+                    input_state,
+                });
+            }
             _ => {}
         }
-        let input_type = self.TypeFor(node);
-        let input_state = input_type.LegacyPreActivationBehavior(event);
-        Some(DefaultActivationState {
-            input_type: Some(input_type),
-            input_state,
-        })
+        Some(DefaultActivationState::default())
     }
     // cpp: interaction/default_event_handler.cc:92-99
     pub fn RunActivationBehavior(
@@ -185,8 +199,13 @@ impl<'a> DefaultEventHandler<'a> {
             _ => {}
         }
         if let Some(state) = state {
-            if let Some(input_type) = &state.input_type {
-                input_type.RunActivationBehavior(event, state.input_state.as_deref());
+            if let Some(view) = &state.input_type_view {
+                // HTMLInputElement::PostDispatchEventHandler.
+                view.GetElement().RunActivationBehavior(
+                    &**view,
+                    event,
+                    state.input_state.as_ref(),
+                );
             }
         }
     }
@@ -249,10 +268,25 @@ impl<'a> DefaultEventHandler<'a> {
                 }
             }
             class if class.IsFormControl() => {
+                // HTMLInputElement::DefaultEventHandler's (and
+                // HTMLFormControlElement's) disabled-control return.
                 if IsDisabledFormControl(&self.context.document, node) {
                     return;
                 }
-                self.TypeFor(node).HandleDefaultEvent(event);
+                match class {
+                    HTMLElementClass::Input => self.InputElement(node).DefaultEventHandler(event),
+                    HTMLElementClass::Button => {
+                        button::HandleDefaultEvent(&self.context, node, event)
+                    }
+                    HTMLElementClass::Select => super::input_types::SelectDefaultEventHandler(
+                        &self.context,
+                        node,
+                        event,
+                    ),
+                    // HTMLTextAreaElement: TextControlElement's defaults are the
+                    // editing path and the Node tail.
+                    _ => {}
+                }
             }
             HTMLElementClass::Other => {
                 // cpp: SearchFieldCancelButtonElement::DefaultEventHandler. The

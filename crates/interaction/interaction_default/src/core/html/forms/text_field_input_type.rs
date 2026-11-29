@@ -464,6 +464,12 @@ impl TextFieldInputType {
         text_event: Option<(bool, bool, &[u16])>,
         base_result: bool,
     ) -> bool {
+        Self::ShouldSubmitImplicitlyFor(text_event, base_result)
+    }
+    pub fn ShouldSubmitImplicitlyFor(
+        text_event: Option<(bool, bool, &[u16])>,
+        base_result: bool,
+    ) -> bool {
         if let Some((paste, drop, data)) = text_event {
             if !paste && !drop && data == [b'\n' as u16] {
                 return true;
@@ -609,4 +615,44 @@ pub fn FilterBeforeTextInserted(
     }
     *text = LimitLength(&event_text, appendable);
     selection_length == old_length && selection_length != 0 && !event_text.is_empty()
+}
+
+/// TextFieldInputType as the input's InputTypeView for one dispatch over the
+/// live element. Text insertion, deletion and caret movement are the
+/// KeyboardEventManager / Editor / InputMethodController path; the view's
+/// element-specific default is implicit submission (cc:438-446). The value,
+/// spin-button and data-list halves above still run on their
+/// TextFieldValue / TextFieldEffects owners (C6b).
+pub struct TextFieldInputTypeView<'a> {
+    input_type: super::input_type::InputType<'a>,
+}
+impl<'a> TextFieldInputTypeView<'a> {
+    pub fn new(input_type: Type, element: super::html_input_element::HTMLInputElement<'a>) -> Self {
+        Self {
+            input_type: super::input_type::InputType::new(input_type, element),
+        }
+    }
+}
+impl<'a> super::input_type_view::InputTypeView<'a> for TextFieldInputTypeView<'a> {
+    fn GetElement(&self) -> &super::html_input_element::HTMLInputElement<'a> {
+        self.input_type.GetElement()
+    }
+    // Source: text_field_input_type.cc:438-446.
+    fn ShouldSubmitImplicitly(&self, event: &crate::default_actions_unit::DefaultEvent<'_>) -> bool {
+        let text_event = {
+            let native = event.Native().borrow();
+            native
+                .AsTextEvent()
+                .map(|text| (text.IsPaste(), text.IsDrop(), text.dataUTF16()))
+        };
+        let base = event.IsType("keypress")
+            && event.Native().borrow().IsKeyboardEvent()
+            && event.CharCode() == u32::from('\r');
+        TextFieldInputType::ShouldSubmitImplicitlyFor(
+            text_event
+                .as_ref()
+                .map(|(paste, drop, data)| (*paste, *drop, &**data)),
+            base,
+        )
+    }
 }

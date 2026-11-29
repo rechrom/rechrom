@@ -39,15 +39,8 @@ pub struct FormSubmissionParameters {
     pub enctype: String,
 }
 
-/// Synchronous FrameLoader preparation; this borrowed port can dispatch only
-/// the current frame's lifecycle event and cannot escape the listener scope.
-pub trait FormNavigationPreparation {
-    fn Prepare(
-        &self,
-        target: &interaction_default::core::loader::frame_load_request::FrameNavigationTarget,
-        events: &dyn interaction_default::core::loader::frame_navigation_lifecycle::FrameLifecycleEventDispatcher,
-    ) -> bool;
-}
+/// The DefaultActionsUnit's synchronous FrameLoader preparation (C6b).
+pub use interaction_default::default_actions_unit::FormNavigationPreparation;
 #[derive(Clone, Debug)]
 pub struct PreparedFormSubmission {
     pub token: crate::input_type::FormSubmissionToken,

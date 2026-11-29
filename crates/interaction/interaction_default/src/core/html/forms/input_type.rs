@@ -38,9 +38,9 @@
 
 pub use super::text_control_element::{TextControlSetValueSelection, TextFieldEventBehavior};
 pub use crate::core::dom::element::{BaseAppearanceValue, UpdateBehavior};
+use super::html_input_element::HTMLInputElement;
+use super::input_type_view::InputTypeView;
 use crate::public::mojom::forms::form_control_type::FormControlType;
-use interaction_event_dispatch::core::dom::events::event::EventRef;
-use interaction_event_dispatch::core::dom::events::event_dispatcher::EventDispatchHandlingState;
 use std::rc::Rc;
 
 // Source: input_type.h:61-98. Numeric identity follows
@@ -81,59 +81,60 @@ pub enum ValueMode {
     kFilename,
 }
 
-/// A retained identity, comparable without reading a DOM object or tree.
-pub type OwnerIdentity = Rc<()>;
-pub type InputElementRef = Rc<dyn InputElement>;
-
-/// The element's existing control state and synchronous effects. The owner
-/// implements SetChecked with its existing radio-group owner and change gate;
-/// this projection stores no second element or group model.
-pub trait InputElement {
-    fn FormForSubmission(&self) -> Option<super::html_input_element::HTMLInputFormRef>;
-    fn Checked(&self) -> bool;
-    fn SetChecked(&self, checked: bool, behavior: TextFieldEventBehavior);
-    fn indeterminate(&self) -> bool;
-    fn setIndeterminate(&self, value: bool);
-    fn GetName(&self) -> String;
-    fn Value(&self) -> String;
-    fn NameForFormData(&self) -> Rc<[u16]>;
-    fn ValueForFormData(&self) -> Rc<[u16]>;
-    fn ValueForFormState(&self) -> foundation::NullableUTF16String;
-    fn DefaultValueForFormState(&self) -> foundation::NullableUTF16String;
-    fn RestoreFormStateValue(&self, value: &[u16]);
-    fn DirnameAndDirectionForFormData(&self) -> Option<(Rc<[u16]>, Rc<[u16]>)>;
-    fn SetValueAttribute(&self, value: &str);
-    fn IsRequired(&self) -> bool;
-    fn HasCheckedAttribute(&self) -> bool;
-    fn HasRequiredAttribute(&self) -> bool;
-    fn IsActive(&self) -> bool;
-    fn SetActive(&self, active: bool);
-    fn HasActiveLabel(&self) -> bool;
-    fn IsFocusable(&self, update: UpdateBehavior) -> bool;
-    fn tabIndex(&self) -> i32;
-    fn HasLayoutObject(&self) -> bool;
-    fn IsRightToLeft(&self) -> bool;
-    fn SetUserHasEditedTheField(&self);
-    fn DispatchInputAndChangeEventIfNeeded(&self);
-    fn DispatchSimulatedClick(&self, event: &EventRef);
-    fn FocusForAccessKey(&self);
-    fn DispatchAccessKeySimulatedClick(
-        &self,
-        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
-    );
-}
-
-// Source: input_type.h:56-59,341-344,383-384. The same element owner is also
-// held by InputTypeView, matching the source's two base subobjects.
-pub struct InputType {
+// Source: input_type.h:56-59,341-344,383-384. `element_` is the
+// Member<HTMLInputElement>: the live DOM node this type belongs to.
+pub struct InputType<'a> {
     type_: Type,
-    element_: InputElementRef,
+    element_: HTMLInputElement<'a>,
 }
-impl InputType {
-    pub fn new(input_type: Type, element: InputElementRef) -> Self {
+impl<'a> InputType<'a> {
+    pub fn new(input_type: Type, element: HTMLInputElement<'a>) -> Self {
         Self {
             type_: input_type,
             element_: element,
+        }
+    }
+    /// InputType::Create (input_type.cc, the InputTypeFactory switch over
+    /// input_type_names) for the type the DOM parsed, returning the type's
+    /// InputTypeView: every concrete type below is its own view
+    /// (CheckboxInputType : BaseCheckableInputType : InputType, InputTypeView;
+    /// BaseButtonInputType / FileInputType / ColorInputType :
+    /// KeyboardClickableInputTypeView; TextFieldInputType; RangeInputType;
+    /// the temporal types' MultipleFieldsTemporalInputTypeBase).
+    pub fn CreateView(element: HTMLInputElement<'a>) -> Box<dyn InputTypeView<'a> + 'a> {
+        use super::{
+            button_input_type::ButtonInputType, checkbox_input_type::CheckboxInputType,
+            image_input_type::ImageInputType,
+            keyboard_clickable_input_type_view::KeyboardClickableInputTypeView,
+            radio_input_type::RadioInputType, range_input_type::RangeInputTypeView,
+            reset_input_type::ResetInputType, submit_input_type::SubmitInputType,
+            text_field_input_type::TextFieldInputTypeView,
+        };
+        let Some(input_type) = element.FormControlType() else {
+            return Box::new(super::input_type_view::BaseInputTypeView::new(element));
+        };
+        match input_type {
+            Type::kCheckbox => Box::new(CheckboxInputType::new(element)),
+            Type::kRadio => Box::new(RadioInputType::new(element)),
+            Type::kSubmit => Box::new(SubmitInputType::new(element)),
+            Type::kReset => Box::new(ResetInputType::new(element)),
+            Type::kButton => Box::new(ButtonInputType::new(element)),
+            Type::kImage => Box::new(ImageInputType::new(element)),
+            Type::kRange => Box::new(RangeInputTypeView::new(element)),
+            Type::kFile | Type::kColor => {
+                Box::new(KeyboardClickableInputTypeView::new(input_type, element))
+            }
+            Type::kDate | Type::kDateTimeLocal | Type::kMonth | Type::kTime | Type::kWeek => {
+                crate::default_actions_unit::form_validation::CreateTemporalInputTypeView(element)
+            }
+            Type::kHidden => Box::new(super::input_type_view::BaseInputTypeView::new(element)),
+            Type::kNumber
+            | Type::kEmail
+            | Type::kPassword
+            | Type::kSearch
+            | Type::kTelephone
+            | Type::kURL
+            | Type::kText => Box::new(TextFieldInputTypeView::new(input_type, element)),
         }
     }
     // Source: input_type.h:111,139-143.
@@ -177,7 +178,7 @@ impl InputType {
     pub fn IsBaseCheckableInputType(&self) -> bool {
         self.IsRadioInputType() || self.IsCheckboxInputType()
     }
-    pub fn GetElement(&self) -> &InputElementRef {
+    pub fn GetElement(&self) -> &HTMLInputElement<'a> {
         &self.element_
     }
     // Source: input_type.cc:321-327.
@@ -224,16 +225,6 @@ impl InputType {
             | Type::kSubmit => true,
         }
     }
-    // Source: input_type.cc:781-787.
-    pub fn IsKeyboardFocusableSlow(&self, update: UpdateBehavior) -> bool {
-        Self::IsKeyboardFocusableForElement(self.element_.as_ref(), update)
-    }
-    pub fn IsKeyboardFocusableForElement(
-        element: &dyn InputElement,
-        update: UpdateBehavior,
-    ) -> bool {
-        element.IsFocusable(update) && element.tabIndex() >= 0
-    }
     // Source: input_type.cc:841-843.
     pub fn ShouldSendChangeEventAfterCheckedChanged(&self) -> bool {
         true
@@ -247,9 +238,6 @@ impl InputType {
         false
     }
 }
-
-// Source: input_type_view.h:65-72. Defined in that source's Rust module.
-pub trait CheckableActivationState: EventDispatchHandlingState {}
 
 /// Source locale query, kept with the existing element locale owner.
 pub trait CheckableLocale {
@@ -278,31 +266,7 @@ pub trait InputFormDataOperations {
         None
     }
 }
-struct SourceInputFormData<'a>(&'a InputElementRef);
-impl InputFormDataOperations for SourceInputFormData<'_> {
-    fn NameForFormData(&self) -> Rc<[u16]> {
-        self.0.NameForFormData()
-    }
-    fn ValueForFormData(&self) -> Rc<[u16]> {
-        self.0.ValueForFormData()
-    }
-}
-impl InputType {
-    pub fn AppendToFormData(
-        &self,
-        data: &mut dyn InputTypeFormData,
-        direction: Option<(Rc<[u16]>, Rc<[u16]>)>,
-    ) {
-        Self::AppendElementToFormData(self.type_, &self.element_, data, direction);
-    }
-    pub fn AppendElementToFormData(
-        input_type: Type,
-        element: &InputElementRef,
-        data: &mut dyn InputTypeFormData,
-        direction: Option<(Rc<[u16]>, Rc<[u16]>)>,
-    ) {
-        Self::AppendWithOperations(input_type, &SourceInputFormData(element), data, direction);
-    }
+impl InputType<'_> {
     pub fn AppendWithOperations(
         input_type: Type,
         element: &dyn InputFormDataOperations,
@@ -325,7 +289,7 @@ pub enum FormDataAppendAdmission {
     FileList,
     ImageCoordinates,
 }
-impl InputType {
+impl InputType<'_> {
     // HTMLInputElement cc:1128-1131 and InputType cc:270-287. This is the
     // virtual-family dispatch for the borrowed canonical DOM control.
     pub fn AppendSupportedWithOperations(

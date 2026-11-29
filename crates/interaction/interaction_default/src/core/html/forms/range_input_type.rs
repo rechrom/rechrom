@@ -513,3 +513,132 @@ impl<D: Decimal> RangeInputType<D> {
         self.element.Thumb().IsActive()
     }
 }
+
+/// RangeInputType as the input's InputTypeView for one dispatch: the
+/// keyboard stepping above (cc:199-272) over the live element, whose own
+/// accessors are the keyboard operations. The pointer / shadow half (thumb
+/// drag, tick marks) still runs on the RangeControl owner (C6b).
+pub struct RangeInputTypeView<'a> {
+    element: super::html_input_element::HTMLInputElement<'a>,
+}
+impl<'a> RangeInputTypeView<'a> {
+    pub fn new(element: super::html_input_element::HTMLInputElement<'a>) -> Self {
+        Self { element }
+    }
+}
+type RangeDecimal = crate::platform::wtf::decimal::Decimal;
+impl NumberTypeParser<RangeDecimal> for RangeInputTypeView<'_> {
+    fn ParseToDecimalForNumberType(&self, value: &str, default: RangeDecimal) -> RangeDecimal {
+        self.element
+            .Context()
+            .default_action_state
+            .numbers
+            .ParseToDecimalForNumberType(value, default)
+    }
+    fn ParseToDoubleForNumberType(&self, value: &str) -> f64 {
+        self.element
+            .Context()
+            .default_action_state
+            .numbers
+            .ParseToDoubleForNumberType(value)
+    }
+    fn SerializeForNumberType(&self, value: RangeDecimal) -> String {
+        self.element
+            .Context()
+            .default_action_state
+            .numbers
+            .SerializeForNumberType(value)
+    }
+}
+impl RangeKeyboardOperations<RangeDecimal> for RangeInputTypeView<'_> {
+    fn Value(&self) -> String {
+        self.element.Value()
+    }
+    fn Attribute(&self, name: &'static str) -> String {
+        self.element.FastGetAttribute(name)
+    }
+    // Source: input_type.cc:1274-1282.
+    fn FindStepBase(&self, default_base: RangeDecimal) -> RangeDecimal {
+        super::input_type::FindStepBase(
+            &self.element.FastGetAttribute("min"),
+            &self.element.FastGetAttribute("value"),
+            default_base,
+            self,
+        )
+    }
+    // HTMLInputElement::SetValueAsDecimal -> SetValue(kDispatchInputAndChange):
+    // the DOM owner stores the value, then input and change are scoped events.
+    fn SetValueAsDecimal(&self, value: RangeDecimal, _: TextFieldEventBehavior) {
+        let context = self.element.Context();
+        (context.emit_mutation)(&dom::dom_mutation::DOMMutation {
+            mutation_type: dom::dom_mutation::DOMMutationType::kSetControlValue,
+            target_node_id: self.element.NodeId(),
+            value: self.SerializeForNumberType(value),
+            ..Default::default()
+        });
+        context.DispatchInputEvent(self.element.NodeId());
+        context.DispatchChangeEvent(self.element.NodeId());
+    }
+    fn IsDisabledFormControl(&self) -> bool {
+        self.element.IsDisabledFormControl()
+    }
+    // cc:235-239: PhysicalToLogical over the element's computed writing
+    // direction, and its effective appearance.
+    fn WritingDirection(&self) -> Option<RangeWritingDirection> {
+        crate::default_actions_unit::ReadNode(
+            &self.element.Context().document,
+            self.element.NodeId(),
+            |document, _, index| {
+                let style = document.ResolvedStyleFor(index)?.ComputedStyle()?;
+                let direction = style.GetWritingDirection();
+                let mapper = foundation::PhysicalToLogical::new(
+                    direction,
+                    "ArrowUp",
+                    "ArrowRight",
+                    "ArrowDown",
+                    "ArrowLeft",
+                );
+                Some(RangeWritingDirection {
+                    inline_end: mapper.InlineEnd(),
+                    line_over: mapper.LineOver(),
+                    inline_start: mapper.InlineStart(),
+                    line_under: mapper.LineUnder(),
+                    horizontal: direction.IsHorizontal(),
+                    slider_vertical_appearance: style.EffectiveAppearance()
+                        == foundation::AppearanceValue::kSliderVertical,
+                })
+            },
+        )
+        .flatten()
+    }
+    fn NonStandardSliderVerticalEnabled(&self) -> bool {
+        foundation::RuntimeEnabledFeatures::NonStandardAppearanceValueSliderVerticalEnabled()
+    }
+    fn BeginEventQueueScope(&self) -> Box<dyn EventQueueScope + '_> {
+        self.element.Context().host.BeginEventQueueScope()
+    }
+    // AXObjectCache::HandleValueChanged through the frame's OutputUnit.
+    fn NotifyAccessibilityValueChanged(&self) {
+        let context = self.element.Context();
+        if context.HasExistingAXObjectCache() {
+            context.EmitOutput(interaction_output::ChromeEffect::ControlAccessibility {
+                document: context.DocumentIdentity(),
+                notification:
+                    crate::default_actions_unit::select_control::SelectAccessibilityNotification::ControlValueChanged {
+                        control: self.element.NodeId(),
+                    },
+            });
+        }
+    }
+}
+impl<'a> super::input_type_view::InputTypeView<'a> for RangeInputTypeView<'a> {
+    fn GetElement(&self) -> &super::html_input_element::HTMLInputElement<'a> {
+        &self.element
+    }
+    // Source: cc:199-272.
+    fn HandleKeydownEvent(&self, event: &crate::default_actions_unit::DefaultEvent<'_>) {
+        if RangeInputType::<RangeDecimal>::HandleKeydownWithOperations(self, &event.Key()) {
+            event.SetDefaultHandled();
+        }
+    }
+}

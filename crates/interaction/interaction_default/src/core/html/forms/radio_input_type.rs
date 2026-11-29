@@ -50,103 +50,28 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/forms/radio_input_type.h:1-84
 // Source: third_party/blink/renderer/core/html/forms/radio_input_type.cc:1-387
+// The radio button group is the DOM owner's RadioButtonGroupScope
+// (`dom::persistent_document::radio_button_group_scope`), in tree order; the
+// group membership, form owner and tree-scope tests of
+// NextRadioButtonInGroup (cc:321-338) are that scope's.
 
-use super::base_checkable_input_type::{BaseCheckableInputType, CheckableKeyboardEvent};
+use super::base_checkable_input_type::BaseCheckableInputType;
 use super::checkbox_input_type::CheckableAppearance;
-use super::input_type::{
-    BaseAppearanceValue, CheckableLocale, InputElementRef, OwnerIdentity, TextFieldEventBehavior,
-    Type, UpdateBehavior,
-};
-use super::input_type_view::ClickHandlingState;
-use interaction_event_dispatch::core::dom::events::event::EventRef;
+use super::html_input_element::HTMLInputElement;
+use super::input_type::{BaseAppearanceValue, CheckableLocale, TextFieldEventBehavior, Type};
+use super::input_type_view::{ClickHandlingState, InputTypeView};
+use crate::default_actions_unit::DefaultEvent;
 use std::ops::Deref;
-use std::rc::Rc;
-
-/// Source RadioButtonGroupScope queries, retaining the same element owners.
-pub trait RadioButtonGroupScope {
-    fn IsInRequiredGroup(&self, input: &InputElementRef) -> bool;
-    fn CheckedButtonForGroup(&self, name: &str) -> Option<InputElementRef>;
-    fn LastFocusedButtonForGroup(&self, name: &str) -> Option<InputElementRef>;
-}
-/// Borrowed DOM traversal operations and opaque identities. Traversal remains
-/// with the existing DOM tree; selection/group decisions remain in this file.
-pub trait RadioInputEnvironment {
-    fn Form(&self, input: &InputElementRef) -> Option<OwnerIdentity>;
-    fn HasFormOwner(&self, input: &InputElementRef) -> bool;
-    fn TreeScope(&self, input: &InputElementRef) -> OwnerIdentity;
-    fn TreeRoot(&self, input: &InputElementRef) -> OwnerIdentity;
-    fn IsConnected(&self, input: &InputElementRef) -> bool;
-    fn IsRadio(&self, input: &InputElementRef) -> bool;
-    fn GroupScope(&self, input: &InputElementRef) -> Option<Rc<dyn RadioButtonGroupScope>>;
-    // Source: radio_input_type.cc:47-53. `form` carries its listed-elements
-    // scope; root is used for the disconnected inclusive-first traversal.
-    fn NextInputElement(
-        &self,
-        input: &InputElementRef,
-        form: Option<&OwnerIdentity>,
-        root: Option<&OwnerIdentity>,
-        forward: bool,
-    ) -> Option<InputElementRef>;
-    fn InclusiveFirstInputWithin(&self, root: &OwnerIdentity) -> Option<InputElementRef>;
-    fn SpatialNavigationEnabled(&self, input: &InputElementRef) -> bool;
-    // Source: radio_input_type.cc:166-168. Restore selection, focus type None,
-    // and null source capabilities are fixed by this narrow operation.
-    fn SetFocusedElementRestoringSelection(&self, input: &InputElementRef);
-    fn CSSUserValidAndUserInvalidForRadioEnabled(&self) -> bool;
-    fn AppearanceBaseEnabled(&self) -> bool;
-    // Calls the existing input type's virtual focusability decision; it does
-    // not read copied style or choose another radio in the adapter.
-    fn IsKeyboardFocusableSlow(&self, input: &InputElementRef, update: UpdateBehavior) -> bool;
-}
-
-fn SameOwner(a: Option<OwnerIdentity>, b: Option<OwnerIdentity>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => Rc::ptr_eq(&a, &b),
-        (None, None) => true,
-        _ => false,
-    }
-}
-
-/// Borrowed source activation primitives; E is the same DOM radio identity
-/// before and after listener reentry. The source, rather than the adapter,
-/// decides cancellation restoration and event dispatch.
-pub trait RadioActivationOperations<E> {
-    fn Checked(&self) -> bool;
-    fn CheckedRadioButtonForGroup(&self) -> Option<E>;
-    fn SetChecked(&self, checked: bool, behavior: TextFieldEventBehavior);
-    fn IsSameRadioGroup(&self, checked: &E) -> bool;
-    fn SetRadioChecked(&self, checked: &E, behavior: TextFieldEventBehavior);
-    fn SetInClickHandler(&self, value: bool);
-    fn CSSUserValidAndUserInvalidForRadioEnabled(&self) -> bool;
-    fn SetUserHasEditedTheField(&self);
-    fn DispatchInputAndChangeEventIfNeeded(&self);
-}
-
-/// Native keyboard primitives for the original radio control. Group identity
-/// and document traversal remain with their existing DOM owner.
-pub trait RadioKeyboardOperations<N> {
-    fn Current(&self) -> N;
-    fn HasLayoutObject(&self) -> bool;
-    fn SetActive(&self, active: bool);
-    fn IsRightToLeft(&self) -> bool;
-    fn SpatialNavigationEnabled(&self) -> bool;
-    fn NextRadioButtonInGroup(&self, current: &N, forward: bool) -> Option<N>;
-    fn IsFocusable(&self, input: &N) -> bool;
-    fn FocusRestoringSelection(&self, input: &N);
-    fn DispatchSimulatedClick(&self, input: &N);
-}
 
 // Source: radio_input_type.h:39-73.
-pub struct RadioInputType {
-    pub base: BaseCheckableInputType,
-    environment: Rc<dyn RadioInputEnvironment>,
+pub struct RadioInputType<'a> {
+    pub base: BaseCheckableInputType<'a>,
 }
-impl RadioInputType {
+impl<'a> RadioInputType<'a> {
     // Source: radio_input_type.h:46-47.
-    pub fn new(element: InputElementRef, environment: Rc<dyn RadioInputEnvironment>) -> Self {
+    pub fn new(element: HTMLInputElement<'a>) -> Self {
         Self {
             base: BaseCheckableInputType::new(Type::kRadio, element),
-            environment,
         }
     }
     // Source: radio_input_type.cc:57-59.
@@ -156,46 +81,7 @@ impl RadioInputType {
     pub fn AutoAppearance(&self) -> CheckableAppearance {
         CheckableAppearance::kRadio
     }
-    // Source: radio_input_type.cc:65-94.
-    pub fn ValueMissing(&self, _value: &str) -> bool {
-        let input = self.GetElement();
-        if let Some(scope) = self.environment.GroupScope(input) {
-            return Self::ValueMissingWithGroup(
-                scope.IsInRequiredGroup(input),
-                self.CheckedRadioButtonForGroup().is_some(),
-            );
-        }
-        debug_assert!(!self.environment.IsConnected(input));
-        debug_assert!(!self.environment.HasFormOwner(input));
-        let name = input.GetName();
-        if name.is_empty() {
-            return false;
-        }
-        let mut is_required = false;
-        let mut is_checked = false;
-        let root = self.environment.TreeRoot(input);
-        let mut another = self.environment.InclusiveFirstInputWithin(&root);
-        while let Some(current) = another {
-            if self.environment.IsRadio(&current)
-                && current.GetName() == name
-                && !self.environment.HasFormOwner(&current)
-            {
-                if current.Checked() {
-                    is_checked = true;
-                }
-                if current.HasRequiredAttribute() {
-                    is_required = true;
-                }
-                if is_checked && is_required {
-                    return false;
-                }
-            }
-            another = self
-                .environment
-                .NextInputElement(&current, None, Some(&root), true);
-        }
-        Self::ValueMissingWithGroup(is_required, is_checked)
-    }
+    // Source: radio_input_type.cc:65-94 (the group's required/checked facts).
     pub fn ValueMissingWithGroup(required: bool, checked: bool) -> bool {
         required && !checked
     }
@@ -203,365 +89,182 @@ impl RadioInputType {
     pub fn ValueMissingText(&self, locale: &dyn CheckableLocale) -> String {
         locale.ValueMissingRadio()
     }
-    // Source: radio_input_type.cc:100-102.
-    pub fn HandleClickEvent(&self, event: &EventRef) {
-        event.borrow_mut().BaseEventMut().SetDefaultHandled();
-    }
     // Source: radio_input_type.cc:104-115.
-    pub fn FindNextFocusableRadioButtonInGroup(
-        &self,
-        current: &InputElementRef,
-        forward: bool,
-    ) -> Option<InputElementRef> {
-        Self::FindNextFocusableWithOperations(
-            &SourceRadioKeyboard {
-                radio: self,
-                event: None,
-            },
-            current,
-            forward,
-        )
-    }
-    pub fn FindNextFocusableWithOperations<N>(
-        operations: &dyn RadioKeyboardOperations<N>,
-        current: &N,
-        forward: bool,
-    ) -> Option<N> {
-        let mut next = operations.NextRadioButtonInGroup(current, forward);
+    fn FindNextFocusableRadioButtonInGroup(&self, current: u64, forward: bool) -> Option<u64> {
+        let mut next = self.NextRadioButtonInGroup(current, forward);
         while let Some(input) = next {
-            if operations.IsFocusable(&input) {
+            if HTMLInputElement::new(self.GetElement().Context().clone(), input).IsFocusable() {
                 return Some(input);
             }
-            next = operations.NextRadioButtonInGroup(&input, forward);
+            next = self.NextRadioButtonInGroup(input, forward);
         }
         None
     }
-    // Source: radio_input_type.cc:117-173.
-    pub fn HandleKeydownEvent(&self, event: &EventRef, keyboard: &CheckableKeyboardEvent) {
-        let default_handled = event.borrow().BaseEvent().DefaultHandled();
-        if Self::HandleKeydownWithOperations(
-            &SourceRadioKeyboard {
-                radio: self,
-                event: Some(event),
-            },
-            keyboard,
-            default_handled,
-        ) {
-            event.borrow_mut().BaseEventMut().SetDefaultHandled();
-        }
-    }
-    pub fn HandleKeydownWithOperations<N>(
-        operations: &dyn RadioKeyboardOperations<N>,
-        keyboard: &CheckableKeyboardEvent,
-        default_handled: bool,
-    ) -> bool {
-        if !operations.HasLayoutObject() {
-            return false;
-        }
-        if keyboard.key == " " {
-            operations.SetActive(true);
-        }
-        if default_handled {
-            return false;
-        }
-        let key = keyboard.key.as_str();
-        if !matches!(key, "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight") {
-            return false;
-        }
-        if keyboard.ctrl_key
-            || keyboard.meta_key
-            || keyboard.alt_key
-            || operations.SpatialNavigationEnabled()
-        {
-            return false;
-        }
-        let current = operations.Current();
-        let mut forward = if operations.IsRightToLeft() {
-            key == "ArrowDown" || key == "ArrowLeft"
+    // Source: radio_input_type.cc:321-338. The DOM group is the radios with
+    // this element's name, form owner and tree scope, in tree order.
+    fn NextRadioButtonInGroup(&self, current: u64, forward: bool) -> Option<u64> {
+        let group = self.GetElement().RadioButtonGroup();
+        let index = group.iter().position(|&id| id == current)?;
+        if forward {
+            group.get(index + 1).copied()
         } else {
-            key == "ArrowDown" || key == "ArrowRight"
-        };
-        let mut input = Self::FindNextFocusableWithOperations(operations, &current, forward);
-        if input.is_none() {
-            forward = !forward;
-            let mut next = Self::FindNextFocusableWithOperations(operations, &current, forward);
-            while let Some(current) = next {
-                next = Self::FindNextFocusableWithOperations(operations, &current, forward);
-                input = Some(current);
-            }
-        }
-        if let Some(input) = input {
-            operations.FocusRestoringSelection(&input);
-            operations.DispatchSimulatedClick(&input);
-            return true;
-        }
-        false
-    }
-    // Source: radio_input_type.cc:175-193.
-    pub fn HandleKeyupEvent(&self, event: &EventRef, keyboard: &CheckableKeyboardEvent) {
-        if keyboard.key == " "
-            || (self.environment.SpatialNavigationEnabled(self.GetElement())
-                && keyboard.key == "Enter")
-        {
-            if self.GetElement().Checked() {
-                self.GetElement().SetActive(false);
-            } else {
-                self.base.view.DispatchSimulatedClickIfActive(event);
-            }
+            index.checked_sub(1).and_then(|index| group.get(index).copied())
         }
     }
-    // Source: radio_input_type.cc:195-243.
-    pub fn IsKeyboardFocusableSlow(&self, update: UpdateBehavior) -> bool {
-        if !self.base.input_type.IsKeyboardFocusableSlow(update) {
-            return false;
+    // Source: radio_input_type.cc:340-365.
+    pub fn CheckedRadioButtonForGroup(&self) -> Option<u64> {
+        let element = self.GetElement();
+        if element.Checked() {
+            return Some(element.NodeId());
         }
-        if self.environment.SpatialNavigationEnabled(self.GetElement()) {
-            return true;
-        }
-        if self.GetElement().Checked() {
-            return true;
-        }
-        let checked = self.CheckedRadioButtonForGroup();
-        if let Some(checked) = checked {
-            assert!(!Rc::ptr_eq(&checked, self.GetElement()));
-            if self.environment.IsKeyboardFocusableSlow(&checked, update) {
-                return false;
-            }
-        }
-        if let Some(scope) = self.environment.GroupScope(self.GetElement()) {
-            if let Some(last) = scope.LastFocusedButtonForGroup(&self.GetElement().GetName()) {
-                if !Rc::ptr_eq(&last, self.GetElement()) {
-                    return false;
-                }
-            }
-        }
-        true
+        element
+            .RadioButtonGroup()
+            .into_iter()
+            .find(|&id| HTMLInputElement::new(element.Context().clone(), id).Checked())
+    }
+    // IsSameRadioGroup (radio_input_type.cc:298-302): the same DOM group.
+    fn IsInSameGroup(&self, other: u64) -> bool {
+        self.GetElement().RadioButtonGroup().contains(&other)
     }
     // Source: radio_input_type.cc:245-249.
     pub fn ShouldSendChangeEventAfterCheckedChanged(&self) -> bool {
         self.GetElement().Checked()
     }
-    // Source: radio_input_type.cc:251-276.
-    pub fn LegacyPreActivationBehavior(&self) -> ClickHandlingState {
-        Self::LegacyPreActivationWithOperations(self)
-    }
-    // Source: radio_input_type.cc:251-276.
-    pub fn LegacyPreActivationWithOperations<E>(
-        element: &dyn RadioActivationOperations<E>,
-    ) -> ClickHandlingState<E> {
-        let state = ClickHandlingState {
-            checked: element.Checked(),
-            checked_radio_button: element.CheckedRadioButtonForGroup(),
-            indeterminate: false,
-        };
-        element.SetChecked(true, TextFieldEventBehavior::kDispatchChangeEvent);
-        element.SetInClickHandler(true);
-        state
-    }
-    // Source: radio_input_type.cc:278-315.
-    pub fn RunInputActivationBehavior(&self, event: &EventRef, state: &ClickHandlingState) {
-        let (canceled, trusted) = {
-            let event = event.borrow();
-            (
-                event.BaseEvent().defaultPrevented() || event.BaseEvent().DefaultHandled(),
-                event.BaseEvent().isTrusted(),
-            )
-        };
-        Self::RunActivationWithOperations(self, canceled, trusted, state);
-        event.borrow_mut().BaseEventMut().SetDefaultHandled();
-    }
-    pub fn RunActivationWithOperations<E>(
-        element: &dyn RadioActivationOperations<E>,
-        canceled: bool,
-        trusted: bool,
-        state: &ClickHandlingState<E>,
-    ) {
-        if canceled {
-            if let Some(checked) = &state.checked_radio_button {
-                if element.IsSameRadioGroup(checked) {
-                    element.SetRadioChecked(checked, TextFieldEventBehavior::kDispatchNoEvent);
-                }
-            } else {
-                element.SetChecked(false, TextFieldEventBehavior::kDispatchNoEvent);
-            }
-        } else if state.checked != element.Checked() {
-            if element.CSSUserValidAndUserInvalidForRadioEnabled() && trusted {
-                element.SetUserHasEditedTheField();
-            }
-            element.DispatchInputAndChangeEventIfNeeded();
-        }
-        element.SetInClickHandler(false);
-    }
     // Source: radio_input_type.cc:317-319.
     pub fn ShouldAppearIndeterminate(&self) -> bool {
         self.CheckedRadioButtonForGroup().is_none()
     }
-    // Source: radio_input_type.cc:321-338,47-53.
-    pub fn NextRadioButtonInGroup(
-        current: &InputElementRef,
-        forward: bool,
-        environment: &dyn RadioInputEnvironment,
-    ) -> Option<InputElementRef> {
-        let mut next = environment.NextInputElement(
-            current,
-            environment.Form(current).as_ref(),
-            None,
-            forward,
-        );
-        while let Some(input) = next {
-            if SameOwner(environment.Form(current), environment.Form(&input))
-                && Rc::ptr_eq(
-                    &environment.TreeScope(&input),
-                    &environment.TreeScope(current),
-                )
-                && environment.IsRadio(&input)
-                && input.GetName() == current.GetName()
-            {
-                return Some(input);
-            }
-            next = environment.NextInputElement(
-                &input,
-                environment.Form(current).as_ref(),
-                None,
-                forward,
-            );
-        }
-        None
-    }
-    // Source: radio_input_type.cc:340-365.
-    pub fn CheckedRadioButtonForGroup(&self) -> Option<InputElementRef> {
-        let input = self.GetElement();
-        if input.Checked() {
-            return Some(input.clone());
-        }
-        if let Some(scope) = self.environment.GroupScope(input) {
-            return scope.CheckedButtonForGroup(&input.GetName());
-        }
-        debug_assert!(!self.environment.IsConnected(input));
-        debug_assert!(!self.environment.HasFormOwner(input));
-        let name = input.GetName();
-        if name.is_empty() {
-            return None;
-        }
-        let root = self.environment.TreeRoot(input);
-        let mut another = self.environment.InclusiveFirstInputWithin(&root);
-        while let Some(current) = another {
-            if self.environment.IsRadio(&current)
-                && current.GetName() == name
-                && !self.environment.HasFormOwner(&current)
-                && current.Checked()
-            {
-                return Some(current);
-            }
-            another = self
-                .environment
-                .NextInputElement(&current, None, Some(&root), true);
-        }
-        None
-    }
-    // Source: radio_input_type.cc:367-377.
-    pub fn WillUpdateCheckedness(&self, new_checked: bool) {
-        if !new_checked {
-            return;
-        }
-        if self.environment.GroupScope(self.GetElement()).is_some() {
-            return;
-        }
-        if let Some(input) = self.CheckedRadioButtonForGroup() {
-            input.SetChecked(false, TextFieldEventBehavior::kDispatchNoEvent);
-        }
-    }
     // Source: radio_input_type.cc:379-385.
-    pub fn SupportsBaseAppearance(&self, value: BaseAppearanceValue) -> bool {
-        if !self.environment.AppearanceBaseEnabled() {
+    pub fn SupportsBaseAppearance(&self, value: BaseAppearanceValue, enabled: bool) -> bool {
+        if !enabled {
             return false;
         }
         value == BaseAppearanceValue::kBase
     }
 }
-impl Deref for RadioInputType {
-    type Target = BaseCheckableInputType;
+impl<'a> InputTypeView<'a> for RadioInputType<'a> {
+    fn GetElement(&self) -> &HTMLInputElement<'a> {
+        self.base.GetElement()
+    }
+    fn HasActivationBehavior(&self) -> bool {
+        true
+    }
+    // Source: radio_input_type.cc:100-102.
+    fn HandleClickEvent(&self, event: &DefaultEvent<'_>) {
+        event.SetDefaultHandled();
+    }
+    // Source: radio_input_type.cc:117-173.
+    fn HandleKeydownEvent(&self, event: &DefaultEvent<'_>) {
+        // TODO(tkent): We should return more earlier.
+        if !self.GetElement().GetLayoutObject() {
+            return;
+        }
+        self.base.HandleKeydownEvent(event);
+        if event.DefaultHandled() {
+            return;
+        }
+        let key = event.Key();
+        if !matches!(key.as_str(), "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight") {
+            return;
+        }
+        let modifiers = event.Modifiers();
+        // Spatial navigation is off (cc:139-143).
+        if modifiers.control || modifiers.meta || modifiers.alt {
+            return;
+        }
+        // Left and up mean "previous radio button"; right and down mean "next
+        // radio button", reversed for a right-to-left element (cc:145-153).
+        let mut forward = if self.ComputedTextDirectionIsRtl() {
+            key == "ArrowDown" || key == "ArrowLeft"
+        } else {
+            key == "ArrowDown" || key == "ArrowRight"
+        };
+        let current = self.GetElement().NodeId();
+        // Force focus cycling: wrap to the group's other end (cc:155-164).
+        let mut input = self.FindNextFocusableRadioButtonInGroup(current, forward);
+        if input.is_none() {
+            forward = !forward;
+            let mut next = self.FindNextFocusableRadioButtonInGroup(current, forward);
+            while let Some(candidate) = next {
+                next = self.FindNextFocusableRadioButtonInGroup(candidate, forward);
+                input = Some(candidate);
+            }
+        }
+        if let Some(input) = input {
+            let input = HTMLInputElement::new(self.GetElement().Context().clone(), input);
+            // cc:166-170: focus restoring selection, then a simulated click
+            // whose underlying event is this keydown.
+            input.FocusRestoringSelection();
+            input.DispatchSimulatedClick(Some(event.Native()));
+            event.SetDefaultHandled();
+        }
+    }
+    fn HandleKeypressEvent(&self, event: &DefaultEvent<'_>) {
+        self.base.HandleKeypressEvent(event);
+    }
+    // Source: radio_input_type.cc:175-193. Spatial navigation is off, so
+    // Enter does not click.
+    fn HandleKeyupEvent(&self, event: &DefaultEvent<'_>) {
+        if event.Key() != " " {
+            return;
+        }
+        // If an unselected radio is tabbed into (because the entire group has
+        // nothing checked, or because of some explicit .focus() call), then
+        // allow space to check it.
+        if self.GetElement().Checked() {
+            // If we are going to honor keyboard click events and dispatch a
+            // simulated click, activation should be cleared.
+            self.GetElement().SetActive(false);
+            return;
+        }
+        super::input_type_view::DispatchSimulatedClickIfActive(self.GetElement(), event);
+    }
+    // Source: radio_input_type.cc:251-276 (WillDispatchClick).
+    fn LegacyPreActivationBehavior(&self) -> Option<ClickHandlingState> {
+        // An event handler can use preventDefault or "return false" to reverse
+        // the selection we do here. The ClickHandlingState object contains
+        // what we need to undo what we did here in DidDispatchClick.
+        let state = ClickHandlingState {
+            checked: self.GetElement().Checked(),
+            checked_radio_button: self.CheckedRadioButtonForGroup(),
+            indeterminate: false,
+        };
+        self.GetElement()
+            .SetChecked(true, TextFieldEventBehavior::kDispatchChangeEvent);
+        self.base.is_in_click_handler_.set(true);
+        Some(state)
+    }
+    // Source: radio_input_type.cc:278-315 (DidDispatchClick).
+    fn RunInputActivationBehavior(&self, event: &DefaultEvent<'_>, state: &ClickHandlingState) {
+        let element = self.GetElement();
+        if event.DefaultPrevented() || event.DefaultHandled() {
+            // Restore the original selected radio button if possible. Make
+            // sure it is still a radio button and only do the restoration if
+            // it still belongs to our group.
+            if let Some(checked) = state.checked_radio_button {
+                if self.IsInSameGroup(checked) {
+                    HTMLInputElement::new(element.Context().clone(), checked)
+                        .SetChecked(true, TextFieldEventBehavior::kDispatchNoEvent);
+                }
+            } else {
+                element.SetChecked(false, TextFieldEventBehavior::kDispatchNoEvent);
+            }
+        } else if state.checked != element.Checked() {
+            if foundation::RuntimeEnabledFeatures::CSSUserValidAndUserInvalidForRadioEnabled()
+                && event.Trusted()
+            {
+                element.SetUserHasEditedTheField();
+            }
+            element.DispatchInputAndChangeEventIfNeeded();
+        }
+        self.base.is_in_click_handler_.set(false);
+        // The work we did in WillDispatchClick() was default handling.
+        event.SetDefaultHandled();
+    }
+}
+impl<'a> Deref for RadioInputType<'a> {
+    type Target = BaseCheckableInputType<'a>;
     fn deref(&self) -> &Self::Target {
         &self.base
-    }
-}
-
-impl RadioActivationOperations<InputElementRef> for RadioInputType {
-    fn Checked(&self) -> bool {
-        self.GetElement().Checked()
-    }
-    fn CheckedRadioButtonForGroup(&self) -> Option<InputElementRef> {
-        RadioInputType::CheckedRadioButtonForGroup(self)
-    }
-    fn SetChecked(&self, value: bool, behavior: TextFieldEventBehavior) {
-        self.GetElement().SetChecked(value, behavior);
-    }
-    fn IsSameRadioGroup(&self, checked: &InputElementRef) -> bool {
-        self.environment.IsRadio(checked)
-            && SameOwner(
-                self.environment.Form(checked),
-                self.environment.Form(self.GetElement()),
-            )
-            && checked.GetName() == self.GetElement().GetName()
-    }
-    fn SetRadioChecked(&self, checked: &InputElementRef, behavior: TextFieldEventBehavior) {
-        checked.SetChecked(true, behavior);
-    }
-    fn SetInClickHandler(&self, value: bool) {
-        self.base.is_in_click_handler_.set(value);
-    }
-    fn CSSUserValidAndUserInvalidForRadioEnabled(&self) -> bool {
-        self.environment.CSSUserValidAndUserInvalidForRadioEnabled()
-    }
-    fn SetUserHasEditedTheField(&self) {
-        self.GetElement().SetUserHasEditedTheField();
-    }
-    fn DispatchInputAndChangeEventIfNeeded(&self) {
-        self.GetElement().DispatchInputAndChangeEventIfNeeded();
-    }
-}
-
-struct SourceRadioKeyboard<'a> {
-    radio: &'a RadioInputType,
-    event: Option<&'a EventRef>,
-}
-impl RadioKeyboardOperations<InputElementRef> for SourceRadioKeyboard<'_> {
-    fn Current(&self) -> InputElementRef {
-        self.radio.GetElement().clone()
-    }
-    fn HasLayoutObject(&self) -> bool {
-        self.radio.GetElement().HasLayoutObject()
-    }
-    fn SetActive(&self, active: bool) {
-        self.radio.GetElement().SetActive(active);
-    }
-    fn IsRightToLeft(&self) -> bool {
-        self.radio.GetElement().IsRightToLeft()
-    }
-    fn SpatialNavigationEnabled(&self) -> bool {
-        self.radio
-            .environment
-            .SpatialNavigationEnabled(self.radio.GetElement())
-    }
-    fn NextRadioButtonInGroup(
-        &self,
-        current: &InputElementRef,
-        forward: bool,
-    ) -> Option<InputElementRef> {
-        RadioInputType::NextRadioButtonInGroup(current, forward, self.radio.environment.as_ref())
-    }
-    fn IsFocusable(&self, input: &InputElementRef) -> bool {
-        input.IsFocusable(UpdateBehavior::kStyleAndLayout)
-    }
-    fn FocusRestoringSelection(&self, input: &InputElementRef) {
-        self.radio
-            .environment
-            .SetFocusedElementRestoringSelection(input);
-    }
-    fn DispatchSimulatedClick(&self, input: &InputElementRef) {
-        input.DispatchSimulatedClick(
-            self.event
-                .expect("keyboard dispatch retains original event"),
-        );
     }
 }

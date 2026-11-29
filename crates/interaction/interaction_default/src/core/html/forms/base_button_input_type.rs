@@ -31,57 +31,16 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/forms/base_button_input_type.h:1-72
 // Source: third_party/blink/renderer/core/html/forms/base_button_input_type.cc:1-116
+// BaseButtonInputType : InputType, KeyboardClickableInputTypeView. The
+// concrete button types (submit, reset, button, image) are the views; each
+// forwards the keyboard handling here and adds its DOMActivate default.
 
-use super::html_form_element::{FormControlRef, HTMLFormElement};
 pub use super::input_type::InputTypeFormData as ButtonFormData;
-use super::input_type::{
-    BaseAppearanceValue, InputElement, InputElementRef, InputType, TextControlSetValueSelection,
-    TextFieldEventBehavior, Type, ValueMode,
-};
+use super::html_input_element::HTMLInputElement;
+use super::input_type::{BaseAppearanceValue, InputType, Type, ValueMode};
 use super::keyboard_clickable_input_type_view::KeyboardClickableInputTypeView;
-use std::{ops::Deref, rc::Rc};
-
-pub type ButtonInputElementRef = Rc<dyn ButtonInputElement>;
-// Source: base_button_input_type.cc:56-70,95-107; reset_input_type.cc:53-61;
-// submit_input_type.cc:53-84. Each projection retains the existing control.
-pub trait ButtonInputElement: InputElement {
-    fn IsDisabledFormControl(&self) -> bool;
-    fn Form(&self) -> Option<Rc<HTMLFormElement>>;
-    fn AsFormControl(&self) -> FormControlRef;
-    fn ValueOrDefaultLabel(&self) -> String;
-    fn ValueOrDefaultLabelForFormData(&self) -> Rc<[u16]>;
-    fn AppendShadowText(&self, text: &str);
-    fn SetShadowText(&self, text: &str);
-    fn IsActivatedSubmit(&self) -> bool;
-    fn ResetLabel(&self) -> String;
-    fn SubmitLabel(&self) -> String;
-}
-
-/// Source form-activation virtuals borrowed over an existing element identity.
-pub trait ButtonFormActivationOperations<F> {
-    fn Form(&self) -> Option<F>;
-    fn IsDisabledFormControl(&self) -> bool;
-    fn PrepareForSubmission(&self, form: &F);
-    fn ResetForm(&self, form: &F);
-}
-pub(super) struct SourceButtonFormActivation<'a> {
-    pub element: &'a ButtonInputElementRef,
-    pub event: &'a interaction_event_dispatch::core::dom::events::event::EventRef,
-}
-impl ButtonFormActivationOperations<Rc<HTMLFormElement>> for SourceButtonFormActivation<'_> {
-    fn Form(&self) -> Option<Rc<HTMLFormElement>> {
-        self.element.Form()
-    }
-    fn IsDisabledFormControl(&self) -> bool {
-        self.element.IsDisabledFormControl()
-    }
-    fn PrepareForSubmission(&self, form: &Rc<HTMLFormElement>) {
-        form.PrepareForSubmission(Some(self.event), Some(self.element.AsFormControl()));
-    }
-    fn ResetForm(&self, form: &Rc<HTMLFormElement>) {
-        form.reset();
-    }
-}
+use crate::default_actions_unit::DefaultEvent;
+use std::ops::Deref;
 
 /// Typed allocation/style values consumed by the owning Layout/Style adapter.
 pub enum ButtonLayoutObject {
@@ -96,38 +55,20 @@ pub trait ButtonStyleAdjustment {
     fn BaseInputAdjustStyle(&mut self);
 }
 
-// Source: base_button_input_type.h:39-67. Rc/Drop covers both source Trace bases.
-pub struct BaseButtonInputType {
-    pub input_type: InputType,
-    pub view: KeyboardClickableInputTypeView,
-    pub element: ButtonInputElementRef,
+// Source: base_button_input_type.h:39-67.
+pub struct BaseButtonInputType<'a> {
+    pub input_type: InputType<'a>,
 }
-impl BaseButtonInputType {
+impl<'a> BaseButtonInputType<'a> {
     // Source: base_button_input_type.cc:44-50.
-    pub fn new(input_type: Type, element: ButtonInputElementRef) -> Self {
-        let input: InputElementRef = element.clone();
+    pub fn new(input_type: Type, element: HTMLInputElement<'a>) -> Self {
         Self {
-            input_type: InputType::new(input_type, input.clone()),
-            view: KeyboardClickableInputTypeView::new(input),
-            element,
+            input_type: InputType::new(input_type, element),
         }
-    }
-    // Source: base_button_input_type.cc:52-60.
-    pub fn CreateView(&self) -> &KeyboardClickableInputTypeView {
-        &self.view
-    }
-    pub fn CreateShadowSubtree(&self) {
-        self.element
-            .AppendShadowText(&self.element.ValueOrDefaultLabel());
     }
     // Source: base_button_input_type.cc:62-65.
     pub fn SupportsPopoverTriggering(&self) -> bool {
         true
-    }
-    // Source: base_button_input_type.cc:67-70.
-    pub fn ValueAttributeChanged(&self) {
-        self.element
-            .SetShadowText(&self.element.ValueOrDefaultLabel());
     }
     // Source: base_button_input_type.cc:72-89.
     pub fn ShouldSaveAndRestoreFormControlState(&self) -> bool {
@@ -147,32 +88,57 @@ impl BaseButtonInputType {
     pub fn GetValueMode(&self) -> ValueMode {
         ValueMode::kDefault
     }
-    pub fn SetValue(
-        &self,
-        value: &str,
-        _changed: bool,
-        _behavior: TextFieldEventBehavior,
-        _selection: TextControlSetValueSelection,
-    ) {
-        self.element.SetValueAttribute(value);
-    }
-    // Source: base_button_input_type.cc:103-108. The virtual submit-button test
-    // is supplied by the concrete source InputType before traversing the form.
-    pub fn MatchesDefaultPseudoClass(&self, successful_submit_button: bool) -> bool {
-        successful_submit_button
-            && self.element.Form().is_some_and(|form| {
-                form.FindDefaultButton()
-                    .is_some_and(|default| Rc::ptr_eq(&default, &self.element.AsFormControl()))
-            })
-    }
     // Source: base_button_input_type.cc:110-114.
     pub fn SupportsBaseAppearance(&self, value: BaseAppearanceValue, enabled: bool) -> bool {
         enabled && value == BaseAppearanceValue::kBase
     }
+
+    // KeyboardClickableInputTypeView's handlers, inherited by every button
+    // type's view.
+    pub fn HandleKeydownEvent(&self, event: &DefaultEvent<'_>) {
+        KeyboardClickableInputTypeView::HandleKeydownEventFor(self.GetElement(), event);
+    }
+    pub fn HandleKeypressEvent(&self, event: &DefaultEvent<'_>) {
+        KeyboardClickableInputTypeView::HandleKeypressEventFor(self.GetElement(), event);
+    }
+    pub fn HandleKeyupEvent(&self, event: &DefaultEvent<'_>) {
+        KeyboardClickableInputTypeView::HandleKeyupEventFor(self.GetElement(), event);
+    }
 }
-impl Deref for BaseButtonInputType {
-    type Target = InputType;
+impl<'a> Deref for BaseButtonInputType<'a> {
+    type Target = InputType<'a>;
     fn deref(&self) -> &Self::Target {
         &self.input_type
     }
 }
+
+/// The InputTypeView of a button type: the KeyboardClickableInputTypeView
+/// handlers plus the type's own DOMActivate default.
+macro_rules! button_input_type_view {
+    ($type:ident) => {
+        impl<'a> super::input_type_view::InputTypeView<'a> for $type<'a> {
+            fn GetElement(&self) -> &super::html_input_element::HTMLInputElement<'a> {
+                self.base.GetElement()
+            }
+            fn HasActivationBehavior(&self) -> bool {
+                true
+            }
+            fn HandleKeydownEvent(&self, event: &crate::default_actions_unit::DefaultEvent<'_>) {
+                self.base.HandleKeydownEvent(event);
+            }
+            fn HandleKeypressEvent(&self, event: &crate::default_actions_unit::DefaultEvent<'_>) {
+                self.base.HandleKeypressEvent(event);
+            }
+            fn HandleKeyupEvent(&self, event: &crate::default_actions_unit::DefaultEvent<'_>) {
+                self.base.HandleKeyupEvent(event);
+            }
+            fn HandleDOMActivateEvent(
+                &self,
+                event: &crate::default_actions_unit::DefaultEvent<'_>,
+            ) {
+                $type::HandleDOMActivateEvent(self, event);
+            }
+        }
+    };
+}
+pub(super) use button_input_type_view;

@@ -30,16 +30,21 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
-// Source: third_party/blink/renderer/core/html/forms/input_type_view.h:65-77,82-85,92-100,108,112,118,177-178
-// Source: third_party/blink/renderer/core/html/forms/input_type_view.cc:46-50,57-65,73-77,110-112,122,192-197,254-257
+// Source: third_party/blink/renderer/core/html/forms/input_type_view.h:65-77,92-118,177-178
+// Source: third_party/blink/renderer/core/html/forms/input_type_view.cc:57-102,192-197,235-257
+// InputTypeView is the virtual base each concrete InputType also derives from
+// (checkbox_input_type.h, keyboard_clickable_input_type_view.h, ...). Its
+// virtuals are this trait's provided methods; the concrete types override
+// them. A view lives for one dispatch over the element it was created for
+// (`HTMLInputElement`: the live DOM node plus the turn's default actions).
 
-use super::input_type::{CheckableActivationState, InputElementRef};
-use interaction_event_dispatch::core::dom::events::event::EventRef;
+use super::html_input_element::HTMLInputElement;
+use crate::default_actions_unit::DefaultEvent;
 use interaction_event_dispatch::core::dom::events::event_dispatcher::EventDispatchHandlingState;
 
 // Source: input_type_view.h:65-72; input_type_view.cc:254-257.
-// Retained Rc holds exactly the source's checked_radio_button Member owner.
-pub struct ClickHandlingState<E = InputElementRef> {
+// `checked_radio_button` is the Member<HTMLInputElement>: its node id.
+pub struct ClickHandlingState<E = u64> {
     pub checked: bool,
     pub indeterminate: bool,
     pub checked_radio_button: Option<E>,
@@ -54,153 +59,85 @@ impl<E> Default for ClickHandlingState<E> {
     }
 }
 impl<E: 'static> EventDispatchHandlingState for ClickHandlingState<E> {}
-impl<E: 'static> CheckableActivationState for ClickHandlingState<E> {}
 
-// Source: input_type_view.h:77-85,177-178. Field Drop replaces Trace.
-pub struct InputTypeView {
-    element_: InputElementRef,
-    will_be_destroyed: std::cell::Cell<bool>,
-    has_created_shadow_subtree: std::cell::Cell<bool>,
-    needs_update_view_in_create_shadow_subtree: std::cell::Cell<bool>,
+// Source: input_type_view.cc:235-244 (SaveFormControlState). The value owner
+// preserves WTF-16.
+pub fn SaveFormControlStateWithValues(
+    current: std::rc::Rc<[u16]>,
+    default: std::rc::Rc<[u16]>,
+) -> Vec<std::rc::Rc<[u16]>> {
+    if current == default {
+        Vec::new()
+    } else {
+        vec![current]
+    }
 }
-impl InputTypeView {
-    // input_type_view.cc:235-244. The value owner preserves WTF-16.
-    pub fn SaveFormControlState(&self) -> Vec<std::rc::Rc<[u16]>> {
-        Self::SaveFormControlStateWithValues(
-            self.element_.ValueForFormState().Owner(),
-            self.element_.DefaultValueForFormState().Owner(),
-        )
+
+// Source: input_type_view.cc:73-77. No Event borrow crosses the simulated
+// dispatch: a listener may synchronously reenter the same event owner.
+pub fn DispatchSimulatedClickIfActive(element: &HTMLInputElement<'_>, event: &DefaultEvent<'_>) {
+    if element.IsActive() {
+        element.DispatchSimulatedClick(Some(event.Native()));
     }
-    pub fn SaveFormControlStateWithValues(
-        current: std::rc::Rc<[u16]>,
-        default: std::rc::Rc<[u16]>,
-    ) -> Vec<std::rc::Rc<[u16]>> {
-        if current == default {
-            Vec::new()
-        } else {
-            vec![current]
-        }
-    }
-    pub fn RestoreFormControlState(&self, state: &[std::rc::Rc<[u16]>]) {
-        self.element_.RestoreFormStateValue(&state[0]);
-    }
-    pub fn new(element: InputElementRef) -> Self {
-        Self {
-            element_: element,
-            will_be_destroyed: std::cell::Cell::new(false),
-            has_created_shadow_subtree: std::cell::Cell::new(false),
-            needs_update_view_in_create_shadow_subtree: std::cell::Cell::new(false),
-        }
-    }
-    pub fn HasCreatedShadowSubtree(&self) -> bool {
-        self.has_created_shadow_subtree.get()
-    }
-    /// InputTypeView::CreateShadowSubtreeIfNeeded, cc144-169. These retained
-    /// source flags, not the current DOM child count, control initialization.
-    pub fn CreateShadowSubtreeIfNeeded(
-        &self,
-        source: &dyn InputTypeViewShadowOperations,
-        is_type_changing: bool,
-    ) {
-        if self.has_created_shadow_subtree.get() || !source.NeedsShadowSubtree() {
-            return;
-        }
-        source.EnsureUserAgentShadowRoot();
-        self.has_created_shadow_subtree.set(true);
-        source.CreateShadowSubtree();
-        if !is_type_changing {
-            if self.needs_update_view_in_create_shadow_subtree.get() {
-                source.UpdateView();
-            }
-            if source.HasSuggestedValueOrPlaceholder() {
-                source.UpdatePlaceholderVisibilityAndPseudo();
-            }
-        }
-        self.needs_update_view_in_create_shadow_subtree.set(false);
-    }
-    // Source: input_type_view.cc:42-44,128. Current translated families inherit
-    // the empty popup close virtual; popup-owning subclasses must override it.
-    pub fn ClosePopupView(&self) {}
-    // Source: input_type_view.h:131-134,180-181; cc:145-171.
-    pub fn set_needs_update_view_in_create_shadow_subtree(&self, needs: bool) {
-        self.needs_update_view_in_create_shadow_subtree.set(needs);
-    }
-    pub fn NeedsUpdateViewInCreateShadowSubtree(&self) -> bool {
-        self.needs_update_view_in_create_shadow_subtree.get()
-    }
-    pub fn WillBeDestroyed(&self) {
-        self.will_be_destroyed.set(true);
-    }
-    pub(super) fn IsBeingDestroyed(&self) -> bool {
-        self.will_be_destroyed.get()
-    }
-    // Source: input_type_view.cc:118-120.
-    pub fn HasCustomFocusLogic(&self) -> bool {
-        true
-    }
-    // Source: input_type_view.cc:199. The inherited hidden-input view has
-    // no view state to update; this is Chromium's actual base virtual body.
-    pub fn UpdateView(&self) {}
-    pub fn GetElement(&self) -> &InputElementRef {
-        &self.element_
+    event.SetDefaultHandled();
+}
+
+// Source: input_type_view.h:92-118 (the event-handling virtuals) and
+// input_type_view.cc:57-102,192-197 (their base bodies).
+pub trait InputTypeView<'a> {
+    fn GetElement(&self) -> &HTMLInputElement<'a>;
+
+    /// Whether the element, with this type, is an activation target. Blink's
+    /// HTMLInputElement answers for every type; Rechrom keeps the per-type
+    /// answer of the model it replaced (checkable and button types) until
+    /// the text types' textInput activation is wired (C6b).
+    fn HasActivationBehavior(&self) -> bool {
+        false
     }
     // Source: input_type_view.cc:57-65,122.
-    pub fn HandleClickEvent(&self, _event: &EventRef) {}
-    pub fn HandleMouseDownEvent(&self, _event: &EventRef) {}
-    pub fn HandleKeydownEvent(&self, _event: &EventRef) {}
-    pub fn HandleKeypressEvent(&self, _event: &EventRef) {}
-    pub fn HandleKeyupEvent(&self, _event: &EventRef) {}
-    pub fn HandleBlurEvent(&self) {}
-    // Source: input_type_view.cc:67-71. These are the actual inherited virtual
-    // defaults; concrete families override them through InputTypeOwner.
-    pub fn HandleBeforeTextInsertedEvent(&self, _event: &EventRef) {}
-    pub fn HandleDOMActivateEvent(&self, _event: &EventRef) {}
-    pub fn ForwardEvent(&self, _event: &EventRef) {}
-    // Source: input_type_view.cc:79-85.
-    pub fn AccessKeyAction(
-        &self,
-        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
-    ) {
-        self.element_.FocusForAccessKey();
-        self.element_.DispatchAccessKeySimulatedClick(scope);
-    }
+    fn HandleClickEvent(&self, _event: &DefaultEvent<'_>) {}
+    fn HandleMouseDownEvent(&self, _event: &DefaultEvent<'_>) {}
+    fn HandleKeydownEvent(&self, _event: &DefaultEvent<'_>) {}
+    fn HandleKeypressEvent(&self, _event: &DefaultEvent<'_>) {}
+    fn HandleKeyupEvent(&self, _event: &DefaultEvent<'_>) {}
+    fn HandleBlurEvent(&self) {}
+    // Source: input_type_view.cc:67-71.
+    fn HandleBeforeTextInsertedEvent(&self, _event: &DefaultEvent<'_>) {}
+    fn HandleDOMActivateEvent(&self, _event: &DefaultEvent<'_>) {}
+    fn ForwardEvent(&self, _event: &DefaultEvent<'_>) {}
     // Source: input_type_view.cc:94-98.
-    pub fn ShouldSubmitImplicitly(&self, event: &EventRef) -> bool {
-        let event = event.borrow();
-        event.BaseEvent().r#type() == "keypress"
-            && event
-                .AsKeyboardEvent()
-                .is_some_and(|keyboard| keyboard.charCode() == '\r' as i32)
+    fn ShouldSubmitImplicitly(&self, event: &DefaultEvent<'_>) -> bool {
+        event.IsType("keypress")
+            && event.Native().borrow().IsKeyboardEvent()
+            && event.CharCode() == u32::from('\r')
     }
     // Source: input_type_view.cc:100-102.
-    pub fn FormForSubmission(&self) -> Option<super::html_input_element::HTMLInputFormRef> {
-        self.element_.FormForSubmission()
+    fn FormForSubmission(&self) -> Option<u64> {
+        self.GetElement().Form()
     }
-    // Source: input_type_view.cc:73-77. No Event borrow crosses simulated
-    // dispatch: a listener may synchronously reenter the same event owner.
-    pub fn DispatchSimulatedClickIfActive(&self, event: &EventRef) {
-        if self.element_.IsActive() {
-            self.element_.DispatchSimulatedClick(event);
-        }
-        event.borrow_mut().BaseEventMut().SetDefaultHandled();
-    }
-    // Source: input_type_view.cc:110-112.
-    pub fn ComputedTextDirectionIsRtl(&self) -> bool {
-        self.element_.IsRightToLeft()
-    }
-    // Source: input_type_view.cc:192-197.
-    pub fn LegacyPreActivationBehavior(&self) -> Option<ClickHandlingState> {
+    // Source: input_type_view.cc:192-197 (WillDispatchClick / DidDispatchClick).
+    fn LegacyPreActivationBehavior(&self) -> Option<ClickHandlingState> {
         None
     }
-    pub fn RunInputActivationBehavior(&self, _event: &EventRef, _state: &ClickHandlingState) {}
+    fn RunInputActivationBehavior(&self, _event: &DefaultEvent<'_>, _state: &ClickHandlingState) {}
+    // Source: input_type_view.cc:110-112.
+    fn ComputedTextDirectionIsRtl(&self) -> bool {
+        self.GetElement().IsRightToLeft()
+    }
 }
 
-/// Individual original virtual/source primitives for the shadow lifecycle.
-pub trait InputTypeViewShadowOperations {
-    fn NeedsShadowSubtree(&self) -> bool;
-    fn EnsureUserAgentShadowRoot(&self);
-    fn CreateShadowSubtree(&self);
-    fn UpdateView(&self);
-    fn HasSuggestedValueOrPlaceholder(&self) -> bool;
-    fn UpdatePlaceholderVisibilityAndPseudo(&self);
+/// The InputTypeView base itself: the view of a type that overrides none of
+/// its virtuals (HiddenInputType, and the types not translated further).
+pub struct BaseInputTypeView<'a> {
+    element: HTMLInputElement<'a>,
+}
+impl<'a> BaseInputTypeView<'a> {
+    pub fn new(element: HTMLInputElement<'a>) -> Self {
+        Self { element }
+    }
+}
+impl<'a> InputTypeView<'a> for BaseInputTypeView<'a> {
+    fn GetElement(&self) -> &HTMLInputElement<'a> {
+        &self.element
+    }
 }

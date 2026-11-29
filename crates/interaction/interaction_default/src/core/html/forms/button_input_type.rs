@@ -30,17 +30,17 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/html/forms/button_input_type.h:1-58
 // Source: third_party/blink/renderer/core/html/forms/button_input_type.cc:1-53
-use super::base_button_input_type::{
-    BaseButtonInputType, ButtonInputElementRef, ButtonStyleAdjustment,
-};
+use super::base_button_input_type::{BaseButtonInputType, ButtonStyleAdjustment};
+use super::html_input_element::HTMLInputElement;
 use super::input_type::Type;
+use crate::default_actions_unit::DefaultEvent;
 use std::ops::Deref;
 // Source: button_input_type.h:38-46,49-54.
-pub struct ButtonInputType {
-    pub base: BaseButtonInputType,
+pub struct ButtonInputType<'a> {
+    pub base: BaseButtonInputType<'a>,
 }
-impl ButtonInputType {
-    pub fn new(element: ButtonInputElementRef) -> Self {
+impl<'a> ButtonInputType<'a> {
+    pub fn new(element: HTMLInputElement<'a>) -> Self {
         Self {
             base: BaseButtonInputType::new(Type::kButton, element),
         }
@@ -54,6 +54,9 @@ impl ButtonInputType {
     pub fn SupportsValidation(&self) -> bool {
         false
     }
+    /// ButtonInputType does not override InputTypeView::HandleDOMActivateEvent
+    /// (input_type_view.cc:67-71): the inherited empty body.
+    pub fn HandleDOMActivateEvent(&self, _event: &DefaultEvent<'_>) {}
     // Source: button_input_type.cc:47-51.
     pub fn AdjustStyle(&self, style: &mut dyn ButtonStyleAdjustment) {
         style.SetShouldIgnoreOverflowPropertyForInlineBlockBaseline();
@@ -61,8 +64,9 @@ impl ButtonInputType {
         style.BaseInputAdjustStyle();
     }
 }
-impl Deref for ButtonInputType {
-    type Target = BaseButtonInputType;
+super::base_button_input_type::button_input_type_view!(ButtonInputType);
+impl<'a> Deref for ButtonInputType<'a> {
+    type Target = BaseButtonInputType<'a>;
     fn deref(&self) -> &Self::Target {
         &self.base
     }
