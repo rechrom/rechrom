@@ -694,6 +694,46 @@ impl<'a> Interaction<'a> {
         self.units.event_dispatch.node_removal_observer.borrow_mut().take();
     }
 
+    /// The frame's Interaction outside any turn: no listener dispatcher and
+    /// no script invocation. The Document observer runs its dispatching
+    /// steps through it.
+    pub(super) fn ForFrameUnits(units: Rc<FrameUnits>) -> Interaction<'static> {
+        Interaction {
+            units,
+            script_invocation: None,
+            listeners: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    /// ◆ FocusUnit's part of a removal: Document::RemoveFocusedElementOfSubtree
+    /// (document.cc:5788-5822), which ContainerNode::RemoveChild and
+    /// RemoveChildren run before the removal (container_node.cc:982,1122).
+    /// When the removed subtree takes the focused element with it, focus
+    /// moves to none through Document::ClearFocusedElement; blur, focusout
+    /// and DOMFocusOut dispatch synchronously on the element
+    /// (OmitBlurEventOnElementRemoval is test-only), and the state change
+    /// leaves as an output before the removal goes on.
+    pub(crate) fn RemoveFocusedElementOfSubtree(
+        &self,
+        document: &InteractionDocument,
+        node: u64,
+        among_children_only: bool,
+    ) {
+        let navigation = self.units.focus.focus_navigation.borrow().clone();
+        let Some(navigation) = navigation else {
+            return;
+        };
+        let _emit_state = self.ExitGuard();
+        let dispatcher = self.Dispatcher(document, None);
+        let scope = interaction_focus::core::page::focus_controller::FocusDispatchScope {
+            focus_events: Some(&dispatcher),
+            ..Default::default()
+        };
+        navigation
+            .Document()
+            .RemoveFocusedElementOfSubtree(node, among_children_only, &scope);
+    }
+
     /// Installs the retained FocusController/ScopedFocusNavigation owner for
     /// this Document lifetime. Layout and frame ports expose only live scalar
     /// facts/effects; all traversal, focusability and dispatch stay inside

@@ -6248,6 +6248,16 @@ impl PersistentDocument {
         self.node_removal_observer = observer;
     }
 
+    /// The frame's observer, for the removal steps that run with no document
+    /// borrow (`tree_mutation::SharedTree`).
+    pub(crate) fn NodeRemovalObserver(
+        &self,
+    ) -> Option<std::rc::Rc<dyn crate::node_removal_observer::DocumentNodeRemovalObserver>> {
+        self.node_removal_observer
+            .as_ref()
+            .and_then(std::rc::Weak::upgrade)
+    }
+
     // cpp: dom/document.cc:164-175
     pub fn AppendChild(&mut self, parent: usize, child: usize) {
         if parent == child {

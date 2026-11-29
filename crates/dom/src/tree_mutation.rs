@@ -15,7 +15,27 @@ use std::{cell::RefCell, rc::Rc};
 pub(crate) trait TreeMutation {
     fn Read<R>(&self, read: impl FnOnce(&PersistentDocument) -> R) -> R;
     fn Write<R>(&mut self, write: impl FnOnce(&mut PersistentDocument) -> R) -> R;
-    fn RemoveNode(&mut self, node: usize);
+    /// Document::RemoveFocusedElementOfSubtree, with no document borrow held.
+    fn RemoveFocusedElementOfSubtree(&mut self, node: usize, among_children_only: bool);
+    /// ContainerNode::RemoveChild (container_node.cc:968-1032): the focus
+    /// step, then the parent re-check, then the removal. False when blur or
+    /// focusout listeners moved `node` out of its parent (the source's
+    /// NotFoundError, container_node.cc:984-993); nothing was removed then.
+    fn RemoveNode(&mut self, node: usize) -> bool {
+        let Some(parent) = self.Read(|d| d.Node(node).Parent()) else {
+            return true;
+        };
+        self.RemoveFocusedElementOfSubtree(node, false);
+        if self.Read(|d| d.Node(node).Parent()) != Some(parent) {
+            return false;
+        }
+        self.DetachChild(node);
+        true
+    }
+    /// The removal of one child after its focus step: RemoveChild from
+    /// WillRemoveChild on, and each child of RemoveChildren, whose focus step
+    /// ran once for the container (container_node.cc:1105-1125).
+    fn DetachChild(&mut self, node: usize);
 }
 impl TreeMutation for PersistentDocument {
     fn Read<R>(&self, read: impl FnOnce(&PersistentDocument) -> R) -> R {
@@ -24,7 +44,10 @@ impl TreeMutation for PersistentDocument {
     fn Write<R>(&mut self, write: impl FnOnce(&mut PersistentDocument) -> R) -> R {
         write(self)
     }
-    fn RemoveNode(&mut self, node: usize) {
+    // An exclusively borrowed arena (the parser's) has no frame whose focus
+    // listeners could run during the borrow.
+    fn RemoveFocusedElementOfSubtree(&mut self, _node: usize, _among_children_only: bool) {}
+    fn DetachChild(&mut self, node: usize) {
         self.Remove(node);
     }
 }
@@ -36,7 +59,16 @@ impl TreeMutation for SharedTree<'_> {
     fn Write<R>(&mut self, write: impl FnOnce(&mut PersistentDocument) -> R) -> R {
         write(self.0.borrow_mut().GetDocumentMut())
     }
-    fn RemoveNode(&mut self, node: usize) {
+    // Document::RemoveFocusedElementOfSubtree (document.cc:5788-5822) belongs
+    // to the frame's focus owner; the document hands it the node with no
+    // borrow held, so blur/focusout listeners can reenter the tree.
+    fn RemoveFocusedElementOfSubtree(&mut self, node: usize, among_children_only: bool) {
+        let (observer, id) = self.Read(|d| (d.NodeRemovalObserver(), d.Node(node).Id()));
+        if let Some(observer) = observer {
+            observer.RemoveFocusedElementOfSubtree(id, among_children_only);
+        }
+    }
+    fn DetachChild(&mut self, node: usize) {
         let preparation = self.Read(|d| {
             let parent = d.Node(node).Parent()?;
             Some((
@@ -109,7 +141,9 @@ pub fn ApplyMutation(
         }
         DOMMutationType::kRemoveChild => {
             let child = tree.Read(|d| d.FindNodeById(mutation.child_node_id).unwrap());
-            tree.RemoveNode(child);
+            if !tree.RemoveNode(child) {
+                return Err(MovedByFocusListener());
+            }
         }
         DOMMutationType::kAppendChild | DOMMutationType::kInsertBefore => {
             let (children, before) = tree.Read(|d| {
@@ -127,7 +161,11 @@ pub fn ApplyMutation(
                 if Some(child) == before {
                     continue;
                 }
-                tree.RemoveNode(child);
+                // CollectChildrenAndRemoveFromOldParent (container_node.cc:
+                // 168-184): node.remove() is the old parent's RemoveChild.
+                if !tree.RemoveNode(child) {
+                    return Err(MovedByFocusListener());
+                }
                 tree.Write(|d| {
                     if let Some(before) = before {
                         d.InsertBefore(target, child, before);
@@ -138,6 +176,9 @@ pub fn ApplyMutation(
             }
         }
         DOMMutationType::kSetTextContent => {
+            // ContainerNode::RemoveChildren (container_node.cc:1105-1125):
+            // one focus step for the container, children only.
+            tree.RemoveFocusedElementOfSubtree(target, true);
             let children = tree.Read(|d| {
                 if matches!(
                     d.Node(target).Type(),
@@ -149,18 +190,21 @@ pub fn ApplyMutation(
                 }
             });
             for child in children {
-                tree.RemoveNode(child);
+                tree.DetachChild(child);
             }
             tree.Write(|d| d.ApplyTextContentMutation(target, mutation));
         }
         DOMMutationType::kSetInnerHTML => {
             let (target, fragment) = tree.Write(|d| parse_fragment(d, mutation))?;
+            // ReplaceChildrenWithFragment → ContainerNode::RemoveChildren
+            // (container_node.cc:1105-1125): one focus step, children only.
+            tree.RemoveFocusedElementOfSubtree(target, true);
             loop {
                 let child = tree.Read(|d| d.Node(target).Children().last().copied());
                 let Some(child) = child else {
                     break;
                 };
-                tree.RemoveNode(child);
+                tree.DetachChild(child);
             }
             // The parser fragment is disconnected. Its ordinary source
             // insertion performs no connected removal lifecycle.
@@ -181,6 +225,15 @@ pub fn ApplyMutation(
         })?,
     }
     Ok(())
+}
+/// ContainerNode::RemoveChild's NotFoundError after the focus step
+/// (container_node.cc:984-993).
+fn MovedByFocusListener() -> DOMMutationError {
+    crate::error::DOMException {
+        kind: crate::error::DOMExceptionKind::NotFoundError,
+        message: "The node to be removed is no longer a child of this node. Perhaps it was \
+                  moved in a 'blur' event handler?",
+    }
 }
 impl PersistentDocument {
     fn ApplyTextContentMutation(&mut self, target: usize, mutation: &DOMMutation) {

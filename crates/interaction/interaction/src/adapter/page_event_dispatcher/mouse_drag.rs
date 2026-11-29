@@ -1026,4 +1026,4 @@ impl crate::core::input::event_handler_drag::DragTargetPort for PageDragTarget<'
 
 mod editing;
 
-pub(crate) use editing::{CurrentDragCaret, DirectoryFilesChosen};
+pub(crate) use editing::{CurrentDragCaret, DirectoryFilesChosen, DragCaretNodeWillBeRemoved};

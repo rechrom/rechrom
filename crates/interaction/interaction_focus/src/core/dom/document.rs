@@ -157,6 +157,112 @@ impl Document {
         self.Host()
             .SetFocusedElement(element.map(|element| element.NodeId()), params, scope)
     }
+    // Source: document.cc:5788-5822 (Document::RemoveFocusedElementOfSubtree).
+    // ContainerNode::RemoveChild (container_node.cc:982) and RemoveChildren
+    // (container_node.cc:1122, `among_children_only`) call it before the
+    // removal, with no DOM borrow held: a removed focused element is blurred
+    // synchronously through ClearFocusedElement, so its blur and focusout
+    // listeners run before WillRemoveChild.
+    pub fn RemoveFocusedElementOfSubtree(
+        self: &Rc<Self>,
+        node: u64,
+        among_children_only: bool,
+        scope: &FocusDispatchScope<'_>,
+    ) {
+        enum Step {
+            ClearFocusWithin,
+            UpdateSelectionAfterLayout,
+            ClearFocusedElement,
+        }
+        let step = {
+            let owner = self.dom.borrow();
+            let document = owner.GetDocument();
+            let Some(index) = document.FindNodeById(node) else {
+                return;
+            };
+            if !document.IsConnectedToDocument(index) {
+                return;
+            }
+            let focused = self
+                .state
+                .borrow()
+                .focused_node_id
+                .and_then(|id| document.FindNodeById(id));
+            match focused {
+                // No focused element: a removed element still marked
+                // :focus-within loses it up the ancestor chain.
+                None => {
+                    if !foundation::RuntimeEnabledFeatures::ClearFocusWithinOnSubtreeRemovalEnabled()
+                        || document.Node(index).Type() != DOMNodeType::kElement
+                        || !document.HasElementFocusWithin(index)
+                    {
+                        return;
+                    }
+                    Step::ClearFocusWithin
+                }
+                Some(focused) => {
+                    if !document.IsShadowIncludingInclusiveAncestor(index, focused) {
+                        return;
+                    }
+                    // node.GetTreeScope().AdjustedFocusedElement()
+                    // (tree_scope.cc): the focused element retargeted to the
+                    // removed node's tree scope.
+                    let scope_root = document.TreeScopeRoot(index);
+                    let mut adjusted = focused;
+                    while document.TreeScopeRoot(adjusted) != scope_root {
+                        let Some(host) = document.ShadowHost(document.TreeScopeRoot(adjusted))
+                        else {
+                            return;
+                        };
+                        adjusted = host;
+                    }
+                    // Node::IsDescendantOf: the parent chain within that scope.
+                    let mut descendant = false;
+                    let mut parent = document.Node(adjusted).Parent();
+                    while let Some(ancestor) = parent {
+                        if ancestor == index {
+                            descendant = true;
+                            break;
+                        }
+                        parent = document.Node(ancestor).Parent();
+                    }
+                    if !descendant && (among_children_only || adjusted != index) {
+                        return;
+                    }
+                    if document.StatePreservingAtomicMoveInProgress() {
+                        Step::UpdateSelectionAfterLayout
+                    } else {
+                        Step::ClearFocusedElement
+                    }
+                }
+            }
+        };
+        match step {
+            // element->SetHasFocusWithinUpToAncestor(false, nullptr, false).
+            Step::ClearFocusWithin => {
+                if let Some(element) = self.ElementForNode(node) {
+                    element.SetHasFocusWithinUpToAncestor(false, false);
+                }
+            }
+            // moveBefore keeps focus; the selection UI catches up after layout.
+            Step::UpdateSelectionAfterLayout => self
+                .dom
+                .borrow_mut()
+                .GetDocumentMut()
+                .SetShouldUpdateSelectionAfterLayout(true),
+            // Document::ClearFocusedElement(omit_blur_events),
+            // document.cc:6122-6127.
+            Step::ClearFocusedElement => {
+                let params = FocusParams {
+                    selection_behavior: super::element::SelectionBehaviorOnFocus::kNone,
+                    omit_blur_events:
+                        foundation::RuntimeEnabledFeatures::OmitBlurEventOnElementRemovalEnabled(),
+                    ..FocusParams::default()
+                };
+                self.SetFocusedElement(None, &params, scope);
+            }
+        }
+    }
     // Source: document.h IsActive (DocumentLifecycle::kStopping not reached)
     pub fn IsActive(&self) -> bool {
         self.dom.borrow().GetDocument().IsActive()
