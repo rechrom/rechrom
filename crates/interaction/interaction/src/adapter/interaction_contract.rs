@@ -6,7 +6,7 @@
 
 #![allow(non_snake_case)]
 
-use dom::dom_mutation::DOMMutation;
+use dom::{dom_mutation::DOMMutation, Document};
 use std::rc::Rc;
 
 pub use dom::InteractionStateMutation;
