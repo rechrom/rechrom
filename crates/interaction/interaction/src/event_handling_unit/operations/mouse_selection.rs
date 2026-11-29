@@ -9,7 +9,7 @@ use interaction_editing::core::editing::editing_position_context::{
     CompositionTextQuery, CompositionTextResult, MouseSelectionCursor,
     MouseSelectionGeometryQuery as Q, MouseSelectionGeometryResult as V,
 };
-use crate::adapter::page_pointer_hit_test::{PagePointerGeometry, PointerHitResult as H};
+use crate::hit_testing_unit::pointer_hit_test::{PagePointerGeometry, PointerHitResult as H};
 use interaction_editing::core::editing::{
     gesture_selection::{GestureSelectionGeometry as G, GestureSelectionOwner as O},
     selection_controller::{

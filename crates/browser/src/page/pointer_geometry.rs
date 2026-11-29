@@ -2,7 +2,7 @@
 use super::*;
 use paint::PaintLayerQueries as _;
 use foundation::{gfx, LayoutUnit, PhysicalSize, TouchAction};
-use interaction::adapter::page_pointer_hit_test::{
+use interaction::hit_testing_unit::pointer_hit_test::{
     PagePointerGeometry, PointerAdjustmentDOMFacts, PointerGeometryError, PointerHit,
     PreparedPointerHitTest,
 };
@@ -220,7 +220,7 @@ impl PagePointerGeometry for PagePointerGeometryProvider {
     }
     fn InteractionTextSettings(
         &self,
-    ) -> Option<interaction::adapter::page_pointer_hit_test::InteractionTextSettings> {
+    ) -> Option<interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings> {
         let state = self.0.upgrade()?;
         let settings = state.interaction_text_settings.borrow().clone();
         settings

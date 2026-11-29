@@ -1,6 +1,6 @@
 //! DOM ownership adapter for InputEvent's source StaticRange -> Range ->
 //! StaticRange lifecycle. Geometry remains in the resident editing query.
-use crate::adapter::page_event_dispatcher::{EditorCommandError, EventDispatcher};
+use crate::event_dispatch_unit::dispatcher::{EditorCommandError, EventDispatcher};
 use crate::ownership::InteractionDocument;
 use dom::{DOMRangeHandle, DOMStaticRange};
 use interaction_event_dispatch::core::events::input_event_range::{

@@ -731,7 +731,7 @@ pub fn PrepareResidentCursor(
 /// Source event_handler.cc:573-854 runs after the hit-test loans are released.
 /// The frame's editing owner borrows resident frame geometry per query.
 pub fn SelectPreparedResidentCursor(
-    interaction: &crate::adapter::interaction::Interaction<'_>,
+    interaction: &crate::frame::Interaction<'_>,
     hit: PreparedResidentCursorHit,
     scroll: &ResidentCursorScrollOwner,
     screen: CursorScreenInfo,
@@ -756,7 +756,7 @@ pub fn SelectPreparedResidentCursor(
 /// its existing cursor policy without hit testing again or borrowing Layout.
 /// The frame's own ScrollManager answers the resize/autoscroll branches.
 pub fn SelectEventHandlerCursor(
-    interaction: &crate::adapter::interaction::Interaction<'_>,
+    interaction: &crate::frame::Interaction<'_>,
     location: &interaction_hit_testing::core::layout::hit_test_location::HitTestLocation,
     result: &ResidentCursorHitResult,
     screen: CursorScreenInfo,

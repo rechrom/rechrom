@@ -48,7 +48,7 @@ pub(crate) type FormDataTransaction = Rc<
 
 pub struct PageInteraction {
     form_data_transaction: Rc<RefCell<Option<FormDataTransaction>>>,
-    form_controller: Rc<interaction::adapter::page_form_controller::PageFormController>,
+    form_controller: Rc<interaction::default_actions_unit::form_controller::PageFormController>,
     form_submission_transaction: Rc<RefCell<Option<FormSubmissionTransaction>>>,
     engine: Interaction<'static>,
     listeners: Rc<PageListenerRouting>,
@@ -188,7 +188,7 @@ impl PageInteraction {
     }
     pub fn SetFormStateTaskRunner(
         &self,
-        runner: interaction::adapter::page_form_controller::FormStateTaskRunner,
+        runner: interaction::default_actions_unit::form_controller::FormStateTaskRunner,
     ) {
         self.form_controller.SetTaskRunner(runner);
     }
@@ -234,7 +234,7 @@ impl PageInteraction {
         selections: Rc<layout::editing::SelectionState>,
         clock: Rc<dyn interaction::dispatch::core::dom::events::event::EventClock>,
         engine: Interaction<'static>,
-        controller: Rc<interaction::adapter::page_form_controller::PageFormController>,
+        controller: Rc<interaction::default_actions_unit::form_controller::PageFormController>,
     ) -> Self {
         Self::InstallWithRetainedOwner(
             document,
@@ -256,7 +256,7 @@ impl PageInteraction {
         clock: Rc<dyn interaction::dispatch::core::dom::events::event::EventClock>,
         retained: Option<(
             Interaction<'static>,
-            Rc<interaction::adapter::page_form_controller::PageFormController>,
+            Rc<interaction::default_actions_unit::form_controller::PageFormController>,
         )>,
     ) -> Self {
         let weak = Rc::downgrade(bindings);
@@ -373,7 +373,7 @@ impl PageInteraction {
                 target_engine.ResolveDOMEventTarget(&target_document, id)
             }));
         let form_controller = retained_controller.unwrap_or_else(|| {
-            interaction::adapter::page_form_controller::PageFormController::Install(
+            interaction::default_actions_unit::form_controller::PageFormController::Install(
                 document.clone(),
                 engine.clone(),
             )
@@ -582,7 +582,7 @@ impl PageInteraction {
         let validation_errors = errors.clone();
         let validation_reporter = error_reporter.clone();
         bindings.borrow_mut().SetFormValidationHandler(Some(Rc::new(move |id, report, runtime| {
-            let Some(_bindings) = validation_bindings.upgrade() else {return Err(interaction::adapter::page_form_validation::ValidationRequired::PatternEngine);};
+            let Some(_bindings) = validation_bindings.upgrade() else {return Err(interaction::default_actions_unit::form_validation::ValidationRequired::PatternEngine);};
             let scoped_runtime = RefCell::new(runtime);
             let scoped_listeners = validation_listeners.clone();
             let scoped_reporter = validation_reporter.clone();

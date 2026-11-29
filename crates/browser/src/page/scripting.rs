@@ -673,7 +673,7 @@ impl PageScripts {
     fn AdvanceRootInteraction(
         &mut self,
         mutation: ::interaction::InteractionMutation<'_>,
-        fragments: Option<interaction::adapter::interaction::InteractionFragmentSource<'_>>,
+        fragments: Option<interaction::frame::InteractionFragmentSource<'_>>,
     ) -> io::Result<
         Result<::interaction::InteractionResult, interaction::native_interaction::InteractionError>,
     > {
@@ -762,7 +762,7 @@ impl PageScripts {
     ) -> io::Result<::interaction::InteractionResult> {
         self.AdvanceRootInteraction(
             ::interaction::InteractionMutation::Input { input, packet },
-            Some(interaction::adapter::interaction::InteractionFragmentSource::new(
+            Some(interaction::frame::InteractionFragmentSource::new(
                 fragments,
                 &paint_skia::path_hit_test::SkiaPathHitTestFactory,
             )),
@@ -776,7 +776,7 @@ impl PageScripts {
     ) -> io::Result<()> {
         self.AdvanceRootInteraction(
             ::interaction::InteractionMutation::RecomputeMouseHoverState,
-            Some(interaction::adapter::interaction::InteractionFragmentSource::new(
+            Some(interaction::frame::InteractionFragmentSource::new(
                 fragments,
                 &paint_skia::path_hit_test::SkiaPathHitTestFactory,
             )),

@@ -5,15 +5,18 @@
 
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
-pub mod adapter;
 pub mod core;
+pub mod default_actions_unit;
 pub mod editing_unit;
 pub mod engine;
 pub mod event_dispatch_unit;
 pub mod event_handling_unit;
 pub mod focus_unit;
+pub mod frame;
 pub mod hit_testing_unit;
+pub mod interaction_contract;
 pub mod native_interaction;
+pub mod page_interaction;
 pub mod scrolling_unit;
 
 pub use engine::{
@@ -21,12 +24,12 @@ pub use engine::{
     TurnScope,
 };
 
-pub use adapter::dom_event::{DomEventListenerQuery, DomEventPaths, DomEventTargets};
-pub use adapter::interaction::{
+pub use event_dispatch_unit::dom_event::{DomEventListenerQuery, DomEventPaths, DomEventTargets};
+pub use frame::{
     DOMSelectionSnapshot, DocumentEditorCommandOperation, DocumentEditorCommandResult,
     FormDataCreation, PointerCaptureError, TextControlSelectionSnapshot,
 };
-pub use adapter::interaction_contract::{
+pub use interaction_contract::{
     FormNavigationPreparation, FormSubmissionParameters, FormSubmissionScheduling,
     InteractionDOMMutationEmitter, InteractionDocument, InteractionEffect, InteractionOutput,
     InteractionOutputEmitter, InteractionPseudoState, InteractionResult, InteractionState,
@@ -39,7 +42,7 @@ pub use native_interaction::{
     InteractionFormSubmission, InteractionHost, InteractionInputCompletion, InteractionInputMethod,
     InteractionInputResult, InteractionPort, InteractionStateOwner, InteractionWheelInput,
 };
-pub use adapter::page_interaction::Interaction;
+pub use page_interaction::Interaction;
 pub use scrolling_unit::blocking_wheel_event_regions::BlockingWheelEventRegions;
 pub use scrolling_unit::wheel_dom_acknowledgement::{
     WheelDOMAcknowledgement, WheelDOMAcknowledgements,
@@ -48,13 +51,13 @@ pub use event_handling_unit::{
     frame_aligned_input_queue, generated_fling_input, host_event_clock, input_event,
 };
 pub(crate) use editing_unit::editing_owners;
-pub use adapter::{
-    page_event as event, page_event_dispatcher as event_dispatcher, page_event_path as event_path,
-    page_input_type as input_type,
-};
+pub use default_actions_unit::input_type;
+pub use event_dispatch_unit::{dispatcher as event_dispatcher, event};
+/// The translated EventPath (crate `interaction_event_dispatch`).
+pub use interaction_event_dispatch::core::dom::events::event_path;
 
 pub mod ownership {
-    pub use crate::adapter::interaction_contract::{
+    pub use crate::interaction_contract::{
         Attribute, HasAttribute, InteractionDOMMutationEmitter, InteractionDocument, IsElement,
         ReadNode,
     };

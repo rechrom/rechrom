@@ -1,7 +1,7 @@
 //! Retained document/editor owners and synchronous host-only source stages.
 //! Raw input is bound by page_interaction to the native EventHandler pipeline.
 
-pub use super::interaction_contract::{
+pub use crate::interaction_contract::{
     InteractionEffect, InteractionOutput, InteractionOutputEmitter, InteractionResult,
     InteractionState,
 };
@@ -71,7 +71,7 @@ pub(crate) use interaction_default::default_actions_unit::FrameDefaultActions;
 /// The frame's part of the ScrollingUnit: wheel routing and scroll managers.
 pub(crate) struct FrameScrolling {
     pub(crate) native_wheel: Rc<RefCell<Option<Rc<EventHandlerScrollRouting>>>>,
-    pub(crate) native_scroll: Rc<RefCell<Option<Rc<super::LocalFrameScrollOwners>>>>,
+    pub(crate) native_scroll: Rc<RefCell<Option<Rc<crate::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners>>>>,
 }
 
 /// Canonical editable text state exported to the platform IME host.
@@ -136,7 +136,7 @@ impl PreparedDocumentEditorCommand<'_> {
     pub fn Execute(
         &self,
         value: &str,
-    ) -> Result<bool, super::page_event_dispatcher::EditorCommandError> {
+    ) -> Result<bool, crate::event_dispatch_unit::dispatcher::EditorCommandError> {
         self.dispatcher.ExecuteEditorCommandFromSource(self.command, value, interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kDom)
     }
 }
@@ -149,7 +149,7 @@ pub enum FormDataCreation {
 
 #[derive(Clone)]
 pub(crate) struct PointerInputBinding {
-    pub(crate) geometry: Rc<dyn super::page_pointer_hit_test::PagePointerGeometry>,
+    pub(crate) geometry: Rc<dyn crate::hit_testing_unit::pointer_hit_test::PagePointerGeometry>,
     pub(crate) controls: Rc<crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners>,
 }
 
@@ -292,7 +292,7 @@ impl<'a> Interaction<'a> {
     }
     pub fn BindPointerInput(
         &self,
-        geometry: Rc<dyn super::page_pointer_hit_test::PagePointerGeometry>,
+        geometry: Rc<dyn crate::hit_testing_unit::pointer_hit_test::PagePointerGeometry>,
         controls: Rc<dyn crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControls>,
     ) {
         let controls = Rc::new(
@@ -482,7 +482,7 @@ impl<'a> Interaction<'a> {
     /// DidBindDocument`).
     pub fn BindNativeWheelEventHandler(
         &self,
-        scroll: Rc<super::LocalFrameScrollOwners>,
+        scroll: Rc<crate::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners>,
         features: interaction_scrolling::core::input::mouse_wheel_event_manager::MouseWheelFeatures,
     ) -> bool {
         let Some(dispatch_state) = self.units.event_dispatch.dispatch_state.borrow().as_ref().cloned() else {
@@ -567,7 +567,7 @@ impl<'a> Interaction<'a> {
     /// ◆ DefaultActionsUnit's part of a document bind: the frame's control
     /// state sanitizes the new Document's input values.
     pub(crate) fn BindDocumentDefaultActions(&self, document: &InteractionDocument) {
-        super::page_form_validation::InstallInputValueSanitizer(
+        crate::default_actions_unit::form_validation::InstallInputValueSanitizer(
             document,
             self.units.default_actions.default_action_state.clone(),
         );
@@ -1054,7 +1054,7 @@ impl<'a> Interaction<'a> {
         true
     }
     /// Native owners shared with full translated managers and cursor reads.
-    pub fn SourceInputOwners(&self) -> &super::source_input_managers::ResidentCursorOwners {
+    pub fn SourceInputOwners(&self) -> &crate::event_handling_unit::source_input_managers::ResidentCursorOwners {
         &self.units.event_handling.source_input
     }
 
@@ -1174,7 +1174,7 @@ impl<'a> Interaction<'a> {
         &self,
         document: &InteractionDocument,
         select_inserted: bool,
-    ) -> Result<bool, super::page_event_dispatcher::EditorCommandError> {
+    ) -> Result<bool, crate::event_dispatch_unit::dispatcher::EditorCommandError> {
         use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType;
         self.Dispatcher(document, None)
             .ExecuteEditorCommand(if select_inserted {
@@ -1191,7 +1191,7 @@ impl<'a> Interaction<'a> {
         operation: DocumentEditorCommandOperation,
         name: &str,
         value: &str,
-    ) -> Result<DocumentEditorCommandResult, super::page_event_dispatcher::EditorCommandError> {
+    ) -> Result<DocumentEditorCommandResult, crate::event_dispatch_unit::dispatcher::EditorCommandError> {
         use interaction_editing::core::editing::commands::editor_command_table::{
             EditingCommandType, EditingTriState, EditorCommandSource,
         };
@@ -1236,7 +1236,7 @@ impl<'a> Interaction<'a> {
         name: &str,
     ) -> Result<
         Option<PreparedDocumentEditorCommand<'a>>,
-        super::page_event_dispatcher::EditorCommandError,
+        crate::event_dispatch_unit::dispatcher::EditorCommandError,
     > {
         use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType;
         let dispatcher = self.Dispatcher(document, None);
@@ -1296,7 +1296,7 @@ impl<'a> Interaction<'a> {
                 PrepareFormEntryListResult::NeedsLifecycle(token) => {
                     (submit_engine.units.emit)(InteractionOutput::Effect(
                         InteractionEffect::PrepareFormSubmission(
-                            super::interaction_contract::PreparedFormSubmission {
+                            crate::interaction_contract::PreparedFormSubmission {
                                 token,
                                 parameters,
                             },
@@ -1307,7 +1307,7 @@ impl<'a> Interaction<'a> {
         });
         let editing_geometry_revision =
             editing_geometry.map(|_| document.borrow().GetMeasurementGeometryRevision());
-        let turn = Rc::new(super::page_event_dispatcher::DispatchTurn::new(
+        let turn = Rc::new(crate::event_dispatch_unit::dispatcher::DispatchTurn::new(
             self.script_invocation,
             self.listeners.clone(),
             Some(submit_form),
@@ -1325,7 +1325,7 @@ impl<'a> Interaction<'a> {
         script_invocation: Option<
             &'a dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
         >,
-        result: Rc<std::cell::Cell<super::page_event_dispatcher::DispatchEventResult>>,
+        result: Rc<std::cell::Cell<crate::event_dispatch_unit::dispatcher::DispatchEventResult>>,
     ) -> EventDispatcher<'a, 'a> {
         let scoped = Interaction {
             units: self.units.clone(),
@@ -1342,7 +1342,7 @@ impl<'a> Interaction<'a> {
     pub(crate) fn FrameDispatcher(
         &self,
         document: &InteractionDocument,
-    ) -> Rc<super::page_event_dispatcher::FrameEventDispatcher> {
+    ) -> Rc<crate::event_dispatch_unit::dispatcher::FrameEventDispatcher> {
         self.units.event_dispatch.Dispatcher(
             document,
             &self.units.emit,
@@ -1383,13 +1383,13 @@ impl<'a> Interaction<'a> {
     pub fn DOMEventTargets(
         &self,
         document: &InteractionDocument,
-    ) -> Rc<super::dom_event::DomEventTargets> {
+    ) -> Rc<crate::event_dispatch_unit::dom_event::DomEventTargets> {
         self.units.event_dispatch.DispatchState(document).Targets()
     }
     pub(crate) fn NativeDispatchState(
         &self,
         document: &InteractionDocument,
-    ) -> Rc<super::page_event_dispatcher::PageDispatchState> {
+    ) -> Rc<crate::event_dispatch_unit::dispatcher::PageDispatchState> {
         self.units.event_dispatch.DispatchState(document)
     }
     /// Constructs the no-submitter source entry list and synchronously emits
@@ -1628,7 +1628,7 @@ impl<'a> Interaction<'a> {
         node: u64,
     ) -> Vec<Rc<[u16]>> {
         let dispatcher = self.Dispatcher(document, None);
-        let result = super::page_input_type::SaveFormControlState(&dispatcher.Context(), node);
+        let result = crate::default_actions_unit::input_type::SaveFormControlState(&dispatcher.Context(), node);
         result
     }
     pub(crate) fn RestoreFormControlState(
@@ -1639,7 +1639,7 @@ impl<'a> Interaction<'a> {
         reader: Option<std::sync::Arc<dyn fileapi::NativeFileReader>>,
     ) -> Result<(), navigation_history::FormStateRestoreError> {
         let dispatcher = self.Dispatcher(document, None);
-        let result = super::page_input_type::RestoreFormControlState(
+        let result = crate::default_actions_unit::input_type::RestoreFormControlState(
             &dispatcher.Context(),
             node,
             state,
@@ -1672,7 +1672,7 @@ impl<'a> Interaction<'a> {
         let prepared = {
             let dispatcher = self.Dispatcher(document, None);
             let result =
-                super::page_input_type::PrepareFormData(&dispatcher.Context(), form, submitter)?;
+                crate::default_actions_unit::input_type::PrepareFormData(&dispatcher.Context(), form, submitter)?;
             result
         };
         match prepared {
@@ -1738,7 +1738,7 @@ impl<'a> Interaction<'a> {
         &self,
         document: &InteractionDocument,
         pending: crate::input_type::PendingFormEntryList,
-        parameters: super::interaction_contract::FormSubmissionParameters,
+        parameters: crate::interaction_contract::FormSubmissionParameters,
     ) {
         let _submission_scope = pending.Token().SubmissionScope();
         let dispatcher = self.Dispatcher(document, None);
@@ -1767,7 +1767,7 @@ impl<'a> Interaction<'a> {
     }
     pub fn SetFormNavigationPreparation(
         &self,
-        preparation: Option<Rc<dyn super::interaction_contract::FormNavigationPreparation>>,
+        preparation: Option<Rc<dyn crate::interaction_contract::FormNavigationPreparation>>,
     ) {
         self.units.default_actions.SetFormNavigationPreparation(preparation);
     }
@@ -1778,13 +1778,13 @@ impl<'a> Interaction<'a> {
         ));
     }
     pub fn RefreshSelectTextStyleAndContent(&self, document: &InteractionDocument, select: u64) {
-        super::page_input_type::RefreshSelectTextStyleAndContent(
+        crate::default_actions_unit::input_type::RefreshSelectTextStyleAndContent(
             &self.Dispatcher(document, None).Context(),
             select,
         );
     }
     pub fn SelectFinishedParsingChildren(&self, document: &InteractionDocument, select: u64) {
-        super::page_input_type::SelectFinishedParsingChildren(
+        crate::default_actions_unit::input_type::SelectFinishedParsingChildren(
             &self.Dispatcher(document, None).Context(),
             select,
         );
@@ -1797,13 +1797,13 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         node: u64,
         report: bool,
-    ) -> Result<bool, super::page_form_validation::ValidationRequired> {
+    ) -> Result<bool, crate::default_actions_unit::form_validation::ValidationRequired> {
         let dispatcher = self.Dispatcher(document, None);
         let context = dispatcher.Context();
         if ReadNode(document, node, |_, n, _| n.IsHTMLElement("form")).unwrap_or(false) {
-            super::page_form_validation::CheckFormValidity(&context, node, report)
+            crate::default_actions_unit::form_validation::CheckFormValidity(&context, node, report)
         } else {
-            super::page_form_validation::CheckControlValidity(&context, node, report)
+            crate::default_actions_unit::form_validation::CheckControlValidity(&context, node, report)
         }
     }
     pub fn SubmitForm(
@@ -1918,7 +1918,7 @@ fn FormSubmissionParametersFor(
     owner: &InteractionDocument,
     form: u64,
     submitter: Option<u64>,
-) -> Option<super::interaction_contract::FormSubmissionParameters> {
+) -> Option<crate::interaction_contract::FormSubmissionParameters> {
     use interaction_default::core::loader::form_submission::FormSubmissionAttributes;
     let owner = owner.borrow();
     let document = owner.GetDocument();
@@ -1943,7 +1943,7 @@ fn FormSubmissionParametersFor(
             .and_then(|index| attribute(index, "target"))
             .unwrap_or_default();
     }
-    Some(super::interaction_contract::FormSubmissionParameters {
+    Some(crate::interaction_contract::FormSubmissionParameters {
         scheduling: None,
         form,
         submitter,

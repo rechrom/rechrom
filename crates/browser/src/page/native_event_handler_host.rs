@@ -297,7 +297,7 @@ impl InteractionHost for NativeEventHandlerHost {
             interaction::hit_test::core::layout::hit_test_location::HitTestLocation::FromPoint(
                 foundation::gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32),
             );
-        use interaction::adapter::page_pointer_hit_test::PagePointerGeometry;
+        use interaction::hit_testing_unit::pointer_hit_test::PagePointerGeometry;
         let mut hit = super::pointer_geometry::PagePointerGeometryProvider(Rc::downgrade(&page))
             .HitTest(
                 location,
@@ -390,9 +390,9 @@ use interaction::event_handling_unit::{
         PageEventHandlerChromeClient, PageEventHandlerCursorClient,
     },
 };
-use interaction::adapter::{
-    page_event_handler_services::EventHandlerTaskRunner,
-    page_pointer_hit_test::PagePointerGeometry,
+use interaction::{
+    event_handling_unit::event_handler_services::EventHandlerTaskRunner,
+    hit_testing_unit::pointer_hit_test::PagePointerGeometry,
 };
 use interaction::dispatch::core::dom::events::event::EventTargetRef;
 use interaction::hit_test::core::layout::hit_test_location::HitTestLocation;
@@ -588,7 +588,7 @@ impl NativeEventHandlerChrome {
         let engine = domain
             .FocusInteraction(token)
             .expect("tooltip control Interaction");
-        let validation = interaction::adapter::page_form_validation::ControlValidity(
+        let validation = interaction::default_actions_unit::form_validation::ControlValidity(
             &document.Handle(),
             &engine.FormControlState(),
             control,
@@ -603,7 +603,7 @@ impl NativeEventHandlerChrome {
     fn SelectNativeCursor(
         &self,
         location: &HitTestLocation,
-        result: &interaction::adapter::page_pointer_hit_test::PointerHitResult,
+        result: &interaction::hit_testing_unit::pointer_hit_test::PointerHitResult,
     ) {
         let (domain, page) = self.Owners();
         let frame =

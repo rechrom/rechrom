@@ -6,7 +6,7 @@
 //! through this module; each moves into its core/input member once the
 //! dispatcher services it uses are below the facade.
 
-pub(crate) use crate::adapter::page_event_dispatcher::*;
+pub(crate) use crate::event_dispatch_unit::dispatcher::*;
 
 pub mod event_handler_frame_services;
 pub mod event_handler_pointer;

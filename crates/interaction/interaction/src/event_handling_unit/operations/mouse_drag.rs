@@ -3,9 +3,9 @@
 use super::pointer_input::PagePointerContext;
 use super::*;
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
-use crate::adapter::{
-    page_pointer_hit_test::{PagePointerGeometry, PointerHitResult},
-    source_input_managers::ResidentCursorOwners,
+use crate::{
+    hit_testing_unit::pointer_hit_test::{PagePointerGeometry, PointerHitResult},
+    event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::mouse_event_manager::{
     DragAndDropToolType, DragHandlingResult, MouseDragEvent, MouseDragFramePort, MouseDragNodePort,
@@ -1011,7 +1011,7 @@ impl crate::core::input::event_handler_drag::DragTargetPort for PageDragTarget<'
     fn ClearDragState(&self) {
         let p = self.source.pointer;
         let release = |id| {
-            crate::adapter::page_input_type::StopSelectControlAutoscroll(
+            crate::default_actions_unit::input_type::StopSelectControlAutoscroll(
                 &p.dispatcher.Context(),
                 id,
             )

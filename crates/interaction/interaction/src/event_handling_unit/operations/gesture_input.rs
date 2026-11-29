@@ -4,9 +4,9 @@ pub mod event_handler_managers;
 use super::pointer_input::{PagePointerContext, PointerInputError};
 use super::*;
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
-use crate::adapter::{
-    page_pointer_hit_test::{PagePointerGeometry, PointerHit, PointerHitResult},
-    source_input_managers::ResidentCursorOwners,
+use crate::{
+    hit_testing_unit::pointer_hit_test::{PagePointerGeometry, PointerHit, PointerHitResult},
+    event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::{
     gesture_manager::{

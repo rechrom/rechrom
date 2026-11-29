@@ -865,7 +865,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 return;
             };
             if let Some(interaction) = domain.FocusInteraction(frame.state.Identity()) {
-                if interaction::adapter::page_form_validation::RefreshControlValidity(
+                if interaction::default_actions_unit::form_validation::RefreshControlValidity(
                     &style_runtime.document.Handle(),
                     &interaction.FormControlState(),
                 )

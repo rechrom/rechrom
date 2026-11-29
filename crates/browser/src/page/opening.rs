@@ -85,7 +85,7 @@ pub(super) fn InstallRootDocumentInteraction(
     scripts: &Option<Box<PageScripts>>,
 ) -> (
     interaction::Interaction<'static>,
-    Option<Rc<interaction::adapter::page_form_controller::PageFormController>>,
+    Option<Rc<interaction::default_actions_unit::form_controller::PageFormController>>,
 ) {
     let interaction = if let Some(scripts) = &scripts {
         scripts.Engine()
@@ -114,7 +114,7 @@ pub(super) fn InstallRootDocumentInteraction(
     };
     interaction.BindWindowPerformance(state.window_performance_timing.EventTimingSource());
     let form_controller = if scripts.is_none() {
-        let controller = interaction::adapter::page_form_controller::PageFormController::Install(
+        let controller = interaction::default_actions_unit::form_controller::PageFormController::Install(
             state.document.Handle(),
             interaction.clone(),
         );
@@ -415,7 +415,7 @@ pub(super) struct PageLoaderHost<'a> {
     resources: &'a mut Rc<DocumentResourceFetcher>,
     interaction: &'a mut interaction::Interaction<'static>,
     form_controller:
-        &'a mut Option<Rc<interaction::adapter::page_form_controller::PageFormController>>,
+        &'a mut Option<Rc<interaction::default_actions_unit::form_controller::PageFormController>>,
     scripts: &'a mut Option<Box<PageScripts>>,
     script_client: &'a mut Rc<RefCell<dyn ScriptLoadClient>>,
 }
@@ -426,7 +426,7 @@ impl<'a> PageLoaderHost<'a> {
         resources: &'a mut Rc<DocumentResourceFetcher>,
         interaction: &'a mut interaction::Interaction<'static>,
         form_controller: &'a mut Option<
-            Rc<interaction::adapter::page_form_controller::PageFormController>,
+            Rc<interaction::default_actions_unit::form_controller::PageFormController>,
         >,
         scripts: &'a mut Option<Box<PageScripts>>,
         script_client: &'a mut Rc<RefCell<dyn ScriptLoadClient>>,

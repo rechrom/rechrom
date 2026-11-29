@@ -18,8 +18,8 @@ use std::{
 use crate::native_interaction::InteractionError;
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
 use crate::input_event::InputEvent;
-use crate::adapter::{
-    interaction::InteractionFragmentSource,
+use crate::{
+    frame::InteractionFragmentSource,
     interaction_contract::{InteractionDocument, InteractionResult},
     page_interaction::Interaction,
 };

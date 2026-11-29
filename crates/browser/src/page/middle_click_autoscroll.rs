@@ -2,7 +2,7 @@
 //! Source autoscroll_controller.cc:357-456,539-613; no controller state lives here.
 use super::local_frame::LocalFrameDomain;
 use super::*;
-use interaction::adapter::page_mouse_autoscroll::AutoscrollHostEffect;
+use interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect;
 use interaction::default::core::page::autoscroll_controller::{
     AutoscrollFrame, AutoscrollStopServices, PanningCursor,
 };

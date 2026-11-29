@@ -1,7 +1,7 @@
 //! Assembly of Document's retained FormController. The source controller owns
 //! serialization, form keys, FIFO matching and restoration order; this port
 //! only accesses canonical DOM/control values and the existing dispatcher.
-use super::{
+use crate::{
     interaction_contract::{InteractionDocument, ReadNode},
     page_interaction::Interaction,
 };

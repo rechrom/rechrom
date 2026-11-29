@@ -360,9 +360,15 @@ swap/present are host responsibilities.
   cursor, caret, text-position queries over the borrowed fragment cursor) →
   `interaction_event_dispatch` (DOM Event values, paths, listener propagation) →
   `interaction_editing` (FrameSelection, Editor, editing commands, IME) →
-  `interaction_default` (activation, focus, controls) /
-  `interaction_scrolling` (blocking wheel regions, main-thread scroll update).
+  `interaction_focus` (FocusController, focus navigation) →
+  `interaction_default` (activation, controls, forms, popups) /
+  `interaction_scrolling` (blocking wheel regions, main-thread scroll update),
+  with `interaction_output` (chrome and frame client outputs) as a leaf.
   `interaction` is the Page-facing facade and synchronous transaction owner;
+  it holds the EventHandler managers (`core/input`), the per-frame binding
+  (`frame`) and one module per unit (`event_handling_unit`,
+  `event_dispatch_unit`, `editing_unit`, `focus_unit`, `hit_testing_unit`,
+  `scrolling_unit`, `default_actions_unit`), with no adapter layer;
   Page keeps lifecycle and compositor-route decisions. These packages never
   invoke Style, Layout, Paint, Compositor or Renderer, never retain a copied
   interaction tree, never buffer synchronous DOM effects past listener

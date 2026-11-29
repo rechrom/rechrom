@@ -159,7 +159,7 @@ impl PageGestureTargetingOperations {
                     .geometry
                     .BestTouchAdjustment(
                         candidate,
-                        &crate::adapter::page_pointer_hit_test::PointerHit {
+                        &crate::hit_testing_unit::pointer_hit_test::PointerHit {
                             location: location.clone(),
                             result: result.clone(),
                         },

@@ -108,7 +108,7 @@ pub(crate) enum Event {
     },
     EventHandlerChrome(browser::page::EventHandlerChromeEffect),
     CaptureMouseEventsToWidget(bool),
-    Autoscroll(interaction::adapter::page_mouse_autoscroll::AutoscrollHostEffect),
+    Autoscroll(interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect),
     TouchDisposition {
         unique_touch_event_id: u32,
         consumed: bool,
@@ -124,7 +124,7 @@ pub(crate) enum Event {
     },
     Feedback {
         caret: Option<browser::page::CaretRect>,
-        text_input: Option<interaction::adapter::interaction::TextInputState>,
+        text_input: Option<interaction::frame::TextInputState>,
     },
     DragRegions {
         regions: Vec<crate::chrome::DragRegion>,
@@ -211,7 +211,7 @@ pub(crate) enum Command {
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
     SystemCursorSize(crate::cursor_screen_info::SystemCursorSize),
-    ContextMenuWidgetGeometry(interaction::adapter::page_nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry),
+    ContextMenuWidgetGeometry(interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry),
     InteractionTextSettings(crate::interaction_text_settings::InteractionTextSettings),
     ResizeTask,
     Active(bool),
@@ -2430,7 +2430,7 @@ impl PageClient for Client {
     }
     fn DidAutoscroll(
         &mut self,
-        effect: interaction::adapter::page_mouse_autoscroll::AutoscrollHostEffect,
+        effect: interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect,
     ) {
         (self.events)(self.document, Event::Autoscroll(effect));
     }

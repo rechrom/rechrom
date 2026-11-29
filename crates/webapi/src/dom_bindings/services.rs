@@ -39,7 +39,7 @@ pub type FormValidationHandler = Rc<
         HostObjectId,
         bool,
         &mut dyn JavaScriptHostRuntime,
-    ) -> Result<bool, interaction::adapter::page_form_validation::ValidationRequired>,
+    ) -> Result<bool, interaction::default_actions_unit::form_validation::ValidationRequired>,
 >;
 
 pub type FormDataConstructor = Rc<

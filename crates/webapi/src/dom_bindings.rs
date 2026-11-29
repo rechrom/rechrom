@@ -548,7 +548,7 @@ impl DOMJavaScriptBindings {
         let form_validation_state = Rc::new(interaction::input_type::DefaultActionState::default());
         form_validation_state
             .SetValidationPatternEngine(crate::form_validation::CreateValidationPatternEngine());
-        interaction::adapter::page_form_validation::InstallStandaloneInputValueSanitizer(
+        interaction::default_actions_unit::form_validation::InstallStandaloneInputValueSanitizer(
             &document,
             form_validation_state.clone(),
         );
@@ -1479,7 +1479,7 @@ impl DOMJavaScriptBindings {
             member,
             "querySelector" | "querySelectorAll" | "matches" | "closest"
         ) {
-            if let Err(error) = interaction::adapter::page_form_validation::RefreshControlValidity(
+            if let Err(error) = interaction::default_actions_unit::form_validation::RefreshControlValidity(
                 &self.document,
                 &self.form_validation_state,
             ) {

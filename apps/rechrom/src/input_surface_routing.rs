@@ -163,9 +163,9 @@ impl InputSurfaceRouting {
     pub fn Autoscroll(
         &mut self,
         document: Document,
-        effect: interaction::adapter::page_mouse_autoscroll::AutoscrollHostEffect,
+        effect: interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect,
     ) -> Vec<WebGestureEvent> {
-        use interaction::adapter::page_mouse_autoscroll::AutoscrollHostEffect;
+        use interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect;
         let state = self.autoscroll.entry(document).or_default();
         let now = interaction::host_event_clock::HostEventClock::TimeForInstant(
             std::time::Instant::now(),

@@ -4,7 +4,7 @@
 use super::local_frame::{LocalFrameDomain, LocalFrameView};
 use super::*;
 use foundation::{gfx, LayoutUnit, PhysicalRect, PhysicalSize};
-use interaction::adapter::event::EventTargetResolver;
+use interaction::event_dispatch_unit::event::EventTargetResolver;
 use interaction::event_handling_unit::event_handler_frame::{
     PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerSubframe,
 };

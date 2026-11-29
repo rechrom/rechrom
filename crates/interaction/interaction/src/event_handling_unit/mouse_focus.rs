@@ -4,9 +4,9 @@
 //! core/dom/element.cc:8954-8975,8994-9017.  DOM identity, style, selection
 //! and focus remain in their canonical owners; this adapter retains no tree.
 
-use crate::adapter::{
-    dom_event::DomEventTargets, event::EventTargetResolver,
-    page_event_dispatcher::MouseFrameGeometryRef,
+use crate::{
+    event_dispatch_unit::dom_event::DomEventTargets, event_dispatch_unit::event::EventTargetResolver,
+    event_dispatch_unit::dispatcher::MouseFrameGeometryRef,
 };
 use crate::{
     editing_owners::PageEditingOwners,
@@ -29,7 +29,7 @@ use crate::core::input::mouse_event_manager::{
     MouseFocusPagePort, MouseFocusPort, MouseFocusPorts, MouseFocusSelectionPort,
 };
 
-struct PageMouseFocusLayout<'a>(Option<&'a dyn crate::adapter::page_event_dispatcher::MouseFrameGeometry>);
+struct PageMouseFocusLayout<'a>(Option<&'a dyn crate::event_dispatch_unit::dispatcher::MouseFrameGeometry>);
 impl interaction_focus::core::dom::element_focusability::ElementFocusLayout for PageMouseFocusLayout<'_> {
     fn HasLayoutObject(&self, id: u64) -> bool {
         self.0.is_some_and(|frame| frame.HasLayoutObject(id))

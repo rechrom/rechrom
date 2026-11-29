@@ -1,7 +1,7 @@
 //! Assembly of DataTransfer/DragController's existing native Layout, Paint,
 //! FontEngine, compositor conversion and Raster leaves. No page-artifact crop.
 use super::*;
-use interaction::adapter::page_pointer_hit_test::PagePointerGeometry;
+use interaction::hit_testing_unit::pointer_hit_test::PagePointerGeometry;
 use interaction::default::core::page::{
     drag_controller::DragOverlay,
     drag_image::{self as source, DragLabelFontContext},

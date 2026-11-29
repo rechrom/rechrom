@@ -21,9 +21,13 @@
 
 pub mod event_handler_binding;
 pub mod event_handler_frame;
+pub mod event_handler_services;
 pub mod keyboard_event_manager;
+pub mod mouse_autoscroll;
 pub(crate) mod mouse_focus;
+pub mod nonlocated_context_menu_coordinates;
 pub mod operations;
+pub mod source_input_managers;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -39,8 +43,8 @@ pub mod generated_fling_input;
 /// `interaction::frame_aligned_input_queue`.
 pub mod frame_aligned_input_queue;
 
-use crate::adapter::interaction::PointerInputBinding;
-use crate::adapter::source_input_managers::ResidentCursorOwners;
+use crate::frame::PointerInputBinding;
+use crate::event_handling_unit::source_input_managers::ResidentCursorOwners;
 use crate::core::frame::web_frame_widget_impl::WidgetKeyboardState;
 use crate::event_handling_unit::operations::gesture_input::event_handler_managers::PageEventHandlerOperations;
 use crate::core::input::event_handler_managers::EventHandlerManagerStates;

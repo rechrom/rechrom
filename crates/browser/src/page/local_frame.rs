@@ -327,7 +327,7 @@ impl ChildResidentEditingPositions {
     }
     fn Settings(
         domain: &LocalFrameDomain,
-    ) -> interaction::adapter::page_pointer_hit_test::InteractionTextSettings {
+    ) -> interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings {
         domain
             .page
             .upgrade()
@@ -721,7 +721,7 @@ impl LocalFrameDomain {
                 .view
                 .UpdateRectInParent(rect, page.InteractionEventClock().Now().ToInternalValue());
             if let Some(interaction) = self.FocusInteraction(frame.state.Identity()) {
-                interaction::adapter::page_form_validation::RefreshControlValidity(
+                interaction::default_actions_unit::form_validation::RefreshControlValidity(
                     &runtime.document.Handle(),
                     &interaction.FormControlState(),
                 )

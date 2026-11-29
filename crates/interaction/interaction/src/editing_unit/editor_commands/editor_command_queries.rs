@@ -1,5 +1,5 @@
 //! EditorCommand queries use the descriptor and the live FrameSelection/Editor.
-use crate::adapter::page_event_dispatcher::{EditorCommandError, EventDispatcher};
+use crate::event_dispatch_unit::dispatcher::{EditorCommandError, EventDispatcher};
 use crate::editing_unit::frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R};
 use cssom::editing_style::{
     ApplyStyleOperation as Op, ApplyStyleResult as Out, EditingStylePropertyValue,

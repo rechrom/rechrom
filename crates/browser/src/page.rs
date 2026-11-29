@@ -512,7 +512,7 @@ pub trait PageClient {
     /// value with its original Document generation.
     fn DidAutoscroll(
         &mut self,
-        _effect: interaction::adapter::page_mouse_autoscroll::AutoscrollHostEffect,
+        _effect: interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect,
     ) {
     }
     /// The embedding host schedules navigation after the active Page call returns.
@@ -570,17 +570,17 @@ pub trait PageClient {
     fn DidChangeValidationMessageVisibility(&mut self, _event: ValidationMessageVisibility) {}
     fn SelectAccessibilityClient(
         &self,
-    ) -> Option<Rc<dyn interaction::adapter::page_select_control::SelectAccessibilityClient>> {
+    ) -> Option<Rc<dyn interaction::default_actions_unit::select_control::SelectAccessibilityClient>> {
         None
     }
     fn NativeSelectPopupClient(
         &self,
-    ) -> Option<Rc<dyn interaction::adapter::page_select_control::NativeSelectPopupClient>> {
+    ) -> Option<Rc<dyn interaction::default_actions_unit::select_control::NativeSelectPopupClient>> {
         None
     }
     fn FormToolClient(
         &self,
-    ) -> Option<Rc<dyn interaction::adapter::page_select_control::FormToolClient>> {
+    ) -> Option<Rc<dyn interaction::default_actions_unit::select_control::FormToolClient>> {
         None
     }
     fn DidResetFormElement(&mut self, _document: u128, _form: u64) {}
@@ -753,7 +753,7 @@ struct PageDomainServices {
     native_file_reader: RefCell<Option<Arc<dyn fileapi::NativeFileReader>>>,
     kill_ring: RefCell<Option<Rc<dyn interaction::editing::core::editing::kill_ring::KillRingPlatform>>>,
     document_input_queue: std::cell::OnceCell<interaction::frame_aligned_input_queue::FrameAlignedInputQueue>,
-    context_menu_widget_geometry: Cell<Option<interaction::adapter::page_nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry>>,
+    context_menu_widget_geometry: Cell<Option<interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry>>,
     frame_owner_loading_client: std::cell::OnceCell<Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient>>,
     local_frames: std::cell::OnceCell<Rc<local_frame::LocalFrameDomain>>,
     // The Page's compositor clock and task runners (cc's injected
@@ -1017,7 +1017,7 @@ struct PageState {
     interaction: Rc<RefCell<UserInteractionState>>,
     layout_editing: Rc<layout::editing::LayoutEditingState>,
     interaction_text_settings:
-        RefCell<Option<interaction::adapter::page_pointer_hit_test::InteractionTextSettings>>,
+        RefCell<Option<interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings>>,
     blocking_wheel_registry_dirty: Cell<bool>,
     /// The root frame's blocking wheel target identities, as Blink's
     /// EventHandlerRegistry holds them between listener changes
@@ -1029,7 +1029,7 @@ struct PageState {
     /// reaches this Page; 0 when none was bound.
     blocking_wheel_invalidation_bindings: Cell<usize>,
     mouse_autoscroll:
-        RefCell<Weak<interaction::adapter::page_mouse_autoscroll::PageMouseAutoscroll>>,
+        RefCell<Weak<interaction::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>,
     autoscroll_cursor_overridden: Cell<bool>,
     bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
     resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
@@ -1424,7 +1424,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
         Some(point)
     }
 
-    fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::adapter::page_nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates>{
+    fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates>{
         if !self.HasFrameView() {
             return None;
         }
@@ -1434,7 +1434,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for PageMouseFrameGeometr
         // This provider is constructed for the Page domain's actual local
         // root. Its VisualViewport currently has no pinch scale/offset, as
         // recorded by the same compositor metadata producer.
-        let coordinates = interaction::adapter::page_nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates {
+        let coordinates = interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates {
             visual_viewport_offset: foundation::gfx::PointF::default(),
             visual_viewport_scale: 1.0,
             visual_viewport_size: foundation::gfx::Size::new(
@@ -3842,7 +3842,7 @@ impl PageState {
         // InputType and may synchronously mutate the same document.
         dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
         if let Some(interaction) = self.RootInteraction() {
-            interaction::adapter::page_form_validation::RefreshControlValidity(
+            interaction::default_actions_unit::form_validation::RefreshControlValidity(
                 &self.document.Handle(),
                 &interaction.FormControlState(),
             )
@@ -4780,7 +4780,7 @@ impl Default for PageThreads {
 /// One persistent Page lifecycle, independent of whether scripts are enabled.
 pub struct Page {
     previous_document_frame_sequence: u64,
-    form_controller: Option<Rc<interaction::adapter::page_form_controller::PageFormController>>,
+    form_controller: Option<Rc<interaction::default_actions_unit::form_controller::PageFormController>>,
     threads: PageThreads,
     begin_frame: begin_frame::PageBeginFrame,
     state: Rc<PageState>,
@@ -5445,7 +5445,7 @@ impl Page {
         let autoscroll = {
             let mut slot = input.autoscroll_services.borrow_mut();
             slot.get_or_insert_with(|| {
-                interaction::adapter::page_mouse_autoscroll::PageMouseAutoscroll::new(
+                interaction::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(
                     input.autoscroll.clone(),
                     Rc::new(mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(
                         &self.state,
@@ -6433,7 +6433,7 @@ impl Page {
             mutation,
             interaction::TurnScope {
                 document: &self.state.document.Handle(),
-                fragments: Some(interaction::adapter::interaction::InteractionFragmentSource::new(
+                fragments: Some(interaction::frame::InteractionFragmentSource::new(
                     fragments,
                     &paint_skia::path_hit_test::SkiaPathHitTestFactory,
                 )),
@@ -6671,7 +6671,7 @@ impl Page {
         self.CurrentPaintArtifact()
             .and_then(|artifact| artifact.caret)
     }
-    pub fn TextInputState(&self) -> Option<interaction::adapter::interaction::TextInputState> {
+    pub fn TextInputState(&self) -> Option<interaction::frame::TextInputState> {
         self.interaction
             .TextInputState(&self.state.document.Handle())
     }
@@ -6937,7 +6937,7 @@ impl Page {
         smart_insert_delete_enabled: bool,
     ) {
         *self.state.interaction_text_settings.borrow_mut() = Some(
-            interaction::adapter::page_pointer_hit_test::InteractionTextSettings {
+            interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings {
                 editing_behavior,
                 smart_insert_delete_enabled,
                 ui_locale: ui_locale.to_owned(),
@@ -6948,7 +6948,7 @@ impl Page {
     /// partial values remain owned by Interaction, independent of this host.
     pub fn SetTemporalInputLocale(
         &mut self,
-        locale: interaction::adapter::temporal_input_locale::TemporalInputLocaleData,
+        locale: interaction::default_actions_unit::temporal_input_locale::TemporalInputLocaleData,
     ) {
         self.interaction
             .FormControlState()
@@ -6958,7 +6958,7 @@ impl Page {
     /// the host on moves, display-scale changes and visual-properties updates.
     pub fn SetContextMenuWidgetGeometry(
         &mut self,
-        geometry: interaction::adapter::page_nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry,
+        geometry: interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry,
     ) -> io::Result<()> {
         if !geometry.blink_to_dip_scale.is_finite() || geometry.blink_to_dip_scale <= 0.0 {
             return Err(io::Error::new(

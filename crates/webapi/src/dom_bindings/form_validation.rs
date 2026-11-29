@@ -42,7 +42,7 @@ impl DOMJavaScriptBindings {
             });
             return HostResult::default();
         }
-        let value = match interaction::adapter::page_form_validation::ControlValidity(
+        let value = match interaction::default_actions_unit::form_validation::ControlValidity(
             &self.document,
             &self.form_validation_state,
             receiver,

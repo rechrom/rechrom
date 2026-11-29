@@ -5,7 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 
 mod manager_dispatch;
 
-use crate::adapter::page_event_handler_services::EventHandlerTaskRunner;
+use crate::event_handling_unit::event_handler_services::EventHandlerTaskRunner;
 use crate::event_handling_unit::event_handler_frame::{
     PageEventHandlerCoordinates, PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
     PageEventHandlerHitTestLifecycle,
@@ -37,7 +37,7 @@ pub trait PageEventHandlerEmbedding {
 /// Interaction/Document owners and frame leaves; a binding lends the current
 /// listener scope rather than retaining a runtime or a Layout loan here.
 pub struct PageEventHandlerSource {
-    pub(crate) interaction: crate::adapter::interaction::Interaction<'static>,
+    pub(crate) interaction: crate::frame::Interaction<'static>,
     pub(crate) document: crate::InteractionDocument,
     pub(crate) embedding: Rc<dyn PageEventHandlerEmbedding>,
 }
@@ -51,11 +51,11 @@ use crate::native_interaction::{
     InteractionFocusInput, InteractionInputCompletion, InteractionInputMethod,
     InteractionInputResult, InteractionWheelInput, InteractionWidgetKeyboardInput,
 };
-use crate::adapter::{
-    event::EventListenerDispatcher,
-    interaction::InteractionFragmentSource,
+use crate::{
+    event_dispatch_unit::event::EventListenerDispatcher,
+    frame::InteractionFragmentSource,
     interaction_contract::{InteractionOutputEmitter, InteractionResult},
-    page_event_dispatcher::{DispatchEventResult, EventDispatcher},
+    event_dispatch_unit::dispatcher::{DispatchEventResult, EventDispatcher},
 };
 use crate::event_handling_unit::event_handler_frame::{
     PageEventHandlerFrame, PageEventHandlerFrameRegistry, PageEventHandlerFrameServices,
@@ -260,8 +260,8 @@ struct BoundFrame<'scope> {
     nodes: Rc<PageEventHandlerNodes>,
     /// The frame's dispatcher bound to this input.
     dispatcher: EventDispatcher<'scope, 'scope>,
-    _state: crate::adapter::interaction::EmitStateMutationAtExit,
-    _handling: Option<crate::adapter::source_input_managers::HandlingInputEventScope>,
+    _state: crate::frame::EmitStateMutationAtExit,
+    _handling: Option<crate::event_handling_unit::source_input_managers::HandlingInputEventScope>,
 }
 
 /// The only scoped frame cache. Entries retain existing state handles and the

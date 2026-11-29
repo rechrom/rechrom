@@ -6,7 +6,7 @@
 use std::rc::Rc;
 
 use super::BindingRegistry;
-use crate::adapter::page_event_dispatcher::EventDispatcher;
+use crate::event_dispatch_unit::dispatcher::EventDispatcher;
 use crate::event_handling_unit::operations::gesture_input::event_handler_managers::PageEventHandlerOperations;
 use crate::core::input::event_handler::{
     gesture::UnboundedGestureTarget, EventHandlerFrame, HitTestResult as Hit,

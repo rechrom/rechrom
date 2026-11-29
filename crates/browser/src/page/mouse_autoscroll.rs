@@ -1,6 +1,6 @@
 //! Embedding effects for the single EventHandler AutoscrollController.
 use super::*;
-use interaction::adapter::page_mouse_autoscroll::AutoscrollHostEffect;
+use interaction::event_handling_unit::mouse_autoscroll::AutoscrollHostEffect;
 use interaction::default::core::page::autoscroll_controller::AutoscrollStopServices;
 
 pub(super) struct PageAutoscrollStop(pub(super) Weak<PageState>);

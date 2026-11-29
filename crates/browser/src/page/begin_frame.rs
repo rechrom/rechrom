@@ -396,7 +396,7 @@ impl Page {
                     let geometry = super::pointer_geometry::PagePointerGeometryProvider(
                         Rc::downgrade(&self.state),
                     );
-                    interaction::adapter::page_pointer_hit_test::PagePointerGeometry::PrepareLifecycleExceptPaint(&geometry)
+                    interaction::hit_testing_unit::pointer_hit_test::PagePointerGeometry::PrepareLifecycleExceptPaint(&geometry)
                         .map_err(|error| io::Error::other(format!(
                             "synthetic hover geometry: {error:?}"
                         )))?;

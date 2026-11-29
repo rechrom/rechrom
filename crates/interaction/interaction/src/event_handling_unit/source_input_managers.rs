@@ -85,7 +85,7 @@ pub struct ResidentCursorOwners {
     pub autoscroll:
         Rc<interaction_default::core::page::autoscroll_controller::AutoscrollControllerState>,
     pub autoscroll_services:
-        Rc<RefCell<Option<Rc<super::page_mouse_autoscroll::PageMouseAutoscroll>>>>,
+        Rc<RefCell<Option<Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>>>,
     pub event_handler: Rc<EventHandlerCursorState>,
     pub mouse: Rc<MouseEventManagerState>,
     pub selection: Rc<SelectionControllerState>,

@@ -4,7 +4,7 @@
 use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::*;
 use foundation::{gfx, LayoutUnit, PhysicalSize, TouchAction};
-use interaction::adapter::page_pointer_hit_test::{
+use interaction::hit_testing_unit::pointer_hit_test::{
     PagePointerGeometry, PointerAdjustmentDOMFacts, PointerGeometryError, PointerHit,
     PreparedPointerHitTest,
 };
@@ -139,7 +139,7 @@ impl PagePointerGeometry for ChildInputGeometry {
     }
     fn InteractionTextSettings(
         &self,
-    ) -> Option<interaction::adapter::page_pointer_hit_test::InteractionTextSettings> {
+    ) -> Option<interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings> {
         let (_, _, page) = self.Owners().ok()?;
         let settings = page.interaction_text_settings.borrow().clone();
         settings
@@ -382,7 +382,7 @@ impl interaction::event_dispatcher::MouseFrameGeometry for ChildInputGeometry {
     fn PointerLockPosition(&self) -> Option<(gfx::PointF, gfx::PointF)> {
         None
     }
-    fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::adapter::page_nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates>{
+    fn NonLocatedContextMenuCoordinates(&self) -> Option<interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates>{
         let (_, _, page) = self.Owners().ok()?;
         let mut result =
             interaction::event_dispatcher::MouseFrameGeometry::NonLocatedContextMenuCoordinates(

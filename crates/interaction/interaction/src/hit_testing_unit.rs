@@ -16,12 +16,13 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-/// EventHandler::SelectCursor / SelectAutoCursor over the resident owners
-/// (formerly `adapter::page_cursor`).
+/// EventHandler::SelectCursor / SelectAutoCursor over the resident owners.
 pub mod cursor;
 mod cursor_image;
+/// Call-scoped PointerEventManager geometry leaves.
+pub mod pointer_hit_test;
 
-use crate::adapter::interaction::Interaction;
+use crate::frame::Interaction;
 use cursor::{
     CursorScreenInfo, PreparedResidentCursorHit, PreparedResidentCursorQuery,
     ResidentCursorError, ResidentCursorHitResult, ResidentCursorImageFailure,

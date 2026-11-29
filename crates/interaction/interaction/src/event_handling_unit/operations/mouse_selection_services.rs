@@ -9,10 +9,10 @@ use interaction_editing::core::editing::editing_position_context::{
     NonLocatedGeometryQuery as NQ, NonLocatedGeometryResult as NV,
 };
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
-use crate::adapter::{
-    page_nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates,
-    page_pointer_hit_test::PagePointerGeometry,
-    source_input_managers::ResidentCursorOwners,
+use crate::{
+    event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates,
+    hit_testing_unit::pointer_hit_test::PagePointerGeometry,
+    event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::event_handler::nonlocated_context_menu::{
     self as menu, NonLocatedCaret, NonLocatedContextMenuSource, NonLocatedEventHandler,
@@ -227,7 +227,7 @@ impl PageMouseSelectionServices for PageMouseSelectionServicesOwner<'_, '_, '_> 
         Ok(())
     }
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str> {
-        crate::adapter::page_event_dispatcher::clipboard_commands::Execute(
+        crate::event_dispatch_unit::dispatcher::clipboard_commands::Execute(
             self.dispatcher,
             interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction::ClipboardCommands_ExecutePasteGlobalSelection,
         )

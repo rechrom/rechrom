@@ -1,5 +1,5 @@
 //! Native command ports over the existing frame/editor owners.
-use crate::adapter::page_event_dispatcher::{EditorCommandError, EventDispatcher};
+use crate::event_dispatch_unit::dispatcher::{EditorCommandError, EventDispatcher};
 
 // Editor::Command execution (editor_command.cc) over the frame's
 // EventDispatcher, with its sibling command families.
@@ -128,10 +128,10 @@ impl TransposeCommandContext for ExtendedContext<'_, '_, '_> {
             editor_target_ranges::StaticRangeForInputEvent(self.0.document.clone(), *range)
                 .map_err(|_| EditorCommandError::RequiredPort("transpose StaticRange"))?;
         let ranges = [range];
-        let mut event = crate::adapter::page_event_dispatcher::NativeInputEvent::CreateBeforeInputUTF16(
-            crate::adapter::page_event_dispatcher::NativeInputType::kInsertTranspose,
+        let mut event = crate::event_dispatch_unit::dispatcher::NativeInputEvent::CreateBeforeInputUTF16(
+            crate::event_dispatch_unit::dispatcher::NativeInputType::kInsertTranspose,
             std::rc::Rc::from(text.as_slice()),
-            crate::adapter::page_event_dispatcher::EventIsComposing::kNotComposing,
+            crate::event_dispatch_unit::dispatcher::EventIsComposing::kNotComposing,
             Some(&ranges),
             self.0.EventClock(),
         );
@@ -177,7 +177,7 @@ impl TransposeCommandContext for ExtendedContext<'_, '_, '_> {
         crate::editing_unit::input_method_controller::ReplaceEditorSelectionText(
             self.0,
             text,
-            crate::adapter::page_event_dispatcher::NativeInputType::kInsertTranspose,
+            crate::event_dispatch_unit::dispatcher::NativeInputType::kInsertTranspose,
         )
         .map_err(EditorCommandError::RequiredPort)
     }
@@ -195,7 +195,7 @@ impl
     fn SelectFocusedControl(&self) -> Result<bool, &'static str> {
         let focused = self.0.KeyboardState().borrow().focused_node_id;
         Ok(focused.is_some_and(|node| {
-            crate::adapter::page_input_type::SelectAllSelectControl(&self.0.Context(), node)
+            crate::default_actions_unit::input_type::SelectAllSelectControl(&self.0.Context(), node)
         }))
     }
     fn Facts(

@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 
-use super::event::EventTargetResolver;
+use crate::event_dispatch_unit::event::EventTargetResolver;
 
 impl EventTargetResolver for DomEventTargets {
     fn DocumentOwnerIdentity(&self) -> Option<u128> {

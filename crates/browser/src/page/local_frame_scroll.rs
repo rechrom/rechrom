@@ -3,7 +3,7 @@
 //! to the corresponding document runtime (scroll_manager.cc:201-342).
 use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::*;
-use interaction::adapter::LocalFrameScrollOwners;
+use interaction::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners;
 use interaction::scroll::core::input::scroll_manager::{
     ScrollAutoscrollController, ScrollDirection, ScrollEffect, ScrollEffectEmitter,
     ScrollGranularity,
@@ -496,7 +496,7 @@ impl LocalFrameRuntime {
                 .autoscroll_services
                 .borrow_mut()
                 .get_or_insert_with(|| {
-                    interaction::adapter::page_mouse_autoscroll::PageMouseAutoscroll::new(
+                    interaction::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(
                         input.autoscroll.clone(),
                         Rc::new(super::mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(
                             &page,

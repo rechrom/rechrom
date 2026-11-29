@@ -3,7 +3,7 @@
 //! and ChromeClient/optional AXObjectCache notifications only.
 use super::local_frame_scroll::InteractionScrollOwner;
 use super::*;
-use interaction::adapter::page_select_control::SelectControlHost;
+use interaction::default_actions_unit::select_control::SelectControlHost;
 
 pub(super) struct ResidentSelectControlHost(InteractionScrollOwner);
 impl ResidentSelectControlHost {

@@ -7,9 +7,9 @@ use super::{
     mouse_selection_services::PageMouseSelectionServicesOwner,
     pointer_input::PointerInputError,
 };
-use crate::adapter::{
-    page_pointer_hit_test::{PagePointerGeometry, PointerHitResult},
-    source_input_managers::ResidentCursorOwners,
+use crate::{
+    hit_testing_unit::pointer_hit_test::{PagePointerGeometry, PointerHitResult},
+    event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::mouse_event_manager::{
     MouseDefaultHitTest, MouseEventManager, MousePressDefaultPort, MouseReleaseDefaultPort,
@@ -487,7 +487,7 @@ impl interaction_default::core::page::autoscroll_controller::AutoscrollStopServi
         layout: &dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout,
     ) {
         if let Some(id) = layout.NodeId() {
-            crate::adapter::page_input_type::StopSelectControlAutoscroll(
+            crate::default_actions_unit::input_type::StopSelectControlAutoscroll(
                 &self.parent.dispatcher.Context(),
                 id,
             );

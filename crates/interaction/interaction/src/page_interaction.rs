@@ -6,9 +6,9 @@ use std::{cell::RefCell, ops::Deref, rc::Rc};
 use crate::native_interaction::InteractionError;
 use crate::frame_aligned_input_queue::{BorrowedInputPacket, OwnedInputPacket};
 use crate::input_event::InputEvent;
-use super::{
-    event::EventListenerDispatcher,
-    interaction as stages,
+use crate::{
+    event_dispatch_unit::event::EventListenerDispatcher,
+    frame as stages,
     interaction_contract::{
         InteractionDOMMutationEmitter, InteractionDocument, InteractionOutputEmitter,
         InteractionResult,
@@ -108,7 +108,7 @@ impl<'listener> Interaction<'listener> {
         let source = self.source.borrow().clone();
         if let Some(source) = source {
             let timers = source.embedding.Timers();
-            use super::page_event_handler_services::EventHandlerTimerKind;
+            use crate::event_handling_unit::event_handler_services::EventHandlerTimerKind;
             for kind in [
                 EventHandlerTimerKind::Hover,
                 EventHandlerTimerKind::CursorUpdate,

@@ -11,6 +11,16 @@
 //! input's `DispatchTurn` (listener scope, script invocation, editing
 //! geometry, form-submission continuation, in-flight dispatch stack).
 
+/// The frame's dispatcher (`FrameEventDispatcher`, `DispatchTurn`,
+/// `EventDispatcher`) and its ports; re-exported as
+/// `interaction::event_dispatcher`.
+pub mod dispatcher;
+/// Node and Window EventTargets over the live DOM owner.
+pub mod dom_event;
+/// Event names and the listener-invocation boundary; re-exported as
+/// `interaction::event`.
+pub mod event;
+
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use crate::event::EventListenerInterestRef;
@@ -64,7 +74,7 @@ impl FrameEventDispatch {
     pub(crate) fn Dispatcher(
         &self,
         document: &InteractionDocument,
-        output: &crate::adapter::interaction_contract::InteractionOutputEmitter,
+        output: &crate::interaction_contract::InteractionOutputEmitter,
         document_focus: Rc<interaction_focus::core::dom::document_focus::DocumentFocus>,
         frame_selection: Rc<crate::editing_unit::frame_selection::PageFrameSelection>,
     ) -> Rc<FrameEventDispatcher> {

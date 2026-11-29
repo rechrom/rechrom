@@ -10,7 +10,7 @@ pub(crate) struct InteractionTextSettings {
     pub smart_insert_delete_enabled: bool,
     pub ui_locale: CString,
     pub temporal_locale:
-        Option<interaction::adapter::temporal_input_locale::TemporalInputLocaleData>,
+        Option<interaction::default_actions_unit::temporal_input_locale::TemporalInputLocaleData>,
 }
 pub(crate) fn current() -> io::Result<InteractionTextSettings> {
     let ui_locale = platform_locale()?;

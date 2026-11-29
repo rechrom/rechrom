@@ -5,9 +5,9 @@
 use crate::editing_unit::frame_selection::{
     CompositionTextQuery as Query, CompositionTextResult as ResultValue, PageFrameSelection,
 };
-use crate::adapter::{
-    event::EventTargetResolver,
-    page_event_dispatcher::{DispatchEventResult, EventDispatcher},
+use crate::{
+    event_dispatch_unit::event::EventTargetResolver,
+    event_dispatch_unit::dispatcher::{DispatchEventResult, EventDispatcher},
 };
 use crate::{
     editing_owners::{PageEditingOwners, Selection, SelectionState},
@@ -399,7 +399,7 @@ struct PageCompositionSelection {
     interaction: Rc<RefCell<UserInteractionState>>,
     editor: Rc<PageEditingOwners>,
     frame: Option<Rc<PageFrameSelection>>,
-    input_frame: Option<Rc<crate::adapter::source_input_managers::PointerFrameInputState>>,
+    input_frame: Option<Rc<crate::event_handling_unit::source_input_managers::PointerFrameInputState>>,
 }
 impl PageCompositionSelection {
     fn Root(&self) -> Option<u64> {

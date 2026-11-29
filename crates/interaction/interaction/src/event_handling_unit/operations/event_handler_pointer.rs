@@ -13,10 +13,8 @@ use super::{EventDispatcher, PointerInputError};
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
     event_handling_unit::event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes},
-    adapter::{
-        page_pointer_hit_test::PagePointerGeometry,
-        source_input_managers::ResidentCursorOwners,
-    },
+    hit_testing_unit::pointer_hit_test::PagePointerGeometry,
+    event_handling_unit::source_input_managers::ResidentCursorOwners,
     core::input::{
         event_handler::{EventHandlerFrame, NodeRef},
         pointer_event_manager::PointerEventManager,

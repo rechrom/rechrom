@@ -2,7 +2,7 @@
 //! editing_utilities.cc:1750-1779; web_frame_widget_impl.cc:4164-4185.
 use super::*;
 use crate::editing_unit::frame_selection::{CompositionTextQuery, CompositionTextResult};
-use crate::adapter::page_event_dispatcher::EditorCommandError;
+use crate::event_dispatch_unit::dispatcher::EditorCommandError;
 use crate::editing_unit::input_method_controller::event_handler_text_input::{
     PageEventHandlerTextInput, TextInputError,
 };

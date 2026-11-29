@@ -7,7 +7,7 @@
 //! no dispatch traversal, DOM tree representation or copy of an Event.
 #![allow(non_snake_case, non_camel_case_types)]
 
-pub use super::page_event_dispatcher::editor_target_ranges::StaticRangeForInputEvent;
+pub use crate::event_dispatch_unit::dispatcher::editor_target_ranges::StaticRangeForInputEvent;
 
 use interaction_event_dispatch::core::dom::events::{
     event::{EventRef, EventTargetRef},
@@ -156,8 +156,8 @@ pub type GenericEventListenerDispatcher<'a, Document, MutationEmitter> = std::rc
 
 pub type EventListenerDispatcher<'a> = GenericEventListenerDispatcher<
     'a,
-    super::interaction_contract::InteractionDocument,
-    super::interaction_contract::InteractionDOMMutationEmitter,
+    crate::interaction_contract::InteractionDocument,
+    crate::interaction_contract::InteractionDOMMutationEmitter,
 >;
 
 /// Read-only projection of EventTarget's original listener map. The owner is

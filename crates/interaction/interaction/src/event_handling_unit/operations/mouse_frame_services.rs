@@ -1,8 +1,8 @@
 //! Source mouse press/release frame leaves. All retained state comes from
 //! EventHandler; this call-scoped adapter owns neither a node tree nor Layout.
 use super::*;
-use crate::adapter::{
-    page_pointer_hit_test::PagePointerGeometry, source_input_managers::ResidentCursorOwners,
+use crate::{
+    hit_testing_unit::pointer_hit_test::PagePointerGeometry, event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::mouse_event_manager::{MouseDragSourceResetPort, MouseEventManager};
 use interaction_focus::core::page::focus_controller::FocusDispatchScope;

@@ -6,9 +6,9 @@ pub(crate) use crate::editing_unit::editor_commands::{
 };
 pub use crate::event_handling_unit::operations::pointer_input::PointerInputError;
 use crate::event_handling_unit::operations::mouse_drag;
-pub(crate) use super::{
-    dom_event::{DomEventPaths, DomEventTargets},
-    event::EventTargetResolver,
+pub(crate) use crate::{
+    event_dispatch_unit::dom_event::{DomEventPaths, DomEventTargets},
+    event_dispatch_unit::event::EventTargetResolver,
 };
 use crate::input_event::{
     CompositionEvent as HostCompositionEvent, FocusEvent, FocusEventType, TextInputEvent,
@@ -98,7 +98,7 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
         }
     }
     fn StopNodeAutoscroll(&self, node: u64) {
-        crate::adapter::page_input_type::StopSelectControlAutoscroll(&self.Context(), node);
+        crate::default_actions_unit::input_type::StopSelectControlAutoscroll(&self.Context(), node);
     }
     // Source focus_controller.cc FocusHasChanged / DispatchEventsOnWindowAndFocusedElement:
     // the window gets DispatchEvent(*Event::Create(kFocus or kBlur)).
@@ -269,7 +269,7 @@ pub trait MouseFrameGeometry {
     /// origin is an unavailable capability, never a guessed last-event delta.
     fn NonLocatedContextMenuCoordinates(
         &self,
-    ) -> Option<super::page_nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates>;
+    ) -> Option<crate::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuFrameCoordinates>;
     fn NonLocatedRectFromRootFrame(
         &self,
         rect: foundation::gfx::Rect,
@@ -302,7 +302,7 @@ impl WheelHitDocumentFacts for PageWheelHitDocumentFacts<'_> {
 
 struct PageMouseViewGeometry {
     window: AbstractViewRef,
-    window_document: Rc<super::dom_event::WindowDocumentOwner>,
+    window_document: Rc<crate::event_dispatch_unit::dom_event::WindowDocumentOwner>,
     frame: MouseFrameGeometryRef,
 }
 
@@ -583,7 +583,7 @@ impl crate::core::input::mouse_event_manager::MouseRemovalNodeRelations
 /// alive.
 struct FrameDocumentObserver {
     targets: Rc<DomEventTargets>,
-    units: std::rc::Weak<super::interaction::FrameUnits>,
+    units: std::rc::Weak<crate::frame::FrameUnits>,
 }
 
 struct PageBoundaryAncestorChain(Vec<EventTargetRef>);
@@ -951,7 +951,7 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        super::interaction::Interaction::ForFrameUnits(units).RemoveFocusedElementOfSubtree(
+        crate::frame::Interaction::ForFrameUnits(units).RemoveFocusedElementOfSubtree(
             &self.targets.DocumentOwner(),
             node_id,
             among_children_only,
@@ -1050,7 +1050,7 @@ impl PageDispatchState {
     /// The frame's ◇ SynchronousMutationObserver for this Document.
     pub(crate) fn DocumentObserver(
         &self,
-        units: Rc<super::interaction::FrameUnits>,
+        units: Rc<crate::frame::FrameUnits>,
     ) -> Rc<dyn dom::node_removal_observer::DocumentNodeRemovalObserver> {
         Rc::new(FrameDocumentObserver {
             targets: self.targets.clone(),
@@ -1093,7 +1093,7 @@ impl FrameEventDispatcher {
     pub(crate) fn ForDocument(
         slot: &RefCell<Option<Rc<Self>>>,
         state: Rc<PageDispatchState>,
-        output: &super::interaction_contract::InteractionOutputEmitter,
+        output: &crate::interaction_contract::InteractionOutputEmitter,
         focus_services: Rc<interaction_focus::core::dom::document_focus::DocumentFocus>,
         frame_selection: Rc<crate::editing_unit::frame_selection::PageFrameSelection>,
     ) -> Rc<Self> {
@@ -1207,8 +1207,8 @@ impl<'listener, 'frame> DispatchTurn<'listener, 'frame> {
 // cpp: interaction/event_dispatcher.cc:10-20
 #[derive(Clone)]
 pub struct EventDispatcher<'listener, 'frame> {
-    /// The frame's persistent interaction state (`adapter::interaction::FrameUnits`).
-    pub(crate) units: Rc<super::interaction::FrameUnits>,
+    /// The frame's persistent interaction state (`frame::FrameUnits`).
+    pub(crate) units: Rc<crate::frame::FrameUnits>,
     pub(crate) frame: Rc<FrameEventDispatcher>,
     pub(crate) turn: Rc<DispatchTurn<'listener, 'frame>>,
 }
@@ -1730,7 +1730,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
 
     /// The frame's dispatcher `frame` lent to `turn`.
     pub(crate) fn ForTurn(
-        units: Rc<super::interaction::FrameUnits>,
+        units: Rc<crate::frame::FrameUnits>,
         frame: Rc<FrameEventDispatcher>,
         turn: Rc<DispatchTurn<'listener, 'frame>>,
     ) -> Self {
@@ -1745,10 +1745,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     {
         Some(self.units.editing.input_method_state.borrow().clone())
     }
-    pub(crate) fn InputFrame(&self) -> Option<Rc<super::source_input_managers::PointerFrameInputState>> {
+    pub(crate) fn InputFrame(&self) -> Option<Rc<crate::event_handling_unit::source_input_managers::PointerFrameInputState>> {
         Some(self.units.event_handling.source_input.pointer_frame.clone())
     }
-    pub(crate) fn EditorScroll(&self) -> Option<Rc<super::LocalFrameScrollOwners>> {
+    pub(crate) fn EditorScroll(&self) -> Option<Rc<crate::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners>> {
         self.units.scrolling.native_scroll.borrow().clone()
     }
     pub(crate) fn EventTiming(
@@ -1756,7 +1756,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     ) -> Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>> {
         self.units.event_dispatch.event_timing.borrow().clone()
     }
-    pub(crate) fn InteractionOutput(&self) -> &super::interaction_contract::InteractionOutputEmitter {
+    pub(crate) fn InteractionOutput(&self) -> &crate::interaction_contract::InteractionOutputEmitter {
         &self.units.emit
     }
     pub(crate) fn SetTextInputDefaultHandler(

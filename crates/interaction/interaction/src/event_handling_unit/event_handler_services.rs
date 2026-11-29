@@ -10,4 +10,4 @@ pub use crate::core::input::event_handler::{
 
 // The translated registry is an identity-only port; listener and path state
 // remain in the existing PageDispatchState, rather than another registry.
-impl EventHandlerRegistry for super::page_event_dispatcher::PageDispatchState {}
+impl EventHandlerRegistry for crate::event_dispatch_unit::dispatcher::PageDispatchState {}

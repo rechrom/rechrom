@@ -20,9 +20,9 @@ use super::super::*;
 use super::{Context, PageGestureHit, PointerBorrow, SelectionPorts};
 use crate::event_handling_unit::event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes};
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
-use crate::adapter::{
-    page_pointer_hit_test::PagePointerGeometry,
-    source_input_managers::ResidentCursorOwners,
+use crate::{
+    hit_testing_unit::pointer_hit_test::PagePointerGeometry,
+    event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::{
     event_handler::{

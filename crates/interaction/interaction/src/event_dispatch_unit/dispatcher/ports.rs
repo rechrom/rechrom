@@ -16,7 +16,7 @@
 
 use super::{DispatchEventResult, DispatchTurn, EventDispatcher as PageEventDispatcher};
 use crate::{
-    adapter::event::{EventProjection, EventTargetResolver},
+    event_dispatch_unit::event::{EventProjection, EventTargetResolver},
     event::{EventListenerInvocation, EventPhase},
     ownership::ReadNode,
     InteractionEffect, InteractionOutput,

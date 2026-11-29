@@ -11,7 +11,7 @@ use interaction::event_handling_unit::operations::gesture_input::{
 use interaction::popup_lifecycle::{
     InstallPopupLifecycleServices, PointerDomError, PopupLifecycleServices, PopupTask,
 };
-use interaction::adapter::page_event_handler_services::{
+use interaction::event_handling_unit::event_handler_services::{
     EventHandlerTaskRunner, EventHandlerTimerKind, EventHandlerTimerTask,
 };
 use std::time::{Duration, Instant};

@@ -529,7 +529,7 @@ impl interaction::editing_unit::frame_selection::PageFrameSelectionHost
     }
     fn InteractionTextSettings(
         &self,
-    ) -> Option<interaction::adapter::page_pointer_hit_test::InteractionTextSettings> {
+    ) -> Option<interaction::hit_testing_unit::pointer_hit_test::InteractionTextSettings> {
         let owners = self.Owners()?;
         let settings = owners.page.interaction_text_settings.borrow().clone();
         settings

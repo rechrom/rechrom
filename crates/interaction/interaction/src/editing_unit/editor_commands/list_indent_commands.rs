@@ -1,5 +1,5 @@
 //! EditorCommand execution into the live list/indent CompositeEditCommand.
-use crate::adapter::page_event_dispatcher::{EditorCommandError, EventDispatcher};
+use crate::event_dispatch_unit::dispatcher::{EditorCommandError, EventDispatcher};
 use interaction_editing::core::editing::commands::{
     editor_command_table::{EditingCommandType as C, EditorCommandSource},
     indent_outdent_command::{IndentOutdentCommand, IndentType},

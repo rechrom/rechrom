@@ -3,11 +3,11 @@
 //! live DOM identities and lends Layout/Paint for individual geometry queries.
 use super::*;
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
-use crate::adapter::{
-    page_pointer_hit_test::{
+use crate::{
+    hit_testing_unit::pointer_hit_test::{
         PagePointerGeometry, PointerAdjustmentDOMFacts, PointerGeometryError, PointerHit,
     },
-    source_input_managers::ResidentCursorOwners,
+    event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::{
     pointer_event_manager::{
@@ -322,7 +322,7 @@ impl PointerEventDOMPort for PagePointerContext<'_, '_, '_> {
         .and_then(|hit| self.Target(hit).target_element)
     }
     fn NodeEventContexts(&self, event: &EventRef) -> Rc<dyn pointer::PointerNodeEventContexts> {
-        crate::adapter::dom_event::PointerNodeEventContexts(event)
+        crate::event_dispatch_unit::dom_event::PointerNodeEventContexts(event)
     }
     fn AppendTouchIdForCanceledPointerDown(&self, frame: &Rc<()>, id: u32) {
         if Rc::ptr_eq(frame, &self.owners.pointer_frame.identity) {

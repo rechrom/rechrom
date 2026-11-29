@@ -33,12 +33,12 @@ use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEve
 use interaction_scrolling::core::input::scroll_manager::ScrollEffectEmitter;
 use interaction_scrolling::core::input::scroll_manager::{ScrollManager, ScrollNodeRef};
 
-use crate::adapter::{
-    dom_event::DomEventTargets,
-    event::EventTargetResolver,
+use crate::{
+    event_dispatch_unit::dom_event::DomEventTargets,
+    event_dispatch_unit::event::EventTargetResolver,
     interaction_contract::{InteractionDocument, ReadNode},
-    page_event_dispatcher::{DispatchEventResult as PageDispatchEventResult, EventDispatcher},
-    LocalFrameScrollOwners,
+    event_dispatch_unit::dispatcher::{DispatchEventResult as PageDispatchEventResult, EventDispatcher},
+    scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners,
 };
 use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
 use crate::core::input::keyboard_event_manager::{
@@ -600,7 +600,7 @@ type PendingEditCommands = Rc<
 /// KeyboardEventManager.
 pub struct PageKeyboardEventManagerOperations {
     identity: Rc<()>,
-    owners: crate::adapter::source_input_managers::ResidentCursorOwners,
+    owners: crate::event_handling_unit::source_input_managers::ResidentCursorOwners,
     edit_commands: PendingEditCommands,
     error: Rc<RefCell<Option<&'static str>>>,
 }
@@ -625,7 +625,7 @@ impl Drop for PendingEditCommandsScope<'_> {
 impl PageKeyboardEventManagerOperations {
     pub(crate) fn new(
         identity: Rc<()>,
-        owners: &crate::adapter::source_input_managers::ResidentCursorOwners,
+        owners: &crate::event_handling_unit::source_input_managers::ResidentCursorOwners,
     ) -> Self {
         Self {
             identity,

@@ -34,13 +34,13 @@ use interaction_input::public::common::input::web_pointer_event::TouchState;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 use interaction_input::public::common::input::web_pointer_properties::PointerType;
 
-use crate::adapter::event::{EventProjection, EventTargetResolver};
+use crate::event_dispatch_unit::event::{EventProjection, EventTargetResolver};
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
 use crate::input_event::{
     CompositionEvent, ConvertedWebInputEvent, FocusEvent, InputEvent, TextInputEvent,
     WebInputConversionError, WheelEvent,
 };
-use crate::adapter::interaction_contract::{InteractionOutputEmitter, InteractionResult, InteractionState};
+use crate::interaction_contract::{InteractionOutputEmitter, InteractionResult, InteractionState};
 use crate::core::frame::web_frame_widget_impl::FocusedPluginKeyboardState;
 use crate::core::input::event_handler::{EventHandler, EventHandlerTurn};
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;

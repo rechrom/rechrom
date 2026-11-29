@@ -6,8 +6,8 @@ use interaction_editing::core::editing::editing_position_context::{
     SelectionGeometryResult as Value,
 };
 use crate::editing_unit::frame_selection::PageFrameSelection;
-use crate::adapter::{
-    page_pointer_hit_test::{InteractionTextSettings, PagePointerGeometry, PointerHitResult},
+use crate::{
+    hit_testing_unit::pointer_hit_test::{InteractionTextSettings, PagePointerGeometry, PointerHitResult},
 };
 use interaction_editing::core::editing::{
     gesture_selection::{
@@ -132,7 +132,7 @@ impl FlatSelection for GestureFlatSelection {
 pub enum GestureSelectionError {
     MissingTextSettings,
     UnavailableGeometry,
-    Geometry(crate::adapter::page_pointer_hit_test::PointerGeometryError),
+    Geometry(crate::hit_testing_unit::pointer_hit_test::PointerGeometryError),
 }
 
 /// FrameSelection::Contains uses the existing SelectionEditor endpoints and

@@ -194,7 +194,7 @@ pub enum UserEvent {
     PageError(crate::page_error::PageError),
     CursorChanged(interaction::Cursor),
     CaretChanged(Option<browser::page::CaretRect>),
-    TextInputStateChanged(Option<interaction::adapter::interaction::TextInputState>),
+    TextInputStateChanged(Option<interaction::frame::TextInputState>),
 }
 /// Opaque application routing key carried by a generic event-loop wake.
 /// The scheduler never interprets this value or learns which engine emitted it.

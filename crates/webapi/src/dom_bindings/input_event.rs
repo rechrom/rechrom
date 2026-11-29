@@ -165,7 +165,7 @@ impl DOMJavaScriptBindings {
                     offset: *end_offset as usize,
                 },
             };
-            let range = match interaction::adapter::event::StaticRangeForInputEvent(
+            let range = match interaction::event_dispatch_unit::event::StaticRangeForInputEvent(
                 self.document.clone(),
                 snapshot,
             ) {

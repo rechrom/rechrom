@@ -307,7 +307,7 @@ impl LocalFrameDomain {
             })
             .ok_or_else(|| io::Error::other("child frame owner has no LayoutObject"))?;
         if let Some(interaction) = self.FocusInteraction(token) {
-            interaction::adapter::page_form_validation::RefreshControlValidity(
+            interaction::default_actions_unit::form_validation::RefreshControlValidity(
                 &runtime.document.Handle(),
                 &interaction.FormControlState(),
             )
@@ -917,7 +917,7 @@ pub(super) struct FrameInteraction {
     pub(super) engine: interaction::Interaction<'static>,
     pub(super) pending_submissions:
         Rc<RefCell<std::collections::VecDeque<interaction::PreparedFormSubmission>>>,
-    pub(super) controller: Rc<interaction::adapter::page_form_controller::PageFormController>,
+    pub(super) controller: Rc<interaction::default_actions_unit::form_controller::PageFormController>,
 }
 impl LocalFrameRuntime {
     pub(super) fn InstallFrameInteraction(self: &Rc<Self>, frame: &Rc<LocalFrame>) {
@@ -1023,7 +1023,7 @@ impl LocalFrameRuntime {
                 }
             })
         ));
-        let controller = interaction::adapter::page_form_controller::PageFormController::Install(
+        let controller = interaction::default_actions_unit::form_controller::PageFormController::Install(
             self.document.Handle(),
             engine.clone(),
         );
