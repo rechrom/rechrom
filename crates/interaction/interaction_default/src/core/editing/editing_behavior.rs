@@ -4,7 +4,7 @@
 //! Source: core/editing/editing_behavior.cc:48-337. Native key bindings and
 //! writing-mode arrow transposition use the source platform branches.
 use foundation::{LogicalToPhysical, TextDirection, WritingDirectionMode, WritingMode};
-use interaction_dispatch::core::events::keyboard_event::KeyboardEvent;
+use interaction_event_dispatch::core::events::keyboard_event::KeyboardEvent;
 use interaction_input::public::common::input::web_input_event::{Type, WebInputEvent};
 
 /// Canonical EditorCommand identity; Browser does not reinterpret command names.

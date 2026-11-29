@@ -2155,10 +2155,10 @@ dependencies = [
  "html",
  "image_resource",
  "interaction_default",
- "interaction_dispatch",
- "interaction_hit_test",
+ "interaction_event_dispatch",
+ "interaction_hit_testing",
  "interaction_input",
- "interaction_scroll",
+ "interaction_scrolling",
  "layout",
  "layout_style",
  "navigation_history",
@@ -2174,7 +2174,7 @@ dependencies = [
  "foundation",
  "icu_bidi",
  "image_resource",
- "interaction_dispatch",
+ "interaction_event_dispatch",
  "interaction_input",
  "intersection_observer",
  "layout_geometry",
@@ -2185,7 +2185,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "interaction_dispatch"
+name = "interaction_event_dispatch"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
@@ -2197,7 +2197,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "interaction_hit_test"
+name = "interaction_hit_testing"
 version = "0.0.1"
 dependencies = [
  "foundation",
@@ -2217,12 +2217,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "interaction_scroll"
+name = "interaction_scrolling"
 version = "0.0.1"
 dependencies = [
  "foundation",
- "interaction_dispatch",
- "interaction_hit_test",
+ "interaction_event_dispatch",
+ "interaction_hit_testing",
  "interaction_input",
  "scroll_animation",
  "scroll_snap",

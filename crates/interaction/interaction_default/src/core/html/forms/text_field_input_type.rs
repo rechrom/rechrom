@@ -7,7 +7,7 @@
 
 use super::input_type::{Type, ValueMode};
 use super::text_control_element::{TextControlSetValueSelection, TextFieldEventBehavior};
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::rc::Rc;
 
 pub type TextString = Vec<u16>;

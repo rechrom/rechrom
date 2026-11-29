@@ -35,7 +35,7 @@ use super::input_type::{TextFieldEventBehavior, ValueMode};
 use super::step_range::{
     AnyStepHandling, Decimal, NumberTypeParser, StepDescription, StepRange, StepValueShouldBe,
 };
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

@@ -4,7 +4,7 @@
 // The retained Node and Frame owners supply effects; this method retains the
 // source event and owns only the source's default-handler ordering.
 
-use interaction_dispatch::core::dom::events::{
+use interaction_event_dispatch::core::dom::events::{
     event::{EventRef, EventTargetRef},
     event_dispatch_result::DispatchEventResult,
 };
@@ -64,13 +64,13 @@ impl Node {
     // and dispatches this same UIEvent through the existing scoped queue.
     pub fn CreateDOMActivateEvent(
         underlying: &EventRef,
-        view: Option<interaction_dispatch::core::events::ui_event::AbstractViewRef>,
+        view: Option<interaction_event_dispatch::core::events::ui_event::AbstractViewRef>,
         detail: i32,
-        clock: &dyn interaction_dispatch::core::dom::events::event::EventClock,
+        clock: &dyn interaction_event_dispatch::core::dom::events::event::EventClock,
         is_connected: bool,
         bubbles_inheritance: bool,
     ) -> EventRef {
-        use interaction_dispatch::core::{
+        use interaction_event_dispatch::core::{
             dom::events::event::EventInterface, events::ui_event::UIEvent,
         };
         let (bubbles, composed) = {

@@ -4,7 +4,7 @@
 //! state and presentation queues; it does not rescan DOM or Layout.
 use super::{paint_timing_record::*, soft_navigation_heuristics::SoftNavigationHeuristics};
 use foundation::gfx;
-use interaction_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_input::base::time::time::TimeTicks;
 use std::{
     cell::{Cell, RefCell},

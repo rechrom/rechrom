@@ -56,12 +56,12 @@ pub struct CloseWatcher;
 pub struct NativeCloseWatcher {
     pub watcher: CloseWatcherId,
     pub host_id: u64,
-    pub target: std::rc::Rc<interaction_dispatch::core::dom::events::event_target::EventTarget>,
+    pub target: std::rc::Rc<interaction_event_dispatch::core::dom::events::event_target::EventTarget>,
     pub abort_handle:
         std::cell::RefCell<Option<std::rc::Rc<crate::core::dom::abort_signal::AlgorithmHandle>>>,
     pub did_destroy: std::cell::RefCell<Option<std::rc::Rc<dyn Fn()>>>,
 }
-impl interaction_dispatch::bindings::script_invocation::ScriptNativeObject for NativeCloseWatcher {
+impl interaction_event_dispatch::bindings::script_invocation::ScriptNativeObject for NativeCloseWatcher {
     fn AsAny(&self) -> &dyn std::any::Any {
         self
     }
@@ -70,14 +70,14 @@ impl interaction_dispatch::bindings::script_invocation::ScriptNativeObject for N
     }
     fn EventTarget(
         &self,
-    ) -> Option<std::rc::Rc<interaction_dispatch::core::dom::events::event_target::EventTarget>>
+    ) -> Option<std::rc::Rc<interaction_event_dispatch::core::dom::events::event_target::EventTarget>>
     {
         Some(self.target.clone())
     }
     fn VisitNativeObjects(
         &self,
         visit: &mut dyn FnMut(
-            std::rc::Rc<dyn interaction_dispatch::bindings::script_invocation::ScriptNativeObject>,
+            std::rc::Rc<dyn interaction_event_dispatch::bindings::script_invocation::ScriptNativeObject>,
         ),
     ) {
         if let Some(handle) = self.abort_handle.borrow().clone() {

@@ -13,7 +13,7 @@
 // synchronous reentry; they never retain a projected shadow tree.
 
 use crate::public::web::web_autofill_state::WebAutofillState;
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::rc::Rc;
 
 // Source: text_control_inner_elements.cc:227-228,266-268;

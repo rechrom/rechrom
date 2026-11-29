@@ -1,7 +1,7 @@
 //! Chromium largest_contentful_paint.h:18-70; .cc:15-78.
 use super::paint_timing_record::DOMPaintTimingInfo;
 use foundation::AtomicString;
-use interaction_dispatch::core::dom::events::event::{EventTarget, EventTargetRef};
+use interaction_event_dispatch::core::dom::events::event::{EventTarget, EventTargetRef};
 use std::rc::{Rc, Weak};
 pub trait LargestContentfulPaintElementFacts {
     fn IsConnected(&self, element: &EventTargetRef) -> bool;

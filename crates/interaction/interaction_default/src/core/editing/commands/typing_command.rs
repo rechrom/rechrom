@@ -5,7 +5,7 @@ use super::{
     composite_edit_command::CompositeEditCommand, edit_command::PasswordEchoBehavior,
     undo_step::UndoStep,
 };
-use interaction_dispatch::core::events::input_event::InputType;
+use interaction_event_dispatch::core::events::input_event::InputType;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -547,7 +547,7 @@ use crate::core::editing::{
     visible_units::EditingBoundaryCrossingRule as Rule,
     visible_units_commands::{self, CommandPositionContext},
 };
-use interaction_dispatch::core::events::input_event::InputType as I;
+use interaction_event_dispatch::core::events::input_event::InputType as I;
 type GeoNode<C, S> = <<C as TypingDeletionGeometryContext<S>>::Geometry as PositionTree>::Node;
 
 /// Read-only source geometry, borrowed only during one synchronous query.

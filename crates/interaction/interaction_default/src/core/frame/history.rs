@@ -6,7 +6,7 @@ use crate::core::{
         FrameLoadType, NavigateEventDispatchParams, NavigateEventType,
     },
 };
-use interaction_dispatch::bindings::script_invocation::{
+use interaction_event_dispatch::bindings::script_invocation::{
     ScriptInvocation, ScriptNativeObject, Value,
 };
 use navigation_history::{HistoryItemOwner, ScrollRestorationType, SerializedScriptValue};

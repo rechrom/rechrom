@@ -2,7 +2,7 @@
 // Source: core/dom/abort_signal_registry.h:25-65; .cc:20-99.
 use super::abort_signal::{AbortSignal, AlgorithmHandle};
 use crate::bindings::core::v8::script_promise::ScriptNativeObject;
-use interaction_dispatch::core::dom::events::event_listener::EventListener;
+use interaction_event_dispatch::core::dom::events::event_listener::EventListener;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

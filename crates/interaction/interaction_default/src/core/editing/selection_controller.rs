@@ -11,7 +11,7 @@ use super::{
     set_selection_options::{CursorAlignOnScroll, SetSelectionOptions},
     text_granularity::TextGranularity,
 };
-use interaction_dispatch::{
+use interaction_event_dispatch::{
     core::dom::events::{event::EventTargetRef, event_dispatch_result::DispatchEventResult},
     public::platform::web_input_event_result::WebInputEventResult,
 };

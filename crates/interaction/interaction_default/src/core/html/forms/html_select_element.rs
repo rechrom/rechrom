@@ -34,7 +34,7 @@
 use super::select_type::{SelectBehavior, SelectEnvironment, SelectEvent};
 use super::type_ahead::{kCycleFirstChar, kMatchPrefix, TypeAhead, TypeAheadDataSource};
 use crate::core::dom::element::CommandEventType;
-use interaction_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
+use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 use std::rc::Rc;
 
 // Source html_select_element.cc:1860-1924. Base virtual calls borrow the
@@ -128,12 +128,12 @@ pub trait SelectElement: SelectOptionCollection {
     fn FocusFromUserGesture(&self);
     fn DispatchAccessKeySimulatedClick(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     );
     fn OwnsOption(&self, option: &OptionRef) -> bool;
     fn AccessKeyEventQueueScope(
         &self,
-    ) -> interaction_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'_>;
+    ) -> interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'_>;
     fn AccessKeySelectBehavior(&self) -> Rc<dyn SelectBehavior>;
     fn IsMultiple(&self) -> bool;
     fn IsRequired(&self) -> bool;
@@ -236,7 +236,7 @@ impl HTMLSelectElement {
     // Source: html_select_element.cc:551-555.
     pub fn AccessKeyAction(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     ) {
         self.owner.FocusFromUserGesture();
         self.owner.DispatchAccessKeySimulatedClick(scope);
@@ -244,7 +244,7 @@ impl HTMLSelectElement {
     // Source: html_select_element.cc:1512-1541. Re-read the SelectType after
     // focus/simulated-click reentry, exactly at each original virtual call.
     pub fn SelectOptionByAccessKey(&self, option: Option<OptionRef>) {
-        use interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
+        use interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
         if !self.owner.IsFocused() {
             self.AccessKeyAction(SimulatedClickCreationScope::kFromUserAgent);
         }

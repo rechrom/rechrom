@@ -66,7 +66,7 @@ pub trait ButtonFormActivationOperations<F> {
 }
 pub(super) struct SourceButtonFormActivation<'a> {
     pub element: &'a ButtonInputElementRef,
-    pub event: &'a interaction_dispatch::core::dom::events::event::EventRef,
+    pub event: &'a interaction_event_dispatch::core::dom::events::event::EventRef,
 }
 impl ButtonFormActivationOperations<Rc<HTMLFormElement>> for SourceButtonFormActivation<'_> {
     fn Form(&self) -> Option<Rc<HTMLFormElement>> {

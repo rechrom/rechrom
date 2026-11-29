@@ -8,7 +8,7 @@ use crate::bindings::core::v8::script_promise::ScriptInvocation;
 use crate::core::loader::navigation_policy::{
     NavigationEventModifiers, NavigationPolicy, NavigationPolicyFromEvent,
 };
-use interaction_dispatch::core::{
+use interaction_event_dispatch::core::{
     dom::events::event::{EventRef, EventTargetRef},
     events::keyboard_event::KeyboardEvent,
 };

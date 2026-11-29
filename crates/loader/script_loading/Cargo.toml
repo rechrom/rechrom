@@ -10,7 +10,7 @@ cssom = { path = "../../cssom" }
 document_loader = { path = "../document_loader" }
 dom = { path = "../../dom" }
 html = { path = "../../document/html" }
-interaction = { path = "../../interaction" }
+interaction = { path = "../../interaction/interaction" }
 javascript = { path = "../../javascript" }
 resource = { path = "../resource" }
 style = { path = "../../style/style" }

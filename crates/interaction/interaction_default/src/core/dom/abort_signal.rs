@@ -4,7 +4,7 @@
 // insertion order. No binding-side aborted flag or algorithm snapshot owner.
 use super::abort_signal_registry::AbortSignalRegistry;
 use crate::bindings::core::v8::script_promise::{ScriptInvocation, ScriptNativeObject, Value};
-use interaction_dispatch::core::dom::events::{
+use interaction_event_dispatch::core::dom::events::{
     event::{Event, EventClock, EventRef, EventTargetRef},
     event_target::EventTarget,
 };
@@ -32,7 +32,7 @@ pub trait AbortSignalInvocation {
     fn KeepAlive(&self, values: &[Value]) -> Box<dyn std::any::Any>;
     fn EventListenerInvoker(
         &self,
-    ) -> &dyn interaction_dispatch::core::dom::events::event_target::ScopedEventListenerInvoker;
+    ) -> &dyn interaction_event_dispatch::core::dom::events::event_target::ScopedEventListenerInvoker;
 }
 pub trait AbortSignalTimeoutTask {
     fn Run(&self, invocation: &dyn AbortSignalInvocation);
@@ -54,7 +54,7 @@ impl AbortSignalInvocation for ScriptAbortInvocation<'_> {
     }
     fn EventListenerInvoker(
         &self,
-    ) -> &dyn interaction_dispatch::core::dom::events::event_target::ScopedEventListenerInvoker
+    ) -> &dyn interaction_event_dispatch::core::dom::events::event_target::ScopedEventListenerInvoker
     {
         self.0.EventListenerInvoker()
     }
@@ -109,7 +109,7 @@ impl ScriptNativeObject for AlgorithmHandle {
         self.algorithm.VisitNativeObjects(visit);
     }
 }
-impl interaction_dispatch::core::dom::events::add_event_listener_options_resolved::AbortAlgorithmHandle for AlgorithmHandle {}
+impl interaction_event_dispatch::core::dom::events::add_event_listener_options_resolved::AbortAlgorithmHandle for AlgorithmHandle {}
 pub struct AbortSignal {
     self_: Weak<Self>,
     pub target: Rc<EventTarget>,
@@ -414,14 +414,14 @@ impl AbortSignalTimeoutTask for TimeoutTask {
         self.0.SignalAbort(invocation, reason);
     }
 }
-impl interaction_dispatch::core::dom::events::add_event_listener_options_resolved::AbortSignal
+impl interaction_event_dispatch::core::dom::events::add_event_listener_options_resolved::AbortSignal
     for AbortSignal
 {
     fn aborted(&self) -> bool {
         self.Aborted()
     }
-    fn AddAlgorithm(&self,callback:Box<dyn FnOnce()>)->Option<Rc<dyn interaction_dispatch::core::dom::events::add_event_listener_options_resolved::AbortAlgorithmHandle>>{
-        self.AddScopedAlgorithm(Rc::new(OnceAlgorithm(RefCell::new(Some(callback))))).map(|h|h as Rc<dyn interaction_dispatch::core::dom::events::add_event_listener_options_resolved::AbortAlgorithmHandle>)
+    fn AddAlgorithm(&self,callback:Box<dyn FnOnce()>)->Option<Rc<dyn interaction_event_dispatch::core::dom::events::add_event_listener_options_resolved::AbortAlgorithmHandle>>{
+        self.AddScopedAlgorithm(Rc::new(OnceAlgorithm(RefCell::new(Some(callback))))).map(|h|h as Rc<dyn interaction_event_dispatch::core::dom::events::add_event_listener_options_resolved::AbortAlgorithmHandle>)
     }
 }
 

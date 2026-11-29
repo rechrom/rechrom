@@ -29,12 +29,12 @@
 // the form, its live listed-elements collection, controls and attribute values.
 
 use crate::core::loader::form_submission::FormSubmissionAttributes;
-use interaction_dispatch::core::dom::events::event::{
+use interaction_event_dispatch::core::dom::events::event::{
     EventRef, EventTargetKind, EventTargetRef, PhaseType,
 };
-use interaction_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
-use interaction_dispatch::core::dom::events::event_path::LocalEventDispatch;
-use interaction_dispatch::core::fileapi::{form_data::FormData, form_data_object::FormDataObject};
+use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
+use interaction_event_dispatch::core::dom::events::event_path::LocalEventDispatch;
+use interaction_event_dispatch::core::fileapi::{form_data::FormData, form_data_object::FormDataObject};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -676,9 +676,9 @@ impl HTMLFormElement {
         scope: &FormDispatchScope<'_>,
     ) -> Result<
         Rc<FormDataObject>,
-        interaction_dispatch::core::fileapi::form_data_object::FormDataConstructionError,
+        interaction_event_dispatch::core::fileapi::form_data_object::FormDataConstructionError,
     > {
-        use interaction_dispatch::core::fileapi::form_data_object::FormDataConstructionError as E;
+        use interaction_event_dispatch::core::fileapi::form_data_object::FormDataConstructionError as E;
         if let Some(control) = &submitter {
             if !control.IsNativeFormControl() || !control.CanBeSuccessfulSubmitButton() {
                 return Err(E::TypeError(

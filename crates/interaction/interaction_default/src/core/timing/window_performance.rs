@@ -10,7 +10,7 @@ use super::{
     },
     responsiveness_metrics::{ResponsivenessMetrics, UserInteractionMetric},
 };
-use interaction_dispatch::core::{
+use interaction_event_dispatch::core::{
     dom::events::event::{EventClock, EventRef},
     events::{keyboard_event::KeyboardEvent, pointer_event::PointerEvent},
 };
@@ -628,7 +628,7 @@ impl WindowPerformance {
         load_time: TimeTicks,
         id: foundation::AtomicString,
         url: String,
-        element: Option<interaction_dispatch::core::dom::events::event::EventTargetRef>,
+        element: Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef>,
     ) {
         let start_time = info.presentation_time;
         let entry = super::largest_contentful_paint::LargestContentfulPaint::new(
@@ -670,7 +670,7 @@ impl WindowPerformance {
 
 // Event::timeStamp, event.cc:376-394, uses this same Window's performance
 // time origin and TimeClamper; bindings never manufacture a second clock.
-impl interaction_dispatch::core::dom::events::event::EventTimeStampContext for WindowPerformance {
+impl interaction_event_dispatch::core::dom::events::event::EventTimeStampContext for WindowPerformance {
     fn WindowTimeStamp(&self, timestamp: TimeTicks) -> Option<f64> {
         Some(self.MonotonicTimeToDOMHighResTimeStamp(timestamp))
     }

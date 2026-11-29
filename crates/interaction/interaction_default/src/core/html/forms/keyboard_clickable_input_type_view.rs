@@ -34,7 +34,7 @@
 
 use super::input_type::InputElementRef;
 use super::input_type_view::InputTypeView;
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::ops::Deref;
 
 pub trait KeyboardClickableOperations {

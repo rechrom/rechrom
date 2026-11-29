@@ -35,7 +35,7 @@ use super::base_button_input_type::{
     BaseButtonInputType, ButtonFormData, ButtonInputElementRef, ButtonStyleAdjustment,
 };
 use super::input_type::Type;
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::ops::Deref;
 use std::rc::Rc;
 // Source: submit_input_type.h:38-56.

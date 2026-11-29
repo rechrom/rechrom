@@ -71,7 +71,7 @@ pub trait FocusEventDispatch {
 #[derive(Clone, Copy, Default)]
 pub struct FocusDispatchScope<'a> {
     pub local_events:
-        Option<&'a dyn interaction_dispatch::core::dom::events::event_path::LocalEventDispatch>,
+        Option<&'a dyn interaction_event_dispatch::core::dom::events::event_path::LocalEventDispatch>,
     pub focus_events: Option<&'a dyn FocusEventDispatch>,
 }
 
@@ -725,7 +725,7 @@ impl FocusController {
         direction: FocusType,
         initial_focus: bool,
         source_capabilities: Option<
-            interaction_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef,
+            interaction_event_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef,
         >,
     ) -> bool {
         self.AdvanceFocusWithScope(
@@ -741,7 +741,7 @@ impl FocusController {
         direction: FocusType,
         initial_focus: bool,
         source_capabilities: Option<
-            interaction_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef,
+            interaction_event_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef,
         >,
         scope: &FocusDispatchScope<'_>,
     ) -> bool {

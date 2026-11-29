@@ -3,7 +3,7 @@
 //! weak Node and native Layout identity, never a DOM/Layout geometry copy.
 use super::soft_navigation_context::SoftNavigationContext;
 use foundation::gfx;
-use interaction_dispatch::core::dom::events::event::{EventTarget, EventTargetRef};
+use interaction_event_dispatch::core::dom::events::event::{EventTarget, EventTargetRef};
 use interaction_input::base::time::time::TimeTicks;
 use std::{
     cell::{Cell, RefCell},

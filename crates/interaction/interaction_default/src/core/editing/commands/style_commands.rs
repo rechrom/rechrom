@@ -13,7 +13,7 @@ use super::{
 };
 use crate::core::editing::{position::Position, text_offset_mapping::NextNode};
 use foundation::{CSSPropertyID as P, CSSValueID as V};
-use interaction_dispatch::core::events::input_event::InputType as I;
+use interaction_event_dispatch::core::events::input_event::InputType as I;
 
 /// Read leaves borrow the same computed declarations and typing style as ApplyStyle.
 pub trait StyleCommandQueryContext {

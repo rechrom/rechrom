@@ -17,7 +17,7 @@ use crate::core::navigation_api::navigation_api::NavigationType;
 use foundation::task_attribution::{
     TaskAttributionInfo, TaskAttributionTracker, TaskScope, TaskScopeType,
 };
-use interaction_dispatch::core::dom::events::event::EventClock;
+use interaction_event_dispatch::core::dom::events::event::EventClock;
 use interaction_input::base::time::time::TimeTicks;
 use navigation_history::FrameLoadType;
 use std::{
@@ -106,7 +106,7 @@ pub enum SoftNavigationEffect {
 pub struct SoftNavigationDOMModification {
     pub attributed: bool,
     pub mark_layout_context_changed:
-        Option<interaction_dispatch::core::dom::events::event::EventTargetRef>,
+        Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef>,
 }
 
 pub struct SoftNavigationHeuristics {
@@ -303,9 +303,9 @@ impl SoftNavigationHeuristics {
     /// actual text/UA-shadow facts; return is exact Layout invalidation node.
     pub fn ModifiedDOM(
         &self,
-        node: interaction_dispatch::core::dom::events::event::EventTargetRef,
+        node: interaction_event_dispatch::core::dom::events::event::EventTargetRef,
         text_type: bool,
-        ua_shadow_host: Option<interaction_dispatch::core::dom::events::event::EventTargetRef>,
+        ua_shadow_host: Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef>,
     ) -> SoftNavigationDOMModification {
         assert!(self.frame.HasFrame());
         let Some(context) = self.GetSoftNavigationContextForCurrentTask() else {

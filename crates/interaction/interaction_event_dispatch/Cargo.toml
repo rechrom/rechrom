@@ -1,0 +1,13 @@
+[package]
+name = "interaction_event_dispatch"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+base64 = "0.22"
+navigation_history = { path = "../../document/navigation_history" }
+fileapi = { path = "../../webapi/fileapi" }
+foundation = { path = "../../foundation" }
+interaction_input = { path = "../interaction_input" }
+url = "2"

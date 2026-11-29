@@ -2,7 +2,7 @@
 // Chromium: core/editing/commands/undo_step.cc:30-169; undo_step.h:57-127.
 use super::simple_edit_commands::SimpleEditCommand;
 use crate::core::editing::set_selection_options::SetSelectionOptions;
-use interaction_dispatch::core::{
+use interaction_event_dispatch::core::{
     dom::events::scoped_event_queue::EventQueueScope, events::input_event::InputType,
 };
 use std::{

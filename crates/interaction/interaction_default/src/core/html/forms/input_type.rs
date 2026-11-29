@@ -39,8 +39,8 @@
 pub use super::text_control_element::{TextControlSetValueSelection, TextFieldEventBehavior};
 pub use crate::core::dom::element::{BaseAppearanceValue, UpdateBehavior};
 use crate::public::mojom::forms::form_control_type::FormControlType;
-use interaction_dispatch::core::dom::events::event::EventRef;
-use interaction_dispatch::core::dom::events::event_dispatcher::EventDispatchHandlingState;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event_dispatcher::EventDispatchHandlingState;
 use std::rc::Rc;
 
 // Source: input_type.h:61-98. Numeric identity follows
@@ -119,7 +119,7 @@ pub trait InputElement {
     fn FocusForAccessKey(&self);
     fn DispatchAccessKeySimulatedClick(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     );
 }
 
@@ -271,7 +271,7 @@ pub trait InputFormDataOperations {
     }
     fn FilesForFormData(
         &self,
-    ) -> Option<Rc<interaction_dispatch::core::fileapi::file_list::FileList>> {
+    ) -> Option<Rc<interaction_event_dispatch::core::fileapi::file_list::FileList>> {
         None
     }
     fn ImageCoordinatesForFormData(&self) -> Option<(i32, i32)> {
@@ -334,7 +334,7 @@ impl InputType {
         checked: bool,
         activated: bool,
         direction: Option<(Rc<[u16]>, Rc<[u16]>)>,
-        data: &mut interaction_dispatch::core::fileapi::form_data::FormData,
+        data: &mut interaction_event_dispatch::core::fileapi::form_data::FormData,
     ) -> Result<(), FormDataAppendAdmission> {
         if input_type == Type::kImage {
             return super::image_input_type::ImageInputType::AppendWithOperations(
@@ -684,9 +684,9 @@ pub fn InRangeChanged(input_type: Type, observer: &dyn InputRangePseudoObserver)
     }
 }
 
-impl InputTypeFormData for interaction_dispatch::core::fileapi::form_data::FormData {
+impl InputTypeFormData for interaction_event_dispatch::core::fileapi::form_data::FormData {
     fn AppendFromElement(&mut self, name: Rc<[u16]>, value: Rc<[u16]>) {
-        interaction_dispatch::core::fileapi::form_data::FormData::AppendFromElement(
+        interaction_event_dispatch::core::fileapi::form_data::FormData::AppendFromElement(
             self, &name, &value,
         );
     }
@@ -711,7 +711,7 @@ pub fn FindStepBase<D: super::step_range::Decimal>(
 // A source scoped-event guard owns its real queue drain; the marker carries
 // that existing RAII lifetime across the independent default-action boundary.
 impl<'a> EventQueueScope
-    for interaction_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'a>
+    for interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope<'a>
 {
 }
 

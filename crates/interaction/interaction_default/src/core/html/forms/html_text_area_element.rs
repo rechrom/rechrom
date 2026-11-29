@@ -16,7 +16,7 @@ use super::{
 use crate::core::dom::element::SelectionBehaviorOnFocus;
 use crate::platform::wtf::text::line_ending::NormalizeLineEndingsToLf;
 use crate::public::web::web_autofill_state::WebAutofillState;
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::rc::Rc;
 
 pub trait TextAreaFormDataOperations {
@@ -560,7 +560,7 @@ impl super::text_control_element::TextControlFocusEventOperations for HTMLTextAr
     }
     fn HandleFocusEvent(
         &self,
-        old: Option<interaction_dispatch::core::dom::events::event::EventTargetRef>,
+        old: Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef>,
         focus_type: foundation::FocusType,
     ) {
         TextControlElement::BaseHandleFocusEvent(old, focus_type);

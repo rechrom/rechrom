@@ -31,7 +31,7 @@ document = { path = "../document" }
 loader = { path = "../loader/loader" }
 resource = { path = "../loader/resource" }
 decode = { path = "../loader/decode" }
-interaction = { path = "../interaction" }
+interaction = { path = "../interaction/interaction" }
 page_mutation = { path = "../page_mutation" }
 cssom = { path = "../cssom" }
 dom = { path = "../dom" }

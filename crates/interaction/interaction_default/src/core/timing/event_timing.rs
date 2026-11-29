@@ -4,7 +4,7 @@ use super::{
     performance_timeline_entry_id_generator::PerformanceTimelineEntryIdInfo,
     window_performance::WindowPerformance,
 };
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::rc::Rc;
 /// Stack scope retains its original WindowPerformance even if dispatch removes
 /// the frame or installs another Document/Window.

@@ -34,8 +34,8 @@
 // Source: third_party/blink/renderer/core/html/forms/input_type_view.cc:46-50,57-65,73-77,110-112,122,192-197,254-257
 
 use super::input_type::{CheckableActivationState, InputElementRef};
-use interaction_dispatch::core::dom::events::event::EventRef;
-use interaction_dispatch::core::dom::events::event_dispatcher::EventDispatchHandlingState;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event_dispatcher::EventDispatchHandlingState;
 
 // Source: input_type_view.h:65-72; input_type_view.cc:254-257.
 // Retained Rc holds exactly the source's checked_radio_button Member owner.
@@ -159,7 +159,7 @@ impl InputTypeView {
     // Source: input_type_view.cc:79-85.
     pub fn AccessKeyAction(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     ) {
         self.element_.FocusForAccessKey();
         self.element_.DispatchAccessKeySimulatedClick(scope);

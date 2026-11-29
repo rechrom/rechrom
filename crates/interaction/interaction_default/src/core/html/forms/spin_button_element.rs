@@ -4,7 +4,7 @@
 use foundation::{
     gfx::PointF, spin_button_geometry::SpinButtonGeometry, LayoutUnit, PhysicalDirection,
 };
-use interaction_dispatch::core::{
+use interaction_event_dispatch::core::{
     dom::events::event::EventRef, events::pointer_event_factory::PointerEventFactory,
 };
 use std::{

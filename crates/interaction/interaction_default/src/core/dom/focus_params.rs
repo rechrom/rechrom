@@ -6,7 +6,7 @@
 
 use std::rc::Rc;
 
-use interaction_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef;
+use interaction_event_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef;
 
 use super::element::SelectionBehaviorOnFocus;
 use crate::core::html::focus_options::FocusOptions;

@@ -1,0 +1,13 @@
+[package]
+name = "interaction_hit_testing"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+foundation = { path = "../../foundation" }
+interaction_input = { path = "../interaction_input" }
+layout = { path = "../../layout/layout" }
+paint = { path = "../../paint" }
+layout_style = { path = "../../layout/layout_style" }
+layout_geometry = { path = "../../layout/layout_geometry" }

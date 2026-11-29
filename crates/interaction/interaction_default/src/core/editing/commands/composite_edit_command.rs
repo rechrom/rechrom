@@ -27,7 +27,7 @@ enum Command<S: Clone> {
 pub struct CompositeEditCommand<S: Clone> {
     // composite_edit_command.cc:119-121,2480-2483: the input event consumes
     // the original DataTransfer after synchronous editing and listener reentry.
-    data_transfer: Option<Rc<interaction_dispatch::core::clipboard::data_transfer::DataTransfer>>,
+    data_transfer: Option<Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>>,
     parent: RefCell<Weak<Self>>,
     kind: Cell<CompositeCommandKind>,
     undo_step: RefCell<Option<Rc<UndoStep<S>>>>,
@@ -46,7 +46,7 @@ impl<S: Clone> CompositeEditCommand<S> {
         visible: S,
         raw_dom: S,
         data_transfer: Option<
-            Rc<interaction_dispatch::core::clipboard::data_transfer::DataTransfer>,
+            Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>,
         >,
     ) -> Rc<Self> {
         Rc::new(Self {
@@ -64,7 +64,7 @@ impl<S: Clone> CompositeEditCommand<S> {
     }
     pub fn DataTransfer(
         &self,
-    ) -> Option<&Rc<interaction_dispatch::core::clipboard::data_transfer::DataTransfer>> {
+    ) -> Option<&Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>> {
         self.data_transfer.as_ref()
     }
     pub fn SetCommandKind(&self, kind: CompositeCommandKind) {

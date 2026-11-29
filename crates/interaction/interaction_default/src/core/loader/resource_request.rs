@@ -47,7 +47,7 @@ pub struct ResourceRequestData {
     pub skip_service_worker: bool,
     pub method: String,
     pub body: Option<
-        std::sync::Arc<interaction_dispatch::core::fileapi::encoded_form_data::EncodedFormData>,
+        std::sync::Arc<interaction_event_dispatch::core::fileapi::encoded_form_data::EncodedFormData>,
     >,
     pub headers: Vec<(String, String)>,
     pub referrer: String,

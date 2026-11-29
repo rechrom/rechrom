@@ -9,7 +9,7 @@ intersection_observer = { path = "../../webapi/intersection_observer" }
 resize_observer = { path = "../../webapi/resize_observer" }
 url = "2"
 navigation_history = { path = "../../document/navigation_history" }
-interaction_dispatch = { path = "../interaction_dispatch" }
+interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_input = { path = "../interaction_input" }
 
 foundation = { path = "../../foundation" }

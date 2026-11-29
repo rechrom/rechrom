@@ -14,7 +14,7 @@ use crate::core::html::{
     },
     html_anchor_element::AnchorFrameLoadRequest,
 };
-use interaction_dispatch::core::{
+use interaction_event_dispatch::core::{
     dom::events::event::{EventRef, EventTargetRef},
     fileapi::{
         form_data::{EncodeStringAsFormData, FormData},
@@ -158,7 +158,7 @@ pub struct FormSubmissionOwner {
     load_type: Cell<FrameLoadType>,
     /// Data remains the same owner exposed to the formdata event. Encoding
     /// freezes only the final request bytes, once that dispatch has returned.
-    form_data: Option<Arc<interaction_dispatch::core::fileapi::encoded_form_data::EncodedFormData>>,
+    form_data: Option<Arc<interaction_event_dispatch::core::fileapi::encoded_form_data::EncodedFormData>>,
 }
 impl FormSubmissionOwner {
     pub fn Create(
@@ -271,9 +271,9 @@ impl FormSubmissionOwner {
             return;
         };
         let mut boundary = String::new();
-        use interaction_dispatch::core::fileapi::encoded_form_data::EncodedFormData;
+        use interaction_event_dispatch::core::fileapi::encoded_form_data::EncodedFormData;
         let mut encoded_data = if multipart {
-            boundary = interaction_dispatch::core::fileapi::form_data::GenerateUniqueBoundaryString(
+            boundary = interaction_event_dispatch::core::fileapi::form_data::GenerateUniqueBoundaryString(
                 environment.RandomBoundaryBytes(),
             );
             data.Read(|data| data.EncodeMultiPartFormData(&boundary))

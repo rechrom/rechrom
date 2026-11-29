@@ -38,7 +38,7 @@ compositor = { path = "../../crates/compositor" }
 renderer_skia = { path = "../../crates/renderer_skia" }
 renderer = { path = "../../crates/renderer" }
 viz = { path = "../../crates/viz" }
-interaction = { path = "../../crates/interaction" }
+interaction = { path = "../../crates/interaction/interaction" }
 page_mutation = { path = "../../crates/page_mutation" }
 dom = { path = "../../crates/dom" }
 image_decoder = { path = "../../crates/image_decoder" }

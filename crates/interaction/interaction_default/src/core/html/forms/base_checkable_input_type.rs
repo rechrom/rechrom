@@ -39,8 +39,8 @@ use super::input_type::{
     ValueMode,
 };
 use super::input_type_view::InputTypeView;
-use interaction_dispatch::core::dom::events::event::EventRef;
-use interaction_dispatch::core::events::keyboard_event::KeyboardEvent;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::events::keyboard_event::KeyboardEvent;
 use std::cell::Cell;
 use std::{ops::Deref, rc::Rc};
 

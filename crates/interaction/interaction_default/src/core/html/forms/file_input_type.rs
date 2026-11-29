@@ -2,8 +2,8 @@
 //! file_input_type.cc:436-479,527-568. The native File owner is passed through;
 //! no path, bytes or FileList is reconstructed from script-visible strings.
 use super::input_type::{FormDataAppendAdmission, InputFormDataOperations};
-use interaction_dispatch::core::fileapi::form_data::FormData;
-use interaction_dispatch::core::fileapi::{file::File, file_list::FileList};
+use interaction_event_dispatch::core::fileapi::form_data::FormData;
+use interaction_event_dispatch::core::fileapi::{file::File, file_list::FileList};
 use std::{rc::Rc, sync::Arc};
 pub struct FileInputType;
 impl FileInputType {
@@ -97,7 +97,7 @@ pub fn SetFilesAndDispatchEvents(operations: &dyn FileInputDropOperations, selec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use interaction_dispatch::core::fileapi::{file_list::FileList, form_data::EntryValue};
+    use interaction_event_dispatch::core::fileapi::{file_list::FileList, form_data::EntryValue};
     use std::rc::Rc;
     struct Input(Rc<FileList>);
     impl InputFormDataOperations for Input {
@@ -160,7 +160,7 @@ pub fn SaveFormControlState(files: &FileList, drop_referenced_paths: bool) -> Ve
 /// are manufactured from a serialized path.
 pub fn RestoreFormControlState(
     state: &[Rc<[u16]>],
-    reader: Arc<dyn interaction_dispatch::core::fileapi::native_file::NativeFileReader>,
+    reader: Arc<dyn interaction_event_dispatch::core::fileapi::native_file::NativeFileReader>,
 ) -> Result<Option<Rc<FileList>>, navigation_history::FormStateRestoreError> {
     if state.len() % 3 != 0 {
         return Ok(None);

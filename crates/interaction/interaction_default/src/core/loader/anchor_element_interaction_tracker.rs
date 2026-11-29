@@ -2,7 +2,7 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: anchor_element_interaction_tracker.h:99-184; .cc:369-487,535-605,
 // 615-640,775-791. Timers and browser speculative loading are injected services.
-use interaction_dispatch::core::{
+use interaction_event_dispatch::core::{
     dom::events::event::{EventInterface, EventTargetRef},
     events::pointer_event::PointerEventRef,
 };

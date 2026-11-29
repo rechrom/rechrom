@@ -11,7 +11,7 @@ use super::{
     visible_selection::VisibleSelection,
 };
 use foundation::TextDirection;
-use interaction_dispatch::core::dom::{
+use interaction_event_dispatch::core::dom::{
     events::event_dispatch_result::DispatchEventResult,
     events::event_dispatcher::{
         AXSelectionCommand, AXSelectionIntent, AXSelectionMoveDirection, AXSelectionTextBoundary,

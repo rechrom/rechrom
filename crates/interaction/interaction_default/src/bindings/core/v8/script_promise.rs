@@ -3,7 +3,7 @@
 // VM-neutral stack invocation belongs to the shared bindings root; navigation
 // adds only its native class projection, never a stored runtime service.
 use crate::core::navigation_api::navigation_api::NavigationHistoryEntry;
-pub use interaction_dispatch::bindings::script_invocation::*;
+pub use interaction_event_dispatch::bindings::script_invocation::*;
 use std::rc::Rc;
 pub trait NavigationScriptInvocation: ScriptInvocation {
     fn HistoryEntryValue(&self, entry: Option<Rc<dyn NavigationHistoryEntry>>) -> Value {

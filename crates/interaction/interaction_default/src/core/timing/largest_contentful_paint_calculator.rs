@@ -3,7 +3,7 @@
 //! original Rc<Record>; presentation never reconstructs a candidate from bounds.
 use super::{paint_timing_record::*, window_performance::WindowPerformance};
 use foundation::AtomicString;
-use interaction_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_input::base::time::time::TimeTicks;
 use std::{
     cell::{Cell, Ref, RefCell},

@@ -4,7 +4,7 @@ use super::navigation_api::{
     HistoryItem, NavigationApi, NavigationHistoryEntry, SerializedScriptValue,
 };
 use crate::bindings::core::v8::script_promise::ScriptNativeObject;
-use interaction_dispatch::core::dom::events::event_target::EventTarget;
+use interaction_event_dispatch::core::dom::events::event_target::EventTarget;
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},

@@ -1,7 +1,7 @@
 //! Chromium image_input_type.cc:58-71. Only the activated submitter contributes
 //! coordinates, including the nameless x/y branch.
 use super::input_type::{FormDataAppendAdmission, InputFormDataOperations};
-use interaction_dispatch::core::fileapi::form_data::FormData;
+use interaction_event_dispatch::core::fileapi::form_data::FormData;
 pub struct ImageInputType;
 impl ImageInputType {
     pub fn AppendWithOperations(

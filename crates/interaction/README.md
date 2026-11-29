@@ -133,7 +133,7 @@ navigation) run once at the end, then the fat-LTO Release build.
 | # | Step | Status |
 |---|---|---|
 | 1 | Write this design | done |
-| 2 | Crate layout: move the facade to `crates/interaction/interaction`; rename `interaction_hit_test` → `interaction_hit_testing`, `interaction_dispatch` → `interaction_event_dispatch`, `interaction_scroll` → `interaction_scrolling` | |
+| 2 | Crate layout: move the facade to `crates/interaction/interaction`; rename `interaction_hit_test` → `interaction_hit_testing`, `interaction_dispatch` → `interaction_event_dispatch`, `interaction_scroll` → `interaction_scrolling` | done |
 | 3 | Edge: `InteractionMutation`, `InteractionOutputs`, `DispatchHost`; `OutputUnit` in `interaction_output`; Page `RouteInteractionEffects` replaces the Page host traits for cursor, chrome, select popup, validation, drag and autoscroll | |
 | 4 | `EventDispatchUnit` + `DefaultActionsUnit`: `NodeDefaultActions` implemented in the default-actions crate by matching the element class; delete `PageDispatchPorts`, `PageSimulatedClickPorts` and `page_default_event_handler` | |
 | 5 | Split `interaction_default` into `interaction_default_actions`, `interaction_editing`, `interaction_focus`; `FocusChangedObserver` is the Focus → Editing edge | |
@@ -146,8 +146,7 @@ navigation) run once at the end, then the fat-LTO Release build.
 
 # Translation reference
 
-The sections below record the Chromium sources each package translates. They
-keep the current crate names until step 2 renames them.
+The sections below record the Chromium sources each package translates.
 
 ### Source baseline
 
@@ -157,7 +156,7 @@ keep the current crate names until step 2 renames them.
   module. Header-only sources become one `.rs` module.
 - Rust modules preserve the Chromium relative directory below `src/`. For
   example, Blink's `core/dom/events/event.{h,cc}` maps to
-  `interaction_dispatch/src/core/dom/events/event.rs`.
+  `interaction_event_dispatch/src/core/dom/events/event.rs`.
 
 This plan is the scope definition, not a separate mapping/status ledger. Each
 translated Rust file carries its own source revision and source line ranges.
@@ -210,7 +209,7 @@ redeclared without provenance:
 `web_gesture_event` and touch/drag platform events are follow-up translation
 scope beyond the initial facade contract.
 
-### `interaction_dispatch`
+### `interaction_event_dispatch`
 
 Owns DOM Event values, listener registration state, immutable dispatch paths,
 retargeting contexts, capture/target/bubble propagation, cancellation, and
@@ -249,7 +248,7 @@ Listener and dispatch modules:
 | `core/input/boundary_event_dispatcher.rs` | `core/input/boundary_event_dispatcher.{h,cc}` |
 | `core/input/event_handling_util.rs` | `core/input/event_handling_util.{h,cc}` |
 
-### `interaction_hit_test`
+### `interaction_hit_testing`
 
 Owns hit-test request/location/result semantics and traversal decisions. It
 borrows Layout's resident fragments and Paint's canonical property/transform
@@ -341,7 +340,7 @@ action ranges. DOM storage, parsing, style, and shadow-tree ownership remain in
 their existing packages. Additional Chromium input types (date/time, color,
 file, image and picker families) are the first post-cutover expansion.
 
-### `interaction_scroll`
+### `interaction_scrolling`
 
 Owns the Blink main-thread wheel path, blocking-listener region decisions,
 scroll chaining/default action, and typed scroll updates. Compositor scrolling
@@ -363,7 +362,7 @@ Shared-source translated ranges:
 - `core/paint/paint_layer_scrollable_area.rs`: canonical min/max offset and
   scroll-container decision ranges only.
 
-`WheelEvent` itself lives in `interaction_dispatch`; the raw
+`WheelEvent` itself lives in `interaction_event_dispatch`; the raw
 `WebMouseWheelEvent` lives in `interaction_input`.
 
 ### Root `interaction` facade

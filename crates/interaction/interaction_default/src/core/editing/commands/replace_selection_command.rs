@@ -8,7 +8,7 @@ use super::{
     structural_editing_context::{StructuralEditingContext, StructuralPositionQuery},
 };
 use crate::core::editing::position::{Position, PositionDOM, PositionTree};
-use interaction_dispatch::core::events::input_event::InputType;
+use interaction_event_dispatch::core::events::input_event::InputType;
 
 #[derive(Clone, Copy, Default)]
 pub struct ReplaceSelectionOptions {

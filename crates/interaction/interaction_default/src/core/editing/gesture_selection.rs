@@ -9,7 +9,7 @@ use super::{
     set_selection_options::{CursorAlignOnScroll, SetSelectionOptions},
     text_granularity::TextGranularity,
 };
-use interaction_dispatch::core::dom::events::{
+use interaction_event_dispatch::core::dom::events::{
     event::EventTargetRef, event_dispatch_result::DispatchEventResult,
 };
 use std::cell::{Cell, RefCell};

@@ -13,8 +13,8 @@ use crate::bindings::core::v8::script_promise::{ScriptInvocation, ScriptNativeOb
 use crate::core::html::anchor_element_utils::{
     AnchorNavigationApi, DownloadNavigateEventParams, NavigateDispatchResult,
 };
-pub use interaction_dispatch::bindings::script_invocation::{ScriptValue, SerializedScriptValue};
-use interaction_dispatch::core::dom::events::event::EventTargetRef;
+pub use interaction_event_dispatch::bindings::script_invocation::{ScriptValue, SerializedScriptValue};
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 pub use methods::{NavigationOptions, NavigationReloadOptions, NavigationTraverseRequest};
 pub use navigation_history::HistoryItemOwner as HistoryItem;
 use std::{
@@ -105,7 +105,7 @@ pub struct NavigateEventInit {
 /// retains AbortController, handlers, deferred-commit pipe and promise lists.
 /// Its Abort calls this same NavigationApi::ClearOngoingEventIf/DidAbort.
 pub trait NavigateEvent: ScriptNativeObject {
-    fn EventRef(&self) -> interaction_dispatch::core::dom::events::event::EventRef;
+    fn EventRef(&self) -> interaction_event_dispatch::core::dom::events::event::EventRef;
     fn DefaultPrevented(&self) -> bool;
     fn SignalAborted(&self) -> bool;
     fn HasNavigationActions(&self) -> bool;
@@ -161,7 +161,7 @@ pub trait NavigationApiEnvironment {
     fn NavigateToNavigationApiKey(&self, request: NavigationTraverseRequest);
     fn CountNavigationNavigateJavaScriptURL(&self);
     fn EventTarget(&self)
-        -> Rc<interaction_dispatch::core::dom::events::event_target::EventTarget>;
+        -> Rc<interaction_event_dispatch::core::dom::events::event_target::EventTarget>;
     fn NavigateEventHandlerPresenceChanged(&self, present: bool);
     fn WindowIdentity(&self) -> u64;
     fn HasWindow(&self) -> bool;
@@ -199,7 +199,7 @@ pub trait NavigationApiEnvironment {
         &self,
         invocation: &dyn ScriptInvocation,
         source: &EventTargetRef,
-    ) -> Option<Rc<interaction_dispatch::core::fileapi::form_data_object::FormDataObject>>;
+    ) -> Option<Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>>;
     /// Native Document/Frame services used by NavigateEvent. Event construction,
     /// NavigationApi callbacks and dispatch stay in this package, so assembly
     /// cannot replace the event or synthesize a successful dispatch.
@@ -934,7 +934,7 @@ impl ScriptNativeObject for NavigationApi {
     }
     fn EventTarget(
         &self,
-    ) -> Option<Rc<interaction_dispatch::core::dom::events::event_target::EventTarget>> {
+    ) -> Option<Rc<interaction_event_dispatch::core::dom::events::event_target::EventTarget>> {
         Some(self.environment.EventTarget())
     }
     fn DidAddEventListener(&self, event_type: &str) {

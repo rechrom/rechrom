@@ -2,7 +2,7 @@
 // Source editing_commands_utilities.cc:705-737.
 use crate::core::editing::commands::structural_editing_support::Ancestor;
 use crate::core::editing::text_granularity::TextGranularity as G;
-use interaction_dispatch::core::events::input_event::InputType as I;
+use interaction_event_dispatch::core::events::input_event::InputType as I;
 
 pub fn DeletionInputTypeFromTextGranularity(forward: bool, granularity: G) -> I {
     match (forward, granularity) {

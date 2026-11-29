@@ -6,7 +6,7 @@ pub use foundation::anchor_element_utils::ParseRelAttribute;
 // Source .cc:43-97,120-194,233-277; PingLoader.cc:132-169.
 use crate::bindings::core::v8::script_promise::ScriptInvocation;
 use crate::core::loader::resource_request::*;
-use interaction_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use std::{collections::HashSet, rc::Rc};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavigateDispatchResult {
@@ -231,7 +231,7 @@ pub fn SendLinkAuditPing(
     request.Mutate(|r| {
         r.method = "POST".into();
         r.body = Some(
-            interaction_dispatch::core::fileapi::encoded_form_data::EncodedFormData::FromBytes(
+            interaction_event_dispatch::core::fileapi::encoded_form_data::EncodedFormData::FromBytes(
                 std::sync::Arc::<[u8]>::from(&b"PING"[..]),
             ),
         );

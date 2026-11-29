@@ -11,7 +11,7 @@ use super::{
     grid_focusgroup_structure_info::{GridQuery as Q, GridResult},
 };
 use foundation::focusgroup_flags::FocusgroupFlags as F;
-use interaction_dispatch::core::events::keyboard_event::KeyboardEventRef;
+use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
 
 pub trait FocusgroupContext: DirectionalFocusgroupTree {
     fn CaretBrowsingEnabled(&self) -> bool;

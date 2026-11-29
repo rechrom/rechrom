@@ -29,8 +29,8 @@
 use super::base_button_input_type::ButtonFormData;
 use super::html_form_element::{FormControlRef, HTMLFormElement};
 use crate::public::mojom::forms::form_control_type::FormControlType;
-use interaction_dispatch::core::dom::events::event::EventRef;
-use interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
 use std::{cell::Cell, rc::Rc};
 
 // Source: html_button_element.h:67-75.

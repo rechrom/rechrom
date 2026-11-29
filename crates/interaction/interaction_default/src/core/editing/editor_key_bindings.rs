@@ -10,7 +10,7 @@ use super::{
     ime::active_edit_context::ActiveEditContext,
 };
 use foundation::WritingMode;
-use interaction_dispatch::core::{
+use interaction_event_dispatch::core::{
     dom::events::{event::EventTargetRef, event_dispatch_result::DispatchEventResult},
     events::keyboard_event::KeyboardEventRef,
 };

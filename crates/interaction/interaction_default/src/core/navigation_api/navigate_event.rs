@@ -14,7 +14,7 @@ use crate::{
         abort_signal::{AbortSignal, AbortSignalContext},
     },
 };
-use interaction_dispatch::core::dom::events::event::{
+use interaction_event_dispatch::core::dom::events::event::{
     Event, EventClock, EventInit, EventInterface, EventRef,
 };
 use std::{
@@ -190,7 +190,7 @@ impl EventInterface for NavigateEventBase {
 /// construction retains the caller's exact Element wrapper, including its
 /// originating Document namespace, without resolving IDs in another Document.
 pub enum NavigateEventSourceElement {
-    Native(interaction_dispatch::core::dom::events::event::EventTargetRef),
+    Native(interaction_event_dispatch::core::dom::events::event::EventTargetRef),
     Script(Value),
 }
 pub struct NavigateEventData {

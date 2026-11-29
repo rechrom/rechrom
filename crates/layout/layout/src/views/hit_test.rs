@@ -7,7 +7,7 @@
 //! `SelfOrContainerScrollableArea`, `SelfOrContainerApplyFiltersToRect`).
 //! The owner types below are re-exported deliberately and only for the
 //! translated hit-test and cursor-selection code in `interaction` /
-//! `interaction_hit_test`; they are not a general LayoutObject port.
+//! `interaction_hit_testing`; they are not a general LayoutObject port.
 
 // Values exchanged with hit-test queries (no Layout ownership).
 /// Source core/layout/hit_test_phase.h.

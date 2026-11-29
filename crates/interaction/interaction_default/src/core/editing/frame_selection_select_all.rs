@@ -4,7 +4,7 @@ use super::{
     frame_selection::{FrameSelection, SelectionValue},
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
 };
-use interaction_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
+use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
 
 pub struct SelectAllFacts {
     pub visible_selection_is_none: bool,

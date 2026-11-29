@@ -12,8 +12,8 @@ pub struct PrimaryClipboardSnapshot {
     pub svg: Option<String>,
     pub uri_list: Option<String>,
     /// Canonical immutable File owners survive paste/beforeinput reentry.
-    pub png: Option<std::sync::Arc<interaction_dispatch::core::fileapi::file::File>>,
-    pub files: Vec<std::sync::Arc<interaction_dispatch::core::fileapi::file::File>>,
+    pub png: Option<std::sync::Arc<interaction_event_dispatch::core::fileapi::file::File>>,
+    pub files: Vec<std::sync::Arc<interaction_event_dispatch::core::fileapi::file::File>>,
     /// Chromium's DataTransfer custom-data map contains UTF-16 strings, not
     /// arbitrary native clipboard flavors. Preserve unpaired surrogate units.
     pub custom_data: Vec<(String, Vec<u16>)>,

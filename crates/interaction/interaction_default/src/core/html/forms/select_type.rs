@@ -12,7 +12,7 @@ use super::html_select_element::{
 };
 use super::menu_list_popup::{MenuListPopup, MenuListPopupEnvironment};
 use foundation::Persistent;
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

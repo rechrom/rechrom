@@ -1,4 +1,4 @@
-//! Layout items named by interaction, interaction_hit_test, interaction_default and interaction_dispatch.
+//! Layout items named by interaction, interaction_hit_testing, interaction_default and interaction_event_dispatch.
 //!
 //! Each submodule feeds the public topic module of the same name in
 //! `lib.rs` (`layout::<topic>::Item`). Seeded from the 2026-11-22 consumer

@@ -37,7 +37,7 @@ use super::input_type::{
     BaseAppearanceValue, CheckableLocale, InputElementRef, TextFieldEventBehavior, Type,
 };
 use super::input_type_view::ClickHandlingState;
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::ops::Deref;
 
 /// The exact operations used by the source activation transaction. Borrowing

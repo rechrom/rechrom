@@ -3,7 +3,7 @@
 //! Native Layout/PrePaint route small facts and consume the returned flags;
 //! this is not a second DOM or Layout tree.
 use super::soft_navigation_context::SoftNavigationContext;
-use interaction_dispatch::core::dom::events::event::{EventTarget, EventTargetRef};
+use interaction_event_dispatch::core::dom::events::event::{EventTarget, EventTargetRef};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

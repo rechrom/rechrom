@@ -22,7 +22,7 @@
 // Source: third_party/blink/renderer/core/html/html_details_element.cc:58-70,156-239,251-294
 
 use crate::core::dom::element::AttributeModificationReason;
-use interaction_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

@@ -210,7 +210,7 @@ pub enum AttributeModificationReason {
 // Source: element.cc:9184-9203. Node identity and traversal remain with DOM;
 // HasActivationBehavior is the retained source subclass's virtual operation.
 pub trait ClickableControlNode {
-    fn Target(&self) -> interaction_dispatch::core::dom::events::event::EventTargetRef;
+    fn Target(&self) -> interaction_event_dispatch::core::dom::events::event::EventTargetRef;
     fn IsElement(&self) -> bool;
     fn IsFormControlElement(&self) -> bool;
     fn OwnerShadowHost(&self) -> Option<std::rc::Rc<dyn ClickableControlNode>>;
@@ -218,7 +218,7 @@ pub trait ClickableControlNode {
     fn HasActivationBehavior(&self) -> bool;
 }
 pub fn IsClickableControl(
-    owner: &interaction_dispatch::core::dom::events::event::EventTargetRef,
+    owner: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
     node: Option<std::rc::Rc<dyn ClickableControlNode>>,
 ) -> bool {
     IsClickableControlWithOperations(owner, node, &SourceClickableControlOperations)
@@ -267,7 +267,7 @@ struct SourceClickableControlOperations;
 impl
     ClickableControlOperations<
         std::rc::Rc<dyn ClickableControlNode>,
-        interaction_dispatch::core::dom::events::event::EventTargetRef,
+        interaction_event_dispatch::core::dom::events::event::EventTargetRef,
     > for SourceClickableControlOperations
 {
     fn IsElement(&self, node: &std::rc::Rc<dyn ClickableControlNode>) -> bool {
@@ -293,7 +293,7 @@ impl
     }
     fn SameNode(
         &self,
-        left: &interaction_dispatch::core::dom::events::event::EventTargetRef,
+        left: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
         right: &std::rc::Rc<dyn ClickableControlNode>,
     ) -> bool {
         std::rc::Rc::ptr_eq(left, &right.Target())

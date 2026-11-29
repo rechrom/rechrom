@@ -51,7 +51,7 @@ pub enum TextFieldSelectionDirection {
 }
 
 use super::text_field_input_type::TextValue;
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::{cell::RefCell, rc::Rc};
 
 // Source: text_control_element.h:88-114,121-155; .cc:356-403,641-651.
@@ -127,14 +127,14 @@ pub trait TextControlFocusEventOperations {
     fn UpdatePlaceholderVisibility(&self);
     fn HandleFocusEvent(
         &self,
-        old: Option<interaction_dispatch::core::dom::events::event::EventTargetRef>,
+        old: Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef>,
         focus_type: foundation::FocusType,
     );
     fn HandleBlurEvent(&self);
 }
 pub fn PrepareTextControlFocusEvent(
     owner: &dyn TextControlFocusEventOperations,
-    old: Option<interaction_dispatch::core::dom::events::event::EventTargetRef>,
+    old: Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef>,
     focus_type: foundation::FocusType,
 ) {
     if owner.SupportsPlaceholder() {
@@ -159,7 +159,7 @@ impl TextControlElement {
     // Source: text_control_element.h:345-349. These are the actual inherited
     // empty hooks, distinct from HTMLInputElement's selected-view blur override.
     pub fn BaseHandleFocusEvent(
-        _old: Option<interaction_dispatch::core::dom::events::event::EventTargetRef>,
+        _old: Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef>,
         _focus_type: foundation::FocusType,
     ) {
     }

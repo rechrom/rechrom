@@ -8,7 +8,7 @@
 //! Layout-shift geometry, scoring and PerformanceEntry publication remain with
 //! the unimplemented prepaint observer; no shift values are synthesized here.
 
-use interaction_dispatch::core::dom::events::event::EventClock;
+use interaction_event_dispatch::core::dom::events::event::EventClock;
 use interaction_input::{
     base::time::time::TimeTicks,
     public::common::input::{

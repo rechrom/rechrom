@@ -13,7 +13,7 @@
 
 use std::rc::Rc;
 
-use interaction_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
+use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 
 use super::input_type_view::ClickHandlingState;
 use crate::public::mojom::forms::form_control_type::FormControlType;
@@ -38,7 +38,7 @@ pub type HTMLInputFormRef = Rc<dyn HTMLInputFormSubmission>;
 pub trait HTMLInputTypeViewOperations {
     fn AccessKeyAction(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     );
     fn HandleFocusInEvent(&self, old: Option<EventTargetRef>, focus_type: foundation::FocusType);
     fn HandleBlurEvent(&self);
@@ -86,7 +86,7 @@ impl<'a> HTMLInputElement<'a> {
     // Source: html_input_element.cc:837-840.
     pub fn AccessKeyAction(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     ) {
         self.input_type_view_.AccessKeyAction(scope);
     }

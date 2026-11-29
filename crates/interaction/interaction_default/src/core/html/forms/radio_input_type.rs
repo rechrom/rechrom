@@ -58,7 +58,7 @@ use super::input_type::{
     Type, UpdateBehavior,
 };
 use super::input_type_view::ClickHandlingState;
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::ops::Deref;
 use std::rc::Rc;
 

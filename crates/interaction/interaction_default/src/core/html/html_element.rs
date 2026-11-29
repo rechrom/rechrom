@@ -29,8 +29,8 @@
 // command target actions, style lifecycle and ChromeClient retain their owners.
 
 use crate::core::dom::element::{CommandEventType, FocusableState, UpdateBehavior};
-use interaction_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
-use interaction_dispatch::core::events::keyboard_event::KeyboardEvent;
+use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
+use interaction_event_dispatch::core::events::keyboard_event::KeyboardEvent;
 use std::{cell::RefCell, rc::Rc};
 
 // Source: html_element.cc:3377-3416. The target is the live DOM Element owner;
@@ -82,7 +82,7 @@ pub trait HTMLElementEnvironment {
     fn DispatchSimulatedClick(&self, underlying_event: &EventRef);
     fn DispatchAccessKeySimulatedClick(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     );
     fn IsFocusedElementInDocument(&self) -> bool;
     fn UpdateStyleAndLayoutTree(&self);
@@ -131,7 +131,7 @@ impl HTMLElement {
     // Source: html_element.cc:3697-3699. The inherited action does not focus.
     pub fn AccessKeyAction(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     ) {
         self.environment.DispatchAccessKeySimulatedClick(scope);
     }

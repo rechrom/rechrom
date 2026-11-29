@@ -1,6 +1,6 @@
 //! Chromium navigation_current_entry_change_event.cc:15-30.
 use super::navigation_api::{NavigationHistoryEntry, NavigationType};
-use interaction_dispatch::core::dom::events::event::{Event, EventInterface};
+use interaction_event_dispatch::core::dom::events::event::{Event, EventInterface};
 use std::rc::Rc;
 pub struct NavigationCurrentEntryChangeEvent {
     pub event: Event,

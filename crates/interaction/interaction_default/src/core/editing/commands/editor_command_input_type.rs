@@ -2,7 +2,7 @@
 // types and deletion target granularity, before any synchronous event dispatch.
 use super::editor_command_table::EditingCommandType as C;
 use crate::core::editing::text_granularity::TextGranularity as G;
-use interaction_dispatch::core::events::input_event::InputType as I;
+use interaction_event_dispatch::core::events::input_event::InputType as I;
 pub trait CommandInputTypeContext {
     fn CanEditRichly(&self) -> bool;
     fn VisibleSelectionIsRange(&self) -> bool;

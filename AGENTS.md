@@ -356,11 +356,11 @@ swap/present are host responsibilities.
   interaction state and the live fragment cursor; output is
   `InteractionOutput` (`DOMMutation`, `InteractionStateMutation` or an
   interaction effect). Order: `interaction_input` (host input values,
-  frame-aligned coalescing) → `interaction_hit_test` (read-only target,
+  frame-aligned coalescing) → `interaction_hit_testing` (read-only target,
   cursor, caret, text-position queries over the borrowed fragment cursor) →
-  `interaction_dispatch` (DOM Event values, paths, listener propagation) →
+  `interaction_event_dispatch` (DOM Event values, paths, listener propagation) →
   `interaction_default` (activation, focus, controls, editing, selection) /
-  `interaction_scroll` (blocking wheel regions, main-thread scroll update).
+  `interaction_scrolling` (blocking wheel regions, main-thread scroll update).
   `interaction` is the Page-facing facade and synchronous transaction owner;
   Page keeps lifecycle and compositor-route decisions. These packages never
   invoke Style, Layout, Paint, Compositor or Renderer, never retain a copied

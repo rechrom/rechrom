@@ -236,8 +236,8 @@ impl InsertListCommand {
     pub fn PreservesTypingStyle(&self) -> bool {
         true
     }
-    pub fn GetInputType(&self) -> interaction_dispatch::core::events::input_event::InputType {
-        use interaction_dispatch::core::events::input_event::InputType as I;
+    pub fn GetInputType(&self) -> interaction_event_dispatch::core::events::input_event::InputType {
+        use interaction_event_dispatch::core::events::input_event::InputType as I;
         match self.list_type {
             ListType::Ordered => I::kInsertOrderedList,
             ListType::Unordered => I::kInsertUnorderedList,

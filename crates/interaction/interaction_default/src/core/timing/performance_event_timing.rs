@@ -1,6 +1,6 @@
 //! Chromium performance_event_timing.h:37-235; .cc:140-202,421-431.
 use super::performance_timeline_entry_id_generator::PerformanceTimelineEntryIdInfo as Id;
-use interaction_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
+use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 use interaction_input::base::time::time::TimeTicks;
 use std::{
     cell::{Cell, RefCell},
@@ -46,7 +46,7 @@ pub struct PerformanceEventTiming {
     pub navigation_id: u64,
     pub reporting_info: RefCell<EventTimingReportingInfo>,
     interaction_id: Cell<Option<Id>>,
-    target: RefCell<Option<Weak<dyn interaction_dispatch::core::dom::events::event::EventTarget>>>,
+    target: RefCell<Option<Weak<dyn interaction_event_dispatch::core::dom::events::event::EventTarget>>>,
 }
 impl PerformanceEventTiming {
     pub fn Create(
@@ -100,7 +100,7 @@ impl PerformanceEventTiming {
     }
     pub fn SetTarget(&self, target: &EventTargetRef) {
         *self.target.borrow_mut() = (target.Kind()
-            == interaction_dispatch::core::dom::events::event::EventTargetKind::Node)
+            == interaction_event_dispatch::core::dom::events::event::EventTargetKind::Node)
             .then(|| Rc::downgrade(target));
     }
     pub fn Target(&self) -> Option<EventTargetRef> {

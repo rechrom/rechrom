@@ -23,7 +23,7 @@
 
 use super::html_details_element::HTMLDetailsElement;
 use crate::core::dom::element::UpdateBehavior;
-use interaction_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
+use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 use std::rc::Rc;
 
 pub trait SummaryEnvironment {

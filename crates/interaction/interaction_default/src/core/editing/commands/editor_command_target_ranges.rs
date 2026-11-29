@@ -14,7 +14,7 @@ use crate::core::editing::{
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
 };
-use interaction_dispatch::core::events::input_event::StaticRangeRef;
+use interaction_event_dispatch::core::events::input_event::StaticRangeRef;
 use std::rc::Rc;
 pub trait BackwardDeletionContext: PositionDOM + EditableBoundaryContext {
     /// Retain the canonical CharacterData UTF-16 owner, without flattening DOM.

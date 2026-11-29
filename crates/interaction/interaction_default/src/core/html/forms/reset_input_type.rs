@@ -35,7 +35,7 @@ use super::base_button_input_type::{
     BaseButtonInputType, ButtonInputElementRef, ButtonStyleAdjustment,
 };
 use super::input_type::Type;
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::ops::Deref;
 // Source: reset_input_type.h:38-55.
 pub struct ResetInputType {

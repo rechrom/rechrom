@@ -1,7 +1,7 @@
 //! DragData's format policy, drag_data.cc:49-179, with the original DataObject
 //! and retained File owners. URL/path conversion is a boundary operation.
-use interaction_dispatch::core::clipboard::data_transfer::{DragDataObject, DragOperation};
-use interaction_dispatch::core::fileapi::file::File;
+use interaction_event_dispatch::core::clipboard::data_transfer::{DragDataObject, DragOperation};
+use interaction_event_dispatch::core::fileapi::file::File;
 use std::{rc::Rc, sync::Arc};
 #[derive(Clone)]
 pub struct DragData {

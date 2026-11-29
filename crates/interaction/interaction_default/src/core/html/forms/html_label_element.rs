@@ -29,7 +29,7 @@ use crate::core::dom::element::SelectionBehaviorOnFocus;
 use crate::core::dom::focus_params::{FocusParams, FocusTrigger};
 use crate::core::html::focus_options::FocusOptions;
 use crate::public::mojom::input::focus_type::FocusType;
-use interaction_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
+use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 use std::{cell::Cell, rc::Rc};
 
 pub type LabelNodeRef = Rc<dyn LabelNode>;
@@ -50,7 +50,7 @@ pub trait LabelNode {
     fn WillRespondToMouseClickEvents(&self) -> bool;
     fn AccessKeyAction(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     );
     fn IsActive(&self) -> bool;
     fn SetActive(&self, value: bool);
@@ -84,7 +84,7 @@ pub trait LabelEnvironment {
     fn BaseWillRespondToMouseClickEvents(&self) -> bool;
     fn BaseAccessKeyAction(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     );
     fn IsActive(&self) -> bool;
     fn SetActive(&self, active: bool);
@@ -152,7 +152,7 @@ impl HTMLLabelElement {
     // Source: html_label_element.cc:334-340.
     pub fn AccessKeyAction(
         &self,
-        scope: interaction_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
+        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     ) {
         if let Some(control) = self.Control() {
             control.AccessKeyAction(scope);

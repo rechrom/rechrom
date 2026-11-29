@@ -3,8 +3,8 @@
 // Source: third_party/blink/renderer/core/html/closewatcher/close_watcher.cc
 use super::close_watcher::*;
 use foundation::popup_types::CloseWatcherId;
-use interaction_dispatch::core::dom::events::event::EventInterface;
-use interaction_dispatch::core::events::keyboard_event::KeyboardEventRef;
+use interaction_event_dispatch::core::dom::events::event::EventInterface;
+use interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef;
 
 impl WatcherStack {
     // Source: close_watcher.cc:46-55.

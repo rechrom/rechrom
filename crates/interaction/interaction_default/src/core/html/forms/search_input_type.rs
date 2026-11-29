@@ -15,7 +15,7 @@ use super::{
     text_control_inner_elements::{TextControlInputHostRef, TextControlShadowId},
     text_field_input_type::{TextFieldInputType, TextFieldInteraction},
 };
-use interaction_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::event::EventRef;
 use std::rc::Rc;
 use std::time::Duration;
 

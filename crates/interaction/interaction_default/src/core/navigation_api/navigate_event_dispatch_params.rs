@@ -2,7 +2,7 @@
 // Source: core/navigation_api/navigate_event_dispatch_params.h:28-73,
 // .cc:15-32; public/web/web_frame_load_type.h:38-45.
 use super::navigation_api::{HistoryItem, SerializedScriptValue};
-use interaction_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,

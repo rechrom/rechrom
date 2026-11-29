@@ -3,7 +3,7 @@
 // .h:70-245. Source-window/script and blob capabilities retain native identity.
 use super::{navigation_policy::NavigationPolicy, resource_request::*};
 use crate::core::html::html_anchor_element::{AnchorFrameLoadRequest, AnchorResourceRequest};
-use interaction_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_input::base::time::time::TimeTicks;
 use std::{
     any::Any,
@@ -54,8 +54,8 @@ pub struct NavigationInitiator {
     pub source_location: Option<NavigationSourceLocation>,
     pub script_tool_invocation_id: Option<[u64; 2]>,
 }
-pub use interaction_dispatch::bindings::script_invocation::ScriptSourceLocation as NavigationSourceLocation;
-pub use interaction_dispatch::core::fileapi::blob_url_registry::BlobURLToken;
+pub use interaction_event_dispatch::bindings::script_invocation::ScriptSourceLocation as NavigationSourceLocation;
+pub use interaction_event_dispatch::core::fileapi::blob_url_registry::BlobURLToken;
 pub trait FrameLoadRequestEnvironment {
     fn InitiatorSecurityOriginOwner(&self) -> Rc<dyn foundation::security::SecurityOriginOwner>;
     fn Now(&self) -> TimeTicks;
