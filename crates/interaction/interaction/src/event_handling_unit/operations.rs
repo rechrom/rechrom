@@ -9,7 +9,6 @@
 pub(crate) use crate::event_dispatch_unit::dispatcher::*;
 
 pub mod event_handler_frame_services;
-pub mod event_handler_pointer;
 pub mod gesture_input;
 pub mod gesture_mouse_defaults;
 pub mod gesture_selection;

@@ -283,6 +283,23 @@ pub struct PointerEventFeatures {
     pub suppress_pointer_stream_after_drag: bool,
     pub pointer_raw_update_only_in_secure_context: bool,
 }
+impl PointerEventFeatures {
+    /// The runtime-enabled features the manager reads
+    /// (pointer_event_manager.cc:81-91,175,1177-1183,1213).
+    pub fn FromRuntimeEnabledFeatures() -> Self {
+        Self {
+            light_dismiss_from_click:
+                foundation::RuntimeEnabledFeatures::LightDismissFromClickEnabled(),
+            boundary_event_dispatch_tracks_node_removal:
+                foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
+            suppress_pointer_stream_after_drag:
+                foundation::RuntimeEnabledFeatures::SuppressPointerStreamAfterDragEnabled(),
+            pointer_raw_update_only_in_secure_context:
+                foundation::RuntimeEnabledFeatures::PointerRawUpdateOnlyInSecureContextEnabled(),
+            ..Default::default()
+        }
+    }
+}
 
 /// Call-scoped services for Chromium's mouse pointer down/up transaction. The
 /// retained manager below owns factory, compatibility suppression and capture;

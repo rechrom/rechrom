@@ -1,22 +1,22 @@
 //! The frame's dispatcher bound to one input, as core/input names it
-//! (`LocalFrameEventDispatch`): its DOM dispatch, and the operations
-//! EventHandler's manager members still run on the frame's facade
+//! (`LocalFrameEventDispatch`): its DOM dispatch, the frame's pointer
+//! interfaces PointerEventManager's member is constructed over, and the
+//! operations EventHandler's manager members still run on the frame's facade
 //! dispatcher, which reach the frame's operation owners
 //! (`PageEventHandlerOperations`) with this input's binding.
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use super::BindingRegistry;
 use crate::event_dispatch_unit::dispatcher::EventDispatcher;
 use crate::event_handling_unit::operations::gesture_input::event_handler_managers::PageEventHandlerOperations;
+use crate::event_handling_unit::operations::pointer_input::{PagePointerContext, PointerInputError};
 use crate::core::input::event_handler::{
     gesture::UnboundedGestureTarget, HitTestResult as Hit,
     LocalFrameDOMDispatch, LocalFrameEventDispatch, MouseEventWithHitTestResults, NodeRef,
 };
 use crate::core::input::event_handler_managers::*;
 use crate::core::input::gesture_manager::GestureEventWithHitTestResults;
-use crate::core::input::touch_adjustment::{
-    NodeRef as AdjustmentNode, TouchAdjustmentCandidateType,
-};
 use foundation::gfx;
 use interaction_event_dispatch::core::{
     clipboard::data_transfer::DragOperation,
@@ -28,11 +28,8 @@ use interaction_event_dispatch::core::{
     events::ui_event::InputDeviceCapabilitiesRef,
 };
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
-use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 use interaction_input::public::common::input::{
-    web_gesture_event::WebGestureEvent, web_input_event::Type,
     web_keyboard_event::WebKeyboardEvent, web_mouse_event::WebMouseEvent,
-    web_pointer_event::WebPointerEvent,
 };
 
 /// One frame's dispatcher lent to one input's turn
@@ -78,7 +75,31 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     }
 }
 impl<'scope> EventHandlerManagerDispatch<'scope> for BoundFrameDispatch<'scope> {}
-impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {}
+impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
+    fn PointerFrame(&self) -> Option<Rc<dyn PointerEventManagerFrame + '_>> {
+        let errors = &self.operations.pointer_errors;
+        let event_handling = &self.dispatcher.units.event_handling;
+        let Some(frame) = event_handling.mouse_frame_geometry.borrow().clone() else {
+            errors.Fault(PointerInputError::MissingGeometry);
+            return None;
+        };
+        let binding = event_handling
+            .pointer_binding
+            .borrow()
+            .clone()
+            .expect("the input's turn binds the frame's resident geometry");
+        Some(Rc::new(PagePointerContext {
+            dispatcher: &self.dispatcher,
+            owners: &event_handling.source_input,
+            geometry: binding.geometry,
+            controls: binding.controls,
+            frame,
+            result: Cell::new(None),
+            error: RefCell::new(None),
+            sink: Some(errors),
+        }))
+    }
+}
 
 impl<'scope> SelectionControllerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn InitializeSelectionState(&self) {
@@ -102,9 +123,6 @@ impl<'scope> MouseEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn Clear(&self) {
         self.operations.mouse_event_manager.Clear(&*self.registry)
     }
-    fn SetElementUnderMouse(&self, target: Option<NodeRef>, event: &WebMouseEvent) {
-        self.operations.mouse_event_manager.SetElementUnderMouse(&*self.registry, target, event)
-    }
     fn UpdateSelectionForMouseDrag(&self) {
         self.operations.mouse_event_manager.UpdateSelectionForMouseDrag(&*self.registry)
     }
@@ -123,14 +141,8 @@ impl<'scope> MouseEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn HandleMouseReleaseEvent(&self, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         self.operations.mouse_event_manager.HandleMouseReleaseEvent(&*self.registry, event)
     }
-    fn SetElementUnderMouseAndDispatchMouseUp(&self, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult {
-        self.operations.mouse_event_manager.SetElementUnderMouseAndDispatchMouseUp(&*self.registry, target, event)
-    }
     fn RecomputeMouseHoverStateIfNeeded(&self) {
         self.operations.mouse_event_manager.RecomputeMouseHoverStateIfNeeded(&*self.registry)
-    }
-    fn DispatchContextMenuEvent(&self, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult {
-        self.operations.mouse_event_manager.DispatchContextMenuEvent(&*self.registry, target, event)
     }
 }
 
@@ -152,46 +164,11 @@ impl<'scope> KeyboardEventManagerDispatch<'scope> for BoundFrameDispatch<'scope>
     }
 }
 
-impl<'scope> PointerEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
-    fn Clear(&self) {
-        self.operations.pointer_event_manager.Clear(&*self.registry)
-    }
-    fn NodeChildrenWillBeRemoved(&self, container: &NodeRef) {
-        self.operations.pointer_event_manager.NodeChildrenWillBeRemoved(&*self.registry, container)
-    }
-    fn NodeWillBeRemoved(&self, node: &NodeRef) {
-        self.operations.pointer_event_manager.NodeWillBeRemoved(&*self.registry, node)
-    }
-    fn HandlePseudoElementRemoval(&self, pseudo: &NodeRef) {
-        self.operations.pointer_event_manager.HandlePseudoElementRemoval(&*self.registry, pseudo)
-    }
-    fn FlushEvents(&self) -> WebInputEventResult {
-        self.operations.pointer_event_manager.FlushEvents(&*self.registry)
-    }
-    fn HandlePointerEvent(&self, event: &WebPointerEvent, coalesced: &[WebPointerEvent], predicted: &[WebPointerEvent]) -> WebInputEventResult {
-        self.operations.pointer_event_manager.HandlePointerEvent(&*self.registry, event, coalesced, predicted)
-    }
-    fn SendMouseAndPointerBoundaryEvents(&self, target: Option<NodeRef>, event: &WebMouseEvent) {
-        self.operations.pointer_event_manager.SendMouseAndPointerBoundaryEvents(&*self.registry, target, event)
-    }
-    fn SendEffectivePanActionAtPointer(&self, event: &WebMouseEvent, node: Option<NodeRef>) {
-        self.operations.pointer_event_manager.SendEffectivePanActionAtPointer(&*self.registry, event, node)
-    }
-    fn SendMousePointerEvent(&self, target: Option<NodeRef>, event_type: Type, event: &WebMouseEvent, coalesced: &[WebMouseEvent], predicted: &[WebMouseEvent], skip_click: bool) -> WebInputEventResult {
-        self.operations.pointer_event_manager.SendMousePointerEvent(&*self.registry, target, event_type, event, coalesced, predicted, skip_click)
-    }
-    fn DirectDispatchMousePointerEvent(&self, target: NodeRef, event: &WebMouseEvent, event_type: &str, coalesced: &[WebMouseEvent], predicted: &[WebMouseEvent]) -> WebInputEventResult {
-        self.operations.pointer_event_manager.DirectDispatchMousePointerEvent(&*self.registry, target, event, event_type, coalesced, predicted)
-    }
-}
-
 impl<'scope> GestureManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn HandleTouchDragEnd(&self, event: &WebMouseEvent, operation_is_none: bool) {
         self.operations.gesture_manager.HandleTouchDragEnd(&*self.registry, event, operation_is_none)
     }
-    fn GetPointerIdFromWebGestureEvent(&self, event: &WebGestureEvent) -> i32 {
-        self.operations.gesture_manager.GetPointerIdFromWebGestureEvent(&*self.registry, event)
-    }
+
     fn HandleGestureEventInFrame(&self, event: &GestureEventWithHitTestResults<Hit>) -> WebInputEventResult {
         self.operations.gesture_manager.HandleGestureEventInFrame(&*self.registry, event)
     }
@@ -201,8 +178,6 @@ impl<'scope> GestureTargetingDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn SubframeForActiveUnboundedElement(&self, point: gfx::PointF) -> Option<UnboundedGestureTarget<'scope>> {
         self.operations.gesture_targeting.SubframeForActiveUnboundedElement(&*self.registry, point)
     }
-    fn FindBestTouchAdjustmentCandidate(&self, candidate: TouchAdjustmentCandidateType, location: &HitTestLocation, result: &Hit) -> Option<(AdjustmentNode, gfx::Point)> {
-        self.operations.gesture_targeting.FindBestTouchAdjustmentCandidate(&*self.registry, candidate, location, result)
-    }
+
 }
 
