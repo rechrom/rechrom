@@ -1,6 +1,6 @@
 //! Native leaves for the source list/indent composite command families.
 use super::*;
-use interaction_editing::core::editing::commands::{
+use crate::core::editing::commands::{
     composite_edit_command::ParagraphMoveHost,
     editor_command_table::EditingCommandType,
     indent_outdent_command::{IndentOutdentCommand, IndentType},
@@ -9,11 +9,11 @@ use interaction_editing::core::editing::commands::{
     replace_selection_command::TrivialReplacementContext,
     simple_edit_commands::MergeIdenticalElementsCommand,
 };
-struct MovingParagraphHost<'a, 'host, 'scope, 'listener, 'frame> {
-    host: &'a Host<'host, 'scope, 'listener, 'frame>,
+struct MovingParagraphHost<'a, 'host, 'scope> {
+    host: &'a Host<'host, 'scope>,
     context: &'a StructuralCommand,
 }
-impl ParagraphMoveHost for MovingParagraphHost<'_, '_, '_, '_, '_> {
+impl ParagraphMoveHost for MovingParagraphHost<'_, '_, '_> {
     fn CreateFragment(
         &self,
         start: &Position<u64>,
@@ -31,11 +31,11 @@ impl ParagraphMoveHost for MovingParagraphHost<'_, '_, '_, '_, '_> {
             .SerializeParagraphForMove(selection, constraining_ancestor)
             .map_err(|_| EditingAborted)?;
         let sanitizer = self.host.Frame().MarkupSanitizationHost();
-        interaction_editing::core::editing::serializers::markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(
+        crate::core::editing::serializers::markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(
             &*sanitizer, &self.context.dom.document, &markup, 0, markup.len(), "",
         ).map(|fragment| fragment.map(|fragment| fragment.root)).map_err(|_| EditingAborted)
     }
-    fn PrepareFragment(&self, fragment: Option<u64>, root: u64) -> EditResult<interaction_editing::core::editing::commands::replace_selection_command::ReplacementFragment>{
+    fn PrepareFragment(&self, fragment: Option<u64>, root: u64) -> EditResult<crate::core::editing::commands::replace_selection_command::ReplacementFragment>{
         replacement::PrepareMovingFragment(self.host, self.context, fragment, root)
     }
     fn RangeLength(&self, start: &Position<u64>, end: &Position<u64>) -> EditResult<usize> {
@@ -207,7 +207,7 @@ impl ListEditingContext for StructuralCommand {
     }
 }
 pub(crate) fn ApplyListIndent(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     command: EditingCommandType,
     composite: &Rc<CompositeEditCommand<ImeTypingSelection>>,
 ) -> EditResult {

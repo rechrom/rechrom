@@ -1,7 +1,7 @@
 //! ReplaceSelectionCommand's native live-DOM ports reuse the same elementary
 //! commands, marker controller and CompositeEditCommand undo owner as editing.
 use super::*;
-use interaction_editing::core::editing::commands::replace_selection_command::{
+use crate::core::editing::commands::replace_selection_command::{
     self as source, GeneralReplacementContext, ReplaceSelectionCommand, ReplaceSelectionOptions,
     ReplacementApplyError, ReplacementFacts, ReplacementFragment, ReplacementPreparationContext,
     ReplacementRange, TrivialReplacementContext,
@@ -138,7 +138,7 @@ impl TrivialReplacementContext for StructuralCommand {
 }
 /// Source command entry, sharing preparation and general/trivial execution.
 pub(crate) fn ApplyReplacement(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     fragment: u64,
     options: ReplaceSelectionOptions,
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
@@ -169,7 +169,7 @@ pub(crate) fn ApplyReplacement(
 /// Call-scoped constructor ports. The source owner controls all traversal and
 /// preparation decisions; these leaves read/mutate the canonical native DOM.
 pub(super) fn PrepareMovingFragment(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     ctx: &StructuralCommand,
     fragment: Option<u64>,
     root: u64,
@@ -183,11 +183,11 @@ pub(super) fn PrepareMovingFragment(
     fragment.Prepare(&preparation, root)?;
     Ok(fragment)
 }
-struct FragmentPreparation<'a, 'host, 'scope, 'listener, 'frame> {
+struct FragmentPreparation<'a, 'host, 'scope> {
     ctx: &'a StructuralCommand,
-    host: &'a Host<'host, 'scope, 'listener, 'frame>,
+    host: &'a Host<'host, 'scope>,
 }
-impl PositionTree for FragmentPreparation<'_, '_, '_, '_, '_> {
+impl PositionTree for FragmentPreparation<'_, '_, '_> {
     type Node = u64;
     fn Parent(&self, n: &u64) -> Option<u64> {
         self.ctx.Parent(n)
@@ -214,7 +214,7 @@ impl PositionTree for FragmentPreparation<'_, '_, '_, '_, '_> {
         self.ctx.CharacterDataLength(n)
     }
 }
-impl ReplacementPreparationContext for FragmentPreparation<'_, '_, '_, '_, '_> {
+impl ReplacementPreparationContext for FragmentPreparation<'_, '_, '_> {
     fn GetDocument(&self) -> &Rc<EditingDocument> {
         &self.ctx.dom.editing
     }
@@ -256,7 +256,7 @@ impl ReplacementPreparationContext for FragmentPreparation<'_, '_, '_, '_, '_> {
                 )
             })
             .ok_or(EditingAborted)?;
-        let needs_selection=focused&&(!textarea||max>=0&&interaction_default::core::html::forms::html_text_area_element::ComputeLengthForAPIValue(&value)+interaction_default::core::html::forms::html_text_area_element::ComputeLengthForAPIValue(&text)>=max as usize);
+        let needs_selection=focused&&(!textarea||max>=0&&self.host.commands.dispatcher.TextAreaComputeLengthForAPIValue(&value)+self.host.commands.dispatcher.TextAreaComputeLengthForAPIValue(&text)>=max as usize);
         let selected = if needs_selection {
             self.UpdateStyleAndLayout();
             let selection = self.host.Frame().Current().ok_or(EditingAborted)?;
@@ -275,11 +275,11 @@ impl ReplacementPreparationContext for FragmentPreparation<'_, '_, '_, '_, '_> {
             Vec::new()
         };
         if textarea {
-            interaction_default::core::html::forms::html_text_area_element::FilterBeforeTextInserted(
+            self.host.commands.dispatcher.TextAreaFilterBeforeTextInserted(
                 &mut text, &value, max, focused, focused.then_some(selected.as_slice()),
             );
         } else {
-            interaction_default::core::html::forms::text_field_input_type::FilterBeforeTextInserted(
+            self.host.commands.dispatcher.TextFieldFilterBeforeTextInserted(
                 &mut text,
                 value.len(),
                 if focused { selected.len() } else { 0 },
@@ -335,7 +335,7 @@ impl GeneralReplacementContext for StructuralCommand {
             .unwrap_or(false)
     }
     fn RebalanceReplacementWhitespace(&self, position: &Position<u64>) -> EditResult {
-        interaction_editing::core::editing::commands::replacement_position::RebalanceWhitespaceAt(
+        crate::core::editing::commands::replacement_position::RebalanceWhitespaceAt(
             self, position,
         )
     }
@@ -345,7 +345,7 @@ impl GeneralReplacementContext for StructuralCommand {
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult {
-        interaction_editing::core::editing::commands::apply_style_command::ApplyStyleRange(
+        crate::core::editing::commands::apply_style_command::ApplyStyleRange(
             self, style, start, end,
         )
     }
@@ -355,7 +355,7 @@ impl GeneralReplacementContext for StructuralCommand {
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult {
-        interaction_editing::core::editing::commands::apply_style_command::ApplyStyledElement(
+        crate::core::editing::commands::apply_style_command::ApplyStyledElement(
             self, element, start, end,
         )
     }
@@ -377,7 +377,7 @@ impl GeneralReplacementContext for StructuralCommand {
         })
     }
     fn WrapReplacementContentsInDummySpan(&self, node: u64) -> EditResult<u64> {
-        self.Apply(Rc::new(interaction_editing::core::editing::commands::simple_edit_commands::WrapContentsInDummySpanCommand::new(self.dom.editing.clone(),node)))?;
+        self.Apply(Rc::new(crate::core::editing::commands::simple_edit_commands::WrapContentsInDummySpanCommand::new(self.dom.editing.clone(),node)))?;
         self.ChildAt(&node, 0).ok_or(EditingAborted)
     }
     fn HasLinkHref(&self, node: u64) -> bool {
@@ -420,7 +420,7 @@ impl GeneralReplacementContext for StructuralCommand {
     }
 }
 
-impl interaction_editing::core::editing::commands::replacement_smart::SmartReplacementContext
+impl crate::core::editing::commands::replacement_smart::SmartReplacementContext
     for StructuralCommand
 {
     fn CharacterCodePointAtBoundary(&self, p: &Position<u64>, before: bool) -> u32 {
@@ -446,7 +446,7 @@ impl interaction_editing::core::editing::commands::replacement_smart::SmartRepla
         cfg!(target_os = "macos")
     }
 }
-impl interaction_editing::core::editing::commands::replacement_markup::ReplacementMarkupContext
+impl crate::core::editing::commands::replacement_markup::ReplacementMarkupContext
     for StructuralCommand
 {
     fn IsHTMLElement(&self, node: u64) -> bool {
@@ -477,7 +477,7 @@ impl interaction_editing::core::editing::commands::replacement_markup::Replaceme
         )
     }
 }
-impl interaction_editing::core::editing::commands::break_blockquote_command::BreakBlockquoteContext
+impl crate::core::editing::commands::break_blockquote_command::BreakBlockquoteContext
     for StructuralCommand
 {
     fn ListItemNumber(&self, node: u64) -> Option<i32> {
@@ -503,7 +503,7 @@ impl interaction_editing::core::editing::commands::break_blockquote_command::Bre
     fn BlockPlaceholderFacts(
         &self,
         node: u64,
-    ) -> interaction_editing::core::editing::commands::break_blockquote_command::BlockPlaceholderFacts
+    ) -> crate::core::editing::commands::break_blockquote_command::BlockPlaceholderFacts
     {
         match self.dom.Query(Query::ReplacementBlockPlaceholder(node)) {
             Some(ResultValue::ReplacementBlockPlaceholder(f)) => f,
@@ -523,7 +523,7 @@ impl interaction_editing::core::editing::commands::break_blockquote_command::Bre
         }
     }
     fn RebalanceBreakWhitespace(&self, p: &Position<u64>) -> EditResult {
-        interaction_editing::core::editing::commands::replacement_position::RebalanceWhitespaceAt(
+        crate::core::editing::commands::replacement_position::RebalanceWhitespaceAt(
             self, p,
         )
     }

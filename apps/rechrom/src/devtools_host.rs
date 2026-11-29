@@ -390,7 +390,7 @@ fn attach_commands_with_expected_viewport(
         let mut input = KeyEvent {
             is_standalone_char: key.event_type == "char",
             timestamp: Some(queued_at),
-                    edit_commands: key.commands.iter().map(|command|interaction::editing::core::editing::commands::editor_command_table::EditingCommandType::FromCommandName(&command.encode_utf16().collect::<Vec<_>>())).collect(),
+                    edit_commands: key.commands.iter().map(|command| interaction::input::public::mojom::input::input_handler::EditCommand::new(command.to_string())).collect(),
                     r#type: match key.event_type.as_str() {
                         "keyUp" => KeyEventType::kUp,
                         "char" => KeyEventType::kChar,

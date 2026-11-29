@@ -1,13 +1,13 @@
 //! Menu/key-binding style commands enter the retained Editor and ApplyStyle.
-use crate::event_dispatch_unit::dispatcher::{EditorCommandError, EventDispatcher};
-use interaction_editing::core::editing::commands::{
+use crate::core::editing::editing_event_dispatch::{EditorCommandError, EditingEventDispatch};
+use crate::core::editing::commands::{
     editor_command_input_type::{CommandInputTypeContext, InputTypeFromCommandType},
     editor_command_table::{EditingCommandType, EditorCommandSource},
     style_commands::{IsStyleCommand, StyleWithCssValue},
 };
 use interaction_event_dispatch::core::events::input_event::InputType as I;
-impl EventDispatcher<'_, '_> {
-    pub(crate) fn ExecuteStyleCommand(
+impl<'d> dyn EditingEventDispatch + 'd {
+    pub fn ExecuteStyleCommand(
         &self,
         command_type: EditingCommandType,
         value: &str,
@@ -26,15 +26,15 @@ impl EventDispatcher<'_, '_> {
                 return Ok(true);
             }
             if (source == EditorCommandSource::kMenuOrKeyBinding
-                && !crate::editing_unit::input_method_controller::CanExecuteEditingCommand(self))
-                || !crate::editing_unit::input_method_controller::PasteCanEditRichly(self)
+                && !crate::core::editing::ime::local_input_method_controller::CanExecuteEditingCommand(self))
+                || !crate::core::editing::ime::local_input_method_controller::PasteCanEditRichly(self)
             {
                 return Ok(false);
             }
-            struct InputContext<'a, 'b, 'c>(&'a EventDispatcher<'b, 'c>);
-            impl CommandInputTypeContext for InputContext<'_, '_, '_> {
+            struct InputContext<'a>(&'a dyn EditingEventDispatch);
+            impl CommandInputTypeContext for InputContext<'_> {
                 fn CanEditRichly(&self) -> bool {
-                    crate::editing_unit::input_method_controller::PasteCanEditRichly(self.0)
+                    crate::core::editing::ime::local_input_method_controller::PasteCanEditRichly(self.0)
                 }
                 fn VisibleSelectionIsRange(&self) -> bool {
                     self.0
@@ -71,7 +71,7 @@ impl EventDispatcher<'_, '_> {
                 return Ok(true);
             }
             self.FrameSelection().PrepareEditing();
-            crate::editing_unit::input_method_controller::ExecuteStyleEditorCommand(
+            crate::core::editing::ime::local_input_method_controller::ExecuteStyleEditorCommand(
                 self, command, value,
             )
             .map_err(EditorCommandError::RequiredPort)

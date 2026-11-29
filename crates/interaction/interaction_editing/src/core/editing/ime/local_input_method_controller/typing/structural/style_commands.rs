@@ -3,7 +3,7 @@ use super::*;
 use cssom::editing_style::{
     ApplyStyleOperation as Op, ApplyStyleResult as Out, EditingStylePropertyValue,
 };
-use interaction_editing::core::editing::commands::style_commands::{
+use crate::core::editing::commands::style_commands::{
     self, StyleCommandContext, StyleCommandOutcome, StylePropertyValue,
 };
 impl StyleCommandContext for StructuralCommand {
@@ -111,8 +111,8 @@ impl StructuralCommand {
     }
 }
 pub(crate) fn ExecuteStyle(
-    host: &Host<'_, '_, '_, '_>,
-    command: interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction,
+    host: &Host<'_, '_>,
+    command: crate::core::editing::commands::editor_command_table::ExecuteFunction,
     value: &str,
     composite: &Rc<CompositeEditCommand<ImeTypingSelection>>,
 ) -> EditResult<StyleCommandOutcome> {

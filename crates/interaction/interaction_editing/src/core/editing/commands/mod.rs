@@ -53,3 +53,5 @@ pub mod insert_paragraph_separator_command;
 pub mod structural_editing_context;
 
 pub(crate) mod structural_editing_support;
+
+pub mod local_editor_commands;

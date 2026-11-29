@@ -1253,14 +1253,8 @@ impl std::ops::Deref for EventDispatcher<'_, '_> {
         &self.frame
     }
 }
-#[derive(Debug)]
-pub enum EditorCommandError {
-    KillRing(interaction_editing::core::editing::kill_ring::RequiredKillRingPlatform),
-    Aborted(
-        interaction_editing::core::editing::commands::paragraph_editing_context::EditingAborted,
-    ),
-    RequiredPort(&'static str),
-}
+/// Editor::Command execution failures (`interaction_editing`).
+pub use interaction_editing::core::editing::editing_event_dispatch::EditorCommandError;
 impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     fn HostInputElement(&self, target: Option<u64>) -> Option<u64> {
         let owner = self.document.borrow();
@@ -1312,7 +1306,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 geometry.AssertPrepared();
             }
         };
-        crate::editing_unit::input_method_controller::DispatchPageCompositionEvent(
+        let result = crate::editing_unit::input_method_controller::DispatchPageCompositionEvent(
             self.document.clone(),
             self,
             self.units.editing.editor.clone(),
@@ -1325,7 +1319,12 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             Some(self.frame_selection.clone()),
             event,
             &crate::editing_unit::input_method_controller::PageCompositionGeometry(&prepare),
-        )
+        );
+        DispatchEventResult {
+            target_node_id: result.target_node_id,
+            default_prevented: result.default_prevented,
+            ..Default::default()
+        }
     }
 
     pub(crate) fn DispatchHostTextInput(&self, event: &TextInputEvent) -> DispatchEventResult {
@@ -1334,7 +1333,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 geometry.AssertPrepared();
             }
         };
-        crate::editing_unit::input_method_controller::DispatchPageTextInputEvent(
+        let result = crate::editing_unit::input_method_controller::DispatchPageTextInputEvent(
             self.document.clone(),
             self,
             self.units.editing.editor.clone(),
@@ -1347,7 +1346,12 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             Some(self.frame_selection.clone()),
             event,
             &crate::editing_unit::input_method_controller::PageCompositionGeometry(&prepare),
-        )
+        );
+        DispatchEventResult {
+            target_node_id: result.target_node_id,
+            default_prevented: result.default_prevented,
+            ..Default::default()
+        }
     }
 
     pub(crate) fn BindInputDispatchResult(&self, result: Rc<Cell<DispatchEventResult>>) {
@@ -1374,18 +1378,25 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     {
         self.ScopedQueueBinding().Scope()
     }
+    /// This turn's dispatcher as the frame's editing services, the receiver
+    /// of `interaction_editing`'s Editor::Command execution.
+    pub(crate) fn Editing(&self) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch {
+        self
+    }
+    // Editor::Command entry points (`interaction_editing`
+    // commands::local_editor_commands, editor_command.cc).
     pub(crate) fn ExecuteEditorCommand(
         &self,
         command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
     ) -> Result<bool, EditorCommandError> {
-        self.ExecuteEditorCommandWithValue(command, "")
+        self.Editing().ExecuteEditorCommand(command)
     }
     pub(crate) fn ExecuteEditorCommandWithValue(
         &self,
         command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
         value: &str,
     ) -> Result<bool, EditorCommandError> {
-        self.ExecuteEditorCommandFromSource(command, value, interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding)
+        self.Editing().ExecuteEditorCommandWithValue(command, value)
     }
     pub(crate) fn ExecuteEditorCommandFromSource(
         &self,
@@ -1393,251 +1404,42 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         value: &str,
         source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
     ) -> Result<bool, EditorCommandError> {
-        use interaction_editing::core::editing::{
-            commands::{
-                editor_command_input_type::{CommandInputTypeContext, InputTypeFromCommandType},
-                editor_command_table::ExecuteFunction as F,
-            },
-            text_granularity::TextGranularity as G,
-        };
-        let Some(descriptor) = command.Descriptor() else {
-            return Ok(false);
-        };
-        if source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kDom {
-            let can_execute = descriptor
-                .CanExecute(&editor_command_queries::CommandQuery(self), source)
-                .map_err(EditorCommandError::RequiredPort)?;
-            if !can_execute {
-                return Ok(false);
-            }
-        }
-        if descriptor.execute == F::ExecuteDefaultParagraphSeparator {
-            use interaction_editing::core::editing::editor::EditorParagraphSeparator;
-            let separator = if value.eq_ignore_ascii_case("div") {
-                Some(EditorParagraphSeparator::kIsDiv)
-            } else if value.eq_ignore_ascii_case("p") {
-                Some(EditorParagraphSeparator::kIsP)
-            } else {
-                None
-            };
-            if let Some(separator) = separator {
-                self.units.editing.editor
-                    .ime_typing
-                    .editor
-                    .SetDefaultParagraphSeparator(separator);
-            }
-            return Ok(true);
-        }
-        if let Some(result) = self.ExecuteMovementCommand(descriptor.execute) {
-            return result;
-        }
-        if let Some(result) = self.ExecuteSelectionCommand(descriptor.execute, source) {
-            return result;
-        }
-        if let Some(result) = self.ExecuteExtendedSelectionCommand(command, source) {
-            return result;
-        }
-        if let Some(result) = self.ExecuteStyleCommand(command, value, source) {
-            return result;
-        }
-        if let Some(result) = self.ExecuteListIndentCommand(command, source) {
-            return result;
-        }
-        if let Some(result) = self.ExecuteInsertLinkCommand(command, value, source) {
-            return result;
-        }
-        if let Some(result) = self.ExecuteEditorHostCommand(descriptor.execute) {
-            return result;
-        }
-        if matches!(
-            descriptor.execute,
-            F::ExecuteUndo
-                | F::ExecuteRedo
-                | F::InsertCommands_ExecuteInsertLineBreak
-                | F::InsertCommands_ExecuteInsertParagraph
-                | F::InsertCommands_ExecuteInsertNewline
-                | F::InsertCommands_ExecuteInsertNewlineInQuotedContent
-                | F::InsertCommands_ExecuteInsertTab
-                | F::InsertCommands_ExecuteInsertBacktab
-                | F::InsertCommands_ExecuteInsertText
-        ) {
-            if !matches!(descriptor.execute, F::ExecuteUndo | F::ExecuteRedo)
-                && source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
-                && !crate::editing_unit::input_method_controller::CanExecuteEditingCommand(self)
-            {
-                return Ok(false);
-            }
-            let editor = self.EditingOwners();
-            if (descriptor.execute == F::ExecuteUndo
-                && !editor.ime_typing.editor.GetUndoStack().CanUndo())
-                || (descriptor.execute == F::ExecuteRedo
-                    && !editor.ime_typing.editor.GetUndoStack().CanRedo())
-            {
-                return Ok(false);
-            }
-            struct InputTypeContext<'a, 'b, 'c>(&'a EventDispatcher<'b, 'c>);
-            impl CommandInputTypeContext for InputTypeContext<'_, '_, '_> {
-                fn CanEditRichly(&self) -> bool {
-                    crate::editing_unit::input_method_controller::PasteCanEditRichly(self.0)
-                }
-                fn VisibleSelectionIsRange(&self) -> bool {
-                    self.0
-                        .FrameSelection()
-                        .CreateVisibleSelection(self.0.FrameSelection().Current())
-                        .is_some_and(|s| s.anchor != s.focus)
-                }
-            }
-            let identity = self.document.borrow().GetDocument().RootHandle().Identity();
-            if !self.EditingBeforeInputFromSource(
-                command,
-                InputTypeFromCommandType(command, &InputTypeContext(self)),
-                source,
-            )? {
-                return Ok(true);
-            }
-            if !self.FrameSelection().IsAvailable()
-                || self.document.borrow().GetDocument().RootHandle().Identity() != identity
-            {
-                return Ok(false);
-            }
-            if source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding && self
-                .InputMethodState()
-                .as_ref()
-                .is_some_and(|state| state.GetActiveEditContext().is_some())
-                && matches!(
-                    descriptor.execute,
-                    F::InsertCommands_ExecuteInsertTab
-                        | F::InsertCommands_ExecuteInsertBacktab
-                        | F::InsertCommands_ExecuteInsertNewline
-                        | F::InsertCommands_ExecuteInsertLineBreak
-                )
-            {
-                return Ok(true);
-            }
-            self.FrameSelection().PrepareEditing();
-            return Ok(
-                crate::editing_unit::input_method_controller::ExecuteTypingEditorCommand(
-                    self,
-                    descriptor.execute,
-                    value,
-                ),
-            );
-        }
-        if let Some(result) =
-            clipboard_commands::ExecuteFromSource(self, descriptor.execute, source)
-        {
-            return result.map_err(EditorCommandError::RequiredPort);
-        }
-        let deletion = match descriptor.execute {
-            F::ExecuteDelete => Some((G::kCharacter, false, true, false)),
-            F::ExecuteDeleteBackward | F::ExecuteDeleteBackwardByDecomposingPreviousCharacter => {
-                Some((G::kCharacter, false, false, true))
-            }
-            F::ExecuteDeleteForward | F::ExecuteForwardDelete => {
-                Some((G::kCharacter, true, false, true))
-            }
-            F::ExecuteDeleteToBeginningOfLine => Some((G::kLineBoundary, false, true, false)),
-            F::ExecuteDeleteToEndOfLine => Some((G::kLineBoundary, true, true, false)),
-            F::ExecuteDeleteToBeginningOfParagraph => {
-                Some((G::kParagraphBoundary, false, true, false))
-            }
-            F::ExecuteDeleteToEndOfParagraph => Some((G::kParagraphBoundary, true, true, false)),
-            F::ExecuteDeleteWordBackward => Some((G::kWord, false, true, false)),
-            F::ExecuteDeleteWordForward => Some((G::kWord, true, true, false)),
-            F::ExecuteYank | F::ExecuteYankAndSelect => None,
-            _ => return Ok(false),
-        };
-        if source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
-            && !crate::editing_unit::input_method_controller::CanExecuteEditingCommand(self) {
-            return Ok(false);
-        }
-        if descriptor.execute == F::ExecuteDelete
-            && !self
-                .FrameSelection()
-                .CreateVisibleSelection(self.FrameSelection().Current())
-                .is_some_and(|s| s.anchor != s.focus)
-        {
-            return Ok(false);
-        }
-        if let Some((granularity, forward, kill_ring, typing)) = deletion {
-            struct InputTypeContext<'a, 'b, 'c>(&'a EventDispatcher<'b, 'c>);
-            impl CommandInputTypeContext for InputTypeContext<'_, '_, '_> {
-                fn CanEditRichly(&self) -> bool {
-                    crate::editing_unit::input_method_controller::PasteCanEditRichly(self.0)
-                }
-                fn VisibleSelectionIsRange(&self) -> bool {
-                    self.0
-                        .FrameSelection()
-                        .CreateVisibleSelection(self.0.FrameSelection().Current())
-                        .is_some_and(|selection| selection.anchor != selection.focus)
-                }
-            }
-            let input_type = InputTypeFromCommandType(command, &InputTypeContext(self));
-            let identity = self.document.borrow().GetDocument().RootHandle().Identity();
-            if !self.EditingBeforeInputFromSource(command, input_type, source)? {
-                return Ok(true);
-            }
-            if !self.FrameSelection().IsAvailable()
-                || self.document.borrow().GetDocument().RootHandle().Identity() != identity
-            {
-                return Ok(false);
-            }
-            if let Some(context) = self
-                .InputMethodState()
-                .as_ref()
-                .and_then(|state| state.GetActiveEditContext())
-            {
-                use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType as C;
-                match command {
-                    C::DeleteBackward => {
-                        context.DeleteBackward();
-                        return Ok(true);
-                    }
-                    C::DeleteForward => {
-                        context.DeleteForward();
-                        return Ok(true);
-                    }
-                    C::DeleteWordBackward => {
-                        context.DeleteWordBackward();
-                        return Ok(true);
-                    }
-                    C::DeleteWordForward => {
-                        context.DeleteWordForward();
-                        return Ok(true);
-                    }
-                    _ => {}
-                }
-            }
-            self.FrameSelection().PrepareEditing();
-            crate::editing_unit::input_method_controller::ExecuteDeleteWithDirection(
-                self,
-                self.document.clone(),
-                self.units.editing.editor.clone(),
-                self.units.editing.selections.clone(),
-                self.units.state.clone(),
-                self.emit.clone(),
-                self.FrameSelection().clone(),
-                granularity,
-                forward,
-                kill_ring,
-                typing,
-                descriptor.execute == F::ExecuteDelete,
-            )
-            .map_err(EditorCommandError::Aborted)
-        } else {
-            self.FrameSelection().PrepareEditing();
-            crate::editing_unit::input_method_controller::ExecuteYank(
-                self,
-                self.document.clone(),
-                self.units.editing.editor.clone(),
-                self.units.editing.selections.clone(),
-                self.units.state.clone(),
-                self.emit.clone(),
-                self.FrameSelection().clone(),
-                descriptor.execute == F::ExecuteYankAndSelect,
-            )
-            .map_err(EditorCommandError::KillRing)
-        }
+        self.Editing()
+            .ExecuteEditorCommandFromSource(command, value, source)
+    }
+    pub(crate) fn EditorCommandSupported(
+        &self,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
+        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
+    ) -> bool {
+        self.Editing().EditorCommandSupported(command, source)
+    }
+    pub(crate) fn EditorCommandEnabled(
+        &self,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
+        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
+    ) -> Result<bool, EditorCommandError> {
+        self.Editing().EditorCommandEnabled(command, source)
+    }
+    pub(crate) fn EditorCommandState(
+        &self,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
+        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
+    ) -> Result<
+        interaction_editing::core::editing::commands::editor_command_table::EditingTriState,
+        EditorCommandError,
+    > {
+        self.Editing().EditorCommandState(command, source)
+    }
+    pub(crate) fn EditorCommandValue(
+        &self,
+        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
+        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
+    ) -> Result<String, EditorCommandError> {
+        self.Editing().EditorCommandValue(command, source)
+    }
+    pub(crate) fn TidyUpHtmlStructure(&self) -> Result<(), EditorCommandError> {
+        self.Editing().TidyUpHtmlStructure()
     }
     // Source: editor_key_bindings.cc:51-62; editing_utilities.cc:1006-1016.
     pub(crate) fn EditingKeyboardWritingMode(
@@ -1678,70 +1480,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             }
             _ => Err("Editor keyboard resident writing-mode geometry"),
         }
-    }
-    pub(crate) fn EditingBeforeInputFromSource(
-        &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
-        input_type: NativeInputType,
-        source: interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource,
-    ) -> Result<bool, EditorCommandError> {
-        if source == interaction_editing::core::editing::commands::editor_command_table::EditorCommandSource::kDom {
-            return Ok(true);
-        }
-        self.EditingBeforeInput(command, input_type)
-    }
-    fn EditingBeforeInput(
-        &self,
-        command: interaction_editing::core::editing::commands::editor_command_table::EditingCommandType,
-        input_type: NativeInputType,
-    ) -> Result<bool, EditorCommandError> {
-        if input_type == NativeInputType::kNone {
-            return Ok(true);
-        }
-        use interaction_editing::core::editing::commands::editor_command_table::EditingCommandType as C;
-        let history_root =
-            if foundation::RuntimeEnabledFeatures::UseUndoStepElementDispatchBeforeInputEnabled()
-                && matches!(command, C::Undo | C::Redo)
-            {
-                let stack = self.units.editing.editor.ime_typing.editor.GetUndoStack();
-                let step = if command == C::Undo {
-                    stack.LastUndoStep()
-                } else {
-                    stack.LastRedoStep()
-                };
-                step.and_then(|step| {
-                    let owner = self.document.borrow();
-                    foundation::editable::RootEditableElement(
-                        &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
-                        step.StartingSelection().0.anchor.node_id?,
-                        Default::default(),
-                    )
-                })
-            } else {
-                None
-            };
-        let Some(target) = history_root
-            .and_then(|root| self.targets.ResolveTarget(root))
-            .or_else(|| {
-                self.targets
-                    .EventTargetNodeForDocument(self.units.state.borrow().focused_node_id)
-            })
-        else {
-            return Ok(true);
-        };
-        let ranges = self.EditorCommandTargetRanges(command)?;
-        let mut event = NativeInputEvent::CreateBeforeInputDataUTF16(
-            input_type,
-            None,
-            EventIsComposing::kNotComposing,
-            ranges.as_deref(),
-            self.units.event_dispatch.clock.as_ref(),
-        );
-        event.BaseEventMut().SetTrusted(true);
-        Ok(self
-            .DispatchCanonicalEventTarget(&target, EventRef::new(event))
-            .0
-            == NativeDispatchEventResult::kNotCanceled)
     }
     pub(crate) fn EventClock(
         &self,
@@ -1979,18 +1717,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         }
     }
 
-    pub(crate) fn DragCommandOwners(
-        &self,
-    ) -> crate::editing_unit::input_method_controller::DragCommandOwners {
-        crate::editing_unit::input_method_controller::DragCommandOwners {
-            document: self.document.clone(),
-            editor: self.units.editing.editor.clone(),
-            selections: self.units.editing.selections.clone(),
-            interaction: self.units.state.clone(),
-            emit: self.emit.clone(),
-            frame: self.frame_selection.clone(),
-        }
-    }
     pub(crate) fn CompositionBeforeInput(
         &self,
         target: &EventTargetRef,
@@ -2023,7 +1749,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let Some(target) = target else {
             return Ok(NativeDispatchEventResult::kNotCanceled);
         };
-        let ranges = self.TextInputTargetRanges(target)?;
+        let ranges = self.Editing().TextInputTargetRanges(target)?;
         let mut event = NativeInputEvent::CreateBeforeInputUTF16(
             NativeInputType::kInsertText,
             Rc::from(data),

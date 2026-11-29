@@ -586,11 +586,8 @@ impl<'listener: 'frame, 'frame> KeyboardFrame<'frame>
 /// (WebFrameWidgetImpl::edit_commands_, web_frame_widget_impl.cc:4164-4185):
 /// set for one KeyEvent and consumed once by Editor::HandleKeyboardEvent,
 /// which may run in Node::DefaultEventHandler during that KeyEvent.
-type PendingEditCommands = Rc<
-    RefCell<
-        Vec<interaction_editing::core::editing::commands::editor_command_table::EditingCommandType>,
-    >,
->;
+type PendingEditCommands =
+    Rc<RefCell<Vec<interaction_input::public::mojom::input::input_handler::EditCommand>>>;
 
 /// Blink's KeyboardEventManager member of EventHandler
 /// (keyboard_event_manager_), constructed once per frame over the frame's

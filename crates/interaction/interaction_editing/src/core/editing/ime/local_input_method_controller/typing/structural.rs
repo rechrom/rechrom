@@ -13,7 +13,7 @@ pub(super) use list_indent::ApplyListIndent;
 mod link_format;
 mod style_commands;
 use foundation::QualifiedName;
-use interaction_editing::core::editing::{
+use crate::core::editing::{
     commands::{
         delete_selection_command::DeleteSelectionCommand,
         editing_document::{
@@ -45,7 +45,7 @@ pub(super) use style_commands::ExecuteStyle;
 struct FrameEditingLifecycle {
     frame: std::rc::Weak<PageFrameSelection>,
     selections: Rc<SelectionState>,
-    markers: Option<crate::editing_unit::frame_selection::CompositionMarkerOwner>,
+    markers: Option<crate::core::editing::local_frame_selection::CompositionMarkerOwner>,
 }
 impl EditingDocumentLifecycle for FrameEditingLifecycle {
     fn HasFrame(&self) -> bool {
@@ -311,7 +311,7 @@ impl StructuralEditingContext for StructuralCommand {
             if self.dom.Read(node, |_, _, _| ()).is_none() {
                 return Err(EditingAborted);
             }
-            interaction_editing::core::editing::commands::composite_edit_command::InsertNodeAt(
+            crate::core::editing::commands::composite_edit_command::InsertNodeAt(
                 self, node, &insertion,
             )?;
             insertion = Position::FirstPositionInNode(node);
@@ -326,7 +326,7 @@ impl StructuralEditingContext for StructuralCommand {
                     Some(CommandAttributeValue::Text(value)),
                 )))?;
             }
-            interaction_editing::core::editing::commands::composite_edit_command::InsertNodeAt(
+            crate::core::editing::commands::composite_edit_command::InsertNodeAt(
                 self, font, &insertion,
             )?;
             insertion = Position::FirstPositionInNode(font);
@@ -344,7 +344,7 @@ impl StructuralEditingContext for StructuralCommand {
                 name,
                 Some(CommandAttributeValue::Inline(application.declaration)),
             )))?;
-            interaction_editing::core::editing::commands::composite_edit_command::InsertNodeAt(
+            crate::core::editing::commands::composite_edit_command::InsertNodeAt(
                 self, span, &insertion,
             )?;
             insertion = Position::FirstPositionInNode(span);
@@ -471,7 +471,7 @@ impl StructuralEditingContext for StructuralCommand {
     }
     fn CreateDefaultParagraphElement(&self) -> EditResult<u64> {
         self.CreateElement(
-            interaction_editing::core::editing::editor::DefaultParagraphElementTag(
+            crate::core::editing::editor::DefaultParagraphElementTag(
                 self.dom.editor.DefaultParagraphSeparator(),
             ),
         )
@@ -491,7 +491,7 @@ impl StructuralEditingContext for StructuralCommand {
     }
 }
 fn Context(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
 ) -> StructuralCommand {
     let frame = Rc::downgrade(host.commands.selection.frame.as_ref().unwrap());
@@ -524,7 +524,7 @@ fn End(ctx: &StructuralCommand, p: Position<u64>) -> Option<ImeTypingSelection> 
     }))
 }
 pub(super) fn Replace(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     text: &[u16],
     selection: &ImeTypingSelection,
     select: bool,
@@ -550,7 +550,7 @@ pub(super) fn Replace(
         )
     } else if !text.is_empty() {
         let text_node = ctx.dom.CreateText(text);
-        interaction_editing::core::editing::commands::composite_edit_command::InsertNodeAt(
+        crate::core::editing::commands::composite_edit_command::InsertNodeAt(
             &ctx, text_node, &position,
         )
         .ok()?;
@@ -571,7 +571,7 @@ pub(super) fn Replace(
             .TypingStyle()
             .map(|style| style.borrow().clone());
         if let Some(style) = typing {
-            use interaction_editing::core::editing::commands::apply_style_command::{
+            use crate::core::editing::commands::apply_style_command::{
                 ApplyStyleContext, ApplyStyleRange,
             };
             ctx.SetApplyStyleSelection(&start, &end);
@@ -605,7 +605,7 @@ pub(super) fn Replace(
     }))
 }
 pub(super) fn Delete(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     selection: &ImeTypingSelection,
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     smart: bool,
@@ -625,7 +625,7 @@ pub(super) fn Delete(
     )
 }
 pub(super) fn DeleteWithExpansion(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     selection: &ImeTypingSelection,
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     smart: bool,
@@ -645,7 +645,7 @@ pub(super) fn DeleteWithExpansion(
     End(&context, ending)
 }
 pub(super) fn Paragraph(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     selection: &ImeTypingSelection,
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     line_break: bool,
@@ -663,27 +663,27 @@ pub(super) fn Paragraph(
     End(&ctx, position.ok()?)
 }
 pub(super) fn QuotedParagraph(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     selection: &ImeTypingSelection,
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
 ) -> Option<ImeTypingSelection> {
     let ctx = Context(host, command);
-    let position=interaction_editing::core::editing::commands::break_blockquote_command::BreakBlockquoteCommand::InsertParagraphSeparatorInQuotedContent(&ctx,(CommandDOM::Source(selection.0.anchor),CommandDOM::Source(selection.0.focus))).ok()?;
+    let position=crate::core::editing::commands::break_blockquote_command::BreakBlockquoteCommand::InsertParagraphSeparatorInQuotedContent(&ctx,(CommandDOM::Source(selection.0.anchor),CommandDOM::Source(selection.0.focus))).ok()?;
     match position {
         Some(position) => End(&ctx, position),
         None => Some(selection.clone()),
     }
 }
 pub(super) fn SelectionStartsInTableStructure(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     selection: &ImeTypingSelection,
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
 ) -> bool {
     let ctx = Context(host, command);
-    interaction_editing::core::editing::commands::break_blockquote_command::BreakBlockquoteCommand::SelectionStartsInTableStructure(&ctx,(CommandDOM::Source(selection.0.anchor),CommandDOM::Source(selection.0.focus)))
+    crate::core::editing::commands::break_blockquote_command::BreakBlockquoteCommand::SelectionStartsInTableStructure(&ctx,(CommandDOM::Source(selection.0.anchor),CommandDOM::Source(selection.0.focus)))
 }
 
-impl interaction_editing::core::editing::commands::typing_deletion_structural::TypingDeletionStructuralContext for StructuralCommand {
+impl crate::core::editing::commands::typing_deletion_structural::TypingDeletionStructuralContext for StructuralCommand {
     fn SetFrameSelectionBeforeRootRemoval(&self, position: &Position<u64>) {
         if let Some(position) = CommandDOM::Native(position) {
             if let Some(frame) = self.dom.frame.upgrade() {
@@ -695,14 +695,14 @@ impl interaction_editing::core::editing::commands::typing_deletion_structural::T
 
 pub(super) fn RawDeletionSelection(
     selection: &ImeTypingSelection,
-) -> interaction_editing::core::editing::visible_selection::VisibleSelection<u64> {
-    interaction_editing::core::editing::visible_selection::VisibleSelection {
+) -> crate::core::editing::visible_selection::VisibleSelection<u64> {
+    crate::core::editing::visible_selection::VisibleSelection {
         anchor: CommandDOM::Source(selection.0.anchor),
         focus: CommandDOM::Source(selection.0.focus),
         affinity: if selection.0.affinity == EditingTextAffinity::Upstream {
-            interaction_editing::core::editing::position::TextAffinity::Upstream
+            crate::core::editing::position::TextAffinity::Upstream
         } else {
-            interaction_editing::core::editing::position::TextAffinity::Downstream
+            crate::core::editing::position::TextAffinity::Downstream
         },
     }
 }
@@ -712,11 +712,11 @@ pub(super) enum DeletionStructuralOperation {
     EmptyRoot,
 }
 pub(super) fn DeletionStructural(
-    host: &Host<'_, '_, '_, '_>,
+    host: &Host<'_, '_>,
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
     operation: DeletionStructuralOperation,
 ) -> EditResult<bool> {
-    use interaction_editing::core::editing::commands::typing_deletion_structural as source;
+    use crate::core::editing::commands::typing_deletion_structural as source;
     let context = Context(host, command);
     let ending = command.EndingSelection();
     if ending.0.anchor != ending.0.focus {
@@ -725,7 +725,7 @@ pub(super) fn DeletionStructural(
     let position = CommandDOM::Source(ending.0.anchor);
     match operation {
         DeletionStructuralOperation::MailBlockquote => source::BreakOutOfEmptyMailBlockquotedParagraph(&context,&position),
-        DeletionStructuralOperation::EmptyList => Ok(interaction_editing::core::editing::commands::composite_edit_command::BreakOutOfEmptyListItem(&context,&position)?.is_some()),
+        DeletionStructuralOperation::EmptyList => Ok(crate::core::editing::commands::composite_edit_command::BreakOutOfEmptyListItem(&context,&position)?.is_some()),
         DeletionStructuralOperation::EmptyRoot => source::MakeEditableRootEmpty(&context,&position),
     }
 }

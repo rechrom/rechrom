@@ -76,10 +76,10 @@ impl KillRingPlatform for NativeKillRing {
 /// Winit already runs interpretKeyEvents; consume its original callbacks once.
 pub(crate) fn editing_commands(
     event: &winit::event::KeyEvent,
-) -> Vec<interaction::editing::core::editing::commands::editor_command_table::EditingCommandType> {
+) -> Vec<interaction::input::public::mojom::input::input_handler::EditCommand> {
     #[cfg(target_os = "macos")]
     {
-        use interaction::editing::core::editing::commands::editor_command_table::EditingCommandType;
+        use interaction::input::public::mojom::input::input_handler::EditCommand;
         use winit::platform::macos::KeyEventExtMacOS;
         event
             .edit_commands()
@@ -104,10 +104,9 @@ pub(crate) fn editing_commands(
                 {
                     return None;
                 }
-                let id = EditingCommandType::FromCommandName(
-                    &command.encode_utf16().collect::<Vec<_>>(),
-                );
-                Some(id)
+                // blink.mojom.EditCommand(name, ""); the renderer resolves
+                // the name (WebFrameWidgetImpl::HandleCurrentKeyboardEvent).
+                Some(EditCommand::new(command))
             })
             .collect()
     }
