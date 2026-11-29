@@ -14,6 +14,9 @@ use std::rc::{Rc, Weak};
 use foundation::{gfx, PhysicalOffset};
 use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
+use interaction_event_dispatch::core::dom::events::node_event_targets::{
+    DomEventTargets, InteractionDocument,
+};
 use interaction_event_dispatch::core::events::wheel_event::{WheelEvent, WheelEventWindow};
 use interaction_event_dispatch::core::input::event_handling_util::ToWebInputEventResult;
 pub use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
@@ -23,19 +26,18 @@ use interaction_input::public::common::input::web_mouse_wheel_event::{
     EventAction, WebMouseWheelEvent,
 };
 
-// Source: mouse_wheel_event_manager.cc:43-49,60-62,180-185
-// The frame projection retains only the document/view owners and the two
-// existing wheel routes used by this manager.
+// Source: mouse_wheel_event_manager.cc:60-62,180-185
+// The frame's PointerLockController element and its parent local frame's
+// wheel route; the document and view are lent per call (WheelTargetQuery).
 pub trait WheelFrame {
-    fn Document(&self) -> Option<Rc<dyn WheelDocument>>;
-    fn View(&self) -> Option<Rc<dyn WheelFrameView>>;
     fn PointerLockedElement(&self) -> Option<EventTargetRef>;
     fn ParentLocalWheelRoute(&self) -> Option<Rc<dyn WheelTargetRoute>>;
 }
 
-// Source: mouse_wheel_event_manager.cc:44,98,102-103,140-143,156-157
-// HitTest returns the two facts read by this source without publishing a
-// second Layout or DOM tree. The document provides its canonical live query.
+// Source: mouse_wheel_event_manager.cc:44,98,102-103,140-143
+// The Document's LayoutView, LocalDOMWindow and Layout hit test. HitTest
+// returns the two facts read by this source without publishing a second Layout
+// tree. The DOM itself is read directly (WheelTargetQuery::DOM).
 pub trait WheelDocument {
     fn HasLayoutView(&self) -> bool;
     fn Window(&self) -> WheelEventWindow;
@@ -45,7 +47,6 @@ pub trait WheelDocument {
         location: &HitTestLocation,
         request: &HitTestRequest<'_, (), ()>,
     ) -> WheelHitTestResult;
-    fn DocumentElement(&self) -> Option<EventTargetRef>;
 }
 
 // Source: mouse_wheel_event_manager.cc:137-138
@@ -67,19 +68,17 @@ pub struct WheelHitTestResult {
 pub trait WheelTargetQuery {
     fn Document(&self) -> &dyn WheelDocument;
     fn View(&self) -> &dyn WheelFrameView;
-    fn Nodes(&self) -> &dyn WheelNodeQueries;
+    /// The frame's live DOM owner and its one EventTarget registry: the
+    /// manager reads node type, flat-tree parent and documentElement from them
+    /// as Blink reads its Node members (mouse_wheel_event_manager.cc:145-157).
+    fn DOM(&self) -> &InteractionDocument;
+    fn Targets(&self) -> &DomEventTargets;
+    /// Node::GetLayoutObject() != nullptr (mouse_wheel_event_manager.cc:149):
+    /// a Layout fact, answered from the lent resident layout.
+    fn HasLayoutObject(&self, node: &EventTargetRef) -> bool;
     fn TargetWindow(&self, target: &EventTargetRef) -> WheelEventWindow;
     fn IsVerticalScrollEnforced(&self, target: &EventTargetRef) -> bool;
     fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
-}
-
-// Source: mouse_wheel_event_manager.cc:98,102-103,145-152
-// These projections read only the target's document, type, and ancestor
-// layout eligibility. Node identity always remains the DOM-owned handle.
-pub trait WheelNodeQueries {
-    fn IsTextNode(&self, node: &EventTargetRef) -> bool;
-    fn FlatTreeParent(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
-    fn HasLayoutObject(&self, node: &EventTargetRef) -> bool;
 }
 
 // Source: mouse_wheel_event_manager.cc:81-85,167-171,181-184
@@ -93,13 +92,6 @@ pub trait WheelTargetRouting {
 pub trait WheelTargetRoute {
     fn HandleWheelEvent(&self, event: &WebMouseWheelEvent) -> WebInputEventResult;
     fn ClearWheelTarget(&self);
-}
-
-// Source: mouse_wheel_event_manager.cc:104-105
-// The dispatcher receives the same WheelEvent owner that the manager keeps
-// across the synchronous call, including listener reentry and cancellation.
-pub trait WheelDOMDispatch {
-    fn DispatchEvent(&self, target: &EventTargetRef, event: &EventRef) -> DispatchEventResult;
 }
 
 // Source: mouse_wheel_event_manager.cc:207-209,238-240,245-249
@@ -133,47 +125,19 @@ pub struct MouseWheelFeatures {
     pub defer_fade_out_scrollbar_until_mouse_wheel_ended: bool,
 }
 
-struct RetainedWheelTargetContext {
-    nodes: Rc<dyn WheelNodeQueries>,
-    dispatch: Rc<dyn WheelDOMDispatch>,
-}
-
 pub struct MouseWheelEventManagerContext {
-    retained_target: Option<RetainedWheelTargetContext>,
     pub routing: Rc<dyn WheelTargetRouting>,
     pub scrollables: Rc<dyn WheelScrollableTraversal>,
     pub features: MouseWheelFeatures,
 }
 
 impl MouseWheelEventManagerContext {
-    /// Source-compatible retained target services. Embeddings whose fragment
-    /// lease is call-scoped use `CallScoped` and supply a WheelTargetQuery to
-    /// the complete synchronous transaction instead.
-    pub fn Retained(
-        nodes: Rc<dyn WheelNodeQueries>,
-        routing: Rc<dyn WheelTargetRouting>,
-        dispatch: Rc<dyn WheelDOMDispatch>,
-        scrollables: Rc<dyn WheelScrollableTraversal>,
-        features: MouseWheelFeatures,
-    ) -> Self {
-        Self {
-            retained_target: Some(RetainedWheelTargetContext { nodes, dispatch }),
-            routing,
-            scrollables,
-            features,
-        }
-    }
-
-    /// Page's resident fragments are lent for one synchronous dispatch. No
-    /// retained DOM dispatcher or copied hit-test tree is manufactured merely
-    /// to satisfy the compatibility entry point.
-    pub fn CallScoped(
+    pub fn new(
         routing: Rc<dyn WheelTargetRouting>,
         scrollables: Rc<dyn WheelScrollableTraversal>,
         features: MouseWheelFeatures,
     ) -> Self {
         Self {
-            retained_target: None,
             routing,
             scrollables,
             features,
@@ -219,68 +183,11 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         self.UpdateWheelTarget(None);
     }
 
+    /// The Page lends its Document, view and resident fragments for the
+    /// synchronous transaction (`target_query`); the manager retains only the
+    /// selected EventTarget across wheel phases.
     // Source: mouse_wheel_event_manager.cc:41-125
-    pub fn HandleWheelEvent(&self, event: &WebMouseWheelEvent) -> WebInputEventResult {
-        let Some(target_context) = self.context_.retained_target.as_ref() else {
-            return WebInputEventResult::kNotHandled;
-        };
-        let Some(document) = self.frame_.Document() else {
-            return WebInputEventResult::kNotHandled;
-        };
-        if !document.HasLayoutView() {
-            return WebInputEventResult::kNotHandled;
-        }
-        let Some(view) = self.frame_.View() else {
-            return WebInputEventResult::kNotHandled;
-        };
-        struct FrameTargetQuery<'a> {
-            document: &'a dyn WheelDocument,
-            view: &'a dyn WheelFrameView,
-            nodes: &'a dyn WheelNodeQueries,
-            dispatch: &'a dyn WheelDOMDispatch,
-        }
-        impl WheelTargetQuery for FrameTargetQuery<'_> {
-            fn Document(&self) -> &dyn WheelDocument {
-                self.document
-            }
-            fn View(&self) -> &dyn WheelFrameView {
-                self.view
-            }
-            fn Nodes(&self) -> &dyn WheelNodeQueries {
-                self.nodes
-            }
-            fn TargetWindow(&self, target: &EventTargetRef) -> WheelEventWindow {
-                let _ = target;
-                self.document.Window()
-            }
-            fn IsVerticalScrollEnforced(&self, target: &EventTargetRef) -> bool {
-                let _ = target;
-                self.document.IsVerticalScrollEnforced()
-            }
-            fn DispatchEvent(
-                &self,
-                target: &EventTargetRef,
-                event: &EventRef,
-            ) -> DispatchEventResult {
-                self.dispatch.DispatchEvent(target, event)
-            }
-        }
-        self.HandleWheelEventWithTargetQuery(
-            event,
-            &FrameTargetQuery {
-                document: document.as_ref(),
-                view: view.as_ref(),
-                nodes: target_context.nodes.as_ref(),
-                dispatch: target_context.dispatch.as_ref(),
-            },
-        )
-    }
-
-    /// The same source transaction with call-scoped target-query owners. This
-    /// permits a Page to lend its current resident fragments without retaining
-    /// a copied hit-test tree or changing target-latch ownership.
-    // Source: mouse_wheel_event_manager.cc:41-125
-    pub fn HandleWheelEventWithTargetQuery(
+    pub fn HandleWheelEvent(
         &self,
         event: &WebMouseWheelEvent,
         target_query: &dyn WheelTargetQuery,
@@ -365,7 +272,6 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
     ) -> Option<EventTargetRef> {
         let document = target_query.Document();
         let view = target_query.View();
-        let nodes = target_query.Nodes();
         debug_assert!(document.HasLayoutView());
         let root = event.PositionInRootFrame();
         let floored = gfx::Point::new(root.x().floor() as i32, root.y().floor() as i32);
@@ -375,17 +281,22 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
         let location = HitTestLocation::FromPhysicalOffset(point);
         let result = document.HitTest(&location, &request);
         let mut node = result.inner_node;
-        if node.as_ref().is_some_and(|node| nodes.IsTextNode(node)) {
-            node = node.as_ref().and_then(|node| nodes.FlatTreeParent(node));
-            while let Some(current) = node.as_ref() {
-                if nodes.HasLayoutObject(current) {
+        if node
+            .as_ref()
+            .is_some_and(|node| IsTextNode(target_query, node))
+        {
+            node = node
+                .as_ref()
+                .and_then(|node| FlatTreeParent(target_query, node));
+            while let Some(current) = node.clone() {
+                if target_query.HasLayoutObject(&current) {
                     break;
                 }
-                node = nodes.FlatTreeParent(current);
+                node = FlatTreeParent(target_query, &current);
             }
         }
         if node.is_none() && result.over_scrollbar {
-            node = document.DocumentElement();
+            node = DocumentElement(target_query);
         }
         node
     }
@@ -495,11 +406,47 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
     }
 }
 
-impl<M: ?Sized> WheelTargetRoute for MouseWheelEventManager<M> {
-    fn HandleWheelEvent(&self, event: &WebMouseWheelEvent) -> WebInputEventResult {
-        MouseWheelEventManager::HandleWheelEvent(self, event)
+// The target's node in the frame's live DOM: a target of another document
+// (or the Window) has none.
+fn NodeIndex(
+    targets: &DomEventTargets,
+    document: &dom::Document,
+    node: &EventTargetRef,
+) -> Option<usize> {
+    if targets.OwnerDocumentHandle(node) != Some(document.RootHandle()) {
+        return None;
     }
-    fn ClearWheelTarget(&self) {
-        self.UpdateWheelTarget(None);
-    }
+    document.FindNodeById(targets.TargetNodeId(node)?)
+}
+
+// Source: mouse_wheel_event_manager.cc:145 (Node::IsTextNode).
+fn IsTextNode(target_query: &dyn WheelTargetQuery, node: &EventTargetRef) -> bool {
+    let owner = target_query.DOM().borrow();
+    let document = owner.GetDocument();
+    NodeIndex(target_query.Targets(), document, node).is_some_and(|index| {
+        document.Node(index).Type() == dom::persistent_document::DOMNodeType::kText
+    })
+}
+
+// Source: mouse_wheel_event_manager.cc:146,151 (FlatTreeTraversal::Parent).
+// The DOM borrow ends before the caller asks Layout about the parent.
+fn FlatTreeParent(
+    target_query: &dyn WheelTargetQuery,
+    node: &EventTargetRef,
+) -> Option<EventTargetRef> {
+    let owner = target_query.DOM().borrow();
+    let document = owner.GetDocument();
+    let targets = target_query.Targets();
+    let parent = document.FlatTreeParent(NodeIndex(targets, document, node)?)?;
+    targets.TargetFromBorrowedDocument(document, document.Node(parent).Id())
+}
+
+// Source: mouse_wheel_event_manager.cc:156-157 (Document::documentElement).
+fn DocumentElement(target_query: &dyn WheelTargetQuery) -> Option<EventTargetRef> {
+    let owner = target_query.DOM().borrow();
+    let document = owner.GetDocument();
+    let element = document.DocumentElement()?;
+    target_query
+        .Targets()
+        .TargetFromBorrowedDocument(document, document.Node(element).Id())
 }

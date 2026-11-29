@@ -40,7 +40,7 @@ use interaction_input::public::common::input::web_mouse_wheel_event::WebMouseWhe
 
 use super::mouse_wheel_event_manager::{
     MouseWheelEventManager, MouseWheelEventManagerContext, WebInputEventResult, WheelFrame,
-    WheelTargetRoute,
+    WheelTargetQuery,
 };
 use super::scroll_manager::{
     ScrollAutoscrollController, ScrollDirection, ScrollGranularity, ScrollLayoutBoxRef,
@@ -206,8 +206,14 @@ impl EventHandlerScrollRouting {
     // Source: event_handler.h:170; event_handler.cc:1671-1674.
     // The manager owns DOM cancellation, subframe target routing and scrollbar
     // fade order. EventHandler returns its result without a second decision.
-    pub fn HandleWheelEvent(&self, event: &WebMouseWheelEvent) -> WebInputEventResult {
-        self.mouse_wheel_event_manager_.HandleWheelEvent(event)
+    // The frame lends its Document, view and resident layout for the call.
+    pub fn HandleWheelEvent(
+        &self,
+        event: &WebMouseWheelEvent,
+        target_query: &dyn WheelTargetQuery,
+    ) -> WebInputEventResult {
+        self.mouse_wheel_event_manager_
+            .HandleWheelEvent(event, target_query)
     }
 
     // Source: event_handler.h:142; event_handler.cc:2414-2416.
@@ -221,14 +227,3 @@ impl EventHandlerScrollRouting {
     }
 }
 
-// Source: mouse_wheel_event_manager.cc:81-85,167-171,180-184.
-// A frame route reaches precisely these existing EventHandler operations.
-impl WheelTargetRoute for EventHandlerScrollRouting {
-    fn HandleWheelEvent(&self, event: &WebMouseWheelEvent) -> WebInputEventResult {
-        EventHandlerScrollRouting::HandleWheelEvent(self, event)
-    }
-
-    fn ClearWheelTarget(&self) {
-        self.GetMouseWheelEventManager().Clear();
-    }
-}

@@ -8,6 +8,7 @@ publish = false
 scroll_animation = { path = "../../compositor/scroll_animation" }
 scroll_snap = { path = "../../compositor/scroll_snap" }
 foundation = { path = "../../foundation" }
+dom = { path = "../../dom" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_hit_testing = { path = "../interaction_hit_testing" }
 interaction_input = { path = "../interaction_input" }

@@ -18,9 +18,8 @@ use interaction_scrolling::core::input::{
         EventHandlerMouseScrollState, EventHandlerScrollRouting, EventHandlerViewportCoordinates,
     },
     mouse_wheel_event_manager::{
-        MouseWheelEventManagerContext, MouseWheelFeatures, WheelDocument, WheelFrame,
-        WheelFrameView, WheelScrollableArea, WheelScrollableTraversal, WheelTargetRoute,
-        WheelTargetRouting,
+        MouseWheelEventManagerContext, MouseWheelFeatures, WheelFrame, WheelScrollableArea,
+        WheelScrollableTraversal, WheelTargetRoute, WheelTargetRouting,
     },
     root_frame_viewport::{RootFrameLayoutViewport, RootFrameViewport},
     scroll_manager::{
@@ -748,7 +747,7 @@ impl PageScrollManagerOwners {
     ) -> Rc<EventHandlerScrollRouting> {
         let frame: Rc<dyn WheelFrame> = Rc::new(PageCallScopedLocalRootWheelFrame);
         let routing: Rc<dyn WheelTargetRouting> = Rc::new(PageLocalRootWheelTargetRouting);
-        let context = MouseWheelEventManagerContext::CallScoped(
+        let context = MouseWheelEventManagerContext::new(
             routing,
             self.WheelScrollableTraversal(targets.clone()),
             features,
@@ -774,14 +773,6 @@ impl PageScrollManagerOwners {
 struct PageCallScopedLocalRootWheelFrame;
 
 impl WheelFrame for PageCallScopedLocalRootWheelFrame {
-    fn Document(&self) -> Option<Rc<dyn WheelDocument>> {
-        None
-    }
-
-    fn View(&self) -> Option<Rc<dyn WheelFrameView>> {
-        None
-    }
-
     fn PointerLockedElement(&self) -> Option<EventTargetRef> {
         // The current Browser Page has no PointerLockController owner.
         None
