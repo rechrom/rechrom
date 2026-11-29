@@ -72,7 +72,7 @@ pub(crate) struct PagePointerContext<'a, 'listener, 'frame> {
     pub(crate) result: Cell<Option<DispatchEventResult>>,
     pub(crate) error: RefCell<Option<PointerInputError>>,
     pub(crate) sink: Option<
-        &'a crate::event_handling_unit::operations::gesture_input::event_handler_managers::InputErrors,
+        &'a crate::event_handling_unit::frame_interfaces::gesture_input::event_handler_managers::InputErrors,
     >,
 }
 impl Drop for PagePointerContext<'_, '_, '_> {

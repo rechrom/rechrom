@@ -24,7 +24,7 @@ use crate::{
     page_interaction::Interaction,
 };
 use interaction_default::default_actions_unit::popup_lifecycle::PopupTask;
-use crate::event_handling_unit::operations::gesture_input::GestureTimerTask;
+use crate::event_handling_unit::frame_interfaces::gesture_input::GestureTimerTask;
 use crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask;
 use crate::core::input::event_handler::EventHandlerTimerTask;
 use interaction_default::core::page::drag_controller::{DragTargetAction, DragTargetOperation};

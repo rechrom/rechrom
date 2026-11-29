@@ -20,8 +20,8 @@ pub trait PageEventHandlerEmbedding {
     fn Coordinates(&self) -> Rc<dyn PageEventHandlerCoordinates>;
     fn FrameDomain(&self) -> Rc<dyn PageEventHandlerFrameDomain>;
     fn FrameInputClient(&self) -> Rc<dyn PageEventHandlerFrameInputClient>;
-    fn ChromeClient(&self) -> Rc<dyn crate::event_handling_unit::operations::event_handler_frame_services::PageEventHandlerChromeClient>;
-    fn CursorClient(&self) -> Rc<dyn crate::event_handling_unit::operations::event_handler_frame_services::PageEventHandlerCursorClient>;
+    fn ChromeClient(&self) -> Rc<dyn crate::event_handling_unit::frame_interfaces::event_handler_frame_services::PageEventHandlerChromeClient>;
+    fn CursorClient(&self) -> Rc<dyn crate::event_handling_unit::frame_interfaces::event_handler_frame_services::PageEventHandlerCursorClient>;
     fn MiddleClickAutoscrollFrame(
         &self,
     ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollFrame>>;
@@ -61,7 +61,7 @@ use crate::event_handling_unit::event_handler_frame::{
     PageEventHandlerFrame, PageEventHandlerFrameRegistry, PageEventHandlerFrameServices,
     PageEventHandlerHitTest, PageEventHandlerNodes, RequiredEventHandlerPort,
 };
-use crate::event_handling_unit::operations::event_handler_frame_services::{
+use crate::event_handling_unit::frame_interfaces::event_handler_frame_services::{
     PageEventHandlerChrome, PageEventHandlerDocumentState, PageEventHandlerInput,
 };
 use crate::core::frame::web_frame_widget_impl::{
@@ -242,11 +242,11 @@ impl InteractionWheelInput for WheelInput<'_> {
 
 /// Drains the frame's EventHandler members' failures of this input.
 struct Completion {
-    operations: Rc<crate::event_handling_unit::operations::gesture_input::event_handler_managers::PageEventHandlerOperations>,
+    operations: Rc<crate::event_handling_unit::frame_interfaces::gesture_input::event_handler_managers::PageEventHandlerOperations>,
 }
 impl InteractionInputCompletion for Completion {
     fn Finish(&self) -> Result<(), InteractionError> {
-        crate::event_handling_unit::operations::gesture_input::event_handler_managers::EventHandlerManagersFinish(
+        crate::event_handling_unit::frame_interfaces::gesture_input::event_handler_managers::EventHandlerManagersFinish(
             &self.operations,
         )
     }

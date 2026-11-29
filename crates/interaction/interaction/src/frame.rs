@@ -342,7 +342,7 @@ impl<'a> Interaction<'a> {
                     interaction_hit_testing::core::layout::hit_test_location::HitTestLocation::FromPointF(point),
                     interaction_hit_testing::core::layout::hit_test_request::RequestType::kReadOnly as u32,
                 ).map_err(|error| crate::native_interaction::InteractionError::SourceInput(format!("parent selection hit: {error:?}")))?;
-                crate::event_handling_unit::operations::gesture_mouse_defaults::PageGestureMouseDefaults::new(
+                crate::event_handling_unit::frame_interfaces::gesture_mouse_defaults::PageGestureMouseDefaults::new(
                     &dispatcher, &self.units.event_handling.source_input, binding.geometry, binding.controls,
                 ).PassPressToSubframe(&native, &hit.result)
                     .map_err(|error| crate::native_interaction::InteractionError::SourceInput(format!("parent selection press: {error:?}")))?;
@@ -1406,7 +1406,7 @@ impl<'a> Interaction<'a> {
     }
     pub fn SetGestureTimerServices(
         &self,
-        services: Rc<dyn crate::event_handling_unit::operations::gesture_input::GestureTimerServices>,
+        services: Rc<dyn crate::event_handling_unit::frame_interfaces::gesture_input::GestureTimerServices>,
     ) {
         *self.units.event_handling.source_input.gesture_target.timer.borrow_mut() = Some(services);
     }
@@ -1418,7 +1418,7 @@ impl<'a> Interaction<'a> {
     }
     pub fn SetGestureObservers(
         &self,
-        observers: crate::event_handling_unit::operations::gesture_input::GestureObservers,
+        observers: crate::event_handling_unit::frame_interfaces::gesture_input::GestureObservers,
     ) {
         *self.units.event_handling.source_input.gesture_target.observers.borrow_mut() = observers;
     }
@@ -1448,7 +1448,7 @@ impl<'a> Interaction<'a> {
             .geometry
             .PrepareLifecycleExceptPaint()
             .map_err(|e| format!("{e:?}"))?;
-        crate::event_handling_unit::operations::gesture_mouse_defaults::PageGestureMouseDefaults::new(
+        crate::event_handling_unit::frame_interfaces::gesture_mouse_defaults::PageGestureMouseDefaults::new(
             &self.Dispatcher(document, None),
             &self.units.event_handling.source_input,
             binding.geometry,
@@ -1464,14 +1464,14 @@ impl<'a> Interaction<'a> {
         files: Result<Vec<std::sync::Arc<fileapi::File>>, fileapi::NativeFileError>,
     ) {
         let _emit_state = self.ExitGuard();
-        crate::event_handling_unit::operations::mouse_drag::DirectoryFilesChosen(
+        crate::event_handling_unit::frame_interfaces::mouse_drag::DirectoryFilesChosen(
             &self.Dispatcher(document, None),
             node,
             files,
         );
     }
     pub fn DragCaretSelection(&self) -> Option<layout::editing::DOMSelection> {
-        crate::event_handling_unit::operations::mouse_drag::CurrentDragCaret(&self.units.event_handling.source_input)
+        crate::event_handling_unit::frame_interfaces::mouse_drag::CurrentDragCaret(&self.units.event_handling.source_input)
     }
     pub fn HandleTargetDrag(
         &self,
@@ -1494,7 +1494,7 @@ impl<'a> Interaction<'a> {
             .borrow()
             .as_ref()
             .map(|scroll| scroll.ScrollManager());
-        crate::event_handling_unit::operations::mouse_drag::TargetDrag(
+        crate::event_handling_unit::frame_interfaces::mouse_drag::TargetDrag(
             &self.Dispatcher(document, None),
             &self.units.event_handling.source_input,
             binding.geometry,
@@ -1515,7 +1515,7 @@ impl<'a> Interaction<'a> {
         let Some(binding) = self.units.event_handling.pointer_binding.borrow().clone() else {
             return;
         };
-        if let Err(error) = crate::event_handling_unit::operations::mouse_drag::EndDrag(
+        if let Err(error) = crate::event_handling_unit::frame_interfaces::mouse_drag::EndDrag(
             &self.Dispatcher(document, None),
             &self.units.event_handling.source_input,
             binding.geometry,
@@ -1529,10 +1529,10 @@ impl<'a> Interaction<'a> {
     pub fn RunGestureTimerTask(
         &self,
         document: &InteractionDocument,
-        task: crate::event_handling_unit::operations::gesture_input::GestureTimerTask,
+        task: crate::event_handling_unit::frame_interfaces::gesture_input::GestureTimerTask,
     ) -> Result<(), String> {
         let _emit_state = self.ExitGuard();
-        crate::event_handling_unit::operations::gesture_input::RunGestureTimerTask(
+        crate::event_handling_unit::frame_interfaces::gesture_input::RunGestureTimerTask(
             &self.Dispatcher(document, None),
             &self.units.event_handling.source_input,
             task,

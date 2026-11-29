@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use super::BindingRegistry;
 use crate::event_dispatch_unit::dispatcher::EventDispatcher;
-use crate::event_handling_unit::operations::gesture_input::event_handler_managers::PageEventHandlerOperations;
-use crate::event_handling_unit::operations::pointer_input::{PagePointerContext, PointerInputError};
+use crate::event_handling_unit::frame_interfaces::gesture_input::event_handler_managers::PageEventHandlerOperations;
+use crate::event_handling_unit::frame_interfaces::pointer_input::{PagePointerContext, PointerInputError};
 use crate::core::input::event_handler::{
     LocalFrameDOMDispatch, LocalFrameEventDispatch, NodeRef,
 };

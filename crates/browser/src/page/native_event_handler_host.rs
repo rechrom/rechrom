@@ -386,7 +386,7 @@ use interaction::event_handling_unit::{
         PageEventHandlerCoordinates, PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient,
         PageEventHandlerHitTestLifecycle,
     },
-    operations::event_handler_frame_services::{
+    frame_interfaces::event_handler_frame_services::{
         PageEventHandlerChromeClient, PageEventHandlerCursorClient,
     },
 };

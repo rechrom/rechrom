@@ -4,8 +4,8 @@
 pub(crate) use crate::editing_unit::editor_commands::{
     clipboard_commands, editor_command_queries, editor_target_ranges,
 };
-pub use crate::event_handling_unit::operations::pointer_input::PointerInputError;
-use crate::event_handling_unit::operations::mouse_drag;
+pub use crate::event_handling_unit::frame_interfaces::pointer_input::PointerInputError;
+use crate::event_handling_unit::frame_interfaces::mouse_drag;
 pub(crate) use crate::{
     event_dispatch_unit::dom_event::{DomEventPaths, DomEventTargets},
     event_dispatch_unit::event::EventTargetResolver,

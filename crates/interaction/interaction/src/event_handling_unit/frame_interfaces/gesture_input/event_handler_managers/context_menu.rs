@@ -2,7 +2,7 @@
 //! Source: event_handler.cc:2226-2382. Only canonical target projections cross
 //! this binding; caret/viewport/outline queries retain their native owners.
 use super::*;
-use crate::event_handling_unit::operations::mouse_selection_services::PageMouseSelectionServicesOwner;
+use crate::event_handling_unit::frame_interfaces::mouse_selection_services::PageMouseSelectionServicesOwner;
 use crate::core::input::event_handler::{
     nonlocated_context_menu::{
         NonLocatedCaret, NonLocatedContextMenuSource, NonLocatedSelectionFlags,
