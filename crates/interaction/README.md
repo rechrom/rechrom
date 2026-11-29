@@ -222,6 +222,17 @@ too and are open bugs, not regressions: clicking `<summary>` does not set
 `open` on its `<details>`, and clicking a submit button with an empty
 `required` field does not fire `invalid` (`validity.valueMissing` is true).
 
+### Verification after the first Event steps (`a64ee048`)
+
+Iteration build and the matrix extended to 15 cases (adds a click listener
+reading `clientX`/`clientY`, a keydown listener reading `key`, and a script
+`dispatchEvent(new MouseEvent('click'))` on a checkbox): **13/15**, against
+11/15 for the pre-refactor binary. No regressions, no page errors or panics.
+Two script-visible bugs are fixed by reading the Blink Event directly: the
+pre-refactor binary gave listeners `clientX/clientY` 0/0 and an empty
+`key`. The two remaining failures are the existing summary and `invalid`
+bugs above.
+
 ### Why the "b" steps are large
 
 The adapter layer exists because no translated package depends on `dom`:
