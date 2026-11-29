@@ -1,6 +1,6 @@
 //! Embedding clock shared by Page dispatch and queued native input. Source
 //! TimeTicks remains a value; this adapter alone maps the host Instant domain.
-use interaction_input::base::time::time::TimeTicks;
+use crate::base::time::time::TimeTicks;
 use std::{sync::OnceLock, time::Instant};
 
 pub struct HostEventClock;
@@ -19,11 +19,8 @@ impl HostEventClock {
         TimeTicks::FromInternalValue(micros.saturating_add(1))
     }
 }
-impl interaction_event_dispatch::core::dom::events::event::EventClock for HostEventClock {
-    fn Now(&self) -> TimeTicks {
-        Self::TimeForInstant(Instant::now())
-    }
-}
+// Page dispatch reads this clock as Blink's EventClock; that impl lives with
+// the trait in `interaction_event_dispatch` (core/dom/events/event.rs).
 impl HostInputClock for HostEventClock {
     fn TimeForInstant(&self, instant: Instant) -> TimeTicks {
         HostEventClock::TimeForInstant(instant)

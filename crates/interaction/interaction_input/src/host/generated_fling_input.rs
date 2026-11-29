@@ -3,7 +3,7 @@
 use super::input_event::{
     EventModifiers, Offset, ScrollGranularity, WheelEvent, WheelMetadata, WheelPhase,
 };
-use interaction_input::public::common::input::{
+use crate::public::common::input::{
     web_input_event::WebInputEvent,
     web_mouse_wheel_event::{Phase, WebMouseWheelEvent},
 };

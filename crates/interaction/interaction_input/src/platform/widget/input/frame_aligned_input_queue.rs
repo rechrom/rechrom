@@ -8,29 +8,29 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use super::input_event::WebGestureEvent;
-use super::input_event::{
+use crate::host::input_event::WebGestureEvent;
+use crate::host::input_event::{
     ConvertedWebInputEvent, InputDispatchType, InputEvent, PointerEvent, PointerType, WheelPhase,
 };
-use interaction_input::base::time::time::TimeTicks;
-use interaction_input::platform::widget::input::main_thread_event_queue::{
+use crate::base::time::time::TimeTicks;
+use crate::platform::widget::input::main_thread_event_queue::{
     AsyncTouchMoveThrottlingPolicy, BeginMainFrameReason, DispatchType as QueueDispatchType,
     HandledEventCallback, InputEventResultState, IsRafAlignedInputEvent, MainThreadEventQueue,
     MainThreadEventQueueClient, MainThreadEventQueueFeatures, MainThreadEventQueueServices,
     QueueEventMetrics, QueueLatencyInfo, QueuePayloadAccess,
 };
-use interaction_input::public::common::input::web_coalesced_input_event::WebCoalescedInputEvent;
-use interaction_input::public::common::input::web_input_event::{
+use crate::public::common::input::web_coalesced_input_event::WebCoalescedInputEvent;
+use crate::public::common::input::web_input_event::{
     DispatchType, Type, WebInputEvent, WebInputEventPayload,
 };
-use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
-use interaction_input::public::common::input::web_mouse_wheel_event::{Phase, WebMouseWheelEvent};
-use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
-use interaction_input::public::common::input::web_touch_event::WebTouchEvent;
-use interaction_input::ui::events::gesture_detection::filtered_gesture_provider::{
+use crate::public::common::input::web_mouse_event::WebMouseEvent;
+use crate::public::common::input::web_mouse_wheel_event::{Phase, WebMouseWheelEvent};
+use crate::public::common::input::web_pointer_event::WebPointerEvent;
+use crate::public::common::input::web_touch_event::WebTouchEvent;
+use crate::ui::events::gesture_detection::filtered_gesture_provider::{
     FilteredGestureProvider, GestureTouchActionFilterHandle, TouchAction,
 };
-use interaction_input::ui::events::types::event_type::EventType;
+use crate::ui::events::types::event_type::EventType;
 
 #[derive(Clone, Debug)]
 pub struct QueuedFrameInput {
@@ -99,7 +99,7 @@ impl OwnedInputPacket {
         input: &InputEvent,
         time: TimeTicks,
         scale: f32,
-    ) -> Result<Self, super::input_event::WebInputConversionError> {
+    ) -> Result<Self, crate::host::input_event::WebInputConversionError> {
         let event = ConvertResult(input, time, scale)?;
         let mut coalesced = Vec::new();
         let mut predicted = Vec::new();
@@ -203,7 +203,7 @@ impl Default for FrameAlignedInputQueue {
             owner_thread: std::thread::current().id(),
             needs_dispatch_task: AtomicBool::new(false),
             widget_scale: AtomicU32::new(1.0f32.to_bits()),
-            clock: Mutex::new(Arc::new(super::host_event_clock::HostEventClock)),
+            clock: Mutex::new(Arc::new(crate::host::host_event_clock::HostEventClock)),
             did_handle_input_event_sent_to_main: Mutex::new(None),
             recognizer: Mutex::new(FilteredGestureProvider::default()),
             document_generation: AtomicU64::new(1),
@@ -233,7 +233,7 @@ impl Default for FrameAlignedInputQueue {
 }
 
 impl FrameAlignedInputQueue {
-    pub fn SetClock(&self, clock: Arc<dyn super::host_event_clock::HostInputClock>) {
+    pub fn SetClock(&self, clock: Arc<dyn crate::host::host_event_clock::HostInputClock>) {
         assert!(self.IsEmpty(), "bind the input clock before admission");
         *self.ports.clock.lock().unwrap() = clock;
     }
@@ -325,7 +325,7 @@ impl FrameAlignedInputQueue {
     /// Source main_thread_event_queue.cc clears the touch sequence's low
     /// latency request after the original synchronous pointer-up callback.
     pub fn DidDispatchImmediateInput(&self, input: &InputEvent) {
-        use super::input_event::{MouseEventType, PointerEventType, TouchEventType};
+        use crate::host::input_event::{MouseEventType, PointerEventType, TouchEventType};
         let kind = match input {
             InputEvent::Mouse(event) if event.r#type == MouseEventType::kUp => Type::kMouseUp,
             InputEvent::Pointer(event) if event.r#type == PointerEventType::kUp => Type::kPointerUp,
@@ -698,7 +698,7 @@ fn ConvertResult(
     input: &InputEvent,
     time: TimeTicks,
     widget_scale: f32,
-) -> Result<Box<dyn WebInputEventPayload>, super::input_event::WebInputConversionError> {
+) -> Result<Box<dyn WebInputEventPayload>, crate::host::input_event::WebInputConversionError> {
     Ok(match input.ToWebEventWithWidgetScale(time, widget_scale)? {
         ConvertedWebInputEvent::Mouse(event) => Box::new(event),
         ConvertedWebInputEvent::Pointer(event) => Box::new(event),
@@ -736,7 +736,7 @@ impl HostPayload {
                 *gesture = self
                     .raw
                     .AsAny()
-                    .downcast_ref::<super::input_event::WebGestureEvent>()
+                    .downcast_ref::<crate::host::input_event::WebGestureEvent>()
                     .expect("gesture payload")
                     .clone();
             }
@@ -900,7 +900,7 @@ struct HostPorts {
     owner_thread: std::thread::ThreadId,
     needs_dispatch_task: AtomicBool,
     widget_scale: AtomicU32,
-    clock: Mutex<Arc<dyn super::host_event_clock::HostInputClock>>,
+    clock: Mutex<Arc<dyn crate::host::host_event_clock::HostInputClock>>,
     did_handle_input_event_sent_to_main: Mutex<Option<DidHandleInputEventSentToMain>>,
     recognizer: Mutex<FilteredGestureProvider>,
     generated_gestures: Mutex<Vec<WebGestureEvent>>,
@@ -1080,7 +1080,7 @@ impl QueuePayloadAccess for HostPorts {
             .expect("host input payload")
             .raw
             .AsAny()
-            .downcast_ref::<super::input_event::WebGestureEvent>()
+            .downcast_ref::<crate::host::input_event::WebGestureEvent>()
             .expect("gesture payload")
             .data
             .scroll_begin
@@ -1091,7 +1091,7 @@ impl QueuePayloadAccess for HostPorts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::input_event::{MouseEvent, WheelEvent};
+    use crate::host::input_event::{MouseEvent, WheelEvent};
     use std::time::Duration;
 
     #[test]
@@ -1103,7 +1103,7 @@ mod tests {
             InputEvent::Wheel(WheelEvent {
                 phase,
                 has_synthetic_phase: true,
-                delta: super::super::input_event::Offset { x: 0.0, y: delta },
+                delta: crate::host::input_event::Offset { x: 0.0, y: delta },
                 ..Default::default()
             })
         };

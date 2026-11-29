@@ -212,6 +212,13 @@ pub trait CSSPseudoElementFactory {
 pub trait EventClock {
     fn Now(&self) -> TimeTicks;
 }
+/// The embedding's host input clock (`interaction_input`'s
+/// `HostEventClock`) is the Page's EventClock.
+impl EventClock for interaction_input::host::host_event_clock::HostEventClock {
+    fn Now(&self) -> TimeTicks {
+        Self::TimeForInstant(std::time::Instant::now())
+    }
+}
 
 // Source: event.cc:376-394
 /// Performance supplies its existing origin/clamping conversion. The optional

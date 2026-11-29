@@ -32,16 +32,17 @@ pub mod source_input_managers;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// The widget's host input values (the embedding's side of the browser's
-/// WebInputEvent IPC); re-exported as `interaction::input_event`.
-pub mod input_event;
+/// WebInputEvent IPC, `interaction_input::host`); re-exported as
+/// `interaction::input_event`.
+pub use interaction_input::host::input_event;
 /// The embedding's monotonic clock for host input timestamps.
-pub mod host_event_clock;
+pub use interaction_input::host::host_event_clock;
 /// The source-generated fling wheel's host routing sidecar.
-pub mod generated_fling_input;
+pub use interaction_input::host::generated_fling_input;
 /// The widget's MainThreadEventQueue admission and frame-aligned dispatch
-/// (main_thread_event_queue.{h,cc}); re-exported as
+/// (main_thread_event_queue.{h,cc}, `interaction_input`); re-exported as
 /// `interaction::frame_aligned_input_queue`.
-pub mod frame_aligned_input_queue;
+pub use interaction_input::platform::widget::input::frame_aligned_input_queue;
 
 use crate::frame::PointerInputBinding;
 use crate::event_handling_unit::source_input_managers::ResidentCursorOwners;

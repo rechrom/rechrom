@@ -2,8 +2,11 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/editing/ime/ime_text_span.h:40-120
 // Source: third_party/blink/renderer/core/editing/ime/ime_text_span.cc:32-68
-use crate::core::editing::markers::styleable_marker::StyleableMarker;
+use crate::core::editing::markers::styleable_marker::{
+    ImeTextSpanThickness, ImeTextSpanUnderlineStyle, StyleableMarker,
+};
 use foundation::Color;
+use interaction_input::ui::base::ime::ime_text_span::ImeTextSpan as UiImeTextSpan;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,5 +53,58 @@ impl ImeTextSpan {
     }
     pub fn EndOffset(&self) -> usize {
         self.end_offset
+    }
+
+    /// ImeTextSpan::ImeTextSpan(const ui::ImeTextSpan&) (ime_text_span.cc,
+    /// after the anonymous-namespace ConvertUiTypeToType,
+    /// ConvertUiThicknessToThickness and ConvertUiUnderlineToUnderline): the
+    /// browser's span delegates to the main constructor with its colors read
+    /// as Color::FromSkColor and its std::string suggestions as Strings.
+    pub fn FromUi(span: &UiImeTextSpan) -> Self {
+        use interaction_input::ui::base::ime::ime_text_span::{
+            Thickness as UiThickness, Type as UiType, UnderlineStyle as UiUnderline,
+        };
+        let kind = match span.r#type {
+            UiType::kComposition => Type::kComposition,
+            UiType::kSuggestion => Type::kSuggestion,
+            UiType::kMisspellingSuggestion => Type::kMisspellingSuggestion,
+            UiType::kAutocorrect => Type::kAutocorrect,
+            UiType::kGrammarSuggestion => Type::kGrammarSuggestion,
+        };
+        let thickness = match span.thickness {
+            UiThickness::kNone => ImeTextSpanThickness::None,
+            UiThickness::kThin => ImeTextSpanThickness::Thin,
+            UiThickness::kThick => ImeTextSpanThickness::Thick,
+        };
+        let underline_style = match span.underline_style {
+            UiUnderline::kNone => ImeTextSpanUnderlineStyle::None,
+            UiUnderline::kSolid => ImeTextSpanUnderlineStyle::Solid,
+            UiUnderline::kDot => ImeTextSpanUnderlineStyle::Dot,
+            UiUnderline::kDash => ImeTextSpanUnderlineStyle::Dash,
+            UiUnderline::kSquiggle => ImeTextSpanUnderlineStyle::Squiggle,
+        };
+        let mut result = Self::new(
+            kind,
+            span.start_offset as usize,
+            span.end_offset as usize,
+            StyleableMarker {
+                underline_color: Color::FromRGBA32(span.underline_color),
+                thickness,
+                underline_style,
+                text_color: Color::FromRGBA32(span.text_color),
+                background_color: Color::FromRGBA32(span.background_color),
+            },
+        );
+        result.suggestion_highlight_color = Color::FromRGBA32(span.suggestion_highlight_color);
+        result.remove_on_finish_composing = span.remove_on_finish_composing;
+        result.interim_char_selection = span.interim_char_selection;
+        result.should_hide_suggestion_menu = span.should_hide_suggestion_menu;
+        // ConvertStdVectorOfStdStringsToVectorOfStrings.
+        result.suggestions = span
+            .suggestions
+            .iter()
+            .map(|suggestion| Arc::from(suggestion.encode_utf16().collect::<Vec<u16>>()))
+            .collect();
+        result
     }
 }

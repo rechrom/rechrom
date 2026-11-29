@@ -1072,6 +1072,10 @@ pub(crate) fn DispatchPageCompositionEvent(
         frame,
     );
     let text = event.data.encode_utf16().collect::<Vec<_>>();
+    // WebFrameWidgetImpl::ImeSetComposition / ImeCommitText:
+    // ImeTextSpanVectorBuilder::Build(ime_text_spans).
+    let spans =
+        interaction_editing::core::editing::ime::ime_text_span_vector_builder::Build(&event.spans);
     match event.r#type {
         // SetComposition emits compositionstart with the original selected text
         // immediately before its first nonempty update, as Blink does.
@@ -1080,7 +1084,7 @@ pub(crate) fn DispatchPageCompositionEvent(
             let (start, end) = event.selection.unwrap_or((text.len(), text.len()));
             controller.SetComposition(
                 &text,
-                &event.spans,
+                &spans,
                 i32::try_from(start).unwrap_or(i32::MAX),
                 i32::try_from(end).unwrap_or(i32::MAX),
                 geometry,
@@ -1091,7 +1095,7 @@ pub(crate) fn DispatchPageCompositionEvent(
                 controller
                     .FinishComposingText(ConfirmCompositionBehavior::kDoNotKeepSelection, geometry);
             } else {
-                controller.CommitText(&text, &event.spans, 0, geometry);
+                controller.CommitText(&text, &spans, 0, geometry);
             }
         }
     }
@@ -1125,9 +1129,12 @@ pub(crate) fn DispatchPageTextInputEvent(
         retained,
         frame,
     );
+    // WebFrameWidgetImpl::ImeCommitText: ImeTextSpanVectorBuilder::Build.
+    let spans =
+        interaction_editing::core::editing::ime::ime_text_span_vector_builder::Build(&event.spans);
     let committed = controller.CommitText(
         &event.text.encode_utf16().collect::<Vec<_>>(),
-        &event.spans,
+        &spans,
         0,
         geometry,
     );

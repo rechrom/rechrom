@@ -31,10 +31,17 @@ impl<'listener: 'frame, 'frame> Context<'_, 'listener, 'frame> {
         self.editor.error.borrow_mut().get_or_insert(error);
     }
     fn Execute(&self, command: EditingCommandType) -> bool {
+        self.ExecuteWithValue(command, "")
+    }
+    fn ExecuteWithValue(&self, command: EditingCommandType, value: &str) -> bool {
         if self.editor.error.borrow().is_some() {
             return false;
         }
-        match self.editor.dispatcher.ExecuteEditorCommand(command) {
+        match self
+            .editor
+            .dispatcher
+            .ExecuteEditorCommandWithValue(command, value)
+        {
             Ok(handled) => handled,
             Err(EditorCommandError::RequiredPort(error)) => {
                 self.Fault(error);
@@ -68,10 +75,17 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
             previous,
         };
         let mut executed = false;
+        // web_frame_widget_impl.cc HandleCurrentKeyboardEvent:
+        // `frame->ExecuteCommand(command->name, command->value)`; the
+        // Editor resolves the name to its EditingCommandType
+        // (Editor::ExecuteCommand -> CreateCommand -> InternalCommand).
         for command in commands {
+            let command_type = EditingCommandType::FromCommandName(
+                &command.name.encode_utf16().collect::<Vec<_>>(),
+            );
             if !self
                 .text_input
-                .WithDefaultHandling(|| self.Execute(command))
+                .WithDefaultHandling(|| self.ExecuteWithValue(command_type, &command.value))
             {
                 break;
             }

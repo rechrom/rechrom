@@ -10,30 +10,30 @@
 //! The embedding supplies `TimeTicks` in its chosen monotonic clock domain;
 //! an `Instant` cannot be assigned Chromium's epoch without that clock mapping.
 
-use interaction_input::base::time::time::TimeTicks;
-pub use interaction_input::public::common::input::web_gesture_event::WebGestureEvent;
-use interaction_input::public::common::input::web_input_event::DispatchType as WebDispatchType;
-use interaction_input::public::common::input::web_input_event::{
+use crate::base::time::time::TimeTicks;
+pub use crate::public::common::input::web_gesture_event::WebGestureEvent;
+use crate::public::common::input::web_input_event::DispatchType as WebDispatchType;
+use crate::public::common::input::web_input_event::{
     RailsMode, Type as WebEventType, WebInputEvent,
 };
-use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
-use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
-use interaction_input::public::common::input::web_mouse_wheel_event::{
+use crate::public::common::input::web_keyboard_event::WebKeyboardEvent;
+use crate::public::common::input::web_mouse_event::WebMouseEvent;
+use crate::public::common::input::web_mouse_wheel_event::{
     Phase, ScrollGranularity as WebScrollGranularity, WebMouseWheelEvent,
 };
-use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
-use interaction_input::public::common::input::web_pointer_properties::{
+use crate::public::common::input::web_pointer_event::WebPointerEvent;
+use crate::public::common::input::web_pointer_properties::{
     Button, PointerType as WebPointerType,
 };
-use interaction_input::public::common::input::web_touch_event::WebTouchEvent;
-use interaction_input::public::common::input::web_touch_point::{
+use crate::public::common::input::web_touch_event::WebTouchEvent;
+use crate::public::common::input::web_touch_point::{
     TouchState as WebTouchState, WebTouchPoint,
 };
 
 // Adapter: platform-independent host coordinates. The Page adapter converts
 // its layout-space value at the boundary; interaction does not depend on
 // LayoutNG storage or types.
-pub use layout::input::Offset;
+pub use foundation::LayoutOffset as Offset;
 
 // Adapter: retained Rechrom host API; not a Chromium declaration.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -396,10 +396,11 @@ pub struct KeyEvent {
     pub is_standalone_char: bool,
     /// RawKeyDown and its Char retain the same native ingress timestamp.
     pub timestamp: Option<std::time::Instant>,
-    /// Native embedder key-binding commands (Chromium's EditCommand side
-    /// channel). Typed IDs preserve delivery order without exposing selectors.
-    pub edit_commands:
-        Vec<interaction_editing::core::editing::commands::editor_command_table::EditingCommandType>,
+    /// The browser's edit commands for this key (`blink.mojom.EditCommand`,
+    /// WidgetInputHandler::SetEditCommandsForNextKeyEvent), in delivery
+    /// order. WebFrameWidgetImpl executes them by name in
+    /// HandleCurrentKeyboardEvent.
+    pub edit_commands: Vec<crate::public::mojom::input::input_handler::EditCommand>,
     pub r#type: KeyEventType,
     pub key: String,
     /// UI Events `code`, derived from the physical key rather than the active
@@ -530,7 +531,7 @@ pub fn DomCodeForKey(key: &str) -> String {
 }
 #[derive(Clone, Debug, Default)]
 pub struct CompositionEvent {
-    pub spans: Vec<interaction_editing::core::editing::ime::ime_text_span::ImeTextSpan>,
+    pub spans: Vec<crate::ui::base::ime::ime_text_span::ImeTextSpan>,
     /// UTF-16 code-unit offsets within preedit, matching Blink's input contract.
     pub selection: Option<(usize, usize)>,
     pub r#type: CompositionEventType,
@@ -539,7 +540,7 @@ pub struct CompositionEvent {
 }
 #[derive(Clone, Debug, Default)]
 pub struct TextInputEvent {
-    pub spans: Vec<interaction_editing::core::editing::ime::ime_text_span::ImeTextSpan>,
+    pub spans: Vec<crate::ui::base::ime::ime_text_span::ImeTextSpan>,
     pub text: String,
     pub target_node_id: Option<u64>,
 }
@@ -983,7 +984,7 @@ impl TouchEvent {
         for (index, point) in self.points.iter().enumerate() {
             let id = i32::try_from(point.pointer_id)
                 .map_err(|_| WebInputConversionError::PointerIdOutOfRange(point.pointer_id))?;
-            let mut pointer = interaction_input::public::common::input::web_pointer_properties::WebPointerProperties::WithId(id);
+            let mut pointer = crate::public::common::input::web_pointer_properties::WebPointerProperties::WithId(id);
             pointer.pointer_type = point.pointer_type.ToWebPointerType();
             pointer.device_id = point.device_id;
             pointer.SetPositionInWidgetXY(
@@ -1078,7 +1079,7 @@ impl WheelEvent {
             self.position.y as f32 * widget_scale,
         );
         if self.compositor_nonblocking {
-            event.dispatch_type = interaction_input::public::common::input::web_input_event::DispatchType::kEventNonBlocking;
+            event.dispatch_type = crate::public::common::input::web_input_event::DispatchType::kEventNonBlocking;
         }
         event.delta_x = -self.delta.x as f32;
         event.delta_y = -self.delta.y as f32;

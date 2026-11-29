@@ -148,7 +148,7 @@ fn edit_focus(page: &mut Page, id: u64) {
 fn edit_key(page: &mut Page, key: &str, shift: bool, control: bool) {
     use interaction::input_event::*;
     let edit_commands = if cfg!(target_os = "macos") && control && key.eq_ignore_ascii_case("a") {
-        vec![interaction::editing::core::editing::commands::editor_command_table::EditingCommandType::SelectAll]
+        vec![interaction::input::public::mojom::input::input_handler::EditCommand::new("SelectAll")]
     } else {
         Vec::new()
     };

@@ -5,6 +5,7 @@
 pub mod base;
 pub mod cc;
 pub mod components;
+pub mod host;
 pub mod platform;
 pub mod public;
 pub mod ui;
