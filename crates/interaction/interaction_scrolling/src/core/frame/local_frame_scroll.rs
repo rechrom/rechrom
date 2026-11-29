@@ -1,0 +1,1006 @@
+// Rechrom glue, not a Chromium class. Blink's LocalFrame owns its
+// EventHandler, whose ScrollManager and MouseWheelEventManager reach the
+// frame's LayoutObjects and ScrollableAreas (each with its ScrollAnimator)
+// directly. Here one owner per LocalFrame holds those translated managers and
+// resolves their Node / LayoutBox / ScrollableArea members against the
+// frame's live LayoutEngine, lent per call by the embedding
+// (`LocalFrameScrollHost::WithLayout`). No containing-block tree, offset or
+// animator state is copied; each method enters the native Layout scope once.
+//
+// Everything the managers produce for the embedding leaves synchronously as a
+// `ScrollEffect` through the frame's one emitter, at the point Blink applies
+// it: committed offsets (ScrollableArea::SetScrollOffset), the ScrollAnimator's
+// animation-frame request (ScrollAnimatorBase::RegisterAndScheduleAnimation),
+// a programmatic snap scroll (ScrollableArea::SetScrollOffset with the snap
+// behavior) and the hover-state invalidation after a scroll ends
+// (ScrollableArea::OnScrollFinished → LocalFrameView::ScheduleHoverUpdate).
+//
+// Source: third_party/blink/renderer/core/input/scroll_manager.cc:201-342
+// Source: third_party/blink/renderer/core/input/event_handler.cc:284-289
+
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    rc::{Rc, Weak},
+    sync::Arc,
+};
+
+use foundation::gfx::PointF;
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
+use layout::scroll::{
+    NativeAutoscrollLayout, NativeLayoutSnapPlan, NativeLogicalScrollArea,
+    NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts, NativeLogicalScrollingArea,
+    NativeScrollCompletionMode, NativeScrollFinishedPlan, NativeSnapAnimationState,
+    NativeUserScrollAnimationRequest, NativeUserScrollAnimationState, NativeUserScrollAreaFacts,
+    NativeUserScrollGranularity, NativeUserScrollPlan, NativeWheelScrollableArea,
+};
+use layout::LayoutEngine;
+use scroll_animation::TimeTicks;
+
+use crate::core::input::{
+    event_handler::{
+        EventHandlerMouseScrollState, EventHandlerScrollRouting, EventHandlerViewportCoordinates,
+    },
+    mouse_wheel_event_manager::{
+        MouseWheelEventManagerContext, MouseWheelFeatures, WheelFrame, WheelScrollableArea,
+        WheelScrollableTraversal, WheelTargetRoute, WheelTargetRouting,
+    },
+    root_frame_viewport::{RootFrameLayoutViewport, RootFrameViewport},
+    scroll_manager::{
+        ScrollAutoscrollController, ScrollCompletion, ScrollCompletionMode, ScrollDirection,
+        ScrollDirectionPhysical, ScrollEffect, ScrollEffectEmitter, ScrollFrame, ScrollFrameFacts,
+        ScrollFrameServices, ScrollGranularity, ScrollKeyboardEventManager, ScrollLayoutBox,
+        ScrollLayoutBoxFacts, ScrollLayoutBoxRef, ScrollManager, ScrollNode, ScrollNodeFacts,
+        ScrollNodeRef, ScrollOffsetMutation, ScrollableArea, ScrollableAreaFacts, ScrollableAreaRef, SnapScrollKind, UserScrollRequest,
+    },
+};
+use crate::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry;
+use crate::core::scroll::scroll_animator::{
+    UserScrollAnimatedOffset, UserScrollAnimationRequest, UserScrollAnimationRoute,
+    UserScrollAnimationStart, UserScrollAnimationToken, UserScrollAnimatorRegistry,
+    UserScrollAnimatorSink,
+};
+use crate::core::scroll::scroll_types::ScrollConsumption;
+
+/// What the LocalFrame lends its scroll owners. `WithLayout` borrows the
+/// frame's live LayoutEngine for one call; the rest are frame facts and
+/// frame-owned services Blink reads through LocalFrame / Page, answered at the
+/// time of the call.
+pub trait LocalFrameScrollHost {
+    /// LocalFrameView's LayoutView, lent for `query`. False when the frame no
+    /// longer has a live view (the query did not run).
+    fn WithLayout(&self, query: &mut dyn FnMut(&mut LayoutEngine)) -> bool;
+    /// ScrollAnimatorBase is enabled when the frame's widget has a BeginFrame
+    /// source (Settings::ScrollAnimatorEnabled in a composited frame).
+    fn ScrollAnimatorEnabled(&self) -> bool;
+    /// base::TimeTicks::Now() in the frame's compositor clock domain; None
+    /// once the frame's widget is gone.
+    fn AnimationTime(&self) -> Option<TimeTicks>;
+    /// The frame view's ProgrammaticScrollAnimators (ScrollingUnit, C7a).
+    fn ProgrammaticScrollAnimators(&self) -> Option<Rc<ProgrammaticScrollAnimatorRegistry>>;
+    /// Document::FocusedElement (scroll_manager.cc:204).
+    fn FocusedNodeId(&self) -> Option<u64>;
+    /// EventHandler::MousePressed (scroll_manager.cc:216).
+    fn MousePressed(&self) -> bool;
+    /// LocalFrame::BubbleLogicalScrollInParentFrame (scroll_manager.cc:262-266).
+    fn BubbleLogicalScrollInParentFrame(
+        &self,
+        direction: ScrollDirection,
+        granularity: ScrollGranularity,
+    ) -> bool;
+    /// Page::GetAutoscrollController (scroll_manager.cc:47-65).
+    fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>>;
+    /// EventHandler's KeyboardEventManager (scroll_manager.cc:294-311).
+    fn KeyboardEventManager(&self) -> Option<Rc<dyn ScrollKeyboardEventManager>>;
+}
+
+/// One LocalFrame's scroll owners: the translated ScrollManager, the
+/// RootFrameViewport over its layout viewport and the user ScrollAnimators of
+/// its ScrollableAreas.
+pub struct LocalFrameScrollOwners {
+    manager: Rc<ScrollManager>,
+    owner: Rc<FrameScrollOwner>,
+    layout_viewport_identity: usize,
+}
+
+struct FrameScrollOwner {
+    host: Rc<dyn LocalFrameScrollHost>,
+    effects: ScrollEffectEmitter,
+    animators: Rc<UserScrollAnimatorRegistry>,
+    root_frame_viewport: RefCell<Option<ScrollableAreaRef>>,
+    areas: RefCell<HashMap<usize, Weak<FrameScrollableArea>>>,
+    wheel_areas: RefCell<HashMap<usize, Rc<dyn WheelScrollableArea>>>,
+}
+
+impl FrameScrollOwner {
+    fn Layout<T>(&self, query: impl FnOnce(&mut LayoutEngine) -> T) -> Option<T> {
+        let mut query = Some(query);
+        let mut result = None;
+        self.host.WithLayout(&mut |engine: &mut LayoutEngine| {
+            if let Some(query) = query.take() {
+                result = Some(query(engine));
+            }
+        });
+        result
+    }
+
+    fn WithAutoscroll<T>(
+        &self,
+        layout: &NativeAutoscrollLayout,
+        query: impl FnOnce(&layout::scroll::NativeAutoscrollSource<'_>) -> T,
+    ) -> Option<T> {
+        self.Layout(|engine| {
+            let source = engine
+                .ScrollMut()
+                .NativeAutoscrollSource(layout, Default::default())?;
+            Some(query(&source))
+        })?
+    }
+
+    fn WithUserScroll<T>(
+        &self,
+        area: &NativeLogicalScrollArea,
+        query: impl FnOnce(&mut layout::scroll::NativeUserScrollSource<'_>) -> T,
+    ) -> Option<T> {
+        self.Layout(|engine| {
+            let mut source = engine.ScrollMut().NativeUserScrollSource(area)?;
+            Some(query(&mut source))
+        })?
+    }
+
+    fn LayoutForNode(&self, node_id: u64) -> Option<NativeAutoscrollLayout> {
+        self.Layout(|engine| engine.Scroll().LogicalScrollLayoutFor(node_id))?
+    }
+
+    fn Node(self: &Rc<Self>, layout: NativeAutoscrollLayout) -> ScrollNodeRef {
+        Rc::new(FrameScrollNode {
+            owner: self.clone(),
+            layout,
+        })
+    }
+
+    fn Box(self: &Rc<Self>, layout: NativeAutoscrollLayout) -> ScrollLayoutBoxRef {
+        Rc::new(FrameScrollLayoutBox {
+            owner: self.clone(),
+            layout,
+        })
+    }
+
+    fn NativeArea(self: &Rc<Self>, area: NativeLogicalScrollArea) -> Rc<FrameScrollableArea> {
+        let identity = area.Identity();
+        if let Some(existing) = self.areas.borrow().get(&identity).and_then(Weak::upgrade) {
+            return existing;
+        }
+        let wrapper = Rc::new(FrameScrollableArea {
+            owner: self.clone(),
+            area,
+        });
+        self.areas
+            .borrow_mut()
+            .insert(identity, Rc::downgrade(&wrapper));
+        wrapper
+    }
+
+    fn Area(self: &Rc<Self>, area: NativeLogicalScrollArea) -> ScrollableAreaRef {
+        self.NativeArea(area)
+    }
+
+    fn WheelArea(self: &Rc<Self>, area: NativeWheelScrollableArea) -> Rc<dyn WheelScrollableArea> {
+        let identity = area.Identity();
+        if let Some(existing) = self.wheel_areas.borrow().get(&identity) {
+            return existing.clone();
+        }
+        let wrapper: Rc<dyn WheelScrollableArea> = Rc::new(FrameWheelScrollableArea { area });
+        // Strong retention is intentional: MouseWheelEventManager stores
+        // deferred fade owners as Weak across the complete wheel sequence.
+        self.wheel_areas
+            .borrow_mut()
+            .insert(identity, wrapper.clone());
+        wrapper
+    }
+
+    fn WheelScrollableAreas(
+        &self,
+        target_node_id: u64,
+    ) -> Box<dyn Iterator<Item = NativeWheelScrollableArea>> {
+        self.Layout(|engine| {
+            Box::new(engine.WheelScrollableAreaTraversal(target_node_id))
+                as Box<dyn Iterator<Item = NativeWheelScrollableArea>>
+        })
+        .unwrap_or_else(|| Box::new(std::iter::empty()))
+    }
+
+    // Source: scroll_animator.cc:68-82 (ScrollAnimator state the snap and
+    // user-scroll planning reads).
+    fn UserAnimationState(&self, area: &NativeLogicalScrollArea) -> NativeUserScrollAnimationState {
+        let snapshot = self
+            .animators
+            .GetOrCreate(area.Identity(), self.host.ScrollAnimatorEnabled())
+            .Snapshot();
+        NativeUserScrollAnimationState {
+            enabled: snapshot.enabled,
+            has_running_animation: snapshot.has_running_animation,
+            desired_target_offset: snapshot.desired_target_offset,
+        }
+    }
+
+    fn SnapAnimationState(&self, area: &NativeLogicalScrollArea) -> NativeSnapAnimationState {
+        let user = self.UserAnimationState(area);
+        let scroll_element_id = area.GetScrollElementId();
+        let programmatic_target = self
+            .host
+            .ProgrammaticScrollAnimators()
+            .and_then(|animators| animators.TargetForElement(scroll_element_id));
+        NativeSnapAnimationState {
+            scroll_element_id,
+            has_running_animation: user.has_running_animation,
+            programmatic_target,
+        }
+    }
+
+    fn CancelProgrammaticAnimation(&self, area: &NativeLogicalScrollArea) {
+        if let Some(animators) = self.host.ProgrammaticScrollAnimators() {
+            animators.Cancel(area.GetScrollElementId());
+        }
+    }
+
+    // Source: scrollable_area.cc:283-330 (SnapForDirection → the snap
+    // position is scrolled to with the area's scroll-behavior).
+    fn ApplySnapPlan(&self, area: &NativeLogicalScrollArea, plan: NativeLayoutSnapPlan) {
+        if plan.cancel_user_animation {
+            self.animators.Cancel(area.Identity());
+        }
+        if plan.cancel_programmatic_animation {
+            self.CancelProgrammaticAnimation(area);
+        }
+        if let Some(request) = plan.request {
+            (self.effects)(ScrollEffect::ProgrammaticScroll {
+                node_id: request.node_id,
+                offset: request.offset,
+                smooth: request.behavior
+                    == layout_style::style::scroll_enums::mojom::blink::ScrollBehavior::kSmooth,
+                source_type: request.source_type,
+            });
+        }
+    }
+
+    fn ApplyImmediateUserScrollActions(
+        &self,
+        area: &NativeLogicalScrollArea,
+        cancel_programmatic_animation: bool,
+        finish_previous_animation: bool,
+    ) {
+        if cancel_programmatic_animation {
+            self.CancelProgrammaticAnimation(area);
+        }
+        if finish_previous_animation {
+            self.animators.Cancel(area.Identity());
+        }
+    }
+
+    // Source: scroll_animator.cc:93-160 (ScrollAnimator::UserScroll's
+    // animated branch).
+    fn StartUserScrollAnimation(
+        &self,
+        area: &NativeLogicalScrollArea,
+        request: NativeUserScrollAnimationRequest,
+        completion: ScrollCompletion,
+    ) -> Result<(), ScrollCompletion> {
+        let animator = self
+            .animators
+            .GetOrCreate(area.Identity(), self.host.ScrollAnimatorEnabled());
+        let Some(current_offset) = self.WithUserScroll(area, |source| source.GetScrollOffset())
+        else {
+            return Err(completion);
+        };
+        let granularity = match request.granularity {
+            NativeUserScrollGranularity::PrecisePixel => ScrollGranularity::kScrollByPrecisePixel,
+            NativeUserScrollGranularity::Pixel => ScrollGranularity::kScrollByPixel,
+            NativeUserScrollGranularity::Line => ScrollGranularity::kScrollByLine,
+            NativeUserScrollGranularity::Page => ScrollGranularity::kScrollByPage,
+            NativeUserScrollGranularity::Document => ScrollGranularity::kScrollByDocument,
+        };
+        let Some(now) = self.host.AnimationTime() else {
+            return Err(completion);
+        };
+        animator
+            .StartOrUpdate(
+                UserScrollAnimationRequest {
+                    node_id: request.node_id,
+                    scroll_element_id: request.scroll_element_id,
+                    source_type: request.source_type,
+                    granularity,
+                    current_offset,
+                    target_offset: request.target_offset,
+                },
+                now,
+                completion,
+            )
+            .map(|_| ())
+    }
+
+    // Source: scrollable_area.cc:1001-1043 (ScrollableArea::OnScrollFinished
+    // marks the frame's hover state dirty).
+    fn ApplyScrollFinished(&self, plan: &NativeScrollFinishedPlan) {
+        if plan.mark_hover_state_dirty {
+            (self.effects)(ScrollEffect::MarkHoverStateDirty);
+        }
+    }
+}
+
+/// The ScrollAnimators' ScrollableArea / animation-host edge: offsets and
+/// frame requests leave through the frame's ScrollEffect emitter.
+struct FrameUserScrollAnimatorSink {
+    effects: ScrollEffectEmitter,
+}
+
+impl UserScrollAnimatorSink for FrameUserScrollAnimatorSink {
+    // Source: scroll_animator.cc:303-315. This embedding samples user scroll
+    // animations on the document sequence: the animation is registered there
+    // and a frame is requested.
+    fn StartOrUpdate(&self, _request: UserScrollAnimationStart) -> Option<UserScrollAnimationRoute> {
+        (self.effects)(ScrollEffect::RequestAnimationFrame);
+        Some(UserScrollAnimationRoute::MainThread)
+    }
+
+    fn Cancel(&self, _area_identity: usize, _token: UserScrollAnimationToken) {}
+
+    // Source: scroll_animator.cc:248-277 (TickAnimation → ScrollOffsetChanged).
+    fn ApplyOffset(&self, mutation: UserScrollAnimatedOffset) {
+        let Some(node_id) = mutation.node_id else {
+            return;
+        };
+        (self.effects)(ScrollEffect::SetOffset(ScrollOffsetMutation {
+            node_id,
+            offset: mutation.offset,
+        }));
+    }
+
+    fn RequestAnimationFrame(&self, _area_identity: usize) {
+        (self.effects)(ScrollEffect::RequestAnimationFrame);
+    }
+}
+
+struct FrameScrollNode {
+    owner: Rc<FrameScrollOwner>,
+    layout: NativeAutoscrollLayout,
+}
+
+/// DOM nodes without a LayoutObject still participate in ScrollManager's
+/// focused-node ordering. The source manager sees the Node first, observes the
+/// absent LayoutObject, then falls back to the layout viewport; it must not be
+/// handed the viewport as though that were the focused node.
+// Source: scroll_manager.cc:204-218.
+struct NonLayoutScrollNode {
+    node_id: u64,
+}
+
+impl ScrollNode for NonLayoutScrollNode {
+    fn Facts(&self) -> ScrollNodeFacts {
+        ScrollNodeFacts {
+            dom_node_id: self.node_id,
+            has_layout_object: false,
+            is_element: false,
+            is_effective_root_scroller: false,
+            document_is_in_main_frame: true,
+        }
+    }
+
+    fn EnclosingBox(&self) -> Option<ScrollLayoutBoxRef> {
+        None
+    }
+
+    fn LayoutBox(&self) -> Option<ScrollLayoutBoxRef> {
+        None
+    }
+
+    fn LayoutBoxForScrolling(&self) -> Option<ScrollLayoutBoxRef> {
+        None
+    }
+}
+
+impl ScrollNode for FrameScrollNode {
+    fn Facts(&self) -> ScrollNodeFacts {
+        let facts = self
+            .owner
+            .WithAutoscroll(&self.layout, |source| source.LogicalScrollNodeFacts())
+            .flatten()
+            .expect("retained logical-scroll node remains attached");
+        NodeFacts(facts)
+    }
+
+    fn EnclosingBox(&self) -> Option<ScrollLayoutBoxRef> {
+        self.owner
+            .WithAutoscroll(&self.layout, |source| source.EnclosingBox())
+            .flatten()
+            .map(|layout| self.owner.Box(layout))
+    }
+
+    fn LayoutBox(&self) -> Option<ScrollLayoutBoxRef> {
+        self.owner
+            .WithAutoscroll(&self.layout, |source| source.LogicalLayoutBox())
+            .flatten()
+            .map(|layout| self.owner.Box(layout))
+    }
+
+    fn LayoutBoxForScrolling(&self) -> Option<ScrollLayoutBoxRef> {
+        self.owner
+            .WithAutoscroll(&self.layout, |source| source.LayoutBoxForScrolling())
+            .flatten()
+            .map(|layout| self.owner.Box(layout))
+    }
+}
+
+fn NodeFacts(facts: NativeLogicalScrollNodeFacts) -> ScrollNodeFacts {
+    ScrollNodeFacts {
+        dom_node_id: facts.node_id,
+        has_layout_object: true,
+        is_element: facts.is_element,
+        is_effective_root_scroller: facts.is_effective_root_scroller,
+        document_is_in_main_frame: facts.document_is_in_main_frame,
+    }
+}
+
+struct FrameScrollLayoutBox {
+    owner: Rc<FrameScrollOwner>,
+    layout: NativeAutoscrollLayout,
+}
+
+impl ScrollLayoutBox for FrameScrollLayoutBox {
+    fn Facts(&self) -> ScrollLayoutBoxFacts {
+        let facts = self
+            .owner
+            .WithAutoscroll(&self.layout, |source| source.LogicalScrollBoxFacts())
+            .expect("retained logical-scroll layout remains attached");
+        BoxFacts(facts)
+    }
+
+    fn Node(&self) -> Option<ScrollNodeRef> {
+        self.owner
+            .WithAutoscroll(&self.layout, |source| source.LogicalNode())
+            .flatten()
+            .map(|layout| self.owner.Node(layout))
+    }
+
+    fn ContainingBlock(&self) -> Option<ScrollLayoutBoxRef> {
+        self.owner
+            .WithAutoscroll(&self.layout, |source| source.ContainingBlock())
+            .flatten()
+            .map(|layout| self.owner.Box(layout))
+    }
+
+    fn ScrollableArea(&self) -> Option<ScrollableAreaRef> {
+        self.owner
+            .WithAutoscroll(&self.layout, |source| source.LogicalScrollableArea())
+            .flatten()
+            .map(|area| self.owner.Area(area))
+    }
+
+    fn AreaForScrolling(&self) -> Option<ScrollableAreaRef> {
+        match self
+            .owner
+            .WithAutoscroll(&self.layout, |source| source.LogicalAreaForScrolling())
+            .flatten()?
+        {
+            NativeLogicalScrollingArea::Area(area) => Some(self.owner.Area(area)),
+            NativeLogicalScrollingArea::RootFrame => {
+                self.owner.root_frame_viewport.borrow().as_ref().cloned()
+            }
+        }
+    }
+}
+
+fn BoxFacts(facts: NativeLogicalScrollBoxFacts) -> ScrollLayoutBoxFacts {
+    ScrollLayoutBoxFacts {
+        is_horizontal_writing_mode: facts.is_horizontal_writing_mode,
+        is_flipped_blocks_writing_mode: facts.is_flipped_blocks_writing_mode,
+        is_global_root_scroller: facts.is_global_root_scroller,
+        is_layout_view: facts.is_layout_view,
+        overscroll_behavior_x: facts.overscroll_behavior_x,
+        overscroll_behavior_y: facts.overscroll_behavior_y,
+    }
+}
+
+struct FrameScrollableArea {
+    owner: Rc<FrameScrollOwner>,
+    area: NativeLogicalScrollArea,
+}
+
+impl FrameScrollableArea {
+    fn NativeFacts(&self) -> NativeUserScrollAreaFacts {
+        self.owner
+            .WithUserScroll(&self.area, |source| source.Facts())
+            .expect("retained logical ScrollableArea remains attached")
+    }
+}
+
+impl ScrollableArea for FrameScrollableArea {
+    fn Facts(&self) -> ScrollableAreaFacts {
+        let facts = self.NativeFacts();
+        ScrollableAreaFacts {
+            node_id: facts
+                .node_id
+                .expect("logical ScrollableArea in the DOM scroll chain owns a node"),
+            scroll_element_id: facts.scroll_element_id,
+            user_input_scrollable_horizontal: facts.user_input_scrollable_horizontal,
+            user_input_scrollable_vertical: facts.user_input_scrollable_vertical,
+            scrollable_horizontal: facts.scrollable_horizontal,
+            scrollable_vertical: facts.scrollable_vertical,
+            is_root_frame_viewport: facts.is_root_frame_viewport,
+            scroll_affects_layout_viewport: facts.scroll_affects_layout_viewport,
+            scroll_animator_enabled: self.owner.UserAnimationState(&self.area).enabled,
+        }
+    }
+
+    fn SnapScroll(
+        &self,
+        kind: SnapScrollKind,
+        direction: ScrollDirectionPhysical,
+        _emit: &ScrollEffectEmitter,
+    ) -> bool {
+        use layout::scroll::NativeUserSnapScrollKind;
+        let kind = match kind {
+            SnapScrollKind::Direction => NativeUserSnapScrollKind::Direction,
+            SnapScrollKind::Page => NativeUserSnapScrollKind::Page,
+            SnapScrollKind::Document => NativeUserSnapScrollKind::Document,
+        };
+        let direction = match direction {
+            ScrollDirectionPhysical::kScrollUp => foundation::PhysicalDirection::kUp,
+            ScrollDirectionPhysical::kScrollDown => foundation::PhysicalDirection::kDown,
+            ScrollDirectionPhysical::kScrollLeft => foundation::PhysicalDirection::kLeft,
+            ScrollDirectionPhysical::kScrollRight => foundation::PhysicalDirection::kRight,
+        };
+        let line_step = foundation::scroll_utils::kPixelsPerLineStep as f32;
+        let animation = self.owner.SnapAnimationState(&self.area);
+        let Some((handled, plan)) = self.owner.WithUserScroll(&self.area, |source| {
+            source.PlanSnapForUserScroll(kind, direction, line_step, animation)
+        }) else {
+            return false;
+        };
+        self.owner.ApplySnapPlan(&self.area, plan);
+        handled
+    }
+
+    fn UserScroll(
+        &self,
+        request: UserScrollRequest,
+        completion: ScrollCompletion,
+        emit: &ScrollEffectEmitter,
+    ) -> ScrollConsumption {
+        let granularity = NativeGranularity(request.granularity);
+        let animation = self.owner.UserAnimationState(&self.area);
+        let Some(plan) = self.owner.WithUserScroll(&self.area, |source| {
+            source.UserScroll(granularity, request.delta, request.source_type, animation)
+        }) else {
+            completion(ScrollCompletionMode::kInterruptedByScroll);
+            return ScrollConsumption::new(false, false, request.delta.x(), request.delta.y());
+        };
+        match plan {
+            NativeUserScrollPlan::Completed {
+                consumption,
+                completion: mode,
+                committed_offset,
+                cancel_programmatic_animation,
+                finish_previous_animation,
+            } => {
+                self.owner.ApplyImmediateUserScrollActions(
+                    &self.area,
+                    cancel_programmatic_animation,
+                    finish_previous_animation,
+                );
+                if let (Some(node_id), Some(offset)) =
+                    (self.NativeFacts().node_id, committed_offset)
+                {
+                    emit(ScrollEffect::SetOffset(ScrollOffsetMutation { node_id, offset }));
+                }
+                completion(CompletionMode(mode));
+                Consumption(consumption)
+            }
+            NativeUserScrollPlan::Animate(request) => {
+                let accepted = request.accepted_consumption;
+                let rejected = request.rejected_consumption;
+                let rejected_mode = request.rejected_completion;
+                match self
+                    .owner
+                    .StartUserScrollAnimation(&self.area, request, completion)
+                {
+                    Ok(()) => Consumption(accepted),
+                    Err(completion) => {
+                        completion(CompletionMode(rejected_mode));
+                        Consumption(rejected)
+                    }
+                }
+            }
+        }
+    }
+
+    fn OnScrollFinished(&self, enqueue_scrollend: bool, emit: &ScrollEffectEmitter) {
+        let Some(plan) = self
+            .owner
+            .WithUserScroll(&self.area, |source| source.OnScrollFinished(enqueue_scrollend))
+            .flatten()
+        else {
+            return;
+        };
+        self.owner.ApplyScrollFinished(&plan);
+        if let Some(node_id) = plan.node_id {
+            emit(ScrollEffect::ScrollFinished {
+                node_id,
+                scroll_element_id: plan.scroll_element_id,
+                enqueue_scrollend: plan.enqueue_scrollend,
+            });
+        }
+    }
+}
+
+impl RootFrameLayoutViewport for FrameScrollableArea {
+    fn Facts(&self) -> ScrollableAreaFacts {
+        <Self as ScrollableArea>::Facts(self)
+    }
+
+    fn HasRunningUserScrollAnimation(&self) -> bool {
+        self.owner
+            .UserAnimationState(&self.area)
+            .has_running_animation
+    }
+
+    fn WillConsumeUserScroll(&self, request: &UserScrollRequest) -> bool {
+        let granularity = NativeGranularity(request.granularity);
+        let animation = self.owner.UserAnimationState(&self.area);
+        self.owner
+            .WithUserScroll(&self.area, |source| {
+                source.WillConsumeUserScroll(granularity, request.delta, animation)
+            })
+            .unwrap_or(false)
+    }
+
+    fn SnapScroll(
+        &self,
+        kind: SnapScrollKind,
+        direction: ScrollDirectionPhysical,
+        emit: &ScrollEffectEmitter,
+    ) -> bool {
+        <Self as ScrollableArea>::SnapScroll(self, kind, direction, emit)
+    }
+
+    fn UserScroll(
+        &self,
+        request: UserScrollRequest,
+        completion: ScrollCompletion,
+        emit: &ScrollEffectEmitter,
+    ) -> ScrollConsumption {
+        <Self as ScrollableArea>::UserScroll(self, request, completion, emit)
+    }
+
+    fn OnScrollFinished(&self, enqueue_scrollend: bool, emit: &ScrollEffectEmitter) {
+        <Self as ScrollableArea>::OnScrollFinished(self, enqueue_scrollend, emit)
+    }
+}
+
+fn NativeGranularity(value: ScrollGranularity) -> NativeUserScrollGranularity {
+    match value {
+        ScrollGranularity::kScrollByPrecisePixel => NativeUserScrollGranularity::PrecisePixel,
+        ScrollGranularity::kScrollByPixel => NativeUserScrollGranularity::Pixel,
+        ScrollGranularity::kScrollByLine => NativeUserScrollGranularity::Line,
+        ScrollGranularity::kScrollByPage => NativeUserScrollGranularity::Page,
+        ScrollGranularity::kScrollByDocument => NativeUserScrollGranularity::Document,
+    }
+}
+
+fn CompletionMode(value: NativeScrollCompletionMode) -> ScrollCompletionMode {
+    match value {
+        NativeScrollCompletionMode::Finished => ScrollCompletionMode::kFinished,
+        NativeScrollCompletionMode::ZeroDelta => ScrollCompletionMode::kZeroDelta,
+        NativeScrollCompletionMode::InterruptedByScroll => {
+            ScrollCompletionMode::kInterruptedByScroll
+        }
+    }
+}
+
+fn Consumption(value: layout::scroll::NativeScrollConsumption) -> ScrollConsumption {
+    ScrollConsumption::new(
+        value.did_scroll_x,
+        value.did_scroll_y,
+        value.unused_scroll_delta_x,
+        value.unused_scroll_delta_y,
+    )
+}
+
+struct FrameScrollFrame {
+    owner: Rc<FrameScrollOwner>,
+}
+
+impl ScrollFrame for FrameScrollFrame {
+    fn Facts(&self) -> ScrollFrameFacts {
+        ScrollFrameFacts {
+            focused_node: self
+                .owner
+                .host
+                .FocusedNodeId()
+                .and_then(|id| self.owner.LayoutForNode(id))
+                .map(|layout| self.owner.Node(layout)),
+            layout_view_node: self
+                .owner
+                .Layout(|engine| engine.Scroll().LogicalScrollLayoutView())
+                .flatten()
+                .map(|layout| self.owner.Node(layout)),
+            // The frame has no resident VisualViewport ScrollableArea.
+            visual_viewport_is_active: false,
+            mouse_pressed: self.owner.host.MousePressed(),
+        }
+    }
+
+    fn BubbleLogicalScrollInParentFrame(
+        &self,
+        direction: ScrollDirection,
+        granularity: ScrollGranularity,
+    ) -> bool {
+        self.owner
+            .host
+            .BubbleLogicalScrollInParentFrame(direction, granularity)
+    }
+}
+
+struct FrameScrollServices {
+    owner: Rc<FrameScrollOwner>,
+}
+
+impl ScrollFrameServices for FrameScrollServices {
+    fn NodeForId(&self, id: u64) -> Option<ScrollNodeRef> {
+        self.owner
+            .LayoutForNode(id)
+            .map(|layout| self.owner.Node(layout))
+    }
+
+    fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>> {
+        self.owner.host.AutoscrollController()
+    }
+
+    fn KeyboardEventManager(&self) -> Option<Rc<dyn ScrollKeyboardEventManager>> {
+        self.owner.host.KeyboardEventManager()
+    }
+
+    fn RespectOverscrollBehaviorForScrollBubbling(&self) -> bool {
+        foundation::RuntimeEnabledFeatures::RespectOverscrollBehaviorForScrollBubblingEnabled()
+    }
+
+    fn ScrollEffects(&self) -> ScrollEffectEmitter {
+        self.owner.effects.clone()
+    }
+
+    fn AssertScrollLayoutPrepared(&self, node: Option<&ScrollNodeRef>) {
+        let node_id = node.map(|node| node.Facts().dom_node_id);
+        self.owner
+            .Layout(|engine| {
+                debug_assert!(engine.Output().is_some());
+                if let Some(node_id) = node_id {
+                    debug_assert!(engine
+                        .EventRegistry()
+                        .EventRegistryLayout(Some(node_id))
+                        .is_some());
+                }
+            })
+            .expect("logical-scroll Frame owner remains alive");
+    }
+}
+
+impl LocalFrameScrollOwners {
+    /// The frame's user ScrollAnimators, whose offsets and frame requests
+    /// leave through `effects`. The embedding's ScrollingUnit keeps the
+    /// registry and passes it back to `new`.
+    pub fn UserScrollAnimators(effects: ScrollEffectEmitter) -> UserScrollAnimatorRegistry {
+        UserScrollAnimatorRegistry::new(
+            Rc::new(FrameUserScrollAnimatorSink { effects }),
+            Arc::new(Default::default()),
+        )
+    }
+
+    /// EventHandler construction (event_handler.cc:284): the ScrollManager
+    /// and the RootFrameViewport over the frame's prepared layout viewport.
+    pub fn new(
+        host: Rc<dyn LocalFrameScrollHost>,
+        effects: ScrollEffectEmitter,
+        animators: Rc<UserScrollAnimatorRegistry>,
+    ) -> Self {
+        let owner = Rc::new(FrameScrollOwner {
+            host,
+            effects,
+            animators,
+            root_frame_viewport: RefCell::new(None),
+            areas: RefCell::new(HashMap::new()),
+            wheel_areas: RefCell::new(HashMap::new()),
+        });
+        let layout_viewport = owner
+            .Layout(|engine| engine.LayoutViewportLogicalScrollArea())
+            .flatten()
+            .map(|area| owner.NativeArea(area))
+            .expect("prepared local root owns a layout viewport ScrollableArea");
+        let layout_viewport_identity = layout_viewport.area.Identity();
+        let root = RootFrameViewport::new(layout_viewport);
+        owner
+            .root_frame_viewport
+            .replace(Some(root.AsScrollableArea()));
+        let scroll_frame: Rc<dyn ScrollFrame> = Rc::new(FrameScrollFrame {
+            owner: owner.clone(),
+        });
+        let services: Rc<dyn ScrollFrameServices> = Rc::new(FrameScrollServices {
+            owner: owner.clone(),
+        });
+        Self {
+            manager: Rc::new(ScrollManager::new(scroll_frame, services)),
+            owner,
+            layout_viewport_identity,
+        }
+    }
+
+    /// HitTestResult::GetScrollableContainer (hit_test_result.cc:304-314).
+    pub fn ScrollableContainerForNode(
+        &self,
+        node_id: u64,
+    ) -> Option<foundation::CompositorElementId> {
+        self.owner
+            .WheelScrollableAreas(node_id)
+            .next()
+            .map(|area| area.GetScrollElementId())
+    }
+
+    pub fn LayoutViewportIdentity(&self) -> usize {
+        self.layout_viewport_identity
+    }
+
+    /// This exact Rc must be passed to every EventHandler manager factory.
+    pub fn ScrollManager(&self) -> Rc<ScrollManager> {
+        self.manager.clone()
+    }
+
+    /// The frame and keyboard managers emit through the same frame emitter.
+    // Source: scroll_manager.cc:310-311, keyboard_event_manager.cc:487,518.
+    pub fn ScrollEffects(&self) -> ScrollEffectEmitter {
+        self.owner.effects.clone()
+    }
+
+    /// The frame's user ScrollAnimators (ScrollableArea::GetScrollAnimator).
+    pub fn Animators(&self) -> &Rc<UserScrollAnimatorRegistry> {
+        &self.owner.animators
+    }
+
+    /// ScrollAnimator::TickAnimation for every running user animation of the
+    /// frame; true while any still runs.
+    pub fn TickAnimations(&self, now: TimeTicks) -> bool {
+        self.owner.animators.TickAnimations(now)
+    }
+
+    /// The live LayoutObject of a node, as ScrollManager's Node member.
+    pub fn LayoutScrollNode(&self, node_id: u64) -> Option<ScrollNodeRef> {
+        self.owner
+            .LayoutForNode(node_id)
+            .map(|layout| self.owner.Node(layout))
+    }
+
+    /// Resolves the current live LayoutObject for a canonical DOM node. The
+    /// no-layout wrapper preserves the Node identity needed by keyboard source
+    /// ordering without fabricating a LayoutObject or copied layout tree.
+    pub fn KeyboardScrollNode(&self, node_id: u64) -> ScrollNodeRef {
+        self.LayoutScrollNode(node_id)
+            .unwrap_or_else(|| Rc::new(NonLayoutScrollNode { node_id }))
+    }
+
+    pub fn WheelScrollableTraversal(
+        &self,
+        targets: Rc<DomEventTargets>,
+    ) -> Rc<dyn WheelScrollableTraversal> {
+        Rc::new(FrameWheelScrollableTraversal {
+            owner: self.owner.clone(),
+            targets,
+        })
+    }
+
+    /// Assembles the source EventHandler-owned wheel manager for the frame.
+    /// Target hit testing/dispatch remains call-scoped; only target identity,
+    /// phase latching and scrollbar fade state are retained.
+    pub fn LocalRootWheelEventHandler(
+        &self,
+        targets: Rc<DomEventTargets>,
+        mouse: Rc<dyn EventHandlerMouseScrollState>,
+        features: MouseWheelFeatures,
+    ) -> Rc<EventHandlerScrollRouting> {
+        let frame: Rc<dyn WheelFrame> = Rc::new(LocalRootWheelFrame);
+        let routing: Rc<dyn WheelTargetRouting> = Rc::new(LocalRootWheelTargetRouting);
+        let context = MouseWheelEventManagerContext::new(
+            routing,
+            self.WheelScrollableTraversal(targets),
+            features,
+        );
+        let viewport: Rc<dyn EventHandlerViewportCoordinates> =
+            Rc::new(LocalRootViewportCoordinates);
+        Rc::new(EventHandlerScrollRouting::new(
+            self.ScrollManager(),
+            frame,
+            context,
+            mouse,
+            viewport,
+        ))
+    }
+}
+
+struct LocalRootWheelFrame;
+
+impl WheelFrame for LocalRootWheelFrame {
+    fn PointerLockedElement(&self) -> Option<EventTargetRef> {
+        // The embedding has no PointerLockController owner.
+        None
+    }
+
+    fn ParentLocalWheelRoute(&self) -> Option<Rc<dyn WheelTargetRoute>> {
+        // Every Page is an independent local root.
+        None
+    }
+}
+
+struct LocalRootWheelTargetRouting;
+
+impl WheelTargetRouting for LocalRootWheelTargetRouting {
+    fn SubframeForTargetNode(
+        &self,
+        _target: Option<&EventTargetRef>,
+    ) -> Option<Rc<dyn WheelTargetRoute>> {
+        // Child LocalFrames are not embedded inside one wheel transaction.
+        None
+    }
+}
+
+struct LocalRootViewportCoordinates;
+
+impl EventHandlerViewportCoordinates for LocalRootViewportCoordinates {
+    fn ViewportToRootFrame(&self, point: PointF) -> PointF {
+        point
+    }
+}
+
+struct FrameWheelScrollableArea {
+    area: NativeWheelScrollableArea,
+}
+
+impl WheelScrollableArea for FrameWheelScrollableArea {
+    fn GetScrollElementId(&self) -> foundation::CompositorElementId {
+        self.area.GetScrollElementId()
+    }
+    fn ScrollOffset(&self) -> (f64, f64) {
+        self.area.ScrollOffset()
+    }
+    fn MinimumScrollOffset(&self) -> (f64, f64) {
+        self.area.MinimumScrollOffset()
+    }
+    fn MaximumScrollOffset(&self) -> (f64, f64) {
+        self.area.MaximumScrollOffset()
+    }
+    fn FadeInScrollbarIfExists(&self, horizontal: bool, vertical: bool) -> bool {
+        self.area.FadeInScrollbarIfExists(horizontal, vertical)
+    }
+    fn FadeOutScrollbarIfNeeded(&self) {
+        self.area.FadeOutScrollbarIfNeeded()
+    }
+}
+
+struct FrameWheelScrollableTraversal {
+    owner: Rc<FrameScrollOwner>,
+    targets: Rc<DomEventTargets>,
+}
+
+impl WheelScrollableTraversal for FrameWheelScrollableTraversal {
+    fn ScrollableAreas<'a>(
+        &'a self,
+        target: Option<&EventTargetRef>,
+    ) -> Box<dyn Iterator<Item = Rc<dyn WheelScrollableArea>> + 'a> {
+        let Some(node_id) = target.and_then(|target| self.targets.TargetNodeId(target)) else {
+            return Box::new(std::iter::empty());
+        };
+        let owner = self.owner.clone();
+        Box::new(
+            self.owner
+                .WheelScrollableAreas(node_id)
+                .map(move |area| owner.WheelArea(area)),
+        )
+    }
+}

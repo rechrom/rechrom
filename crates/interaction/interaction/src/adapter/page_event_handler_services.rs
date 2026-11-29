@@ -15,7 +15,7 @@ use super::{
     page_event_handler_hit_test::PageEventHandlerHitResult,
     page_event_handler_node::PageEventHandlerNodes,
     page_pointer_scroll_controls::PagePointerScrollControlOwners,
-    page_scroll_manager::PageScrollManagerOwners,
+    LocalFrameScrollOwners,
 };
 use crate::core::input::{
     event_handler::{
@@ -120,7 +120,7 @@ pub struct PageEventHandlerScroll<'scope> {
 }
 impl<'scope> PageEventHandlerScroll<'scope> {
     pub fn new(
-        owners: &PageScrollManagerOwners,
+        owners: &LocalFrameScrollOwners,
         controls: Rc<PagePointerScrollControlOwners>,
         coordinates: Rc<dyn PageEventHandlerResizeCoordinates + 'scope>,
     ) -> Rc<Self> {

@@ -39,7 +39,7 @@ use super::{
     input_event::KeyEvent,
     interaction_contract::{InteractionDocument, ReadNode},
     page_event_dispatcher::{DispatchEventResult as PageDispatchEventResult, EventDispatcher},
-    page_scroll_manager::PageScrollManagerOwners,
+    LocalFrameScrollOwners,
 };
 use crate::core::input::keyboard_event_manager::{
     KeyboardAccessKeyElement, KeyboardDocument, KeyboardEventManager, KeyboardEventManagerState,
@@ -148,11 +148,11 @@ pub trait PageKeyboardScrollNodes {
 /// cursors; each key transaction resolves the current target and LayoutObject.
 pub struct PageKeyboardScrollNodesForPage {
     targets: Rc<DomEventTargets>,
-    scroll: Rc<PageScrollManagerOwners>,
+    scroll: Rc<LocalFrameScrollOwners>,
 }
 
 impl PageKeyboardScrollNodesForPage {
-    pub fn new(targets: Rc<DomEventTargets>, scroll: Rc<PageScrollManagerOwners>) -> Rc<Self> {
+    pub fn new(targets: Rc<DomEventTargets>, scroll: Rc<LocalFrameScrollOwners>) -> Rc<Self> {
         Rc::new(Self { targets, scroll })
     }
 }
@@ -399,7 +399,7 @@ impl KeyboardStringOperations for PageKeyboardStrings {
 }
 
 /// Assemble once per EventHandler using its original retained state and the
-/// exact ScrollManager Rc from PageScrollManagerOwners. All source services
+/// exact ScrollManager Rc from LocalFrameScrollOwners. All source services
 /// are required: no missing editor, focus, activation, close-watcher, keycode
 /// conversion or spatial-navigation owner silently becomes placeholder behavior.
 /// The caller retains this Rc and exposes its Weak alias to scroll services,
@@ -606,7 +606,7 @@ impl<'listener: 'frame, 'frame> PageEventHandlerKeyboard<'listener, 'frame> {
     pub fn new(
         dispatcher: &EventDispatcher<'listener, 'frame>,
         current_key: Option<(&KeyEvent, &WebKeyboardEvent)>,
-        scroll: Rc<PageScrollManagerOwners>,
+        scroll: Rc<LocalFrameScrollOwners>,
         owners: &super::source_input_managers::ResidentCursorOwners,
         nodes: Rc<super::page_event_handler_node::PageEventHandlerNodes>,
         focus: Option<Rc<super::page_focus_navigation::PageFocusNavigation>>,
@@ -747,7 +747,7 @@ pub(crate) fn DispatchPageKeyboardEvent<'listener: 'frame, 'frame>(
     dispatcher: &EventDispatcher<'listener, 'frame>,
     host: &KeyEvent,
     web: &WebKeyboardEvent,
-    scroll: Rc<PageScrollManagerOwners>,
+    scroll: Rc<LocalFrameScrollOwners>,
     state: Rc<KeyboardEventManagerState>,
     mouse: Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
     focus: Option<Rc<super::page_focus_navigation::PageFocusNavigation>>,

@@ -37,8 +37,10 @@ pub use adapter::native_interaction::{
     InteractionInputResult, InteractionPort, InteractionStateOwner, InteractionWheelInput,
 };
 pub use adapter::page_interaction::Interaction;
-pub use adapter::page_main_thread_scroll::{WheelDOMAcknowledgement, WheelDOMAcknowledgements};
-pub use adapter::page_wheel_event_regions::{BlockingWheelEventRegions, WheelEventRegionResolver};
+pub use scrolling_unit::blocking_wheel_event_regions::BlockingWheelEventRegions;
+pub use scrolling_unit::wheel_dom_acknowledgement::{
+    WheelDOMAcknowledgement, WheelDOMAcknowledgements,
+};
 pub use adapter::{frame_aligned_input_queue, input_event};
 pub(crate) use adapter::{
     page_default_event_handler as default_event_handler, page_editing_owners as editing_owners,

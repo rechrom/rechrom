@@ -1486,7 +1486,7 @@ impl interaction_hit_testing::resident::query_services::ResidentQueryViewport
 {
     fn RootFrameToVisualViewport(&self, point: gfx::Point) -> gfx::Point {
         // The current Page has no VisualViewport area, matching the same
-        // PageScrollFrameState used by its canonical ScrollManager.
+        // LocalFrameScrollHost used by its canonical ScrollManager.
         point
     }
 }

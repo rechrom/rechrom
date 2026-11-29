@@ -93,7 +93,7 @@ pub(crate) struct FrameDefaultActions {
 /// The frame's part of the ScrollingUnit: wheel routing and scroll managers.
 pub(crate) struct FrameScrolling {
     pub(super) native_wheel: Rc<RefCell<Option<Rc<EventHandlerScrollRouting>>>>,
-    pub(super) native_scroll: Rc<RefCell<Option<Rc<super::page_scroll_manager::PageScrollManagerOwners>>>>,
+    pub(super) native_scroll: Rc<RefCell<Option<Rc<super::LocalFrameScrollOwners>>>>,
 }
 
 /// Canonical editable text state exported to the platform IME host.
@@ -531,17 +531,19 @@ impl<'a> Interaction<'a> {
     /// Document owner.
     pub fn BindNativeWheelEventHandler(
         &self,
-        scroll: Rc<super::page_scroll_manager::PageScrollManagerOwners>,
+        scroll: Rc<super::LocalFrameScrollOwners>,
         features: interaction_scrolling::core::input::mouse_wheel_event_manager::MouseWheelFeatures,
     ) -> bool {
         let Some(dispatch_state) = self.units.event_dispatch.dispatch_state.borrow().as_ref().cloned() else {
             return false;
         };
-        let handler = scroll.LocalRootWheelEventHandler(
-            dispatch_state.WheelTargetIdentity(),
+        let targets = dispatch_state.WheelTargetIdentity();
+        let mouse = crate::scrolling_unit::FrameMouseScrollState::new(
+            scroll.clone(),
+            targets.clone(),
             self.units.event_handling.source_input.mouse.clone(),
-            features,
         );
+        let handler = scroll.LocalRootWheelEventHandler(targets, mouse, features);
         *self.units.scrolling.native_scroll.borrow_mut() = Some(scroll);
         self.SetNativeWheelEventHandler(Some(handler));
         true

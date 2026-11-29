@@ -161,8 +161,7 @@ use interaction_input::public::common::input::{
     web_pointer_properties::PointF,
 };
 use interaction_scrolling::core::input::mouse_wheel_event_manager::{
-    MouseWheelEventManager, WheelDocument, WheelFrameView, WheelHitTestResult, WheelNodeQueries,
-    WheelTargetQuery,
+    MouseWheelEventManager, WheelDocument, WheelFrameView, WheelHitTestResult, WheelTargetQuery,
 };
 use layout::editing::SelectionState;
 use layout::input::Offset;
@@ -465,14 +464,6 @@ impl WheelDocument for PageWheelDocumentQuery<'_, '_, '_, '_> {
             over_scrollbar: hit.as_ref().is_some_and(|hit| hit.overflow_controls),
         }
     }
-
-    fn DocumentElement(&self) -> Option<EventTargetRef> {
-        let owner = self.dispatcher.document.borrow();
-        let document = owner.GetDocument();
-        self.dispatcher
-            .targets
-            .TargetFromBorrowedDocument(document, document.Node(document.DocumentElement()?).Id())
-    }
 }
 
 struct PageWheelFrameView {
@@ -494,54 +485,9 @@ impl WheelFrameView for PageWheelFrameView {
     }
 }
 
-struct PageWheelNodeQueries<'scope, 'listener, 'frame> {
-    dispatcher: &'scope EventDispatcher<'listener, 'frame>,
-    frame_geometry: Option<MouseFrameGeometryRef>,
-}
-
-impl PageWheelNodeQueries<'_, '_, '_> {
-    fn Index(&self, target: &EventTargetRef) -> Option<usize> {
-        let owner = self.dispatcher.document.borrow();
-        let document = owner.GetDocument();
-        (self.dispatcher.targets.OwnerDocumentHandle(target) == Some(document.RootHandle()))
-            .then(|| self.dispatcher.targets.NodeId(target))
-            .flatten()
-            .and_then(|id| document.FindNodeById(id))
-    }
-}
-
-impl WheelNodeQueries for PageWheelNodeQueries<'_, '_, '_> {
-    fn IsTextNode(&self, node: &EventTargetRef) -> bool {
-        let owner = self.dispatcher.document.borrow();
-        let document = owner.GetDocument();
-        self.Index(node).is_some_and(|index| {
-            document.Node(index).Type() == dom::persistent_document::DOMNodeType::kText
-        })
-    }
-
-    fn FlatTreeParent(&self, node: &EventTargetRef) -> Option<EventTargetRef> {
-        let owner = self.dispatcher.document.borrow();
-        let document = owner.GetDocument();
-        let parent = document.FlatTreeParent(self.Index(node)?)?;
-        self.dispatcher
-            .targets
-            .TargetFromBorrowedDocument(document, document.Node(parent).Id())
-    }
-
-    fn HasLayoutObject(&self, node: &EventTargetRef) -> bool {
-        let Some(node_id) = self.dispatcher.targets.NodeId(node) else {
-            return false;
-        };
-        self.frame_geometry
-            .as_ref()
-            .is_some_and(|geometry| geometry.HasLayoutObject(node_id))
-    }
-}
-
 struct PageWheelTargetQuery<'scope, 'listener, 'frame, 'fragment> {
     document: PageWheelDocumentQuery<'scope, 'listener, 'frame, 'fragment>,
     view: PageWheelFrameView,
-    nodes: PageWheelNodeQueries<'scope, 'listener, 'frame>,
     result: Cell<Option<DispatchEventResult>>,
 }
 
@@ -554,8 +500,22 @@ impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_, '_> {
         &self.view
     }
 
-    fn Nodes(&self) -> &dyn WheelNodeQueries {
-        &self.nodes
+    fn DOM(&self) -> &InteractionDocument {
+        &self.document.dispatcher.document
+    }
+
+    fn Targets(&self) -> &DomEventTargets {
+        &self.document.dispatcher.targets
+    }
+
+    fn HasLayoutObject(&self, node: &EventTargetRef) -> bool {
+        let Some(node_id) = self.document.dispatcher.targets.NodeId(node) else {
+            return false;
+        };
+        self.view
+            .frame
+            .as_ref()
+            .is_some_and(|geometry| geometry.HasLayoutObject(node_id))
     }
 
     fn TargetWindow(&self, _target: &EventTargetRef) -> WheelEventWindow {
@@ -1075,7 +1035,7 @@ impl PageDispatchState {
 
     pub(crate) fn WheelTargetIdentity(
         &self,
-    ) -> Rc<dyn super::page_scroll_manager::PageWheelTargetIdentity> {
+    ) -> Rc<DomEventTargets> {
         self.targets.clone()
     }
 }
@@ -1090,7 +1050,7 @@ pub struct EventDispatcher<'listener, 'frame> {
     pub(crate) event_timing: Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>>,
     pub(crate) interaction_output: Option<super::interaction_contract::InteractionOutputEmitter>,
     pub(crate) input_frame: Option<Rc<super::source_input_managers::PointerFrameInputState>>,
-    pub(crate) editor_scroll: Option<Rc<super::page_scroll_manager::PageScrollManagerOwners>>,
+    pub(crate) editor_scroll: Option<Rc<super::LocalFrameScrollOwners>>,
     pub(crate) input_method_state: Option<Rc<interaction_editing::core::editing::ime::input_method_controller::InputMethodControllerState>>,
     document: InteractionDocument,
     emit: InteractionDOMMutationEmitter,
@@ -2309,15 +2269,11 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
                 error: Cell::new(None),
             },
             view: PageWheelFrameView {
-                frame: frame_geometry.clone(),
-            },
-            nodes: PageWheelNodeQueries {
-                dispatcher: self,
-                frame_geometry,
+                frame: frame_geometry,
             },
             result: Cell::new(None),
         };
-        let input_result = manager.HandleWheelEventWithTargetQuery(event, &query);
+        let input_result = manager.HandleWheelEvent(event, &query);
         if let Some(error) = query.document.error.get() {
             return Err(error);
         }

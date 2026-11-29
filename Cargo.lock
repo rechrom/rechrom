@@ -2252,10 +2252,13 @@ dependencies = [
 name = "interaction_scrolling"
 version = "0.0.1"
 dependencies = [
+ "dom",
  "foundation",
  "interaction_event_dispatch",
  "interaction_hit_testing",
  "interaction_input",
+ "layout",
+ "layout_style",
  "scroll_animation",
  "scroll_snap",
 ]

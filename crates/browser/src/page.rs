@@ -1018,7 +1018,6 @@ struct PageState {
     layout_editing: Rc<layout::editing::LayoutEditingState>,
     interaction_text_settings:
         RefCell<Option<interaction::adapter::page_pointer_hit_test::InteractionTextSettings>>,
-    scrollbar_scroll_runtime: RefCell<Weak<PageInteractionScrollRuntime>>,
     blocking_wheel_registry_dirty: Cell<bool>,
     /// The root frame's blocking wheel target identities, as Blink's
     /// EventHandlerRegistry holds them between listener changes
@@ -1098,291 +1097,43 @@ impl std::ops::Deref for PageState {
 /// source identity branch; Layout remains the owner of zoom and scroll state.
 struct PageMouseFrameGeometry(std::rc::Weak<PageState>);
 
-/// Thin Page assembly port over LayoutNG's resident logical-scroll owners.
-/// Every method enters the native Layout scope for one call; no LayoutObject,
-/// containing-block chain, or scroll tree is copied into Browser.
-struct PageInteractionScrollLayout(local_frame_scroll::InteractionScrollOwner);
-
-struct PageUserScrollAnimatorSink(local_frame_scroll::InteractionScrollOwner);
-
-impl interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatorSink
-    for PageUserScrollAnimatorSink
-{
-    fn StartOrUpdate(
-        &self,
-        _request: interaction::scroll::core::scroll::scroll_animator::UserScrollAnimationStart,
-    ) -> Option<interaction::scroll::core::scroll::scroll_animator::UserScrollAnimationRoute> {
-        let state = self.0.Page()?;
-        state.animation_begin_frame_requested.set(true);
-        Some(
-            interaction::scroll::core::scroll::scroll_animator::UserScrollAnimationRoute::MainThread,
-        )
-    }
-
-    fn Cancel(
-        &self,
-        _area_identity: usize,
-        _token: interaction::scroll::core::scroll::scroll_animator::UserScrollAnimationToken,
-    ) {
-    }
-
-    fn ApplyOffset(
-        &self,
-        mutation: interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatedOffset,
-    ) {
-        let Some(node_id) = mutation.node_id else {
-            return;
-        };
-        self.0.ApplyScroll(page_mutation::ScrollMutation {
-            target_node_id: node_id,
-            offset: Offset {
-                x: f64::from(mutation.offset.x()),
-                y: f64::from(mutation.offset.y()),
-            },
-            scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kUser,
-        });
-    }
-
-    fn RequestAnimationFrame(&self, _area_identity: usize) {
-        if let Some(state) = self.0.Page() {
-            state.animation_begin_frame_requested.set(true);
-        }
-    }
-}
-
-struct PageInteractionScrollRuntime {
-    owner: local_frame_scroll::InteractionScrollOwner,
-    layout: Rc<dyn interaction::adapter::page_scroll_manager::PageLogicalScrollLayout>,
-    animators: interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatorRegistry,
-}
-
-impl PageInteractionScrollRuntime {
-    fn new(
-        owner: local_frame_scroll::InteractionScrollOwner,
-        layout: Rc<dyn interaction::adapter::page_scroll_manager::PageLogicalScrollLayout>,
-    ) -> Self {
-        let sink = Rc::new(PageUserScrollAnimatorSink(owner.clone()));
-        Self {
-            owner,
-            layout,
-            animators:
-                interaction::scroll::core::scroll::scroll_animator::UserScrollAnimatorRegistry::new(
-                    sink,
-                    Arc::new(Default::default()),
-                ),
-        }
-    }
-
-    fn Tick(&self, frame_time: std::time::Instant) {
-        let Some(state) = self.owner.Page() else {
-            return;
-        };
-        let now = state.compositor_executor.TimeTicks(frame_time);
-        if self.animators.TickAnimations(now) {
-            state.animation_begin_frame_requested.set(true);
-        }
-    }
-}
-
-impl interaction::adapter::page_scroll_manager::PageScrollRuntime for PageInteractionScrollRuntime {
-    fn UserAnimationState(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-    ) -> layout::scroll::NativeUserScrollAnimationState {
-        let enabled = self
-            .owner
-            .Page()
-            .is_some_and(|state| state.has_begin_frame_source.get());
-        let snapshot = self
-            .animators
-            .GetOrCreate(area.Identity(), enabled)
-            .Snapshot();
-        layout::scroll::NativeUserScrollAnimationState {
-            enabled: snapshot.enabled,
-            has_running_animation: snapshot.has_running_animation,
-            desired_target_offset: snapshot.desired_target_offset,
-        }
-    }
-
-    fn SnapAnimationState(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-    ) -> layout::scroll::NativeSnapAnimationState {
-        let user = self.UserAnimationState(area);
-        let scroll_element_id = area.GetScrollElementId();
-        let programmatic_target = self
-            .owner
-            .WithProgrammaticAnimations(|animations| animations.TargetForElement(scroll_element_id))
-            .flatten();
-        layout::scroll::NativeSnapAnimationState {
-            scroll_element_id,
-            has_running_animation: user.has_running_animation,
-            programmatic_target,
-        }
-    }
-
-    fn LineStep(&self) -> f32 {
-        foundation::scroll_utils::kPixelsPerLineStep as f32
-    }
-
-    fn ApplySnapPlan(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-        plan: layout::scroll::NativeLayoutSnapPlan,
-    ) {
-        let Some(_state) = self.owner.Page() else {
-            return;
-        };
-        if plan.cancel_user_animation {
-            self.animators.Cancel(area.Identity());
-        }
-        if plan.cancel_programmatic_animation {
-            self.owner.WithProgrammaticAnimations(|animations| {
-                animations.Cancel(area.GetScrollElementId())
-            });
-        }
-        if let Some(request) = plan.request {
-            let behavior = if request.behavior
-                == layout_style::style::scroll_enums::mojom::blink::ScrollBehavior::kSmooth
-            {
-                ViewportScrollBehavior::Smooth
-            } else {
-                ViewportScrollBehavior::Instant
-            };
-            self.owner.SetProgrammaticScrollOffset(
-                request.node_id,
-                Offset {
-                    x: f64::from(request.offset.x()),
-                    y: f64::from(request.offset.y()),
-                },
-                behavior,
-                request.source_type,
-            );
-        }
-    }
-
-    fn ApplyImmediateUserScrollActions(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-        cancel_programmatic_animation: bool,
-        finish_previous_animation: bool,
-    ) {
-        let Some(_state) = self.owner.Page() else {
-            return;
-        };
-        if cancel_programmatic_animation {
-            self.owner.WithProgrammaticAnimations(|animations| {
-                animations.Cancel(area.GetScrollElementId())
-            });
-        }
-        if finish_previous_animation {
-            self.animators.Cancel(area.Identity());
-        }
-    }
-
-    fn StartUserScrollAnimation(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-        request: layout::scroll::NativeUserScrollAnimationRequest,
-        completion: interaction::scroll::core::input::scroll_manager::ScrollCompletion,
-    ) -> Result<(), interaction::scroll::core::input::scroll_manager::ScrollCompletion> {
-        use interaction::scroll::core::input::scroll_manager::ScrollGranularity;
-        let enabled = self
-            .owner
-            .Page()
-            .is_some_and(|state| state.has_begin_frame_source.get());
-        let animator = self.animators.GetOrCreate(area.Identity(), enabled);
-        let Some(current_offset) = self.layout.AreaOffset(area) else {
-            return Err(completion);
-        };
-        let granularity = match request.granularity {
-            layout::scroll::NativeUserScrollGranularity::PrecisePixel => ScrollGranularity::kScrollByPrecisePixel,
-            layout::scroll::NativeUserScrollGranularity::Pixel => ScrollGranularity::kScrollByPixel,
-            layout::scroll::NativeUserScrollGranularity::Line => ScrollGranularity::kScrollByLine,
-            layout::scroll::NativeUserScrollGranularity::Page => ScrollGranularity::kScrollByPage,
-            layout::scroll::NativeUserScrollGranularity::Document => ScrollGranularity::kScrollByDocument,
-        };
-        let Some(state) = self.owner.Page() else {
-            return Err(completion);
-        };
-        let now = state
-            .compositor_executor.TimeTicks(std::time::Instant::now());
-        animator
-            .StartOrUpdate(
-                interaction::scroll::core::scroll::scroll_animator::UserScrollAnimationRequest {
-                    node_id: request.node_id,
-                    scroll_element_id: request.scroll_element_id,
-                    source_type: request.source_type,
-                    granularity,
-                    current_offset,
-                    target_offset: request.target_offset,
-                },
-                now,
-                completion,
-            )
-            .map(|_| ())
-    }
-
-    fn ApplyScrollFinished(
-        &self,
-        _area: &layout::scroll::NativeLogicalScrollArea,
-        plan: layout::scroll::NativeScrollFinishedPlan,
-    ) {
-        if plan.mark_hover_state_dirty {
-            if let Some(state) = self.owner.Page() {
-                state.scroll_finished_hover_dirty.set(true);
-            }
-        }
-    }
-}
-
-/// Live frame facts consumed by the translated ScrollManager. Unsupported
-/// source owners remain explicit `None`; they are not replaced with Browser
-/// policy or a second scroll state.
-struct PageInteractionScrollFrameState {
+/// What a frame's scroll owners borrow from the Page
+/// (`LocalFrameScrollHost`): the frame's live LayoutEngine for one call, and
+/// the frame facts and services Blink reads through LocalFrame / Page.
+/// Unsupported source owners remain explicit `None`.
+struct PageInteractionScrollHost {
     owner: local_frame_scroll::InteractionScrollOwner,
     mouse: Rc<interaction::core::input::mouse_event_manager::MouseEventManagerState>,
     keyboard: Rc<interaction::core::input::keyboard_event_manager::KeyboardEventManagerState>,
 }
 
-impl PageInteractionScrollLayout {
-    fn WithAutoscroll<T>(
-        &self,
-        layout: &layout::scroll::NativeAutoscrollLayout,
-        query: impl FnOnce(
-            &layout::scroll::NativeAutoscrollSource<'_>,
-        ) -> T,
-    ) -> Option<T> {
-        self.0.WithLayout(|engine| {
-            let source = engine.ScrollMut().NativeAutoscrollSource(layout, Default::default())?;
-            Some(query(&source))
-        })?
-    }
-
-    fn WithUserScroll<T>(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-        query: impl FnOnce(
-            &mut layout::scroll::NativeUserScrollSource<'_>,
-        ) -> T,
-    ) -> Option<T> {
-        self.0.WithLayout(|engine| {
-            let mut source = engine.ScrollMut().NativeUserScrollSource(area)?;
-            Some(query(&mut source))
-        })?
-    }
-}
-
-impl interaction::adapter::page_scroll_manager::PageScrollFrameState
-    for PageInteractionScrollFrameState
+impl interaction::scroll::core::frame::local_frame_scroll::LocalFrameScrollHost
+    for PageInteractionScrollHost
 {
+    fn WithLayout(&self, query: &mut dyn FnMut(&mut layout::LayoutEngine)) -> bool {
+        self.owner.WithLayout(|layout| query(layout)).is_some()
+    }
+
+    fn ScrollAnimatorEnabled(&self) -> bool {
+        self.owner
+            .Page()
+            .is_some_and(|state| state.has_begin_frame_source.get())
+    }
+
+    fn AnimationTime(&self) -> Option<CompositorTimeTicks> {
+        let state = self.owner.Page()?;
+        Some(state.compositor_executor.TimeTicks(std::time::Instant::now()))
+    }
+
+    fn ProgrammaticScrollAnimators(
+        &self,
+    ) -> Option<Rc<interaction::scroll::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry>>
+    {
+        self.owner.ProgrammaticAnimators()
+    }
+
     fn FocusedNodeId(&self) -> Option<u64> {
         self.owner.FocusedNodeId()
-    }
-
-    fn VisualViewportIsActive(&self) -> bool {
-        // The current Page has no resident VisualViewport ScrollableArea.
-        false
     }
 
     fn MousePressed(&self) -> bool {
@@ -1398,24 +1149,6 @@ impl interaction::adapter::page_scroll_manager::PageScrollFrameState
             .BubbleLogicalScrollInParentFrame(direction, granularity)
     }
 
-    fn AssertLayoutPrepared(&self, node_id: Option<u64>) {
-        self.owner
-            .WithLayout(|layout| {
-                debug_assert!(layout.Output().is_some());
-                if let Some(node_id) = node_id {
-                    debug_assert!(layout
-                        .EventRegistry()
-                        .EventRegistryLayout(Some(node_id))
-                        .is_some());
-                }
-            })
-            .expect("logical-scroll Frame owner remains alive");
-    }
-
-    fn RespectOverscrollBehaviorForScrollBubbling(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::RespectOverscrollBehaviorForScrollBubblingEnabled()
-    }
-
     fn AutoscrollController(
         &self,
     ) -> Option<Rc<dyn interaction::scroll::core::input::scroll_manager::ScrollAutoscrollController>>
@@ -1428,175 +1161,6 @@ impl interaction::adapter::page_scroll_manager::PageScrollFrameState
     ) -> Option<Rc<dyn interaction::scroll::core::input::scroll_manager::ScrollKeyboardEventManager>>
     {
         Some(self.keyboard.clone())
-    }
-}
-
-impl interaction::adapter::page_scroll_manager::PageLogicalScrollLayout
-    for PageInteractionScrollLayout
-{
-    fn LayoutForNode(
-        &self,
-        node_id: u64,
-    ) -> Option<layout::scroll::NativeAutoscrollLayout> {
-        self.0
-            .WithLayout(|layout| layout.Scroll().LogicalScrollLayoutFor(node_id))?
-    }
-
-    fn LayoutView(
-        &self,
-    ) -> Option<layout::scroll::NativeAutoscrollLayout> {
-        self.0
-            .WithLayout(|layout| layout.Scroll().LogicalScrollLayoutView())?
-    }
-
-    fn NodeFacts(
-        &self,
-        layout: &layout::scroll::NativeAutoscrollLayout,
-    ) -> Option<layout::scroll::NativeLogicalScrollNodeFacts> {
-        self.WithAutoscroll(layout, |source| source.LogicalScrollNodeFacts())?
-    }
-
-    fn EnclosingBox(
-        &self,
-        layout: &layout::scroll::NativeAutoscrollLayout,
-    ) -> Option<layout::scroll::NativeAutoscrollLayout> {
-        self.WithAutoscroll(layout, |source| source.EnclosingBox())?
-    }
-
-    fn LayoutBox(
-        &self,
-        layout: &layout::scroll::NativeAutoscrollLayout,
-    ) -> Option<layout::scroll::NativeAutoscrollLayout> {
-        self.WithAutoscroll(layout, |source| source.LogicalLayoutBox())?
-    }
-
-    fn LayoutBoxForScrolling(
-        &self,
-        layout: &layout::scroll::NativeAutoscrollLayout,
-    ) -> Option<layout::scroll::NativeAutoscrollLayout> {
-        self.WithAutoscroll(layout, |source| source.LayoutBoxForScrolling())?
-    }
-
-    fn BoxFacts(
-        &self,
-        layout: &layout::scroll::NativeAutoscrollLayout,
-    ) -> layout::scroll::NativeLogicalScrollBoxFacts {
-        self.WithAutoscroll(layout, |source| source.LogicalScrollBoxFacts())
-            .expect("retained logical-scroll layout remains attached")
-    }
-
-    fn BoxNode(
-        &self,
-        layout: &layout::scroll::NativeAutoscrollLayout,
-    ) -> Option<layout::scroll::NativeAutoscrollLayout> {
-        self.WithAutoscroll(layout, |source| source.LogicalNode())?
-    }
-
-    fn ContainingBlock(
-        &self,
-        layout: &layout::scroll::NativeAutoscrollLayout,
-    ) -> Option<layout::scroll::NativeAutoscrollLayout> {
-        self.WithAutoscroll(layout, |source| source.ContainingBlock())?
-    }
-
-    fn ScrollableArea(
-        &self,
-        layout: &layout::scroll::NativeAutoscrollLayout,
-    ) -> Option<layout::scroll::NativeLogicalScrollArea> {
-        self.WithAutoscroll(layout, |source| source.LogicalScrollableArea())?
-    }
-
-    fn AreaForScrolling(
-        &self,
-        layout: &layout::scroll::NativeAutoscrollLayout,
-    ) -> Option<layout::scroll::NativeLogicalScrollingArea> {
-        self.WithAutoscroll(layout, |source| source.LogicalAreaForScrolling())?
-    }
-
-    fn LayoutViewportArea(
-        &self,
-    ) -> Option<layout::scroll::NativeLogicalScrollArea> {
-        self.0
-            .WithLayout(|layout| layout.LayoutViewportLogicalScrollArea())?
-    }
-
-    fn AreaFacts(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-    ) -> Option<layout::scroll::NativeUserScrollAreaFacts> {
-        self.WithUserScroll(area, |source| source.Facts())
-    }
-
-    fn AreaOffset(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-    ) -> Option<foundation::gfx::Vector2dF> {
-        self.WithUserScroll(area, |source| source.GetScrollOffset())
-    }
-
-    fn PlanSnapForUserScroll(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-        kind: layout::scroll::NativeUserSnapScrollKind,
-        direction: foundation::PhysicalDirection,
-        line_step: f32,
-        animation: layout::scroll::NativeSnapAnimationState,
-    ) -> Option<(
-        bool,
-        layout::scroll::NativeLayoutSnapPlan,
-    )> {
-        self.WithUserScroll(area, |source| {
-            source.PlanSnapForUserScroll(kind, direction, line_step, animation)
-        })
-    }
-
-    fn UserScroll(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-        granularity: layout::scroll::NativeUserScrollGranularity,
-        delta: foundation::gfx::Vector2dF,
-        source_type: interaction::scroll::core::input::scroll_manager::ScrollSourceType,
-        animation: layout::scroll::NativeUserScrollAnimationState,
-    ) -> Option<layout::scroll::NativeUserScrollPlan> {
-        self.WithUserScroll(area, |source| {
-            source.UserScroll(granularity, delta, source_type, animation)
-        })
-    }
-
-    fn WillConsumeUserScroll(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-        granularity: layout::scroll::NativeUserScrollGranularity,
-        delta: foundation::gfx::Vector2dF,
-        animation: layout::scroll::NativeUserScrollAnimationState,
-    ) -> Option<bool> {
-        self.WithUserScroll(area, |source| {
-            source.WillConsumeUserScroll(granularity, delta, animation)
-        })
-    }
-
-    fn OnScrollFinished(
-        &self,
-        area: &layout::scroll::NativeLogicalScrollArea,
-        enqueue_scrollend: bool,
-    ) -> Option<layout::scroll::NativeScrollFinishedPlan> {
-        self.WithUserScroll(area, |source| source.OnScrollFinished(enqueue_scrollend))?
-    }
-
-    fn WheelScrollableAreas(
-        &self,
-        target_node_id: u64,
-    ) -> Box<
-        dyn Iterator<
-            Item = layout::scroll::NativeWheelScrollableArea,
-        >,
-    > {
-        self.0
-            .WithLayout(|layout| {
-                Box::new(layout.WheelScrollableAreaTraversal(target_node_id))
-                    as Box<dyn Iterator<Item = _>>
-            })
-            .unwrap_or_else(|| Box::new(std::iter::empty()))
     }
 }
 
@@ -2890,7 +2454,6 @@ impl PageState {
             interaction_text_settings: RefCell::new(
                 previous.and_then(|previous| previous.interaction_text_settings.borrow().clone()),
             ),
-            scrollbar_scroll_runtime: RefCell::new(Weak::new()),
             blocking_wheel_registry_dirty: Cell::new(false),
             blocking_wheel_targets: RefCell::new(None),
             blocking_wheel_invalidation_bindings: Cell::new(0),
@@ -5181,9 +4744,6 @@ pub struct Page {
     begin_frame: begin_frame::PageBeginFrame,
     state: Rc<PageState>,
     interaction: ::interaction::Interaction<'static>,
-    interaction_scroll_runtime: Option<Rc<PageInteractionScrollRuntime>>,
-    interaction_scroll_owners:
-        Option<Rc<interaction::adapter::page_scroll_manager::PageScrollManagerOwners>>,
     loader_engine: LoaderEngine,
     resources: Rc<DocumentResourceFetcher>,
     scripts: Option<Box<PageScripts>>,
@@ -5213,10 +4773,6 @@ pub struct Page {
         dom::persistent_document::DOMOwnerHandle,
         u64,
     )>,
-    // Chromium retains wheel event regions in the committed layer tree. Keep
-    // the flattened root-scroll equivalent until either listener identity or
-    // committed fragment geometry changes.
-    wheel_event_regions: RefCell<::interaction::WheelEventRegionResolver>,
     #[cfg(test)]
     cursor_hit_test_queries: usize,
 
@@ -5667,24 +5223,19 @@ impl Page {
             || (Vec::new(), false),
             |frames| frames.BlockingWheelListenerTargets(),
         );
-        let artifact = self
-            .CurrentPaintArtifact()
-            .filter(|_| !child_pending && !self.state.blocking_wheel_registry_dirty.get());
+        let registry_dirty = child_pending || self.state.blocking_wheel_registry_dirty.get();
+        let artifact = self.CurrentPaintArtifact();
         let owner = self.state.document.borrow();
-        let mut resolver = self.wheel_event_regions.borrow_mut();
-        if child_pending || self.state.blocking_wheel_registry_dirty.get() {
-            resolver.Invalidate();
-        }
-        let regions = resolver.ResolvePlatformWithLocalFrameTargets(
+        self.state.interaction_engine.Scrolling().BlockingWheelEventRegions(
             frame_sequence,
             self.scripts
                 .as_ref()
                 .map_or_else(Vec::new, |scripts| scripts.BlockingWheelListenerTargets()),
             child_targets,
+            registry_dirty,
             owner.GetDocument(),
             artifact.as_deref().map(|artifact| &**artifact),
-        );
-        regions
+        )
     }
 
     // cpp: browser/browser.cc:610-737,1834-1856
@@ -5802,8 +5353,6 @@ impl Page {
             begin_frame,
             state,
             interaction,
-            interaction_scroll_runtime: None,
-            interaction_scroll_owners: None,
             loader_engine,
             resources,
             scripts,
@@ -5815,7 +5364,6 @@ impl Page {
             external_compositor: false,
             processed_compositor_scroll_sequence: 0,
             cursor_hit_test: None,
-            wheel_event_regions: RefCell::new(Default::default()),
             #[cfg(test)]
             cursor_hit_test_queries: 0,
             active: true,
@@ -5843,8 +5391,10 @@ impl Page {
             .expect("prepared local root owns a layout viewport ScrollableArea")
             .Identity();
         if self
-            .interaction_scroll_owners
-            .as_ref()
+            .state
+            .interaction_engine
+            .Scrolling()
+            .FrameScroll(None)
             .is_some_and(|owners| owners.LayoutViewportIdentity() == layout_viewport_identity)
         {
             return;
@@ -5864,12 +5414,8 @@ impl Page {
             .clone()
         };
         *self.state.mouse_autoscroll.borrow_mut() = Rc::downgrade(&autoscroll);
-        let (owners, runtime) =
-            local_frame_scroll::InteractionScrollOwner::Root(Rc::downgrade(&self.state))
-                .Assemble(&self.interaction);
-        *self.state.scrollbar_scroll_runtime.borrow_mut() = Rc::downgrade(&runtime);
-        self.interaction_scroll_runtime = Some(runtime);
-        self.interaction_scroll_owners = Some(owners);
+        local_frame_scroll::InteractionScrollOwner::Root(Rc::downgrade(&self.state))
+            .Assemble(&self.interaction);
     }
     /// Select whether ViewPainter records the main-frame base background.
     ///
@@ -6399,15 +5945,13 @@ impl Page {
     /// Frame-owned adapters carry no retained pointer into the old Document.
     /// Their next use binds the replacement's canonical Layout/Interaction.
     fn DidInstallNewDocument(&mut self) {
-        self.interaction_scroll_runtime = None;
-        self.interaction_scroll_owners = None;
         if let Some(frame) = self.frame.take() {
             self.previous_document_frame_sequence = frame.sequence;
         }
         self.cursor_hit_test = None;
         self.hover_state_dirty = self.cursor_position.is_some();
         self.wheel_scroll_active = false;
-        *self.wheel_event_regions.borrow_mut() = Default::default();
+        self.state.interaction_engine.Scrolling().DidInstallNewDocument();
         self.selection_revision = 0;
         self.document_selection = None;
         self.caret_focused_node = None;
@@ -7526,8 +7070,10 @@ impl Page {
                     Rc::downgrade(&self.state),
                 ));
                 let scroll = self
-                    .interaction_scroll_owners
-                    .as_ref()
+                    .state
+                    .interaction_engine
+                    .Scrolling()
+                    .FrameScroll(None)
                     .ok_or(ResidentCursorError::MissingScrollOwner)?
                     .ScrollManager();
                 // Source hit traversal borrows the live Layout/Paint owners.

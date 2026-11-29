@@ -4,7 +4,7 @@
 //! handler state on the resident LayoutObjects, and ObjectPainter records the
 //! geometry. This boundary only maps their completed values for the host.
 
-use crate::adapter::wheel_event_regions::{
+use super::wheel_event_regions::{
     self as source, BlockingWheelEventRegionSource, CommittedBlockingWheelEventRegions,
     WheelEventRegion, WheelEventRegionAttachment, WheelEventRegionRect,
 };

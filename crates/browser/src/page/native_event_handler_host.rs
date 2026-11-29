@@ -126,7 +126,7 @@ impl NativeEventHandlerHost {
     }
 }
 /// The current local root has no active VisualViewport or elastic overscroll.
-/// This is the same source state used by PageScrollFrameState. CSS zoom is not
+/// This is the same source state used by the frame scroll host. CSS zoom is not
 /// LocalFrameView::InputEventsScaleFactor (local_frame_view.cc:2082-2085).
 struct InputConversionView;
 impl LocalFrameView for InputConversionView {
