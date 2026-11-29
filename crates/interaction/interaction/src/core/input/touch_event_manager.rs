@@ -109,6 +109,15 @@ impl TouchEventManagerState {
     pub fn IsAnyTouchActive(&self) -> bool {
         !self.data.borrow().touch_attribute_map.is_empty()
     }
+    /// The single active touch point's target, before
+    /// CurrentTouchDownElement's element check (touch_event_manager.cc:692-697).
+    pub fn CurrentTouchDownTarget(&self) -> Option<EventTargetRef> {
+        let state = self.data.borrow();
+        if state.touch_attribute_map.len() != 1 {
+            return None;
+        }
+        state.touch_attribute_map.values().next()?.target.clone()
+    }
     fn borrow(&self) -> std::cell::Ref<'_, TouchStateOwner> {
         self.data.borrow()
     }

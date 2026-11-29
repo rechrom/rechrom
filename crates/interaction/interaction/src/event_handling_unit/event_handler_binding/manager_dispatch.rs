@@ -29,9 +29,8 @@ use interaction_event_dispatch::core::{
 };
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
 use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
-use interaction_input::base::time::time::TimeTicks;
 use interaction_input::public::common::input::{
-    pointer_id::PointerId, web_gesture_event::WebGestureEvent, web_input_event::Type,
+    web_gesture_event::WebGestureEvent, web_input_event::Type,
     web_keyboard_event::WebKeyboardEvent, web_mouse_event::WebMouseEvent,
     web_pointer_event::WebPointerEvent,
 };
@@ -61,6 +60,18 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     }
     fn Clock(&self) -> &dyn EventClock {
         LocalFrameDOMDispatch::Clock(&self.dispatcher)
+    }
+    fn EventTargetForNode(&self, node: &NodeRef) -> Option<EventTargetRef> {
+        LocalFrameDOMDispatch::EventTargetForNode(&self.dispatcher, node)
+    }
+    fn NodeForEventTarget(&self, target: &EventTargetRef) -> Option<NodeRef> {
+        LocalFrameDOMDispatch::NodeForEventTarget(&self.dispatcher, target)
+    }
+    fn HoverElement(&self) -> Option<NodeRef> {
+        LocalFrameDOMDispatch::HoverElement(&self.dispatcher)
+    }
+    fn HasActiveElement(&self) -> bool {
+        LocalFrameDOMDispatch::HasActiveElement(&self.dispatcher)
     }
 }
 impl<'scope> EventHandlerManagerDispatch<'scope> for BoundFrameDispatch<'scope> {}
@@ -103,18 +114,6 @@ impl<'scope> MouseEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn UpdateSelectionForMouseDrag(&self) {
         self.operations.mouse_event_manager.UpdateSelectionForMouseDrag(&*self.registry)
     }
-    fn HandleMousePressEventUpdateStates(&self, event: &WebMouseEvent) {
-        self.operations.mouse_event_manager.HandleMousePressEventUpdateStates(&*self.registry, event)
-    }
-    fn SetMousePressNode(&self, node: NodeRef) {
-        self.operations.mouse_event_manager.SetMousePressNode(&*self.registry, node)
-    }
-    fn MousePressNode(&self) -> Option<NodeRef> {
-        self.operations.mouse_event_manager.MousePressNode(&*self.registry)
-    }
-    fn SetMouseDownElement(&self, node: Option<NodeRef>) {
-        self.operations.mouse_event_manager.SetMouseDownElement(&*self.registry, node)
-    }
     fn HandleMouseFocus(&self, result: &Hit, capabilities: &InputDeviceCapabilitiesRef) -> WebInputEventResult {
         self.operations.mouse_event_manager.HandleMouseFocus(&*self.registry, result, capabilities)
     }
@@ -132,9 +131,6 @@ impl<'scope> MouseEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     }
     fn SetElementUnderMouseAndDispatchMouseUp(&self, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult {
         self.operations.mouse_event_manager.SetElementUnderMouseAndDispatchMouseUp(&*self.registry, target, event)
-    }
-    fn GetElementUnderMouse(&self) -> Option<NodeRef> {
-        self.operations.mouse_event_manager.GetElementUnderMouse(&*self.registry)
     }
     fn RecomputeMouseHoverStateIfNeeded(&self) {
         self.operations.mouse_event_manager.RecomputeMouseHoverStateIfNeeded(&*self.registry)
@@ -178,20 +174,11 @@ impl<'scope> PointerEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> 
     fn HandlePseudoElementRemoval(&self, pseudo: &NodeRef) {
         self.operations.pointer_event_manager.HandlePseudoElementRemoval(&*self.registry, pseudo)
     }
-    fn CurrentTouchDownElement(&self) -> Option<NodeRef> {
-        self.operations.pointer_event_manager.CurrentTouchDownElement(&*self.registry)
-    }
     fn FlushEvents(&self) -> WebInputEventResult {
         self.operations.pointer_event_manager.FlushEvents(&*self.registry)
     }
     fn HandlePointerEvent(&self, event: &WebPointerEvent, coalesced: &[WebPointerEvent], predicted: &[WebPointerEvent]) -> WebInputEventResult {
         self.operations.pointer_event_manager.HandlePointerEvent(&*self.registry, event, coalesced, predicted)
-    }
-    fn GetMouseCaptureTarget(&self) -> Option<NodeRef> {
-        self.operations.pointer_event_manager.GetMouseCaptureTarget(&*self.registry)
-    }
-    fn IsAnyTouchActive(&self) -> bool {
-        self.operations.pointer_event_manager.IsAnyTouchActive(&*self.registry)
     }
     fn SendMouseAndPointerBoundaryEvents(&self, target: Option<NodeRef>, event: &WebMouseEvent) {
         self.operations.pointer_event_manager.SendMouseAndPointerBoundaryEvents(&*self.registry, target, event)
@@ -199,38 +186,11 @@ impl<'scope> PointerEventManagerDispatch<'scope> for BoundFrameDispatch<'scope> 
     fn SendEffectivePanActionAtPointer(&self, event: &WebMouseEvent, node: Option<NodeRef>) {
         self.operations.pointer_event_manager.SendEffectivePanActionAtPointer(&*self.registry, event, node)
     }
-    fn RemoveLastMousePosition(&self) {
-        self.operations.pointer_event_manager.RemoveLastMousePosition(&*self.registry)
-    }
-    fn IsPointerIdActiveOnFrame(&self, id: PointerId, frame: &Rc<dyn EventHandlerFrame<'scope> + 'scope>) -> bool {
-        self.operations.pointer_event_manager.IsPointerIdActiveOnFrame(&*self.registry, id, frame)
-    }
-    fn AppendTouchIdForCanceledPointerDown(&self, id: u32) {
-        self.operations.pointer_event_manager.AppendTouchIdForCanceledPointerDown(&*self.registry, id)
-    }
-    fn IsActive(&self, id: PointerId) -> bool {
-        self.operations.pointer_event_manager.IsActive(&*self.registry, id)
-    }
-    fn SetPointerCapture(&self, id: PointerId, target: &NodeRef) -> bool {
-        self.operations.pointer_event_manager.SetPointerCapture(&*self.registry, id, target)
-    }
-    fn ReleasePointerCapture(&self, id: PointerId, target: &NodeRef) -> bool {
-        self.operations.pointer_event_manager.ReleasePointerCapture(&*self.registry, id, target)
-    }
-    fn HasPointerCapture(&self, id: PointerId, target: &NodeRef) -> bool {
-        self.operations.pointer_event_manager.HasPointerCapture(&*self.registry, id, target)
-    }
-    fn ElementRemoved(&self, target: &NodeRef) {
-        self.operations.pointer_event_manager.ElementRemoved(&*self.registry, target)
-    }
     fn SendMousePointerEvent(&self, target: Option<NodeRef>, event_type: Type, event: &WebMouseEvent, coalesced: &[WebMouseEvent], predicted: &[WebMouseEvent], skip_click: bool) -> WebInputEventResult {
         self.operations.pointer_event_manager.SendMousePointerEvent(&*self.registry, target, event_type, event, coalesced, predicted, skip_click)
     }
     fn DirectDispatchMousePointerEvent(&self, target: NodeRef, event: &WebMouseEvent, event_type: &str, coalesced: &[WebMouseEvent], predicted: &[WebMouseEvent]) -> WebInputEventResult {
         self.operations.pointer_event_manager.DirectDispatchMousePointerEvent(&*self.registry, target, event, event_type, coalesced, predicted)
-    }
-    fn ReleaseMousePointerCapture(&self) {
-        self.operations.pointer_event_manager.ReleaseMousePointerCapture(&*self.registry)
     }
 }
 
@@ -241,18 +201,12 @@ impl<'scope> GestureManagerDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn GetPointerIdFromWebGestureEvent(&self, event: &WebGestureEvent) -> i32 {
         self.operations.gesture_manager.GetPointerIdFromWebGestureEvent(&*self.registry, event)
     }
-    fn GetHitTypeForGestureType(&self, event_type: Type) -> u32 {
-        self.operations.gesture_manager.GetHitTypeForGestureType(&*self.registry, event_type)
-    }
     fn HandleGestureEventInFrame(&self, event: &GestureEventWithHitTestResults<Hit>) -> WebInputEventResult {
         self.operations.gesture_manager.HandleGestureEventInFrame(&*self.registry, event)
     }
 }
 
 impl<'scope> GestureTargetingDispatch<'scope> for BoundFrameDispatch<'scope> {
-    fn Now(&self) -> TimeTicks {
-        self.operations.gesture_targeting.Now(&*self.registry)
-    }
     fn InnerNodeFrame(&self, result: &Hit) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         self.operations.gesture_targeting.InnerNodeFrame(&*self.registry, result)
     }
@@ -264,9 +218,6 @@ impl<'scope> GestureTargetingDispatch<'scope> for BoundFrameDispatch<'scope> {
     }
     fn OwnerElement(&self) -> Option<NodeRef> {
         self.operations.gesture_targeting.OwnerElement(&*self.registry)
-    }
-    fn HoverElement(&self) -> Option<NodeRef> {
-        self.operations.gesture_targeting.HoverElement(&*self.registry)
     }
     fn ContentFrameForOwner(&self, node: &NodeRef) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         self.operations.gesture_targeting.ContentFrameForOwner(&*self.registry, node)

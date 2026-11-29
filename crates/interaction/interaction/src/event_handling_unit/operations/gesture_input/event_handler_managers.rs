@@ -40,7 +40,7 @@ use interaction_event_dispatch::core::{
 };
 use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 use interaction_input::public::common::input::{
-    web_gesture_event::WebGestureEvent, web_input_event::Type, web_mouse_event::WebMouseEvent,
+    web_gesture_event::WebGestureEvent, web_mouse_event::WebMouseEvent,
     web_pointer_properties::PointF,
 };
 use interaction_scrolling::core::input::scroll_manager::ScrollManager;
@@ -346,14 +346,6 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
         }
         target
     }
-    fn Node(&self, target: Option<EventTargetRef>) -> Option<NodeRef> {
-        let target = target?;
-        let node = self.nodes.NodeForTarget(&target);
-        if node.is_none() {
-            self.Fault(PointerInputError::DetachedTarget);
-        }
-        node
-    }
     fn Mouse(&self) -> MouseEventManager {
         MouseEventManager::WithState(self.owners.mouse.clone())
     }
@@ -480,41 +472,6 @@ impl PageMouseEventManagerOperations {
             );
         });
     }
-    pub fn HandleMousePressEventUpdateStates<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event: &WebMouseEvent) {
-        let c = self.0.Call(turn);
-        c.Run((), || {
-            let p = event.PositionInRootFrame();
-            let p = c.view.HasView().then(|| {
-                c.view
-                    .ConvertIntPointFromRootFrame(PointF::new(p.x().floor(), p.y().floor()))
-            });
-            c.owners
-                .mouse
-                .HandleMousePressEventUpdateStates(event, p);
-            c.owners.selection.SetMouseDownMayStartSelect(false);
-            Ok(())
-        });
-    }
-    pub fn SetMousePressNode<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: NodeRef) {
-        let c = self.0.Call(turn);
-        let target = c.Target(&node);
-        c.Run((), || {
-            c.owners.mouse.SetMousePressNode(target.as_ref());
-            Ok(())
-        });
-    }
-    pub fn MousePressNode<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<NodeRef> {
-        let c = self.0.Call(turn);
-        c.Node(c.owners.mouse.MousePressNode())
-    }
-    pub fn SetMouseDownElement<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, node: Option<NodeRef>) {
-        let c = self.0.Call(turn);
-        let target = node.as_ref().and_then(|n| c.Target(n));
-        c.Run((), || {
-            c.owners.mouse.SetMouseDownElement(target.as_ref());
-            Ok(())
-        });
-    }
     pub fn HandleMouseFocus<'scope>(
         &self,
         turn: &dyn PageEventHandlerFrameRegistry<'scope>,
@@ -632,10 +589,6 @@ impl PageMouseEventManagerOperations {
             .1)
         })
     }
-    pub fn GetElementUnderMouse<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<NodeRef> {
-        let c = self.0.Call(turn);
-        c.Node(c.owners.mouse.GetElementUnderMouse())
-    }
     pub fn RecomputeMouseHoverStateIfNeeded<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) {
         let c = self.0.Call(turn);
         c.WithPointer((), |_, pointer| {
@@ -699,10 +652,6 @@ impl PageGestureManagerOperations {
         c.WithGesture(0, |manager, _| {
             manager.GetPointerIdFromWebGestureEvent(event)
         })
-    }
-    pub fn GetHitTypeForGestureType<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, event_type: Type) -> u32 {
-        let c = self.0.Call(turn);
-        c.WithGesture(0, |manager, _| manager.GetHitTypeForGestureType(event_type))
     }
     pub fn HandleGestureEventInFrame<'scope>(
         &self,

@@ -916,6 +916,17 @@ pub trait LocalFrameDOMDispatch {
     ) -> Result<(), interaction_event_dispatch::core::events::simulated_event_util::RequiredSimulatedEventInput>;
     /// The frame's event clock (Event::Create's platform time stamp).
     fn Clock(&self) -> &dyn interaction_event_dispatch::core::dom::events::event::EventClock;
+    /// The EventTarget a node of the frame's Document is dispatched as
+    /// (Blink's Node is its own EventTarget); None for another Document's
+    /// node.
+    fn EventTargetForNode(&self, node: &NodeRef) -> Option<EventTargetRef>;
+    /// The frame Document's Node an EventTarget names (EventTarget::ToNode),
+    /// rooted in its live LayoutObject when it has one.
+    fn NodeForEventTarget(&self, target: &EventTargetRef) -> Option<NodeRef>;
+    /// Document::HoverElement() (document.h hover_element_).
+    fn HoverElement(&self) -> Option<NodeRef>;
+    /// Document::GetActiveElement() is not null (document.h active_element_).
+    fn HasActiveElement(&self) -> bool;
 }
 
 /// The frame's dispatcher bound to the current input: its DOM dispatch and

@@ -429,6 +429,17 @@ impl MousePointerEventManager {
             .borrow_mut()
             .push_back(id);
     }
+    // Source: pointer_event_manager.cc:1475-1482
+    pub fn GetMouseCaptureTarget(&self) -> Option<EventTargetRef> {
+        self.pending_pointer_capture_target_
+            .borrow()
+            .get(&PointerEventFactory::kMouseId)
+            .cloned()
+    }
+    /// element_under_pointer_[id] (pointer_event_manager.cc:1493-1504).
+    pub fn ElementUnderPointer(&self, id: PointerId) -> Option<EventTargetRef> {
+        self.element_under_pointer_.borrow().get(&id).cloned()
+    }
     pub fn new(light_dismiss_from_click: bool) -> Self {
         Self {
             factory: RefCell::new(None),

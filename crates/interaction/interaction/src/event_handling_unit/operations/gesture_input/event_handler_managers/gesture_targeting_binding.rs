@@ -11,7 +11,6 @@ use crate::core::input::{
     touch_adjustment::{NodeRef as AdjustmentNode, TouchAdjustmentCandidateType},
 };
 use foundation::gfx;
-use interaction_input::base::time::time::TimeTicks;
 
 type Frame<'scope> = Rc<dyn EventHandlerFrame<'scope> + 'scope>;
 /// EventHandler's gesture-targeting leaves for one frame, constructed once
@@ -74,10 +73,6 @@ impl<'scope> TargetingCall<'_, 'scope> {
     }
 }
 impl PageGestureTargetingOperations {
-    pub fn Now<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> TimeTicks {
-        let c = self.Call(turn);
-        c.dispatcher.units.event_dispatch.clock.Now()
-    }
     pub fn InnerNodeFrame<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>, result: &Hit) -> Option<Frame<'scope>> {
         self.NodeFrame(turn, result.InnerNode()?)
     }
@@ -98,15 +93,6 @@ impl PageGestureTargetingOperations {
         let c = self.Call(turn);
         let target = c.domain.OwnerElement()?;
         let node = c.registry.NodeForTarget(&target);
-        if node.is_none() {
-            c.errors.Fault(PointerInputError::DetachedTarget);
-        }
-        node
-    }
-    pub fn HoverElement<'scope>(&self, turn: &dyn PageEventHandlerFrameRegistry<'scope>) -> Option<NodeRef> {
-        let c = self.Call(turn);
-        let id = c.dispatcher.units.state.borrow().hovered_node_id?;
-        let node = c.nodes.NodeForId(id);
         if node.is_none() {
             c.errors.Fault(PointerInputError::DetachedTarget);
         }
