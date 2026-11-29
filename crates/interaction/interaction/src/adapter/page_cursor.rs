@@ -1884,7 +1884,7 @@ pub fn SelectEventHandlerCursor(
         gap,
     };
     let scroll = interaction
-        .native_scroll
+        .units.scrolling.native_scroll
         .borrow()
         .clone()
         .ok_or(ResidentCursorError::MissingScrollOwner)?;

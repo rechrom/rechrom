@@ -332,18 +332,18 @@ impl<'scope> BindingRegistry<'scope> {
         let mut dispatcher = stage.Dispatcher(&source.document, None);
         dispatcher.script_invocation = self.script_invocation;
         dispatcher.BindInputDispatchResult(self.result.clone());
-        let owners = &stage.source_input;
+        let owners = &stage.units.event_handling.source_input;
         let handling = self
             .input
             .is_some()
             .then(|| owners.pointer_frame.EnterHandlingInputEvent());
-        let pointer_binding = stage.pointer_binding.borrow().clone().ok_or_else(|| {
+        let pointer_binding = stage.units.event_handling.pointer_binding.borrow().clone().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler resident geometry is not bound".into())
         })?;
-        let scroll = stage.native_scroll.borrow().clone().ok_or_else(|| {
+        let scroll = stage.units.scrolling.native_scroll.borrow().clone().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler ScrollManager is not bound".into())
         })?;
-        let routing = stage.native_wheel.borrow().clone().ok_or_else(|| {
+        let routing = stage.units.scrolling.native_wheel.borrow().clone().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler MouseWheelEventManager is not bound".into())
         })?;
         let existing_nodes = source.nodes.borrow().clone();
@@ -440,7 +440,7 @@ impl<'scope> BindingRegistry<'scope> {
             scroll.clone(),
             owners,
             nodes.clone(),
-            stage.focus_navigation.borrow().clone(),
+            stage.units.focus.focus_navigation.borrow().clone(),
         );
         let scroll_adapter = PageEventHandlerScroll::new(
             &scroll,
@@ -557,9 +557,9 @@ impl<'scope> BindingRegistry<'scope> {
         let input = NativeInteraction::new(InteractionAssembly {
             handler: handler.clone(),
             host: source.embedding.Host(),
-            editor: stage.editor.clone(),
+            editor: stage.units.editing.editor.clone(),
             dom_events: Rc::new(dispatcher.clone()),
-            output: stage.emit.clone(),
+            output: stage.units.emit.clone(),
             completion: completion.clone(),
             keyboard: Rc::new(WidgetKeyboardBinding {
                 registry: self.self_.clone(),
@@ -787,7 +787,7 @@ pub(super) fn RunPageEventHandlerTimer<'scope>(
     };
     if !source
         .interaction
-        .source_input
+        .units.event_handling.source_input
         .EventHandlerState()
         .IsCurrentTimerTask(task)
     {

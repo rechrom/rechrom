@@ -183,7 +183,7 @@ impl<'listener> Interaction<'listener> {
         }
         let _handling = self
             .stages
-            .source_input
+            .units.event_handling.source_input
             .pointer_frame
             .EnterHandlingInputEvent();
         let listeners = self.stages.listeners.borrow().clone();

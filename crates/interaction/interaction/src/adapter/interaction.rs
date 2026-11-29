@@ -38,35 +38,71 @@ fn ExplicitTarget(input: &InputEvent) -> Option<u64> {
 // Clones retain the same input state/editor and listener slot. This permits
 // source synchronous listener reentry without an exclusive Interaction borrow.
 #[derive(Clone)]
+/// One frame's interaction entity, seen through a turn scope.
+///
+/// `units` is the frame's persistent state, grouped by the unit that owns it
+/// (`crates/interaction/README.md`, "Units"); every scoped copy shares it.
+/// `listeners` and `script_invocation` are the turn's borrows: the only
+/// fields that differ between scoped copies.
 pub struct Interaction<'a> {
+    pub(super) units: Rc<FrameUnits>,
     script_invocation: Option<&'a dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
-    event_timing: Rc<RefCell<Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>>>>,
-    pub(super) pointer_binding: Rc<RefCell<Option<PointerInputBinding>>>,
-    pointer_input_error: Rc<RefCell<Option<crate::event_dispatcher::PointerInputError>>>,
-    pub(super) clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
-    pub(super) emit: InteractionOutputEmitter,
-    form_navigation_preparation: Rc<RefCell<Option<Rc<dyn super::interaction_contract::FormNavigationPreparation>>>>,
     pub(super) listeners: Rc<RefCell<Option<EventListenerDispatcher<'a>>>>,
-    listener_interest: Rc<RefCell<Option<EventListenerInterestRef>>>,
-    mouse_frame_geometry: Rc<RefCell<Option<crate::event_dispatcher::MouseFrameGeometryRef>>>,
-    state: Rc<RefCell<InteractionState>>,
+}
+
+/// The frame's persistent interaction state, by unit.
+pub(super) struct FrameUnits {
+    pub(super) emit: InteractionOutputEmitter,
+    pub(super) state: Rc<RefCell<InteractionState>>,
+    pub(super) event_handling: FrameEventHandling,
+    pub(super) event_dispatch: FrameEventDispatch,
+    pub(super) focus: FrameFocus,
+    pub(super) editing: FrameEditing,
+    pub(super) default_actions: FrameDefaultActions,
+    pub(super) scrolling: FrameScrolling,
+}
+
+/// The frame's part of the EventHandlingUnit: input managers, pointer binding and mouse frame geometry.
+pub(super) struct FrameEventHandling {
+    pub(super) source_input: super::source_input_managers::ResidentCursorOwners,
+    pub(super) pointer_binding: Rc<RefCell<Option<PointerInputBinding>>>,
+    pub(super) pointer_input_error: Rc<RefCell<Option<crate::event_dispatcher::PointerInputError>>>,
+    pub(super) mouse_frame_geometry: Rc<RefCell<Option<crate::event_dispatcher::MouseFrameGeometryRef>>>,
+    pub(super) widget_cursor_control: Rc<RefCell<interaction_input::platform::widget::input::cursor_control_handler::WidgetCursorControl>>,
+}
+
+/// The frame's part of the EventDispatchUnit: clock, event timing, listener interest and dispatch state.
+pub(super) struct FrameEventDispatch {
+    pub(super) clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
+    pub(super) event_timing: Rc<RefCell<Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>>>>,
+    pub(super) listener_interest: Rc<RefCell<Option<EventListenerInterestRef>>>,
+    pub(super) dispatch_state: Rc<RefCell<Option<Rc<crate::event_dispatcher::PageDispatchState>>>>,
+    pub(super) node_removal_observer: Rc<RefCell<Option<Rc<dyn dom::node_removal_observer::DocumentNodeRemovalObserver>>>>,
+}
+
+/// The frame's part of the FocusUnit: document focus services and focus navigation.
+pub(super) struct FrameFocus {
+    pub(super) focus_services: Rc<RefCell<Option<Rc<super::page_focus_controller::DocumentFocusServices>>>>,
+    pub(super) focus_navigation: Rc<RefCell<Option<Rc<super::page_focus_navigation::PageFocusNavigation>>>>,
+}
+
+/// The frame's part of the EditingUnit: editing owners, selections and IME state.
+pub(super) struct FrameEditing {
     pub(super) editor: Rc<PageEditingOwners>,
-    selections: Rc<SelectionState>,
-    default_action_state: Rc<crate::input_type::DefaultActionState>,
-    dispatch_state: Rc<RefCell<Option<Rc<crate::event_dispatcher::PageDispatchState>>>>,
+    pub(super) selections: Rc<SelectionState>,
+    pub(super) input_method_state: Rc<RefCell<Rc< interaction_default::core::editing::ime::input_method_controller::InputMethodControllerState, >>>,
+}
+
+/// The frame's part of the DefaultActionsUnit: control state and form navigation.
+pub(super) struct FrameDefaultActions {
+    pub(super) default_action_state: Rc<crate::input_type::DefaultActionState>,
+    pub(super) form_navigation_preparation: Rc<RefCell<Option<Rc<dyn super::interaction_contract::FormNavigationPreparation>>>>,
+}
+
+/// The frame's part of the ScrollingUnit: wheel routing and scroll managers.
+pub(super) struct FrameScrolling {
     pub(super) native_wheel: Rc<RefCell<Option<Rc<EventHandlerScrollRouting>>>>,
     pub(super) native_scroll: Rc<RefCell<Option<Rc<super::page_scroll_manager::PageScrollManagerOwners>>>>,
-    focus_services:
-        Rc<RefCell<Option<Rc<super::page_focus_controller::DocumentFocusServices>>>>,
-    pub(super) focus_navigation:
-        Rc<RefCell<Option<Rc<super::page_focus_navigation::PageFocusNavigation>>>>,
-    input_method_state: Rc<RefCell<Rc<
-        interaction_default::core::editing::ime::input_method_controller::InputMethodControllerState,
-    >>>,
-    node_removal_observer:
-        Rc<RefCell<Option<Rc<dyn dom::node_removal_observer::DocumentNodeRemovalObserver>>>>,
-    pub(super) source_input: super::source_input_managers::ResidentCursorOwners,
-    widget_cursor_control: Rc<RefCell<interaction_input::platform::widget::input::cursor_control_handler::WidgetCursorControl>>,
 }
 
 /// Canonical editable text state exported to the platform IME host.
@@ -188,29 +224,43 @@ impl<'a> Interaction<'a> {
     ) -> Self {
         let editor = Rc::new(PageEditingOwners::WithSelectionState(selections.clone()));
         Self {
+            units: Rc::new(FrameUnits {
+                emit,
+                state: Rc::new(RefCell::new(InteractionState::default())),
+                event_handling: FrameEventHandling {
+                    source_input: Default::default(),
+                    pointer_binding: Rc::new(RefCell::new(None)),
+                    pointer_input_error: Rc::new(RefCell::new(None)),
+                    mouse_frame_geometry: Rc::new(RefCell::new(None)),
+                    widget_cursor_control: Default::default(),
+                },
+                event_dispatch: FrameEventDispatch {
+                    clock,
+                    event_timing: Default::default(),
+                    listener_interest: Rc::new(RefCell::new(None)),
+                    dispatch_state: Rc::new(RefCell::new(None)),
+                    node_removal_observer: Rc::new(RefCell::new(None)),
+                },
+                focus: FrameFocus {
+                    focus_services: Rc::new(RefCell::new(None)),
+                    focus_navigation: Rc::new(RefCell::new(None)),
+                },
+                editing: FrameEditing {
+                    editor,
+                    selections,
+                    input_method_state: Rc::new(RefCell::new(Rc::new(Default::default()))),
+                },
+                default_actions: FrameDefaultActions {
+                    default_action_state: Rc::new(Default::default()),
+                    form_navigation_preparation: Rc::new(RefCell::new(None)),
+                },
+                scrolling: FrameScrolling {
+                    native_wheel: Rc::new(RefCell::new(None)),
+                    native_scroll: Rc::new(RefCell::new(None)),
+                },
+            }),
             script_invocation: None,
-            event_timing: Default::default(),
-            pointer_binding: Rc::new(RefCell::new(None)),
-            pointer_input_error: Rc::new(RefCell::new(None)),
-            clock,
-            emit,
-            form_navigation_preparation: Rc::new(RefCell::new(None)),
             listeners: Rc::new(RefCell::new(listeners)),
-            listener_interest: Rc::new(RefCell::new(None)),
-            mouse_frame_geometry: Rc::new(RefCell::new(None)),
-            state: Rc::new(RefCell::new(InteractionState::default())),
-            editor,
-            selections,
-            default_action_state: Rc::new(Default::default()),
-            dispatch_state: Rc::new(RefCell::new(None)),
-            native_wheel: Rc::new(RefCell::new(None)),
-            native_scroll: Rc::new(RefCell::new(None)),
-            focus_services: Rc::new(RefCell::new(None)),
-            focus_navigation: Rc::new(RefCell::new(None)),
-            input_method_state: Rc::new(RefCell::new(Rc::new(Default::default()))),
-            node_removal_observer: Rc::new(RefCell::new(None)),
-            source_input: Default::default(),
-            widget_cursor_control: Default::default(),
         }
     }
     pub fn WithDOMMutationEmitter(
@@ -239,7 +289,7 @@ impl<'a> Interaction<'a> {
         >,
     ) {
         *self
-            .source_input
+            .units.event_handling.source_input
             .pointer_frame
             .anchor_navigation
             .borrow_mut() = host;
@@ -250,7 +300,7 @@ impl<'a> Interaction<'a> {
             dyn interaction_default::core::html::html_anchor_element::AnchorNavigationTaskHandle,
         >,
     ) {
-        self.source_input
+        self.units.event_handling.source_input
             .EventHandlerState()
             .SetDelayedNavigationTaskHandle(handle);
     }
@@ -276,13 +326,13 @@ impl<'a> Interaction<'a> {
         &self,
         performance: Rc<interaction_default::core::timing::window_performance::WindowPerformance>,
     ) {
-        *self.event_timing.borrow_mut() = Some(performance);
+        *self.units.event_dispatch.event_timing.borrow_mut() = Some(performance);
     }
     /// Installs the original EventTarget listener-map owner. This is distinct
     /// from the call-scoped listener dispatcher: boundary dispatch re-queries
     /// capture interest after synchronous leave/over listener mutation.
     pub fn SetEventListenerInterest(&self, interest: Option<EventListenerInterestRef>) {
-        *self.listener_interest.borrow_mut() = interest;
+        *self.units.event_dispatch.listener_interest.borrow_mut() = interest;
     }
     /// Installs the Page's live LocalFrameView facts. Interaction consumes this
     /// narrow read-only port while constructing native MouseEvents; it neither
@@ -291,12 +341,12 @@ impl<'a> Interaction<'a> {
         &self,
         geometry: Option<crate::event_dispatcher::MouseFrameGeometryRef>,
     ) {
-        *self.mouse_frame_geometry.borrow_mut() = geometry;
+        *self.units.event_handling.mouse_frame_geometry.borrow_mut() = geometry;
     }
     pub(super) fn NativeMouseFrameGeometry(
         &self,
     ) -> Option<crate::event_dispatcher::MouseFrameGeometryRef> {
-        self.mouse_frame_geometry.borrow().clone()
+        self.units.event_handling.mouse_frame_geometry.borrow().clone()
     }
     pub fn BindPointerInput(
         &self,
@@ -306,10 +356,10 @@ impl<'a> Interaction<'a> {
         let controls = Rc::new(
             super::page_pointer_scroll_controls::PagePointerScrollControlOwners::new(controls),
         );
-        *self.pointer_binding.borrow_mut() = Some(PointerInputBinding { geometry, controls });
+        *self.units.event_handling.pointer_binding.borrow_mut() = Some(PointerInputBinding { geometry, controls });
     }
     pub fn TakeUnbufferedInputRequest(&self) -> bool {
-        self.source_input
+        self.units.event_handling.source_input
             .pointer_frame
             .unbuffered_requested
             .replace(false)
@@ -325,13 +375,13 @@ impl<'a> Interaction<'a> {
     ) -> Result<(), super::native_interaction::InteractionError> {
         let _emit_state = self.ExitGuard();
         let scale = self
-            .mouse_frame_geometry
+            .units.event_handling.mouse_frame_geometry
             .borrow()
             .as_ref()
             .and_then(|geometry| geometry.LayoutZoomFactor())
             .unwrap_or(1.0);
         let native = mouse
-            .ToWebEventWithWidgetScale(self.clock.Now(), scale)
+            .ToWebEventWithWidgetScale(self.units.event_dispatch.clock.Now(), scale)
             .map_err(|error| {
                 super::native_interaction::InteractionError::SourceInput(format!(
                     "boundary mouse input: {error:?}"
@@ -339,9 +389,9 @@ impl<'a> Interaction<'a> {
             })?;
         let dispatcher = self.Dispatcher(document, None);
         if target.is_some() && mouse.r#type == MouseEventType::kDown {
-            if let Some(binding) = self.pointer_binding.borrow().clone() {
+            if let Some(binding) = self.units.event_handling.pointer_binding.borrow().clone() {
                 let point = self
-                    .mouse_frame_geometry
+                    .units.event_handling.mouse_frame_geometry
                     .borrow()
                     .as_ref()
                     .and_then(|frame| frame.ConvertFromRootFrame(native.PositionInRootFrame()))
@@ -351,27 +401,27 @@ impl<'a> Interaction<'a> {
                     interaction_hit_testing::core::layout::hit_test_request::RequestType::kReadOnly as u32,
                 ).map_err(|error| super::native_interaction::InteractionError::SourceInput(format!("parent selection hit: {error:?}")))?;
                 super::page_event_dispatcher::gesture_mouse_defaults::PageGestureMouseDefaults::new(
-                    &dispatcher, &self.source_input, binding.geometry, binding.controls,
+                    &dispatcher, &self.units.event_handling.source_input, binding.geometry, binding.controls,
                 ).PassPressToSubframe(&native, &hit.result)
                     .map_err(|error| super::native_interaction::InteractionError::SourceInput(format!("parent selection press: {error:?}")))?;
             }
         }
         dispatcher.SetElementUnderMouseAndDispatchBoundaryEvents(
-            self.source_input.pointer.as_ref(),
-            &self.source_input.mouse,
+            self.units.event_handling.source_input.pointer.as_ref(),
+            &self.units.event_handling.source_input.mouse,
             &native,
             target,
         );
-        self.state.borrow_mut().hovered_node_id = target;
+        self.units.state.borrow_mut().hovered_node_id = target;
         if mouse.r#type == MouseEventType::kDown {
-            self.state.borrow_mut().pressed_node_id = target;
+            self.units.state.borrow_mut().pressed_node_id = target;
         }
         if mouse.r#type == MouseEventType::kUp {
-            self.state.borrow_mut().pressed_node_id = None;
+            self.units.state.borrow_mut().pressed_node_id = None;
         }
         if left_frame {
-            self.source_input.mouse.SetLastMousePositionAsUnknown();
-            self.source_input.pointer.RemoveLastMousePosition();
+            self.units.event_handling.source_input.mouse.SetLastMousePositionAsUnknown();
+            self.units.event_handling.source_input.pointer.RemoveLastMousePosition();
         }
         self.CompleteInput(InteractionResult::default()).map(|_| ())
     }
@@ -380,7 +430,7 @@ impl<'a> Interaction<'a> {
     ) -> interaction_input::ui::events::gesture_detection::filtered_gesture_provider::TouchAction
     {
         interaction_input::ui::events::gesture_detection::filtered_gesture_provider::TouchAction(
-            self.source_input.pointer_frame.touch_action.get().0 as u8,
+            self.units.event_handling.source_input.pointer_frame.touch_action.get().0 as u8,
         )
     }
     pub fn RunScrollbarTimerTask(
@@ -388,7 +438,7 @@ impl<'a> Interaction<'a> {
         task: super::page_pointer_scroll_controls::ScrollbarTimerTask,
     ) -> std::io::Result<()> {
         let controls = self
-            .pointer_binding
+            .units.event_handling.pointer_binding
             .borrow()
             .as_ref()
             .map(|binding| binding.controls.clone())
@@ -402,7 +452,7 @@ impl<'a> Interaction<'a> {
         >,
     ) -> std::io::Result<()> {
         let controls = self
-            .pointer_binding
+            .units.event_handling.pointer_binding
             .borrow()
             .as_ref()
             .map(|binding| binding.controls.clone())
@@ -410,21 +460,21 @@ impl<'a> Interaction<'a> {
         controls.HandleNativeActivities(activities)
     }
     pub fn HasTransientUserActivation(&self) -> bool {
-        self.source_input
+        self.units.event_handling.source_input
             .pointer_frame
             .activation
             .borrow()
-            .IsActive(self.clock.Now())
+            .IsActive(self.units.event_dispatch.clock.Now())
     }
     pub fn HasStickyUserActivation(&self) -> bool {
-        self.source_input
+        self.units.event_handling.source_input
             .pointer_frame
             .activation
             .borrow()
             .HasBeenActive()
     }
     pub fn IsHistoryUserActivationActive(&self) -> bool {
-        self.source_input
+        self.units.event_handling.source_input
             .pointer_frame
             .history_activation
             .borrow()
@@ -444,47 +494,47 @@ impl<'a> Interaction<'a> {
     /// Page calls this on each live local frame after the typed consumption
     /// effect. It deliberately leaves transient activation unchanged.
     pub fn ConsumeHistoryUserActivationForFrame(&self) {
-        self.source_input
+        self.units.event_handling.source_input
             .pointer_frame
             .history_activation
             .borrow_mut()
             .Consume();
     }
     pub fn ConsumeHistoryUserActivation(&self) {
-        (self.emit)(InteractionOutput::Effect(
+        (self.units.emit)(InteractionOutput::Effect(
             InteractionEffect::ConsumeHistoryUserActivation,
         ));
     }
     pub fn CaptureMouseEventsToWidget(&self, capture: bool) {
-        self.source_input
+        self.units.event_handling.source_input
             .event_handler
             .CaptureMouseEventsToWidget(capture, |capture| {
-                (self.emit)(InteractionOutput::Effect(
+                (self.units.emit)(InteractionOutput::Effect(
                     InteractionEffect::CaptureMouseEventsToWidget(capture),
                 ));
             });
     }
     pub fn ConsumeTransientUserActivation(&self) -> bool {
-        self.source_input
+        self.units.event_handling.source_input
             .pointer_frame
             .activation
             .borrow_mut()
-            .ConsumeIfActive(self.clock.Now())
+            .ConsumeIfActive(self.units.event_dispatch.clock.Now())
     }
     /// Installs EventHandler's retained MouseWheelEventManager. The manager
     /// owns target latching across wheel phases and retains the exact same
     /// ScrollManager owner used by the remaining translated input managers.
     pub fn SetNativeWheelEventHandler(&self, manager: Option<Rc<EventHandlerScrollRouting>>) {
-        *self.native_wheel.borrow_mut() = manager;
+        *self.units.scrolling.native_wheel.borrow_mut() = manager;
     }
     pub fn HasRetainedWheelTarget(&self) -> bool {
-        self.native_wheel
+        self.units.scrolling.native_wheel
             .borrow()
             .as_ref()
             .is_some_and(|handler| handler.GetMouseWheelEventManager().HasWheelTarget())
     }
     pub fn ClearRetainedWheelTarget(&self) {
-        if let Some(handler) = self.native_wheel.borrow().as_ref().cloned() {
+        if let Some(handler) = self.units.scrolling.native_wheel.borrow().as_ref().cloned() {
             handler.GetMouseWheelEventManager().Clear();
         }
     }
@@ -498,15 +548,15 @@ impl<'a> Interaction<'a> {
         scroll: Rc<super::page_scroll_manager::PageScrollManagerOwners>,
         features: interaction_scrolling::core::input::mouse_wheel_event_manager::MouseWheelFeatures,
     ) -> bool {
-        let Some(dispatch_state) = self.dispatch_state.borrow().as_ref().cloned() else {
+        let Some(dispatch_state) = self.units.event_dispatch.dispatch_state.borrow().as_ref().cloned() else {
             return false;
         };
         let handler = scroll.LocalRootWheelEventHandler(
             dispatch_state.WheelTargetIdentity(),
-            self.source_input.mouse.clone(),
+            self.units.event_handling.source_input.mouse.clone(),
             features,
         );
-        *self.native_scroll.borrow_mut() = Some(scroll);
+        *self.units.scrolling.native_scroll.borrow_mut() = Some(scroll);
         self.SetNativeWheelEventHandler(Some(handler));
         true
     }
@@ -518,7 +568,7 @@ impl<'a> Interaction<'a> {
         granularity: interaction_scrolling::core::input::scroll_manager::ScrollGranularity,
         starting_node_id: Option<u64>,
     ) -> bool {
-        let Some(owners) = self.native_scroll.borrow().clone() else {
+        let Some(owners) = self.units.scrolling.native_scroll.borrow().clone() else {
             return false;
         };
         owners.ScrollManager().BubblingScroll(
@@ -544,29 +594,9 @@ impl<'a> Interaction<'a> {
         'a: 'b,
     {
         Interaction {
+            units: self.units.clone(),
             script_invocation: self.script_invocation,
-            event_timing: self.event_timing.clone(),
-            pointer_binding: self.pointer_binding.clone(),
-            pointer_input_error: self.pointer_input_error.clone(),
-            clock: self.clock.clone(),
-            emit: self.emit.clone(),
-            form_navigation_preparation: self.form_navigation_preparation.clone(),
             listeners: Rc::new(RefCell::new(listeners)),
-            listener_interest: self.listener_interest.clone(),
-            mouse_frame_geometry: self.mouse_frame_geometry.clone(),
-            state: self.state.clone(),
-            editor: self.editor.clone(),
-            selections: self.selections.clone(),
-            default_action_state: self.default_action_state.clone(),
-            dispatch_state: self.dispatch_state.clone(),
-            native_wheel: self.native_wheel.clone(),
-            native_scroll: self.native_scroll.clone(),
-            focus_services: self.focus_services.clone(),
-            focus_navigation: self.focus_navigation.clone(),
-            input_method_state: self.input_method_state.clone(),
-            node_removal_observer: self.node_removal_observer.clone(),
-            source_input: self.source_input.clone(),
-            widget_cursor_control: self.widget_cursor_control.clone(),
         }
     }
 
@@ -575,7 +605,7 @@ impl<'a> Interaction<'a> {
     pub fn BindDocumentInputLifecycle(&self, document: &InteractionDocument) {
         // LocalFrameHost::SetCloseListener uses the existing Page output seam.
         // The callback retains only a weak emitter, never the Document/engine.
-        let emit = Rc::downgrade(&self.emit);
+        let emit = Rc::downgrade(&self.units.emit);
         document
             .borrow_mut()
             .GetDocumentMut()
@@ -590,13 +620,13 @@ impl<'a> Interaction<'a> {
         }));
         super::page_form_validation::InstallInputValueSanitizer(
             document,
-            self.default_action_state.clone(),
+            self.units.default_actions.default_action_state.clone(),
         );
         self.CaptureMouseEventsToWidget(false);
         // LocalFrame navigation clears PointerEventManager/Factory capture and
         // target state before the replacement Document starts receiving input.
         if let Some(transfer) = self
-            .source_input
+            .units.event_handling.source_input
             .drag
             .GetDragState()
             .drag_data_transfer
@@ -606,57 +636,57 @@ impl<'a> Interaction<'a> {
             transfer.ClearDragImage();
             transfer.SetAccessPolicyNumb();
         }
-        self.source_input.drag.ContextDestroyed();
-        if let Some(owner) = self.source_input.autoscroll_services.borrow().clone() {
-            self.source_input
+        self.units.event_handling.source_input.drag.ContextDestroyed();
+        if let Some(owner) = self.units.event_handling.source_input.autoscroll_services.borrow().clone() {
+            self.units.event_handling.source_input
                 .autoscroll
                 .StopAutoscroll(owner.StopServices());
-            self.source_input
+            self.units.event_handling.source_input
                 .autoscroll
                 .StopMiddleClickAutoscroll(owner.StopServices());
         }
-        self.source_input.EventHandlerState().ClearRetainedState();
-        self.source_input.pointer.Clear();
-        self.source_input.gesture.Clear();
-        self.source_input.gesture_target.Clear();
-        self.source_input
+        self.units.event_handling.source_input.EventHandlerState().ClearRetainedState();
+        self.units.event_handling.source_input.pointer.Clear();
+        self.units.event_handling.source_input.gesture.Clear();
+        self.units.event_handling.source_input.gesture_target.Clear();
+        self.units.event_handling.source_input
             .pointer_frame
             .activation
             .borrow_mut()
             .Clear();
-        self.source_input
+        self.units.event_handling.source_input
             .pointer_frame
             .unbuffered_requested
             .set(false);
-        if let Some(binding) = self.pointer_binding.borrow().as_ref() {
+        if let Some(binding) = self.units.event_handling.pointer_binding.borrow().as_ref() {
             binding.controls.Clear();
         }
-        self.source_input.event_handler.ClearMouseCapture();
-        self.source_input
+        self.units.event_handling.source_input.event_handler.ClearMouseCapture();
+        self.units.event_handling.source_input
             .event_handler
             .ClearLastScrollbarUnderMouse();
         // InputMethodController belongs to LocalFrame's current Document. A
         // replacement document receives fresh composition/range state while
         // scoped Interaction clones continue to share that current owner.
-        *self.input_method_state.borrow_mut() = Rc::new(Default::default());
-        self.editor.ime_typing.Reset();
-        *self.focus_services.borrow_mut() = None;
-        *self.focus_navigation.borrow_mut() = None;
+        *self.units.editing.input_method_state.borrow_mut() = Rc::new(Default::default());
+        self.units.editing.editor.ime_typing.Reset();
+        *self.units.focus.focus_services.borrow_mut() = None;
+        *self.units.focus.focus_navigation.borrow_mut() = None;
         let dispatch_state = crate::event_dispatcher::PageDispatchState::ForDocument(
-            &self.dispatch_state,
+            &self.units.event_dispatch.dispatch_state,
             document.clone(),
-            self.listener_interest.clone(),
+            self.units.event_dispatch.listener_interest.clone(),
         );
         let observer = dispatch_state.NodeRemovalObserver(
-            self.source_input.mouse.clone(),
-            self.source_input.pointer.clone(),
-            self.native_wheel.clone(),
+            self.units.event_handling.source_input.mouse.clone(),
+            self.units.event_handling.source_input.pointer.clone(),
+            self.units.scrolling.native_wheel.clone(),
         );
         document
             .borrow_mut()
             .GetDocumentMut()
             .SetNodeRemovalObserver(Some(Rc::downgrade(&observer)));
-        *self.node_removal_observer.borrow_mut() = Some(observer);
+        *self.units.event_dispatch.node_removal_observer.borrow_mut() = Some(observer);
     }
 
     /// Installs the retained FocusController/ScopedFocusNavigation owner for
@@ -671,15 +701,15 @@ impl<'a> Interaction<'a> {
         policy: super::page_focus_navigation::FocusNavigationPolicy,
         effects: interaction_default::core::page::focus_controller::FocusEffectEmitter,
     ) -> bool {
-        let Some(dispatch_state) = self.dispatch_state.borrow().as_ref().cloned() else {
+        let Some(dispatch_state) = self.units.event_dispatch.dispatch_state.borrow().as_ref().cloned() else {
             return false;
         };
         let targets = dispatch_state.Targets();
         let document = targets.DocumentOwner();
         let selection = super::page_frame_selection::PageFrameSelection::new(
             document.clone(),
-            self.selections.clone(),
-            self.editor.clone(),
+            self.units.editing.selections.clone(),
+            self.units.editing.editor.clone(),
             lifecycle.FrameSelectionHost(),
         );
         let services = Rc::new(super::page_focus_controller::DocumentFocusServices {
@@ -690,26 +720,26 @@ impl<'a> Interaction<'a> {
         let frame_tree = frame.FrameTree();
         let actions = super::page_focus_navigation::PageFocusNavigationActions::new(
             document.clone(),
-            self.state.clone(),
+            self.units.state.clone(),
             targets.clone(),
-            self.editor.clone(),
-            self.default_action_state.clone(),
+            self.units.editing.editor.clone(),
+            self.units.default_actions.default_action_state.clone(),
             layout.clone(),
             frame,
             services.clone(),
         );
         let special = super::page_focus_navigation::PageFocusNavigationSpecialOwners::new(
             document.clone(),
-            self.state.clone(),
+            self.units.state.clone(),
             targets.clone(),
             layout.clone(),
             policy,
             frame_tree.clone(),
         );
-        *self.focus_navigation.borrow_mut() = Some(Rc::new(
+        *self.units.focus.focus_navigation.borrow_mut() = Some(Rc::new(
             super::page_focus_navigation::PageFocusNavigation::new(
                 document,
-                self.state.clone(),
+                self.units.state.clone(),
                 targets,
                 layout,
                 special,
@@ -718,7 +748,7 @@ impl<'a> Interaction<'a> {
                 frame_tree,
             ),
         ));
-        *self.focus_services.borrow_mut() = Some(services);
+        *self.units.focus.focus_services.borrow_mut() = Some(services);
         true
     }
     pub fn FocusDocumentEventTarget(
@@ -727,7 +757,7 @@ impl<'a> Interaction<'a> {
     where
         'a: 'static,
     {
-        let state = self.dispatch_state.borrow().as_ref()?.clone();
+        let state = self.units.event_dispatch.dispatch_state.borrow().as_ref()?.clone();
         Some(Rc::new(FocusDocumentEvents {
             engine: self.clone(),
             document: state.Targets().DocumentOwner(),
@@ -736,32 +766,32 @@ impl<'a> Interaction<'a> {
     pub fn FocusFrameOwner(
         &self,
     ) -> Option<interaction_default::core::page::focus_controller::FocusFrameRef> {
-        Some(self.focus_navigation.borrow().as_ref()?.Frame())
+        Some(self.units.focus.focus_navigation.borrow().as_ref()?.Frame())
     }
     pub fn FocusLocalFrameEvents(
         &self,
     ) -> Option<interaction_default::core::page::focus_controller::FocusFrameRef> {
-        Some(self.focus_navigation.borrow().as_ref()?.LocalFrameEvents())
+        Some(self.units.focus.focus_navigation.borrow().as_ref()?.LocalFrameEvents())
     }
     pub fn FocusElementOwner(
         &self,
         node: u64,
     ) -> Option<interaction_default::core::page::focus_controller::FocusElementRef> {
-        self.focus_navigation.borrow().as_ref()?.Element(node)
+        self.units.focus.focus_navigation.borrow().as_ref()?.Element(node)
     }
     pub fn DocumentActiveElementNode(&self) -> Option<u64> {
-        self.focus_navigation.borrow().as_ref()?.ActiveElementNode()
+        self.units.focus.focus_navigation.borrow().as_ref()?.ActiveElementNode()
     }
     /// TextInputStateChanged for a focused text control. The platform host
     /// borrows this already-owned value/selection state; it never reaches back
     /// into DOM or editing owners while AppKit synchronously queries the IME.
     pub fn TextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
-        let focused = self.state.borrow().focused_node_id?;
-        if self.selections.ActiveControl() != Some(focused) {
+        let focused = self.units.state.borrow().focused_node_id?;
+        if self.units.editing.selections.ActiveControl() != Some(focused) {
             return None;
         }
-        let selection = self.selections.Get(focused)?;
-        let composition = self.selections.Composition(focused);
+        let selection = self.units.editing.selections.Get(focused)?;
+        let composition = self.units.editing.selections.Composition(focused);
         ReadNode(document, focused, |document, node, index| {
             if !node.IsHTMLElement("input") && !node.IsHTMLElement("textarea") {
                 return None;
@@ -783,11 +813,11 @@ impl<'a> Interaction<'a> {
     /// (frame_selection.cc ComputeVisibleSelectionInDOMTree().IsCaret());
     /// the control's value is not read or copied.
     pub fn HasTextInputState(&self, document: &InteractionDocument) -> bool {
-        let Some(focused) = self.state.borrow().focused_node_id else {
+        let Some(focused) = self.units.state.borrow().focused_node_id else {
             return false;
         };
-        if self.selections.ActiveControl() != Some(focused)
-            || self.selections.Get(focused).is_none()
+        if self.units.editing.selections.ActiveControl() != Some(focused)
+            || self.units.editing.selections.Get(focused).is_none()
         {
             return false;
         }
@@ -797,7 +827,7 @@ impl<'a> Interaction<'a> {
         .unwrap_or(false)
     }
     pub fn DocumentHasFocus(&self, page_active: bool, page_focused: bool) -> bool {
-        self.focus_navigation
+        self.units.focus.focus_navigation
             .borrow()
             .as_ref()
             .is_some_and(|owner| owner.DocumentHasFocus(page_active, page_focused))
@@ -805,14 +835,14 @@ impl<'a> Interaction<'a> {
     pub fn FocusControllerOwner(
         &self,
     ) -> Option<Rc<interaction_default::core::page::focus_controller::FocusController>> {
-        Some(self.focus_navigation.borrow().as_ref()?.ControllerOwner())
+        Some(self.units.focus.focus_navigation.borrow().as_ref()?.ControllerOwner())
     }
     /// The same retained FrameSelection that handles focus, editing and
     /// gesture transactions. Query services borrow this identity directly.
     /// Widget-level cursor control precedes ordinary gesture dispatch.
     pub fn WillHandleCursorControlGesture(&self, event: &WebGestureEvent) -> bool {
         if !self
-            .widget_cursor_control
+            .units.event_handling.widget_cursor_control
             .borrow_mut()
             .WillHandleGestureEvent(event)
         {
@@ -829,7 +859,7 @@ impl<'a> Interaction<'a> {
     pub fn FrameSelectionOwner(
         &self,
     ) -> Option<Rc<super::page_frame_selection::PageFrameSelection>> {
-        self.focus_services
+        self.units.focus.focus_services
             .borrow()
             .as_ref()
             .map(|services| services.selection.clone())
@@ -936,7 +966,7 @@ impl<'a> Interaction<'a> {
         if !super::page_editing_owners::IsTextControl(document, id) {
             return None;
         }
-        let selection = self.editor.SelectionFor(id);
+        let selection = self.units.editing.editor.SelectionFor(id);
         Some(TextControlSelectionSnapshot {
             start: selection.Start(),
             end: selection.End(),
@@ -953,9 +983,9 @@ impl<'a> Interaction<'a> {
         end: usize,
         backward: bool,
     ) -> bool {
-        let focused = self.state.borrow().focused_node_id == Some(id);
+        let focused = self.units.state.borrow().focused_node_id == Some(id);
         if !self
-            .editor
+            .units.editing.editor
             .SetControlSelectionRange(document, id, start, end, backward, focused)
         {
             return false;
@@ -963,7 +993,7 @@ impl<'a> Interaction<'a> {
         if !focused {
             return true;
         }
-        let selection = self.editor.SelectionFor(id);
+        let selection = self.units.editing.editor.SelectionFor(id);
         let endpoints = ReadNode(document, id, |document, _, control| {
             document
                 .TextControlInnerEditorPosition(control, selection.anchor)
@@ -1004,7 +1034,7 @@ impl<'a> Interaction<'a> {
     }
     /// Native owners shared with full translated managers and cursor reads.
     pub fn SourceInputOwners(&self) -> &super::source_input_managers::ResidentCursorOwners {
-        &self.source_input
+        &self.units.event_handling.source_input
     }
 
     fn ResolvePointerCaptureElement(
@@ -1015,7 +1045,7 @@ impl<'a> Interaction<'a> {
     ) -> Result<interaction_event_dispatch::core::dom::events::event::EventTargetRef, PointerCaptureError>
     {
         let dispatch = self
-            .dispatch_state
+            .units.event_dispatch.dispatch_state
             .borrow()
             .as_ref()
             .filter(|dispatch| dispatch.MatchesDocument(document))
@@ -1045,7 +1075,7 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         target: u64,
     ) -> Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef> {
-        self.dispatch_state
+        self.units.event_dispatch.dispatch_state
             .borrow()
             .as_ref()
             .filter(|dispatch| dispatch.MatchesDocument(document))?
@@ -1059,14 +1089,14 @@ impl<'a> Interaction<'a> {
         pointer_id: interaction_input::public::common::input::pointer_id::PointerId,
         target: u64,
     ) -> Result<(), PointerCaptureError> {
-        if !self.source_input.pointer.IsActive(pointer_id) {
+        if !self.units.event_handling.source_input.pointer.IsActive(pointer_id) {
             return Err(PointerCaptureError::NoActivePointer);
         }
         let target = self.ResolvePointerCaptureElement(document, target, true)?;
         // EventHandler::SetPointerCapture is void. The manager may decline a
         // currently active pointer that is not in active-buttons state without
         // converting that into an Element-level exception.
-        self.source_input
+        self.units.event_handling.source_input
             .pointer
             .SetPointerCapture(pointer_id, target);
         Ok(())
@@ -1079,11 +1109,11 @@ impl<'a> Interaction<'a> {
         pointer_id: interaction_input::public::common::input::pointer_id::PointerId,
         target: u64,
     ) -> Result<(), PointerCaptureError> {
-        if !self.source_input.pointer.IsActive(pointer_id) {
+        if !self.units.event_handling.source_input.pointer.IsActive(pointer_id) {
             return Err(PointerCaptureError::NoActivePointer);
         }
         let target = self.ResolvePointerCaptureElement(document, target, false)?;
-        self.source_input
+        self.units.event_handling.source_input
             .pointer
             .ReleasePointerCapture(pointer_id, &target);
         Ok(())
@@ -1096,18 +1126,18 @@ impl<'a> Interaction<'a> {
         pointer_id: interaction_input::public::common::input::pointer_id::PointerId,
         target: u64,
     ) -> bool {
-        if !self.source_input.pointer.IsActive(pointer_id) {
+        if !self.units.event_handling.source_input.pointer.IsActive(pointer_id) {
             return false;
         }
         self.ResolvePointerCaptureElement(document, target, false)
             .is_ok_and(|target| {
-                self.source_input
+                self.units.event_handling.source_input
                     .pointer
                     .HasPointerCapture(pointer_id, &target)
             })
     }
     pub fn State(&self) -> InteractionState {
-        *self.state.borrow()
+        *self.units.state.borrow()
     }
     /// Host-provided kill ring, distinct from the clipboard. Cloned scoped
     /// interactions and document lifecycle resets retain this Editor owner.
@@ -1115,7 +1145,7 @@ impl<'a> Interaction<'a> {
         &self,
         ring: Rc<dyn interaction_default::core::editing::kill_ring::KillRingPlatform>,
     ) {
-        self.editor.ime_typing.editor.SetKillRing(ring);
+        self.units.editing.editor.ime_typing.editor.SetKillRing(ring);
     }
     /// Execute the source Yank/YankAndSelect command in a synchronous native
     /// dispatch scope. The command dispatcher selects this typed entry.
@@ -1214,7 +1244,7 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         editing_geometry: Option<super::page_editing_context::PreparedEditingGeometry<'frame>>,
     ) -> EventDispatcher<'a, 'frame> {
-        let emit = self.emit.clone();
+        let emit = self.units.emit.clone();
         let dom: InteractionDOMMutationEmitter =
             Rc::new(move |m| emit(InteractionOutput::DocumentMutation(m.clone())));
         let submit_engine = self.clone();
@@ -1246,7 +1276,7 @@ impl<'a> Interaction<'a> {
                     submit_engine.FinishFormSubmission(&submit_document, pending, parameters);
                 }
                 PrepareFormEntryListResult::NeedsLifecycle(token) => {
-                    (submit_engine.emit)(InteractionOutput::Effect(
+                    (submit_engine.units.emit)(InteractionOutput::Effect(
                         InteractionEffect::PrepareFormSubmission(
                             super::interaction_contract::PreparedFormSubmission {
                                 token,
@@ -1261,30 +1291,30 @@ impl<'a> Interaction<'a> {
             document.clone(),
             dom,
             self.listeners.clone(),
-            self.listener_interest.clone(),
-            self.mouse_frame_geometry.clone(),
-            self.source_input.mouse.clone(),
-            self.focus_navigation.clone(),
-            self.state.clone(),
-            self.editor.clone(),
-            self.selections.clone(),
+            self.units.event_dispatch.listener_interest.clone(),
+            self.units.event_handling.mouse_frame_geometry.clone(),
+            self.units.event_handling.source_input.mouse.clone(),
+            self.units.focus.focus_navigation.clone(),
+            self.units.state.clone(),
+            self.units.editing.editor.clone(),
+            self.units.editing.selections.clone(),
             Some(submit_form),
-            self.default_action_state.clone(),
-            self.dispatch_state.clone(),
+            self.units.default_actions.default_action_state.clone(),
+            self.units.event_dispatch.dispatch_state.clone(),
             editing_geometry,
-            self.source_input.selection.clone(),
-            self.clock.clone(),
-            self.focus_services
+            self.units.event_handling.source_input.selection.clone(),
+            self.units.event_dispatch.clock.clone(),
+            self.units.focus.focus_services
                 .borrow()
                 .clone()
                 .expect("focus services are bound for the current Document"),
         );
-        dispatcher.input_method_state = Some(self.input_method_state.borrow().clone());
+        dispatcher.input_method_state = Some(self.units.editing.input_method_state.borrow().clone());
         dispatcher.script_invocation = self.script_invocation;
-        dispatcher.event_timing = self.event_timing.borrow().clone();
-        dispatcher.input_frame = Some(self.source_input.pointer_frame.clone());
-        dispatcher.interaction_output = Some(self.emit.clone());
-        dispatcher.editor_scroll = self.native_scroll.borrow().clone();
+        dispatcher.event_timing = self.units.event_dispatch.event_timing.borrow().clone();
+        dispatcher.input_frame = Some(self.units.event_handling.source_input.pointer_frame.clone());
+        dispatcher.interaction_output = Some(self.units.emit.clone());
+        dispatcher.editor_scroll = self.units.scrolling.native_scroll.borrow().clone();
         dispatcher
     }
 
@@ -1293,7 +1323,7 @@ impl<'a> Interaction<'a> {
     /// controller synchronously dispatches Window/Element focus events here;
     /// the embedding must not invoke that controller without this scope.
     pub fn SetPageActive(&self, document: &InteractionDocument, active: bool) {
-        let Some(navigation) = self.focus_navigation.borrow().clone() else {
+        let Some(navigation) = self.units.focus.focus_navigation.borrow().clone() else {
             return;
         };
         let dispatcher = self.Dispatcher(document, None);
@@ -1316,9 +1346,9 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
     ) -> Rc<super::dom_event::DomEventTargets> {
         crate::event_dispatcher::PageDispatchState::ForDocument(
-            &self.dispatch_state,
+            &self.units.event_dispatch.dispatch_state,
             document.clone(),
-            self.listener_interest.clone(),
+            self.units.event_dispatch.listener_interest.clone(),
         )
         .Targets()
     }
@@ -1327,9 +1357,9 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
     ) -> Rc<super::page_event_dispatcher::PageDispatchState> {
         super::page_event_dispatcher::PageDispatchState::ForDocument(
-            &self.dispatch_state,
+            &self.units.event_dispatch.dispatch_state,
             document.clone(),
-            self.listener_interest.clone(),
+            self.units.event_dispatch.listener_interest.clone(),
         )
     }
     /// Constructs the no-submitter source entry list and synchronously emits
@@ -1349,19 +1379,19 @@ impl<'a> Interaction<'a> {
         &self,
         services: Rc<dyn super::page_event_dispatcher::gesture_input::GestureTimerServices>,
     ) {
-        *self.source_input.gesture_target.timer.borrow_mut() = Some(services);
+        *self.units.event_handling.source_input.gesture_target.timer.borrow_mut() = Some(services);
     }
     pub fn SetGestureSettings(
         &self,
         settings: crate::core::input::gesture_manager::GestureSettings,
     ) {
-        self.source_input.gesture_target.settings.set(settings);
+        self.units.event_handling.source_input.gesture_target.settings.set(settings);
     }
     pub fn SetGestureObservers(
         &self,
         observers: super::page_event_dispatcher::gesture_input::GestureObservers,
     ) {
-        *self.source_input.gesture_target.observers.borrow_mut() = observers;
+        *self.units.event_handling.source_input.gesture_target.observers.borrow_mut() = observers;
     }
     /// WebFrameWidget::DragSourceEndedAt enters the same retained drag source
     /// and dispatches dragend with the original DataTransfer identity.
@@ -1374,14 +1404,14 @@ impl<'a> Interaction<'a> {
     ) -> Result<(), String> {
         use interaction_default::core::page::autoscroll_controller::AutoscrollType;
         if !matches!(
-            self.source_input.autoscroll.autoscroll_type.get(),
+            self.units.event_handling.source_input.autoscroll.autoscroll_type.get(),
             AutoscrollType::Selection | AutoscrollType::DragAndDrop
         ) {
             return Ok(());
         }
         let _emit_state = self.ExitGuard();
         let binding = self
-            .pointer_binding
+            .units.event_handling.pointer_binding
             .borrow()
             .clone()
             .ok_or("AutoscrollController missing native geometry")?;
@@ -1391,7 +1421,7 @@ impl<'a> Interaction<'a> {
             .map_err(|e| format!("{e:?}"))?;
         super::page_event_dispatcher::gesture_mouse_defaults::PageGestureMouseDefaults::new(
             &self.Dispatcher(document, None),
-            &self.source_input,
+            &self.units.event_handling.source_input,
             binding.geometry,
             binding.controls,
         )
@@ -1412,7 +1442,7 @@ impl<'a> Interaction<'a> {
         );
     }
     pub fn DragCaretSelection(&self) -> Option<layout::editing::DOMSelection> {
-        super::page_event_dispatcher::mouse_drag::CurrentDragCaret(&self.source_input)
+        super::page_event_dispatcher::mouse_drag::CurrentDragCaret(&self.units.event_handling.source_input)
     }
     pub fn HandleTargetDrag(
         &self,
@@ -1422,7 +1452,7 @@ impl<'a> Interaction<'a> {
     ) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, String> {
         let _emit_state = self.ExitGuard();
         let binding = self
-            .pointer_binding
+            .units.event_handling.pointer_binding
             .borrow()
             .clone()
             .ok_or("drag target missing native geometry")?;
@@ -1431,13 +1461,13 @@ impl<'a> Interaction<'a> {
             .PrepareLifecycleExceptPaint()
             .map_err(|e| format!("{e:?}"))?;
         let scroll = self
-            .native_scroll
+            .units.scrolling.native_scroll
             .borrow()
             .as_ref()
             .map(|scroll| scroll.ScrollManager());
         super::page_event_dispatcher::mouse_drag::TargetDrag(
             &self.Dispatcher(document, None),
-            &self.source_input,
+            &self.units.event_handling.source_input,
             binding.geometry,
             binding.controls,
             scroll,
@@ -1453,18 +1483,18 @@ impl<'a> Interaction<'a> {
         operation: interaction_event_dispatch::core::clipboard::data_transfer::DragOperation,
     ) {
         let _emit_state = self.ExitGuard();
-        let Some(binding) = self.pointer_binding.borrow().clone() else {
+        let Some(binding) = self.units.event_handling.pointer_binding.borrow().clone() else {
             return;
         };
         if let Err(error) = super::page_event_dispatcher::mouse_drag::EndDrag(
             &self.Dispatcher(document, None),
-            &self.source_input,
+            &self.units.event_handling.source_input,
             binding.geometry,
             binding.controls,
             event,
             operation,
         ) {
-            *self.pointer_input_error.borrow_mut() = Some(error);
+            *self.units.event_handling.pointer_input_error.borrow_mut() = Some(error);
         }
     }
     pub fn RunGestureTimerTask(
@@ -1475,7 +1505,7 @@ impl<'a> Interaction<'a> {
         let _emit_state = self.ExitGuard();
         super::page_event_dispatcher::gesture_input::RunGestureTimerTask(
             &self.Dispatcher(document, None),
-            &self.source_input,
+            &self.units.event_handling.source_input,
             task,
         )
     }
@@ -1704,13 +1734,13 @@ impl<'a> Interaction<'a> {
                 {
                     return;
                 }
-                let preparation = self.form_navigation_preparation.borrow().clone();
+                let preparation = self.units.default_actions.form_navigation_preparation.borrow().clone();
                 if preparation.as_ref().is_some_and(|preparation| {
                     !preparation.Prepare(&parameters.target.clone().into(), &dispatcher)
                 }) {
                     return;
                 }
-                (self.emit)(InteractionOutput::Effect(InteractionEffect::SubmitForm {
+                (self.units.emit)(InteractionOutput::Effect(InteractionEffect::SubmitForm {
                     parameters,
                     entries,
                 }));
@@ -1722,11 +1752,11 @@ impl<'a> Interaction<'a> {
         &self,
         preparation: Option<Rc<dyn super::interaction_contract::FormNavigationPreparation>>,
     ) {
-        *self.form_navigation_preparation.borrow_mut() = preparation;
+        *self.units.default_actions.form_navigation_preparation.borrow_mut() = preparation;
     }
 
     fn EmitFormSubmissionError(&self, error: crate::input_type::FormDataAdmission) {
-        (self.emit)(InteractionOutput::Effect(
+        (self.units.emit)(InteractionOutput::Effect(
             InteractionEffect::FormSubmissionError(error),
         ));
     }
@@ -1743,7 +1773,7 @@ impl<'a> Interaction<'a> {
         );
     }
     pub fn FormControlState(&self) -> Rc<crate::input_type::DefaultActionState> {
-        self.default_action_state.clone()
+        self.units.default_actions.default_action_state.clone()
     }
     pub fn CheckValidity(
         &self,
@@ -1772,8 +1802,8 @@ impl<'a> Interaction<'a> {
     pub(super) fn ExitGuard(&self) -> EmitStateMutationAtExit {
         EmitStateMutationAtExit {
             before: self.State(),
-            current: self.state.clone(),
-            emit: self.emit.clone(),
+            current: self.units.state.clone(),
+            emit: self.units.emit.clone(),
         }
     }
     // cpp: interaction/interaction_engine.cc:147-234
@@ -1786,7 +1816,7 @@ impl<'a> Interaction<'a> {
         if matches!(
             input,
             InputEvent::Touch(_) | InputEvent::Pointer(_) | InputEvent::Gesture(_)
-        ) && self.pointer_binding.borrow().is_none()
+        ) && self.units.event_handling.pointer_binding.borrow().is_none()
         {
             return Err(super::native_interaction::InteractionError::SourceInput(
                 "native pointer geometry is not bound".into(),
@@ -1798,7 +1828,7 @@ impl<'a> Interaction<'a> {
         &self,
         result: InteractionResult,
     ) -> Result<InteractionResult, super::native_interaction::InteractionError> {
-        if let Some(error) = self.pointer_input_error.borrow_mut().take() {
+        if let Some(error) = self.units.event_handling.pointer_input_error.borrow_mut().take() {
             return Err(super::native_interaction::InteractionError::SourceInput(
                 error.to_string(),
             ));
