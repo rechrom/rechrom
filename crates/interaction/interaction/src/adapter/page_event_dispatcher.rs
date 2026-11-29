@@ -1627,7 +1627,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         }
     }
 
-    pub fn new(
+    pub(crate) fn new(
         document: InteractionDocument,
         emit: InteractionDOMMutationEmitter,
         listeners: Rc<RefCell<Option<EventListenerDispatcher<'listener>>>>,
