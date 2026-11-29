@@ -812,6 +812,30 @@ impl PageFrameSelection {
     pub fn Current(&self) -> Option<DOMSelection> {
         self.frame.owner.Current().0
     }
+    /// IsInPasswordField(frame_->Selection()...Start())
+    /// (editing_utilities.cc:1711-1716, from mouse_event_manager.cc:
+    /// 1062-1071): the selection's anchor is inside a password input,
+    /// found by walking its ancestors across shadow hosts
+    /// (EnclosingTextControl).
+    pub fn IsInPasswordField(&self) -> bool {
+        let Some(selection) = self.Current() else {
+            return false;
+        };
+        let owner = self.document.borrow();
+        let d = owner.GetDocument();
+        let mut node = selection.anchor.node_id.and_then(|id| d.FindNodeById(id));
+        while let Some(i) = node {
+            let n = d.Node(i);
+            if n.IsHTMLElement("input")
+                && n.FindAttribute("type")
+                    .is_some_and(|a| a.value.eq_ignore_ascii_case("password"))
+            {
+                return true;
+            }
+            node = n.Parent().or_else(|| d.OwnerShadowHost(i));
+        }
+        false
+    }
     /// Parent LocalFrame selection after the source has focused its Frame and
     /// revalidated the original connected owner element following listeners.
     pub fn SelectFrameOwnerElement(&self, owner: dom::persistent_document::DOMOwnerHandle) {
@@ -844,6 +868,59 @@ impl PageFrameSelection {
     ) {
         self.frame
             .SetSelection(&FrameSelectionValue(selection), options);
+    }
+    /// `range->selectNode(node)` then SetSelection(SelectionInDomTree::
+    /// Builder().SetBaseAndExtent(range)), as PrepareDataTransferForImageDrag
+    /// selects a richly editable image (drag_controller.cc:975-992).
+    pub fn SelectNode(&self, node: u64) {
+        use layout::editing::EditingPositionAnchorType as A;
+        self.SetSelection(
+            Some(DOMSelection {
+                anchor: EditingPosition::WithAnchor(node, 0, A::BeforeAnchor),
+                focus: EditingPosition::WithAnchor(node, 0, A::AfterAnchor),
+                affinity: EditingTextAffinity::Downstream,
+            }),
+            Default::default(),
+        );
+    }
+    /// SelectEnclosingAnchorIfContentEditable (drag_controller.cc:1175-1188):
+    /// a drag on a link from an editable caret selects all children of the
+    /// enclosing anchor element.
+    pub fn SelectEnclosingAnchorIfContentEditable(&self) {
+        use crate::core::editing::editing_position_context::{
+            NonLocatedGeometryQuery as NQ, NonLocatedGeometryResult as NV,
+        };
+        use layout::editing::EditingPositionAnchorType as A;
+        self.PrepareEditing();
+        let Some(CompositionTextResult::NonLocatedGeometry(NV::Selection {
+            flags,
+            anchor: Some(anchor),
+            ..
+        })) = self.CompositionText(CompositionTextQuery::NonLocatedGeometry(NQ::Selection(
+            self.Current(),
+        )))
+        else {
+            return;
+        };
+        if !flags.is_caret || !flags.has_editable_root {
+            return;
+        }
+        let children = {
+            let owner = self.document.borrow();
+            let d = owner.GetDocument();
+            let Some(i) = d.FindNodeById(anchor) else {
+                return;
+            };
+            d.Node(i).Children().len()
+        };
+        self.SetSelection(
+            Some(DOMSelection {
+                anchor: EditingPosition::WithAnchor(anchor, 0, A::OffsetInAnchor),
+                focus: EditingPosition::WithAnchor(anchor, children, A::OffsetInAnchor),
+                affinity: EditingTextAffinity::Downstream,
+            }),
+            Default::default(),
+        );
     }
     pub fn DidChangeFocus(&self) {
         self.frame.DidChangeFocus();

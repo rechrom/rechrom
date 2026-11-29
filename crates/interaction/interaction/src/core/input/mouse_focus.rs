@@ -1,70 +1,69 @@
-//! Call-scoped Page ports for MouseEventManager::HandleMouseFocus.
+//! The frame owners MouseEventManager::HandleMouseFocus runs over.
 //!
 //! Chromium source: core/input/mouse_event_manager.cc:541-639. The Element
 //! focus queries are the Document's focus owner's (`interaction_focus`
-//! element_mouse_focus: IsMouseFocusable, GetFocusableArea, ...) and the
-//! selection containment is editing's IsNodeFullyContained, both over the
-//! live Document; this binding only names each EventTarget's Node in the
-//! frame's Document (Blink's Node is its own EventTarget) and retains no
-//! tree.
+//! element_mouse_focus: IsMouseFocusable, GetFocusableArea, ...), the
+//! selection reads are the frame's editing owners (`interaction_editing`
+//! editing_owners) and the selection containment is editing's
+//! IsNodeFullyContained, all over the live Document; each EventTarget names
+//! its Node in the frame's Document (Blink's Node is its own EventTarget) and
+//! no tree is retained.
 
-use crate::{
-    event_dispatch_unit::dom_event::DomEventTargets,
-    event_dispatch_unit::dispatcher::MouseFrameGeometryRef,
+use interaction_editing::core::editing::editing_owners::PageEditingOwners;
+use interaction_event_dispatch::core::{
+    dom::events::{event::EventTargetRef, node_event_targets::DomEventTargets},
+    events::ui_event::InputDeviceCapabilitiesRef,
+    input::event_handling_util::WebInputEventResult,
 };
-use crate::editing_owners::PageEditingOwners;
 use interaction_focus::core::{
     dom::{document_focus::DocumentFocus, element::SelectionBehaviorOnFocus, focus_params::FocusTrigger},
-    page::focus_navigation_owner::PageFocusNavigation,
-};
-use interaction_event_dispatch::core::{
-    dom::events::event::EventTargetRef, events::ui_event::InputDeviceCapabilitiesRef,
-    input::event_handling_util::WebInputEventResult,
+    page::{focus_controller::FocusEventDispatch, focus_navigation_owner::PageFocusNavigation},
 };
 use layout::editing::SelectionState;
 use std::rc::Rc;
 
-use crate::core::input::mouse_event_manager::{
+use super::mouse_event_manager::{
     MouseEventManager, MouseEventManagerState, MouseFocusFeatures, MouseFocusHitTest,
     MouseFocusPagePort, MouseFocusPort, MouseFocusPorts, MouseFocusSelectionPort,
 };
 
-pub(crate) struct PageMouseFocus<'a> {
+pub struct FrameMouseFocus<'a> {
     /// frame_->GetDocument(): the frame's live Document and its Nodes'
     /// EventTargets.
     document: Rc<DomEventTargets>,
+    /// The frame's editing owners (Editor and FrameSelection state).
     editor: Rc<PageEditingOwners>,
     selections: Rc<SelectionState>,
-    /// ◆ FocusUnit: the Document's one focus owner, the frame's
-    /// FocusController and this turn's focus event dispatcher.
+    /// The Document's one focus owner, the frame's FocusController and this
+    /// turn's focus event dispatcher.
     focus: Rc<DocumentFocus>,
     navigation: Rc<PageFocusNavigation>,
-    focus_dispatch: Rc<dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a>,
-    frame: Option<MouseFrameGeometryRef>,
+    focus_dispatch: Rc<dyn FocusEventDispatch + 'a>,
+    /// frame_->GetPage() is not null.
+    has_page: bool,
+    /// frame_->GetPage()->GetFocusController().FocusDocumentView(frame_).
     focus_document_view: Rc<dyn Fn() + 'a>,
 }
 
-impl<'a> PageMouseFocus<'a> {
-    pub(crate) fn new(
+impl<'a> FrameMouseFocus<'a> {
+    pub fn new(
         document: Rc<DomEventTargets>,
         editor: Rc<PageEditingOwners>,
         selections: Rc<SelectionState>,
-        frame: Option<MouseFrameGeometryRef>,
-        focus_services: Rc<DocumentFocus>,
+        has_page: bool,
+        focus: Rc<DocumentFocus>,
         navigation: Rc<PageFocusNavigation>,
         focus_document_view: Rc<dyn Fn() + 'a>,
-        focus_dispatch: Rc<
-            dyn interaction_focus::core::page::focus_controller::FocusEventDispatch + 'a,
-        >,
+        focus_dispatch: Rc<dyn FocusEventDispatch + 'a>,
     ) -> Self {
         Self {
             document,
             editor,
             selections,
-            focus: focus_services,
+            focus,
             navigation,
             focus_dispatch,
-            frame,
+            has_page,
             focus_document_view,
         }
     }
@@ -78,15 +77,40 @@ impl<'a> PageMouseFocus<'a> {
     fn Target(&self, id: u64) -> Option<EventTargetRef> {
         self.document.ResolveTarget(id)
     }
-}
 
-impl MouseFocusPagePort for PageMouseFocus<'_> {
-    fn HasPage(&self) -> bool {
-        self.frame.is_some()
+    /// The frame's focus owners MouseEventManager::HandleMouseFocus runs over.
+    pub fn Ports(&self) -> MouseFocusPorts<'_> {
+        MouseFocusPorts {
+            page: self,
+            focus: self,
+            selection: self,
+            features: self,
+        }
+    }
+
+    /// MouseEventManager::HandleMouseFocus over the member's retained state
+    /// (mouse_event_manager.cc:541-639).
+    pub fn HandleMouseFocus(
+        &self,
+        mouse: &Rc<MouseEventManagerState>,
+        hit: &dyn MouseFocusHitTest,
+        capabilities: Option<&InputDeviceCapabilitiesRef>,
+    ) -> WebInputEventResult {
+        MouseEventManager::WithState(mouse.clone()).HandleMouseFocusWithPorts(
+            &self.Ports(),
+            hit,
+            capabilities,
+        )
     }
 }
 
-impl MouseFocusSelectionPort for PageMouseFocus<'_> {
+impl MouseFocusPagePort for FrameMouseFocus<'_> {
+    fn HasPage(&self) -> bool {
+        self.has_page
+    }
+}
+
+impl MouseFocusSelectionPort for FrameMouseFocus<'_> {
     fn IsRange(&self) -> bool {
         self.editor.DocumentSelectionIsRange()
     }
@@ -95,13 +119,13 @@ impl MouseFocusSelectionPort for PageMouseFocus<'_> {
     }
 }
 
-impl MouseFocusFeatures for PageMouseFocus<'_> {
+impl MouseFocusFeatures for FrameMouseFocus<'_> {
     fn PseudoElementsFocusableEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::PseudoElementsFocusableEnabled()
     }
 }
 
-impl MouseFocusPort for PageMouseFocus<'_> {
+impl MouseFocusPort for FrameMouseFocus<'_> {
     fn IsMouseFocusable(&self, element: &EventTargetRef) -> bool {
         self.Id(element).is_some_and(|id| self.focus.IsMouseFocusable(id))
     }
@@ -205,40 +229,18 @@ impl MouseFocusPort for PageMouseFocus<'_> {
     }
 }
 
-pub(crate) struct PageMouseFocusHit {
+/// The hit's scrollbar facts HandleMouseFocus reads
+/// (mouse_event_manager.cc:535-541): whether it is over a scrollbar and
+/// whether that scrollbar is the frame view's.
+pub struct MouseFocusScrollbarHit {
     pub over_scrollbar: bool,
     pub frame_view_scrollbar: bool,
 }
-impl MouseFocusHitTest for PageMouseFocusHit {
+impl MouseFocusHitTest for MouseFocusScrollbarHit {
     fn HasScrollbar(&self) -> bool {
         self.over_scrollbar
     }
     fn ScrollbarIsFrameViewScrollbar(&self) -> bool {
         self.frame_view_scrollbar
     }
-}
-
-impl PageMouseFocus<'_> {
-    /// The frame's focus owners MouseEventManager::HandleMouseFocus runs over.
-    pub(crate) fn Ports(&self) -> MouseFocusPorts<'_> {
-        MouseFocusPorts {
-            page: self,
-            focus: self,
-            selection: self,
-            features: self,
-        }
-    }
-}
-
-pub(crate) fn HandleMouseFocus(
-    mouse: &Rc<MouseEventManagerState>,
-    ports: &PageMouseFocus<'_>,
-    hit: &PageMouseFocusHit,
-    capabilities: Option<&InputDeviceCapabilitiesRef>,
-) -> WebInputEventResult {
-    MouseEventManager::WithState(mouse.clone()).HandleMouseFocusWithPorts(
-        &ports.Ports(),
-        hit,
-        capabilities,
-    )
 }

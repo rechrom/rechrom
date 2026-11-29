@@ -331,16 +331,13 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
         foundation::RuntimeEnabledFeatures::TextAreaEmptyPlaceholderBreakEnabled()
     }
     fn EnclosingTextControlValueIsEmpty(&self, n: &EventTargetRef) -> Option<bool> {
-        let id = self.positions.NodeId(n)?;
-        let owner = self.positions.dispatcher.document.borrow();
-        let d = owner.GetDocument();
-        let mut i = d.FindNodeById(id)?;
-        loop {
-            if d.TextControlInnerEditorElement(i).is_some() {
-                return Some(d.TextControlInnerEditorValue(i).is_empty());
-            }
-            i = d.Node(i).Parent().or_else(|| d.OwnerShadowHost(i))?;
-        }
+        self.positions
+            .dispatcher
+            .targets
+            .ReadNode(n, |d, i| {
+                interaction_editing::core::editing::editing_utilities::EnclosingTextControlInnerEditorValueIsEmpty(d, i)
+            })
+            .flatten()
     }
     fn RootEditableHasChildren(&self, n: &EventTargetRef) -> Option<bool> {
         match self.Query(Q::RootEditableHasChildren(self.positions.NodeId(n)?))? {
@@ -407,24 +404,20 @@ impl SelectionGeometry<S, H> for PageMouseSelection<'_, '_, '_> {
             .ResolveTarget(h.URLElement()?.DOMNodeId()?)
     }
     fn PositionIsDescendantOf(&self, p: &P, n: &EventTargetRef) -> bool {
-        let Some(node) = self.positions.NodeId(n) else {
+        let Some(anchor) = p.value.position.node_id else {
             return false;
         };
-        let owner = self.positions.dispatcher.document.borrow();
-        let d = owner.GetDocument();
-        let (Some(mut child), Some(parent)) = (
-            p.value.position.node_id.and_then(|id| d.FindNodeById(id)),
-            d.FindNodeById(node),
-        ) else {
-            return false;
-        };
-        while let Some(next) = d.FlatTreeParent(child) {
-            if next == parent {
-                return true;
-            }
-            child = next;
-        }
-        false
+        self.positions
+            .dispatcher
+            .targets
+            .ReadNode(n, |d, ancestor| {
+                d.FindNodeById(anchor).is_some_and(|node| {
+                    interaction_editing::core::editing::editing_utilities::IsFlatTreeDescendantOf(
+                        d, node, ancestor,
+                    )
+                })
+            })
+            .unwrap_or(false)
     }
     fn ParentAnchoredPosition(&self, p: &P) -> Option<P> {
         self.PositionQuery(Q::ParentAnchored(p.value))

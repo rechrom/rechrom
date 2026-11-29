@@ -21,13 +21,8 @@ pub struct DragTargetOperation {
     pub operation: DragOperation,
     pub document_is_handling_drag: bool,
 }
-/// The same retained PositionWithAffinity/DOM range owner survives dispatch.
-/// The Page adapter may project its own position, never another document tree.
-pub trait DragCaretPosition: std::any::Any {
-    fn AsAny(&self) -> &dyn std::any::Any;
-    fn IsConnected(&self) -> bool;
-    fn IsRichlyEditable(&self) -> bool;
-}
+/// Page::GetDragCaret(): the drop caret over the frame's live Document.
+pub use interaction_editing::core::editing::drag_caret::DragCaret;
 pub trait DragFragment: std::any::Any {
     fn AsAny(&self) -> &dyn std::any::Any;
 }
@@ -39,7 +34,7 @@ pub enum DragEditTarget {
     },
     Editable {
         element: EventTargetRef,
-        caret: Rc<dyn DragCaretPosition>,
+        caret: Rc<DragCaret>,
     },
 }
 pub struct DragSelectionFacts {
@@ -66,7 +61,7 @@ pub trait DragTargetContext {
     fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool);
     fn SelectionFacts(&self) -> DragSelectionFacts;
     fn SmartInsertDeleteEnabled(&self) -> bool;
-    fn DispatchDropTextInput(&self, caret: &dyn DragCaretPosition, data: &DragData) -> bool;
+    fn DispatchDropTextInput(&self, caret: &DragCaret, data: &DragData) -> bool;
     fn ReceiveDroppedFiles(
         &self,
         target: &EventTargetRef,
@@ -75,16 +70,19 @@ pub trait DragTargetContext {
     fn CreateDropFragment(
         &self,
         data: &DragData,
-        caret: &dyn DragCaretPosition,
+        caret: &DragCaret,
         move_selection: bool,
     ) -> Result<Option<(Rc<dyn DragFragment>, bool)>, &'static str>;
     fn BeginDragAndDropCommandGroup(&self);
     fn DeleteSelectionAfterDraggingWithEvents(
         &self,
-        caret: &dyn DragCaretPosition,
+        caret: &DragCaret,
         smart: bool,
     ) -> Result<bool, &'static str>;
-    fn SetSelectionToDragCaret(&self, caret: &dyn DragCaretPosition) -> bool;
+    /// inner_frame->Selection(): the drop frame's FrameSelection.
+    fn Selection(
+        &self,
+    ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection>;
     fn ReplaceSelectionAfterDraggingWithEvents(
         &self,
         target: &EventTargetRef,
@@ -105,13 +103,32 @@ impl Drop for TargetTransfer {
     }
 }
 impl DragController {
-    pub fn DragCaret(&self) -> Option<Rc<dyn DragCaretPosition>> {
+    pub fn DragCaret(&self) -> Option<Rc<DragCaret>> {
         self.drag_caret.borrow().clone()
     }
     /// DragCaret::Clear (drag_caret.h), from DragCaret::NodeWillBeRemoved
     /// (drag_caret.cc:82-93) when the removal takes the caret's anchor.
     pub fn ClearDragCaret(&self) {
         self.drag_caret.borrow_mut().take();
+    }
+    /// Page::GetDragCaret().NodeWillBeRemoved(node) (document.cc:6467-6471,
+    /// drag_caret.cc:76-87): the caret goes when the removed `node` of
+    /// `owner`'s Document is a shadow-including inclusive ancestor of its
+    /// anchor.
+    pub fn DragCaretNodeWillBeRemoved(
+        &self,
+        owner: &interaction_editing::core::editing::editing_owners::InteractionDocument,
+        document: &dom::Document,
+        node: usize,
+    ) {
+        let removed = self
+            .drag_caret
+            .borrow()
+            .as_ref()
+            .is_some_and(|caret| caret.NodeWillBeRemoved(owner, document, node));
+        if removed {
+            self.ClearDragCaret();
+        }
     }
 
     fn DragIsMove(&self, context: &dyn DragTargetContext, event: &WebMouseEvent) -> bool {
@@ -197,7 +214,7 @@ impl DragController {
         {
             return Ok(false);
         }
-        if context.SetSelectionToDragCaret(caret.as_ref()) {
+        if caret.SetFrameSelection(&context.Selection()) {
             if !context.ReplaceSelectionAfterDraggingWithEvents(
                 &element,
                 data,

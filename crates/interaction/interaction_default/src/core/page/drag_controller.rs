@@ -7,6 +7,9 @@ use interaction_event_dispatch::core::clipboard::data_transfer::{
     WebDragData,
 };
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
+use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
+use interaction_editing::core::editing::local_frame_selection::PageFrameSelection;
+use dom::persistent_document::DOMImageResourceContent;
 use interaction_input::public::common::input::{
     web_mouse_event::WebMouseEvent, web_pointer_properties::PointF,
 };
@@ -63,7 +66,7 @@ pub struct DragController {
     document_is_handling_drag: Cell<bool>,
     document_under_mouse: Cell<bool>,
     file_input_under_mouse: RefCell<Option<EventTargetRef>>,
-    drag_caret: RefCell<Option<Rc<dyn DragCaretPosition>>>,
+    drag_caret: RefCell<Option<Rc<DragCaret>>>,
 }
 impl DragController {
     // Source: drag_controller.cc:1507-1511. Reentry returns this same owner.
@@ -137,10 +140,27 @@ pub trait DragSourceContext {
     fn LinkURLAt(&self, origin: PointF) -> Option<String>;
     fn WriteURL(&self, transfer: &DataTransfer, source: &EventTargetRef, origin: PointF);
     fn WriteSelection(&self, transfer: &DataTransfer);
-    fn CanDragImage(&self, source: &EventTargetRef, origin: PointF) -> bool;
-    fn WriteImage(&self, transfer: &DataTransfer, source: &EventTargetRef, origin: PointF) -> bool;
+    /// frame_->GetDocument(): the source frame's live Document with its
+    /// Nodes' EventTargets.
+    fn GetDocument(&self) -> Rc<DomEventTargets>;
+    /// frame_->Selection(): the source frame's FrameSelection.
+    fn Selection(&self) -> Rc<PageFrameSelection>;
+    /// HitTestResult::AbsoluteImageURL() at the drag origin.
+    fn ImageURLAt(&self, origin: PointF) -> Option<String>;
+    /// To<LayoutImage>(element.GetLayoutObject())->CachedImage(): the
+    /// element's image resource, when its LayoutObject is a LayoutImage.
+    fn CachedImage(&self, element: &EventTargetRef) -> Option<Rc<DOMImageResourceContent>>;
+    /// DataTransfer::DeclareAndWriteDragImage(node, link_url, image_url,
+    /// hit_test_result.AltDisplayString()) with the origin's hit
+    /// (drag_controller.cc:991,1342-1344); false when the source cannot be
+    /// serialized.
+    fn DeclareAndWriteDragImage(
+        &self,
+        transfer: &DataTransfer,
+        source: &EventTargetRef,
+        origin: PointF,
+    ) -> bool;
     fn BoundingBoxIncludingDescendants(&self, source: &EventTargetRef) -> Option<gfx::Rect>;
-    fn SelectEnclosingAnchorIfContentEditable(&self);
     fn DetermineDragOverlay(
         &self,
         state: &DragState,
@@ -242,12 +262,13 @@ impl DragController {
         match state.drag_type.get() {
             DragSourceAction::Selection => context.WriteSelection(&transfer),
             DragSourceAction::Image => {
-                if context.GenerateOverlayBeforeDragStart()
-                    && !context.CanDragImage(&source, origin)
+                if context.ImageURLAt(origin).is_none()
+                    || (context.GenerateOverlayBeforeDragStart()
+                        && !Self::CanDragImage(context, &source))
                 {
                     return false;
                 }
-                if !context.WriteImage(&transfer, &source, origin) {
+                if !Self::PrepareDataTransferForImageDrag(context, &transfer, &source, origin) {
                     return false;
                 }
             }
@@ -269,7 +290,7 @@ impl DragController {
         }
         if context.GenerateOverlayBeforeDragStart() {
             if state.drag_type.get() == DragSourceAction::Link {
-                context.SelectEnclosingAnchorIfContentEditable();
+                context.Selection().SelectEnclosingAnchorIfContentEditable();
             }
             self.prepared_overlay
                 .replace(Some(context.DetermineDragOverlay(&state, origin, current)));
@@ -307,12 +328,17 @@ impl DragController {
                 return false;
             }
             match state.drag_type.get() {
-                DragSourceAction::Image if !context.CanDragImage(&source, origin) => return false,
+                DragSourceAction::Image
+                    if context.ImageURLAt(origin).is_none()
+                        || !Self::CanDragImage(context, &source) =>
+                {
+                    return false
+                }
                 DragSourceAction::Link => {
                     if context.LinkURLAt(origin).is_none() {
                         return false;
                     }
-                    context.SelectEnclosingAnchorIfContentEditable();
+                    context.Selection().SelectEnclosingAnchorIfContentEditable();
                 }
                 _ => {}
             }
@@ -370,6 +396,50 @@ impl DragController {
         self.did_initiate_drag.set(false);
         self.drag_pointer_id.set(None);
         self.prepared_overlay.borrow_mut().take();
+    }
+}
+
+impl DragController {
+    // Source: drag_controller.cc:1033-1050 (CanDragImage). The filename
+    // extension Blink DCHECKs is required here as the early detection of a
+    // drop that could not name the file.
+    fn CanDragImage(context: &dyn DragSourceContext, element: &EventTargetRef) -> bool {
+        context.CachedImage(element).is_some_and(|content| {
+            !content.ErrorOccurred()
+                && content.HasImage()
+                && content
+                    .ResourceBuffer()
+                    .is_some_and(|buffer| !buffer.bytes.is_empty())
+                && content
+                    .FilenameExtension()
+                    .is_some_and(|extension| !extension.is_empty())
+        })
+    }
+    // Source: drag_controller.cc:975-992 (PrepareDataTransferForImageDrag):
+    // a richly editable image is selected in the source frame before the
+    // DataTransfer declares it.
+    fn PrepareDataTransferForImageDrag(
+        context: &dyn DragSourceContext,
+        transfer: &DataTransfer,
+        element: &EventTargetRef,
+        origin: PointF,
+    ) -> bool {
+        let document = context.GetDocument();
+        let richly = document.TargetNodeId(element).filter(|_| {
+            document
+                .ReadNode(element, |d, index| {
+                    foundation::editable::IsRichlyEditable(
+                        &dom::persistent_document::DOMEditableFacts(d),
+                        d.Node(index).Id(),
+                        Default::default(),
+                    )
+                })
+                .unwrap_or(false)
+        });
+        if let Some(node) = richly {
+            context.Selection().SelectNode(node);
+        }
+        context.DeclareAndWriteDragImage(transfer, element, origin)
     }
 }
 

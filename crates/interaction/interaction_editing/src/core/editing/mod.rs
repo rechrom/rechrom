@@ -62,6 +62,7 @@ pub mod serializers;
 pub mod selection_modifier_line;
 
 pub mod editing_utilities;
+pub mod drag_caret;
 
 pub mod editing_position_context;
 

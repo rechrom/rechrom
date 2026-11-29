@@ -133,6 +133,9 @@ impl<'a, 'scope, 'listener, 'frame> PageMouseDrag<'a, 'scope, 'listener, 'frame>
             dispatch: self,
             view: self,
             selection: self,
+            frame_selection: crate::core::input::event_handler::LocalFrameDOMDispatch::Selection(
+                self.pointer.dispatcher,
+            ),
             drag: self,
             suppress_pointer_stream_after_drag:
                 foundation::RuntimeEnabledFeatures::SuppressPointerStreamAfterDragEnabled(),
@@ -202,25 +205,6 @@ impl MouseDragFramePort for PageMouseDrag<'_, '_, '_, '_> {
 impl MouseDragSelectionPort for PageMouseDrag<'_, '_, '_, '_> {
     fn MouseDownMayStartSelect(&self) -> bool {
         self.pointer.owners.selection.MouseDownMayStartSelect()
-    }
-    fn SelectionStartsInPasswordField(&self) -> bool {
-        let Some(selection) = self.pointer.dispatcher.frame_selection.Current() else {
-            return false;
-        };
-        let owner = self.pointer.dispatcher.document.borrow();
-        let d = owner.GetDocument();
-        let mut node = selection.anchor.node_id.and_then(|id| d.FindNodeById(id));
-        while let Some(i) = node {
-            let n = d.Node(i);
-            if n.IsHTMLElement("input")
-                && n.FindAttribute("type")
-                    .is_some_and(|a| a.value.eq_ignore_ascii_case("password"))
-            {
-                return true;
-            }
-            node = n.Parent().or_else(|| d.OwnerShadowHost(i));
-        }
-        false
     }
 }
 impl MouseEventDispatchPort for PageMouseDrag<'_, '_, '_, '_> {
@@ -534,20 +518,35 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         };
         transfer.WriteSelectionUTF16(html.as_deref().map(|html| (html, base.as_str())), &text);
     }
-    fn CanDragImage(&self, node: &EventTargetRef, p: PointF) -> bool {
-        self.Hit(p).and_then(|hit| hit.AbsoluteImageURL()).is_some()
-            && self.ImageContent(node).is_some_and(|content| {
-                !content.ErrorOccurred()
-                    && content.HasImage()
-                    && content
-                        .FilenameExtension()
-                        .is_some_and(|extension| !extension.is_empty())
-                    && content
-                        .ResourceBuffer()
-                        .is_some_and(|buffer| !buffer.bytes.is_empty())
-            })
+    fn GetDocument(&self) -> Rc<DomEventTargets> {
+        crate::core::input::event_handler::LocalFrameDOMDispatch::GetDocument(
+            self.pointer.dispatcher,
+        )
     }
-    fn WriteImage(&self, transfer: &DataTransfer, node: &EventTargetRef, p: PointF) -> bool {
+    fn Selection(
+        &self,
+    ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection> {
+        crate::core::input::event_handler::LocalFrameDOMDispatch::Selection(
+            self.pointer.dispatcher,
+        )
+    }
+    fn ImageURLAt(&self, p: PointF) -> Option<String> {
+        self.Hit(p)?
+            .AbsoluteImageURL()
+            .map(|url| url.GetString().to_owned())
+    }
+    fn CachedImage(
+        &self,
+        node: &EventTargetRef,
+    ) -> Option<Rc<dom::persistent_document::DOMImageResourceContent>> {
+        self.ImageContent(node)
+    }
+    fn DeclareAndWriteDragImage(
+        &self,
+        transfer: &DataTransfer,
+        node: &EventTargetRef,
+        p: PointF,
+    ) -> bool {
         let Some(hit) = self.Hit(p) else {
             return false;
         };
@@ -568,32 +567,6 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
                 return false;
             }
         };
-        let richly = self
-            .pointer
-            .Read(node, |d, _| {
-                foundation::editable::IsRichlyEditable(
-                    &dom::persistent_document::DOMEditableFacts(d),
-                    id,
-                    Default::default(),
-                )
-            })
-            .unwrap_or(false);
-        if richly {
-            use layout::editing::{
-                EditingPosition as P, EditingPositionAnchorType as A, EditingTextAffinity,
-            };
-            self.pointer
-                .dispatcher
-                .frame_selection
-                .SetSelection(
-                    Some(layout::editing::DOMSelection {
-                        anchor: P::WithAnchor(id, 0, A::BeforeAnchor),
-                        focus: P::WithAnchor(id, 0, A::AfterAnchor),
-                        affinity: EditingTextAffinity::Downstream,
-                    }),
-                    Default::default(),
-                );
-        }
         let file=self.ImageContent(node).and_then(|content|{
             if content.ErrorOccurred() || !content.HasImage(){return None;}
             let buffer=content.ResourceBuffer()?;let extension=content.FilenameExtension()?;
@@ -612,44 +585,6 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
     }
     fn BoundingBoxIncludingDescendants(&self, n: &EventTargetRef) -> Option<gfx::Rect> {
         self.pointer.frame.DragBoundingBox(self.SourceId(n)?)
-    }
-    fn SelectEnclosingAnchorIfContentEditable(&self) {
-        use interaction_editing::core::editing::editing_position_context::{
-            CompositionTextQuery as Q, CompositionTextResult as V, NonLocatedGeometryQuery as NQ,
-            NonLocatedGeometryResult as NV,
-        };
-        let frame = &self.pointer.dispatcher.frame_selection;
-        frame.PrepareEditing();
-        let Some(V::NonLocatedGeometry(NV::Selection {
-            flags,
-            anchor: Some(anchor),
-            ..
-        })) = frame.CompositionText(Q::NonLocatedGeometry(NQ::Selection(frame.Current())))
-        else {
-            return;
-        };
-        if !flags.is_caret || !flags.has_editable_root {
-            return;
-        }
-        let children = {
-            let owner = self.pointer.dispatcher.document.borrow();
-            let d = owner.GetDocument();
-            let Some(i) = d.FindNodeById(anchor) else {
-                return;
-            };
-            d.Node(i).Children().len()
-        };
-        use layout::editing::{
-            EditingPosition as P, EditingPositionAnchorType as A, EditingTextAffinity,
-        };
-        frame.SetSelection(
-            Some(layout::editing::DOMSelection {
-                anchor: P::WithAnchor(anchor, 0, A::OffsetInAnchor),
-                focus: P::WithAnchor(anchor, children, A::OffsetInAnchor),
-                affinity: EditingTextAffinity::Downstream,
-            }),
-            Default::default(),
-        );
     }
     fn DetermineDragOverlay(
         &self,
@@ -853,7 +788,7 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
     }
     fn DispatchDropTextInput(
         &self,
-        caret: &dyn interaction_default::core::page::drag_controller::DragCaretPosition,
+        caret: &interaction_default::core::page::drag_controller::DragCaret,
         data: &interaction_default::core::page::drag_data::DragData,
     ) -> bool {
         self.DispatchDropTextInput(caret, data)
@@ -868,7 +803,7 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
     fn CreateDropFragment(
         &self,
         data: &interaction_default::core::page::drag_data::DragData,
-        caret: &dyn interaction_default::core::page::drag_controller::DragCaretPosition,
+        caret: &interaction_default::core::page::drag_controller::DragCaret,
         move_selection: bool,
     ) -> Result<
         Option<(
@@ -884,16 +819,17 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
     }
     fn DeleteSelectionAfterDraggingWithEvents(
         &self,
-        caret: &dyn interaction_default::core::page::drag_controller::DragCaretPosition,
+        caret: &interaction_default::core::page::drag_controller::DragCaret,
         smart: bool,
     ) -> Result<bool, &'static str> {
         self.DeleteSelectionAfterDraggingWithEvents(caret, smart)
     }
-    fn SetSelectionToDragCaret(
+    fn Selection(
         &self,
-        caret: &dyn interaction_default::core::page::drag_controller::DragCaretPosition,
-    ) -> bool {
-        self.SetSelectionToDragCaret(caret)
+    ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection> {
+        crate::core::input::event_handler::LocalFrameDOMDispatch::Selection(
+            self.source.pointer.dispatcher,
+        )
     }
     fn ReplaceSelectionAfterDraggingWithEvents(
         &self,
@@ -948,26 +884,18 @@ impl crate::core::input::event_handler_drag::DragTargetPort for PageDragTarget<'
     fn HasView(&self) -> bool {
         self.source.HasView()
     }
-    fn TargetAt(&self, event: &WebMouseEvent) -> Option<EventTargetRef> {
+    fn GetDocument(&self) -> Rc<DomEventTargets> {
+        crate::core::input::event_handler::LocalFrameDOMDispatch::GetDocument(
+            self.source.pointer.dispatcher,
+        )
+    }
+    fn HitTestInnerElement(&self, event: &WebMouseEvent) -> Option<EventTargetRef> {
         let hit = self.source.Hit(event.PositionInRootFrame())?;
-        let id = hit.InnerElement()?.DOMNodeId()?;
-        // The hit owner already resolves decorative pseudo-elements. Cross the
-        // existing UA shadow roots only, preserving authored shadow ownership.
-        let id = {
-            let owner = self.source.pointer.dispatcher.document.borrow();
-            let d = owner.GetDocument();
-            let mut node = d.FindNodeById(id)?;
-            while let Some(root) = d.ContainingShadowRoot(node) {
-                if d.ShadowRootMode(root)
-                    != Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
-                {
-                    break;
-                }
-                node = d.OwnerShadowHost(node)?;
-            }
-            d.Node(node).Id()
-        };
-        self.source.pointer.dispatcher.targets.ResolveTarget(id)
+        self.source
+            .pointer
+            .dispatcher
+            .targets
+            .ResolveTarget(hit.InnerElement()?.DOMNodeId()?)
     }
     fn UpdateAutoscroll(&self, target: Option<&EventTargetRef>, event: &WebMouseEvent) {
         let p = self.source.pointer;
@@ -1027,4 +955,4 @@ impl crate::core::input::event_handler_drag::DragTargetPort for PageDragTarget<'
 
 mod editing;
 
-pub(crate) use editing::{CurrentDragCaret, DirectoryFilesChosen, DragCaretNodeWillBeRemoved};
+pub(crate) use editing::{CurrentDragCaret, DirectoryFilesChosen};

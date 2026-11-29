@@ -5,7 +5,6 @@ pub(crate) use crate::editing_unit::editor_commands::{
     clipboard_commands, editor_command_queries, editor_target_ranges,
 };
 pub use crate::event_handling_unit::frame_interfaces::pointer_input::PointerInputError;
-use crate::event_handling_unit::frame_interfaces::mouse_drag;
 pub(crate) use crate::{
     event_dispatch_unit::dom_event::{DomEventPaths, DomEventTargets},
     event_dispatch_unit::event::EventTargetResolver,
@@ -934,8 +933,7 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         // DragCaret::NodeWillBeRemoved for a node in the active Document
         // (n.InActiveDocument(); the DOM reports only connected roots).
         if document.IsActive() {
-            mouse_drag::DragCaretNodeWillBeRemoved(
-                source_input,
+            source_input.drag.DragCaretNodeWillBeRemoved(
                 &self.targets.DocumentOwner(),
                 document,
                 node,
@@ -2157,18 +2155,18 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         over_scrollbar: bool,
         frame_view_scrollbar: bool,
     ) -> interaction_event_dispatch::core::input::event_handling_util::WebInputEventResult {
-        let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
+        let has_page = self.units.event_handling.mouse_frame_geometry.borrow().is_some();
         let navigation = self.units.focus.focus_navigation.borrow().clone().unwrap_or_else(|| {
             std::panic::panic_any(crate::native_interaction::InteractionError::SourceInput(
                 "FocusController LocalFrame owner".into(),
             ))
         });
         let focus_dispatcher = self.clone();
-        let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
+        let ports = crate::core::input::mouse_focus::FrameMouseFocus::new(
             self.targets.clone(),
             self.units.editing.editor.clone(),
             self.units.editing.selections.clone(),
-            frame,
+            has_page,
             self.focus_services.clone(),
             navigation,
             Rc::new(move || {
@@ -2179,10 +2177,9 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             Rc::new(self.clone()),
         );
         let capabilities = self.targets.InputDeviceCapabilities(event.FromTouch());
-        crate::event_handling_unit::mouse_focus::HandleMouseFocus(
+        ports.HandleMouseFocus(
             mouse,
-            &ports,
-            &crate::event_handling_unit::mouse_focus::PageMouseFocusHit {
+            &crate::core::input::mouse_focus::MouseFocusScrollbarHit {
                 over_scrollbar,
                 frame_view_scrollbar,
             },
@@ -2244,6 +2241,14 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
     }
     fn GetDocument(&self) -> Rc<DomEventTargets> {
         self.targets.clone()
+    }
+    fn Selection(
+        &self,
+    ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection> {
+        self.frame_selection.clone()
+    }
+    fn GetDocumentFocus(&self) -> Rc<interaction_focus::core::dom::document_focus::DocumentFocus> {
+        self.focus_services.clone()
     }
     fn EventTargetForNode(
         &self,

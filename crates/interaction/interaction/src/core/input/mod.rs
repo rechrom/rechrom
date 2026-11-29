@@ -3,6 +3,7 @@ pub mod event_handler_cursor;
 pub mod event_handler_managers;
 pub mod keyboard_event_manager;
 pub mod mouse_event_manager;
+pub mod mouse_focus;
 pub mod pointer_event_manager;
 pub mod touch_adjustment;
 pub mod touch_event_manager;

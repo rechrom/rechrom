@@ -3,6 +3,7 @@
 //! retained state survive author callbacks.
 use interaction_event_dispatch::core::{
     clipboard::data_transfer::DataTransfer, dom::events::event::EventTargetRef,
+    dom::events::node_event_targets::DomEventTargets,
     input::event_handling_util::WebInputEventResult,
 };
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
@@ -10,6 +11,26 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+/// The drag target out of its user-agent shadow trees, as
+/// HitTestResult::SetToShadowHostIfInUAShadowRoot (hit_test_result.cc:
+/// 282-302) does for the hit's node; author shadow roots keep their
+/// ownership.
+fn DragTargetOutOfUserAgentShadow(
+    document: &DomEventTargets,
+    element: &EventTargetRef,
+) -> Option<EventTargetRef> {
+    document.RelatedNode(element, |d, mut node| {
+        while let Some(root) = d.ContainingShadowRoot(node) {
+            if d.ShadowRootMode(root)
+                != Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
+            {
+                break;
+            }
+            node = d.OwnerShadowHost(node)?;
+        }
+        Some(node)
+    })
+}
 #[derive(Default)]
 pub struct EventHandlerDragState {
     target: RefCell<Option<EventTargetRef>>,
@@ -17,7 +38,13 @@ pub struct EventHandlerDragState {
 }
 pub trait DragTargetPort {
     fn HasView(&self) -> bool;
-    fn TargetAt(&self, event: &WebMouseEvent) -> Option<EventTargetRef>;
+    /// frame_->GetDocument(): the frame's live Document with its Nodes'
+    /// EventTargets.
+    fn GetDocument(&self) -> Rc<DomEventTargets>;
+    /// The inner element of event_handling_util::PerformMouseEventHitTest
+    /// at the event (event_handler.cc:1386-1390); the hit owner already
+    /// resolves decorative pseudo-elements.
+    fn HitTestInnerElement(&self, event: &WebMouseEvent) -> Option<EventTargetRef>;
     fn UpdateAutoscroll(&self, target: Option<&EventTargetRef>, event: &WebMouseEvent);
     fn DispatchSourceDrag(&self, event: &WebMouseEvent);
     fn DispatchDrag(
@@ -45,7 +72,9 @@ impl EventHandlerDragState {
         if !port.HasView() {
             return kNotHandled;
         }
-        let target = port.TargetAt(event);
+        let target = port
+            .HitTestInnerElement(event)
+            .and_then(|element| DragTargetOutOfUserAgentShadow(&port.GetDocument(), &element));
         port.UpdateAutoscroll(target.as_ref(), event);
         let old = self.target.borrow().clone();
         let same = match (&old, &target) {

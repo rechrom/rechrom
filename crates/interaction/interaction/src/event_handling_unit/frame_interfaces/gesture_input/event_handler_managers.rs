@@ -317,6 +317,7 @@ impl MouseEventManagerFrame for InputCall<'_, '_> {
                 dispatch: ports.dispatch,
                 view: ports.view,
                 selection: ports.selection,
+                frame_selection: ports.frame_selection.clone(),
                 drag: ports.drag as &dyn MouseDragPort,
                 suppress_pointer_stream_after_drag: ports.suppress_pointer_stream_after_drag,
             });
@@ -335,11 +336,11 @@ impl MouseEventManagerFrame for InputCall<'_, '_> {
             let navigation = self.dispatcher.units.focus.focus_navigation.borrow().clone().ok_or(
                 PointerInputError::SourceLeaf("FocusController LocalFrame owner"),
             )?;
-            let ports = crate::event_handling_unit::mouse_focus::PageMouseFocus::new(
+            let ports = crate::core::input::mouse_focus::FrameMouseFocus::new(
                 self.dispatcher.targets.clone(),
                 self.dispatcher.units.editing.editor.clone(),
                 self.dispatcher.units.editing.selections.clone(),
-                self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().clone(),
+                self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().is_some(),
                 self.dispatcher.focus_services.clone(),
                 navigation,
                 Rc::new(|| {
@@ -364,7 +365,7 @@ impl MouseEventManagerFrame for InputCall<'_, '_> {
                         .is_layout_view
                 }
             };
-            let hit = crate::event_handling_unit::mouse_focus::PageMouseFocusHit {
+            let hit = crate::core::input::mouse_focus::MouseFocusScrollbarHit {
                 over_scrollbar: result.GetScrollbar().is_some(),
                 frame_view_scrollbar,
             };

@@ -934,6 +934,15 @@ pub trait LocalFrameDOMDispatch {
     fn GetDocument(
         &self,
     ) -> Rc<interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets>;
+    /// LocalFrame::Selection() (local_frame.h): the frame's FrameSelection,
+    /// read with its selection geometry over the same Document.
+    fn Selection(
+        &self,
+    ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection>;
+    /// The frame Document's focus owner (`interaction_focus` DocumentFocus:
+    /// the Document's focused element, its FocusController and its
+    /// AXObjectCache queries).
+    fn GetDocumentFocus(&self) -> Rc<interaction_focus::core::dom::document_focus::DocumentFocus>;
     /// The EventTarget a node of the frame's Document is dispatched as
     /// (Blink's Node is its own EventTarget); None for another Document's
     /// node.

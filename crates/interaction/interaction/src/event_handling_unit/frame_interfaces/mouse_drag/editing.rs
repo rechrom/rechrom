@@ -6,7 +6,7 @@ use interaction_editing::core::editing::editing_position_context::{
     MouseSelectionGeometryResult as MV,
 };
 use interaction_default::core::page::{
-    drag_controller::{DragCaretPosition, DragEditTarget, DragFragment, DragSelectionFacts},
+    drag_controller::{DragCaret, DragEditTarget, DragFragment, DragSelectionFacts},
     drag_data::DragData,
 };
 use interaction_event_dispatch::core::{
@@ -16,57 +16,7 @@ use interaction_event_dispatch::core::{
         text_event::{TextEvent, TextEventInputType},
     },
 };
-use layout::editing::{DOMSelection, EditingPosition, EditingTextAffinity};
-struct DropCaret {
-    document: InteractionDocument,
-    range: dom::DOMRangeHandle,
-    affinity: EditingTextAffinity,
-    original_anchor: u64,
-}
-impl DropCaret {
-    fn Selection(&self) -> Option<DOMSelection> {
-        let owner = self.document.borrow();
-        let d = owner.GetDocument();
-        let range = d.Range(&self.range)?;
-        Some(DOMSelection {
-            anchor: EditingPosition::new(range.start.node_id, range.start.offset),
-            focus: EditingPosition::new(range.end.node_id, range.end.offset),
-            affinity: self.affinity,
-        })
-    }
-    fn Node(&self) -> Option<u64> {
-        self.Selection()?.anchor.node_id
-    }
-}
-impl DragCaretPosition for DropCaret {
-    fn AsAny(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn IsConnected(&self) -> bool {
-        let owner = self.document.borrow();
-        let d = owner.GetDocument();
-        d.IsActive()
-            && d.FindNodeById(self.original_anchor)
-                .is_some_and(|node| d.IsConnectedToDocument(node))
-            && d.Range(&self.range).is_some_and(|range| {
-                [range.start, range.end].iter().all(|p| {
-                    d.FindNodeById(p.node_id)
-                        .is_some_and(|n| d.IsConnectedToDocument(n))
-                })
-            })
-    }
-    fn IsRichlyEditable(&self) -> bool {
-        let Some(node) = self.Node() else {
-            return false;
-        };
-        let owner = self.document.borrow();
-        foundation::editable::IsRichlyEditable(
-            &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
-            node,
-            Default::default(),
-        )
-    }
-}
+use layout::editing::DOMSelection;
 impl PageDragTarget<'_, '_, '_, '_> {
     pub(crate) fn HasDocumentAt(&self, event: &WebMouseEvent) -> bool {
         self.source
@@ -144,27 +94,13 @@ impl PageDragTarget<'_, '_, '_, '_> {
             return Ok(None);
         }
         let p = event.PositionInRootFrame();
-        let frame = &self.source.pointer.dispatcher.frame_selection;
-        let Some(selection) =
-            frame.CaretSelectionForViewportPoint((p.x().round() as i32, p.y().round() as i32))
+        let Some(caret) = DragCaret::ForViewportPoint(
+            &self.source.pointer.dispatcher.frame_selection,
+            (p.x().round() as i32, p.y().round() as i32),
+        )?
         else {
             return Ok(None);
         };
-        let Some(V::Range(range)) = frame.CompositionText(Q::SelectionRange(selection)) else {
-            return Err("DragCaret native boundary range");
-        };
-        let document = self.source.pointer.dispatcher.document.clone();
-        let range = document
-            .borrow_mut()
-            .GetDocumentMut()
-            .CreateRange(range.start, range.end)
-            .map_err(|_| "DragCaret native range")?;
-        let caret = Rc::new(DropCaret {
-            document,
-            range,
-            affinity: selection.affinity,
-            original_anchor: selection.anchor.node_id.ok_or("DragCaret missing anchor")?,
-        });
         let Some(element) = self
             .source
             .pointer
@@ -226,31 +162,11 @@ impl PageDragTarget<'_, '_, '_, '_> {
     }
     pub(crate) fn DispatchDropTextInput(
         &self,
-        caret: &dyn DragCaretPosition,
+        caret: &DragCaret,
         data: &DragData,
     ) -> bool {
-        let Some(caret) = caret.AsAny().downcast_ref::<DropCaret>() else {
-            return false;
-        };
-        let Some(node) = caret.Node() else {
-            return false;
-        };
-        let target = {
-            let owner = caret.document.borrow();
-            let d = owner.GetDocument();
-            let mut node = d.FindNodeById(node);
-            let mut target = None;
-            while let Some(i) = node {
-                if d.Node(i).Type() == dom::DOMNodeType::kElement {
-                    target = Some(d.Node(i).Id());
-                    break;
-                }
-                node = d.Node(i).Parent().or_else(|| d.OwnerShadowHost(i));
-            }
-            target
-        };
         let Some(target) =
-            target.and_then(|id| self.source.pointer.dispatcher.targets.ResolveTarget(id))
+            caret.EventTargetElement().and_then(|id| self.source.pointer.dispatcher.targets.ResolveTarget(id))
         else {
             return false;
         };
@@ -290,13 +206,9 @@ impl PageDragTarget<'_, '_, '_, '_> {
     pub(crate) fn CreateDropFragment(
         &self,
         data: &DragData,
-        caret: &dyn DragCaretPosition,
+        caret: &DragCaret,
         move_selection: bool,
     ) -> Result<Option<(Rc<dyn DragFragment>, bool)>, &'static str> {
-        let caret = caret
-            .AsAny()
-            .downcast_ref::<DropCaret>()
-            .ok_or("DragCaret owner mismatch")?;
         let dispatcher = self.source.pointer.dispatcher;
         let frame = &dispatcher.frame_selection;
         let rich = caret.IsRichlyEditable();
@@ -376,7 +288,7 @@ impl PageDragTarget<'_, '_, '_, '_> {
     }
     pub(crate) fn DeleteSelectionAfterDraggingWithEvents(
         &self,
-        _caret: &dyn DragCaretPosition,
+        _caret: &DragCaret,
         smart: bool,
     ) -> Result<bool, &'static str> {
         let p = self.source.pointer;
@@ -407,30 +319,6 @@ impl PageDragTarget<'_, '_, '_, '_> {
             )?;
         }
         Ok(true)
-    }
-    pub(crate) fn SetSelectionToDragCaret(&self, caret: &dyn DragCaretPosition) -> bool {
-        let Some(caret) = caret.AsAny().downcast_ref::<DropCaret>() else {
-            return false;
-        };
-        let Some(selection) = caret.Selection() else {
-            return false;
-        };
-        let connected = {
-            let owner = caret.document.borrow();
-            let d = owner.GetDocument();
-            [selection.anchor, selection.focus].iter().all(|p| {
-                p.node_id
-                    .and_then(|id| d.FindNodeById(id))
-                    .is_some_and(|node| d.IsConnectedToDocument(node))
-            })
-        };
-        if !connected {
-            return false;
-        }
-        let frame = &self.source.pointer.dispatcher.frame_selection;
-        frame.SetSelection(caret.Selection(), Default::default());
-        frame.PrepareEditing();
-        frame.VisibleSelectionRootEditableElement().is_some()
     }
     pub(crate) fn ReplaceSelectionAfterDraggingWithEvents(
         &self,
@@ -611,39 +499,10 @@ pub(crate) fn DirectoryFilesChosen(
     }
 }
 
-/// DragCaret::NodeWillBeRemoved (drag_caret.cc:82-93), from
-/// Document::NodeWillBeRemoved (document.cc:6467-6471): the drag caret goes
-/// when the removed `node` is a shadow-including inclusive ancestor of its
-/// anchor in the same Document. The DOM is borrowed for the removal, so only
-/// the caret's own identities are read: its original anchor is the source
-/// PositionWithAffinity's anchor, which Range's fixup does not move.
-pub(crate) fn DragCaretNodeWillBeRemoved(
-    owners: &ResidentCursorOwners,
-    owner: &InteractionDocument,
-    document: &dom::Document,
-    node: usize,
-) {
-    let Some(caret) = owners.drag.DragCaret() else {
-        return;
-    };
-    let Some(caret) = caret.AsAny().downcast_ref::<DropCaret>() else {
-        return;
-    };
-    if !std::rc::Rc::ptr_eq(&caret.document, owner) {
-        return;
-    }
-    let Some(anchor) = document.FindNodeById(caret.original_anchor) else {
-        return;
-    };
-    if document.IsShadowIncludingInclusiveAncestor(node, anchor) {
-        owners.drag.ClearDragCaret();
-    }
-}
-
 pub(crate) fn CurrentDragCaret(owners: &ResidentCursorOwners) -> Option<DOMSelection> {
     let caret = owners.drag.DragCaret()?;
     if !caret.IsConnected() {
         return None;
     }
-    caret.AsAny().downcast_ref::<DropCaret>()?.Selection()
+    caret.Selection()
 }

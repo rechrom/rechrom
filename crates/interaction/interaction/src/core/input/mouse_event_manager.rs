@@ -23,6 +23,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use interaction_editing::core::editing::local_frame_selection::PageFrameSelection;
 
 use interaction_event_dispatch::core::dom::events::event::{
     EventClock, EventRef, EventTargetKind, EventTargetRef,
@@ -362,7 +363,6 @@ pub trait MouseSelectionPort<H: MouseHitTest + ?Sized> {
     ) -> WebInputEventResult;
     fn UpdateSelectionForMouseDrag(&self, drag_start_in_root: PointF, last_known_in_root: PointF);
     fn SelectedHtmlForClipboardIsEmpty(&self) -> bool;
-    fn SelectionStartsInPasswordField(&self) -> bool;
 }
 
 /// The press/release source transaction does not read scrollbar focus facts.
@@ -534,7 +534,6 @@ impl<T: MouseHitTest + ?Sized> MouseDragEvent for T {
 /// owner stays shared with the call-scoped SelectionController.
 pub trait MouseDragSelectionPort {
     fn MouseDownMayStartSelect(&self) -> bool;
-    fn SelectionStartsInPasswordField(&self) -> bool;
 }
 pub trait MouseDragFramePort {
     fn HasView(&self) -> bool;
@@ -567,6 +566,8 @@ pub struct MouseDragTransactionPorts<'a, D: MouseDragPort + ?Sized> {
     pub dispatch: &'a dyn MouseEventDispatchPort,
     pub view: &'a dyn MouseDragFramePort,
     pub selection: &'a dyn MouseDragSelectionPort,
+    /// frame_->Selection() (LocalFrame::Selection()).
+    pub frame_selection: Rc<PageFrameSelection>,
     pub drag: &'a D,
     pub suppress_pointer_stream_after_drag: bool,
 }
@@ -574,9 +575,6 @@ struct MouseDragSelectionBridge<'a, H: MouseHitTest + ?Sized>(&'a dyn MouseSelec
 impl<H: MouseHitTest + ?Sized> MouseDragSelectionPort for MouseDragSelectionBridge<'_, H> {
     fn MouseDownMayStartSelect(&self) -> bool {
         self.0.MouseDownMayStartSelect()
-    }
-    fn SelectionStartsInPasswordField(&self) -> bool {
-        self.0.SelectionStartsInPasswordField()
     }
 }
 // Source: mouse_event_manager.cc:259,392-395,410,445-447,488-489,516,573-574,829-831,988
@@ -602,6 +600,7 @@ pub struct MouseManagerPorts<'a, H: MouseHitTest + ?Sized, D: MouseDragPort + ?S
     pub view: &'a dyn MouseFrameViewPort,
     pub focus: &'a dyn MouseFocusPort,
     pub selection: &'a dyn MouseSelectionPort<H>,
+    pub frame_selection: Rc<PageFrameSelection>,
     pub layout: &'a dyn MouseLayoutPort,
     pub autoscroll: &'a dyn MouseAutoscrollPort,
     pub lifecycle: &'a dyn MouseDragLifecyclePort,
@@ -861,6 +860,7 @@ impl MouseEventManager {
             dispatch: ports.dispatch,
             view: &view,
             selection: &selection,
+            frame_selection: ports.frame_selection.clone(),
             drag: ports.drag,
             suppress_pointer_stream_after_drag: ports
                 .features
@@ -1920,6 +1920,7 @@ impl MouseEventManager {
             dispatch: ports.dispatch,
             view: &view,
             selection: &selection,
+            frame_selection: ports.frame_selection.clone(),
             drag: ports.drag,
             suppress_pointer_stream_after_drag: ports
                 .features
@@ -2140,7 +2141,7 @@ impl MouseEventManager {
         if !ports.view.HasPage() || ports.drag.DragSource().is_none() {
             return false;
         }
-        if ports.drag.DragTypeIsSelection() && ports.selection.SelectionStartsInPasswordField() {
+        if ports.drag.DragTypeIsSelection() && ports.frame_selection.IsInPasswordField() {
             return false;
         }
         ports
@@ -2315,6 +2316,7 @@ impl MouseEventManager {
             dispatch: ports.dispatch,
             view: &view,
             selection: &selection,
+            frame_selection: ports.frame_selection.clone(),
             drag: ports.drag,
             suppress_pointer_stream_after_drag: ports
                 .features
@@ -2336,6 +2338,7 @@ impl MouseEventManager {
             dispatch: ports.dispatch,
             view: &view,
             selection: &selection,
+            frame_selection: ports.frame_selection.clone(),
             drag: ports.drag,
             suppress_pointer_stream_after_drag: ports
                 .features
@@ -2360,6 +2363,7 @@ impl MouseEventManager {
             dispatch: ports.dispatch,
             view: &view,
             selection: &selection,
+            frame_selection: ports.frame_selection.clone(),
             drag: ports.drag,
             suppress_pointer_stream_after_drag: ports
                 .features
@@ -2386,6 +2390,7 @@ impl MouseEventManager {
             dispatch: ports.dispatch,
             view: &view,
             selection: &selection,
+            frame_selection: ports.frame_selection.clone(),
             drag: ports.drag,
             suppress_pointer_stream_after_drag: ports
                 .features
@@ -2407,6 +2412,7 @@ impl MouseEventManager {
             dispatch: ports.dispatch,
             view: &view,
             selection: &selection,
+            frame_selection: ports.frame_selection.clone(),
             drag: ports.drag,
             suppress_pointer_stream_after_drag: ports
                 .features

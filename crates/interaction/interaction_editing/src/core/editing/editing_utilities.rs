@@ -126,6 +126,37 @@ fn DOMSelectionBoundaryPoint(
     }
 }
 
+// Source: selection_controller.cc:172-185 (IsEditableBoxEmpty's
+// TextAreaEmptyPlaceholderBreak branch): EnclosingTextControl(node)->
+// InnerEditorValue().empty(), walking `node`'s ancestors across shadow hosts
+// to its text control; None when it has none.
+pub fn EnclosingTextControlInnerEditorValueIsEmpty(
+    document: &dom::Document,
+    node: usize,
+) -> Option<bool> {
+    let mut i = node;
+    loop {
+        if document.TextControlInnerEditorElement(i).is_some() {
+            return Some(document.TextControlInnerEditorValue(i).is_empty());
+        }
+        i = document.Node(i).Parent().or_else(|| document.OwnerShadowHost(i))?;
+    }
+}
+
+// Source: selection_controller.cc:936-937: the visible position's anchor
+// node IsDescendantOf the URL element, walked on the flat tree its
+// PositionInFlatTree anchors are in.
+pub fn IsFlatTreeDescendantOf(document: &dom::Document, node: usize, ancestor: usize) -> bool {
+    let mut child = node;
+    while let Some(next) = document.FlatTreeParent(child) {
+        if next == ancestor {
+            return true;
+        }
+        child = next;
+    }
+    false
+}
+
 // Source: editing_utilities.cc IsNodeFullyContained: the range's start is at
 // or before Position::BeforeNode(node) and Position::AfterNode(node) is at or
 // before its end. The range is the frame selection's normalized DOM range

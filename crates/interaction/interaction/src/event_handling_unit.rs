@@ -15,7 +15,7 @@
 //! The unit also holds the code that binds each input to the frame
 //! (`event_handler_binding`, `event_handler_frame`) and the bodies of the
 //! manager operations that still run on the frame's facade dispatcher
-//! (`operations`, `keyboard_event_manager`, `mouse_focus`); each moves into
+//! (`frame_interfaces`, `keyboard_event_manager`); each moves into
 //! its core/input member once the dispatcher services it uses leave the
 //! facade.
 
@@ -24,7 +24,6 @@ pub mod event_handler_frame;
 pub mod event_handler_services;
 pub mod keyboard_event_manager;
 pub mod mouse_autoscroll;
-pub(crate) mod mouse_focus;
 pub mod nonlocated_context_menu_coordinates;
 pub mod frame_interfaces;
 pub mod source_input_managers;
