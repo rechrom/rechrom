@@ -107,16 +107,7 @@ impl<'a> DefaultEventHandler<'a> {
     /// The Blink class HTMLElementFactory constructed this element as; the
     /// default actions below match on it in place of Blink's virtual calls.
     fn ClassOf(&self, id: u64) -> HTMLElementClass {
-        ReadNode(&self.context.document, id, |_, n, _| {
-            if n.Type() == dom::persistent_document::DOMNodeType::kElement
-                && n.Namespace() == dom::persistent_document::DOMNamespace::kHTML
-            {
-                HTMLElementClass::ForHTMLLocalName(n.Name())
-            } else {
-                HTMLElementClass::Other
-            }
-        })
-        .unwrap_or(HTMLElementClass::Other)
+        crate::input_type::ElementClass(&self.context, id)
     }
     fn MainDetailsForSummary(&self, id: u64) -> Option<(u64, bool)> {
         ReadNode(&self.context.document, id, |document, node, index| {

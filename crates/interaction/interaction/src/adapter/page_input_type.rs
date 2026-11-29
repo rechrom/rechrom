@@ -257,8 +257,23 @@ fn LowerASCII(v: &str) -> String {
 fn AttributeValue(c: &InputTypeContext<'_>, id: u64, name: &str) -> String {
     Attribute(&c.document, id, name)
 }
-fn Element(c: &InputTypeContext<'_>, id: u64, name: &str) -> bool {
-    ReadNode(&c.document, id, |_, n, _| IsElement(n, name)).unwrap_or(false)
+/// The Blink class HTMLElementFactory constructed element `id` as
+/// (`HTMLElementClass`); control behaviour is chosen by it, not by tag strings.
+pub(crate) fn ElementClass(
+    c: &InputTypeContext<'_>,
+    id: u64,
+) -> interaction_default::core::html::html_element_class::HTMLElementClass {
+    use interaction_default::core::html::html_element_class::HTMLElementClass;
+    ReadNode(&c.document, id, |_, n, _| {
+        if n.Type() == dom::persistent_document::DOMNodeType::kElement
+            && n.Namespace() == dom::persistent_document::DOMNamespace::kHTML
+        {
+            HTMLElementClass::ForHTMLLocalName(n.Name())
+        } else {
+            HTMLElementClass::Other
+        }
+    })
+    .unwrap_or(HTMLElementClass::Other)
 }
 // cpp: interaction/input_type.cc:39-46
 fn DispatchInputAndChange(id: u64, dispatch: &SyntheticEventDispatcher<'_>) {
@@ -624,7 +639,7 @@ fn ActivateButton(id: u64, event: &mut Event, c: &InputTypeContext<'_>) {
         submit_input_type::SubmitInputType,
     };
     let operations = PageButtonActivation { c, node: id };
-    if Element(c, id, "button") {
+    if ElementClass(c, id) == interaction_default::core::html::html_element_class::HTMLElementClass::Button {
         event.default_handled = HTMLButtonElement::HandleFormDOMActivateWithOperations(&operations)
             == ButtonFormDefaultResult::Handled;
     } else {
@@ -908,7 +923,7 @@ impl<'a> InputType for TextFieldInputType<'a> {
         }
         if event.r#type == EventType::kKeyDown
             && event.key == "Enter"
-            && !Element(c, id, "textarea")
+            && ElementClass(c, id) != interaction_default::core::html::html_element_class::HTMLElementClass::TextArea
         {
             let mut before = MakeSyntheticEvent(EventType::kBeforeInput, id);
             before.input_type = "insertLineBreak".into();
@@ -979,7 +994,7 @@ impl InputType for ButtonInputType<'_> {
             node: self.node,
             event,
         };
-        let handled = if Element(&self.c, self.node, "button") {
+        let handled = if ElementClass(&self.c, self.node) == interaction_default::core::html::html_element_class::HTMLElementClass::Button {
             HTMLElement::HandleKeyboardActivationWithOperations(
                 crate::event::EventTypeName(event.r#type),
                 &event.key,
@@ -1888,7 +1903,7 @@ pub fn CreateInputType<'a>(id: u64, c: InputTypeContext<'a>) -> Box<dyn InputTyp
     if IsTextField(&c.document, id) {
         return Box::new(TextFieldInputType { node: id, c });
     }
-    if Element(&c, id, "input") {
+    if ElementClass(&c, id) == interaction_default::core::html::html_element_class::HTMLElementClass::Input {
         let ty = LowerASCII(&AttributeValue(&c, id, "type"));
         if ty == "checkbox" || ty == "radio" {
             return Box::new(CheckableInputType {
@@ -1905,10 +1920,10 @@ pub fn CreateInputType<'a>(id: u64, c: InputTypeContext<'a>) -> Box<dyn InputTyp
             return Box::new(ButtonInputType { node: id, c });
         }
     }
-    if Element(&c, id, "select") {
+    if ElementClass(&c, id) == interaction_default::core::html::html_element_class::HTMLElementClass::Select {
         return Box::new(SelectInputType { node: id, c });
     }
-    if Element(&c, id, "button") {
+    if ElementClass(&c, id) == interaction_default::core::html::html_element_class::HTMLElementClass::Button {
         return Box::new(ButtonInputType { node: id, c });
     }
     Box::new(BaseInputType {
