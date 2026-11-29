@@ -544,22 +544,28 @@ impl interaction_default::core::html::forms::file_input_type::FileInputDropOpera
             ..Default::default()
         });
     }
+    // FileInputType::SetFilesAndDispatchEvents (file_input_type.cc):
+    // Node::DispatchInputEvent, HTMLFormControlElement::DispatchChangeEvent
+    // (scoped) and DispatchEvent(*Event::CreateBubble(kCancel)), each a
+    // trusted Blink Event.
     fn DispatchInput(&self) {
-        let mut event =
-            crate::event::MakeSyntheticEvent(crate::event::EventType::kInput, self.node);
-        self.dispatcher.Dispatch(&mut event, self.node);
+        use interaction_event_dispatch::core::dom::events::event::{Event, EventRef};
+        let mut event = Event::CreateBubble("input", self.dispatcher.EventClock());
+        event.SetComposed(true);
+        event.SetTrusted(true);
+        super::super::ports::DispatchScoped(self.dispatcher, EventRef::new(event), self.node);
     }
     fn DispatchChange(&self) {
-        let mut event =
-            crate::event::MakeSyntheticEvent(crate::event::EventType::kChange, self.node);
-        self.dispatcher.Dispatch(&mut event, self.node);
+        use interaction_event_dispatch::core::dom::events::event::{Event, EventRef};
+        let mut event = Event::CreateBubble("change", self.dispatcher.EventClock());
+        event.SetTrusted(true);
+        super::super::ports::DispatchScoped(self.dispatcher, EventRef::new(event), self.node);
     }
     fn DispatchCancel(&self) {
-        let mut event =
-            crate::event::MakeSyntheticEvent(crate::event::EventType::kCustom, self.node);
-        event.custom_type = "cancel".into();
-        event.bubbles = true;
-        self.dispatcher.Dispatch(&mut event, self.node);
+        use interaction_event_dispatch::core::dom::events::event::{Event, EventRef};
+        let mut event = Event::CreateBubble("cancel", self.dispatcher.EventClock());
+        event.SetTrusted(true);
+        super::super::ports::DispatchCanonical(self.dispatcher, EventRef::new(event), self.node);
     }
     fn EnumerateDroppedDirectory(
         &self,

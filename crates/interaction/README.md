@@ -160,13 +160,13 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 | **C2a** | `HitTestingUnit`, owned by `InteractionEngine`: the cursor the widget last set (WebFrameWidgetImpl::SetCursor keeps it and drops repeats). Page's three cursor writers (cursor selection, middle-click panning, forced re-hit-test) and its cursor field go through the unit; the embedder hears only changes | done |
 | **C2b** | `HitTestingUnit` over concrete DOM nodes: `interaction_hit_testing` depends on `dom` and its Blink classes hold DOM nodes as Blink's `Member<Node>`; the Rechrom-only port model (`NodeRef = Rc<dyn HitTestNode>` and the 24 `HitTest*` traits, 387 uses) and its facade adapters (`page_cursor`, `resident_hit_metadata`, `page_pointer_hit_test`) go; cursor selection and `HitTestCache` move into the unit; Page `SelectNativeCursor` and `EventClock` impl are deleted | |
 | **C3a** | The per-frame `Interaction` splits into the frame's persistent entity and its turn scope: `units: Rc<FrameUnits>` holds the state grouped by owning unit (`event_handling`, `event_dispatch`, `focus`, `editing`, `default_actions`, `scrolling`, plus `emit` and `state`); only `listeners` and `script_invocation` vary between scoped copies | done |
-| **C3b** | `EventDispatchUnit`: one `EventDispatcher` with its in-flight stack; delete `PageDispatchPorts`, `PageSimulatedClickPorts`, `SyntheticEventDispatcher` closures | |
+| **C3b** | `EventDispatchUnit`: one `EventDispatcher` with its in-flight stack; delete `PageDispatchPorts`, `PageSimulatedClickPorts`, `SyntheticEventDispatcher` closures | in progress: script Events native (`9f0c70d0`); the default actions and file-input drop create Blink Events (`e65625b8`, `52e7da7a`); rest in "Plan for the rest of C3b and C6b" |
 | **C4a** | `FocusUnit`, owned by `InteractionEngine`, holds the Page's one Blink `FocusController` (Page-level in Blink); the Page-side `LocalFrameDomain::focus_controller` slot and its nine readers go through the unit | done |
 | **C4b** | `FocusUnit` (split crate `interaction_focus`): the adapter's per-call `page_focus_controller::FocusController` wrapper (built at five call sites with different ports) becomes a borrow of the unit; the `FocusPage` / `FocusFrame` / `FocusDocument` / `FocusElement` port model gives way to concrete DOM; delete `page_focus_*`, `page_mouse_focus`, Page `FocusNavigationLayout` | |
 | **C5a** | `EditingUnit`, owned by `InteractionEngine`, names the root frame's FrameSelection; the Page-side `resident_frame_selection` slot goes | done |
 | **C5b** | `EditingUnit` (split crate `interaction_editing`): `FrameSelection`, `SelectionController`, `Editor`, `InputMethodController` owned by the unit per frame; delete `page_frame_selection`, `page_editing_*`, `page_input_method_*`, `resident_editing_positions` | in progress: (1) `interaction_editing` holds `core/editing/**` (and WTF `line_ending`) at the Blink paths; `interaction_default` depends on it; the facade re-exports it as `interaction::editing`. (2) `EditingUnit` keeps each attached frame's `FrameEditing` (FrameSelection, Editor and typing state, InputMethodController state, text-control selections), registered by `AttachFrame` and dropped by `DetachFrame`; the FrameSelection slot moves there from the focus services, the dispatcher reads it from the unit, Page asks `Editing().FrameSelection(frame)` and its `SetFrameSelection` call goes. Left: the port model (about 135 editing traits, implemented by the facade adapters) gives way to concrete DOM once C2b/C3b give hit testing and dispatch concrete nodes (the visible-position ports read Layout, not only DOM); then the listed adapters and Page `frame_selection_host` / `resident_editing_positions` go; `SelectionControllerState` still sits in the DefaultActions/EventHandling state |
 | **C6a** | Default-action dispatch by element class: `HTMLElementClass` (Blink's HTMLElementFactory classes, `html_tag_names.json5`) names each element once, and `HasActivationBehavior`, `LegacyPreActivationBehavior`, `RunActivationBehavior` and `DefaultEventHandler` match on it in place of the tag-string chain; each arm falls through to the HTMLElement / Node defaults as Blink's overrides call their base | done |
-| **C6b** | `DefaultActionsUnit` (split crate `interaction_default_actions`): `NodeDefaultActions` implemented in the unit; popup and activation state owned there; the facade's own InputType implementations (`page_input_type`, about 2,000 lines beside `interaction_default`'s translated input types) merge into the translated ones; delete `page_default_event_handler`, its three closures, Page `SelectControlHost`, `AnchorNavigationHost`; validation and form-navigation clients (they return values) move here from C1 | |
+| **C6b** | `DefaultActionsUnit` (split crate `interaction_default_actions`): `NodeDefaultActions` implemented in the unit; popup and activation state owned there; the facade's own InputType implementations (`page_input_type`, about 2,000 lines beside `interaction_default`'s translated input types) merge into the translated ones; delete `page_default_event_handler`, its three closures, Page `SelectControlHost`, `AnchorNavigationHost`; validation and form-navigation clients (they return values) move here from C1 | in progress: the checkable, text-field, button, select and temporal facade InputTypes follow Blink's keyboard handling (no synthesized keypress; Space/keyup simulated click; implicit submission on keypress `'\r'` / textInput `"\n"`); rest in "Plan for the rest of C3b and C6b" |
 | **C7a** | `ScrollingUnit`, owned by `InteractionEngine`, holds each frame's ProgrammaticScrollAnimators (root and per child frame, dropped when the frame detaches); the root `PageState` and child-runtime registries go | done |
 | **C7b** | `ScrollingUnit` (crate `interaction_scrolling`): `ScrollManager`, `MouseWheelEventManager`, `EventHandlerRegistry`, wheel latch owned by the unit; delete `page_scroll_manager`, `page_main_thread_scroll`, wheel-region adapters, Page `PageScrollRuntime` and scroll sinks | |
 | **C8a** | The root frame's `Interaction` is reached through the engine's frame registry (`PageState::RootInteraction`); Page's duplicate `popup_source_interaction` slot goes | done |
@@ -210,6 +210,102 @@ host as a synthetic handle, and the compatibility Event stands in for it until
 dispatch creates the Blink event. Backing `new Event()` with a translated
 Event (Blink creates it in the constructor) is a `webapi` bindings change and
 precedes step 3.
+
+Since then: script `new Event/UIEvent/MouseEvent` are native (`9f0c70d0`),
+and the default actions create their events as Blink does and dispatch the
+Blink Event itself (`e65625b8`): `InputTypeContext::DispatchEvent`
+(Node::DispatchEvent) and `DispatchScopedEvent` (Node::DispatchScopedEvent),
+with `DispatchInputEvent` / `DispatchChangeEvent` helpers, a translated
+`SubmitEvent` (`interaction_event_dispatch::core::events::submit_event`),
+and `Event::Create*` for reset, invalid, search and readystatechange. The
+file-input drop events follow (`52e7da7a`).
+
+### Plan for the rest of C3b and C6b
+
+**C3b, compatibility Event** (in order; each step one commit and one
+`cargo check`):
+
+1. *Remaining creation sites.* `MakeSyntheticEvent` is left at: focus
+   events (`page_focus_controller`, the `FocusEventDispatch` impl in
+   `page_event_dispatcher.rs`; with C4b: FocusEvent::Create with the related
+   target), `page_editing_owners` (InputEvent; with C5b), Page
+   (`page.rs` load/error and selectionchange, `local_frame_window.rs` error
+   and selectionchange, `scripting.rs` scroll), `script_loading`
+   (`dynamic_scripts.rs` load, `script_scheduler.rs` DOMContentLoaded /
+   readystatechange / load) and webapi tests. Each becomes the Blink
+   `Event::Create*` of its Chromium caller, dispatched through an engine
+   entry that takes an `EventRef` (`DispatchCanonical` exists; Page and
+   `script_loading` need it on `InteractionEngine`). Then `MakeSyntheticEvent`
+   and `EventType`'s creation role go.
+2. *Listener invocation.* `EventListenerInvocation` carries `event:
+   &EventRef` (plus the listener's current target id), never a compatibility
+   copy; `PageDispatchPorts::Invoke`, CloseWatcher and the Page / loader
+   listeners pass the dispatched Event. `SyncTo` and `BindingEvent` go.
+3. *webapi records.* `BoundEvent` keeps the `EventRef` and no `Event`:
+   identity is `EventRef::Identity` (merge `identities` into
+   `native_identities`); target, currentTarget, phase, submitter and related
+   target read the Event; the GC path is the Event's own `EventPath`
+   (`HasEventPath` / `GetEventPath`); "finished" is `!IsBeingDispatched()`
+   and the final target is `target()` after dispatch (Blink keeps it unless
+   retargeted out of a shadow tree). `SyntheticEventHandler` takes the
+   `EventRef` and returns the native `DispatchEventResult`; the legacy
+   `PrepareSyntheticDispatch` branch that builds an `Event` from JS fields
+   goes with the JS subclasses (phases b and c above).
+4. *Dispatch entry.* With no producer left, `InteractionDOMEvents::Dispatch`
+   takes an `EventRef`; `EventProjection::new`'s builder,
+   `EventProjectionOptions`, `EventDispatchState`, `ProjectionCleanup` and
+   `Finish` go, and `adapter::event::Event` is deleted (no
+   `SyntheticEventInit` is needed: every creator names its Blink class).
+
+**C6b, DefaultActionsUnit**:
+
+1. *Crate edge.* `interaction_default` depends on `dom` (an allowed upstream
+   edge, as for `interaction_event_dispatch` in C3b). The unit type
+   (`DefaultActionsUnit`) is constructed once per frame and owns what
+   `DefaultActionState` holds today (anchors, forms, form resets, controls,
+   labels, select type-ahead and list-box state), the pre/run activation
+   state (`DefaultActivationState`, today a per-dispatch `RefCell` in
+   `PageDispatchPorts`) and the open popup.
+2. *NodeDefaultActions in the unit.* `HasActivationBehavior`,
+   `LegacyPreActivationBehavior`, `RunActivationBehavior`,
+   `DefaultEventHandler` and `IsHTMLSelectElement` move from `ports.rs` into
+   the unit with `page_default_event_handler.rs` and `anchor.rs`; the
+   middle-click autoscroll, TextEvent and keyboard tails stay calls into
+   EventHandling / Editing through the unit's call edges.
+3. *One InputType model.* The facade types merge into the translated ones,
+   whose `*Operations` traits they already implement: `CheckableInputType`
+   into `base_checkable_input_type` / `checkbox_input_type` /
+   `radio_input_type`; `TextFieldInputType` into `text_field_input_type` and
+   `HTMLInputElement::DefaultEventHandler`; `ButtonInputType` into
+   `base_button_input_type` / `keyboard_clickable_input_type_view`;
+   `RangeInputType` into `range_input_type`; the select types into
+   `html_select_element` / `select_type`; `PageTemporalInput` into
+   `temporal_input_type`; `CreateInputType` becomes InputType::Create keyed by
+   `DOMInputType`. With concrete DOM the Operations impls become the
+   translated classes' own element accessors, and the remaining
+   `cpp: interaction/…` citations (Rechrom inventions) go. Still to translate
+   on the way: the search type's OnSearch task and
+   `DispatchFormControlChangeEvent` before implicit submission, and the
+   select keyboard submission's underlying event.
+4. *Page hosts.* `SelectControlHost`: its O methods (popup update,
+   accessibility notifications, selection-changed and form-state notices,
+   reset) become `OutputUnit` effects; `HasLayoutObject` / `HasLayoutBox` are
+   turn borrows; `PostUserInteractionTask` is an engine task.
+   `AnchorNavigationHost`: `SendPings`, `HandleDownloadAttribute`,
+   `CreateHyperlinkFrameLoadRequest` + `FindOrCreateFrameForNavigation`
+   become `OutputUnit` effects (`BeginNavigation`); the modifier and
+   server-map reads are turn borrows; the delayed navigation task is an
+   engine timer. `ValidationMessageClient`: Blink's
+   ValidationMessageClientImpl is Page (engine) state, so its show / hide
+   state moves into `OutputUnit` with `ShowValidationMessage` /
+   `HideValidationMessage` effects; the overlay and its re-anchoring at
+   UpdatePrePaint stay with the Page. `FormNavigationPreparation` is not an
+   output: it is the target frame's synchronous FrameLoader check (cancel
+   parsing, readystatechange, client-navigation reset) and becomes a
+   `DispatchHost` frame-lifecycle request.
+5. *Rename* `interaction_default` → `interaction_default_actions` once
+   `core/editing` and `core/page/focus_*` have moved to their own crates
+   (C4b, C5b); renaming before then conflicts with those moves.
 
 ### E1 for the structural phase (A–C "a" steps)
 

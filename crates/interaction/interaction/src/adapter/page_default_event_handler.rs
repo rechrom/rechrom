@@ -3,7 +3,7 @@ use crate::adapter::default_event::DefaultEvent;
 mod anchor;
 
 use crate::{
-    event::{EventType, MakeSyntheticEvent},
+    event::EventType,
     input_event::MouseButton,
     input_type::{
         ActivationState, CreateInputType, InputType, InputTypeContext, IsDisabledFormControl,
@@ -52,8 +52,7 @@ impl SearchCancelInputOperations for SearchCancelHost<'_, '_> {
             ..Default::default()
         });
         if changed {
-            let mut change = MakeSyntheticEvent(EventType::kChange, self.host);
-            (self.context.dispatch_synthetic)(&mut change, self.host);
+            self.context.DispatchChangeEvent(self.host);
         }
     }
     fn SetAutofillState(&self, state: WebAutofillState) {
@@ -69,11 +68,11 @@ impl SearchCancelInputOperations for SearchCancelHost<'_, '_> {
         });
     }
     fn OnSearch(&self) {
-        let mut search = MakeSyntheticEvent(EventType::kCustom, self.host);
-        search.custom_type = "search".into();
-        search.cancelable = false;
-        search.composed = false;
-        (self.context.dispatch_synthetic)(&mut search, self.host);
+        // Source search_input_type.cc DispatchSearchEvent:
+        // GetElement().DispatchEvent(*Event::CreateBubble(event_type_names::kSearch)).
+        use interaction_event_dispatch::core::dom::events::event::{Event, EventRef};
+        let search = Event::CreateBubble("search", self.context.clock.as_ref());
+        self.context.DispatchEvent(self.host, EventRef::new(search));
     }
 }
 

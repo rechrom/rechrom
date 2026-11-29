@@ -6,12 +6,15 @@
 //! bridge preserve Page's existing callback contract and stay explicit below.
 
 use crate::adapter::default_event::DefaultEvent;
-use interaction_event_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::core::dom::events::{
+    event::{Event as NativeEvent, EventClock, EventInit, EventRef},
+    event_dispatch_result::DispatchEventResult as NativeDispatchEventResult,
+};
+use interaction_event_dispatch::core::events::submit_event::{SubmitEvent, SubmitEventInit};
 use crate::{
-    editing_owners::{PageEditingOwners, SyntheticEventDispatcher},
-    event::{Event, EventType, MakeSyntheticEvent},
+    editing_owners::PageEditingOwners,
+    event::EventType,
     focus_controller::FocusController,
-    input_event::MouseButton,
     ownership::{
         Attribute, HasAttribute, InteractionDOMMutationEmitter, InteractionDocument, IsElement,
         ReadNode,
@@ -229,11 +232,47 @@ pub struct InputTypeContext<'a> {
     pub submit_form: Option<Rc<dyn Fn(Result<Option<PrepareFormEntryListResult>, FormDataAdmission>) + 'a>>,
     pub dispatch_form_data: Rc<dyn Fn(u64, Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>) + 'a>,
     pub close_dialog: Rc<dyn Fn(u64, Rc<[u16]>) + 'a>,
-    pub dispatch_synthetic: SyntheticEventDispatcher<'a>,
     pub dispatch_simulated_click: Rc<dyn Fn(u64, &EventRef) + 'a>,
     pub dispatch_dom_activate: Rc<dyn Fn(u64, &EventRef) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult + 'a>,
     pub begin_event_queue_scope: Rc<dyn Fn() -> Box<dyn EventQueueScope + 'a> + 'a>,
-    pub dispatch_scoped_synthetic: Rc<dyn Fn(Event, u64) + 'a>,
+    /// The frame's EventDispatchUnit clock: an Event takes its timestamp from
+    /// it, as Blink's Event constructor reads base::TimeTicks::Now().
+    pub clock: Rc<dyn EventClock>,
+    /// Node::DispatchEvent of an already created Blink Event.
+    pub dispatch_event: Rc<dyn Fn(u64, EventRef) -> NativeDispatchEventResult + 'a>,
+    /// EventDispatcher::DispatchScopedEvent of an already created Blink Event.
+    pub dispatch_scoped_event: Rc<dyn Fn(u64, EventRef) + 'a>,
+    /// Element::DispatchSimulatedClick(nullptr): a simulated click the user
+    /// agent creates with no underlying event.
+    pub dispatch_simulated_click_without_event: Rc<dyn Fn(u64) + 'a>,
+}
+impl InputTypeContext<'_> {
+    /// Node::DispatchEvent for an event the user agent creates:
+    /// EventTarget::DispatchEvent marks it trusted before dispatch.
+    pub(crate) fn DispatchEvent(&self, target: u64, event: EventRef) -> NativeDispatchEventResult {
+        event.borrow_mut().BaseEventMut().SetTrusted(true);
+        (self.dispatch_event)(target, event)
+    }
+    /// Node::DispatchScopedEvent (node.cc): marks the event trusted and hands
+    /// it to EventDispatcher::DispatchScopedEvent, which dispatches it now or
+    /// when the open ScopedEventQueue scope flushes.
+    pub(crate) fn DispatchScopedEvent(&self, target: u64, event: EventRef) {
+        event.borrow_mut().BaseEventMut().SetTrusted(true);
+        (self.dispatch_scoped_event)(target, event)
+    }
+    /// Node::DispatchInputEvent (node.cc): the legacy input event for forms
+    /// set value and checked is a composed, bubbling, plain Event.
+    pub(crate) fn DispatchInputEvent(&self, target: u64) {
+        let mut event = NativeEvent::CreateBubble("input", self.clock.as_ref());
+        event.SetComposed(true);
+        self.DispatchScopedEvent(target, EventRef::new(event));
+    }
+    /// HTMLFormControlElement::DispatchChangeEvent
+    /// (html_form_control_element.cc): Event::CreateBubble(kChange).
+    pub(crate) fn DispatchChangeEvent(&self, target: u64) {
+        let event = NativeEvent::CreateBubble("change", self.clock.as_ref());
+        self.DispatchScopedEvent(target, EventRef::new(event));
+    }
 }
 // cpp: interaction/input_type.h:35-47
 // cpp: interaction/input_type.cc:475-483
@@ -277,51 +316,16 @@ pub(crate) fn ElementClass(
     })
     .unwrap_or(HTMLElementClass::Other)
 }
-// cpp: interaction/input_type.cc:39-46
-fn DispatchInputAndChange(id: u64, dispatch: &SyntheticEventDispatcher<'_>) {
-    let mut input = MakeSyntheticEvent(EventType::kInput, id);
-    dispatch(&mut input, id);
-    let mut change = MakeSyntheticEvent(EventType::kChange, id);
-    dispatch(&mut change, id);
-}
-// cpp: interaction/input_type.cc:48-64
-pub(super) fn DispatchKeyPress(
-    event: &DefaultEvent<'_>,
-    id: u64,
-    dispatch: &SyntheticEventDispatcher<'_>,
-) -> bool {
-    if event.Type() != EventType::kKeyDown
-        || (event.Text().is_empty() && event.Key() != "Enter" && event.Key() != " ")
-    {
-        return true;
-    }
-    let mut keypress = MakeSyntheticEvent(EventType::kKeyPress, id);
-    keypress.key = event.Key().clone();
-    keypress.code = event.Code().clone();
-    keypress.text = if event.Text().is_empty() {
-        match event.Key().as_str() {
-            "Enter" => "\r".into(),
-            " " => " ".into(),
-            _ => String::new(),
-        }
-    } else {
-        event.Text().clone()
-    };
-    // KeyboardEvent::KeyboardEvent(WebKeyboardEvent) uses the first text
-    // character for both charCode and keyCode on keypress.
-    keypress.char_code = keypress.text.chars().next().map_or(0, u32::from);
-    keypress.key_code = keypress.char_code;
-    keypress.key_location = event.KeyLocation();
-    keypress.is_composing = event.IsComposing();
-    keypress.modifiers = event.Modifiers();
-    keypress.repeat = event.Repeat();
-    keypress.trusted = event.Trusted();
-    dispatch(&mut keypress, id);
-    if !keypress.default_prevented {
-        return true;
-    }
-    event.SetDefaultHandled();
-    false
+// HTMLInputElement::DispatchInputAndChangeEventIfNeeded
+// (html_input_element.cc): input, then change.
+//
+// No keypress is synthesized from a keydown here: KeyboardEventManager::KeyEvent
+// (core/input/keyboard_event_manager.rs, keyboard_event_manager.cc:386-411)
+// dispatches the keypress itself after an uncanceled keydown with text, and
+// the input types handle that keypress, as Blink's do.
+fn DispatchInputAndChange(c: &InputTypeContext<'_>, id: u64) {
+    c.DispatchInputEvent(id);
+    c.DispatchChangeEvent(id);
 }
 // cpp: interaction/input_type.cc:66-90
 fn FormOwner(c: &InputTypeContext<'_>, id: u64) -> Option<u64> {
@@ -498,10 +502,19 @@ pub(crate) fn SubmitForm(
                     }
                 }
             }
-            let mut submit = MakeSyntheticEvent(EventType::kSubmit, form);
-            submit.submitter_node_id = submitter;
-            (c.dispatch_synthetic)(&mut submit, form);
-            !submit.default_prevented
+            // Source html_form_element.cc PrepareForSubmission: a bubbling,
+            // cancelable SubmitEvent naming the submitter; any result other
+            // than kNotCanceled stops the submission.
+            let init = SubmitEventInit {
+                event_init: EventInit {
+                    bubbles: true,
+                    cancelable: true,
+                    composed: false,
+                },
+                submitter: submitter.and_then(|submitter| c.event_targets.ResolveTarget(submitter)),
+            };
+            let submit = EventRef::new(SubmitEvent::Create("submit", &init, c.clock.as_ref()));
+            c.DispatchEvent(form, submit) == NativeDispatchEventResult::kNotCanceled
         };
         if !not_canceled {
             return;
@@ -735,6 +748,9 @@ struct CheckableInputType<'a> {
     c: InputTypeContext<'a>,
     // This owner is retained through the complete pre/activation transaction.
     in_click_handler: Cell<bool>,
+    // The keydown RadioInputType::HandleKeydownEvent is handling; it is the
+    // underlying event of the radio it clicks (radio_input_type.cc:166-170).
+    current_event: RefCell<Option<EventRef>>,
 }
 impl CheckboxActivationOperations for CheckableInputType<'_> {
     fn Checked(&self) -> bool {
@@ -756,7 +772,7 @@ impl CheckboxActivationOperations for CheckableInputType<'_> {
         SetUserEdited(&self.c, self.node);
     }
     fn DispatchInputAndChangeEventIfNeeded(&self) {
-        DispatchInputAndChange(self.node, &self.c.dispatch_synthetic);
+        DispatchInputAndChange(&self.c, self.node);
     }
 }
 impl RadioActivationOperations<u64> for CheckableInputType<'_> {
@@ -787,7 +803,7 @@ impl RadioActivationOperations<u64> for CheckableInputType<'_> {
         SetUserEdited(&self.c, self.node);
     }
     fn DispatchInputAndChangeEventIfNeeded(&self) {
-        DispatchInputAndChange(self.node, &self.c.dispatch_synthetic);
+        DispatchInputAndChange(&self.c, self.node);
     }
 }
 impl RadioKeyboardOperations<u64> for CheckableInputType<'_> {
@@ -847,9 +863,25 @@ impl RadioKeyboardOperations<u64> for CheckableInputType<'_> {
         self.c.focus_controller.Focus(*input, true);
     }
     fn DispatchSimulatedClick(&self, input: &u64) {
-        let mut click = MakeSyntheticEvent(EventType::kClick, *input);
-        click.button = MouseButton::kPrimary;
-        (self.c.dispatch_synthetic)(&mut click, *input);
+        // Source radio_input_type.cc:166-170: the arrow-key keydown is the
+        // simulated click's underlying event.
+        let event = self.current_event.borrow().clone();
+        match event {
+            Some(event) => (self.c.dispatch_simulated_click)(*input, &event),
+            None => (self.c.dispatch_simulated_click_without_event)(*input),
+        }
+    }
+}
+impl CheckableInputType<'_> {
+    fn IsActive(&self) -> bool {
+        self.c.interaction_state.borrow().pressed_node_id == Some(self.node)
+    }
+    // Source input_type_view.cc:73-77, InputTypeView::DispatchSimulatedClickIfActive.
+    fn DispatchSimulatedClickIfActive(&self, event: &DefaultEvent<'_>) {
+        if self.IsActive() {
+            (self.c.dispatch_simulated_click)(self.node, event.Native());
+        }
+        event.SetDefaultHandled();
     }
 }
 impl InputType for CheckableInputType<'_> {
@@ -877,38 +909,56 @@ impl InputType for CheckableInputType<'_> {
         }
         event.SetDefaultHandled();
     }
+    // HTMLInputElement::DefaultEventHandler hands keydown, keypress and keyup
+    // to the InputTypeView (html_input_element.cc); the checkable types are
+    // their own views.
     fn HandleDefaultEvent(&self, event: &DefaultEvent<'_>) {
         let c = &self.c;
         let id = self.node;
-        if self.radio && event.Type() == EventType::kKeyDown {
-            let keyboard = CheckableKeyboardEvent {
-                key: event.Key().clone(),
-                char_code: event.CharCode() as i32,
-                ctrl_key: event.Modifiers().control,
-                meta_key: event.Modifiers().meta,
-                alt_key: event.Modifiers().alt,
-            };
-            if RadioInputType::HandleKeydownWithOperations(self, &keyboard, event.DefaultHandled()) {
-                event.SetDefaultHandled();
-                return;
+        match event.Type() {
+            EventType::kKeyDown => {
+                if self.radio {
+                    // RadioInputType::HandleKeydownEvent, radio_input_type.cc:117-173
+                    // (its Space branch is BaseCheckableInputType's).
+                    let keyboard = CheckableKeyboardEvent {
+                        key: event.Key().clone(),
+                        char_code: event.CharCode() as i32,
+                        ctrl_key: event.Modifiers().control,
+                        meta_key: event.Modifiers().meta,
+                        alt_key: event.Modifiers().alt,
+                    };
+                    *self.current_event.borrow_mut() = Some(event.Native().clone());
+                    let handled = RadioInputType::HandleKeydownWithOperations(
+                        self,
+                        &keyboard,
+                        event.DefaultHandled(),
+                    );
+                    *self.current_event.borrow_mut() = None;
+                    if handled {
+                        event.SetDefaultHandled();
+                    }
+                } else if event.Key() == " " {
+                    // BaseCheckableInputType::HandleKeydownEvent, cc:82-89.
+                    c.interaction_state.borrow_mut().pressed_node_id = Some(id);
+                }
             }
-        }
-        if event.Type() == EventType::kKeyDown && event.Key() == " " {
-            if !DispatchKeyPress(event, id, &c.dispatch_synthetic) {
-                return;
+            // BaseCheckableInputType::HandleKeypressEvent, cc:91-96.
+            EventType::kKeyPress => {
+                if event.CharCode() == u32::from(' ') {
+                    event.SetDefaultHandled();
+                }
             }
-            c.interaction_state.borrow_mut().pressed_node_id = Some(id);
-            return;
-        }
-        if event.Type() == EventType::kKeyUp
-            && event.Key() == " "
-            && c.interaction_state.borrow().pressed_node_id == Some(id)
-        {
-            c.interaction_state.borrow_mut().pressed_node_id = None;
-            let mut click = MakeSyntheticEvent(EventType::kClick, id);
-            click.button = MouseButton::kPrimary;
-            (c.dispatch_synthetic)(&mut click, id);
-            event.SetDefaultHandled();
+            // CheckboxInputType::HandleKeyupEvent (checkbox_input_type.cc) and
+            // RadioInputType::HandleKeyupEvent (radio_input_type.cc:175-193);
+            // spatial navigation is off, so Enter does not click.
+            EventType::kKeyUp if event.Key() == " " => {
+                if self.radio && Checked(c, id) {
+                    RadioKeyboardOperations::SetActive(self, false);
+                } else {
+                    self.DispatchSimulatedClickIfActive(event);
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -921,25 +971,31 @@ impl<'a> InputType for TextFieldInputType<'a> {
     fn HandleDefaultEvent(&self, event: &DefaultEvent<'_>) {
         let c = &self.c;
         let id = self.node;
-        if event.Type() == EventType::kKeyDown
-            && !DispatchKeyPress(event, id, &c.dispatch_synthetic)
-        {
-            return;
-        }
-        if event.Type() == EventType::kKeyDown
-            && event.Key() == "Enter"
+        // HTMLInputElement::DefaultEventHandler (html_input_element.cc): an
+        // event the input type says submits implicitly submits the form owner
+        // and is default-handled. TextFieldInputType::ShouldSubmitImplicitly
+        // (text_field_input_type.cc) accepts the editor's textInput "\n" and
+        // InputType::ShouldSubmitImplicitly (input_type.cc) a keypress whose
+        // charCode is '\r'. A textarea is not an HTMLInputElement.
+        // TODO: the search type's OnSearch task and the pending
+        // DispatchFormControlChangeEvent that precede SubmitImplicitly.
+        let submits_implicitly = match event.Type() {
+            EventType::kKeyPress => event.CharCode() == u32::from('\r'),
+            EventType::kTextInput => event.Text() == "\n",
+            _ => false,
+        };
+        if submits_implicitly
             && ElementClass(c, id) != interaction_default::core::html::html_element_class::HTMLElementClass::TextArea
         {
-            let mut before = MakeSyntheticEvent(EventType::kBeforeInput, id);
-            before.input_type = "insertLineBreak".into();
-            (c.dispatch_synthetic)(&mut before, id);
-            if !before.default_prevented {
-                if let Some(form) = FormOwner(c, id) {
-                    HTMLFormElement::SubmitImplicitlyWithOperations(
-                        &PageImplicitSubmission { c, form },
-                        true,
-                    );
-                }
+            if let Some(form) = FormOwner(c, id) {
+                HTMLFormElement::SubmitImplicitlyWithOperations(
+                    &PageImplicitSubmission {
+                        c,
+                        form,
+                        event: Some(event.Native().clone()),
+                    },
+                    true,
+                );
             }
             event.SetDefaultHandled();
             return;
@@ -1021,9 +1077,6 @@ impl InputType for ButtonInputType<'_> {
         if handled {
             event.SetDefaultHandled();
         };
-        if event.Type() == EventType::kKeyDown && !handled {
-            DispatchKeyPress(event, self.node, &self.c.dispatch_synthetic);
-        }
     }
 }
 // cpp: interaction/input_type.cc:371-404
@@ -1068,14 +1121,11 @@ impl RangeKeyboardOperations<Decimal> for RangeInputType<'_> {
     }
     fn SetValueAsDecimal(&self, value: Decimal, _: TextFieldEventBehavior) {
         SetValue(&self.c, self.node, self.SerializeForNumberType(value));
-        (self.c.dispatch_scoped_synthetic)(
-            MakeSyntheticEvent(EventType::kInput, self.node),
-            self.node,
-        );
-        (self.c.dispatch_scoped_synthetic)(
-            MakeSyntheticEvent(EventType::kChange, self.node),
-            self.node,
-        );
+        // Source range_input_type.cc HandleKeydownEvent: SetValueAsDecimal
+        // with kDispatchAllEvents dispatches input, then change, through
+        // Node::DispatchScopedEvent.
+        self.c.DispatchInputEvent(self.node);
+        self.c.DispatchChangeEvent(self.node);
     }
     fn IsDisabledFormControl(&self) -> bool {
         IsDisabledFormControl(&self.c.document, self.node)
@@ -1410,12 +1460,10 @@ impl SelectKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
         );
     }
     fn DispatchInputEvent(&self) {
-        let mut synthetic = MakeSyntheticEvent(EventType::kInput, self.node);
-        (self.c.dispatch_synthetic)(&mut synthetic, self.node);
+        self.c.DispatchInputEvent(self.node);
     }
     fn DispatchChangeEvent(&self) {
-        let mut synthetic = MakeSyntheticEvent(EventType::kChange, self.node);
-        (self.c.dispatch_synthetic)(&mut synthetic, self.node);
+        self.c.DispatchChangeEvent(self.node);
     }
     fn SelectMenuOption(&self, option: u64) {
         HTMLSelectElement::SelectMenuOptionWithOperations(self, option);
@@ -1423,7 +1471,11 @@ impl SelectKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
     fn SubmitImplicitly(&self) {
         if let Some(form) = FormOwner(self.c, self.node) {
             HTMLFormElement::SubmitImplicitlyWithOperations(
-                &PageImplicitSubmission { c: self.c, form },
+                &PageImplicitSubmission {
+                    c: self.c,
+                    form,
+                    event: None,
+                },
                 false,
             );
         }
@@ -1803,9 +1855,6 @@ impl InputType for SelectInputType<'_> {
         ) {
             event.SetDefaultHandled();
         };
-        if !event.DefaultHandled() && event.Type() == EventType::kKeyDown {
-            DispatchKeyPress(event, self.node, &self.c.dispatch_synthetic);
-        }
     }
 }
 pub(crate) fn RefreshSelectTextStyleAndContent(c: &InputTypeContext<'_>, id: u64) {
@@ -1921,6 +1970,7 @@ pub fn CreateInputType<'a>(id: u64, c: InputTypeContext<'a>) -> Box<dyn InputTyp
                 radio: ty == "radio",
                 c,
                 in_click_handler: Cell::new(false),
+                current_event: RefCell::new(None),
             });
         }
         if ty == "range" {
@@ -1945,6 +1995,9 @@ pub fn CreateInputType<'a>(id: u64, c: InputTypeContext<'a>) -> Box<dyn InputTyp
 struct PageImplicitSubmission<'a, 'b> {
     c: &'a InputTypeContext<'b>,
     form: u64,
+    /// The event HTMLFormElement::SubmitImplicitly received; None where the
+    /// caller does not hand it over yet (select keyboard submission).
+    event: Option<EventRef>,
 }
 impl ImplicitSubmissionOperations<u64> for PageImplicitSubmission<'_, '_> {
     fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
@@ -1977,10 +2030,13 @@ impl ImplicitSubmissionOperations<u64> for PageImplicitSubmission<'_, '_> {
     fn SubmitBehaviorIsEffectivelyDisabled(&self, _: &u64) -> Option<bool> {
         None
     }
+    // Source html_form_element.cc SubmitImplicitly:
+    // submit_button->DispatchSimulatedClick(&event).
     fn DispatchSimulatedClick(&self, control: &u64) {
-        let mut click = MakeSyntheticEvent(EventType::kClick, *control);
-        click.button = MouseButton::kPrimary;
-        (self.c.dispatch_synthetic)(&mut click, *control);
+        match &self.event {
+            Some(event) => (self.c.dispatch_simulated_click)(*control, event),
+            None => (self.c.dispatch_simulated_click_without_event)(*control),
+        }
     }
     fn PrepareForSubmission(&self) {
         SubmitForm(self.c, self.form, None, true);
@@ -2033,16 +2089,10 @@ impl FormResetOperations<u64> for PageFormReset<'_, '_> {
     fn DispatchReset(
         &self,
     ) -> interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult {
-        let mut synthetic = MakeSyntheticEvent(EventType::kReset, self.form);
-        (self.c.dispatch_synthetic)(&mut synthetic, self.form);
-        use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult as R;
-        if synthetic.default_prevented {
-            R::kCanceledByEventHandler
-        } else if synthetic.default_handled {
-            R::kCanceledByDefaultEventHandler
-        } else {
-            R::kNotCanceled
-        }
+        // Source html_form_element.cc reset():
+        // DispatchEvent(*Event::CreateCancelableBubble(event_type_names::kReset)).
+        let reset = NativeEvent::CreateCancelableBubble("reset", self.c.clock.as_ref());
+        self.c.DispatchEvent(self.form, EventRef::new(reset))
     }
     fn ListedElements(&self) -> Box<dyn Iterator<Item = u64> + '_> {
         ListedControls(self.c, self.form)

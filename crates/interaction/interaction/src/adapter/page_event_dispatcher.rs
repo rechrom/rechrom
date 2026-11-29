@@ -2090,7 +2090,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             self.document.clone(),
             self.units.state.clone(),
             self.units.editing.editor.clone(),
-            dispatch.clone(),
+            dispatch,
             self.units.default_actions.default_action_state.clone(),
             self.focus_services.clone(),
         )
@@ -2101,6 +2101,8 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         let queue_dispatcher = self.clone();
         let formdata_dispatcher = self.clone();
         let dialog_dispatcher = self.clone();
+        let event_dispatcher = self.clone();
+        let user_agent_click_dispatcher = self.clone();
         InputTypeContext {
             anchor_navigation: self
                 .input_frame
@@ -2128,9 +2130,20 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             begin_event_queue_scope: Rc::new(move || {
                 Box::new(queue_dispatcher.ScopedQueueBinding().Scope())
             }),
-            dispatch_scoped_synthetic: Rc::new(move |event, target| {
+            dispatch_scoped_event: Rc::new(move |target, event| {
                 ports::DispatchScoped(&scoped_dispatcher, event, target);
             }),
+            dispatch_event: Rc::new(move |target, event| {
+                ports::DispatchCanonical(&event_dispatcher, event, target)
+            }),
+            dispatch_simulated_click_without_event: Rc::new(move |target| {
+                let _ = ports::DispatchSimulatedWithoutUnderlying(
+                    &user_agent_click_dispatcher,
+                    target,
+                    interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope::kFromUserAgent,
+                );
+            }),
+            clock: self.units.event_dispatch.clock.clone(),
             default_action_state: self.units.default_actions.default_action_state.clone(),
             submit_form: self.submit_form.clone(),
             document: self.document.clone(),
@@ -2138,7 +2151,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             interaction_state: self.units.state.clone(),
             editor: self.units.editing.editor.clone(),
             focus_controller: focus,
-            dispatch_synthetic: dispatch,
         }
     }
 
@@ -2456,10 +2468,13 @@ impl interaction_default::core::loader::frame_navigation_lifecycle::FrameLifecyc
             let document = owner.GetDocument();
             document.Node(document.Root()).Id()
         };
-        let mut event = MakeSyntheticEvent(EventType::kReadyStateChange, target);
-        event.bubbles = false;
-        event.cancelable = false;
-        event.composed = false;
-        (self.Context().dispatch_synthetic)(&mut event, target);
+        // Source document.cc SetReadyState:
+        // DispatchEvent(*Event::Create(event_type_names::kReadystatechange)).
+        let mut event = interaction_event_dispatch::core::dom::events::event::Event::CreateWithType(
+            "readystatechange",
+            self.units.event_dispatch.clock.as_ref(),
+        );
+        event.SetTrusted(true);
+        ports::DispatchCanonical(self, EventRef::new(event), target);
     }
 }
