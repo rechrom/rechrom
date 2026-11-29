@@ -140,7 +140,7 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
             .KeyboardTargets()
             .NodeId(element)
             .is_some_and(|id| {
-                super::super::page_editing_owners::IsTextControl(
+                crate::editing_unit::editing_owners::IsTextControl(
                     &dispatcher.KeyboardTargets().DocumentOwner(),
                     id,
                 )

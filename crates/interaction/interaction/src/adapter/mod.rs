@@ -3,7 +3,6 @@ pub mod event;
 pub mod interaction;
 pub mod interaction_contract;
 
-pub mod page_editing_owners;
 pub mod page_element_focusability;
 pub mod page_event;
 pub mod page_event_dispatcher;

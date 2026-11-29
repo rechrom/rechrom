@@ -988,7 +988,7 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         id: u64,
     ) -> Option<TextControlSelectionSnapshot> {
-        if !super::page_editing_owners::IsTextControl(document, id) {
+        if !crate::editing_unit::editing_owners::IsTextControl(document, id) {
             return None;
         }
         let selection = self.units.editing.editor.SelectionFor(id);

@@ -607,7 +607,7 @@ impl DocumentFocusOwner<FocusElementIdentity> for DocumentFocus {
             .SetShouldUpdateSelectionAfterLayout(false);
         self.lifecycle
             .UpdateStyleAndLayoutForNode(element.id);
-        if super::page_editing_owners::IsTextControl(&self.document, element.id) {
+        if crate::editing_unit::editing_owners::IsTextControl(&self.document, element.id) {
             // TextControlElement supplies a subclass override. Its retained
             // editing owner remains isolated from Element's generic editable-
             // root and ordinary-element scroll algorithm below.

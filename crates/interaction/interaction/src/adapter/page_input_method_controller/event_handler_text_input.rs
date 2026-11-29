@@ -296,7 +296,7 @@ impl EditorSelection<ImeTypingSelection> for TextSelection<'_, '_> {
     }
     fn EventTargetIsTextControl(&self, event: &EventRef) -> bool {
         self.Target(event).is_some_and(|id| {
-            super::super::page_editing_owners::IsTextControl(
+            crate::editing_unit::editing_owners::IsTextControl(
                 &self.dispatcher.KeyboardTargets().DocumentOwner(),
                 id,
             )

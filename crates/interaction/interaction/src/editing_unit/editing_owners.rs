@@ -19,7 +19,7 @@ pub use layout::editing::{Selection, SelectionState};
 pub struct PageEditingOwners {
     // A handle to layout-owned state; editor commands do not own a second selection map.
     selections: Rc<SelectionState>,
-    pub(crate) ime_typing: super::page_input_method_controller::ImeTypingState,
+    pub(crate) ime_typing: crate::adapter::page_input_method_controller::ImeTypingState,
 }
 pub(crate) fn IsTextControl(document: &InteractionDocument, id: u64) -> bool {
     ReadNode(document, id, |_, node, _| {

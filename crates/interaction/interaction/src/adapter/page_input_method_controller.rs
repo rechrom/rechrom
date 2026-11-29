@@ -316,7 +316,7 @@ impl CompositionRange for PageCompositionRange {
         self.PlainTextEmittingOriginalText()
     }
     fn PlainTextEmittingOriginalText(&self) -> Vec<u16> {
-        if !super::page_editing_owners::IsTextControl(&self.document, self.root) {
+        if !crate::editing_unit::editing_owners::IsTextControl(&self.document, self.root) {
             let range = self.document.borrow().GetDocument().Range(&self.range);
             return range
                 .and_then(|range| {
@@ -346,7 +346,7 @@ impl CompositionRange for PageCompositionRange {
         .unwrap_or_default()
     }
     fn PlainTextRange(&self) -> Option<PlainTextRange> {
-        if !super::page_editing_owners::IsTextControl(&self.document, self.root) {
+        if !crate::editing_unit::editing_owners::IsTextControl(&self.document, self.root) {
             let range = self.document.borrow().GetDocument().Range(&self.range)?;
             return match self.frame.as_ref()?.CompositionText(Query::Offsets {
                 root: self.root,
@@ -421,7 +421,7 @@ impl PageCompositionSelection {
     }
     fn Current(&self) -> Option<Selection> {
         let root = self.Root()?;
-        if super::page_editing_owners::IsTextControl(&self.document, root) {
+        if crate::editing_unit::editing_owners::IsTextControl(&self.document, root) {
             return self.selections.Get(root);
         }
         let range = self.CurrentDOMRange()?;
@@ -531,7 +531,7 @@ impl CompositionSelection for PageCompositionSelection {
     }
     fn CanEdit(&self) -> bool {
         self.Root().is_some_and(|root| {
-            if super::page_editing_owners::IsTextControl(&self.document, root) {
+            if crate::editing_unit::editing_owners::IsTextControl(&self.document, root) {
                 self.editor.CaretFor(&self.document, root).is_some()
             } else {
                 self.selections
@@ -745,7 +745,7 @@ impl PageCompositionCommands<'_, '_, '_> {
         if text.is_empty() && !self.selection.IsRange() {
             return;
         }
-        if !super::page_editing_owners::IsTextControl(&self.document, root) {
+        if !crate::editing_unit::editing_owners::IsTextControl(&self.document, root) {
             if input_type == InputType::kNone {
                 typing::Insert(self, text, select, composition);
             } else {
@@ -967,7 +967,7 @@ impl CompositionCommands for PageCompositionCommands<'_, '_, '_> {
                     focus: offsets.end as usize,
                 }),
             );
-            if !super::page_editing_owners::IsTextControl(&self.document, root) {
+            if !crate::editing_unit::editing_owners::IsTextControl(&self.document, root) {
                 if let Some((start, end)) = range.DOMEndpoints() {
                     typing::UpdateMarkers(
                         self,

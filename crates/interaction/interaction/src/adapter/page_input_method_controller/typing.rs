@@ -169,7 +169,7 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_, '_, '_> {
         if !self.IsValid(selection) {
             return None;
         }
-        if !super::super::page_editing_owners::IsTextControl(&self.commands.document, self.root) {
+        if !crate::editing_unit::editing_owners::IsTextControl(&self.commands.document, self.root) {
             return Some(text.to_vec());
         }
         let (value, max, textarea) = ReadNode(
@@ -265,7 +265,7 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_, '_, '_> {
         structural::SelectionStartsInTableStructure(self, selection, command)
     }
     fn SelectionStart(&self, selection: &ImeTypingSelection) -> Option<usize> {
-        if super::super::page_editing_owners::IsTextControl(&self.commands.document, self.root) {
+        if crate::editing_unit::editing_owners::IsTextControl(&self.commands.document, self.root) {
             return self
                 .commands
                 .selection
@@ -325,7 +325,7 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_, '_, '_> {
         // CompositeEditCommand::AppliedEditing dispatches editable-content
         // changed before the public input event. A text control serializes its
         // already-mutated resident inner editor without replacing its nodes.
-        if super::super::page_editing_owners::IsTextControl(&self.commands.document, self.root) {
+        if crate::editing_unit::editing_owners::IsTextControl(&self.commands.document, self.root) {
             (self.commands.emit)(&DOMMutation {
                 mutation_type: DOMMutationType::kSyncTextControlValueFromInnerEditor,
                 target_node_id: self.root,

@@ -12,7 +12,11 @@ use interaction_editing::core::editing::ime::input_method_controller::InputMetho
 use layout::editing::SelectionState;
 
 use crate::adapter::page_frame_selection::PageFrameSelection;
-use crate::editing_owners::PageEditingOwners;
+use editing_owners::PageEditingOwners;
+
+/// Editor's per-frame state (undo stack, typing style, IME typing) over the
+/// frame's LayoutNG SelectionState.
+pub mod editing_owners;
 use crate::InteractionFrameId;
 
 /// One LocalFrame's editing owners.

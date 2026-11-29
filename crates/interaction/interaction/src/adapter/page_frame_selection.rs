@@ -424,7 +424,7 @@ impl SelectionEffects<FrameSelectionValue> for NativeSelectionEffects {
 /// FrameSelection flags/caches live here; endpoints remain in SelectionState.
 pub struct PageFrameSelection {
     document: InteractionDocument,
-    editor: Rc<super::page_editing_owners::PageEditingOwners>,
+    editor: Rc<crate::editing_unit::editing_owners::PageEditingOwners>,
     frame: FrameSelection<FrameSelectionValue>,
     selections: Rc<SelectionState>,
     host: Rc<dyn PageFrameSelectionHost>,
@@ -515,7 +515,7 @@ impl PageFrameSelection {
     /// inner-editor positions back onto the same control's cached UTF-16 owner.
     pub(crate) fn ActivateFocusedTextControlSelection(&self, focused: Option<u64>) {
         let Some(focused) =
-            focused.filter(|&id| super::page_editing_owners::IsTextControl(&self.document, id))
+            focused.filter(|&id| crate::editing_unit::editing_owners::IsTextControl(&self.document, id))
         else {
             return;
         };
@@ -775,7 +775,7 @@ impl PageFrameSelection {
     pub(crate) fn new(
         document: InteractionDocument,
         selections: Rc<SelectionState>,
-        editor: Rc<super::page_editing_owners::PageEditingOwners>,
+        editor: Rc<crate::editing_unit::editing_owners::PageEditingOwners>,
         host: Rc<dyn PageFrameSelectionHost>,
     ) -> Rc<Self> {
         let focus_effects = host.FocusEffects();

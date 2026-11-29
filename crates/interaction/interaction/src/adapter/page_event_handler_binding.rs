@@ -260,7 +260,7 @@ impl InteractionInputCompletion for Completion {
 struct BoundFrame<'scope> {
     frame: Rc<PageEventHandlerFrame<'scope>>,
     handler: Rc<EventHandler>,
-    input: NativeInteraction<'scope, super::page_editing_owners::PageEditingOwners>,
+    input: NativeInteraction<'scope, crate::editing_unit::editing_owners::PageEditingOwners>,
     completion: Rc<Completion>,
     nodes: Rc<PageEventHandlerNodes>,
     /// The frame's dispatcher bound to this input.
