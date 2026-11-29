@@ -290,7 +290,9 @@ impl PageFocusNavigationActions {
 impl interaction_editing::core::editing::selection_focus::FocusedNodeSelectionSource
     for PageFocusNavigationActions
 {
-    type Element = u64;
+    fn DocumentOwner(&self) -> &InteractionDocument {
+        &self.document
+    }
     fn UpdateStyleAndLayoutForSelection(&self) {
         self.focus_services.selection.PrepareEditing();
     }
@@ -327,12 +329,6 @@ impl interaction_editing::core::editing::selection_focus::FocusedNodeSelectionSo
         self.layout
             .Facts(target)
             .is_some_and(|facts| facts.is_embedded_content)
-    }
-    fn FlatTreeParentElement(&self, target: u64) -> Option<u64> {
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        let parent = document.FlatTreeParentElement(document.FindNodeById(target)?)?;
-        Some(document.Node(parent).Id())
     }
     fn SetFocusedElement(&self, target: u64) {
         let events = self.SelectionFocusEvents();

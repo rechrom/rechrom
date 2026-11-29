@@ -34,22 +34,19 @@ impl Default for CreateMarkupOptions {
         }
     }
 }
-pub struct StyledMarkupAccumulator<'a, D: MarkupDocument> {
-    document: &'a D,
-    start: Option<TextOffset<D::Node>>,
-    end: Option<TextOffset<D::Node>>,
+pub struct StyledMarkupAccumulator<'a> {
+    document: MarkupDocument<'a>,
+    start: Option<TextOffset<usize>>,
+    end: Option<TextOffset<usize>>,
     pub options: CreateMarkupOptions,
     result: Vec<u16>,
     reversed_preceding_markup: Vec<Vec<u16>>,
 }
-impl<'a, D: MarkupDocument> StyledMarkupAccumulator<'a, D>
-where
-    D::Node: PartialEq,
-{
+impl<'a> StyledMarkupAccumulator<'a> {
     pub fn new(
-        document: &'a D,
-        start: Option<TextOffset<D::Node>>,
-        end: Option<TextOffset<D::Node>>,
+        document: MarkupDocument<'a>,
+        start: Option<TextOffset<usize>>,
+        end: Option<TextOffset<usize>>,
         options: CreateMarkupOptions,
     ) -> Self {
         Self {
@@ -61,7 +58,7 @@ where
             reversed_preceding_markup: Vec::new(),
         }
     }
-    pub fn TextBounds(&self, node: D::Node) -> (usize, usize) {
+    pub fn TextBounds(&self, node: usize) -> (usize, usize) {
         let length = self.document.Data(node).len();
         let start = self
             .start
@@ -73,7 +70,7 @@ where
             .map_or(length, |p| p.offset.min(length));
         (start.min(end), end)
     }
-    pub fn AppendText(&mut self, node: D::Node) {
+    pub fn AppendText(&mut self, node: usize) {
         let (start, end) = self.TextBounds(node);
         let mask = if self.options.serialization == SerializationType::Xml {
             fmt::PCDATA
@@ -92,7 +89,7 @@ where
     /// data for select descendants); no substitute whitespace renderer lives here.
     pub fn AppendTextWithInlineStyle(
         &mut self,
-        node: D::Node,
+        node: usize,
         content: &[u16],
         inline_style: Option<&[u16]>,
         preserves_breaks: bool,
@@ -121,7 +118,7 @@ where
             fmt::Append(&mut self.result, "</span>");
         }
     }
-    pub fn ElementMarkup(&self, node: D::Node, inline_style: Option<Option<&[u16]>>) -> Vec<u16> {
+    pub fn ElementMarkup(&self, node: usize, inline_style: Option<Option<&[u16]>>) -> Vec<u16> {
         let mut out = vec![60];
         out.extend(self.document.QualifiedName(node));
         for index in 0..self.document.AttributeCount(node) {
@@ -180,7 +177,7 @@ where
             );
         }
         if super::markup_accumulator::ShouldSelfClose(
-            self.document,
+            &self.document,
             node,
             self.options.serialization,
         ) {
@@ -192,15 +189,15 @@ where
         out.push(62);
         out
     }
-    pub fn AppendElement(&mut self, node: D::Node) {
+    pub fn AppendElement(&mut self, node: usize) {
         self.result.extend(self.ElementMarkup(node, None));
     }
-    pub fn AppendElementWithInlineStyle(&mut self, node: D::Node, style: Option<&[u16]>) {
+    pub fn AppendElementWithInlineStyle(&mut self, node: usize, style: Option<&[u16]>) {
         self.result.extend(self.ElementMarkup(node, Some(style)));
     }
-    pub fn AppendEndTag(&mut self, node: D::Node) {
+    pub fn AppendEndTag(&mut self, node: usize) {
         if super::markup_accumulator::ShouldSelfClose(
-            self.document,
+            &self.document,
             node,
             self.options.serialization,
         ) || self.document.ChildCount(node) == 0 && self.document.IsHTMLVoidElement(node)
@@ -211,9 +208,9 @@ where
         self.result.extend(self.document.QualifiedName(node));
         self.result.push(62);
     }
-    pub fn AppendStartMarkup(&mut self, node: D::Node) {
+    pub fn AppendStartMarkup(&mut self, node: usize) {
         super::markup_accumulator::AppendNonElement(
-            self.document,
+            &self.document,
             node,
             self.options.serialization,
             &mut self.result,

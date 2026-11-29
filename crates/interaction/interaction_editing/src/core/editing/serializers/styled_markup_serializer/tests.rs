@@ -1,131 +1,42 @@
 use super::super::{
-    markup_accumulator::MarkupAttribute,
-    markup_formatter::{self as fmt, ResolveUrls, SerializationType},
+    markup_formatter::{self as fmt, SerializationType},
     styled_markup_accumulator::ConvertHtmlTextToInterchangeFormat,
 };
 use super::*;
-struct Node {
-    tag: &'static str,
-    text: Vec<u16>,
-    parent: Option<usize>,
-    children: Vec<usize>,
+/// `<div><b>hello</b><i>world</i></div>` in a live HTML Document; `nodes`
+/// names div, b, "hello", i, "world" in tree order.
+struct Document {
+    owner: dom::DOM,
+    nodes: [usize; 5],
 }
-struct Document(Vec<Node>);
 impl Document {
     fn InlineSiblings() -> Self {
-        Self(vec![
-            Node {
-                tag: "div",
-                text: vec![],
-                parent: None,
-                children: vec![1, 3],
-            },
-            Node {
-                tag: "b",
-                text: vec![],
-                parent: Some(0),
-                children: vec![2],
-            },
-            Node {
-                tag: "",
-                text: "hello".encode_utf16().collect(),
-                parent: Some(1),
-                children: vec![],
-            },
-            Node {
-                tag: "i",
-                text: vec![],
-                parent: Some(0),
-                children: vec![4],
-            },
-            Node {
-                tag: "",
-                text: "world".encode_utf16().collect(),
-                parent: Some(3),
-                children: vec![],
-            },
-        ])
-    }
-}
-impl MarkupDocument for Document {
-    type Node = usize;
-    fn SerializationType(&self) -> SerializationType {
-        SerializationType::Html
-    }
-    fn ElementNamespace(&self, _: usize) -> &[u16] {
-        &[]
-    }
-    fn IsHTMLElement(&self, n: usize) -> bool {
-        !self.0[n].tag.is_empty()
-    }
-    fn IsCDATASection(&self, _: usize) -> bool {
-        false
-    }
-    fn DocumentTypeIdentifiers(&self, _: usize) -> (&[u16], &[u16]) {
-        (&[], &[])
-    }
-    fn XMLDeclaration(&self) -> Option<(&[u16], &[u16], Option<bool>)> {
-        None
-    }
-    fn Kind(&self, n: usize) -> MarkupNodeKind {
-        if self.0[n].tag.is_empty() {
-            MarkupNodeKind::Text
-        } else {
-            MarkupNodeKind::Element
+        let mut owner = dom::DOM::new();
+        let document = owner.GetDocumentMut();
+        let mut element =
+            |tag: &str| document.CreateElement(dom::DOMNamespace::kHTML, tag.into(), Vec::new());
+        let (div, b, i) = (element("div"), element("b"), element("i"));
+        let hello = document.CreateText("hello".into());
+        let world = document.CreateText("world".into());
+        document.AppendChild(div, b);
+        document.AppendChild(b, hello);
+        document.AppendChild(div, i);
+        document.AppendChild(i, world);
+        Self {
+            owner,
+            nodes: [div, b, hello, i, world],
         }
-    }
-    fn QualifiedName(&self, n: usize) -> Vec<u16> {
-        self.0[n].tag.encode_utf16().collect()
-    }
-    fn Data(&self, n: usize) -> &[u16] {
-        &self.0[n].text
-    }
-    fn ChildCount(&self, n: usize) -> usize {
-        self.0[n].children.len()
-    }
-    fn ChildAt(&self, n: usize, i: usize) -> usize {
-        self.0[n].children[i]
-    }
-    fn TemplateContents(&self, _: usize) -> Option<usize> {
-        None
-    }
-    fn IsHTMLVoidElement(&self, _: usize) -> bool {
-        false
-    }
-    fn TextIsRaw(&self, _: usize) -> bool {
-        false
-    }
-    fn AttributeCount(&self, _: usize) -> usize {
-        0
-    }
-    fn Attribute(&self, _: usize, _: usize) -> MarkupAttribute<'_> {
-        unreachable!()
-    }
-    fn ResolvedAttributeValue(&self, _: usize, _: usize, _: ResolveUrls) -> Option<Vec<u16>> {
-        None
-    }
-    fn ElementIsValue(&self, _: usize) -> Option<&[u16]> {
-        None
     }
 }
 impl StyledMarkupDocument for Document {
     type Style = Vec<u16>;
-    fn Parent(&self, n: usize, _: MarkupTree) -> Option<usize> {
-        self.0[n].parent
-    }
-    fn FirstChild(&self, n: usize, _: MarkupTree) -> Option<usize> {
-        self.0[n].children.first().copied()
-    }
-    fn NextSibling(&self, n: usize, _: MarkupTree) -> Option<usize> {
-        let siblings = &self.0[self.0[n].parent?].children;
-        siblings
-            .get(siblings.iter().position(|v| *v == n)? + 1)
-            .copied()
+    fn GetDocument(&self) -> &dom::Document {
+        self.owner.GetDocument()
     }
     fn Facts(&self, n: usize) -> SerializationNodeFacts {
         SerializationNodeFacts {
             has_layout_object: true,
-            is_html_element: !self.0[n].tag.is_empty(),
+            is_html_element: MarkupDocument(self.GetDocument()).IsHTMLElement(n),
             selectable: true,
             ..Default::default()
         }
@@ -137,7 +48,7 @@ impl StyledMarkupDocument for Document {
         end: usize,
         _: bool,
     ) -> Result<Vec<u16>, SerializationError> {
-        Ok(self.Data(n)[start..end].to_vec())
+        Ok(MarkupDocument(self.GetDocument()).Data(n)[start..end].to_vec())
     }
     fn WrappingStyle(&self, _: usize, _: bool) -> Result<Option<Self::Style>, SerializationError> {
         Ok(None)
@@ -197,7 +108,7 @@ fn PartialRangeRetainsNestedFormattingAndClosesOpenedAncestors() {
     let d = Document::InlineSiblings();
     let markup = CreateMarkup(
         &d,
-        Range(2, 4, 3, None),
+        Range(d.nodes[2], d.nodes[4], 3, None),
         MarkupTree::DOM,
         CreateMarkupOptions::default(),
     )
@@ -208,7 +119,7 @@ fn PartialRangeRetainsNestedFormattingAndClosesOpenedAncestors() {
     );
     let markup = CreateMarkup(
         &d,
-        Range(2, 2, 4, Some(3)),
+        Range(d.nodes[2], d.nodes[2], 4, Some(d.nodes[3])),
         MarkupTree::DOM,
         CreateMarkupOptions::default(),
     )

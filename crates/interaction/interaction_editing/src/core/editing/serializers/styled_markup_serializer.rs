@@ -5,7 +5,7 @@ use super::{
     markup_accumulator::{MarkupDocument, MarkupNodeKind},
     styled_markup_accumulator::{CreateMarkupOptions, StyledMarkupAccumulator, TextOffset},
 };
-use std::{collections::HashMap, hash::Hash};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MarkupTree {
@@ -44,30 +44,29 @@ pub struct MarkupRange<N> {
     pub first_node_after_start_newline: Option<N>,
     pub only_interchange_newline: bool,
 }
-pub trait StyledMarkupDocument: MarkupDocument
-where
-    Self::Node: Eq + Hash,
-{
+/// StyledMarkupSerializer's layout and style reads for the nodes of
+/// `GetDocument()`. DOM and flat-tree traversal read that Document directly
+/// (`MarkupDocument`); only rendered text, LayoutObject facts and the Style
+/// owner's EditingStyle algebra stay behind this interface.
+pub trait StyledMarkupDocument {
     type Style: Clone;
-    fn Parent(&self, node: Self::Node, tree: MarkupTree) -> Option<Self::Node>;
-    fn FirstChild(&self, node: Self::Node, tree: MarkupTree) -> Option<Self::Node>;
-    fn NextSibling(&self, node: Self::Node, tree: MarkupTree) -> Option<Self::Node>;
-    fn Facts(&self, node: Self::Node) -> SerializationNodeFacts;
+    fn GetDocument(&self) -> &dom::Document;
+    fn Facts(&self, node: usize) -> SerializationNodeFacts;
     fn RenderedText(
         &self,
-        node: Self::Node,
+        node: usize,
         start: usize,
         end: usize,
         ignore_css_text_transforms: bool,
     ) -> Result<Vec<u16>, SerializationError>;
     fn WrappingStyle(
         &self,
-        parent: Self::Node,
+        parent: usize,
         annotate: bool,
     ) -> Result<Option<Self::Style>, SerializationError>;
     fn InlineStyle(
         &self,
-        node: Self::Node,
+        node: usize,
         wrapping: Option<&Self::Style>,
         annotate: bool,
         sanitize: bool,
@@ -79,40 +78,64 @@ where
         wrapping: &Self::Style,
         sanitize: bool,
     ) -> Result<Self::Style, SerializationError>;
-    fn FullySelectedRootStyle(&self, node: Self::Node) -> Result<Self::Style, SerializationError>;
+    fn FullySelectedRootStyle(&self, node: usize) -> Result<Self::Style, SerializationError>;
     fn StyleText<'a>(&self, style: &'a Self::Style) -> &'a [u16];
 }
 
-fn Tag<D: MarkupDocument>(document: &D, node: D::Node, name: &str) -> bool {
+fn Tag(document: &MarkupDocument<'_>, node: usize, name: &str) -> bool {
     document.Kind(node) == MarkupNodeKind::Element
         && document
             .QualifiedName(node)
             .into_iter()
             .eq(name.encode_utf16())
 }
-fn TablePart<D: MarkupDocument>(d: &D, n: D::Node) -> bool {
+/// StyledMarkupTraverser<Strategy>: EditingStrategy walks NodeTraversal and
+/// EditingInFlatTreeStrategy walks FlatTreeTraversal of the same Document.
+impl MarkupDocument<'_> {
+    pub fn Parent(&self, node: usize, tree: MarkupTree) -> Option<usize> {
+        match tree {
+            MarkupTree::DOM => self.0.Node(node).Parent(),
+            MarkupTree::Flat => self.0.FlatTreeParent(node),
+        }
+    }
+    fn ChildAtInTree(&self, node: usize, index: usize, tree: MarkupTree) -> Option<usize> {
+        match tree {
+            MarkupTree::DOM => self.0.Node(node).Children().get(index).copied(),
+            MarkupTree::Flat => self.0.FlatTreeChildren(node).get(index).copied(),
+        }
+    }
+    pub fn FirstChild(&self, node: usize, tree: MarkupTree) -> Option<usize> {
+        self.ChildAtInTree(node, 0, tree)
+    }
+    pub fn NextSibling(&self, node: usize, tree: MarkupTree) -> Option<usize> {
+        let parent = self.Parent(node, tree)?;
+        let index = match tree {
+            MarkupTree::DOM => self.0.Node(parent).Children().iter().position(|c| *c == node),
+            MarkupTree::Flat => self.0.FlatTreeChildren(parent).iter().position(|c| *c == node),
+        }?;
+        self.ChildAtInTree(parent, index + 1, tree)
+    }
+}
+fn TablePart(d: &MarkupDocument<'_>, n: usize) -> bool {
     [
         "tbody", "tfoot", "thead", "tr", "td", "th", "caption", "colgroup",
     ]
     .iter()
     .any(|name| Tag(d, n, name))
 }
-fn Presentational<D: MarkupDocument>(d: &D, n: D::Node) -> bool {
+fn Presentational(d: &MarkupDocument<'_>, n: usize) -> bool {
     [
         "b", "strong", "i", "em", "u", "s", "strike", "sub", "sup", "font", "tt", "big", "small",
     ]
     .iter()
     .any(|name| Tag(d, n, name))
 }
-fn Descendant<D: StyledMarkupDocument>(
-    d: &D,
-    mut n: D::Node,
-    ancestor: D::Node,
+fn Descendant(
+    d: &MarkupDocument<'_>,
+    mut n: usize,
+    ancestor: usize,
     tree: MarkupTree,
-) -> bool
-where
-    D::Node: Eq + Hash,
-{
+) -> bool {
     while let Some(parent) = d.Parent(n, tree) {
         if parent == ancestor {
             return true;
@@ -121,14 +144,11 @@ where
     }
     false
 }
-fn NextSkippingChildren<D: StyledMarkupDocument>(
-    d: &D,
-    mut n: D::Node,
+fn NextSkippingChildren(
+    d: &MarkupDocument<'_>,
+    mut n: usize,
     tree: MarkupTree,
-) -> Option<D::Node>
-where
-    D::Node: Eq + Hash,
-{
+) -> Option<usize> {
     loop {
         if let Some(next) = d.NextSibling(n, tree) {
             return Some(next);
@@ -136,22 +156,16 @@ where
         n = d.Parent(n, tree)?;
     }
 }
-fn Next<D: StyledMarkupDocument>(d: &D, n: D::Node, tree: MarkupTree) -> Option<D::Node>
-where
-    D::Node: Eq + Hash,
-{
+fn Next(d: &MarkupDocument<'_>, n: usize, tree: MarkupTree) -> Option<usize> {
     d.FirstChild(n, tree)
         .or_else(|| NextSkippingChildren(d, n, tree))
 }
-fn AncestorTag<D: StyledMarkupDocument>(
-    d: &D,
-    mut n: D::Node,
+fn AncestorTag(
+    d: &MarkupDocument<'_>,
+    mut n: usize,
     names: &[&str],
     tree: MarkupTree,
-) -> Option<D::Node>
-where
-    D::Node: Eq + Hash,
-{
+) -> Option<usize> {
     while let Some(parent) = d.Parent(n, tree) {
         if names.iter().any(|name| Tag(d, parent, name)) {
             return Some(parent);
@@ -160,27 +174,22 @@ where
     }
     None
 }
-struct Traverser<'a, D: StyledMarkupDocument>
-where
-    D::Node: Eq + Hash,
-{
+struct Traverser<'a, D: StyledMarkupDocument> {
     document: &'a D,
-    accumulator: StyledMarkupAccumulator<'a, D>,
-    last_closed: Option<D::Node>,
+    markup: MarkupDocument<'a>,
+    accumulator: StyledMarkupAccumulator<'a>,
+    last_closed: Option<usize>,
     wrapping_style: Option<D::Style>,
     tree: MarkupTree,
     emitting: bool,
 }
-impl<'a, D: StyledMarkupDocument> Traverser<'a, D>
-where
-    D::Node: Eq + Hash,
-{
-    fn ApplyWrappingStyle(&self, node: D::Node) -> bool {
+impl<'a, D: StyledMarkupDocument> Traverser<'a, D> {
+    fn ApplyWrappingStyle(&self, node: usize) -> bool {
         self.last_closed.is_some_and(|last| {
-            self.document.Parent(last, self.tree) == self.document.Parent(node, self.tree)
+            self.markup.Parent(last, self.tree) == self.markup.Parent(node, self.tree)
         }) && self.wrapping_style.is_some()
     }
-    fn NeedsInlineStyle(&self, node: D::Node) -> bool {
+    fn NeedsInlineStyle(&self, node: usize) -> bool {
         let facts = self.document.Facts(node);
         facts.is_html_element
             && (self.accumulator.options.annotate_for_interchange
@@ -188,7 +197,7 @@ where
     }
     fn InlineStyle(
         &self,
-        node: D::Node,
+        node: usize,
         remove_float: bool,
     ) -> Result<D::Style, SerializationError> {
         let options = self.accumulator.options;
@@ -205,11 +214,11 @@ where
             remove_float,
         )
     }
-    fn WrapWithNode(&mut self, node: D::Node) -> Result<(), SerializationError> {
+    fn WrapWithNode(&mut self, node: usize) -> Result<(), SerializationError> {
         if !self.emitting {
             return Ok(());
         }
-        if self.document.Kind(node) != MarkupNodeKind::Element {
+        if self.markup.Kind(node) != MarkupNodeKind::Element {
             return Ok(());
         }
         let style = if self.ApplyWrappingStyle(node) || self.NeedsInlineStyle(node) {
@@ -225,22 +234,22 @@ where
         self.accumulator.AppendEndTag(node);
         Ok(())
     }
-    fn AppendStartMarkup(&mut self, node: D::Node) -> Result<(), SerializationError> {
+    fn AppendStartMarkup(&mut self, node: usize) -> Result<(), SerializationError> {
         if !self.emitting {
             return Ok(());
         }
-        match self.document.Kind(node) {
+        match self.markup.Kind(node) {
             MarkupNodeKind::Text => {
                 // CDATASection is a native Text subclass with a distinct
                 // node type in source StyledMarkupTraverser.cc:588–632.
-                if self.document.IsCDATASection(node) {
+                if self.markup.IsCDATASection(node) {
                     self.accumulator.AppendStartMarkup(node);
                     return Ok(());
                 }
                 if self
-                    .document
+                    .markup
                     .Parent(node, MarkupTree::DOM)
-                    .is_some_and(|p| Tag(self.document, p, "textarea"))
+                    .is_some_and(|p| Tag(&self.markup, p, "textarea"))
                 {
                     self.accumulator.AppendText(node);
                     return Ok(());
@@ -255,9 +264,9 @@ where
                 };
                 let (start, end) = self.accumulator.TextBounds(node);
                 let text = if !self.accumulator.options.annotate_for_interchange
-                    || AncestorTag(self.document, node, &["select"], MarkupTree::DOM).is_some()
+                    || AncestorTag(&self.markup, node, &["select"], MarkupTree::DOM).is_some()
                 {
-                    self.document.Data(node)[start..end].to_vec()
+                    self.markup.Data(node)[start..end].to_vec()
                 } else {
                     self.document.RenderedText(
                         node,
@@ -289,16 +298,16 @@ where
         }
         Ok(())
     }
-    fn AppendEndMarkup(&mut self, node: D::Node) {
-        if self.emitting && self.document.Kind(node) == MarkupNodeKind::Element {
+    fn AppendEndMarkup(&mut self, node: usize) {
+        if self.emitting && self.markup.Kind(node) == MarkupNodeKind::Element {
             self.accumulator.AppendEndTag(node);
         }
     }
-    fn ContainsOnlyBR(&self, node: D::Node) -> bool {
-        self.document.ChildCount(node) == 1
-            && Tag(self.document, self.document.ChildAt(node, 0), "br")
+    fn ContainsOnlyBR(&self, node: usize) -> bool {
+        self.markup.ChildCount(node) == 1
+            && Tag(&self.markup, self.markup.ChildAt(node, 0), "br")
     }
-    fn HasSelectableDescendants(&self, node: D::Node, cache: &mut HashMap<D::Node, bool>) -> bool {
+    fn HasSelectableDescendants(&self, node: usize, cache: &mut HashMap<usize, bool>) -> bool {
         let facts = self.document.Facts(node);
         if !facts.has_layout_object || facts.selectable {
             return true;
@@ -306,22 +315,22 @@ where
         if let Some(result) = cache.get(&node) {
             return *result;
         }
-        let mut child = self.document.FirstChild(node, self.tree);
+        let mut child = self.markup.FirstChild(node, self.tree);
         while let Some(n) = child {
             if self.HasSelectableDescendants(n, cache) {
                 cache.insert(node, true);
                 return true;
             }
-            child = self.document.NextSibling(n, self.tree);
+            child = self.markup.NextSibling(n, self.tree);
         }
         cache.insert(node, false);
         false
     }
     fn Traverse(
         &mut self,
-        start: Option<D::Node>,
-        past_end: Option<D::Node>,
-    ) -> Result<Option<D::Node>, SerializationError> {
+        start: Option<usize>,
+        past_end: Option<usize>,
+    ) -> Result<Option<usize>, SerializationError> {
         let mut ancestors_to_close = Vec::new();
         let mut has_selectable_descendants = HashMap::new();
         let mut current = start;
@@ -335,8 +344,8 @@ where
                 self.wrapping_style = if self.emitting {
                     match self
                         .last_closed
-                        .and_then(|n| self.document.Parent(n, MarkupTree::DOM))
-                        .filter(|n| self.document.Kind(*n) == MarkupNodeKind::Element)
+                        .and_then(|n| self.markup.Parent(n, MarkupTree::DOM))
+                        .filter(|n| self.markup.Kind(*n) == MarkupNodeKind::Element)
                     {
                         Some(parent) => self.document.WrappingStyle(
                             parent,
@@ -349,19 +358,19 @@ where
                 };
                 last_closed = self.Traverse(
                     Some(node),
-                    NextSkippingChildren(self.document, node, MarkupTree::DOM),
+                    NextSkippingChildren(&self.markup, node, MarkupTree::DOM),
                 )?;
                 self.tree = old_tree;
                 self.wrapping_style = old_wrapping;
-                next = NextSkippingChildren(self.document, node, self.tree);
+                next = NextSkippingChildren(&self.markup, node, self.tree);
             } else {
-                next = Next(self.document, node, self.tree);
+                next = Next(&self.markup, node, self.tree);
                 let facts = self.document.Facts(node);
                 if facts.enclosing_block
                     && facts.can_have_children_for_editing
                     && next == past_end
                     && !self.ContainsOnlyBR(node)
-                    && !TablePart(self.document, node)
+                    && !TablePart(&self.markup, node)
                 {
                     current = next;
                     continue;
@@ -371,12 +380,12 @@ where
                     && !facts.selectable
                     && !self.HasSelectableDescendants(node, &mut has_selectable_descendants);
                 let unrendered = facts.display_contents
-                    || AncestorTag(self.document, node, &["select"], MarkupTree::DOM).is_some()
+                    || AncestorTag(&self.markup, node, &["select"], MarkupTree::DOM).is_some()
                     || self.accumulator.options.for_markup_sanitization
-                        && Tag(self.document, node, "iframe");
+                        && Tag(&self.markup, node, "iframe");
                 if (facts.has_layout_object || unrendered) && !skip {
                     self.AppendStartMarkup(node)?;
-                    if self.document.FirstChild(node, self.tree).is_some() {
+                    if self.markup.FirstChild(node, self.tree).is_some() {
                         if next == past_end && self.ContainsOnlyBR(node) {
                             let br = next.ok_or(SerializationError::InvalidRange)?;
                             self.AppendStartMarkup(br)?;
@@ -392,19 +401,19 @@ where
                         last_closed = Some(node);
                     }
                 } else {
-                    next = NextSkippingChildren(self.document, node, self.tree);
-                    if past_end.is_some_and(|end| Descendant(self.document, end, node, self.tree)) {
+                    next = NextSkippingChildren(&self.markup, node, self.tree);
+                    if past_end.is_some_and(|end| Descendant(&self.markup, end, node, self.tree)) {
                         next = past_end;
                     }
                 }
             }
-            if self.document.NextSibling(node, self.tree).is_some() && next != past_end {
+            if self.markup.NextSibling(node, self.tree).is_some() && next != past_end {
                 current = next;
                 continue;
             }
             while let Some(&ancestor) = ancestors_to_close.last() {
                 if next.is_some_and(|n| {
-                    Some(n) != past_end && Descendant(self.document, n, ancestor, self.tree)
+                    Some(n) != past_end && Descendant(&self.markup, n, ancestor, self.tree)
                 }) {
                     break;
                 }
@@ -412,18 +421,18 @@ where
                 last_closed = Some(ancestor);
                 ancestors_to_close.pop();
             }
-            let next_parent = next.and_then(|n| self.document.Parent(n, self.tree));
+            let next_parent = next.and_then(|n| self.markup.Parent(n, self.tree));
             if next != past_end && Some(node) != next_parent {
                 let last = last_closed
-                    .filter(|last| Descendant(self.document, node, *last, self.tree))
+                    .filter(|last| Descendant(&self.markup, node, *last, self.tree))
                     .unwrap_or(node);
-                let mut parent = self.document.Parent(last, self.tree);
+                let mut parent = self.markup.Parent(last, self.tree);
                 while let Some(n) = parent.filter(|n| Some(*n) != next_parent) {
                     if self.document.Facts(n).has_layout_object {
                         self.WrapWithNode(n)?;
                         last_closed = Some(n);
                     }
-                    parent = self.document.Parent(n, self.tree);
+                    parent = self.markup.Parent(n, self.tree);
                 }
             }
             current = next;
@@ -438,15 +447,13 @@ where
 
 pub fn CreateMarkup<D: StyledMarkupDocument>(
     document: &D,
-    range: MarkupRange<D::Node>,
+    range: MarkupRange<usize>,
     tree: MarkupTree,
     options: CreateMarkupOptions,
-) -> Result<Vec<u16>, SerializationError>
-where
-    D::Node: Eq + Hash,
-{
+) -> Result<Vec<u16>, SerializationError> {
+    let markup = MarkupDocument(document.GetDocument());
     let mut first = range.first_node;
-    let mut accumulator = StyledMarkupAccumulator::new(document, range.start, range.end, options);
+    let mut accumulator = StyledMarkupAccumulator::new(markup, range.start, range.end, options);
     if options.annotate_for_interchange && range.interchange_newline_at_start {
         accumulator.AppendInterchangeNewline();
         if range.only_interchange_newline {
@@ -464,8 +471,9 @@ where
         // text/style/raster work or markup allocation.
         let mut dry = Traverser {
             document,
+            markup,
             accumulator: StyledMarkupAccumulator::new(
-                document,
+                markup,
                 None,
                 None,
                 CreateMarkupOptions::default(),
@@ -477,25 +485,25 @@ where
         };
         last_closed = dry.Traverse(first, range.past_end)?;
         if let Some(last) = last_closed {
-            if document.Kind(last) == MarkupNodeKind::Text {
-                if let Some(parent) = document
+            if markup.Kind(last) == MarkupNodeKind::Text {
+                if let Some(parent) = markup
                     .Parent(last, tree)
-                    .filter(|p| Presentational(document, *p))
+                    .filter(|p| Presentational(&markup, *p))
                 {
                     last_closed = Some(parent);
                     append_parent = true;
                 }
-            } else if TablePart(document, last) {
-                if let Some(table) = AncestorTag(document, last, &["table"], tree) {
+            } else if TablePart(&markup, last) {
+                if let Some(table) = AncestorTag(&markup, last, &["table"], tree) {
                     last_closed = Some(table);
                     append_parent = true;
                 }
             } else if ["li", "dt", "dd"]
                 .iter()
-                .any(|tag| Tag(document, last, tag))
+                .any(|tag| Tag(&markup, last, tag))
             {
                 if let Some(list) =
-                    AncestorTag(document, last, &["ul", "ol", "dl"], MarkupTree::DOM)
+                    AncestorTag(&markup, last, &["ul", "ol", "dl"], MarkupTree::DOM)
                 {
                     last_closed = Some(list);
                     append_parent = true;
@@ -504,14 +512,15 @@ where
         }
     }
     let wrapping_style = match last_closed
-        .and_then(|n| document.Parent(n, tree))
-        .filter(|n| document.Kind(*n) == MarkupNodeKind::Element)
+        .and_then(|n| markup.Parent(n, tree))
+        .filter(|n| markup.Kind(*n) == MarkupNodeKind::Element)
     {
         Some(parent) => document.WrappingStyle(parent, options.annotate_for_interchange)?,
         None => None,
     };
     let mut traverser = Traverser {
         document,
+        markup,
         accumulator,
         last_closed,
         wrapping_style,
@@ -520,9 +529,9 @@ where
     };
     let closed = traverser.Traverse(first, range.past_end)?;
     if let (Some(highest), Some(last)) = (range.highest_node_to_serialize, closed) {
-        let mut ancestor = document.Parent(last, tree);
+        let mut ancestor = markup.Parent(last, tree);
         while let Some(node) = ancestor {
-            if !Tag(document, node, "mtr") {
+            if !Tag(&markup, node, "mtr") {
                 if Some(node) == range.fully_selected_root && !options.convert_blocks_to_inlines {
                     let style = document.FullySelectedRootStyle(node)?;
                     traverser
@@ -535,14 +544,14 @@ where
             if node == highest {
                 break;
             }
-            ancestor = document.Parent(node, tree);
+            ancestor = markup.Parent(node, tree);
         }
     } else if append_parent {
         if let Some(node) = last_closed {
             traverser.WrapWithNode(node)?;
         }
     }
-    if !closed.is_some_and(|n| Tag(document, n, "br"))
+    if !closed.is_some_and(|n| Tag(&markup, n, "br"))
         && options.annotate_for_interchange
         && range.interchange_newline_at_end
     {

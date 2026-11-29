@@ -5,6 +5,7 @@ use super::*;
 use interaction_editing::core::editing::{
     position_iterator::PositionIterator,
     selection_adjuster::{self, WordInclusion},
+    selection_focus,
     text_granularity::TextGranularity,
     visible_selection,
 };
@@ -369,9 +370,6 @@ struct MouseSelectionFocus<'a> {
 impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
     for MouseSelectionFocus<'_>
 {
-    type Node = u64;
-    type Scope = u64;
-    type Position = Position<u64>;
     fn VisibleFlatSelection(
         &self,
     ) -> Option<
@@ -397,102 +395,28 @@ impl interaction_editing::core::editing::selection_focus::SelectionFocusDOM
     fn FocusedElement(&self) -> Option<u64> {
         self.focused
     }
+    fn GetDocument(&self) -> &dom::Document {
+        selection_focus::SelectionFocusDOM::GetDocument(&self.caret)
+    }
     fn UpdateStyleAndLayoutForSelection(&self) {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::UpdateStyleAndLayoutForSelection(&self.caret)
+        selection_focus::SelectionFocusDOM::UpdateStyleAndLayoutForSelection(&self.caret)
     }
-    fn ContainerNode(&self, position: &Self::Position) -> Option<Self::Node> {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::ContainerNode(
-            &self.caret,
-            position,
-        )
-    }
-    fn DocumentElement(&self) -> Option<Self::Node> {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::DocumentElement(
-            &self.caret,
-        )
-    }
-    fn IsScrollControlOrMarkerGroupPseudo(&self, node: Self::Node) -> bool {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::IsScrollControlOrMarkerGroupPseudo(&self.caret ,node)
-    }
-    fn IsTextControl(&self, node: Self::Node) -> bool {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::IsTextControl(
-            &self.caret,
-            node,
-        )
-    }
-    fn ContainsIncludingHostElements(&self, ancestor: Self::Node, node: Self::Node) -> bool {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::ContainsIncludingHostElements(&self.caret ,ancestor,node)
-    }
-    fn FirstPositionInNode(&self, node: Self::Node) -> Self::Position {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::FirstPositionInNode(
-            &self.caret,
-            node,
-        )
-    }
-    fn ComparePositions(
-        &self,
-        first: &Self::Position,
-        second: &Self::Position,
-    ) -> Option<Ordering> {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::ComparePositions(
-            &self.caret,
-            first,
-            second,
-        )
+    fn IsScrollControlOrMarkerGroupPseudo(&self, node: u64) -> bool {
+        selection_focus::SelectionFocusDOM::IsScrollControlOrMarkerGroupPseudo(&self.caret, node)
     }
     fn SelectionAndFocusedVisiblePositionMatchEnabled(&self) -> bool {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::SelectionAndFocusedVisiblePositionMatchEnabled(&self.caret)
-    }
-    fn IsFocusable(&self, node: Self::Node) -> bool {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::IsFocusable(
+        selection_focus::SelectionFocusDOM::SelectionAndFocusedVisiblePositionMatchEnabled(
             &self.caret,
-            node,
         )
     }
-    fn IsEditable(&self, node: Self::Node) -> bool {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::IsEditable(
-            &self.caret,
-            node,
-        )
+    fn IsFocusable(&self, node: u64) -> bool {
+        selection_focus::SelectionFocusDOM::IsFocusable(&self.caret, node)
     }
-    fn VisiblePositionDeepEquivalent(&self, position: &Self::Position) -> Option<Self::Position> {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::VisiblePositionDeepEquivalent(&self.caret ,position)
+    fn VisiblePositionDeepEquivalent(&self, position: &Position<u64>) -> Option<Position<u64>> {
+        selection_focus::SelectionFocusDOM::VisiblePositionDeepEquivalent(&self.caret, position)
     }
-    fn TreeScope(&self, node: Self::Node) -> Self::Scope {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::TreeScope(
-            &self.caret,
-            node,
-        )
-    }
-    fn IsElement(&self, node: Self::Node) -> bool {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::IsElement(
-            &self.caret,
-            node,
-        )
-    }
-    fn DelegatesFocus(&self, node: Self::Node) -> bool {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::DelegatesFocus(
-            &self.caret,
-            node,
-        )
-    }
-    fn GetFocusableArea(&self, node: Self::Node) -> Option<Self::Node> {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::GetFocusableArea(
-            &self.caret,
-            node,
-        )
-    }
-    fn ParentIsShadowRoot(&self, node: Self::Node) -> bool {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::ParentIsShadowRoot(
-            &self.caret,
-            node,
-        )
-    }
-    fn FlatTreeParent(&self, node: Self::Node) -> Option<Self::Node> {
-        interaction_editing::core::editing::selection_focus::SelectionFocusDOM::FlatTreeParent(
-            &self.caret,
-            node,
-        )
+    fn GetFocusableArea(&self, node: u64) -> Option<u64> {
+        selection_focus::SelectionFocusDOM::GetFocusableArea(&self.caret, node)
     }
 }
 
@@ -618,7 +542,6 @@ fn SelectionFocus(
     focused: Option<u64>,
 ) -> bool {
     let document = ctx.document;
-    use interaction_editing::core::editing::selection_focus;
     selection.is_some_and(|selection| {
         let fallback = focused
             .or_else(|| document.DocumentElement().map(|i| document.Node(i).Id()))

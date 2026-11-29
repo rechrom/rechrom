@@ -82,10 +82,10 @@ impl NamespaceState {
             fmt::AppendAttributeWithType(out, &Units("xmlns"), prefix, ns, SerializationType::Xml);
         }
     }
-    pub fn AppendElement<D: MarkupDocument>(
+    pub fn AppendElement(
         &mut self,
-        document: &D,
-        node: D::Node,
+        document: &MarkupDocument<'_>,
+        node: usize,
         resolve: ResolveUrls,
         out: &mut Vec<u16>,
     ) -> Vec<u16> {

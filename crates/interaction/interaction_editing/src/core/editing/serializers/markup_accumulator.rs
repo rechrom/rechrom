@@ -1,6 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! markup_accumulator.h:55–167; markup_accumulator.cc:93–630,702–785. The adapter borrows
-//! canonical node/attribute storage; traversal never creates another DOM tree.
+//! markup_accumulator.h:55–167; markup_accumulator.cc:93–630,702–785. Serialization borrows
+//! the live Document's node/attribute storage; it never creates another DOM tree.
 use super::markup_formatter::{self as fmt, ResolveUrls, SerializationType};
 mod markup_namespace;
 use markup_namespace::NamespaceState;
@@ -20,37 +20,171 @@ pub struct MarkupAttribute<'a> {
     pub namespace: &'a [u16],
     pub value: &'a [u16],
 }
-pub trait MarkupDocument {
-    type Node: Copy;
-    fn Kind(&self, node: Self::Node) -> MarkupNodeKind;
-    fn QualifiedName(&self, node: Self::Node) -> Vec<u16>;
-    fn Data(&self, node: Self::Node) -> &[u16];
-    fn ChildCount(&self, node: Self::Node) -> usize;
-    fn ChildAt(&self, node: Self::Node, index: usize) -> Self::Node;
-    fn TemplateContents(&self, node: Self::Node) -> Option<Self::Node>;
-    fn IsHTMLVoidElement(&self, node: Self::Node) -> bool;
-    fn TextIsRaw(&self, node: Self::Node) -> bool;
-    fn AttributeCount(&self, node: Self::Node) -> usize;
-    fn Attribute(&self, node: Self::Node, index: usize) -> MarkupAttribute<'_>;
-    fn ResolvedAttributeValue(
+/// Blink's MarkupAccumulator serializes `Node*` of the live Document: this is
+/// that Document, borrowed for one serialization. Nodes are its arena indices;
+/// traversal never creates another DOM tree.
+#[derive(Clone, Copy)]
+pub struct MarkupDocument<'a>(pub &'a dom::Document);
+impl<'a> MarkupDocument<'a> {
+    pub fn GetDocument(&self) -> &'a dom::Document {
+        self.0
+    }
+    /// MarkupAccumulator::SerializationType: Document::IsHTMLDocument selects
+    /// HTML serialization, every other document class serializes as XML.
+    pub fn SerializationType(&self) -> SerializationType {
+        if self.0.DocumentType(self.0.Root()) == dom::persistent_document::DOMDocumentType::kHTML {
+            SerializationType::Html
+        } else {
+            SerializationType::Xml
+        }
+    }
+    pub fn ElementNamespace(&self, node: usize) -> &'a [u16] {
+        &self.0.Node(node).QualifiedNameUTF16().namespace_uri
+    }
+    pub fn IsHTMLElement(&self, node: usize) -> bool {
+        let node = self.0.Node(node);
+        node.Type() == dom::DOMNodeType::kElement && node.Namespace() == dom::DOMNamespace::kHTML
+    }
+    pub fn IsCDATASection(&self, node: usize) -> bool {
+        self.0.Node(node).IsCDATASection()
+    }
+    pub fn XMLDeclaration(&self) -> Option<(&'a [u16], &'a [u16], Option<bool>)> {
+        self.0
+            .XMLDeclaration()
+            .map(|d| (d.version.as_ref(), d.encoding.as_ref(), d.standalone))
+    }
+    pub fn DocumentTypeIdentifiers(&self, node: usize) -> (&'a [u16], &'a [u16]) {
+        let attributes = self.0.Node(node).AttributesUTF16();
+        (
+            attributes.first().map_or(&[], |a| a.value.as_ref()),
+            attributes.get(1).map_or(&[], |a| a.value.as_ref()),
+        )
+    }
+    pub fn Kind(&self, node: usize) -> MarkupNodeKind {
+        use dom::DOMNodeType as K;
+        match self.0.Node(node).Type() {
+            K::kElement => MarkupNodeKind::Element,
+            K::kText => MarkupNodeKind::Text,
+            K::kComment => MarkupNodeKind::Comment,
+            K::kDocument => MarkupNodeKind::Document,
+            K::kDocumentFragment => MarkupNodeKind::DocumentFragment,
+            K::kDocumentType => MarkupNodeKind::DocumentType,
+            K::kProcessingInstruction => MarkupNodeKind::ProcessingInstruction,
+        }
+    }
+    /// Element::TagQName().ToString() for elements, Node::nodeName otherwise.
+    pub fn QualifiedName(&self, node: usize) -> Vec<u16> {
+        let node = self.0.Node(node);
+        if node.Type() != dom::DOMNodeType::kElement {
+            return node.NameUTF16().to_vec();
+        }
+        let name = node.QualifiedNameUTF16();
+        let mut result = name.prefix.to_vec();
+        if !result.is_empty() {
+            result.push(58);
+        }
+        result.extend_from_slice(&name.local_name);
+        result
+    }
+    pub fn Data(&self, node: usize) -> &'a [u16] {
+        self.0.CharacterDataUTF16Slice(node)
+    }
+    pub fn ChildCount(&self, node: usize) -> usize {
+        self.0.Node(node).Children().len()
+    }
+    pub fn ChildAt(&self, node: usize, index: usize) -> usize {
+        self.0.Node(node).Children()[index]
+    }
+    pub fn TemplateContents(&self, node: usize) -> Option<usize> {
+        self.0.TemplateContents(node)
+    }
+    /// ElementCannotHaveEndTag, markup_accumulator.cc (HTML void elements).
+    pub fn IsHTMLVoidElement(&self, node: usize) -> bool {
+        let node = self.0.Node(node);
+        node.Namespace() == dom::DOMNamespace::kHTML
+            && matches!(
+                node.Name(),
+                "area"
+                    | "base"
+                    | "basefont"
+                    | "bgsound"
+                    | "br"
+                    | "col"
+                    | "embed"
+                    | "frame"
+                    | "hr"
+                    | "img"
+                    | "input"
+                    | "keygen"
+                    | "link"
+                    | "meta"
+                    | "param"
+                    | "source"
+                    | "track"
+                    | "wbr"
+            )
+    }
+    /// MarkupFormatter::EntityMaskForText: raw-text parents (script, style,
+    /// xmp, iframe, plaintext, noembed, noframes, scripting-enabled noscript).
+    pub fn TextIsRaw(&self, node: usize) -> bool {
+        self.0.Node(node).Parent().is_some_and(|parent| {
+            let parent = self.0.Node(parent);
+            parent.Namespace() == dom::DOMNamespace::kHTML
+                && (matches!(
+                    parent.Name(),
+                    "script" | "style" | "xmp" | "iframe" | "plaintext" | "noembed" | "noframes"
+                ) || parent.Name() == "noscript" && self.0.ScriptingEnabled())
+        })
+    }
+    pub fn AttributeCount(&self, node: usize) -> usize {
+        self.0.Node(node).AttributesUTF16().len()
+    }
+    pub fn Attribute(&self, node: usize, index: usize) -> MarkupAttribute<'a> {
+        let attribute = &self.0.Node(node).AttributesUTF16()[index];
+        MarkupAttribute {
+            prefix: &attribute.name.prefix,
+            local_name: &attribute.name.local_name,
+            namespace: &attribute.name.namespace_uri,
+            value: &attribute.value,
+        }
+    }
+    /// MarkupAccumulator::AppendAttribute's ResolveURLs branch: Element::
+    /// IsURLAttribute values are completed against the document base URL.
+    pub fn ResolvedAttributeValue(
         &self,
-        node: Self::Node,
+        node: usize,
         index: usize,
         resolve: ResolveUrls,
-    ) -> Option<Vec<u16>>;
-    fn ElementIsValue(&self, node: Self::Node) -> Option<&[u16]>;
-    fn SerializationType(&self) -> SerializationType;
-    fn ElementNamespace(&self, node: Self::Node) -> &[u16];
-    fn IsHTMLElement(&self, node: Self::Node) -> bool;
-    fn IsCDATASection(&self, node: Self::Node) -> bool;
-    fn DocumentTypeIdentifiers(&self, node: Self::Node) -> (&[u16], &[u16]);
-    fn XMLDeclaration(&self) -> Option<(&[u16], &[u16], Option<bool>)>;
+    ) -> Option<Vec<u16>> {
+        if resolve == ResolveUrls::None
+            || resolve == ResolveUrls::NonLocal
+                && self
+                    .0
+                    .DocumentURL()
+                    .get(..5)
+                    .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+            || !self.0.Node(node).IsURLAttribute(index)
+        {
+            return None;
+        }
+        let value = &self.0.Node(node).AttributesUTF16()[index].value;
+        Some(
+            self.0
+                .CompleteURLValue(&String::from_utf16_lossy(value))
+                .AsStr()
+                .encode_utf16()
+                .collect(),
+        )
+    }
+    pub fn ElementIsValue(&self, node: usize) -> Option<&'a [u16]> {
+        self.0.ElementIsValueUTF16(node)
+    }
 }
 /// MarkupFormatter.cc:188–218,285–343. Non-element formatting is shared by
 /// ordinary and range serializers, borrowing the original metadata/code units.
-pub(super) fn AppendNonElement<D: MarkupDocument>(
-    document: &D,
-    node: D::Node,
+pub(super) fn AppendNonElement(
+    document: &MarkupDocument<'_>,
+    node: usize,
     serialization: SerializationType,
     out: &mut Vec<u16>,
 ) {
@@ -129,18 +263,18 @@ pub(super) fn AppendNonElement<D: MarkupDocument>(
         MarkupNodeKind::Element => unreachable!("element serializer owns element formatting"),
     }
 }
-pub(super) fn ShouldSelfClose<D: MarkupDocument>(
-    document: &D,
-    node: D::Node,
+pub(super) fn ShouldSelfClose(
+    document: &MarkupDocument<'_>,
+    node: usize,
     serialization: SerializationType,
 ) -> bool {
     serialization == SerializationType::Xml
         && document.ChildCount(node) == 0
         && (!document.IsHTMLElement(node) || document.IsHTMLVoidElement(node))
 }
-fn AppendAttributes<D: MarkupDocument>(
-    document: &D,
-    node: D::Node,
+fn AppendAttributes(
+    document: &MarkupDocument<'_>,
+    node: usize,
     resolve: ResolveUrls,
     out: &mut Vec<u16>,
 ) {
@@ -177,9 +311,9 @@ fn AppendAttributes<D: MarkupDocument>(
         );
     }
 }
-fn SerializeNodes<D: MarkupDocument>(
-    document: &D,
-    node: D::Node,
+fn SerializeNodes(
+    document: &MarkupDocument<'_>,
+    node: usize,
     children_only: bool,
     resolve: ResolveUrls,
     namespaces: &mut NamespaceState,
@@ -239,9 +373,9 @@ fn SerializeNodes<D: MarkupDocument>(
         namespaces.Pop();
     }
 }
-pub fn CreateMarkup<D: MarkupDocument>(
-    document: &D,
-    node: D::Node,
+pub fn CreateMarkup(
+    document: &MarkupDocument<'_>,
+    node: usize,
     children_only: bool,
     resolve: ResolveUrls,
 ) -> Vec<u16> {
