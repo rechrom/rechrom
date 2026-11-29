@@ -401,9 +401,6 @@ pub type DomEventListenerQuery = Rc<dyn Fn(u64, &str) -> bool>;
 struct DomEventPathsState {
     targets: Rc<DomEventTargets>,
     listeners: DomEventListenerQuery,
-    // Event exposes a trait handle; the dispatcher needs its concrete owner.
-    // Weak aliases add neither a second path nor another dispatch lifetime.
-    paths: RefCell<HashMap<usize, Weak<RefCell<DispatchEventPath>>>>,
 }
 
 #[derive(Clone)]
@@ -414,7 +411,6 @@ impl DomEventPaths {
         Self(Rc::new(DomEventPathsState {
             targets,
             listeners,
-            paths: RefCell::new(HashMap::new()),
         }))
     }
 
@@ -439,33 +435,19 @@ impl DomEventPaths {
     }
 
     fn concrete_path(&self, path: &EventPathRef) -> DispatchPathRef {
-        let identity = Rc::as_ptr(path) as *const () as usize;
-        self.0
-            .paths
-            .borrow()
-            .get(&identity)
-            .and_then(Weak::upgrade)
-            .expect("event path belongs to this DOM dispatch environment")
+        path.clone()
     }
 }
 
 impl EventPathFactory for DomEventPaths {
     fn Create(&self, node: &EventTargetRef, event: &Event) -> EventPathRef {
         let snapshot = self.Snapshot(node, Some(event));
-        let path = Rc::new(RefCell::new(DispatchEventPath::new(
+        Rc::new(RefCell::new(DispatchEventPath::new(
             snapshot,
             Rc::new(self.clone()),
             Some(event),
             true,
-        )));
-        let interface: EventPathRef = path.clone();
-        let mut paths = self.0.paths.borrow_mut();
-        paths.retain(|_, owner| owner.strong_count() != 0);
-        paths.insert(
-            Rc::as_ptr(&interface) as *const () as usize,
-            Rc::downgrade(&path),
-        );
-        interface
+        )))
     }
 }
 

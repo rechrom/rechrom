@@ -37,7 +37,8 @@ pub use super::event_init::EventInit;
 // These shared handles retain the original target, path and underlying event
 // owners. Tree storage and retargeting remain with the supplying DOM owner.
 pub type EventTargetRef = Rc<dyn EventTarget>;
-pub type EventPathRef = Rc<RefCell<dyn EventPath>>;
+/// Event owns its concrete EventPath (Blink `Member<EventPath> event_path_`).
+pub type EventPathRef = Rc<RefCell<super::event_path::EventPath>>;
 #[derive(Clone)]
 pub struct EventRef {
     owner: Rc<RefCell<dyn EventInterface>>,
@@ -184,15 +185,6 @@ pub trait EventTarget {
 // Source: event.cc:301-309,326-363
 /// Projection of the resident dispatch path. Implementations retain the same
 /// path owner through InitializeWith; Event never reconstructs its tree.
-pub trait EventPath {
-    fn IsEmpty(&self) -> bool;
-    fn InitializeWith(&mut self, node: &EventTargetRef, event: &Event);
-    fn ComposedPathForNode(&self, node: &EventTargetRef) -> Option<Vec<EventTargetRef>>;
-    fn TopScopeComposedPath(&self) -> Vec<EventTargetRef>;
-    /// Internal node contexts retain closed-root nodes; unlike composedPath this
-    /// source-only view is not filtered for a script tree scope.
-    fn NodeTargets(&self) -> Vec<EventTargetRef>;
-}
 
 pub trait EventPathFactory {
     fn Create(&self, node: &EventTargetRef, event: &Event) -> EventPathRef;

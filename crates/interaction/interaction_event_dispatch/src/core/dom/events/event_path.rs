@@ -11,7 +11,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::event::{Event, EventPath as EventPathInterface, EventRef, EventTargetRef};
+use super::event::{Event, EventRef, EventTargetRef};
 use super::node_event_context::{NodeEventContext, TreeScopeEventContextRef};
 use super::tree_scope_event_context::TreeScopeEventContext;
 use super::window_event_context::WindowEventContext;
@@ -640,21 +640,20 @@ impl EventPath {
 
 // Event's resident path projection. Scope and target identity remain the
 // snapshot's identities even if listeners reparent nodes in the live DOM.
-impl EventPathInterface for EventPath {
-    fn NodeTargets(&self) -> Vec<EventTargetRef> {
+impl EventPath {
+    /// Internal node contexts retain closed-root nodes; unlike composedPath
+    /// this source-only view is not filtered for a script tree scope.
+    pub fn NodeTargets(&self) -> Vec<EventTargetRef> {
         self.node_event_contexts_
             .iter()
             .map(NodeEventContext::GetNode)
             .collect()
     }
-    fn IsEmpty(&self) -> bool {
-        self.IsEmpty()
-    }
-    fn InitializeWith(&mut self, node: &EventTargetRef, event: &Event) {
+    pub fn InitializeWith(&mut self, node: &EventTargetRef, event: &Event) {
         let snapshot = self.source_.Snapshot(node, Some(event));
         self.InitializeWithSnapshot(snapshot, Some(event));
     }
-    fn ComposedPathForNode(&self, node: &EventTargetRef) -> Option<Vec<EventTargetRef>> {
+    pub fn ComposedPathForNode(&self, node: &EventTargetRef) -> Option<Vec<EventTargetRef>> {
         self.EnsureWindowEventContext();
         let context = self
             .node_event_contexts_
@@ -664,7 +663,7 @@ impl EventPathInterface for EventPath {
         let path = scope.borrow().EnsureEventPath(self);
         Some(path.as_ref().clone())
     }
-    fn TopScopeComposedPath(&self) -> Vec<EventTargetRef> {
+    pub fn TopScopeComposedPath(&self) -> Vec<EventTargetRef> {
         self.EnsureWindowEventContext();
         let scope = self.TopNodeEventContext().GetTreeScopeEventContext();
         let path = scope.borrow().EnsureEventPath(self);
