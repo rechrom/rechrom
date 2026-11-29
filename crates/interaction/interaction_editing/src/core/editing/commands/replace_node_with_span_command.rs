@@ -2,32 +2,28 @@
 //! replace_node_with_span_command.cc:47-100. The elementary undo command swaps
 //! native node identity while moving the original children and attributes.
 use super::{
+    editing_document::EditingDocument,
     paragraph_editing_context::{EditResult, EditingAborted},
-    simple_edit_commands::{SimpleEditCommand, SimpleEditingDOM},
+    simple_edit_commands::SimpleEditCommand,
 };
-use foundation::QualifiedName;
 use std::{cell::RefCell, rc::Rc};
-pub trait SpanReplacementDOM: SimpleEditingDOM {
-    fn IsConnected(&self, node: &Self::Node) -> bool;
-    fn Attributes(&self, node: &Self::Node) -> Vec<(QualifiedName, Self::AttributeValue)>;
+pub struct ReplaceNodeWithSpanCommand {
+    dom: Rc<EditingDocument>,
+    element: u64,
+    span: RefCell<Option<u64>>,
 }
-pub struct ReplaceNodeWithSpanCommand<D: SpanReplacementDOM> {
-    dom: Rc<D>,
-    element: D::Node,
-    span: RefCell<Option<D::Node>>,
-}
-impl<D: SpanReplacementDOM> ReplaceNodeWithSpanCommand<D> {
-    pub fn new(dom: Rc<D>, element: D::Node) -> Self {
+impl ReplaceNodeWithSpanCommand {
+    pub fn new(dom: Rc<EditingDocument>, element: u64) -> Self {
         Self {
             dom,
             element,
             span: RefCell::new(None),
         }
     }
-    pub fn SpanElement(&self) -> Option<D::Node> {
-        self.span.borrow().clone()
+    pub fn SpanElement(&self) -> Option<u64> {
+        *self.span.borrow()
     }
-    fn Swap(&self, new: &D::Node, old: &D::Node) -> EditResult {
+    fn Swap(&self, new: &u64, old: &u64) -> EditResult {
         let parent = self.dom.Parent(old).ok_or(EditingAborted)?;
         if !self.dom.InsertBefore(&parent, new, Some(old)) {
             return Err(EditingAborted);
@@ -48,7 +44,7 @@ impl<D: SpanReplacementDOM> ReplaceNodeWithSpanCommand<D> {
         self.dom.Remove(old).then_some(()).ok_or(EditingAborted)
     }
 }
-impl<D: SpanReplacementDOM> SimpleEditCommand for ReplaceNodeWithSpanCommand<D> {
+impl SimpleEditCommand for ReplaceNodeWithSpanCommand {
     fn DoApply(&self) -> EditResult {
         if !self.dom.IsConnected(&self.element) {
             return Ok(());
@@ -56,15 +52,12 @@ impl<D: SpanReplacementDOM> SimpleEditCommand for ReplaceNodeWithSpanCommand<D> 
         if self.span.borrow().is_none() {
             *self.span.borrow_mut() = Some(self.dom.CreateSpan());
         }
-        self.Swap(&self.span.borrow().clone().unwrap(), &self.element)
+        let span = self.span.borrow().unwrap();
+        self.Swap(&span, &self.element)
     }
     fn DoUnapply(&self) {
-        if let Some(span) = self
-            .span
-            .borrow()
-            .clone()
-            .filter(|n| self.dom.IsConnected(n))
-        {
+        let span = *self.span.borrow();
+        if let Some(span) = span.filter(|n| self.dom.IsConnected(n)) {
             let _ = self.Swap(&self.element, &span);
         }
     }

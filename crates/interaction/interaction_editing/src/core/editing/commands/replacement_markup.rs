@@ -4,7 +4,6 @@
 //! repairs paragraph/header nesting without serializing or parsing any markup.
 use super::{
     paragraph_editing_context::{EditResult, EditingAborted},
-    replace_selection_command::ReplacementFragmentDOM,
     structural_editing_context::{StructuralEditingContext, StructuralPositionQuery},
 };
 use crate::core::editing::{
@@ -12,7 +11,7 @@ use crate::core::editing::{
     text_offset_mapping::{NextNode, NextSkippingChildren},
 };
 
-pub trait ReplacementMarkupContext: StructuralEditingContext + ReplacementFragmentDOM {
+pub trait ReplacementMarkupContext: StructuralEditingContext {
     fn IsHTMLElement(&self, node: u64) -> bool;
     fn HasLocalName(&self, node: u64, name: &str) -> bool;
     fn IsSVGStyleElement(&self, node: u64) -> bool;
@@ -111,7 +110,7 @@ pub fn RemoveHeadContents<C: ReplacementMarkupContext>(c: &C, fragment: u64) -> 
             || c.IsSVGStyleElement(current)
         {
             node = NextSkippingChildren(c, &current, Some(&fragment));
-            c.RemoveFragmentNode(current)?;
+            c.GetDocument().RemoveFragmentNode(current)?;
         } else {
             node = NextNode(c, &current, Some(&fragment));
         }
@@ -298,7 +297,7 @@ pub fn InsertAsListItems<C: ReplacementMarkupContext, N: ReplacementInsertedNode
     }
     while let Some(current) = item {
         if !list_is_item {
-            c.RemoveFragmentNode(current)?;
+            c.GetDocument().RemoveFragmentNode(current)?;
         }
         if start || middle {
             c.InsertBefore(current, last)?;

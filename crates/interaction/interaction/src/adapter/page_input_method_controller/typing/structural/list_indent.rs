@@ -65,17 +65,9 @@ impl ParagraphMoveHost for MovingParagraphHost<'_, '_, '_, '_, '_> {
 }
 impl ParagraphCloningContext for StructuralCommand {
     fn CloneNode(&self, node: u64, deep: bool) -> EditResult<u64> {
-        let clone = self.dom.FreshId();
-        if !self.dom.Mutation(DOMMutation {
-            mutation_type: DOMMutationType::kCloneNode,
-            target_node_id: node,
-            child_node_id: clone,
-            bool_value: deep,
-            ..Default::default()
-        }) {
-            return Err(EditingAborted);
-        }
-        self.dom.Read(clone, |_, _, _| clone).ok_or(EditingAborted)
+        let document = &self.dom.editing;
+        let clone = document.CloneNode(node, deep).ok_or(EditingAborted)?;
+        document.Exists(clone).then_some(clone).ok_or(EditingAborted)
     }
     fn SetEndingRange(&self, start: &Position<u64>, end: &Position<u64>) {
         self.SetEndingReplacementSelection(start, end);
@@ -149,14 +141,14 @@ impl ListEditingContext for StructuralCommand {
             }
         }
         self.Apply(Rc::new(MergeIdenticalElementsCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             first,
             second,
         )))
     }
     fn SetBlockquoteStyle(&self, node: u64) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             node,
             QualifiedName::new(
                 Default::default(),
@@ -200,7 +192,7 @@ impl ListEditingContext for StructuralCommand {
             style.push_str("display: inline !important;");
         }
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             node,
             QualifiedName::new(
                 Default::default(),

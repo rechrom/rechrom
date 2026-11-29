@@ -1,6 +1,9 @@
-//! Call-scoped native DOM/visible-unit ports for source structural commands.
-//! Simple commands retain this same live Document/FrameSelection and emitter
-//! through CompositeEditCommand's existing undo owner.
+//! Call-scoped leaves for the source structural commands. Each command holds
+//! the frame's Document (`EditingDocument`: the live document owner and the
+//! synchronous DOMMutation emitter), reads it concretely and applies its
+//! elementary commands to CompositeEditCommand's undo owner; this module
+//! supplies only the frame's lifecycle and marker owner, and the style,
+//! visible-position and selection leaves that still read facade owners.
 use super::*;
 mod list_indent;
 mod replacement;
@@ -13,14 +16,16 @@ use foundation::QualifiedName;
 use interaction_editing::core::editing::{
     commands::{
         delete_selection_command::DeleteSelectionCommand,
+        editing_document::{
+            EditingAttributeValue as CommandAttributeValue, EditingDocument,
+            EditingDocumentLifecycle,
+        },
         insert_line_break_command::InsertLineBreak,
         insert_paragraph_separator_command::InsertParagraphSeparatorCommand,
         paragraph_editing_context::{EditResult, EditingAborted},
         simple_edit_commands::{
-            AppendNodeCommand, DeleteFromTextNodeCommand, InsertIntoTextNodeCommand,
-            InsertNodeBeforeCommand, RemoveNodeCommand, SetCharacterDataCommand,
-            SetNodeAttributeCommand, SimpleEditCommand, SimpleEditingDOM, SplitElementCommand,
-            SplitTextNodeCommand,
+            InsertNodeBeforeCommand, RemoveNodeCommand, SetNodeAttributeCommand,
+            SimpleEditCommand,
         },
         structural_editing_context::{
             StructuralBooleanQuery, StructuralEditingContext, StructuralNodeFacts,
@@ -34,26 +39,46 @@ pub(super) use link_format::ApplyLinkFormat;
 pub(super) use replacement::ApplyReplacement;
 pub(super) use style_commands::ExecuteStyle;
 
-#[derive(Clone)]
-struct CommandDOM {
-    document: InteractionDocument,
-    emit: InteractionDOMMutationEmitter,
+/// The Document members outside the DOM arena, for the commands' Document:
+/// the frame's editing lifecycle barrier and the Document's marker
+/// controller with the selection state and paint invalidation it feeds.
+struct FrameEditingLifecycle {
     frame: std::rc::Weak<PageFrameSelection>,
     selections: Rc<SelectionState>,
-    document_identity: u128,
-    editor: Rc<NativeEditorState>,
     markers: Option<super::super::super::page_frame_selection::CompositionMarkerOwner>,
 }
-#[derive(Clone)]
-enum CommandAttributeValue {
-    Text(Rc<[u16]>),
-    Inline(cssom::CSSInlineStyle),
+impl EditingDocumentLifecycle for FrameEditingLifecycle {
+    fn HasFrame(&self) -> bool {
+        self.frame.upgrade().is_some()
+    }
+    fn UpdateStyleAndLayout(&self) {
+        if let Some(frame) = self.frame.upgrade() {
+            frame.PrepareEditing();
+        }
+    }
+    fn MoveMarkers(&self, from: u64, length: usize, to: u64) {
+        if let Some(markers) = &self.markers {
+            let (ranges, invalidated) = markers.MoveMarkers(from, length, to);
+            self.selections.SetDocumentCompositionMarkers(ranges);
+            if let Some(frame) = self.frame.upgrade() {
+                for node in invalidated {
+                    frame.InvalidateCompositionMarkerPaint(node);
+                }
+            }
+        }
+    }
+}
+
+/// The frame owners the remaining leaves read beside the commands' Document.
+struct CommandDOM {
+    document: InteractionDocument,
+    editing: Rc<EditingDocument>,
+    frame: std::rc::Weak<PageFrameSelection>,
+    editor: Rc<NativeEditorState>,
 }
 impl CommandDOM {
     fn Alive(&self) -> bool {
-        let owner = self.document.borrow();
-        owner.GetDocument().IsActive()
-            && owner.GetDocument().RootHandle().Identity() == self.document_identity
+        self.editing.Alive()
     }
     fn Query(&self, query: Query) -> Option<ResultValue> {
         if !self.Alive() {
@@ -66,14 +91,7 @@ impl CommandDOM {
         node: u64,
         read: impl FnOnce(&dom::Document, &dom::persistent_document::DOMNode, usize) -> T,
     ) -> Option<T> {
-        ReadNode(&self.document, node, read)
-    }
-    fn Mutation(&self, mutation: DOMMutation) -> bool {
-        if !self.Alive() {
-            return false;
-        }
-        (self.emit)(&mutation);
-        self.Alive()
+        self.editing.Read(node, read)
     }
     fn Native(position: &Position<u64>) -> Option<EditingPosition> {
         Some(EditingPosition::WithAnchor(
@@ -98,302 +116,11 @@ impl CommandDOM {
             EditingPositionAnchorType::AfterChildren => Position::AfterChildren(node),
         }
     }
-    fn FreshId(&self) -> u64 {
-        self.document.borrow().GetDocument().NextNodeId()
-    }
-    fn DocumentId(&self) -> u64 {
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        document.Node(document.Root()).Id()
-    }
-    fn Create(&self, tag: &str) -> u64 {
-        self.CreateQualified(&QualifiedName::new(
-            Default::default(),
-            foundation::AtomicString::from_str(tag),
-            foundation::AtomicString::from_str("http://www.w3.org/1999/xhtml"),
-        ))
-    }
     fn CreateQualified(&self, tag: &QualifiedName) -> u64 {
-        let node = self.FreshId();
-        self.Mutation(DOMMutation {
-            mutation_type: DOMMutationType::kCreateElement,
-            target_node_id: self.DocumentId(),
-            child_node_id: node,
-            qualified_name: Some(tag.clone()),
-            name: tag.LocalName().Utf8(),
-            namespace_uri: tag.NamespaceURI().Utf8(),
-            ..Default::default()
-        });
-        node
-    }
-}
-impl PositionTree for CommandDOM {
-    type Node = u64;
-    fn Parent(&self, node: &u64) -> Option<u64> {
-        self.Read(*node, |d, n, _| n.Parent().map(|i| d.Node(i).Id()))
-            .flatten()
-    }
-    fn ChildAt(&self, node: &u64, index: usize) -> Option<u64> {
-        self.Read(*node, |d, n, _| {
-            n.Children().get(index).map(|i| d.Node(*i).Id())
-        })
-        .flatten()
-    }
-    fn ChildCount(&self, node: &u64) -> usize {
-        self.Read(*node, |_, n, _| n.Children().len()).unwrap_or(0)
-    }
-    fn NodeIndex(&self, node: &u64) -> usize {
-        let Some(parent) = PositionTree::Parent(self, node) else {
-            return 0;
-        };
-        self.Read(parent, |d, n, _| {
-            n.Children()
-                .iter()
-                .position(|i| d.Node(*i).Id() == *node)
-                .unwrap_or(0)
-        })
-        .unwrap_or(0)
-    }
-    fn PreviousSibling(&self, node: &u64) -> Option<u64> {
-        PositionTree::ChildAt(
-            self,
-            &PositionTree::Parent(self, node)?,
-            PositionTree::NodeIndex(self, node).checked_sub(1)?,
-        )
-    }
-    fn NextSibling(&self, node: &u64) -> Option<u64> {
-        PositionTree::ChildAt(
-            self,
-            &PositionTree::Parent(self, node)?,
-            PositionTree::NodeIndex(self, node) + 1,
-        )
-    }
-    fn IsText(&self, node: &u64) -> bool {
-        self.Read(*node, |_, n, _| n.Type() == DOMNodeType::kText)
-            .unwrap_or(false)
-    }
-    fn CharacterDataLength(&self, node: &u64) -> Option<usize> {
-        self.Read(*node, |d, n, i| {
-            matches!(
-                n.Type(),
-                DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
-            )
-            .then(|| d.CharacterDataUTF16(i).len())
-        })
-        .flatten()
-    }
-}
-impl PositionDOM for CommandDOM {
-    fn EditingIgnoresContent(&self, node: &u64) -> bool {
-        self.Read(*node, |d, _, i| d.EditingIgnoresContent(i))
-            .unwrap_or(false)
-    }
-    fn IsDisplayInsideTable(&self, node: &u64) -> bool {
-        self.Read(*node, |d, _, i| d.IsHTMLTableElementForEditing(i))
-            .unwrap_or(false)
-    }
-    fn IsConnected(&self, node: &u64) -> bool {
-        self.Read(*node, |d, _, i| d.IsConnectedToDocument(i))
-            .unwrap_or(false)
-    }
-    fn DocumentIdentity(&self, node: &u64) -> u128 {
-        self.Read(*node, |d, _, i| d.NodeDocumentHandle(i).Identity())
-            .unwrap_or(0)
-    }
-    fn LastDOMOffsetForEditing(&self, node: &u64) -> usize {
-        self.Read(*node, |d, _, i| d.LastOffsetForEditing(i))
-            .unwrap_or(0)
-    }
-}
-impl SimpleEditingDOM for CommandDOM {
-    type Node = u64;
-    type AttributeValue = CommandAttributeValue;
-    fn Parent(&self, node: &u64) -> Option<u64> {
-        PositionTree::Parent(self, node)
-    }
-    fn NextSibling(&self, node: &u64) -> Option<u64> {
-        PositionTree::NextSibling(self, node)
-    }
-    fn FirstChild(&self, node: &u64) -> Option<u64> {
-        PositionTree::ChildAt(self, node, 0)
-    }
-    fn LastChild(&self, node: &u64) -> Option<u64> {
-        PositionTree::ChildAt(
-            self,
-            node,
-            PositionTree::ChildCount(self, node).checked_sub(1)?,
-        )
-    }
-    fn Children(&self, node: &u64) -> Vec<u64> {
-        (0..PositionTree::ChildCount(self, node))
-            .filter_map(|i| PositionTree::ChildAt(self, node, i))
-            .collect()
-    }
-    fn IsEditable(&self, node: &u64) -> bool {
-        let owner = self.document.borrow();
-        foundation::editable::IsEditable(
-            &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
-            *node,
-            Default::default(),
-        )
-    }
-    fn InActiveDocument(&self, node: &u64) -> bool {
-        PositionDOM::IsConnected(self, node)
-    }
-    fn HasFrame(&self, _node: &u64) -> bool {
-        self.Alive() && self.frame.upgrade().is_some()
-    }
-    fn HasDocumentElement(&self, _node: &u64) -> bool {
-        self.document
-            .borrow()
-            .GetDocument()
-            .DocumentElement()
-            .is_some()
-    }
-    fn IsPlaceholderBreak(&self, node: &u64) -> bool {
-        self.Read(*node, |_, n, _| n.IsHTMLElement("br"))
-            .unwrap_or(false)
-    }
-    fn TextAreaEmptyPlaceholderBreakEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::TextAreaEmptyPlaceholderBreakEnabled()
-    }
-    fn NonEmptyBlockquotesOnOutdentingEnabled(&self) -> bool {
-        // runtime_enabled_features.json5:4310-4311 (stable).
-        true
-    }
-    fn UpdateStyleAndLayoutTree(&self) {
-        if let Some(frame) = self.frame.upgrade() {
-            frame.PrepareEditing();
-        }
-    }
-    fn UpdateStyleAndLayout(&self) {
-        if let Some(frame) = self.frame.upgrade() {
-            frame.PrepareEditing();
-        }
-    }
-    fn AppendChild(&self, parent: &u64, node: &u64) -> bool {
-        self.Mutation(DOMMutation {
-            mutation_type: DOMMutationType::kAppendChild,
-            target_node_id: *parent,
-            child_node_id: *node,
-            ..Default::default()
-        })
-    }
-    fn InsertBefore(&self, parent: &u64, node: &u64, reference: Option<&u64>) -> bool {
-        self.Mutation(DOMMutation {
-            mutation_type: DOMMutationType::kInsertBefore,
-            target_node_id: *parent,
-            child_node_id: *node,
-            before_node_id: reference.copied().unwrap_or(0),
-            ..Default::default()
-        })
-    }
-    fn Remove(&self, node: &u64) -> bool {
-        let Some(parent) = PositionTree::Parent(self, node) else {
-            return true;
-        };
-        self.Mutation(DOMMutation {
-            mutation_type: DOMMutationType::kRemoveChild,
-            target_node_id: parent,
-            child_node_id: *node,
-            ..Default::default()
-        })
+        self.editing.CreateQualified(tag)
     }
     fn CreateText(&self, text: &[u16]) -> u64 {
-        let node = self.FreshId();
-        self.Mutation(DOMMutation {
-            mutation_type: DOMMutationType::kCreateText,
-            target_node_id: self.DocumentId(),
-            child_node_id: node,
-            utf16_value: Some(Rc::from(text)),
-            ..Default::default()
-        });
-        node
-    }
-    fn CreateSpan(&self) -> u64 {
-        self.Create("span")
-    }
-    fn CloneWithoutChildren(&self, node: &u64) -> u64 {
-        let clone = self.FreshId();
-        self.Mutation(DOMMutation {
-            mutation_type: DOMMutationType::kCloneNode,
-            target_node_id: *node,
-            child_node_id: clone,
-            bool_value: false,
-            ..Default::default()
-        });
-        clone
-    }
-    fn Text(&self, node: &u64) -> Rc<[u16]> {
-        self.Read(*node, |d, _, i| d.CharacterDataUTF16(i).to_vec().into())
-            .unwrap_or_else(|| Rc::from([]))
-    }
-    fn ReplaceText(&self, node: &u64, offset: usize, count: usize, text: &[u16]) -> bool {
-        self.Mutation(DOMMutation {
-            mutation_type: DOMMutationType::kReplaceCharacterData,
-            target_node_id: *node,
-            offset,
-            count,
-            utf16_value: Some(Rc::from(text)),
-            ..Default::default()
-        })
-    }
-    fn MoveMarkers(&self, from: &u64, length: usize, to: &u64) {
-        if let Some(markers) = &self.markers {
-            let (ranges, invalidated) = markers.MoveMarkers(*from, length, *to);
-            self.selections.SetDocumentCompositionMarkers(ranges);
-            if let Some(frame) = self.frame.upgrade() {
-                for node in invalidated {
-                    frame.InvalidateCompositionMarkerPaint(node);
-                }
-            }
-        }
-    }
-    fn Attribute(&self, node: &u64, name: &QualifiedName) -> Option<Self::AttributeValue> {
-        self.Read(*node, |_, n, _| {
-            n.AttributeValueUTF16(&name.LocalName().Utf8())
-                .map(|value| {
-                    if name.LocalName().EqualsUtf8("style") {
-                        CommandAttributeValue::Inline(n.InlineStyle())
-                    } else {
-                        CommandAttributeValue::Text(value)
-                    }
-                })
-        })
-        .flatten()
-    }
-    fn SetAttribute(&self, node: &u64, name: &QualifiedName, value: Option<&Self::AttributeValue>) {
-        self.Mutation(DOMMutation {
-            mutation_type: if value.is_some() {
-                DOMMutationType::kSetAttribute
-            } else {
-                DOMMutationType::kRemoveAttribute
-            },
-            target_node_id: *node,
-            qualified_name: Some(name.clone()),
-            // DOMMutation retains the QualifiedName as the authoritative
-            // identity and the scalar fields as mutation/lifecycle metadata.
-            // Keep both projections synchronized just like Element's
-            // QualifiedName-backed AttributeModificationParams.
-            name: name.LocalName().Utf8(),
-            prefix: name.Prefix().Utf8(),
-            namespace_uri: name.NamespaceURI().Utf8(),
-            utf16_value: value.map(|value| match value {
-                CommandAttributeValue::Text(text) => text.clone(),
-                CommandAttributeValue::Inline(style) => Rc::from(style.SourceTextUTF16()),
-            }),
-            inline_style: value.and_then(|value| match value {
-                CommandAttributeValue::Inline(style) => Some(style.clone()),
-                _ => None,
-            }),
-            ..Default::default()
-        });
-    }
-    fn ShouldEchoPassword(&self, _behavior: PasswordEchoBehavior) -> bool {
-        false
-    }
-    fn MomentarilyRevealLastTypedCharacterIfSecure(&self, _node: &u64, _offset: usize) {
-        unreachable!("generic editable text has no password echo capability")
+        self.editing.CreateText(text)
     }
 }
 
@@ -409,50 +136,56 @@ impl StructuralCommand {
 impl PositionTree for StructuralCommand {
     type Node = u64;
     fn Parent(&self, n: &u64) -> Option<u64> {
-        PositionTree::Parent(&*self.dom, n)
+        PositionTree::Parent(&*self.dom.editing, n)
     }
     fn ChildAt(&self, n: &u64, i: usize) -> Option<u64> {
-        PositionTree::ChildAt(&*self.dom, n, i)
+        PositionTree::ChildAt(&*self.dom.editing, n, i)
     }
     fn ChildCount(&self, n: &u64) -> usize {
-        PositionTree::ChildCount(&*self.dom, n)
+        PositionTree::ChildCount(&*self.dom.editing, n)
     }
     fn NodeIndex(&self, n: &u64) -> usize {
-        PositionTree::NodeIndex(&*self.dom, n)
+        PositionTree::NodeIndex(&*self.dom.editing, n)
     }
     fn PreviousSibling(&self, n: &u64) -> Option<u64> {
-        PositionTree::PreviousSibling(&*self.dom, n)
+        PositionTree::PreviousSibling(&*self.dom.editing, n)
     }
     fn NextSibling(&self, n: &u64) -> Option<u64> {
-        PositionTree::NextSibling(&*self.dom, n)
+        PositionTree::NextSibling(&*self.dom.editing, n)
     }
     fn IsText(&self, n: &u64) -> bool {
-        PositionTree::IsText(&*self.dom, n)
+        PositionTree::IsText(&*self.dom.editing, n)
     }
     fn CharacterDataLength(&self, n: &u64) -> Option<usize> {
-        PositionTree::CharacterDataLength(&*self.dom, n)
+        PositionTree::CharacterDataLength(&*self.dom.editing, n)
     }
 }
 impl PositionDOM for StructuralCommand {
     fn EditingIgnoresContent(&self, n: &u64) -> bool {
-        self.dom.EditingIgnoresContent(n)
+        PositionDOM::EditingIgnoresContent(&*self.dom.editing, n)
     }
     fn IsDisplayInsideTable(&self, n: &u64) -> bool {
-        self.dom.IsDisplayInsideTable(n)
+        PositionDOM::IsDisplayInsideTable(&*self.dom.editing, n)
     }
     fn IsConnected(&self, n: &u64) -> bool {
-        PositionDOM::IsConnected(&*self.dom, n)
+        PositionDOM::IsConnected(&*self.dom.editing, n)
     }
     fn DocumentIdentity(&self, n: &u64) -> u128 {
-        self.dom.DocumentIdentity(n)
+        PositionDOM::DocumentIdentity(&*self.dom.editing, n)
     }
     fn LastDOMOffsetForEditing(&self, n: &u64) -> usize {
-        self.dom.LastDOMOffsetForEditing(n)
+        PositionDOM::LastDOMOffsetForEditing(&*self.dom.editing, n)
     }
 }
 impl StructuralEditingContext for StructuralCommand {
     type Tracked = DOMRangeHandle;
     type Style = NativeEditingStyle;
+    fn GetDocument(&self) -> &Rc<EditingDocument> {
+        &self.dom.editing
+    }
+    fn ApplyCommandToComposite(&self, command: Rc<dyn SimpleEditCommand>) -> EditResult {
+        self.Apply(command)
+    }
     fn CaptureStyle(&self, position: &Position<u64>, in_effect: bool) -> EditResult<Self::Style> {
         use cssom::editing_style::EditingStyleOperation as Op;
         let frame = self.dom.frame.upgrade().ok_or(EditingAborted)?;
@@ -587,7 +320,7 @@ impl StructuralEditingContext for StructuralCommand {
             let font = self.CreateElement("font")?;
             for (name, value) in application.font_attributes {
                 self.Apply(Rc::new(SetNodeAttributeCommand::new(
-                    self.dom.clone(),
+                    self.dom.editing.clone(),
                     font,
                     name,
                     Some(CommandAttributeValue::Text(value)),
@@ -606,7 +339,7 @@ impl StructuralEditingContext for StructuralCommand {
                 Default::default(),
             );
             self.Apply(Rc::new(SetNodeAttributeCommand::new(
-                self.dom.clone(),
+                self.dom.editing.clone(),
                 span,
                 name,
                 Some(CommandAttributeValue::Inline(application.declaration)),
@@ -618,22 +351,6 @@ impl StructuralEditingContext for StructuralCommand {
         }
         self.SetTypingStyle(Some(style.clone()));
         Ok(insertion)
-    }
-    fn AttributeEquals(&self, node: u64, name: &str, value: &str) -> bool {
-        self.dom
-            .Read(node, |_, node, _| {
-                node.FindAttribute(name)
-                    .is_some_and(|attribute| attribute.value == value)
-            })
-            .unwrap_or(false)
-    }
-    fn IsElement(&self, node: u64) -> bool {
-        self.dom
-            .Read(node, |_, node, _| node.Type() == DOMNodeType::kElement)
-            .unwrap_or(false)
-    }
-    fn UpdateStyleAndLayout(&self) {
-        SimpleEditingDOM::UpdateStyleAndLayout(&*self.dom)
     }
     fn PositionBoolean(
         &self,
@@ -652,13 +369,6 @@ impl StructuralEditingContext for StructuralCommand {
             }),
             Some(ResultValue::StructuralBoolean(true))
         )
-    }
-    fn TextCodeUnit(&self, node: u64, offset: usize) -> Option<u16> {
-        self.dom
-            .Read(node, |document, _, index| {
-                document.CharacterDataUTF16(index).get(offset).copied()
-            })
-            .flatten()
     }
     fn OriginalPlainText(
         &self,
@@ -683,16 +393,6 @@ impl StructuralEditingContext for StructuralCommand {
             Some(ResultValue::Text(text)) => Ok(text),
             _ => Err(EditingAborted),
         }
-    }
-    fn ReplaceText(&self, node: u64, offset: usize, count: usize, text: &[u16]) -> EditResult {
-        self.Apply(Rc::new(SetCharacterDataCommand::new(
-            self.dom.clone(),
-            node,
-            offset,
-            count,
-            Rc::from(text),
-            PasswordEchoBehavior::kDoNotEcho,
-        )))
     }
     fn SetStartingSelection(&self, start: &Position<u64>, end: &Position<u64>) {
         let selection = self.composite.StartingSelection().0;
@@ -746,46 +446,6 @@ impl StructuralEditingContext for StructuralCommand {
             _ => None,
         }
     }
-    fn RootEditable(&self, node: u64) -> Option<u64> {
-        let owner = self.dom.document.borrow();
-        foundation::editable::RootEditableElement(
-            &dom::persistent_document::DOMEditableFacts(owner.GetDocument()),
-            node,
-            Default::default(),
-        )
-    }
-    fn Editable(&self, node: u64) -> bool {
-        SimpleEditingDOM::IsEditable(&*self.dom, &node)
-    }
-    fn Tag(&self, node: u64, tag: &str) -> bool {
-        self.dom
-            .Read(node, |_, n, _| n.IsHTMLElement(tag))
-            .unwrap_or(false)
-    }
-    fn HasAttributes(&self, node: u64) -> bool {
-        self.dom
-            .Read(node, |_, n, _| !n.Attributes().is_empty())
-            .unwrap_or(false)
-    }
-    fn Compare(&self, a: &Position<u64>, b: &Position<u64>) -> Option<std::cmp::Ordering> {
-        let a = a.ToOffsetInAnchor(self);
-        let b = b.ToOffsetInAnchor(self);
-        self.dom
-            .document
-            .borrow()
-            .GetDocument()
-            .CompareBoundaryPoints(
-                DOMBoundaryPoint {
-                    node_id: *a.AnchorNode()?,
-                    offset: a.OffsetInAnchor(),
-                },
-                DOMBoundaryPoint {
-                    node_id: *b.AnchorNode()?,
-                    offset: b.OffsetInAnchor(),
-                },
-            )
-            .ok()
-    }
     fn Track(&self, p: &Position<u64>) -> EditResult<Self::Tracked> {
         let p = p.ToOffsetInAnchor(self);
         let point = DOMBoundaryPoint {
@@ -816,85 +476,6 @@ impl StructuralEditingContext for StructuralCommand {
             ),
         )
     }
-    fn CreateElement(&self, tag: &str) -> EditResult<u64> {
-        let node = self.dom.Create(tag);
-        self.dom.Read(node, |_, _, _| node).ok_or(EditingAborted)
-    }
-    fn CloneWithoutChildren(&self, node: u64) -> EditResult<u64> {
-        Ok(SimpleEditingDOM::CloneWithoutChildren(&*self.dom, &node))
-    }
-    fn RemoveId(&self, node: u64) {
-        let name = QualifiedName::new(
-            Default::default(),
-            foundation::AtomicString::from_str("id"),
-            Default::default(),
-        );
-        let _ = self.Apply(Rc::new(SetNodeAttributeCommand::new(
-            self.dom.clone(),
-            node,
-            name,
-            None,
-        )));
-    }
-    fn Append(&self, node: u64, parent: u64) -> EditResult {
-        self.Apply(Rc::new(AppendNodeCommand::new(
-            self.dom.clone(),
-            parent,
-            node,
-        )))
-    }
-    fn InsertBefore(&self, node: u64, reference: u64) -> EditResult {
-        self.Apply(Rc::new(InsertNodeBeforeCommand::new(
-            self.dom.clone(),
-            node,
-            reference,
-            false,
-        )))
-    }
-    fn Remove(&self, node: u64) -> EditResult {
-        self.Apply(Rc::new(RemoveNodeCommand::new(
-            self.dom.clone(),
-            node,
-            false,
-        )))
-    }
-    fn SplitText(&self, right: u64, offset: usize) -> EditResult {
-        self.Apply(Rc::new(SplitTextNodeCommand::new(
-            self.dom.clone(),
-            right,
-            offset,
-        )))
-    }
-    fn SplitElement(&self, right: u64, at: u64) -> EditResult {
-        self.Apply(Rc::new(SplitElementCommand::new(
-            self.dom.clone(),
-            right,
-            at,
-        )))
-    }
-    fn DeleteText(&self, node: u64, offset: usize, count: usize) -> EditResult {
-        if count == 0 {
-            return Ok(());
-        }
-        self.Apply(Rc::new(DeleteFromTextNodeCommand::new(
-            self.dom.clone(),
-            node,
-            offset,
-            count,
-        )))
-    }
-    fn InsertText(&self, node: u64, offset: usize, text: &[u16]) -> EditResult {
-        if text.is_empty() {
-            return Ok(());
-        }
-        self.Apply(Rc::new(InsertIntoTextNodeCommand::new(
-            self.dom.clone(),
-            node,
-            offset,
-            Rc::from(text),
-            PasswordEchoBehavior::kDoNotEcho,
-        )))
-    }
     fn SetEndingPosition(&self, p: &Position<u64>) {
         if let Some(position) = CommandDOM::Native(p) {
             let selection = ImeTypingSelection(DOMSelection {
@@ -913,29 +494,30 @@ fn Context(
     host: &Host<'_, '_, '_, '_>,
     command: &Rc<CompositeEditCommand<ImeTypingSelection>>,
 ) -> StructuralCommand {
+    let frame = Rc::downgrade(host.commands.selection.frame.as_ref().unwrap());
+    let lifecycle = Rc::new(FrameEditingLifecycle {
+        frame: frame.clone(),
+        selections: host.commands.selection.selections.clone(),
+        markers: host
+            .commands
+            .selection
+            .editor
+            .ime_typing
+            .markers
+            .borrow()
+            .as_ref()
+            .map(|(_, owner)| owner.clone()),
+    });
     StructuralCommand {
         dom: Rc::new(CommandDOM {
             document: host.commands.document.clone(),
-            emit: host.commands.emit.clone(),
-            frame: Rc::downgrade(host.commands.selection.frame.as_ref().unwrap()),
-            selections: host.commands.selection.selections.clone(),
-            document_identity: host
-                .commands
-                .document
-                .borrow()
-                .GetDocument()
-                .RootHandle()
-                .Identity(),
+            editing: Rc::new(EditingDocument::new(
+                host.commands.document.clone(),
+                host.commands.emit.clone(),
+                lifecycle,
+            )),
+            frame,
             editor: host.commands.selection.editor.ime_typing.editor.clone(),
-            markers: host
-                .commands
-                .selection
-                .editor
-                .ime_typing
-                .markers
-                .borrow()
-                .as_ref()
-                .map(|(_, owner)| owner.clone()),
         }),
         composite: command.clone(),
     }
@@ -975,7 +557,7 @@ pub(super) fn Replace(
             Position::new(node, offset + text.len()),
         )
     } else if !text.is_empty() {
-        let text_node = SimpleEditingDOM::CreateText(&*ctx.dom, text);
+        let text_node = ctx.dom.CreateText(text);
         interaction_editing::core::editing::commands::composite_edit_command::InsertNodeAt(
             &ctx, text_node, &position,
         )

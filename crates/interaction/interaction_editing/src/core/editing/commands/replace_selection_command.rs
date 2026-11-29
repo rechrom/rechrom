@@ -4,9 +4,11 @@
 //! Position and smart replacement helpers retain their Chromium source owners;
 //! markup and style helpers remain in replacement_{markup,style}.
 use super::{
-    paragraph_editing_context::EditResult,
+    editing_document::EditingDocument,
+    paragraph_editing_context::{EditResult, EditingAborted},
     structural_editing_context::{StructuralEditingContext, StructuralPositionQuery},
 };
+use std::rc::Rc;
 use crate::core::editing::position::{Position, PositionDOM, PositionTree};
 use interaction_event_dispatch::core::events::input_event::InputType;
 
@@ -32,11 +34,6 @@ pub struct ReplacementFragment {
     pub interchange_end: bool,
     trivial_text: Vec<u16>,
 }
-pub trait ReplacementFragmentDOM: PositionTree<Node = u64> {
-    fn IsInterchangeNewline(&self, node: u64) -> bool;
-    /// Node::RemoveChild, including the temporary connected test holder.
-    fn RemoveFragmentNode(&self, node: u64) -> EditResult;
-}
 impl ReplacementFragment {
     pub fn new(root: u64) -> Self {
         Self {
@@ -48,7 +45,7 @@ impl ReplacementFragment {
     }
     /// replace_selection_command.cc:426-454. Nodes remain in their native
     /// destination Document; only the two source interchange flags persist.
-    pub fn RemoveInterchangeNodes<C: ReplacementFragmentDOM>(&mut self, c: &C) -> EditResult {
+    pub fn RemoveInterchangeNodes(&mut self, c: &EditingDocument) -> EditResult {
         self.interchange_start = false;
         self.interchange_end = false;
         let mut node = c.ChildAt(&self.root, 0);
@@ -95,20 +92,46 @@ impl ReplacementFragment {
 }
 /// Scalar/live-DOM leaves used by ReplacementFragment's constructor. Fragment
 /// preparation does not enter CompositeEditCommand's undo history.
-pub trait ReplacementPreparationContext: ReplacementFragmentDOM {
-    fn UpdateStyleAndLayout(&self);
+pub trait ReplacementPreparationContext: PositionTree<Node = u64> {
+    /// ReplacementFragment's `document_` (the destination Document).
+    fn GetDocument(&self) -> &Rc<EditingDocument>;
+    fn UpdateStyleAndLayout(&self) {
+        self.GetDocument().UpdateStyleAndLayout();
+    }
     fn IsRichlyEditable(&self, node: u64) -> bool;
     fn IsNodeRendered(&self, node: u64) -> bool;
     fn IsTableStructure(&self, node: u64) -> bool;
-    fn FragmentTextContent(&self, node: u64) -> Vec<u16>;
+    /// Node::textContent().
+    fn FragmentTextContent(&self, node: u64) -> Vec<u16> {
+        self.GetDocument().TextContent(node)
+    }
     fn HasBeforeTextInsertedListener(&self, root: u64) -> bool;
-    fn EnclosingTextControl(&self, node: u64) -> Option<(u64, bool)>;
+    /// EnclosingTextControl(node) and whether it is a textarea.
+    fn EnclosingTextControl(&self, node: u64) -> Option<(u64, bool)> {
+        self.GetDocument().EnclosingTextControl(node)
+    }
     fn BeforeTextInserted(&self, root: u64, text: &[u16]) -> EditResult<Vec<u16>>;
     fn CreateFragmentFromText(&self, text: &[u16]) -> EditResult<u64>;
-    fn CreateEmptyFragment(&self) -> EditResult<u64>;
-    fn CreateFragmentElement(&self, tag: &str) -> EditResult<u64>;
-    fn AppendFragmentChild(&self, node: u64, parent: u64) -> EditResult;
-    fn AppendTextOrBr(&self, text: &[u16], fragment: u64) -> EditResult;
+    /// DocumentFragment::Create(document).
+    fn CreateEmptyFragment(&self) -> EditResult<u64> {
+        Ok(self.GetDocument().CreateDocumentFragment())
+    }
+    fn CreateFragmentElement(&self, tag: &str) -> EditResult<u64> {
+        let document = self.GetDocument();
+        let node = document.CreateElement(tag);
+        document.Exists(node).then_some(node).ok_or(EditingAborted)
+    }
+    /// ContainerNode::AppendChild, a DOM operation outside undo.
+    fn AppendFragmentChild(&self, node: u64, parent: u64) -> EditResult {
+        self.GetDocument()
+            .AppendChild(&parent, &node)
+            .then_some(())
+            .ok_or(EditingAborted)
+    }
+    /// replace_selection_command.cc:340-350 (AppendTextOrBR helper).
+    fn AppendTextOrBr(&self, text: &[u16], fragment: u64) -> EditResult {
+        self.GetDocument().AppendTextOrBr(text, fragment)
+    }
     fn TestRenderingText(&self, holder: u64) -> EditResult<Vec<u16>>;
 }
 impl ReplacementFragment {
@@ -122,19 +145,19 @@ impl ReplacementFragment {
         let control = c.EnclosingTextControl(root);
         let rich = c.IsRichlyEditable(root);
         if !c.HasBeforeTextInsertedListener(root) && control.is_none() && rich {
-            return self.RemoveInterchangeNodes(c);
+            return self.RemoveInterchangeNodes(c.GetDocument());
         }
         if !rich {
             let plain = (0..c.ChildCount(&self.root))
                 .filter_map(|i| c.ChildAt(&self.root, i))
-                .all(|n| c.IsText(&n) || Some(n) == self.LastChild(c) && c.IsInterchangeNewline(n));
+                .all(|n| c.IsText(&n) || Some(n) == self.LastChild(c) && c.GetDocument().IsInterchangeNewline(n));
             if plain {
-                self.RemoveInterchangeNodes(c)?;
+                self.RemoveInterchangeNodes(c.GetDocument())?;
                 let original = c.FragmentTextContent(self.root);
                 let text = c.BeforeTextInserted(root, &original)?;
                 if original != text {
                     self.root = c.CreateFragmentFromText(&text)?;
-                    self.RemoveInterchangeNodes(c)?;
+                    self.RemoveInterchangeNodes(c.GetDocument())?;
                 }
                 self.UpdateTrivialReplacementText(c);
                 if control.is_some_and(|(_, textarea)| textarea) {
@@ -156,7 +179,7 @@ impl ReplacementFragment {
             }
         };
         let prepared = self
-            .RemoveInterchangeNodesIn(c, holder)
+            .RemoveInterchangeNodesIn(c.GetDocument(), holder)
             .and_then(|_| self.RemoveUnrenderedNodes(c, holder));
         self.RestoreAndRemoveTestRenderingNodesToFragment(c, holder)?;
         prepared?;
@@ -170,7 +193,7 @@ impl ReplacementFragment {
             }
             let holder = self.InsertFragmentForTestRendering(c, root)?;
             let prepared = self
-                .RemoveInterchangeNodesIn(c, holder)
+                .RemoveInterchangeNodesIn(c.GetDocument(), holder)
                 .and_then(|_| self.RemoveUnrenderedNodes(c, holder));
             self.RestoreAndRemoveTestRenderingNodesToFragment(c, holder)?;
             prepared?;
@@ -235,7 +258,7 @@ impl ReplacementFragment {
         while let Some(node) = c.ChildAt(&holder, 0) {
             c.AppendFragmentChild(node, self.root)?;
         }
-        c.RemoveFragmentNode(holder)
+        c.GetDocument().RemoveFragmentNode(holder)
     }
     fn RemoveUnrenderedNodes<C: ReplacementPreparationContext>(
         &self,
@@ -251,13 +274,13 @@ impl ReplacementFragment {
             node = crate::core::editing::text_offset_mapping::NextNode(c, &current, Some(&holder));
         }
         for node in unrendered {
-            c.RemoveFragmentNode(node)?;
+            c.GetDocument().RemoveFragmentNode(node)?;
         }
         Ok(())
     }
-    fn RemoveInterchangeNodesIn<C: ReplacementFragmentDOM>(
+    fn RemoveInterchangeNodesIn(
         &mut self,
-        c: &C,
+        c: &EditingDocument,
         container: u64,
     ) -> EditResult {
         let root = self.root;
@@ -696,7 +719,6 @@ impl From<super::paragraph_editing_context::EditingAborted> for ReplacementApply
 pub trait GeneralReplacementContext:
     TrivialReplacementContext
     + ReplacementFacts
-    + ReplacementFragmentDOM
     + super::replacement_markup::ReplacementMarkupContext
     + super::replacement_style::ReplacementStyleContext
     + super::replacement_smart::SmartReplacementContext
@@ -1115,7 +1137,7 @@ impl ReplaceSelectionCommand {
         let mut inserted = InsertedNodes::default();
         inserted.ref_node = Some(first);
         let mut node = c.NextSibling(&first);
-        c.RemoveFragmentNode(first)?;
+        c.GetDocument().RemoveFragmentNode(first)?;
         let block_start = BlockAtAnchor(c, &insertion);
         if (markup::IsHtmlListElement(c, first)
             || c.Tag(first, "li")
@@ -1157,7 +1179,7 @@ impl ReplaceSelectionCommand {
         }
         let mut reference = reference;
         for n in nodes {
-            c.RemoveFragmentNode(n)?;
+            c.GetDocument().RemoveFragmentNode(n)?;
             super::composite_edit_command::InsertNodeAt(c, n, &Position::AfterNode(reference))?;
             inserted.RespondToNodeInsertion(n);
             reference = n;

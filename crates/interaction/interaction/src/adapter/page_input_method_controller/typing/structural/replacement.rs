@@ -3,7 +3,7 @@
 use super::*;
 use interaction_editing::core::editing::commands::replace_selection_command::{
     self as source, GeneralReplacementContext, ReplaceSelectionCommand, ReplaceSelectionOptions,
-    ReplacementApplyError, ReplacementFacts, ReplacementFragment, ReplacementFragmentDOM,
+    ReplacementApplyError, ReplacementFacts, ReplacementFragment, ReplacementPreparationContext,
     ReplacementRange, TrivialReplacementContext,
 };
 impl ReplacementFacts for StructuralCommand {
@@ -33,7 +33,7 @@ impl ReplacementFacts for StructuralCommand {
             == dom::persistent_document::CompatibilityMode::kNoQuirks
     }
     fn TextData(&self, node: u64) -> Vec<u16> {
-        SimpleEditingDOM::Text(&*self.dom, &node).to_vec()
+        self.dom.editing.Text(&node).to_vec()
     }
     fn CharacterAtVisibleBoundary(&self, position: &Position<u64>, before: bool) -> u16 {
         let Some(position) = CommandDOM::Native(position) else {
@@ -136,21 +136,6 @@ impl TrivialReplacementContext for StructuralCommand {
         }
     }
 }
-impl ReplacementFragmentDOM for StructuralCommand {
-    fn IsInterchangeNewline(&self, node: u64) -> bool {
-        self.Tag(node, "br") && self.AttributeEquals(node, "class", "Apple-interchange-newline")
-    }
-    fn RemoveFragmentNode(&self, node: u64) -> EditResult {
-        let mut owner = self.dom.document.borrow_mut();
-        let d = owner.GetDocumentMut();
-        let index = d.FindNodeById(node).ok_or(EditingAborted)?;
-        if d.IsConnectedToDocument(index) {
-            return Err(EditingAborted);
-        }
-        d.Remove(index);
-        Ok(())
-    }
-}
 /// Source command entry, sharing preparation and general/trivial execution.
 pub(crate) fn ApplyReplacement(
     host: &Host<'_, '_, '_, '_>,
@@ -189,7 +174,6 @@ pub(super) fn PrepareMovingFragment(
     fragment: Option<u64>,
     root: u64,
 ) -> EditResult<ReplacementFragment> {
-    use source::ReplacementPreparationContext;
     let preparation = FragmentPreparation { ctx, host };
     let fragment = match fragment {
         Some(fragment) => fragment,
@@ -230,19 +214,9 @@ impl PositionTree for FragmentPreparation<'_, '_, '_, '_, '_> {
         self.ctx.CharacterDataLength(n)
     }
 }
-impl ReplacementFragmentDOM for FragmentPreparation<'_, '_, '_, '_, '_> {
-    fn IsInterchangeNewline(&self, node: u64) -> bool {
-        self.ctx.IsInterchangeNewline(node)
-    }
-    fn RemoveFragmentNode(&self, node: u64) -> EditResult {
-        SimpleEditingDOM::Remove(&*self.ctx.dom, &node)
-            .then_some(())
-            .ok_or(EditingAborted)
-    }
-}
-impl source::ReplacementPreparationContext for FragmentPreparation<'_, '_, '_, '_, '_> {
-    fn UpdateStyleAndLayout(&self) {
-        self.ctx.UpdateStyleAndLayout();
+impl ReplacementPreparationContext for FragmentPreparation<'_, '_, '_, '_, '_> {
+    fn GetDocument(&self) -> &Rc<EditingDocument> {
+        &self.ctx.dom.editing
     }
     fn IsRichlyEditable(&self, node: u64) -> bool {
         self.ctx.NodeFacts(node).richly_editable
@@ -254,37 +228,11 @@ impl source::ReplacementPreparationContext for FragmentPreparation<'_, '_, '_, '
     fn IsTableStructure(&self, node: u64) -> bool {
         self.ctx.NodeFacts(node).table_structure
     }
-    fn FragmentTextContent(&self, node: u64) -> Vec<u16> {
-        self.ctx
-            .dom
-            .Read(node, |d, _, i| d.TextContentUTF16(i).to_vec())
-            .unwrap_or_default()
-    }
     fn HasBeforeTextInsertedListener(&self, root: u64) -> bool {
         self.host
             .commands
             .dispatcher
             .HasAttributeEventListener(root, "webkitBeforeTextInserted")
-    }
-    fn EnclosingTextControl(&self, node: u64) -> Option<(u64, bool)> {
-        self.ctx
-            .dom
-            .Read(node, |d, _, i| {
-                let mut node = Some(i);
-                while let Some(i) = node {
-                    let n = d.Node(i);
-                    if d.Node(i).IsHTMLElement("textarea")
-                        || d.InputType(i).is_some_and(
-                            dom::persistent_document::DOMInputType::IsTextFieldInputType,
-                        )
-                    {
-                        return Some((n.Id(), n.IsHTMLElement("textarea")));
-                    }
-                    node = n.Parent().or_else(|| d.OwnerShadowHost(i));
-                }
-                None
-            })
-            .flatten()
     }
     fn BeforeTextInserted(&self, root: u64, text: &[u16]) -> EditResult<Vec<u16>> {
         let mut text = text.to_vec();
@@ -349,27 +297,6 @@ impl source::ReplacementPreparationContext for FragmentPreparation<'_, '_, '_, '
             .CreatePasteTextFragment(text)
             .map(|f| f.root)
             .map_err(|_| EditingAborted)
-    }
-    fn CreateEmptyFragment(&self) -> EditResult<u64> {
-        let mut owner = self.ctx.dom.document.borrow_mut();
-        let d = owner.GetDocumentMut();
-        let node = d.CreateDocumentFragment();
-        Ok(d.Node(node).Id())
-    }
-    fn CreateFragmentElement(&self, tag: &str) -> EditResult<u64> {
-        self.ctx.CreateElement(tag)
-    }
-    fn AppendFragmentChild(&self, node: u64, parent: u64) -> EditResult {
-        SimpleEditingDOM::AppendChild(&*self.ctx.dom, &parent, &node)
-            .then_some(())
-            .ok_or(EditingAborted)
-    }
-    fn AppendTextOrBr(&self, text: &[u16], fragment: u64) -> EditResult {
-        let mut owner = self.ctx.dom.document.borrow_mut();
-        let d = owner.GetDocumentMut();
-        let node = d.FindNodeById(fragment).ok_or(EditingAborted)?;
-        d.AppendTextOrBrUTF16(node, text);
-        Ok(())
     }
     fn TestRenderingText(&self, holder: u64) -> EditResult<Vec<u16>> {
         match self
@@ -450,7 +377,7 @@ impl GeneralReplacementContext for StructuralCommand {
         })
     }
     fn WrapReplacementContentsInDummySpan(&self, node: u64) -> EditResult<u64> {
-        self.Apply(Rc::new(interaction_editing::core::editing::commands::simple_edit_commands::WrapContentsInDummySpanCommand::new(self.dom.clone(),node)))?;
+        self.Apply(Rc::new(interaction_editing::core::editing::commands::simple_edit_commands::WrapContentsInDummySpanCommand::new(self.dom.editing.clone(),node)))?;
         self.ChildAt(&node, 0).ok_or(EditingAborted)
     }
     fn HasLinkHref(&self, node: u64) -> bool {
@@ -478,7 +405,7 @@ impl GeneralReplacementContext for StructuralCommand {
     fn CreateTextControlPlaceholderBreak(&self, _root: u64) -> EditResult<u64> {
         let br = self.CreateElement("br")?;
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             br,
             QualifiedName::new(
                 Default::default(),
@@ -512,7 +439,7 @@ impl interaction_editing::core::editing::commands::replacement_smart::SmartRepla
         }
     }
     fn CreateReplacementText(&self, text: &[u16]) -> EditResult<u64> {
-        let node = SimpleEditingDOM::CreateText(&*self.dom, text);
+        let node = self.dom.CreateText(text);
         self.dom.Read(node, |_, _, _| node).ok_or(EditingAborted)
     }
     fn SmartReplaceUsesMacCharacterSets(&self) -> bool {
@@ -561,7 +488,7 @@ impl interaction_editing::core::editing::commands::break_blockquote_command::Bre
     }
     fn SetListStart(&self, node: u64, number: i32) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             node,
             QualifiedName::new(
                 Default::default(),

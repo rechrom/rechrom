@@ -4,7 +4,7 @@
 use super::*;
 use cssom::editing_style::{ReplacementStyleOperation as Op, ReplacementStyleResult as Out};
 use interaction_editing::core::editing::commands::{
-    replace_node_with_span_command::{ReplaceNodeWithSpanCommand, SpanReplacementDOM},
+    replace_node_with_span_command::ReplaceNodeWithSpanCommand,
     replacement_style::{ReplacementStyleContext, ReplacementWhiteSpaceFacts},
     simplify_markup_command::SimplifyMarkupContext,
 };
@@ -16,34 +16,6 @@ impl StructuralCommand {
             .ok_or(EditingAborted)?
             .ReplacementEditingStyle(operation)
             .map_err(|_| EditingAborted)
-    }
-}
-impl SpanReplacementDOM for CommandDOM {
-    fn IsConnected(&self, node: &u64) -> bool {
-        PositionDOM::IsConnected(self, node)
-    }
-    fn Attributes(&self, node: &u64) -> Vec<(QualifiedName, CommandAttributeValue)> {
-        self.Read(*node, |_, n, _| {
-            n.AttributesUTF16()
-                .iter()
-                .map(|attribute| {
-                    let name = QualifiedName::new(
-                        foundation::AtomicString::from_utf16(&attribute.name.prefix),
-                        foundation::AtomicString::from_utf16(&attribute.name.local_name),
-                        foundation::AtomicString::from_utf16(&attribute.name.namespace_uri),
-                    );
-                    let value = if attribute.name.local_name.as_ref() == [115, 116, 121, 108, 101]
-                        && attribute.name.namespace_uri.is_empty()
-                    {
-                        CommandAttributeValue::Inline(n.InlineStyle())
-                    } else {
-                        CommandAttributeValue::Text(attribute.value.clone())
-                    };
-                    (name, value)
-                })
-                .collect()
-        })
-        .unwrap_or_default()
     }
 }
 impl ReplacementStyleContext for StructuralCommand {
@@ -136,7 +108,7 @@ impl ReplacementStyleContext for StructuralCommand {
     }
     fn SetInlineStyle(&self, node: u64, declaration: &Self::Declaration) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             node,
             QualifiedName::new(
                 Default::default(),
@@ -148,14 +120,14 @@ impl ReplacementStyleContext for StructuralCommand {
     }
     fn RemoveAttribute(&self, node: u64, name: &QualifiedName) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             node,
             name.clone(),
             None,
         )))
     }
     fn ReplaceWithSpan(&self, node: u64) -> EditResult<u64> {
-        let command = Rc::new(ReplaceNodeWithSpanCommand::new(self.dom.clone(), node));
+        let command = Rc::new(ReplaceNodeWithSpanCommand::new(self.dom.editing.clone(), node));
         self.Apply(command.clone())?;
         command.SpanElement().ok_or(EditingAborted)
     }
@@ -201,7 +173,7 @@ impl ReplacementStyleContext for StructuralCommand {
     }
     fn FragmentInsertBefore(&self, node: u64, reference: u64) -> EditResult {
         let parent = self.Parent(&reference).ok_or(EditingAborted)?;
-        SimpleEditingDOM::InsertBefore(&*self.dom, &parent, &node, Some(&reference))
+        self.dom.editing.InsertBefore(&parent, &node, Some(&reference))
             .then_some(())
             .ok_or(EditingAborted)
     }
@@ -224,14 +196,14 @@ impl SimplifyMarkupContext for StructuralCommand {
     }
     fn RemoveAssumingEditable(&self, node: u64) -> EditResult {
         self.Apply(Rc::new(RemoveNodeCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             node,
             true,
         )))
     }
     fn InsertBeforeAssumingEditable(&self, node: u64, reference: u64) -> EditResult {
         self.Apply(Rc::new(InsertNodeBeforeCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             node,
             reference,
             true,

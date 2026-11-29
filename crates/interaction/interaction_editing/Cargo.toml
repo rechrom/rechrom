@@ -12,6 +12,8 @@ interaction_input = { path = "../interaction_input" }
 # serialization, fragment creation); Layout facts stay behind the remaining
 # editing interfaces.
 dom = { path = "../../dom" }
+# EditingAttributeValue keeps the compiled inline style Element stores.
+cssom = { path = "../../cssom" }
 
 foundation = { path = "../../foundation" }
 font_engine = { path = "../../font_engine" }

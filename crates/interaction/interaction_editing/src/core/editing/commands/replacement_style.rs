@@ -77,10 +77,10 @@ fn RemovePreservingChildren<C: ReplacementStyleContext>(c: &C, node: u64) -> Edi
 }
 fn RemoveFragmentPreservingChildren<C: ReplacementStyleContext>(c: &C, node: u64) -> EditResult {
     while let Some(child) = c.ChildAt(&node, 0) {
-        c.RemoveFragmentNode(child)?;
+        c.GetDocument().RemoveFragmentNode(child)?;
         c.FragmentInsertBefore(child, node)?;
     }
-    c.RemoveFragmentNode(node)
+    c.GetDocument().RemoveFragmentNode(node)
 }
 /// Source :677-753. Only the original source nodes move through elementary
 /// commands; the compiled white-space declaration remains a Style-owned value.

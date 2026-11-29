@@ -4,11 +4,18 @@
 // remove_node_command.cc:36-101; split_text_node_command.cc:36-111;
 // split_element_command.cc:35-108; delete_from_text_node_command.cc:35-76;
 // set_node_attribute_command.cc:35-56. These are source elementary commands,
-// not a general text editor or a copied mutation/DOM model.
+// not a general text editor or a copied mutation/DOM model. Each command
+// holds the Document (EditingDocument) and mutates it as Blink's does.
 use super::edit_command::PasswordEchoBehavior;
+use super::editing_document::{EditingAttributeValue, EditingDocument};
 use super::paragraph_editing_context::{EditResult, EditingAborted};
 use foundation::{AtomicString, QualifiedName};
 use std::{cell::RefCell, rc::Rc};
+
+// runtime_enabled_features.json5:4310-4311 (stable).
+fn NonEmptyBlockquotesOnOutdentingEnabled() -> bool {
+    true
+}
 
 fn IdAttributeName() -> QualifiedName {
     QualifiedName::new(
@@ -35,47 +42,6 @@ impl PasswordEchoSettings {
     }
 }
 
-pub trait SimpleEditingDOM {
-    type Node: Clone + PartialEq;
-    type AttributeValue: Clone;
-    fn Parent(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn NextSibling(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn FirstChild(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn LastChild(&self, node: &Self::Node) -> Option<Self::Node>;
-    fn Children(&self, node: &Self::Node) -> Vec<Self::Node>;
-    fn IsEditable(&self, node: &Self::Node) -> bool;
-    fn InActiveDocument(&self, node: &Self::Node) -> bool;
-    fn HasFrame(&self, node: &Self::Node) -> bool;
-    fn HasDocumentElement(&self, node: &Self::Node) -> bool;
-    fn IsPlaceholderBreak(&self, node: &Self::Node) -> bool;
-    fn TextAreaEmptyPlaceholderBreakEnabled(&self) -> bool;
-    fn NonEmptyBlockquotesOnOutdentingEnabled(&self) -> bool;
-    fn UpdateStyleAndLayoutTree(&self);
-    fn UpdateStyleAndLayout(&self);
-    fn AppendChild(&self, parent: &Self::Node, node: &Self::Node) -> bool;
-    fn InsertBefore(
-        &self,
-        parent: &Self::Node,
-        node: &Self::Node,
-        reference: Option<&Self::Node>,
-    ) -> bool;
-    fn Remove(&self, node: &Self::Node) -> bool;
-    fn CreateText(&self, text: &[u16]) -> Self::Node;
-    fn CreateSpan(&self) -> Self::Node;
-    fn CloneWithoutChildren(&self, node: &Self::Node) -> Self::Node;
-    fn Text(&self, node: &Self::Node) -> Rc<[u16]>;
-    fn ReplaceText(&self, node: &Self::Node, offset: usize, count: usize, text: &[u16]) -> bool;
-    fn MoveMarkers(&self, from: &Self::Node, length: usize, to: &Self::Node);
-    fn Attribute(&self, node: &Self::Node, name: &QualifiedName) -> Option<Self::AttributeValue>;
-    fn SetAttribute(
-        &self,
-        node: &Self::Node,
-        name: &QualifiedName,
-        value: Option<&Self::AttributeValue>,
-    );
-    fn ShouldEchoPassword(&self, behavior: PasswordEchoBehavior) -> bool;
-    fn MomentarilyRevealLastTypedCharacterIfSecure(&self, node: &Self::Node, offset: usize);
-}
 pub trait SimpleEditCommand {
     fn DoApply(&self) -> EditResult;
     fn DoUnapply(&self);
@@ -85,14 +51,14 @@ pub trait SimpleEditCommand {
 }
 
 // Source merge_identical_elements_command.cc:37-103.
-pub struct MergeIdenticalElementsCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    first: D::Node,
-    second: D::Node,
-    at_child: RefCell<Option<D::Node>>,
+pub struct MergeIdenticalElementsCommand {
+    dom: Rc<EditingDocument>,
+    first: u64,
+    second: u64,
+    at_child: RefCell<Option<u64>>,
 }
-impl<D: SimpleEditingDOM> MergeIdenticalElementsCommand<D> {
-    pub fn new(dom: Rc<D>, first: D::Node, second: D::Node) -> Self {
+impl MergeIdenticalElementsCommand {
+    pub fn new(dom: Rc<EditingDocument>, first: u64, second: u64) -> Self {
         debug_assert!(dom.NextSibling(&first).as_ref() == Some(&second));
         Self {
             dom,
@@ -102,7 +68,7 @@ impl<D: SimpleEditingDOM> MergeIdenticalElementsCommand<D> {
         }
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for MergeIdenticalElementsCommand<D> {
+impl SimpleEditCommand for MergeIdenticalElementsCommand {
     fn DoApply(&self) -> EditResult {
         if self.dom.NextSibling(&self.first).as_ref() != Some(&self.second)
             || !self.dom.IsEditable(&self.first)
@@ -147,27 +113,27 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for MergeIdenticalElementsCommand<D>
 }
 
 // Source wrap_contents_in_dummy_span_command.cc:36-88.
-pub struct WrapContentsInDummySpanCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    element: D::Node,
-    span: RefCell<Option<D::Node>>,
+pub struct WrapContentsInDummySpanCommand {
+    dom: Rc<EditingDocument>,
+    element: u64,
+    span: RefCell<Option<u64>>,
 }
-impl<D: SimpleEditingDOM> WrapContentsInDummySpanCommand<D> {
-    pub fn new(dom: Rc<D>, element: D::Node) -> Self {
+impl WrapContentsInDummySpanCommand {
+    pub fn new(dom: Rc<EditingDocument>, element: u64) -> Self {
         Self {
             dom,
             element,
             span: RefCell::new(None),
         }
     }
-    fn ExecuteApply(&self, span: &D::Node) {
+    fn ExecuteApply(&self, span: &u64) {
         for child in self.dom.Children(&self.element) {
             self.dom.AppendChild(span, &child);
         }
         self.dom.AppendChild(&self.element, span);
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for WrapContentsInDummySpanCommand<D> {
+impl SimpleEditCommand for WrapContentsInDummySpanCommand {
     fn DoApply(&self) -> EditResult {
         let span = self.dom.CreateSpan();
         *self.span.borrow_mut() = Some(span.clone());
@@ -200,17 +166,17 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for WrapContentsInDummySpanCommand<D
         self.ExecuteApply(&span);
     }
 }
-pub struct AppendNodeCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    parent: D::Node,
-    node: D::Node,
+pub struct AppendNodeCommand {
+    dom: Rc<EditingDocument>,
+    parent: u64,
+    node: u64,
 }
-impl<D: SimpleEditingDOM> AppendNodeCommand<D> {
-    pub fn new(dom: Rc<D>, parent: D::Node, node: D::Node) -> Self {
+impl AppendNodeCommand {
+    pub fn new(dom: Rc<EditingDocument>, parent: u64, node: u64) -> Self {
         Self { dom, parent, node }
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for AppendNodeCommand<D> {
+impl SimpleEditCommand for AppendNodeCommand {
     fn DoApply(&self) -> EditResult {
         if !self.dom.IsEditable(&self.parent) && self.dom.InActiveDocument(&self.parent) {
             return Ok(());
@@ -224,14 +190,14 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for AppendNodeCommand<D> {
         }
     }
 }
-pub struct InsertNodeBeforeCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    node: D::Node,
-    reference: D::Node,
+pub struct InsertNodeBeforeCommand {
+    dom: Rc<EditingDocument>,
+    node: u64,
+    reference: u64,
     assume_editable: bool,
 }
-impl<D: SimpleEditingDOM> InsertNodeBeforeCommand<D> {
-    pub fn new(dom: Rc<D>, node: D::Node, reference: D::Node, assume_editable: bool) -> Self {
+impl InsertNodeBeforeCommand {
+    pub fn new(dom: Rc<EditingDocument>, node: u64, reference: u64, assume_editable: bool) -> Self {
         Self {
             dom,
             node,
@@ -240,7 +206,7 @@ impl<D: SimpleEditingDOM> InsertNodeBeforeCommand<D> {
         }
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for InsertNodeBeforeCommand<D> {
+impl SimpleEditCommand for InsertNodeBeforeCommand {
     fn DoApply(&self) -> EditResult {
         let parent = self.dom.Parent(&self.reference);
         self.dom.UpdateStyleAndLayoutTree();
@@ -268,15 +234,15 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for InsertNodeBeforeCommand<D> {
         }
     }
 }
-pub struct RemoveNodeCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    node: D::Node,
+pub struct RemoveNodeCommand {
+    dom: Rc<EditingDocument>,
+    node: u64,
     assume_editable: bool,
-    parent: RefCell<Option<D::Node>>,
-    reference: RefCell<Option<D::Node>>,
+    parent: RefCell<Option<u64>>,
+    reference: RefCell<Option<u64>>,
 }
-impl<D: SimpleEditingDOM> RemoveNodeCommand<D> {
-    pub fn new(dom: Rc<D>, node: D::Node, assume_editable: bool) -> Self {
+impl RemoveNodeCommand {
+    pub fn new(dom: Rc<EditingDocument>, node: u64, assume_editable: bool) -> Self {
         Self {
             dom,
             node,
@@ -286,7 +252,7 @@ impl<D: SimpleEditingDOM> RemoveNodeCommand<D> {
         }
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for RemoveNodeCommand<D> {
+impl SimpleEditCommand for RemoveNodeCommand {
     fn DoApply(&self) -> EditResult {
         let Some(parent) = self.dom.Parent(&self.node) else {
             return Ok(());
@@ -299,7 +265,7 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for RemoveNodeCommand<D> {
         }
         *self.parent.borrow_mut() = Some(parent);
         let next = self.dom.NextSibling(&self.node);
-        *self.reference.borrow_mut() = if self.dom.TextAreaEmptyPlaceholderBreakEnabled()
+        *self.reference.borrow_mut() = if foundation::RuntimeEnabledFeatures::TextAreaEmptyPlaceholderBreakEnabled()
             && next
                 .as_ref()
                 .is_some_and(|node| self.dom.IsPlaceholderBreak(node))
@@ -309,7 +275,7 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for RemoveNodeCommand<D> {
             next
         };
         self.dom.Remove(&self.node);
-        if !self.dom.HasFrame(&self.node) || !self.dom.HasDocumentElement(&self.node) {
+        if !self.dom.HasFrame() || !self.dom.HasDocumentElement() {
             return Err(EditingAborted);
         }
         Ok(())
@@ -320,7 +286,7 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for RemoveNodeCommand<D> {
         let Some(parent) = parent.filter(|parent| self.dom.IsEditable(parent)) else {
             return;
         };
-        if reference.is_none() && self.dom.TextAreaEmptyPlaceholderBreakEnabled() {
+        if reference.is_none() && foundation::RuntimeEnabledFeatures::TextAreaEmptyPlaceholderBreakEnabled() {
             let last = self.dom.LastChild(&parent);
             if let Some(last) = last.filter(|node| self.dom.IsPlaceholderBreak(node)) {
                 self.dom.Remove(&last);
@@ -330,14 +296,14 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for RemoveNodeCommand<D> {
             .InsertBefore(&parent, &self.node, reference.as_ref());
     }
 }
-pub struct SplitTextNodeCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    right: D::Node,
+pub struct SplitTextNodeCommand {
+    dom: Rc<EditingDocument>,
+    right: u64,
     offset: usize,
-    left: RefCell<Option<D::Node>>,
+    left: RefCell<Option<u64>>,
 }
-impl<D: SimpleEditingDOM> SplitTextNodeCommand<D> {
-    pub fn new(dom: Rc<D>, right: D::Node, offset: usize) -> Self {
+impl SplitTextNodeCommand {
+    pub fn new(dom: Rc<EditingDocument>, right: u64, offset: usize) -> Self {
         debug_assert!(
             offset > 0 && offset < dom.Text(&right).len(),
             "source split leaves nonempty original right text"
@@ -349,7 +315,7 @@ impl<D: SimpleEditingDOM> SplitTextNodeCommand<D> {
             left: RefCell::new(None),
         }
     }
-    fn InsertText1AndTrimText2(&self, left: &D::Node) {
+    fn InsertText1AndTrimText2(&self, left: &u64) {
         let Some(parent) = self.dom.Parent(&self.right) else {
             return;
         };
@@ -360,7 +326,7 @@ impl<D: SimpleEditingDOM> SplitTextNodeCommand<D> {
         self.dom.UpdateStyleAndLayout();
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for SplitTextNodeCommand<D> {
+impl SimpleEditCommand for SplitTextNodeCommand {
     fn DoApply(&self) -> EditResult {
         if !self
             .dom
@@ -407,14 +373,14 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for SplitTextNodeCommand<D> {
         self.InsertText1AndTrimText2(&left);
     }
 }
-pub struct SplitElementCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    right: D::Node,
-    at_child: D::Node,
-    left: RefCell<Option<D::Node>>,
+pub struct SplitElementCommand {
+    dom: Rc<EditingDocument>,
+    right: u64,
+    at_child: u64,
+    left: RefCell<Option<u64>>,
 }
-impl<D: SimpleEditingDOM> SplitElementCommand<D> {
-    pub fn new(dom: Rc<D>, right: D::Node, at_child: D::Node) -> Self {
+impl SplitElementCommand {
+    pub fn new(dom: Rc<EditingDocument>, right: u64, at_child: u64) -> Self {
         Self {
             dom,
             right,
@@ -422,7 +388,7 @@ impl<D: SimpleEditingDOM> SplitElementCommand<D> {
             left: RefCell::new(None),
         }
     }
-    fn ExecuteApply(&self, left: &D::Node) {
+    fn ExecuteApply(&self, left: &u64) {
         if self.dom.Parent(&self.at_child).as_ref() != Some(&self.right) {
             return;
         }
@@ -442,7 +408,7 @@ impl<D: SimpleEditingDOM> SplitElementCommand<D> {
         else {
             return;
         };
-        if self.dom.NonEmptyBlockquotesOnOutdentingEnabled() && children.is_empty() {
+        if NonEmptyBlockquotesOnOutdentingEnabled() && children.is_empty() {
             return;
         }
         if !self.dom.InsertBefore(&parent, left, Some(&self.right)) {
@@ -454,9 +420,9 @@ impl<D: SimpleEditingDOM> SplitElementCommand<D> {
         }
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for SplitElementCommand<D> {
+impl SimpleEditCommand for SplitElementCommand {
     fn DoApply(&self) -> EditResult {
-        let left = self.dom.CloneWithoutChildren(&self.right);
+        let left = self.dom.CloneWithoutChildren(self.right);
         *self.left.borrow_mut() = Some(left.clone());
         self.ExecuteApply(&left);
         Ok(())
@@ -487,15 +453,15 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for SplitElementCommand<D> {
         }
     }
 }
-pub struct DeleteFromTextNodeCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    node: D::Node,
+pub struct DeleteFromTextNodeCommand {
+    dom: Rc<EditingDocument>,
+    node: u64,
     offset: usize,
     count: usize,
     text: RefCell<Rc<[u16]>>,
 }
-impl<D: SimpleEditingDOM> DeleteFromTextNodeCommand<D> {
-    pub fn new(dom: Rc<D>, node: D::Node, offset: usize, count: usize) -> Self {
+impl DeleteFromTextNodeCommand {
+    pub fn new(dom: Rc<EditingDocument>, node: u64, offset: usize, count: usize) -> Self {
         Self {
             dom,
             node,
@@ -505,7 +471,7 @@ impl<D: SimpleEditingDOM> DeleteFromTextNodeCommand<D> {
         }
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for DeleteFromTextNodeCommand<D> {
+impl SimpleEditCommand for DeleteFromTextNodeCommand {
     fn DoApply(&self) -> EditResult {
         self.dom.UpdateStyleAndLayoutTree();
         if !self.dom.IsEditable(&self.node) {
@@ -528,19 +494,19 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for DeleteFromTextNodeCommand<D> {
         }
     }
 }
-pub struct SetNodeAttributeCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    node: D::Node,
+pub struct SetNodeAttributeCommand {
+    dom: Rc<EditingDocument>,
+    node: u64,
     name: QualifiedName,
-    value: Option<D::AttributeValue>,
-    old: RefCell<Option<D::AttributeValue>>,
+    value: Option<EditingAttributeValue>,
+    old: RefCell<Option<EditingAttributeValue>>,
 }
-impl<D: SimpleEditingDOM> SetNodeAttributeCommand<D> {
+impl SetNodeAttributeCommand {
     pub fn new(
-        dom: Rc<D>,
-        node: D::Node,
+        dom: Rc<EditingDocument>,
+        node: u64,
         name: QualifiedName,
-        value: Option<D::AttributeValue>,
+        value: Option<EditingAttributeValue>,
     ) -> Self {
         Self {
             dom,
@@ -551,7 +517,7 @@ impl<D: SimpleEditingDOM> SetNodeAttributeCommand<D> {
         }
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for SetNodeAttributeCommand<D> {
+impl SimpleEditCommand for SetNodeAttributeCommand {
     fn DoApply(&self) -> EditResult {
         *self.old.borrow_mut() = self.dom.Attribute(&self.node, &self.name);
         self.dom
@@ -565,17 +531,17 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for SetNodeAttributeCommand<D> {
 }
 
 // Source insert_into_text_node_command.cc:40-94.
-pub struct InsertIntoTextNodeCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    node: D::Node,
+pub struct InsertIntoTextNodeCommand {
+    dom: Rc<EditingDocument>,
+    node: u64,
     offset: usize,
     text: Rc<[u16]>,
     echo: PasswordEchoBehavior,
 }
-impl<D: SimpleEditingDOM> InsertIntoTextNodeCommand<D> {
+impl InsertIntoTextNodeCommand {
     pub fn new(
-        dom: Rc<D>,
-        node: D::Node,
+        dom: Rc<EditingDocument>,
+        node: u64,
         offset: usize,
         text: Rc<[u16]>,
         echo: PasswordEchoBehavior,
@@ -590,7 +556,7 @@ impl<D: SimpleEditingDOM> InsertIntoTextNodeCommand<D> {
         }
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for InsertIntoTextNodeCommand<D> {
+impl SimpleEditCommand for InsertIntoTextNodeCommand {
     fn DoApply(&self) -> EditResult {
         let echo = self.dom.ShouldEchoPassword(self.echo);
         if echo {
@@ -617,19 +583,19 @@ impl<D: SimpleEditingDOM> SimpleEditCommand for InsertIntoTextNodeCommand<D> {
 }
 // Source set_character_data_command.cc:26-79. Replacement is one CharacterData
 // mutation, preserving its observer record and live-range update boundary.
-pub struct SetCharacterDataCommand<D: SimpleEditingDOM> {
-    dom: Rc<D>,
-    node: D::Node,
+pub struct SetCharacterDataCommand {
+    dom: Rc<EditingDocument>,
+    node: u64,
     offset: usize,
     count: usize,
     text: Rc<[u16]>,
     old: RefCell<Rc<[u16]>>,
     echo: PasswordEchoBehavior,
 }
-impl<D: SimpleEditingDOM> SetCharacterDataCommand<D> {
+impl SetCharacterDataCommand {
     pub fn new(
-        dom: Rc<D>,
-        node: D::Node,
+        dom: Rc<EditingDocument>,
+        node: u64,
         offset: usize,
         count: usize,
         text: Rc<[u16]>,
@@ -646,7 +612,7 @@ impl<D: SimpleEditingDOM> SetCharacterDataCommand<D> {
         }
     }
 }
-impl<D: SimpleEditingDOM> SimpleEditCommand for SetCharacterDataCommand<D> {
+impl SimpleEditCommand for SetCharacterDataCommand {
     fn DoApply(&self) -> EditResult {
         self.dom.UpdateStyleAndLayoutTree();
         if !self.dom.IsEditable(&self.node) {

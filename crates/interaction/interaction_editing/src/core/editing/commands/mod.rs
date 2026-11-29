@@ -1,5 +1,6 @@
 pub mod clipboard_commands;
 pub mod edit_command;
+pub mod editing_document;
 pub mod paragraph_editing_context;
 pub mod replace_selection_command;
 pub mod typing_command;

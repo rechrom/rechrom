@@ -212,7 +212,7 @@ impl ApplyStyleContext for StructuralCommand {
         value: Option<Rc<[u16]>>,
     ) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             node,
             name.clone(),
             value.map(CommandAttributeValue::Text),
@@ -220,7 +220,7 @@ impl ApplyStyleContext for StructuralCommand {
     }
     fn RemoveApplyAttribute(&self, node: u64, name: &str) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             node,
             QualifiedName::new(
                 Default::default(),
@@ -263,7 +263,7 @@ impl ApplyStyleContext for StructuralCommand {
     }
     fn MergeApplyIdenticalElements(&self, left: u64, right: u64) -> EditResult {
         self.Apply(Rc::new(MergeIdenticalElementsCommand::new(
-            self.dom.clone(),
+            self.dom.editing.clone(),
             left,
             right,
         )))
@@ -310,7 +310,7 @@ impl ApplyStyleContext for StructuralCommand {
             .unwrap_or_default()
     }
     fn ApplyTextData(&self, node: u64) -> Vec<u16> {
-        SimpleEditingDOM::Text(&*self.dom, &node).to_vec()
+        self.dom.editing.Text(&node).to_vec()
     }
     fn ApplyHasRenderedDescendants(&self, node: u64) -> bool {
         matches!(
