@@ -362,3 +362,11 @@ impl DragController {
         }
     }
 }
+
+// The retained selection fragment a drag source carries (DragController
+// keeps the DocumentFragment it serialized for the drag).
+impl DragFragment for interaction_editing::core::editing::serializers::selection_markup::RetainedFragment {
+    fn AsAny(&self) -> &dyn std::any::Any {
+        self
+    }
+}

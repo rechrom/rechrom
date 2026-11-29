@@ -2,10 +2,8 @@
 //! web_frame_widget_impl.cc:3507-3509. Retained services contain no Page loan.
 use super::local_frame::LocalFrameDomain;
 use super::*;
-use interaction::adapter::{
-    input_event::{ConvertedWebInputEvent, InputEvent, WebGestureEvent},
-    native_interaction::{InteractionError, InteractionHost},
-};
+use interaction::input_event::{ConvertedWebInputEvent, InputEvent, WebGestureEvent};
+use interaction::native_interaction::{InteractionError, InteractionHost};
 use interaction::core::events::web_input_event_conversion::{self as conversion, LocalFrameView};
 use interaction::input::{
     base::time::time::TimeTicks,

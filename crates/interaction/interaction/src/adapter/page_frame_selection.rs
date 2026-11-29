@@ -13,7 +13,7 @@ use interaction_editing::core::editing::{
     },
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
 };
-use layout::editing::{DOMSelection, EditingPosition, SelectionState};
+use layout::editing::{DOMSelection, EditingPosition, EditingTextAffinity, SelectionState};
 use std::rc::{Rc, Weak};
 
 pub use interaction_editing::core::editing::editing_position_context::{

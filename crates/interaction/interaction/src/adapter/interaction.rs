@@ -44,23 +44,23 @@ fn ExplicitTarget(input: &InputEvent) -> Option<u64> {
 /// `listeners` and `script_invocation` are the turn's borrows: the only
 /// fields that differ between scoped copies.
 pub struct Interaction<'a> {
-    pub(super) units: Rc<FrameUnits>,
+    pub(crate) units: Rc<FrameUnits>,
     script_invocation: Option<&'a dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
     pub(super) listeners: Rc<RefCell<Option<EventListenerDispatcher<'a>>>>,
 }
 
 /// The frame's persistent interaction state, by unit.
 pub(crate) struct FrameUnits {
-    pub(super) emit: InteractionOutputEmitter,
-    pub(super) state: Rc<RefCell<InteractionState>>,
-    pub(super) event_handling: Rc<crate::event_handling_unit::FrameEventHandling>,
-    pub(super) event_dispatch: Rc<crate::event_dispatch_unit::FrameEventDispatch>,
-    pub(super) focus: crate::focus_unit::FrameFocus,
-    pub(super) editing: Rc<crate::editing_unit::FrameEditing>,
-    pub(super) default_actions: FrameDefaultActions,
-    pub(super) scrolling: FrameScrolling,
+    pub(crate) emit: InteractionOutputEmitter,
+    pub(crate) state: Rc<RefCell<InteractionState>>,
+    pub(crate) event_handling: Rc<crate::event_handling_unit::FrameEventHandling>,
+    pub(crate) event_dispatch: Rc<crate::event_dispatch_unit::FrameEventDispatch>,
+    pub(crate) focus: crate::focus_unit::FrameFocus,
+    pub(crate) editing: Rc<crate::editing_unit::FrameEditing>,
+    pub(crate) default_actions: FrameDefaultActions,
+    pub(crate) scrolling: FrameScrolling,
     /// The frame's handle on the engine's OutputUnit, given when it attaches.
-    pub(super) output: RefCell<Option<interaction_output::OutputEmitter>>,
+    pub(crate) output: RefCell<Option<interaction_output::OutputEmitter>>,
 }
 
 
@@ -70,8 +70,8 @@ pub(crate) use interaction_default::default_actions_unit::FrameDefaultActions;
 
 /// The frame's part of the ScrollingUnit: wheel routing and scroll managers.
 pub(crate) struct FrameScrolling {
-    pub(super) native_wheel: Rc<RefCell<Option<Rc<EventHandlerScrollRouting>>>>,
-    pub(super) native_scroll: Rc<RefCell<Option<Rc<super::LocalFrameScrollOwners>>>>,
+    pub(crate) native_wheel: Rc<RefCell<Option<Rc<EventHandlerScrollRouting>>>>,
+    pub(crate) native_scroll: Rc<RefCell<Option<Rc<super::LocalFrameScrollOwners>>>>,
 }
 
 /// Canonical editable text state exported to the platform IME host.

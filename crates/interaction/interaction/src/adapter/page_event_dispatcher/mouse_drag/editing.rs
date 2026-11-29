@@ -67,11 +67,6 @@ impl DragCaretPosition for DropCaret {
         )
     }
 }
-impl DragFragment for interaction_editing::core::editing::serializers::selection_markup::RetainedFragment {
-    fn AsAny(&self) -> &dyn std::any::Any {
-        self
-    }
-}
 impl PageDragTarget<'_, '_, '_, '_> {
     pub(super) fn HasDocumentAt(&self, event: &WebMouseEvent) -> bool {
         self.source

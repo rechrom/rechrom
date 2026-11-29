@@ -1560,11 +1560,13 @@ pub fn FrameCaretForSelection(
         match QueryCompositionText(
             document,
             layout,
+            focusability,
             CompositionTextQuery::SelectionRange(raw_selection),
         )? {
             CompositionTextResult::Range(range) => match QueryCompositionText(
                 document,
                 layout,
+                focusability,
                 CompositionTextQuery::Offsets { root, range },
             )? {
                 CompositionTextResult::Offsets(range) => {
