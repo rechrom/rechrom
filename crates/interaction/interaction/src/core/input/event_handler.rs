@@ -1043,7 +1043,7 @@ impl EventHandler {
     fn SelectionController(&self) -> &FrameSelectionController {
         &self.selection_controller_
     }
-    fn MouseEventManager(&self) -> &FrameMouseEventManager {
+    pub(crate) fn MouseEventManager(&self) -> &FrameMouseEventManager {
         &self.mouse_event_manager_
     }
     fn KeyboardEventManager(&self) -> &FrameKeyboardEventManager {

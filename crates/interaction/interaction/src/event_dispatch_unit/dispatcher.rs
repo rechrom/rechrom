@@ -2138,49 +2138,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             ..Default::default()
         })
     }
-
-    /// Source: event_handler.cc:864-873; mouse_event_manager.cc:541-639.
-    /// The DOM mousedown has already returned uncanceled and PointerEventManager
-    /// has installed the effective element-under-mouse on the same retained
-    /// MouseEventManager state before this transaction runs.
-    pub(crate) fn HandleNativeMouseFocus(
-        &self,
-        mouse: &Rc<crate::core::input::mouse_event_manager::MouseEventManagerState>,
-        event: &WebMouseEvent,
-        over_scrollbar: bool,
-        frame_view_scrollbar: bool,
-    ) -> interaction_event_dispatch::core::input::event_handling_util::WebInputEventResult {
-        let has_page = self.units.event_handling.mouse_frame_geometry.borrow().is_some();
-        let navigation = self.units.focus.focus_navigation.borrow().clone().unwrap_or_else(|| {
-            std::panic::panic_any(crate::native_interaction::InteractionError::SourceInput(
-                "FocusController LocalFrame owner".into(),
-            ))
-        });
-        let focus_dispatcher = self.clone();
-        let ports = crate::core::input::mouse_focus::FrameMouseFocus::new(
-            self.targets.clone(),
-            self.units.editing.editor.clone(),
-            self.units.editing.selections.clone(),
-            has_page,
-            self.focus_services.clone(),
-            navigation,
-            Rc::new(move || {
-                focus_dispatcher
-                    .FocusNativeDocumentView()
-                    .unwrap_or_else(|error| std::panic::panic_any(error))
-            }),
-            Rc::new(self.clone()),
-        );
-        let capabilities = self.targets.InputDeviceCapabilities(event.FromTouch());
-        ports.HandleMouseFocus(
-            mouse,
-            &crate::core::input::mouse_focus::MouseFocusScrollbarHit {
-                over_scrollbar,
-                frame_view_scrollbar,
-            },
-            Some(&capabilities),
-        )
-    }
 }
 
 impl interaction_default::core::loader::frame_navigation_lifecycle::FrameLifecycleEventDispatcher

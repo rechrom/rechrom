@@ -280,6 +280,35 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     fn GetVisualViewport(&self) -> &dyn VisualViewport {
         self
     }
+    fn FocusDocumentView(&self) {
+        if let Err(error) = self.bound.dispatcher.FocusNativeDocumentView() {
+            self.bound.Fault(error);
+        }
+    }
+}
+
+impl EventDispatcher<'_, '_> {
+    /// FocusController::FocusDocumentView(frame, notify_embedder = true)
+    /// over the frame's FocusController, its focus events dispatched by this
+    /// dispatcher.
+    pub(crate) fn FocusNativeDocumentView(&self) -> Result<(), PointerInputError> {
+        let navigation = self
+            .units
+            .focus
+            .focus_navigation
+            .borrow()
+            .clone()
+            .ok_or(PointerInputError::SourceLeaf("FocusController LocalFrame owner"))?;
+        navigation.Controller().FocusDocumentViewWithScope(
+            Some(navigation.Frame()),
+            true,
+            &interaction_focus::core::page::focus_controller::FocusDispatchScope {
+                focus_events: Some(self),
+                ..Default::default()
+            },
+        );
+        Ok(())
+    }
 }
 impl VisualViewport for PageLocalFramePage<'_, '_> {
     fn ViewportToRootFrame(&self, point: PointF) -> Option<PointF> {

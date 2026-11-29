@@ -63,6 +63,11 @@ pub trait LocalFramePage {
     fn CurrentModifierState(&self) -> i32;
     /// Page::GetVisualViewport() (page.h).
     fn GetVisualViewport(&self) -> &dyn VisualViewport;
+    /// Page::GetFocusController().FocusDocumentView(frame,
+    /// notify_embedder = true) (focus_controller.cc) for this frame, with the
+    /// focus events dispatched through the frame's dispatcher; a missing
+    /// FocusController owner fails the input.
+    fn FocusDocumentView(&self);
 }
 
 /// VisualViewport's point conversions (visual_viewport.cc); None when the

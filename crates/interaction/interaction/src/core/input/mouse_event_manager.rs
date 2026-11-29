@@ -387,13 +387,19 @@ impl<T: MouseHitTest + ?Sized> MouseDefaultHitTest for T {
         MouseHitTest::IsExtendingSelection(self)
     }
 }
+/// The frame leaves HandleMousePressEvent reads besides its default
+/// interfaces (mouse_event_manager.cc:684-748): ResetDragSource over the
+/// Page's DragController state and frame_->GetPage()->GetFocusController().
+/// FocusDocumentView(frame_).
+pub trait MousePressFrame {
+    fn ResetDragSource(&self);
+    fn FocusDocumentView(&self);
+}
 /// Exact call-scoped leaves consumed by press/release defaults. Geometry and
 /// selection are read live again after every synchronous callback.
 // Source: mouse_event_manager.cc:684-769,1205-1230.
 pub trait MousePressDefaultPort<H: MouseDefaultHitTest + ?Sized> {
-    fn ResetDragSource(&self);
     fn ConvertFromRootFrame(&self, point: PointF) -> PointF;
-    fn FocusDocumentView(&self);
     fn SetSequentialFocusNavigationStartingPoint(&self, node: Option<&EventTargetRef>);
     fn HandleSelectionMousePress(&self, event: &H) -> bool;
     fn MouseDownMayStartSelect(&self) -> bool;
@@ -1761,17 +1767,18 @@ impl MouseEventManager {
         document: &DomEventTargets,
         event: &H,
     ) -> WebInputEventResult {
-        self.HandleMousePressEventWithDefaultPorts(ports, document, event)
+        self.HandleMousePressEventWithDefaultPorts(ports, ports, document, event)
     }
     // Source: mouse_event_manager.cc:684-748.
     pub fn HandleMousePressEventWithDefaultPorts<H: MouseDefaultHitTest + ?Sized>(
         &self,
+        frame: &dyn MousePressFrame,
         ports: &dyn MousePressDefaultPort<H>,
         document: &DomEventTargets,
         event: &H,
     ) -> WebInputEventResult {
         // TODO: TRACE_EVENT instrumentation (cc:686).
-        ports.ResetDragSource();
+        frame.ResetDragSource();
         let single_click = event.DefaultEvent().click_count <= 1;
         self.state.HandleMousePressEventState(
             event.DefaultEvent(),
@@ -1790,7 +1797,7 @@ impl MouseEventManager {
             return WebInputEventResult::kHandledSystem;
         }
         if single_click {
-            ports.FocusDocumentView();
+            frame.FocusDocumentView();
         }
         let inner = event.DefaultInnerNode();
         self.mouse_press_node_.replace(inner.clone());
@@ -2293,7 +2300,7 @@ impl MouseEventManager {
             ports.SetDragSource(None);
         }
     }
-    fn ResetDragSourceWithDragPorts<D: MouseDragPort + ?Sized>(
+    pub fn ResetDragSourceWithDragPorts<D: MouseDragPort + ?Sized>(
         ports: &MouseDragTransactionPorts<'_, D>,
     ) {
         Self::ResetDragSourceWithSourcePorts(&MouseDragSourceReset {
@@ -2599,7 +2606,7 @@ impl MouseEventManagerState {
     }
 }
 
-impl<H: MouseHitTest + ?Sized, D: MouseDragPort + ?Sized> MousePressDefaultPort<H>
+impl<H: MouseHitTest + ?Sized, D: MouseDragPort + ?Sized> MousePressFrame
     for MouseManagerPorts<'_, H, D>
 {
     fn ResetDragSource(&self) {
@@ -2608,13 +2615,17 @@ impl<H: MouseHitTest + ?Sized, D: MouseDragPort + ?Sized> MousePressDefaultPort<
             drag: self.drag,
         });
     }
-    fn ConvertFromRootFrame(&self, p: PointF) -> PointF {
-        self.view.ConvertFromRootFrame(p)
-    }
     fn FocusDocumentView(&self) {
         if self.view.HasPage() {
             self.focus.FocusDocumentView();
         }
+    }
+}
+impl<H: MouseHitTest + ?Sized, D: MouseDragPort + ?Sized> MousePressDefaultPort<H>
+    for MouseManagerPorts<'_, H, D>
+{
+    fn ConvertFromRootFrame(&self, p: PointF) -> PointF {
+        self.view.ConvertFromRootFrame(p)
     }
     fn SetSequentialFocusNavigationStartingPoint(&self, n: Option<&EventTargetRef>) {
         self.focus.SetSequentialFocusNavigationStartingPoint(n)

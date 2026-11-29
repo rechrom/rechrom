@@ -2,7 +2,6 @@
 //! and full SelectionController with call-scoped native ports.
 use super::*;
 use super::{
-    mouse_frame_services::PageGestureMouseFrameServices,
     mouse_selection_services::PageMouseSelection,
     mouse_selection_services::PageMouseSelectionServicesOwner,
     pointer_input::PointerInputError,
@@ -29,7 +28,8 @@ pub(crate) struct PageGestureMouseDefaults<'a, 'listener, 'frame> {
     dispatcher: &'a EventDispatcher<'listener, 'frame>,
     owners: &'a ResidentCursorOwners,
     geometry: Rc<dyn PagePointerGeometry>,
-    frame: PageGestureMouseFrameServices<'a, 'listener, 'frame>,
+    /// The first failure of this mouse transaction, drained by `Finish`.
+    error: RefCell<Option<PointerInputError>>,
     selection_services: PageMouseSelectionServicesOwner<'a, 'listener, 'frame>,
 }
 impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
@@ -43,7 +43,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
             dispatcher,
             owners,
             geometry: geometry.clone(),
-            frame: PageGestureMouseFrameServices::new(dispatcher, owners),
+            error: RefCell::new(None),
             selection_services: PageMouseSelectionServicesOwner::new(
                 dispatcher, owners, geometry, controls,
             ),
@@ -73,31 +73,6 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         self.Finish(&selection, WebInputEventResult::kNotHandled)
             .map(|_| ())
     }
-    pub(crate) fn Press(
-        &self,
-        event: &WebMouseEvent,
-        _location: &HitTestLocation,
-        result: &PointerHitResult,
-    ) -> Result<WebInputEventResult, PointerInputError> {
-        let selection = PageMouseSelection(
-            self.dispatcher,
-            self.geometry.clone(),
-            &self.selection_services,
-        );
-        let ports = MouseDefaultPorts {
-            parent: self,
-            selection: &selection,
-        };
-        let hit = MouseDefaultHit {
-            event,
-            result,
-            inner_node: DefaultInnerNode(&self.dispatcher.targets, result),
-            draggable: selection.IsUserNodeDraggable(result),
-        };
-        let result = MouseEventManager::WithState(self.owners.mouse.clone())
-            .HandleMousePressEventWithDefaultPorts(&ports, &self.dispatcher.targets, &hit);
-        self.Finish(&selection, result)
-    }
     /// Gesture repeated-tap uses SelectionController directly after the source
     /// mouse release, preserving its separate call point and retained flags.
     pub(crate) fn PassPressToSubframe(
@@ -117,37 +92,15 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         self.Finish(&selection, WebInputEventResult::kNotHandled)
             .map(|_| ())
     }
-    pub(crate) fn Release(
-        &self,
-        event: &WebMouseEvent,
-        _location: &HitTestLocation,
-        result: &PointerHitResult,
-    ) -> Result<WebInputEventResult, PointerInputError> {
-        let selection = PageMouseSelection(
-            self.dispatcher,
-            self.geometry.clone(),
-            &self.selection_services,
-        );
-        let ports = MouseDefaultPorts {
-            parent: self,
-            selection: &selection,
-        };
-        let hit = MouseDefaultHit {
-            event,
-            result,
-            inner_node: DefaultInnerNode(&self.dispatcher.targets, result),
-            draggable: selection.IsUserNodeDraggable(result),
-        };
-        let result = MouseEventManager::WithState(self.owners.mouse.clone())
-            .HandleMouseReleaseEventWithDefaultPorts(&ports, &hit);
-        self.Finish(&selection, result)
+    fn RecordError(&self, error: PointerInputError) {
+        self.error.borrow_mut().get_or_insert(error);
     }
     fn Finish(
         &self,
         selection: &FrameMouseSelection<'_>,
         result: WebInputEventResult,
     ) -> Result<WebInputEventResult, PointerInputError> {
-        if let Some(error) = self.frame.TakeError() {
+        if let Some(error) = self.error.borrow_mut().take() {
             return Err(error);
         }
         if let Some(error) = selection.TakeError() {
@@ -209,17 +162,11 @@ impl PageGestureMouseDefaults<'_, '_, '_> {
     }
 }
 impl MousePressDefaultPort<MouseDefaultHit<'_>> for MouseDefaultPorts<'_, '_, '_, '_> {
-    fn ResetDragSource(&self) {
-        self.parent.frame.ResetDragSource()
-    }
     fn ConvertFromRootFrame(&self, p: PointF) -> PointF {
         let p = self
             .selection
             .ConvertRootPointToContents((p.x() as f64, p.y() as f64));
         PointF::new(p.0 as f32, p.1 as f32)
-    }
-    fn FocusDocumentView(&self) {
-        self.parent.frame.FocusDocumentView()
     }
     fn SetSequentialFocusNavigationStartingPoint(&self, n: Option<&EventTargetRef>) {
         let id = n.and_then(|n| self.parent.dispatcher.targets.NodeId(n));
@@ -331,7 +278,7 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
         match result {
             Ok(result) => result,
             Err(error) => {
-                self.parent.frame.RecordError(error);
+                self.parent.RecordError(error);
                 crate::core::input::mouse_event_manager::DragHandlingResult::kNotHandled
             }
         }
@@ -367,7 +314,6 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
     fn PrepareForMouseDrag(&self) {
         if let Err(error) = self.parent.geometry.PrepareLifecycleExceptPaint() {
             self.parent
-                .frame
                 .RecordError(PointerInputError::Geometry(error));
         }
     }
@@ -410,7 +356,6 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
             ) => true,
             Err(error) => {
                 self.parent
-                    .frame
                     .RecordError(PointerInputError::GestureSelection(format!("{error:?}")));
                 true
             }
@@ -425,7 +370,6 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
     ) {
         if let Err(error) = self.parent.geometry.PrepareLifecycleExceptPaint() {
             self.parent
-                .frame
                 .RecordError(PointerInputError::Geometry(error));
         }
     }
@@ -501,7 +445,6 @@ impl interaction_default::core::page::autoscroll_controller::SelectionAutoscroll
             .UpdateSelectionForMouseDragInRootFrame(
                 (point.x() as f64, point.y() as f64),
                 self.parent
-                    .frame
                     .dispatcher
                     .focus_services
                     .lifecycle

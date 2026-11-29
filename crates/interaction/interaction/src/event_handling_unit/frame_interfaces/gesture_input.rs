@@ -6,28 +6,15 @@ use super::*;
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::hit_testing_unit::pointer_hit_test::PointerHitResult;
 use crate::core::input::{
-    gesture_manager::{
-        GestureEventWithHitTestResults, GestureHitResult, GestureMouse, GesturePointer,
-    },
+    gesture_manager::{GestureEventWithHitTestResults, GesturePointer},
     mouse_event_manager::DragHandlingResult,
-    pointer_event_manager::{
-        PointerEventManager, PointerMouseManager,
-    },
+    pointer_event_manager::{PointerEventManager, PointerMouseManager},
 };
 use interaction_event_dispatch::core::{
     events::pointer_event_factory::PointerTargetRef,
     input::event_handling_util::WebInputEventResult,
 };
-use interaction_hit_testing::core::layout::{
-    hit_test_location::HitTestLocation,
-};
-use interaction_input::{
-    public::common::input::{
-        web_gesture_event::WebGestureEvent,
-        web_input_event::{Type, WebInputEvent},
-        web_pointer_properties::{Button, PointerType},
-    },
-};
+use interaction_input::public::common::input::web_gesture_event::WebGestureEvent;
 
 /// GestureManager's hit-test result (core `FrameGestureHit`) over this
 /// frame's resolution.
@@ -100,7 +87,7 @@ impl GesturePointer for PointerBorrow<'_> {
         self.0.RemovePointerTargets(id);
     }
 }
-impl GestureMouse<PageGestureHit> for Context<'_, '_, '_, '_> {
+impl crate::core::input::event_handler_managers::GestureMouseFrame for Context<'_, '_, '_, '_> {
     fn SetElementUnderMouseAndDispatchMouseEvent(
         &self,
         node: Option<EventTargetRef>,
@@ -141,82 +128,6 @@ impl GestureMouse<PageGestureHit> for Context<'_, '_, '_, '_> {
             .mouse
             .LastKnownMousePositionInRootFrame();
         PointerMouseManager::DispatchMouseEvent(self.pointer, node, kind, event, &last).1
-    }
-    fn SetMouseDownElement(&self, node: Option<EventTargetRef>) {
-        self.pointer.owners.mouse.SetMouseDownElement(node.as_ref());
-    }
-    fn SetClickCount(&self, count: i32) {
-        self.pointer.owners.mouse.SetClickCount(count);
-    }
-    fn HandleMouseFocusWithTouchCapabilities(&self, hit: &PageGestureHit) -> WebInputEventResult {
-        let mut event = WebMouseEvent::new(
-            Type::kMouseDown,
-            PointF::default(),
-            PointF::default(),
-            Button::kNoButton,
-            0,
-            WebInputEvent::kIsCompatibilityEventForTouch,
-            self.pointer.dispatcher.units.event_dispatch.clock.Now(),
-            interaction_event_dispatch::core::events::mouse_event::MenuSourceType::kTouch,
-            WebMouseEvent::kMousePointerId,
-        );
-        event.pointer_properties.pointer_type = PointerType::kTouch;
-        self.pointer.dispatcher.HandleNativeMouseFocus(
-            &self.pointer.owners.mouse,
-            &event,
-            hit.HasScrollbar(),
-            false,
-        )
-    }
-    fn HandleMousePressEvent(
-        &self,
-        event: &WebMouseEvent,
-        location: &HitTestLocation,
-        hit: &PageGestureHit,
-    ) -> WebInputEventResult {
-        match super::gesture_mouse_defaults::PageGestureMouseDefaults::new(
-            self.pointer.dispatcher,
-            self.pointer.owners,
-            self.pointer.geometry.clone(),
-            self.pointer.controls.clone(),
-        )
-        .Press(event, location, &hit.result)
-        {
-            Ok(result) => result,
-            Err(error) => {
-                self.pointer.Fault(error);
-                WebInputEventResult::kNotHandled
-            }
-        }
-    }
-    fn HandleMouseReleaseEvent(
-        &self,
-        event: &WebMouseEvent,
-        location: &HitTestLocation,
-        hit: &PageGestureHit,
-    ) -> WebInputEventResult {
-        match super::gesture_mouse_defaults::PageGestureMouseDefaults::new(
-            self.pointer.dispatcher,
-            self.pointer.owners,
-            self.pointer.geometry.clone(),
-            self.pointer.controls.clone(),
-        )
-        .Release(event, location, &hit.result)
-        {
-            Ok(result) => result,
-            Err(error) => {
-                self.pointer.Fault(error);
-                WebInputEventResult::kNotHandled
-            }
-        }
-    }
-    fn ClearDragHeuristicState(&self) {
-        self.pointer.owners.mouse.ClearDragHeuristicState();
-    }
-    fn FocusDocumentView(&self) {
-        if let Err(error) = self.pointer.dispatcher.FocusNativeDocumentView() {
-            self.pointer.Fault(error);
-        }
     }
     fn HandleDragDropIfPossible(
         &self,

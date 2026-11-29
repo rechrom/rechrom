@@ -13,6 +13,5 @@ pub(crate) use crate::event_dispatch_unit::dispatcher::*;
 pub mod gesture_input;
 pub mod gesture_mouse_defaults;
 pub mod mouse_drag;
-pub mod mouse_frame_services;
 pub mod mouse_selection_services;
 pub mod pointer_input;

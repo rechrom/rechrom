@@ -28,7 +28,9 @@ use super::event_handler::LocalFrameEventDispatch;
 use interaction_event_dispatch::core::dom::events::{
     event::EventRef, event_dispatch_result::DispatchEventResult,
 };
+use interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef;
 use interaction_event_dispatch::core::events::ui_event::AbstractViewRef;
+use super::mouse_event_manager::DragHandlingResult;
 use super::keyboard_event_manager::{
     KeyboardEventManager, KeyboardEventManagerState, KeyboardFrame, KeyboardManagerKeycodeConverter,
     KeyboardStringOperations,
@@ -36,7 +38,7 @@ use super::keyboard_event_manager::{
 use super::mouse_event_manager::{
     MouseBoundaryEventDispatchPort, MouseDefaultHitTest, MouseDragPort, MouseDragTransactionPorts,
     MouseDraggedDefaultPort, MouseEventManager, MouseEventManagerState, MouseFeatures,
-    MouseFocusHitTest, MouseFocusPorts, MouseFrameViewPort, MousePressDefaultPort,
+    MouseFocusHitTest, MouseFocusPorts, MouseFrameViewPort, MousePressDefaultPort, MousePressFrame,
     MouseReleaseDefaultPort, PointerTypeName,
 };
 use interaction_editing::core::editing::selection_controller::{
@@ -460,10 +462,130 @@ impl GestureHitResult for FrameGestureHit {
 /// member holds ([`GestureSelectionMember`]).
 pub struct GestureManagerPorts<'a> {
     pub scroll: Rc<ScrollManager>,
-    pub mouse: Rc<dyn GestureMouse<FrameGestureHit> + 'a>,
+    /// The pointer-stream and drag leaves of mouse_event_manager_; its
+    /// retained state and press/release/focus defaults are the frame
+    /// EventHandler's MouseEventManager member ([`GestureMouseMember`]).
+    pub mouse: Rc<dyn GestureMouseFrame + 'a>,
     pub pointer: Rc<dyn GesturePointer + 'a>,
     /// The frame's resolution of this call's hit-test results.
     pub hit: Rc<dyn GestureHitFrame>,
+}
+
+/// The leaves of GestureManager's mouse_event_manager_ that still run over
+/// the frame's pointer stream and drag transaction: the compatibility mouse
+/// event dispatch with its pointer click targets
+/// (SetElementUnderMouseAndDispatchMouseEvent) and
+/// HandleDragDropIfPossible.
+pub trait GestureMouseFrame {
+    fn SetElementUnderMouseAndDispatchMouseEvent(
+        &self,
+        node: Option<EventTargetRef>,
+        kind: &str,
+        event: &WebMouseEvent,
+        down: Option<PointerTargetRef>,
+        up: Option<PointerTargetRef>,
+    ) -> WebInputEventResult;
+    fn HandleDragDropIfPossible(
+        &self,
+        event: &GestureEventWithHitTestResults<FrameGestureHit>,
+        pointer_id: i32,
+    ) -> DragHandlingResult;
+}
+
+/// GestureManager's mouse_event_manager_ for one member call
+/// (gesture_manager.cc:62-77): the frame EventHandler's MouseEventManager
+/// member with the input's turn (its retained mouse-down element, click
+/// count and drag heuristics, and the press/release/focus defaults over
+/// the frame's MouseEventManager interfaces), and the frame's pointer-stream
+/// leaves.
+struct GestureMouseMember<'a, 't, 'scope> {
+    frame: Rc<dyn GestureMouseFrame + 'a>,
+    handler: Rc<super::event_handler::EventHandler>,
+    turn: &'t dyn EventHandlerTurn<'scope>,
+    dispatcher: Rc<dyn LocalFrameEventDispatch<'scope> + 'scope>,
+    document: Rc<DomEventTargets>,
+}
+impl GestureMouseMember<'_, '_, '_> {
+    fn Mouse(&self) -> &FrameMouseEventManager {
+        self.handler.MouseEventManager()
+    }
+    fn Event(event: &WebMouseEvent, location: &HitTestLocation, hit: &FrameGestureHit) -> MouseEventWithHitTestResults {
+        MouseEventWithHitTestResults {
+            event: event.clone(),
+            location: location.clone(),
+            result: hit.result.clone(),
+        }
+    }
+}
+impl GestureMouse<FrameGestureHit> for GestureMouseMember<'_, '_, '_> {
+    fn SetElementUnderMouseAndDispatchMouseEvent(
+        &self,
+        node: Option<EventTargetRef>,
+        kind: &str,
+        event: &WebMouseEvent,
+        down: Option<PointerTargetRef>,
+        up: Option<PointerTargetRef>,
+    ) -> WebInputEventResult {
+        self.frame
+            .SetElementUnderMouseAndDispatchMouseEvent(node, kind, event, down, up)
+    }
+    // Source: mouse_event_manager.h SetMouseDownElement (mouse_down_element_).
+    fn SetMouseDownElement(&self, node: Option<EventTargetRef>) {
+        self.Mouse().state_.SetMouseDownElement(node.as_ref())
+    }
+    // Source: mouse_event_manager.cc SetClickCount.
+    fn SetClickCount(&self, count: i32) {
+        self.Mouse().state_.SetClickCount(count)
+    }
+    // Source: gesture_manager.cc HandleGestureTap:
+    // mouse_event_manager_->HandleMouseFocus(current_hit_test,
+    // frame_->DomWindow()->GetInputDeviceCapabilities()->FiresTouchEvents(
+    // true)).
+    fn HandleMouseFocusWithTouchCapabilities(&self, hit: &FrameGestureHit) -> WebInputEventResult {
+        let capabilities = self.document.InputDeviceCapabilities(true);
+        self.Mouse()
+            .HandleMouseFocus(self.turn, &hit.result, &capabilities)
+    }
+    // Source: gesture_manager.cc HandleGestureTap / HandleGestureShortPress:
+    // mouse_event_manager_->HandleMousePressEvent(mev)
+    // (mouse_event_manager.cc:684-769).
+    fn HandleMousePressEvent(
+        &self,
+        event: &WebMouseEvent,
+        location: &HitTestLocation,
+        hit: &FrameGestureHit,
+    ) -> WebInputEventResult {
+        self.Mouse()
+            .HandleMousePressEvent(self.turn, &Self::Event(event, location, hit))
+    }
+    // Source: gesture_manager.cc HandleGestureTap:
+    // mouse_event_manager_->HandleMouseReleaseEvent(mev)
+    // (mouse_event_manager.cc:1205-1230).
+    fn HandleMouseReleaseEvent(
+        &self,
+        event: &WebMouseEvent,
+        location: &HitTestLocation,
+        hit: &FrameGestureHit,
+    ) -> WebInputEventResult {
+        self.Mouse()
+            .HandleMouseReleaseEvent(self.turn, &Self::Event(event, location, hit))
+    }
+    // Source: mouse_event_manager.cc:1248-1254.
+    fn ClearDragHeuristicState(&self) {
+        self.Mouse().state_.ClearDragHeuristicState()
+    }
+    // Source: gesture_manager.cc HandleGestureTap:
+    // frame_->GetPage()->GetFocusController().FocusDocumentView(frame_).
+    fn FocusDocumentView(&self) {
+        self.dispatcher.GetPage().FocusDocumentView()
+    }
+    fn HandleDragDropIfPossible(
+        &self,
+        event: &GestureEventWithHitTestResults<FrameGestureHit>,
+        pointer_id: i32,
+    ) -> DragHandlingResult {
+        self.frame.HandleDragDropIfPossible(event, pointer_id)
+    }
 }
 
 /// GestureManager's frame_ for one member call: the LocalFrame, its
@@ -891,6 +1013,26 @@ impl FrameSelectionController {
     }
 }
 
+/// HandleMousePressEvent's frame leaves (mouse_event_manager.cc:684-748)
+/// over the frame's dispatcher: ResetDragSource over the frame's drag
+/// transaction (DragController's DragState, mouse_event_manager.cc:
+/// 1205-1230) and the Page FocusController's FocusDocumentView.
+struct FrameMousePress<'d, 'scope> {
+    dispatcher: &'d dyn LocalFrameEventDispatch<'scope>,
+}
+impl MousePressFrame for FrameMousePress<'_, '_> {
+    fn ResetDragSource(&self) {
+        self.dispatcher
+            .MouseFrame()
+            .WithDragPorts(&mut |ports| MouseEventManager::ResetDragSourceWithDragPorts(ports));
+    }
+    // frame_->GetPage()->GetFocusController().FocusDocumentView(frame_,
+    // true).
+    fn FocusDocumentView(&self) {
+        self.dispatcher.GetPage().FocusDocumentView();
+    }
+}
+
 impl FrameMouseEventManager {
     fn Manager(&self) -> MouseEventManager {
         MouseEventManager::WithState(self.state_.clone())
@@ -1048,9 +1190,11 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:684-769
     pub fn HandleMousePressEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
-        let document = turn.Dispatcher(&self.frame_).GetDocument();
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let document = dispatcher.GetDocument();
+        let frame = FrameMousePress { dispatcher: &*dispatcher };
         self.RunDefault(turn, event, |manager, ports, hit| {
-            manager.HandleMousePressEventWithDefaultPorts(ports, &document, hit)
+            manager.HandleMousePressEventWithDefaultPorts(&frame, ports, &document, hit)
         })
     }
     // Source: mouse_event_manager.cc:671-678
@@ -1482,12 +1626,19 @@ impl FrameGestureManager {
                     document: document.clone(),
                     hit: ports.hit.clone(),
                 });
+                let mouse = Rc::new(GestureMouseMember {
+                    frame: ports.mouse,
+                    handler: turn.Frame(&self.frame_).Handler(),
+                    turn,
+                    dispatcher: dispatcher.clone(),
+                    document: document.clone(),
+                });
                 let manager = GestureManager::WithState(
                     self.state_.clone(),
                     frame,
                     document.clone(),
                     ports.scroll,
-                    ports.mouse,
+                    mouse,
                     ports.pointer,
                     selection.clone(),
                 );
