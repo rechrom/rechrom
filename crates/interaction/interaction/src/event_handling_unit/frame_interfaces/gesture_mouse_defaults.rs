@@ -116,24 +116,6 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         self.Finish(&selection, WebInputEventResult::kNotHandled)
             .map(|_| ())
     }
-    pub(crate) fn SelectionPress(
-        &self,
-        event: &WebMouseEvent,
-        _location: &HitTestLocation,
-        result: &PointerHitResult,
-    ) -> Result<(), PointerInputError> {
-        let selection = PageMouseSelection::new(
-            self.dispatcher,
-            self.geometry.clone(),
-            &self.selection_services,
-        );
-        selection.Controller().HandleMousePressEvent(
-            &MouseEventWithSelectionHit { event, hit: result },
-            selection.as_ref(),
-        );
-        self.Finish(&selection, WebInputEventResult::kNotHandled)
-            .map(|_| ())
-    }
     pub(crate) fn Release(
         &self,
         event: &WebMouseEvent,

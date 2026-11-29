@@ -9,7 +9,7 @@ use crate::core::input::{
     gesture_manager::{
         GestureEventWithHitTestResults, GestureFeatures, GestureFrame, GestureHitResult,
         GestureMouse, GesturePointer, GesturePointerIdLookup,
-        GestureScrollableArea, GestureSelection, GestureSettings,
+        GestureScrollableArea, GestureSettings,
     },
     mouse_event_manager::{DragHandlingResult, MouseClickDispatchPort},
     pointer_event_manager::{
@@ -74,7 +74,6 @@ pub(crate) type PageGestureHit = crate::core::input::event_handler_managers::Fra
 /// The frame's resolution of a gesture HitTestResult: its nodes as the
 /// frame Document's EventTargets and its scrollbar's gesture handling.
 pub(crate) struct PageGestureHitFrame {
-    pub(crate) document: InteractionDocument,
     pub(crate) targets: Rc<DomEventTargets>,
     pub(crate) controls: Rc<PagePointerScrollControlOwners>,
     pub(crate) error: Rc<RefCell<Option<PointerInputError>>>,
@@ -84,20 +83,14 @@ impl crate::core::input::event_handler_managers::GestureHitFrame for PageGesture
         &self,
         node: Option<&interaction_hit_testing::core::layout::hit_test_result::NodeRef>,
     ) -> Option<EventTargetRef> {
+        // A node of another frame's Document (a root-frame retargeted
+        // HitTestResultAtLocation) resolves to no target of this frame, as
+        // LocalFrameDOMDispatch::EventTargetForNode does.
         let node = node?;
-        let id = node.DOMNodeId()?;
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        let Some(index) = document.FindNodeById(id) else {
-            return None;
-        };
-        if document.NodeHandle(index).Identity() != node.DOMIdentity() {
-            self.error
-                .borrow_mut()
-                .get_or_insert(PointerInputError::LocalFrameRouting);
+        if !Rc::ptr_eq(node.DocumentOwner(), &self.targets.DocumentOwner()) {
             return None;
         }
-        self.targets.TargetFromBorrowedDocument(document, id)
+        self.targets.ResolveTarget(node.DOMNodeId()?)
     }
     fn HandleScrollbarGestureTapOrPress(
         &self,
@@ -128,7 +121,7 @@ struct Context<'scope, 'call, 'listener, 'frame> {
     pointer: &'scope PagePointerContext<'call, 'listener, 'frame>,
     errors: Rc<RefCell<Option<PointerInputError>>>,
 }
-impl Context<'_, '_, '_, '_> {
+impl<'frame> Context<'_, '_, '_, 'frame> {
     fn Fault(&self, name: &'static str) {
         self.pointer.Fault(PointerInputError::SourceLeaf(name));
         if self.errors.borrow().is_none() {
@@ -137,18 +130,25 @@ impl Context<'_, '_, '_, '_> {
                 .get_or_insert(PointerInputError::SourceLeaf(name));
         }
     }
-    fn Hit(&self, location: HitTestLocation, bits: u32) -> PageGestureHit {
-        let result = match self.pointer.geometry.HitTest(location, bits) {
-            Ok(hit) => hit.result,
-            Err(error) => {
-                self.pointer.Fault(PointerInputError::Geometry(error));
-                PointerHitResult::default()
-            }
-        };
+    /// The frame's EventHandler with the input's turn (frame_->
+    /// GetEventHandler()).
+    fn EventHandler(
+        &self,
+    ) -> Option<(
+        Rc<crate::core::input::event_handler::EventHandler>,
+        Rc<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+    )> {
+        let handler = self.pointer.dispatcher.EventHandlerForTurn();
+        if handler.is_none() {
+            self.Fault("LocalFrame::GetEventHandler outside an input turn");
+        }
+        handler
+    }
+    /// A HitTestResult of this call as GestureManager's result.
+    fn Wrap(&self, result: PointerHitResult) -> PageGestureHit {
         PageGestureHit::new(
             result,
             Rc::new(PageGestureHitFrame {
-                document: self.pointer.dispatcher.document.clone(),
                 targets: self.pointer.dispatcher.targets.clone(),
                 controls: self.pointer.controls.clone(),
                 error: self.errors.clone(),
@@ -236,14 +236,33 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
                 .unwrap_or(point),
         )
     }
+    // Source: gesture_manager.cc:278-279,348-349,437-438:
+    // event_handling_util::HitTestResultInFrame(frame_, location, hit_type),
+    // the frame's own hit test (event_handling_util.cc).
     fn HitTestResultInFrame(&self, location: &HitTestLocation, bits: u32) -> PageGestureHit {
-        self.Hit(location.clone(), bits)
+        let result = match self.EventHandler() {
+            Some((handler, turn)) => turn
+                .Frame(handler.FrameIdentity())
+                .HitTesting()
+                .HitTestResultInFrame(bits, location),
+            None => PointerHitResult::default(),
+        };
+        self.Wrap(result)
     }
+    // Source: gesture_manager.cc:488-489:
+    // frame_->GetEventHandler().HitTestResultAtLocation(location), with
+    // event_handler.h's default kReadOnly | kActive request.
     fn HitTestResultAtLocation(&self, location: &HitTestLocation) -> PageGestureHit {
-        self.Hit(
-            location.clone(),
-            RequestType::kReadOnly as u32 | RequestType::kActive as u32,
-        )
+        let result = match self.EventHandler() {
+            Some((handler, turn)) => handler.HitTestResultAtLocation(
+                &*turn,
+                location,
+                RequestType::kReadOnly as u32 | RequestType::kActive as u32,
+                false,
+            ),
+            None => PointerHitResult::default(),
+        };
+        self.Wrap(result)
     }
     fn UpdateRootLifecycleExceptPaint(&self) -> bool {
         match self.pointer.geometry.PrepareLifecycleExceptPaint() {
@@ -260,9 +279,32 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
     fn UpdateInnerNodeFrameLifecycleExceptPaint(&self, _: &PageGestureHit) {
         self.UpdateRootLifecycleExceptPaint();
     }
-    fn IsOverSharedHighlight(&self, _: &PageGestureHit) -> bool {
-        self.Fault("TextFragmentHandler::IsOverSharedHighlight");
-        false
+    // Source: gesture_manager.cc:439-441: AnnotationAgentImpl::
+    // IsOverAnnotation(current_hit_test) == kSharedHighlight
+    // (annotation_agent_impl.cc), the same marker query SelectionController's
+    // geometry answers for the frame's Document.
+    fn IsOverSharedHighlight(&self, hit: &PageGestureHit) -> bool {
+        use interaction_editing::core::editing::{
+            selection_controller::SelectionGeometry, selection_hit_test::MarkerAnnotationType,
+        };
+        let services = super::mouse_selection_services::PageMouseSelectionServicesOwner::new(
+            self.pointer.dispatcher,
+            self.pointer.owners,
+            self.pointer.geometry.clone(),
+            self.pointer.controls.clone(),
+        );
+        let selection = super::mouse_selection::PageMouseSelection::new(
+            self.pointer.dispatcher,
+            self.pointer.geometry.clone(),
+            &services,
+        );
+        let annotation = SelectionGeometry::AnnotationAtHit(selection.as_ref(), &hit.result);
+        if let Some(error) = selection.TakeError() {
+            self.pointer
+                .Fault(PointerInputError::GestureSelection(format!("{error:?}")));
+            return false;
+        }
+        annotation == Some(MarkerAnnotationType::SharedHighlight)
     }
     fn DomTreeVersion(&self) -> u64 {
         self.pointer
@@ -386,9 +428,20 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
             .Read(node, |d, i| d.IsEditableForEditing(i))
             .unwrap_or(false)
     }
-    fn IsInsideFocusableElementOrARIAWidget(&self, _: &EventTargetRef) -> bool {
-        self.Fault("EventHandler::IsInsideFocusableElementOrARIAWidget");
-        false
+    // Source: gesture_manager.cc:682 (WebNode::IsInsideFocusableElementOr
+    // ARIAWidget, web_node.cc:245-248): AXObjectCache's walk over the frame
+    // Document (interaction_focus ax_object_cache).
+    fn IsInsideFocusableElementOrARIAWidget(&self, node: &EventTargetRef) -> bool {
+        self.pointer
+            .dispatcher
+            .targets
+            .NodeId(node)
+            .is_some_and(|id| {
+                self.pointer
+                    .dispatcher
+                    .focus_services
+                    .IsInsideFocusableElementOrARIAWidget(id)
+            })
     }
     fn RootFrameToViewport(&self, point: PointF) -> Option<PointF> {
         let point = self.pointer.frame.RootFrameToViewport(point);
@@ -397,9 +450,11 @@ impl<'frame> GestureFrame<PageGestureHit> for Context<'_, '_, '_, 'frame> {
         }
         point
     }
-    fn ShowUnhandledTapUI(&self, _: PointF) {
-        self.Fault("ChromeClient::ShowUnhandledTapUI");
-    }
+    // Source: gesture_manager.cc:684-694: the frame's BrowserInterfaceBroker
+    // UnhandledTapNotifier, bound only under BUILDFLAG(ENABLE_UNHANDLED_TAP)
+    // (Android; `enable_unhandled_tap` is false on the supported desktop
+    // platforms), so the host receives no message.
+    fn ShowUnhandledTapUI(&self, _: PointF) {}
 }
 
 struct PointerBorrow<'a>(&'a PointerEventManager<'a>);
@@ -420,51 +475,6 @@ impl GesturePointer for PointerBorrow<'_> {
         self.0.RemovePointerTargets(id);
     }
 }
-struct SelectionPorts<'scope, 'a, 'listener, 'frame> {
-    selection: Rc<super::gesture_selection::PageGestureSelection<'a, 'listener, 'frame>>,
-    errors: Rc<RefCell<Option<PointerInputError>>>,
-    pointer_error: &'scope RefCell<Option<PointerInputError>>,
-    defaults: super::gesture_mouse_defaults::PageGestureMouseDefaults<'a, 'listener, 'frame>,
-}
-impl SelectionPorts<'_, '_, '_, '_> {
-    fn RecordError(&self) {
-        if let Some(error) = self.selection.TakeError() {
-            let message = format!("{error:?}");
-            self.errors
-                .borrow_mut()
-                .get_or_insert(PointerInputError::GestureSelection(message.clone()));
-            self.pointer_error
-                .borrow_mut()
-                .get_or_insert(PointerInputError::GestureSelection(message));
-        }
-    }
-}
-impl GestureSelection<PageGestureHit> for SelectionPorts<'_, '_, '_, '_> {
-    fn InitializeSelectionState(&self) {
-        self.selection.InitializeSelectionState();
-    }
-    fn HandleMousePressEvent(
-        &self,
-        event: &WebMouseEvent,
-        location: &HitTestLocation,
-        hit: &PageGestureHit,
-    ) {
-        if let Err(error) = self.defaults.SelectionPress(event, location, &hit.result) {
-            self.pointer_error.borrow_mut().get_or_insert(error);
-        }
-    }
-    fn HandleGestureLongPress(&self, hit: &PageGestureHit) -> bool {
-        let result = self.selection.HandleGestureLongPress(&hit.result);
-        self.RecordError();
-        result
-    }
-    fn HandleGestureTwoFingerTap(&self, event: &GestureEventWithHitTestResults<PageGestureHit>) {
-        self.selection
-            .HandleGestureTwoFingerTap(&event.result.result);
-        self.RecordError();
-    }
-}
-
 impl GestureMouse<PageGestureHit> for Context<'_, '_, '_, '_> {
     fn SetElementUnderMouseAndDispatchMouseEvent(
         &self,

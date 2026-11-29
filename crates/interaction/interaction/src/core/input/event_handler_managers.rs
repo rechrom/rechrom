@@ -92,11 +92,12 @@ impl EventHandlerManagers {
             state_: states.pointer,
             touch_: states.touch,
         });
+        let selection_controller = Rc::new(FrameSelectionController {
+            frame_: frame.clone(),
+            state_: states.selection.clone(),
+        });
         Self {
-            selection_controller: Rc::new(FrameSelectionController {
-                frame_: frame.clone(),
-                state_: states.selection.clone(),
-            }),
+            selection_controller: selection_controller.clone(),
             mouse_event_manager: Rc::new(FrameMouseEventManager {
                 frame_: frame.clone(),
                 state_: states.mouse,
@@ -111,6 +112,7 @@ impl EventHandlerManagers {
                 frame_: frame.clone(),
                 state_: states.gesture,
                 pointer_event_manager_: pointer,
+                selection_controller_: selection_controller,
             }),
             gesture_targeting: Rc::new(FrameGestureTargeting { frame_: frame }),
         }
@@ -151,6 +153,9 @@ pub struct FrameGestureManager {
     /// The frame EventHandler's PointerEventManager (gesture_manager.h
     /// pointer_event_manager_).
     pointer_event_manager_: Rc<FramePointerEventManager>,
+    /// The frame EventHandler's SelectionController (gesture_manager.h
+    /// selection_controller_; gesture_manager.cc:62-70).
+    selection_controller_: Rc<FrameSelectionController>,
 }
 /// EventHandler's gesture-targeting leaves for one frame.
 pub struct FrameGestureTargeting {
@@ -333,15 +338,16 @@ impl GestureHitResult for FrameGestureHit {
     }
 }
 
-/// The interfaces GestureManager is constructed over for one call
+/// The frame interfaces GestureManager is constructed over for one call
 /// (gesture_manager.cc:62-77: frame_, scroll_manager_, mouse_event_manager_,
-/// pointer_event_manager_, selection_controller_).
+/// pointer_event_manager_). Its selection_controller_ is the frame
+/// EventHandler's SelectionController member, which the GestureManager
+/// member holds ([`GestureSelectionMember`]).
 pub struct GestureManagerPorts<'a> {
     pub frame: Rc<dyn GestureFrame<FrameGestureHit> + 'a>,
     pub scroll: Rc<ScrollManager>,
     pub mouse: Rc<dyn GestureMouse<FrameGestureHit> + 'a>,
     pub pointer: Rc<dyn GesturePointer + 'a>,
-    pub selection: Rc<dyn GestureSelection<FrameGestureHit> + 'a>,
     /// The frame's resolution of this call's hit-test results.
     pub hit: Rc<dyn GestureHitFrame>,
 }
@@ -416,6 +422,42 @@ impl FrameSelectionController {
         let mut extended = false;
         self.With(turn, &mut |controller, _| extended = controller.HasExtendedSelection());
         extended
+    }
+    // Source: selection_controller.cc:1142-1181 SelectionController::HandleMousePressEvent
+    // (gesture_manager.cc:213-215: the repeated tap-down's mouse press).
+    pub fn HandleMousePressEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, result: &Hit) -> bool {
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let frame = dispatcher.SelectionFrame();
+        let mut handled = false;
+        frame.WithController(&mut |controller, prepared| {
+            handled = controller.HandleMousePressEvent(
+                &MouseEventWithSelectionHit { event, hit: result },
+                prepared,
+            )
+        });
+        frame.ActivateFocusedTextControlSelection();
+        handled
+    }
+    // Source: selection_controller.cc:1321-1349
+    // SelectionController::HandleGestureLongPress.
+    pub fn HandleGestureLongPress<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit) -> bool {
+        let mut handled = false;
+        self.With(turn, &mut |controller, prepared| {
+            handled = controller.HandleGestureLongPress(
+                result,
+                foundation::RuntimeEnabledFeatures::LongPressLinkSelectTextEnabled(),
+                prepared,
+            )
+        });
+        handled
+    }
+    // Source: selection_controller.cc:1351-1356
+    // SelectionController::HandleGestureTwoFingerTap.
+    // (targeted_event.GetHitTestResult() is the only part it reads).
+    pub fn HandleGestureTwoFingerTap<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit) {
+        self.With(turn, &mut |controller, prepared| {
+            controller.HandleGestureTwoFingerTap(result, prepared)
+        })
     }
     pub fn IsSelectionOverLink<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, result: &Hit, event: &WebMouseEvent) -> bool {
         interaction_editing::core::editing::selection_controller::IsSelectionOverLink(event, result.IsOverLink())
@@ -959,15 +1001,47 @@ impl FramePointerEventManager {
     }
 }
 
+/// GestureManager's selection_controller_ (gesture_manager.h): the frame
+/// EventHandler's SelectionController member with the input's turn.
+struct GestureSelectionMember<'m, 't, 'scope> {
+    selection_controller_: &'m FrameSelectionController,
+    turn: &'t dyn EventHandlerTurn<'scope>,
+}
+impl GestureSelection<FrameGestureHit> for GestureSelectionMember<'_, '_, '_> {
+    // Source: gesture_manager.cc:319.
+    fn InitializeSelectionState(&self) {
+        self.selection_controller_.InitializeSelectionState(self.turn)
+    }
+    // Source: gesture_manager.cc:213-214.
+    fn HandleMousePressEvent(&self, event: &WebMouseEvent, _location: &HitTestLocation, result: &FrameGestureHit) {
+        self.selection_controller_
+            .HandleMousePressEvent(self.turn, event, &result.result);
+    }
+    // Source: gesture_manager.cc:523.
+    fn HandleGestureLongPress(&self, result: &FrameGestureHit) -> bool {
+        self.selection_controller_.HandleGestureLongPress(self.turn, &result.result)
+    }
+    // Source: gesture_manager.cc:554.
+    fn HandleGestureTwoFingerTap(&self, event: &GestureEventWithHitTestResults<FrameGestureHit>) {
+        self.selection_controller_
+            .HandleGestureTwoFingerTap(self.turn, &event.result.result)
+    }
+}
+
 impl FrameGestureManager {
     /// Runs `run` on the frame's GestureManager for the input's turn: the
     /// manager over the member's retained state and the frame's interfaces
-    /// lent for this call (gesture_manager.cc:62-77).
+    /// lent for this call (gesture_manager.cc:62-77), with the frame
+    /// EventHandler's SelectionController member as its selection_controller_.
     fn With<'scope>(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         run: &mut dyn FnMut(&GestureManager<'_, FrameGestureHit, ScrollManager>, &Rc<dyn GestureHitFrame>),
     ) {
+        let selection = Rc::new(GestureSelectionMember {
+            selection_controller_: &self.selection_controller_,
+            turn,
+        });
         turn.Dispatcher(&self.frame_)
             .GestureFrame()
             .WithManagerPorts(&mut |ports| {
@@ -977,7 +1051,7 @@ impl FrameGestureManager {
                     ports.scroll,
                     ports.mouse,
                     ports.pointer,
-                    ports.selection,
+                    selection.clone(),
                 );
                 run(&manager, &ports.hit)
             })

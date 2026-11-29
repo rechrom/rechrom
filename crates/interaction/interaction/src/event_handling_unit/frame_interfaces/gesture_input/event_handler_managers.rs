@@ -18,7 +18,7 @@ mod context_menu;
 mod gesture_targeting_binding;
 mod mouse_view;
 use super::super::*;
-use super::{Context, PageGestureHitFrame, PointerBorrow, SelectionPorts};
+use super::{Context, PageGestureHitFrame, PointerBorrow};
 use crate::event_handling_unit::event_handler_frame::{PageEventHandlerFrameRegistry, PageEventHandlerNodes};
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
@@ -388,12 +388,7 @@ impl GestureManagerFrame for InputCall<'_, '_> {
                 pointer: ctx,
                 errors: Default::default(),
             });
-            let selection = Rc::new(gesture_selection::PageGestureSelection::new(
-                &self.dispatcher,
-                self.geometry.clone(),
-            ));
             let hit: Rc<dyn GestureHitFrame> = Rc::new(PageGestureHitFrame {
-                document: self.dispatcher.document.clone(),
                 targets: self.dispatcher.targets.clone(),
                 controls: self.controls.clone(),
                 error: context.errors.clone(),
@@ -403,17 +398,8 @@ impl GestureManagerFrame for InputCall<'_, '_> {
                 scroll: self.scroll.clone(),
                 mouse: context.clone(),
                 pointer: Rc::new(PointerBorrow(pointer)),
-                selection: Rc::new(SelectionPorts {
-                    selection: selection.clone(),
-                    errors: context.errors.clone(),
-                    pointer_error: &ctx.error,
-                    defaults: self.Defaults(),
-                }),
                 hit,
             });
-            if let Some(error) = selection.TakeError() {
-                return Err(PointerInputError::GestureSelection(format!("{error:?}")));
-            }
             if let Some(error) = context.errors.borrow_mut().take() {
                 return Err(error);
             }

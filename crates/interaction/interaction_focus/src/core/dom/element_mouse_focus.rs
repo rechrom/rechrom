@@ -113,7 +113,7 @@ impl FocusDelegateTree for DocumentFocusDelegates<'_> {
 }
 
 impl DocumentFocus {
-    fn WithFocusability<T>(&self, read: impl FnOnce(&Document, &ElementFocusability<'_>) -> T) -> T {
+    pub(crate) fn WithFocusability<T>(&self, read: impl FnOnce(&Document, &ElementFocusability<'_>) -> T) -> T {
         let owner = self.DOMOwner().borrow();
         let document = owner.GetDocument();
         let focus = ElementFocusability::new(document, self.layout.as_ref(), self.FocusedNodeId());

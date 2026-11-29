@@ -1,5 +1,10 @@
-//! Call-scoped SelectionController gesture ports over the canonical
-//! FrameSelection and live native position queries.
+//! The frame's SelectionController position specialization: the selection
+//! positions and flat selections over the canonical FrameSelection and live
+//! native position queries, and the controller's base geometry (the
+//! GestureSelectionOwner / GestureSelectionGeometry leaves of
+//! selection_controller.cc that the full controller's owner and geometry
+//! build on). EventHandler's SelectionController member runs every
+//! SelectionController entry point, the gesture ones included, over it.
 use super::*;
 use interaction_editing::core::editing::editing_position_context::{
     CompositionTextQuery, CompositionTextResult, SelectionGeometryQuery as Query,
@@ -11,12 +16,11 @@ use crate::{
 };
 use interaction_editing::core::editing::{
     gesture_selection::{
-        GestureSelectionController, GestureSelectionGeometry, GestureSelectionOwner,
+        GestureSelectionGeometry, GestureSelectionOwner,
         GestureSelectionState,
     },
     selection_controller::{
         FlatSelection, PreparedSelectionGeometry, SelectionGeometryPreparation, SelectionPosition,
-        SelectionState as SourceSelectionState,
     },
     set_selection_options::SetSelectionOptions,
     text_granularity::TextGranularity,
@@ -28,7 +32,7 @@ use layout::editing::{
 use std::{cmp::Ordering, ffi::CString};
 
 #[derive(Clone)]
-pub(crate) struct GesturePosition {
+pub(crate) struct FrameSelectionPosition {
     pub(crate) value: EditingPositionWithAffinity,
     pub(crate) document: InteractionDocument,
     pub(crate) frame: Rc<PageFrameSelection>,
@@ -43,12 +47,12 @@ fn GeometryQuery(frame: &PageFrameSelection, locale: &CString, query: Query) -> 
         _ => None,
     }
 }
-impl PartialEq for GesturePosition {
+impl PartialEq for FrameSelectionPosition {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.document, &other.document) && self.value.position == other.value.position
     }
 }
-impl PartialOrd for GesturePosition {
+impl PartialOrd for FrameSelectionPosition {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         if !Rc::ptr_eq(&self.document, &other.document) {
             return None;
@@ -63,17 +67,17 @@ impl PartialOrd for GesturePosition {
         }
     }
 }
-impl SelectionPosition for GesturePosition {}
+impl SelectionPosition for FrameSelectionPosition {}
 #[derive(Clone)]
-pub(crate) struct GestureFlatSelection {
+pub(crate) struct FrameFlatSelection {
     pub(crate) value: Option<DOMSelection>,
     pub(crate) document: InteractionDocument,
     pub(crate) frame: Rc<PageFrameSelection>,
     pub(crate) locale: CString,
 }
-impl GestureFlatSelection {
-    fn Position(&self, position: EditingPosition) -> GesturePosition {
-        GesturePosition {
+impl FrameFlatSelection {
+    fn Position(&self, position: EditingPosition) -> FrameSelectionPosition {
+        FrameSelectionPosition {
             value: EditingPositionWithAffinity {
                 position,
                 affinity: self
@@ -86,13 +90,13 @@ impl GestureFlatSelection {
         }
     }
 }
-impl PartialEq for GestureFlatSelection {
+impl PartialEq for FrameFlatSelection {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.document, &other.document) && self.value == other.value
     }
 }
-impl FlatSelection for GestureFlatSelection {
-    type Position = GesturePosition;
+impl FlatSelection for FrameFlatSelection {
+    type Position = FrameSelectionPosition;
     fn IsNone(&self) -> bool {
         self.value.is_none()
     }
@@ -107,20 +111,20 @@ impl FlatSelection for GestureFlatSelection {
             .zip(self.Focus())
             .is_none_or(|(a, f)| a.partial_cmp(&f) != Some(Ordering::Greater))
     }
-    fn Anchor(&self) -> Option<GesturePosition> {
+    fn Anchor(&self) -> Option<FrameSelectionPosition> {
         Some(self.Position(self.value?.anchor))
     }
-    fn Focus(&self) -> Option<GesturePosition> {
+    fn Focus(&self) -> Option<FrameSelectionPosition> {
         Some(self.Position(self.value?.focus))
     }
-    fn Start(&self) -> Option<GesturePosition> {
+    fn Start(&self) -> Option<FrameSelectionPosition> {
         if self.IsAnchorFirst() {
             self.Anchor()
         } else {
             self.Focus()
         }
     }
-    fn End(&self) -> Option<GesturePosition> {
+    fn End(&self) -> Option<FrameSelectionPosition> {
         if self.IsAnchorFirst() {
             self.Focus()
         } else {
@@ -129,7 +133,7 @@ impl FlatSelection for GestureFlatSelection {
     }
 }
 #[derive(Clone, Copy, Debug)]
-pub enum GestureSelectionError {
+pub enum SelectionPositionsError {
     MissingTextSettings,
     UnavailableGeometry,
     Geometry(crate::hit_testing_unit::pointer_hit_test::PointerGeometryError),
@@ -144,7 +148,7 @@ pub fn ContainsPoint(
     settings: InteractionTextSettings,
     point: foundation::PhysicalOffset,
     has_layout_view: bool,
-) -> Result<bool, GestureSelectionError> {
+) -> Result<bool, SelectionPositionsError> {
     use crate::editing_unit::frame_selection::FrameSelectionValue;
     use interaction_editing::core::editing::frame_selection::SelectionContainmentSource;
     struct Source {
@@ -153,11 +157,11 @@ pub fn ContainsPoint(
         geometry: Rc<dyn PagePointerGeometry>,
         settings: InteractionTextSettings,
         has_layout_view: bool,
-        error: RefCell<Option<GestureSelectionError>>,
+        error: RefCell<Option<SelectionPositionsError>>,
     }
     impl Source {
-        fn Position(&self, value: EditingPositionWithAffinity) -> GesturePosition {
-            GesturePosition {
+        fn Position(&self, value: EditingPositionWithAffinity) -> FrameSelectionPosition {
+            FrameSelectionPosition {
                 value,
                 document: self.document.clone(),
                 frame: self.frame.clone(),
@@ -166,7 +170,7 @@ pub fn ContainsPoint(
         }
     }
     impl SelectionContainmentSource<FrameSelectionValue> for Source {
-        type Position = GesturePosition;
+        type Position = FrameSelectionPosition;
         fn HasLayoutView(&self) -> bool {
             self.has_layout_view
         }
@@ -179,7 +183,7 @@ pub fn ContainsPoint(
         fn VisibleFlatSelectionEndpoints(
             &self,
             selection: &FrameSelectionValue,
-        ) -> Option<(GesturePosition, GesturePosition)> {
+        ) -> Option<(FrameSelectionPosition, FrameSelectionPosition)> {
             let Value::Selection(selection) = GeometryQuery(
                 &self.frame,
                 &self.settings.ui_locale,
@@ -209,7 +213,7 @@ pub fn ContainsPoint(
         fn HitTestPositionReadOnlyActive(
             &self,
             point: &foundation::PhysicalOffset,
-        ) -> Option<GesturePosition> {
+        ) -> Option<FrameSelectionPosition> {
             use interaction_hit_testing::core::layout::{
                 hit_test_location::HitTestLocation,
                 hit_test_request::RequestType,
@@ -221,7 +225,7 @@ pub fn ContainsPoint(
             ) {
                 Ok(hit) => hit,
                 Err(error) => {
-                    *self.error.borrow_mut() = Some(GestureSelectionError::Geometry(error));
+                    *self.error.borrow_mut() = Some(SelectionPositionsError::Geometry(error));
                     return None;
                 }
             };
@@ -259,14 +263,14 @@ pub fn ContainsPoint(
     let error = source.error.borrow_mut().take();
     error.map_or(Ok(contains), Err)
 }
-pub(crate) struct PageGestureSelection<'a, 'listener, 'frame> {
+pub(crate) struct PageSelectionPositions<'a, 'listener, 'frame> {
     pub(crate) dispatcher: &'a EventDispatcher<'listener, 'frame>,
     pub(crate) frame: Rc<PageFrameSelection>,
     pub(crate) settings: Option<InteractionTextSettings>,
-    pub(crate) state: Rc<GestureSelectionState<GesturePosition>>,
-    pub(crate) error: RefCell<Option<GestureSelectionError>>,
+    pub(crate) state: Rc<GestureSelectionState<FrameSelectionPosition>>,
+    pub(crate) error: RefCell<Option<SelectionPositionsError>>,
 }
-impl<'a, 'listener, 'frame> PageGestureSelection<'a, 'listener, 'frame> {
+impl<'a, 'listener, 'frame> PageSelectionPositions<'a, 'listener, 'frame> {
     pub(crate) fn new(
         dispatcher: &'a EventDispatcher<'listener, 'frame>,
         geometry: Rc<dyn PagePointerGeometry>,
@@ -276,9 +280,9 @@ impl<'a, 'listener, 'frame> PageGestureSelection<'a, 'listener, 'frame> {
                 .units.event_handling.source_input.selection
                 .gesture_owner
                 .borrow_mut();
-            slot.get_or_insert_with(|| Rc::new(GestureSelectionState::<GesturePosition>::default()))
+            slot.get_or_insert_with(|| Rc::new(GestureSelectionState::<FrameSelectionPosition>::default()))
                 .clone()
-                .downcast::<GestureSelectionState<GesturePosition>>()
+                .downcast::<GestureSelectionState<FrameSelectionPosition>>()
                 .expect("same SelectionController position specialization")
         };
         Self {
@@ -289,12 +293,12 @@ impl<'a, 'listener, 'frame> PageGestureSelection<'a, 'listener, 'frame> {
             error: RefCell::new(None),
         }
     }
-    pub(crate) fn TakeError(&self) -> Option<GestureSelectionError> {
+    pub(crate) fn TakeError(&self) -> Option<SelectionPositionsError> {
         self.error.borrow_mut().take()
     }
     pub(crate) fn Locale(&self) -> Option<&CString> {
         if self.settings.is_none() {
-            *self.error.borrow_mut() = Some(GestureSelectionError::MissingTextSettings);
+            *self.error.borrow_mut() = Some(SelectionPositionsError::MissingTextSettings);
         }
         self.settings.as_ref().map(|settings| &settings.ui_locale)
     }
@@ -304,20 +308,20 @@ impl<'a, 'listener, 'frame> PageGestureSelection<'a, 'listener, 'frame> {
         // unordered positions are successful Value variants containing None.
         let value = GeometryQuery(&self.frame, self.Locale()?, query);
         if value.is_none() {
-            *self.error.borrow_mut() = Some(GestureSelectionError::UnavailableGeometry);
+            *self.error.borrow_mut() = Some(SelectionPositionsError::UnavailableGeometry);
         }
         value
     }
-    pub(crate) fn Position(&self, value: EditingPositionWithAffinity) -> Option<GesturePosition> {
-        Some(GesturePosition {
+    pub(crate) fn Position(&self, value: EditingPositionWithAffinity) -> Option<FrameSelectionPosition> {
+        Some(FrameSelectionPosition {
             value,
             document: self.dispatcher.document.clone(),
             frame: self.frame.clone(),
             locale: self.Locale()?.clone(),
         })
     }
-    pub(crate) fn Selection(&self, value: Option<DOMSelection>) -> GestureFlatSelection {
-        GestureFlatSelection {
+    pub(crate) fn Selection(&self, value: Option<DOMSelection>) -> FrameFlatSelection {
+        FrameFlatSelection {
             value,
             document: self.dispatcher.document.clone(),
             frame: self.frame.clone(),
@@ -328,41 +332,10 @@ impl<'a, 'listener, 'frame> PageGestureSelection<'a, 'listener, 'frame> {
                 .unwrap_or_default(),
         }
     }
-    pub(crate) fn PositionQuery(&self, query: Query) -> Option<GesturePosition> {
+    pub(crate) fn PositionQuery(&self, query: Query) -> Option<FrameSelectionPosition> {
         match self.Query(query)? {
             Value::Position(value) => self.Position(value?),
             _ => None,
-        }
-    }
-    pub(crate) fn NativeController(
-        &self,
-    ) -> GestureSelectionController<'_, GestureFlatSelection, PointerHitResult, Self, Self> {
-        GestureSelectionController {
-            owner: self,
-            geometry: self,
-            selection_state: &self.state.selection_state,
-            original_anchor: &self.state.original_anchor,
-            prepared: self,
-            marker: std::marker::PhantomData,
-        }
-    }
-    pub(crate) fn InitializeSelectionState(&self) {
-        self.state
-            .selection_state
-            .set(SourceSelectionState::kHaveNotStartedSelection);
-    }
-    pub(crate) fn HandleGestureLongPress(&self, result: &PointerHitResult) -> bool {
-        if self.Locale().is_none() {
-            return false;
-        }
-        self.NativeController().HandleGestureLongPress(
-            result,
-            foundation::RuntimeEnabledFeatures::LongPressLinkSelectTextEnabled(),
-        )
-    }
-    pub(crate) fn HandleGestureTwoFingerTap(&self, result: &PointerHitResult) {
-        if self.Locale().is_some() {
-            self.NativeController().SetCaretAtHitTestResult(result);
         }
     }
     pub(crate) fn NodeId(&self, node: &EventTargetRef) -> Option<u64> {
@@ -385,7 +358,7 @@ impl<'a, 'listener, 'frame> PageGestureSelection<'a, 'listener, 'frame> {
         d.FindNodeById(id).is_some_and(|i| read(d, i))
     }
 }
-impl PreparedSelectionGeometry for PageGestureSelection<'_, '_, '_> {
+impl PreparedSelectionGeometry for PageSelectionPositions<'_, '_, '_> {
     fn Prepare(&self, preparation: SelectionGeometryPreparation) {
         match preparation {
             SelectionGeometryPreparation::StyleAndLayoutTree => self
@@ -398,11 +371,11 @@ impl PreparedSelectionGeometry for PageGestureSelection<'_, '_, '_> {
         }
     }
 }
-impl GestureSelectionOwner<GestureFlatSelection> for PageGestureSelection<'_, '_, '_> {
+impl GestureSelectionOwner<FrameFlatSelection> for PageSelectionPositions<'_, '_, '_> {
     fn IsAvailable(&self) -> bool {
         self.frame.IsAvailable()
     }
-    fn Current(&self) -> GestureFlatSelection {
+    fn Current(&self) -> FrameFlatSelection {
         self.Selection(self.frame.Current())
     }
     fn IsDirectional(&self) -> bool {
@@ -416,7 +389,7 @@ impl GestureSelectionOwner<GestureFlatSelection> for PageGestureSelection<'_, '_
             .as_ref()
             .is_some_and(|s| s.editing_behavior.ShouldConsiderSelectionAsDirectional())
     }
-    fn SetSelection(&self, s: &GestureFlatSelection, options: SetSelectionOptions) {
+    fn SetSelection(&self, s: &FrameFlatSelection, options: SetSelectionOptions) {
         self.frame.SetSelection(s.value, options)
     }
     fn BindOriginalAnchorToCurrentContext(&self) {
@@ -428,8 +401,8 @@ impl GestureSelectionOwner<GestureFlatSelection> for PageGestureSelection<'_, '_
             .is_none_or(|p| Rc::ptr_eq(&p.document, &self.dispatcher.document)));
     }
 }
-impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
-    for PageGestureSelection<'_, '_, '_>
+impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
+    for PageSelectionPositions<'_, '_, '_>
 {
     fn InnerPossiblyPseudoNode(&self, h: &PointerHitResult) -> Option<EventTargetRef> {
         self.dispatcher
@@ -486,7 +459,7 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
         &self,
         h: &PointerHitResult,
         zero_image_offset: bool,
-    ) -> Option<GesturePosition> {
+    ) -> Option<FrameSelectionPosition> {
         // The source hit retains a weak resident query service. Invoke it with
         // no DOM/Layout loan, because the query may prepare the native frame.
         let adjusted = if zero_image_offset {
@@ -530,16 +503,16 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
         };
         self.PositionQuery(Query::Visible(native))
     }
-    fn FirstPositionInOrBefore(&self, n: &EventTargetRef) -> Option<GesturePosition> {
+    fn FirstPositionInOrBefore(&self, n: &EventTargetRef) -> Option<FrameSelectionPosition> {
         self.PositionQuery(Query::FirstPosition(self.NodeId(n)?))
     }
-    fn Empty(&self) -> GestureFlatSelection {
+    fn Empty(&self) -> FrameFlatSelection {
         self.Selection(None)
     }
-    fn Collapse(&self, p: &GesturePosition) -> GestureFlatSelection {
+    fn Collapse(&self, p: &FrameSelectionPosition) -> FrameFlatSelection {
         self.Build(p, p)
     }
-    fn Build(&self, a: &GesturePosition, f: &GesturePosition) -> GestureFlatSelection {
+    fn Build(&self, a: &FrameSelectionPosition, f: &FrameSelectionPosition) -> FrameFlatSelection {
         self.Selection(Some(DOMSelection {
             anchor: a.value.position,
             focus: f.value.position,
@@ -548,10 +521,10 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
     }
     fn WithBaseAndExtent(
         &self,
-        selection: &GestureFlatSelection,
-        a: &GesturePosition,
-        f: &GesturePosition,
-    ) -> GestureFlatSelection {
+        selection: &FrameFlatSelection,
+        a: &FrameSelectionPosition,
+        f: &FrameSelectionPosition,
+    ) -> FrameFlatSelection {
         let mut result = self.Build(a, f);
         if let (Some(old), Some(new)) = (selection.value, result.value.as_mut()) {
             new.affinity = old.affinity;
@@ -560,9 +533,9 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
     }
     fn ExpandWithGranularity(
         &self,
-        s: &GestureFlatSelection,
+        s: &FrameFlatSelection,
         g: TextGranularity,
-    ) -> GestureFlatSelection {
+    ) -> FrameFlatSelection {
         assert!(
             matches!(g, TextGranularity::kWord),
             "gesture source expands word granularity"
@@ -582,13 +555,13 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
     fn RootUserSelectAllBounds(
         &self,
         n: &EventTargetRef,
-    ) -> Option<(GesturePosition, GesturePosition)> {
+    ) -> Option<(FrameSelectionPosition, FrameSelectionPosition)> {
         match self.Query(Query::UserSelectAll(self.NodeId(n)?))? {
             Value::Bounds(Some((a, b))) => Some((self.Position(a)?, self.Position(b)?)),
             _ => None,
         }
     }
-    fn PlainText(&self, s: &GestureFlatSelection) -> Vec<u16> {
+    fn PlainText(&self, s: &FrameFlatSelection) -> Vec<u16> {
         s.value
             .and_then(|s| self.Query(Query::PlainText(s)))
             .and_then(|v| {
@@ -604,7 +577,7 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
         text.iter()
             .all(|ch| foundation::unicode::IsSpaceOrNewline(*ch))
     }
-    fn IsLastPositionInEditableRoot(&self, p: &GesturePosition, s: &GestureFlatSelection) -> bool {
+    fn IsLastPositionInEditableRoot(&self, p: &FrameSelectionPosition, s: &FrameFlatSelection) -> bool {
         s.value
             .and_then(|selection| {
                 self.Query(Query::LastPositionInEditableRoot {
@@ -614,11 +587,11 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
             })
             .is_some_and(|v| matches!(v, Value::Boolean(true)))
     }
-    fn SkipWhitespace(&self, p: &GesturePosition) -> GesturePosition {
+    fn SkipWhitespace(&self, p: &FrameSelectionPosition) -> FrameSelectionPosition {
         self.PositionQuery(Query::SkipWhitespace(p.value))
             .unwrap_or_else(|| p.clone())
     }
-    fn ResetInvalidSelectionAfterEvent(&self, s: &GestureFlatSelection) -> GestureFlatSelection {
+    fn ResetInvalidSelectionAfterEvent(&self, s: &FrameFlatSelection) -> FrameFlatSelection {
         if [s.Anchor(), s.Focus()].iter().flatten().all(|p| {
             self.Query(Query::IsValid(p.value))
                 .is_some_and(|v| matches!(v, Value::Boolean(true)))
@@ -628,7 +601,7 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
             self.Empty()
         }
     }
-    fn VisibleSelection(&self, s: &GestureFlatSelection) -> GestureFlatSelection {
+    fn VisibleSelection(&self, s: &FrameFlatSelection) -> FrameFlatSelection {
         s.value
             .and_then(|selection| {
                 match self.Query(Query::VisibleSelection {
@@ -641,7 +614,7 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
             })
             .map_or_else(|| self.Empty(), |s| self.Selection(Some(s)))
     }
-    fn PositionIsConnected(&self, p: &GesturePosition) -> bool {
+    fn PositionIsConnected(&self, p: &FrameSelectionPosition) -> bool {
         p.value.position.node_id.is_some_and(|id| {
             let owner = self.dispatcher.document.borrow();
             let d = owner.GetDocument();
@@ -649,7 +622,7 @@ impl GestureSelectionGeometry<GestureFlatSelection, PointerHitResult>
                 .is_some_and(|i| d.IsConnectedToDocument(i))
         })
     }
-    fn VisiblePositionOfPlain(&self, p: &GesturePosition) -> Option<GesturePosition> {
+    fn VisiblePositionOfPlain(&self, p: &FrameSelectionPosition) -> Option<FrameSelectionPosition> {
         self.PositionQuery(Query::Visible(p.value))
     }
     fn DispatchSelectStart(&self, n: &EventTargetRef) -> NativeDispatchEventResult {

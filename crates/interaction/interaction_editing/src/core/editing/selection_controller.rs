@@ -1381,6 +1381,18 @@ pub trait SelectionControllerEntry<H> {
     fn InitializeSelectionState(&self);
     fn NotifySelectionChanged(&self);
     fn HasExtendedSelection(&self) -> bool;
+    fn HandleMousePressEvent(
+        &self,
+        event: &MouseEventWithSelectionHit<'_, H>,
+        prepared: &dyn PreparedSelectionGeometry,
+    ) -> bool;
+    fn HandleGestureLongPress(
+        &self,
+        hit: &H,
+        long_press_link_select_text: bool,
+        prepared: &dyn PreparedSelectionGeometry,
+    ) -> bool;
+    fn HandleGestureTwoFingerTap(&self, hit: &H, prepared: &dyn PreparedSelectionGeometry);
     fn PassMousePressEventToSubframe(
         &self,
         event: &MouseEventWithSelectionHit<'_, H>,
@@ -1402,6 +1414,24 @@ impl<S: FlatSelection, H> SelectionControllerEntry<H> for SelectionController<'_
     }
     fn HasExtendedSelection(&self) -> bool {
         SelectionController::HasExtendedSelection(self)
+    }
+    fn HandleMousePressEvent(
+        &self,
+        event: &MouseEventWithSelectionHit<'_, H>,
+        prepared: &dyn PreparedSelectionGeometry,
+    ) -> bool {
+        SelectionController::HandleMousePressEvent(self, event, prepared)
+    }
+    fn HandleGestureLongPress(
+        &self,
+        hit: &H,
+        long_press_link_select_text: bool,
+        prepared: &dyn PreparedSelectionGeometry,
+    ) -> bool {
+        SelectionController::HandleGestureLongPress(self, hit, long_press_link_select_text, prepared)
+    }
+    fn HandleGestureTwoFingerTap(&self, hit: &H, prepared: &dyn PreparedSelectionGeometry) {
+        SelectionController::HandleGestureTwoFingerTap(self, hit, prepared)
     }
     fn PassMousePressEventToSubframe(
         &self,

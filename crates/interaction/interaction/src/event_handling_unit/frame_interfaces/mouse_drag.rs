@@ -153,10 +153,10 @@ impl<'a, 'scope, 'listener, 'frame> PageMouseDrag<'a, 'scope, 'listener, 'frame>
             }
         }
     }
-    fn GestureSelection(
+    fn SelectionPositions(
         &self,
-    ) -> super::gesture_selection::PageGestureSelection<'scope, 'listener, 'frame> {
-        super::gesture_selection::PageGestureSelection::new(
+    ) -> super::selection_positions::PageSelectionPositions<'scope, 'listener, 'frame> {
+        super::selection_positions::PageSelectionPositions::new(
             self.pointer.dispatcher,
             self.pointer.geometry.clone(),
         )
@@ -386,7 +386,7 @@ impl DraggableNodeContext for PageMouseDrag<'_, '_, '_, '_> {
             return false;
         };
         let frame = &self.pointer.dispatcher.frame_selection;
-        match crate::event_handling_unit::frame_interfaces::gesture_selection::ContainsPoint(
+        match crate::event_handling_unit::frame_interfaces::selection_positions::ContainsPoint(
             frame.clone(),
             self.pointer.dispatcher.document.clone(),
             self.pointer.geometry.clone(),
@@ -434,7 +434,7 @@ impl DraggableNodeContext for PageMouseDrag<'_, '_, '_, '_> {
             })
             .unwrap_or_default();
         facts.0
-            || (facts.1 && GestureSelectionGeometry::CanStartSelection(&self.GestureSelection(), n))
+            || (facts.1 && GestureSelectionGeometry::CanStartSelection(&self.SelectionPositions(), n))
     }
     fn IsLiveHTMLAnchor(&self, n: &EventTargetRef) -> bool {
         self.pointer
