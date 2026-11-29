@@ -55,7 +55,11 @@ use crate::core::input::{
         ScrollNodeRef, ScrollOffsetMutation, ScrollableArea, ScrollableAreaFacts, ScrollableAreaRef, SnapScrollKind, UserScrollRequest,
     },
 };
-use crate::core::scroll::programmatic_scroll_animator::ProgrammaticScrollAnimatorRegistry;
+use crate::core::scroll::programmatic_scroll_animator::{
+    ProgrammaticCompositorAnimation, ProgrammaticScrollAnimationToken,
+    ProgrammaticScrollAnimatorRegistry, ProgrammaticScrollAnimatorSink, ProgrammaticScrollOffset,
+};
+use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 use crate::core::scroll::scroll_animator::{
     UserScrollAnimatedOffset, UserScrollAnimationRequest, UserScrollAnimationRoute,
     UserScrollAnimationStart, UserScrollAnimationToken, UserScrollAnimatorRegistry,
@@ -354,11 +358,67 @@ impl UserScrollAnimatorSink for FrameUserScrollAnimatorSink {
         (self.effects)(ScrollEffect::SetOffset(ScrollOffsetMutation {
             node_id,
             offset: mutation.offset,
+            scroll_type: ScrollType::kUser,
         }));
     }
 
     fn RequestAnimationFrame(&self, _area_identity: usize) {
         (self.effects)(ScrollEffect::RequestAnimationFrame);
+    }
+}
+
+/// What a frame's ProgrammaticScrollAnimators ask of the frame itself:
+/// PaintLayerScrollableArea::ScheduleAnimation's acceptance
+/// (`if (ChromeClient* client = GetChromeClient()) { client->ScheduleAnimation(...); return true; } return false;`).
+/// True while the frame's current document is live in a widget that has a
+/// BeginFrame source; false selects the animator's immediate-scroll fallback.
+pub trait ProgrammaticScrollFrameHost {
+    fn CanScheduleAnimation(&self) -> bool;
+}
+
+/// The ProgrammaticScrollAnimators' ScrollableArea / animation-host edge:
+/// offsets and frame requests leave through the frame's ScrollEffect emitter,
+/// synchronously at the point the animator calls them.
+struct FrameProgrammaticScrollAnimatorSink {
+    host: Rc<dyn ProgrammaticScrollFrameHost>,
+    effects: ScrollEffectEmitter,
+}
+
+impl ProgrammaticScrollAnimatorSink for FrameProgrammaticScrollAnimatorSink {
+    // Source: ScrollableArea::RegisterForAnimation + ScheduleAnimation
+    // (programmatic_scroll_animator.cc AnimateToOffset / TickAnimation).
+    fn ScheduleAnimation(&self) -> bool {
+        if !self.host.CanScheduleAnimation() {
+            return false;
+        }
+        (self.effects)(ScrollEffect::RequestAnimationFrame);
+        true
+    }
+
+    // Source: ProgrammaticScrollAnimator::UpdateCompositorAnimations. This
+    // embedding samples programmatic scroll animations on the document
+    // sequence (as FrameUserScrollAnimatorSink does for the user animator):
+    // no scroll-offset keyframe model reaches the main AnimationHost, so the
+    // animator takes its RunningOnMainThread branch.
+    fn AddCompositorAnimation(&self, _request: ProgrammaticCompositorAnimation) -> bool {
+        false
+    }
+
+    fn RemoveCompositorAnimation(
+        &self,
+        _element: foundation::CompositorElementId,
+        _token: ProgrammaticScrollAnimationToken,
+    ) {
+    }
+
+    // Source: ProgrammaticScrollAnimator::TickAnimation /
+    // ScrollToOffsetWithoutAnimation → ScrollOffsetChanged(kProgrammatic).
+    fn ApplyOffset(&self, offset: ProgrammaticScrollOffset) {
+        (self.effects)(ScrollEffect::SetOffset(ScrollOffsetMutation {
+            node_id: offset.node_id,
+            offset: offset.offset,
+            scroll_type: ScrollType::kProgrammatic,
+        }));
     }
 }
 
@@ -592,7 +652,11 @@ impl ScrollableArea for FrameScrollableArea {
                 if let (Some(node_id), Some(offset)) =
                     (self.NativeFacts().node_id, committed_offset)
                 {
-                    emit(ScrollEffect::SetOffset(ScrollOffsetMutation { node_id, offset }));
+                    emit(ScrollEffect::SetOffset(ScrollOffsetMutation {
+                        node_id,
+                        offset,
+                        scroll_type: ScrollType::kUser,
+                    }));
                 }
                 completion(CompletionMode(mode));
                 Consumption(consumption)
@@ -794,6 +858,20 @@ impl LocalFrameScrollOwners {
             Rc::new(FrameUserScrollAnimatorSink { effects }),
             Arc::new(Default::default()),
         )
+    }
+
+    /// The frame view's ProgrammaticScrollAnimators: offsets
+    /// (ScrollEffect::SetOffset with kProgrammatic) and frame requests
+    /// (ScrollEffect::RequestAnimationFrame) leave through `effects`; `host`
+    /// answers ScheduleAnimation's acceptance.
+    pub fn ProgrammaticScrollAnimators(
+        host: Rc<dyn ProgrammaticScrollFrameHost>,
+        effects: ScrollEffectEmitter,
+    ) -> ProgrammaticScrollAnimatorRegistry {
+        ProgrammaticScrollAnimatorRegistry::new(Rc::new(FrameProgrammaticScrollAnimatorSink {
+            host,
+            effects,
+        }))
     }
 
     /// EventHandler construction (event_handler.cc:284): the ScrollManager

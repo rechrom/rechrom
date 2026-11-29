@@ -1,8 +1,10 @@
 //! ◆ ScrollingUnit (`crates/interaction/README.md`, "Units").
 //!
 //! Step C7a: each frame's ProgrammaticScrollAnimators (Blink keeps one per
-//! ScrollableArea of the frame's view). Page installs a frame's registry when
-//! its document installs; scroll requests and the animation tick reach it here.
+//! ScrollableArea of the frame's view). The unit builds a frame's registry
+//! when its document installs; scroll requests and the animation tick reach
+//! it here, and its offsets and frame requests leave as the frame's
+//! synchronous ScrollEffects.
 //!
 //! Step C7b (in progress): each frame's scroll owners (Blink's EventHandler
 //! ScrollManager over the frame's LayoutObjects, with the user ScrollAnimator
@@ -19,7 +21,7 @@ use interaction_scrolling::core::scroll::programmatic_scroll_animator::Programma
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 use interaction_scrolling::core::frame::local_frame_scroll::{
-    LocalFrameScrollHost, LocalFrameScrollOwners,
+    LocalFrameScrollHost, LocalFrameScrollOwners, ProgrammaticScrollFrameHost,
 };
 use interaction_scrolling::core::input::event_handler::EventHandlerMouseScrollState;
 use interaction_scrolling::core::input::scroll_manager::{ScrollEffectEmitter, ScrollNodeRef};
@@ -47,7 +49,15 @@ pub struct ScrollingUnit {
 }
 
 impl ScrollingUnit {
-    pub fn InstallRootAnimators(&self, animators: ProgrammaticScrollAnimatorRegistry) {
+    /// The root frame view's ProgrammaticScrollAnimators. Their offsets and
+    /// frame requests leave through `effects` as the frame's ScrollEffects,
+    /// synchronously; `host` answers ScheduleAnimation's acceptance.
+    pub fn InstallRootAnimators(
+        &self,
+        host: Rc<dyn ProgrammaticScrollFrameHost>,
+        effects: ScrollEffectEmitter,
+    ) {
+        let animators = LocalFrameScrollOwners::ProgrammaticScrollAnimators(host, effects);
         let previous = self.root_animators.replace(Some(Rc::new(animators)));
         assert!(previous.is_none(), "root ProgrammaticScrollAnimators installed once");
     }
@@ -61,8 +71,10 @@ impl ScrollingUnit {
     pub fn InstallFrameAnimators(
         &self,
         frame: InteractionFrameId,
-        animators: ProgrammaticScrollAnimatorRegistry,
+        host: Rc<dyn ProgrammaticScrollFrameHost>,
+        effects: ScrollEffectEmitter,
     ) {
+        let animators = LocalFrameScrollOwners::ProgrammaticScrollAnimators(host, effects);
         self.frame_animators
             .borrow_mut()
             .insert(frame, Rc::new(animators));
