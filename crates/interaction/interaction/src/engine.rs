@@ -167,8 +167,62 @@ impl InteractionEngine {
         frames.push((frame, interaction));
     }
 
-    /// LocalFrame::Detach.
+    /// ◇ SynchronousMutationObserver fan-out, DidBindDocument: the attached
+    /// frame's `document` became its current Document
+    /// (DocumentLoader::InstallNewDocument → LocalFrame::DidAttachDocument,
+    /// local_frame.cc:1021-1030). Every unit drops what it held for the
+    /// previous Document, in the source's order, and the frame's observer
+    /// registers with the new Document, so its removals reach the units
+    /// (`NodeWillBeRemoved` / `ElementRemoved`, see
+    /// `page_event_dispatcher::FrameDocumentObserver`). `main_frame` is
+    /// LocalFrame::IsMainFrame: the ScrollingUnit keys the main frame's
+    /// scroll owners and committed wheel regions apart.
+    ///
+    /// Call it once per Document, after `AttachFrame` and before the
+    /// Document's focus navigation, pointer input and EventHandler embedding
+    /// bind: those bind over the dispatch state this installs.
+    pub fn DidBindDocument(
+        &self,
+        frame: InteractionFrameId,
+        main_frame: bool,
+        document: &InteractionDocument,
+    ) {
+        let Some(delegate) = self.Frame(&frame) else {
+            return;
+        };
+        // GetEditor().Clear() (local_frame.cc:1024) and
+        // Selection().DidAttachDocument (local_frame.cc:1030), with
+        // InputMethodController::DidAttachDocument: ◆ EditingUnit resets the
+        // frame's Editor typing state, FrameSelection and composition.
+        self.editing.DidBindDocument(frame);
+        // GetEventHandler().Clear() (local_frame.cc:1029,
+        // event_handler.cc:327-347): ◆ EventHandlingUnit's managers and
+        // timers ...
+        delegate.ClearEventHandler();
+        // ... and its scroll_manager_->Clear() and
+        // mouse_wheel_event_manager_->Clear() (event_handler.cc:339,342):
+        // ◆ ScrollingUnit drops the wheel latch and the previous Document's
+        // scroll owners.
+        delegate.ClearRetainedWheelTarget();
+        self.scrolling.DidBindDocument(frame, main_frame);
+        // ◆ FocusUnit: the previous Document's focus services and navigation.
+        delegate.DidBindDocumentFocus();
+        // ◆ DefaultActionsUnit: input value sanitizing for the new Document.
+        delegate.BindDocumentDefaultActions(document);
+        // ◆ OutputUnit: the Document's close signal leaves as an output.
+        delegate.BindDocumentOutput(document);
+        // ◇ SynchronousMutationObserver::SetDocument: last, once every unit
+        // describes the new Document.
+        delegate.ObserveDocument(document);
+    }
+
+    /// LocalFrame::Detach. ◇ SynchronousMutationObserver fan-out,
+    /// WillDetachDocument: the frame's observer leaves its Document first,
+    /// then every unit drops the frame.
     pub fn DetachFrame(&self, frame: &InteractionFrameId) {
+        if let Some(delegate) = self.Frame(frame) {
+            delegate.StopObservingDocument();
+        }
         self.frames.borrow_mut().retain(|(id, _)| id != frame);
         self.event_handling.DetachFrame(*frame);
         self.editing.DetachFrame(*frame);

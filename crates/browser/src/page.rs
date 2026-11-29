@@ -5970,7 +5970,8 @@ impl Page {
         self.cursor_hit_test = None;
         self.hover_state_dirty = self.cursor_position.is_some();
         self.wheel_scroll_active = false;
-        self.state.interaction_engine.Scrolling().DidInstallNewDocument();
+        // The engine's units reset when the new Document bound
+        // (InteractionEngine::DidBindDocument in InstallRootDocumentInteraction).
         self.selection_revision = 0;
         self.document_selection = None;
         self.caret_focused_node = None;

@@ -971,7 +971,17 @@ impl LocalFrameRuntime {
                 .expect("LocalFrame input clock")
                 .InteractionEventClock(),
         );
-        engine.BindDocumentInputLifecycle(&self.document.Handle());
+        // LocalFrame::DidAttachDocument: the Page's engine fans the frame's
+        // Document out to every unit before anything binds over it.
+        let page = frame
+            .domain
+            .upgrade()
+            .and_then(|domain| domain.page.upgrade())
+            .expect("LocalFrame interaction installs in a live Page");
+        page.interaction_engine
+            .AttachFrame(frame.state.Identity(), engine.clone());
+        page.interaction_engine
+            .DidBindDocument(frame.state.Identity(), false, &self.document.Handle());
         self.BindNativeInput(frame, &engine);
         if let Some(domain) = frame.domain.upgrade() {
             engine.SetFormNavigationPreparation(Some(Rc::new(
@@ -1017,19 +1027,11 @@ impl LocalFrameRuntime {
                     .push_back((task_runtime.clone(), task));
             }
         }));
-        if let Some(page) = frame
-            .domain
-            .upgrade()
-            .and_then(|domain| domain.page.upgrade())
-        {
-            if let Some(reader) = page.native_file_reader.borrow().clone() {
-                controller.SetFileReader(reader);
-            }
-            if let Some(ring) = page.kill_ring.borrow().clone() {
-                engine.SetKillRing(ring);
-            }
-            page.interaction_engine
-                .AttachFrame(frame.state.Identity(), engine.clone());
+        if let Some(reader) = page.native_file_reader.borrow().clone() {
+            controller.SetFileReader(reader);
+        }
+        if let Some(ring) = page.kill_ring.borrow().clone() {
+            engine.SetKillRing(ring);
         }
         assert!(self
             .frame_interaction

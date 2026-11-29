@@ -297,6 +297,18 @@ impl PageWindowScriptSnapshot {
             state.layout_editing.selections.clone(),
             state.InteractionEventClock(),
         ));
+        {
+            // LocalFrame::DidAttachDocument for the Window's Document: the
+            // engine fans it out to every unit before the realm, bootstrap
+            // or any binding can dispatch over it.
+            let root = state.local_frames.get().unwrap().root;
+            state
+                .interaction_engine
+                .AttachFrame(root, interaction.Engine().clone());
+            state
+                .interaction_engine
+                .DidBindDocument(root, true, &document.Handle());
+        }
         interaction
             .Engine()
             .BindWindowPerformance(state.window_performance_timing.EventTimingSource());

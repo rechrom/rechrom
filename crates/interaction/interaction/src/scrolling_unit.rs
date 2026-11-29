@@ -150,12 +150,18 @@ impl ScrollingUnit {
         )
     }
 
-    /// DocumentLoader::InstallNewDocument: the previous document's listener
-    /// membership and committed regions no longer describe the root frame.
-    pub fn DidInstallNewDocument(&self) {
-        *self.blocking_wheel_event_regions.borrow_mut() = Default::default();
-        // The next input reassembles the root EventHandler's ScrollManager.
-        self.root_scroll.replace(None);
+    /// ◇ DidBindDocument (InteractionEngine fan-out; EventHandler::Clear's
+    /// scroll_manager_->Clear(), event_handler.cc:339): the frame's previous
+    /// ScrollManager goes and the next input reassembles it for the new
+    /// Document's layout viewport. For the main frame the previous
+    /// Document's listener membership and committed wheel regions go too.
+    pub(crate) fn DidBindDocument(&self, frame: InteractionFrameId, main_frame: bool) {
+        if main_frame {
+            *self.blocking_wheel_event_regions.borrow_mut() = Default::default();
+            self.root_scroll.replace(None);
+        } else {
+            self.frame_scroll.borrow_mut().remove(&frame);
+        }
     }
 }
 

@@ -516,8 +516,8 @@ impl<'a> Interaction<'a> {
 
     /// Connects the single Page ScrollManager to EventHandler's retained wheel
     /// manager using this facade's canonical DOM target registry and mouse
-    /// state. `BindDocumentInputLifecycle` must run first for the current
-    /// Document owner.
+    /// state. The Document must be bound first (`InteractionEngine::
+    /// DidBindDocument`).
     pub fn BindNativeWheelEventHandler(
         &self,
         scroll: Rc<super::LocalFrameScrollOwners>,
@@ -577,11 +577,16 @@ impl<'a> Interaction<'a> {
         }
     }
 
-    /// Connects Document's pre-unlink NodeWillBeRemoved stage to the same
-    /// retained MouseEventManager state used by production input dispatch.
-    pub fn BindDocumentInputLifecycle(&self, document: &InteractionDocument) {
-        // LocalFrameHost::SetCloseListener uses the existing Page output seam.
-        // The callback retains only a weak emitter, never the Document/engine.
+    // A document bind (◇ SynchronousMutationObserver DidBindDocument) is
+    // fanned out by `InteractionEngine::DidBindDocument`, one step per unit,
+    // in LocalFrame::DidAttachDocument's order (local_frame.cc:1021-1030).
+    // The steps below are this frame's part of each unit until the C steps
+    // move the state into the units.
+
+    /// ◆ OutputUnit's part of a document bind: LocalFrameHost::SetCloseListener
+    /// uses the existing Page output seam. The callback retains only a weak
+    /// emitter, never the Document/engine.
+    pub(crate) fn BindDocumentOutput(&self, document: &InteractionDocument) {
         let emit = Rc::downgrade(&self.units.emit);
         document
             .borrow_mut()
@@ -595,10 +600,22 @@ impl<'a> Interaction<'a> {
                 ));
             }
         }));
+    }
+
+    /// ◆ DefaultActionsUnit's part of a document bind: the frame's control
+    /// state sanitizes the new Document's input values.
+    pub(crate) fn BindDocumentDefaultActions(&self, document: &InteractionDocument) {
         super::page_form_validation::InstallInputValueSanitizer(
             document,
             self.units.default_actions.default_action_state.clone(),
         );
+    }
+
+    /// ◆ EventHandlingUnit's part of a document bind: EventHandler::Clear
+    /// (event_handler.cc:327-347), which LocalFrame::DidAttachDocument runs
+    /// (local_frame.cc:1029). A press, drag, capture or gesture of the
+    /// previous Document stops before the new one receives input.
+    pub(crate) fn ClearEventHandler(&self) {
         self.CaptureMouseEventsToWidget(false);
         // LocalFrame navigation clears PointerEventManager/Factory capture and
         // target state before the replacement Document starts receiving input.
@@ -642,27 +659,39 @@ impl<'a> Interaction<'a> {
         self.units.event_handling.source_input
             .event_handler
             .ClearLastScrollbarUnderMouse();
-        // InputMethodController belongs to LocalFrame's current Document. A
-        // replacement document receives fresh composition/range state while
-        // scoped Interaction clones continue to share that current owner.
-        self.units.editing.DidBindDocument();
+    }
+
+    /// ◆ FocusUnit's part of a document bind: the previous Document's focus
+    /// services and navigation go; `BindFocusNavigation` installs the new
+    /// Document's.
+    pub(crate) fn DidBindDocumentFocus(&self) {
         *self.units.focus.focus_services.borrow_mut() = None;
         *self.units.focus.focus_navigation.borrow_mut() = None;
+    }
+
+    /// ◇ SynchronousMutationObserver registration for the frame's Document
+    /// (SynchronousMutationObserver::SetDocument, the last step of a bind):
+    /// the Document's pre-unlink NodeWillBeRemoved stage and
+    /// Element::RemovedFrom reach the frame's units through one observer
+    /// (`page_event_dispatcher::FrameDocumentObserver`), in Chromium's order.
+    pub(crate) fn ObserveDocument(&self, document: &InteractionDocument) {
         let dispatch_state = crate::event_dispatcher::PageDispatchState::ForDocument(
             &self.units.event_dispatch.dispatch_state,
             document.clone(),
             self.units.event_dispatch.listener_interest.clone(),
         );
-        let observer = dispatch_state.NodeRemovalObserver(
-            self.units.event_handling.source_input.mouse.clone(),
-            self.units.event_handling.source_input.pointer.clone(),
-            self.units.scrolling.native_wheel.clone(),
-        );
+        let observer = dispatch_state.DocumentObserver(self.units.clone());
         document
             .borrow_mut()
             .GetDocumentMut()
             .SetNodeRemovalObserver(Some(Rc::downgrade(&observer)));
         *self.units.event_dispatch.node_removal_observer.borrow_mut() = Some(observer);
+    }
+
+    /// WillDetachDocument: the frame's observer stops receiving the
+    /// Document's removals (the Document keeps only a weak edge to it).
+    pub(crate) fn StopObservingDocument(&self) {
+        self.units.event_dispatch.node_removal_observer.borrow_mut().take();
     }
 
     /// Installs the retained FocusController/ScopedFocusNavigation owner for

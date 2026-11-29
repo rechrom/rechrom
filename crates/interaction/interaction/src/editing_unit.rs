@@ -74,6 +74,16 @@ impl EditingUnit {
         self.frames.borrow_mut().remove(&frame);
     }
 
+    /// ◇ DidBindDocument (InteractionEngine fan-out): the frame's Editor,
+    /// FrameSelection and InputMethodController start over for its new
+    /// Document.
+    pub(crate) fn DidBindDocument(&self, frame: InteractionFrameId) {
+        let editing = self.frames.borrow().get(&frame).cloned();
+        if let Some(editing) = editing {
+            editing.DidBindDocument();
+        }
+    }
+
     /// LocalFrame::Selection() of an attached frame (hit testing asks
     /// whether a point is inside it).
     pub fn FrameSelection(&self, frame: InteractionFrameId) -> Option<Rc<PageFrameSelection>> {
