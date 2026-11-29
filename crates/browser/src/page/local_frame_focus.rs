@@ -984,9 +984,6 @@ impl LocalFrameRuntime {
         engine
             .FormControlState()
             .SetValidationPatternEngine(webapi::form_validation::CreateValidationPatternEngine());
-        engine.FormControlState().SetValidationMessageClient(
-            super::validation_message::PageValidationMessageClient::ForChild(frame, self),
-        );
         let services = ChildFocusServices::new(frame, self);
         let focus_frame = Rc::downgrade(frame);
         assert!(engine.BindFocusNavigation(

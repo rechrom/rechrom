@@ -300,12 +300,6 @@ impl PageWindowScriptSnapshot {
         interaction
             .Engine()
             .BindWindowPerformance(state.window_performance_timing.EventTimingSource());
-        interaction
-            .Engine()
-            .FormControlState()
-            .SetValidationMessageClient(
-                super::super::validation_message::PageValidationMessageClient::new(state),
-            );
         interaction.BindFrameDomain(Rc::downgrade(state.local_frames.get().unwrap()));
         if initial {
             interaction.BindRealm(script.borrow().Realm());

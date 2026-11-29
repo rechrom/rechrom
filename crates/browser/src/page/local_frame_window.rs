@@ -165,12 +165,6 @@ impl LocalFrameScriptFactory {
                     ),
                 )));
         }
-        interaction
-            .Engine()
-            .FormControlState()
-            .SetValidationMessageClient(
-                super::validation_message::PageValidationMessageClient::ForChild(frame, runtime),
-            );
         interaction.BindFrameDomain(frame.domain.clone());
         interaction.BindRealm(&realm);
         super::local_frame_scroll::InteractionScrollOwner::Child {

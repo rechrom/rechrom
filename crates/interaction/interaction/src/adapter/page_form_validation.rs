@@ -25,25 +25,11 @@ use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
 };
-pub enum ValidationMessageEffect {
-    Show {
-        anchor: u64,
-        message: Rc<[u16]>,
-        sub_message: Rc<[u16]>,
-    },
-    Hide {
-        anchor: u64,
-    },
-}
-pub trait ValidationMessageClient {
-    fn Apply(&self, effect: ValidationMessageEffect) -> Result<(), ValidationRequired>;
-}
 pub(crate) struct FormValidationState {
     locale: RefCell<Rc<dyn ConstraintValidationLocale>>,
     temporal_locale: RefCell<Option<Rc<dyn TemporalInputLocale>>>,
     engine: RefCell<Option<Rc<dyn ValidationPatternEngine>>>,
     input_values: RefCell<Option<std::rc::Weak<dyn dom::input_value::DOMInputValueSanitizer>>>,
-    client: RefCell<Option<Rc<dyn ValidationMessageClient>>>,
     message_anchors: RefCell<HashSet<dom::persistent_document::DOMOwnerHandle>>,
     temporal: RefCell<
         HashMap<
@@ -102,9 +88,6 @@ impl DefaultActionState {
         for owner in self.validation.temporal.borrow().values() {
             owner.borrow_mut().InvalidateLayout();
         }
-    }
-    pub fn SetValidationMessageClient(&self, client: Rc<dyn ValidationMessageClient>) {
-        *self.validation.client.borrow_mut() = Some(client);
     }
 
     pub fn SetValidationPatternEngine(&self, engine: Rc<dyn ValidationPatternEngine>) {
@@ -552,11 +535,10 @@ pub fn ValidateFormInteractively(
 }
 
 fn ShowValidationMessage(c: &InputTypeContext<'_>, id: u64) -> Result<(), ValidationRequired> {
-    let client = c
-        .default_action_state
-        .validation
-        .client
-        .borrow()
+    // ValidationMessageClient is the OutputUnit's: the bubble leaves as an
+    // effect of the frame's output handle.
+    let output = c
+        .output
         .clone()
         .ok_or(ValidationRequired::ValidationMessageClient)?;
     let anchor = ReadNode(&c.document, id, |d, _, i| {
@@ -578,15 +560,21 @@ fn ShowValidationMessage(c: &InputTypeContext<'_>, id: u64) -> Result<(), Valida
         .message_anchors
         .borrow_mut()
         .insert(identity);
-    client.Apply(if value.message.is_empty() {
-        ValidationMessageEffect::Hide { anchor: id }
-    } else {
-        ValidationMessageEffect::Show {
+    let document = c.DocumentIdentity();
+    output.Emit(if value.message.is_empty() {
+        interaction_output::ChromeEffect::HideValidationMessage {
+            document,
             anchor: id,
-            message: value.message,
-            sub_message: value.sub_message,
         }
-    })
+    } else {
+        interaction_output::ChromeEffect::ShowValidationMessage {
+            document,
+            anchor: id,
+            message: std::sync::Arc::from(&*value.message),
+            sub_message: std::sync::Arc::from(&*value.sub_message),
+        }
+    });
+    Ok(())
 }
 fn HideValidationMessage(c: &InputTypeContext<'_>, id: u64) -> Result<(), ValidationRequired> {
     let known = ReadNode(&c.document, id, |d, _, i| {
@@ -600,13 +588,14 @@ fn HideValidationMessage(c: &InputTypeContext<'_>, id: u64) -> Result<(), Valida
     if !known {
         return Ok(());
     }
-    c.default_action_state
-        .validation
-        .client
-        .borrow()
-        .clone()
+    c.output
+        .as_ref()
         .ok_or(ValidationRequired::ValidationMessageClient)?
-        .Apply(ValidationMessageEffect::Hide { anchor: id })
+        .Emit(interaction_output::ChromeEffect::HideValidationMessage {
+            document: c.DocumentIdentity(),
+            anchor: id,
+        });
+    Ok(())
 }
 
 fn IsTemporal(kind: T) -> bool {

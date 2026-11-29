@@ -3,9 +3,7 @@
 //! The author document contributes an anchor and text; the host owns the
 //! independent overlay Page and its normal Surface/CompositorFrame lifecycle.
 use super::*;
-use interaction::adapter::page_form_validation::{
-    ControlValidity, ValidationMessageClient, ValidationMessageEffect, ValidationRequired,
-};
+use interaction::adapter::page_form_validation::ControlValidity;
 
 // The host's existing overlay consumes a single alert text owner. Preserve
 // InputType's title submessage when projecting the source message pair.
@@ -58,92 +56,67 @@ pub(super) struct VisibleValidationMessage {
     pub(super) anchor: ValidationMessageRect,
     pub(super) message: Arc<[u16]>,
 }
-pub(super) struct PageValidationMessageClient {
-    page: Weak<PageState>,
-    frame: u64,
-    document: dom::persistent_document::DOMOwnerHandle,
-}
-impl PageValidationMessageClient {
-    pub(super) fn new(state: &Rc<PageState>) -> Rc<Self> {
-        Rc::new(Self {
-            page: Rc::downgrade(state),
-            frame: state.local_frames.get().unwrap().root,
-            document: state.document.borrow().GetDocument().RootHandle(),
-        })
-    }
-    pub(super) fn ForChild(
-        frame: &Rc<local_frame::LocalFrame>,
-        runtime: &Rc<local_frame::LocalFrameRuntime>,
-    ) -> Rc<Self> {
-        Rc::new(Self {
-            page: frame
-                .domain
-                .upgrade()
-                .map_or_else(Weak::new, |domain| domain.page.Downgrade()),
-            frame: frame.state.Identity(),
-            document: runtime.document.borrow().GetDocument().RootHandle(),
-        })
-    }
-}
-impl ValidationMessageClient for PageValidationMessageClient {
-    fn Apply(&self, effect: ValidationMessageEffect) -> Result<(), ValidationRequired> {
-        let Some(state) = self.page.upgrade() else {
-            return Ok(());
+impl PageState {
+    /// ValidationMessageClientImpl::ShowValidationMessage /
+    /// HideValidationMessage for the OutputUnit's validation effects. The
+    /// effect names its frame's Document; a Document no longer installed in
+    /// a frame shows nothing.
+    pub(super) fn ApplyValidationMessageOutput(
+        &self,
+        document: u128,
+        anchor: u64,
+        show: Option<(Arc<[u16]>, Arc<[u16]>)>,
+    ) {
+        let Some(domain) = self.local_frames.get() else {
+            return;
         };
-        let domain = state.local_frames.get().unwrap();
-        let Some(document) = domain.Document(self.frame) else {
-            return Ok(());
+        let frames = std::iter::once(domain.root)
+            .chain(domain.frames.borrow().keys().copied().collect::<Vec<_>>());
+        let Some((frame, owner)) = frames
+            .filter_map(|token| Some((token, domain.Document(token)?)))
+            .find(|(_, owner)| owner.borrow().GetDocument().RootHandle().Identity() == document)
+        else {
+            return;
         };
-        if document.borrow().GetDocument().RootHandle() != self.document {
-            return Ok(());
+        let document = owner.borrow().GetDocument().RootHandle();
+        let control = anchor;
+        let Some((message, sub_message)) = show else {
+            self.HideValidationMessageFor(frame, control);
+            return;
+        };
+        if message.is_empty() {
+            self.HideValidationMessageFor(frame, control);
+            return;
         }
-        match effect {
-            ValidationMessageEffect::Show {
-                anchor: control,
-                message,
-                sub_message,
-            } => {
-                if message.is_empty() {
-                    state.HideValidationMessageFor(self.frame, control);
-                    return Ok(());
-                }
-                // Focus/report ordering belongs to ListedElement. It has
-                // completed before this host notification enters Page.
-                if domain.EnsureFocusLayout(self.frame).is_err() {
-                    return Ok(());
-                }
-                let Some(anchor) = state.ValidationAnchor(self.frame, control) else {
-                    return Ok(());
-                };
-                state.HideValidationMessage();
-                let message = ValidationAlertText(&message, &sub_message);
-                let document = self.document;
-                let Some(anchor_revision) = state.ValidationAnchorRevision(self.frame, control)
-                else {
-                    return Ok(());
-                };
-                *state.validation_message.borrow_mut() = Some(VisibleValidationMessage {
-                    control,
-                    document,
-                    frame: self.frame,
-                    anchor_revision,
-                    anchor,
-                    message: message.clone(),
-                });
-                let mut client = state.client.borrow_mut();
-                client.DidChangeValidationMessage(ValidationMessageUpdate::Show {
-                    control,
-                    anchor,
-                    message: message.clone(),
-                });
-                drop(client);
-                state.NotifyValidationMessageVisibility(control, true, message);
-            }
-            ValidationMessageEffect::Hide { anchor } => {
-                state.HideValidationMessageFor(self.frame, anchor)
-            }
+        // Focus/report ordering belongs to ListedElement. It has completed
+        // before this output reaches Page.
+        if domain.EnsureFocusLayout(frame).is_err() {
+            return;
         }
-        Ok(())
+        let Some(anchor) = self.ValidationAnchor(frame, control) else {
+            return;
+        };
+        self.HideValidationMessage();
+        let message = ValidationAlertText(&message, &sub_message);
+        let Some(anchor_revision) = self.ValidationAnchorRevision(frame, control) else {
+            return;
+        };
+        *self.validation_message.borrow_mut() = Some(VisibleValidationMessage {
+            control,
+            document,
+            frame,
+            anchor_revision,
+            anchor,
+            message: message.clone(),
+        });
+        let mut client = self.client.borrow_mut();
+        client.DidChangeValidationMessage(ValidationMessageUpdate::Show {
+            control,
+            anchor,
+            message: message.clone(),
+        });
+        drop(client);
+        self.NotifyValidationMessageVisibility(control, true, message);
     }
 }
 impl PageState {

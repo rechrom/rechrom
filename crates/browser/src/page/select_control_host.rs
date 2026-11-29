@@ -233,6 +233,15 @@ impl PageState {
             EventHandlerChromeEffect::DidUpdateCurrentHistoryItem { .. } => {
                 self.SaveHistoryState();
             }
+            EventHandlerChromeEffect::ShowValidationMessage {
+                document,
+                anchor,
+                message,
+                sub_message,
+            } => self.ApplyValidationMessageOutput(document, anchor, Some((message, sub_message))),
+            EventHandlerChromeEffect::HideValidationMessage { document, anchor } => {
+                self.ApplyValidationMessageOutput(document, anchor, None)
+            }
             effect => self.client.borrow_mut().DidEventHandlerChromeEffect(effect),
         }
     }

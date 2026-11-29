@@ -72,7 +72,9 @@ impl PageChromeState {
             | EventHandlerChromeEffect::ControlAccessibility { .. }
             | EventHandlerChromeEffect::CancelActiveScriptTool { .. }
             | EventHandlerChromeEffect::DidResetFormElement { .. }
-            | EventHandlerChromeEffect::DidUpdateCurrentHistoryItem { .. } => {}
+            | EventHandlerChromeEffect::DidUpdateCurrentHistoryItem { .. }
+            | EventHandlerChromeEffect::ShowValidationMessage { .. }
+            | EventHandlerChromeEffect::HideValidationMessage { .. } => {}
         }
         self.last_effect = Some(effect);
     }

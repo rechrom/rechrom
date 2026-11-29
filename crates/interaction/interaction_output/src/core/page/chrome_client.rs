@@ -81,6 +81,20 @@ pub enum ChromeEffect {
     DidUpdateCurrentHistoryItem {
         document: u128,
     },
+    /// ValidationMessageClient::ShowValidationMessage
+    /// (validation_message_client.h): the bubble for `anchor`'s message and
+    /// title sub-message.
+    ShowValidationMessage {
+        document: u128,
+        anchor: u64,
+        message: std::sync::Arc<[u16]>,
+        sub_message: std::sync::Arc<[u16]>,
+    },
+    /// ValidationMessageClient::HideValidationMessage.
+    HideValidationMessage {
+        document: u128,
+        anchor: u64,
+    },
 }
 
 /// The AXObjectCache notifications a form control's default actions emit.

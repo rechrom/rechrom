@@ -126,9 +126,6 @@ pub(super) fn InstallRootDocumentInteraction(
     } else {
         None
     };
-    interaction
-        .FormControlState()
-        .SetValidationMessageClient(validation_message::PageValidationMessageClient::new(&state));
     let interaction_geometry = state.InteractionMouseFrameGeometry();
     interaction.SetMouseFrameGeometry(Some(interaction_geometry.clone()));
     interaction.BindPointerInput(
