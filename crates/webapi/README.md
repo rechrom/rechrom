@@ -200,8 +200,23 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   (`Document::CloneRangeContents`), Range's stringifier
   (`Document::RangeText`), compareBoundaryPoints, isPointInRange,
   comparePoint, intersectsNode and the setStart/EndBefore/After family.
-  Still hand-written over them: Node.normalize, ParentNode
-  append/prepend/replaceChildren, ChildNode before/after/replaceWith,
+  Wave B2 (dom): ParentNode prepend / append / replaceChildren (Element,
+  Document, DocumentFragment), ChildNode before / after / replaceWith
+  (Element, CharacterData) and Node.normalize are native: the binding
+  converts the (Node or DOMString) arguments and records one
+  `kInsertNodes` / `kNormalize` DOM mutation, and the DOM engine
+  (`dom::tree_mutation::InsertNodes`, `Normalize`) runs node.cc's
+  ConvertNodeUnionsIntoNode, the viable-sibling lookup, the insertion and
+  Text::MergeNextSiblingNodesIfPossible with the removal focus steps.
+  Inserted nodes (a DocumentFragment argument's children) each get a
+  connected-subtree discovery. Behaviour changes (Blink-correct): several
+  arguments are inserted as one DocumentFragment (strings become Text
+  nodes of the receiver's document), ChildNode methods use the viable
+  sibling, replaceWith replaces in place, HierarchyRequestError is thrown
+  before anything moves, normalize walks the subtree in post order.
+  Fragment insertion still records one childList MutationRecord per
+  inserted child (the DOM engine's existing fragment insertion).
+  Still hand-written over them:
   Element.attachShadow / shadowRoot / classList / attributes / geometry /
   scrolling / style, the Document collections, write, execCommand,
   createEvent, createTreeWalker, Range.cloneRange /

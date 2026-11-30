@@ -7,7 +7,7 @@
 //! `tree_mutation::ApplyMutation` already takes it: `html` depends on `dom`.
 
 use crate::{
-    dom_mutation::{DOMMutation, DOMMutationError, DOMMutationType},
+    dom_mutation::{DOMMutation, DOMMutationError, DOMMutationType, DOMNodeOrString},
     error::{DOMException, DOMExceptionKind},
     node_removal_observer::MutationFocusTurn,
     persistent_document::{DOMNodeType, PersistentDocument},
@@ -203,6 +203,39 @@ pub fn ApplyDOMMutationInTurn(
                     | DOMMutationType::kInsertBefore
                     | DOMMutationType::kReplaceChild
             ) && connected(mutation.child_node_id))
+            || (mutation.mutation_type == DOMMutationType::kInsertNodes
+                && mutation.nodes.iter().any(|item| match item {
+                    DOMNodeOrString::Node(id) => connected(*id),
+                    DOMNodeOrString::String(_) => false,
+                }))
+    };
+    // The inserted subtree roots of a ParentNode / ChildNode insertion: each
+    // node argument, or a DocumentFragment argument's children (taken
+    // before the insertion empties it). New Text nodes need no discovery.
+    let inserted_roots: Vec<u64> = if mutation.mutation_type == DOMMutationType::kInsertNodes {
+        let owner = owner.borrow();
+        let tree = owner.GetDocument();
+        mutation
+            .nodes
+            .iter()
+            .filter_map(|item| match item {
+                DOMNodeOrString::Node(id) => tree.FindNodeById(*id),
+                DOMNodeOrString::String(_) => None,
+            })
+            .flat_map(|index| {
+                if tree.Node(index).Type() == DOMNodeType::kDocumentFragment {
+                    tree.Node(index)
+                        .Children()
+                        .iter()
+                        .map(|&child| tree.Node(child).Id())
+                        .collect::<Vec<_>>()
+                } else {
+                    vec![tree.Node(index).Id()]
+                }
+            })
+            .collect()
+    } else {
+        Vec::new()
     };
     // Element::setOuterHTML inserts the parsed nodes into the parent.
     let outer_html_parent = (mutation.mutation_type == DOMMutationType::kSetOuterHTML)
@@ -227,6 +260,7 @@ pub fn ApplyDOMMutationInTurn(
             | DOMMutationType::kSetInnerHTML
             | DOMMutationType::kSetOuterHTML
             | DOMMutationType::kReplaceChild
+            | DOMMutationType::kInsertNodes
             | DOMMutationType::kSetControlValue
     );
     let changed_image_request = ChangedImageRequest(owner, mutation);
@@ -277,6 +311,13 @@ pub fn ApplyDOMMutationInTurn(
     if let Some(request) = connected_subtree {
         resource.push(ResourceRequest::DiscoverConnectedSubtree(request));
     }
+    resource.extend(inserted_roots.into_iter().map(|root_node_id| {
+        ResourceRequest::DiscoverConnectedSubtree(ConnectedSubtreeRequest {
+            root_node_id,
+            prepare_scripts: true,
+            image_request: true,
+        })
+    }));
     Ok(DocumentEffects {
         // The Document has already recorded the precise dirty nodes. This
         // is a lifecycle admission signal, not a duplicate invalidation.

@@ -22,7 +22,7 @@ fn main() {
                 "parentElement", "hasChildNodes", "firstChild", "lastChild", "previousSibling",
                 "nextSibling", "getRootNode", "nodeValue", "textContent", "cloneNode",
                 "isEqualNode", "isSameNode", "compareDocumentPosition", "contains",
-                "insertBefore", "appendChild", "replaceChild", "removeChild",
+                "insertBefore", "appendChild", "replaceChild", "removeChild", "normalize",
             ],
             host: &["childNodes"],
         },
@@ -34,7 +34,8 @@ fn main() {
                 "setAttribute", "setAttributeNS", "removeAttribute", "removeAttributeNS",
                 "toggleAttribute", "hasAttribute", "hasAttributeNS", "innerHTML", "outerHTML",
                 "firstElementChild", "lastElementChild", "childElementCount", "remove",
-                "previousElementSibling", "nextElementSibling",
+                "previousElementSibling", "nextElementSibling", "prepend", "append",
+                "replaceChildren", "before", "after", "replaceWith",
             ],
             host: &[
                 "children", "querySelector", "querySelectorAll", "closest", "matches",
@@ -47,6 +48,7 @@ fn main() {
             native: &[
                 "data", "length", "substringData", "appendData", "insertData", "deleteData",
                 "replaceData", "remove", "previousElementSibling", "nextElementSibling",
+                "before", "after", "replaceWith",
             ],
             host: &[],
         },
@@ -74,7 +76,7 @@ fn main() {
             interface: "DocumentFragment",
             native: &[
                 "constructor", "getElementById", "firstElementChild", "lastElementChild",
-                "childElementCount",
+                "childElementCount", "prepend", "append", "replaceChildren",
             ],
             host: PARENT_NODE_HOST,
         },
@@ -84,7 +86,8 @@ fn main() {
                 "readyState", "defaultView", "documentElement", "scrollingElement", "head",
                 "body", "createElement", "createElementNS", "createDocumentFragment",
                 "createTextNode", "createComment", "importNode", "getElementById",
-                "firstElementChild", "lastElementChild", "childElementCount",
+                "firstElementChild", "lastElementChild", "childElementCount", "prepend",
+                "append", "replaceChildren",
             ],
             host: &[
                 "children", "querySelector", "querySelectorAll", "getElementsByTagName",

@@ -82,6 +82,35 @@ pub enum DOMMutationType {
     /// `value` the markup parsed with its parent as context; the parsed nodes
     /// replace the element. Needs the Page HTML fragment parser.
     kSetOuterHTML,
+    /// The ParentNode prepend / append / replaceChildren and ChildNode
+    /// before / after / replaceWith algorithms (node.cc,
+    /// container_node.cc): `target_node_id` is the parent, `nodes` the
+    /// converted (Node or DOMString) arguments, `insertion` the method,
+    /// `child_node_id` the ChildNode receiver and `source_node_id` the
+    /// document that creates the Text nodes (Node::ConvertNodeUnionsIntoNode).
+    kInsertNodes,
+    /// Node::normalize (node.cc): `target_node_id` is the node.
+    kNormalize,
+}
+
+/// One argument of the ParentNode / ChildNode insertion methods after its
+/// IDL conversion: a node (by id) or a string that becomes a Text node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DOMNodeOrString {
+    Node(u64),
+    String(Rc<[u16]>),
+}
+
+/// The ParentNode / ChildNode method a `kInsertNodes` mutation runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DOMNodeInsertion {
+    #[default]
+    Append,
+    Prepend,
+    ReplaceChildren,
+    Before,
+    After,
+    ReplaceWith,
 }
 
 #[derive(Clone)]
@@ -145,6 +174,10 @@ pub struct DOMMutation {
     pub count: usize,
     /// A live DOM-owned range, never a browser-owned endpoint map.
     pub range: Option<crate::range::DOMRangeHandle>,
+    /// The converted arguments of a `kInsertNodes` mutation.
+    pub nodes: Vec<DOMNodeOrString>,
+    /// The method of a `kInsertNodes` mutation.
+    pub insertion: DOMNodeInsertion,
 }
 
 // cpp: dom/dom_mutation.h:53-54
@@ -390,6 +423,28 @@ pub(crate) fn ValidateDOMMutation(
                 });
             }
         }
+        DOMMutationType::kInsertNodes => {
+            let missing = mutation.nodes.iter().any(|item| match item {
+                DOMNodeOrString::Node(id) => document.FindNodeById(*id).is_none(),
+                DOMNodeOrString::String(_) => false,
+            });
+            let child_missing = matches!(
+                mutation.insertion,
+                DOMNodeInsertion::Before | DOMNodeInsertion::After | DOMNodeInsertion::ReplaceWith
+            ) && document.FindNodeById(mutation.child_node_id).is_none();
+            if missing
+                || child_missing
+                || document
+                    .FindNodeById(mutation.source_node_id)
+                    .is_none_or(|owner| document.Node(owner).Type() != DOMNodeType::kDocument)
+            {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::InvalidArgument,
+                    message: "invalid node insertion mutation",
+                });
+            }
+        }
+        DOMMutationType::kNormalize => {}
         DOMMutationType::kSetOuterHTML => {
             if document.Node(target).Type() != DOMNodeType::kElement {
                 return Err(DOMException {
@@ -853,6 +908,12 @@ pub fn TryApplyDOMMutations(
             DOMMutationType::kReplaceChild => {
                 crate::tree_mutation::ReplaceChild(document, target, mutation)?;
             }
+            DOMMutationType::kInsertNodes => {
+                crate::tree_mutation::InsertNodes(document, target, mutation)?;
+            }
+            DOMMutationType::kNormalize => {
+                crate::tree_mutation::Normalize(document, target)?;
+            }
             DOMMutationType::kSetControlChecked => {
                 document.SetControlChecked(target, mutation.bool_value);
             }
@@ -1030,6 +1091,8 @@ pub fn DOMMutationTypeName(mutation_type: DOMMutationType) -> &'static str {
         DOMMutationType::kSelectOption => "select-option",
         DOMMutationType::kReplaceChild => "replace-child",
         DOMMutationType::kSetOuterHTML => "set-outer-html",
+        DOMMutationType::kInsertNodes => "insert-nodes",
+        DOMMutationType::kNormalize => "normalize",
         DOMMutationType::kSetDialogModal => "set-dialog-modal",
         DOMMutationType::kSetPopoverOpen => "set-popover-open",
         DOMMutationType::kRequestFullscreen => "request-fullscreen",
@@ -1089,6 +1152,8 @@ pub fn DOMMutationTypeNameRaw(value: u8) -> &'static str {
         DOMMutationType::kSelectOption,
         DOMMutationType::kReplaceChild,
         DOMMutationType::kSetOuterHTML,
+        DOMMutationType::kInsertNodes,
+        DOMMutationType::kNormalize,
     ]
     .into_iter()
     .find(|kind| *kind as u8 == value)

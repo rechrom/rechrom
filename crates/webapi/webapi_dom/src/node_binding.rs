@@ -11,7 +11,7 @@
 //! applies after releasing its borrow (`operations::Run`), through
 //! `dom::document_mutation`.
 
-use dom::dom_mutation::{DOMMutation, DOMMutationType};
+use dom::dom_mutation::{DOMMutation, DOMMutationType, DOMNodeInsertion, DOMNodeOrString};
 use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use dom::Document;
 use javascript::javascript_runtime::{HostObjectRef, HostValue};
@@ -151,15 +151,25 @@ impl<'a> NodeBinding<'a> {
     /// ContainerNode::EnsurePreInsertionValidity (container_node.cc) for
     /// inserting `node` before `child` into this node.
     fn EnsurePreInsertionValidity(&self, node: usize, child: Option<usize>) -> IDLResult<()> {
+        self.EnsurePreInsertionValidityOf(self.index, node, child)
+    }
+
+    /// EnsurePreInsertionValidity with `parent` as the container.
+    fn EnsurePreInsertionValidityOf(
+        &self,
+        parent: usize,
+        node: usize,
+        child: Option<usize>,
+    ) -> IDLResult<()> {
         if !matches!(
-            self.Node().Type(),
+            self.document.Node(parent).Type(),
             DOMNodeType::kElement | DOMNodeType::kDocument | DOMNodeType::kDocumentFragment
         ) {
             return Err(HierarchyRequest(
                 "This node type does not support this method.",
             ));
         }
-        let mut ancestor = Some(self.index);
+        let mut ancestor = Some(parent);
         while let Some(current) = ancestor {
             if current == node {
                 return Err(HierarchyRequest("The new child element contains the parent."));
@@ -170,7 +180,7 @@ impl<'a> NodeBinding<'a> {
             return Err(HierarchyRequest("Nodes of type '#document' may not be inserted inside nodes of type this node."));
         }
         if let Some(child) = child {
-            if self.document.Node(child).Parent() != Some(self.index) {
+            if self.document.Node(child).Parent() != Some(parent) {
                 return Err(NotFound(
                     "The node before which the new node is to be inserted is not a child of this node.",
                 ));
@@ -368,6 +378,82 @@ impl<'a> NodeBinding<'a> {
             ..Default::default()
         });
         HostObjectRef { id }
+    }
+
+    /// The ParentNode prepend / append / replaceChildren and ChildNode
+    /// before / after / replaceWith methods (node.cc): the converted
+    /// (Node or DOMString or TrustedScript) arguments become one
+    /// `kInsertNodes` mutation the DOM engine runs (ConvertNodeUnionsIntoNode
+    /// and the insertion). A ChildNode without a parent does nothing.
+    fn InsertNodes(&mut self, insertion: DOMNodeInsertion, nodes: Vec<HostValue>) -> IDLResult<()> {
+        let child_node = matches!(
+            insertion,
+            DOMNodeInsertion::Before | DOMNodeInsertion::After | DOMNodeInsertion::ReplaceWith
+        );
+        let parent = if child_node {
+            match self.Node().Parent() {
+                Some(parent) => parent,
+                None => return Ok(()),
+            }
+        } else {
+            self.index
+        };
+        let mut items = Vec::with_capacity(nodes.len());
+        for value in nodes {
+            items.push(match value {
+                HostValue::Object(node) => {
+                    let index = self.Resolve(node)?;
+                    self.EnsurePreInsertionValidityOf(parent, index, None)?;
+                    DOMNodeOrString::Node(node.id)
+                }
+                HostValue::String(text) => {
+                    DOMNodeOrString::String(text.encode_utf16().collect::<Vec<_>>().into())
+                }
+                HostValue::String16(units) => DOMNodeOrString::String(units),
+                _ => return Err(IDLException::TypeError("A Node or string was expected.".into())),
+            });
+        }
+        if !matches!(
+            self.document.Node(parent).Type(),
+            DOMNodeType::kElement | DOMNodeType::kDocument | DOMNodeType::kDocumentFragment
+        ) {
+            return Err(HierarchyRequest("This node type does not support this method."));
+        }
+        let document = if self.Node().Type() == DOMNodeType::kDocument {
+            self.receiver
+        } else {
+            self.Node()
+                .OwnerDocumentNode()
+                .map_or_else(|| self.document.Node(self.WindowDocument()).Id(), |owner| owner.Id())
+        };
+        self.catch_dom_exception = true;
+        self.Mutate(DOMMutation {
+            mutation_type: DOMMutationType::kInsertNodes,
+            target_node_id: self.document.Node(parent).Id(),
+            child_node_id: if child_node { self.receiver } else { 0 },
+            source_node_id: document,
+            nodes: items,
+            insertion,
+            ..Default::default()
+        });
+        Ok(())
+    }
+
+    /// Whether Node::normalize changes the subtree: an empty Text node, or a
+    /// Text node followed by a Text sibling.
+    fn NeedsNormalize(&self, node: usize) -> bool {
+        let children = self.document.Node(node).Children();
+        children.iter().enumerate().any(|(position, &child)| {
+            let child_node = self.document.Node(child);
+            if child_node.Type() == DOMNodeType::kText {
+                child_node.Data().is_empty()
+                    || children.get(position + 1).is_some_and(|&next| {
+                        self.document.Node(next).Type() == DOMNodeType::kText
+                    })
+            } else {
+                self.NeedsNormalize(child)
+            }
+        })
     }
 }
 
@@ -646,11 +732,57 @@ impl NodeImpl for NodeBinding<'_> {
         });
         Ok(child)
     }
+
+    // node.cc Node::normalize (the DOM engine's kNormalize).
+    fn normalize(&mut self) -> IDLResult<()> {
+        if self.NeedsNormalize(self.index) {
+            self.Mutate(DOMMutation {
+                mutation_type: DOMMutationType::kNormalize,
+                target_node_id: self.receiver,
+                ..Default::default()
+            });
+        }
+        Ok(())
+    }
+}
+
+/// The ParentNode insertion methods of an interface that includes the
+/// mixin (node.cc Node::prepend / append / replaceChildren).
+macro_rules! parent_node_insertion {
+    () => {
+        fn prepend(&mut self, nodes: Vec<HostValue>) -> IDLResult<()> {
+            self.InsertNodes(DOMNodeInsertion::Prepend, nodes)
+        }
+        fn append(&mut self, nodes: Vec<HostValue>) -> IDLResult<()> {
+            self.InsertNodes(DOMNodeInsertion::Append, nodes)
+        }
+        fn replaceChildren(&mut self, nodes: Vec<HostValue>) -> IDLResult<()> {
+            self.InsertNodes(DOMNodeInsertion::ReplaceChildren, nodes)
+        }
+    };
+}
+
+/// The ChildNode insertion methods (node.cc Node::before / after /
+/// replaceWith).
+macro_rules! child_node_insertion {
+    () => {
+        fn before(&mut self, nodes: Vec<HostValue>) -> IDLResult<()> {
+            self.InsertNodes(DOMNodeInsertion::Before, nodes)
+        }
+        fn after(&mut self, nodes: Vec<HostValue>) -> IDLResult<()> {
+            self.InsertNodes(DOMNodeInsertion::After, nodes)
+        }
+        fn replaceWith(&mut self, nodes: Vec<HostValue>) -> IDLResult<()> {
+            self.InsertNodes(DOMNodeInsertion::ReplaceWith, nodes)
+        }
+    };
 }
 
 // ---------------------------------------------------------------- Element
 
 impl ElementImpl for NodeBinding<'_> {
+    parent_node_insertion!();
+    child_node_insertion!();
     fn namespaceURI(&self) -> IDLResult<Option<DOMString>> {
         Ok(match self.Node().Namespace() {
             DOMNamespace::kHTML => Some(Text(HTML_NAMESPACE)),
@@ -892,6 +1024,7 @@ impl ElementImpl for NodeBinding<'_> {
 // ---------------------------------------------------------- CharacterData
 
 impl CharacterDataImpl for NodeBinding<'_> {
+    child_node_insertion!();
     fn data(&self) -> IDLResult<DOMString> {
         Ok(DOMString::FromUnits(&self.CharacterDataUnits()))
     }
@@ -1017,6 +1150,7 @@ impl ProcessingInstructionImpl for NodeBinding<'_> {
 // ------------------------------------------------------- DocumentFragment
 
 impl DocumentFragmentImpl for NodeBinding<'_> {
+    parent_node_insertion!();
     fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
         Ok(self.Allocate(DOMMutationType::kCreateFragment, None))
     }
@@ -1065,6 +1199,7 @@ impl NodeBinding<'_> {
 }
 
 impl DocumentImpl for NodeBinding<'_> {
+    parent_node_insertion!();
     fn readyState(&self) -> IDLResult<DocumentReadyState> {
         Ok(match self.document.ReadyState().Name() {
             "loading" => DocumentReadyState::Loading,

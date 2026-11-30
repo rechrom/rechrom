@@ -4,7 +4,10 @@
 //! callbacks finish synchronously before the unlink commit, with no DOM borrow
 //! across native event-target/task/platform entry. Page does no tree traversal.
 use crate::{
-    dom_mutation::{DOMMutation, DOMMutationError, DOMMutationType, ValidateDOMMutation},
+    dom_mutation::{
+        DOMMutation, DOMMutationError, DOMMutationType, DOMNodeInsertion, DOMNodeOrString,
+        ValidateDOMMutation,
+    },
     node_removal_observer::MutationFocusTurn,
     persistent_document::{DOMNodeType, PersistentDocument},
     DOM,
@@ -228,6 +231,8 @@ pub fn ApplyMutation(
             tree.Write(|d| d.TakeAllChildren(fragment, target));
         }
         DOMMutationType::kReplaceChild => ReplaceChild(&mut tree, target, mutation)?,
+        DOMMutationType::kInsertNodes => InsertNodes(&mut tree, target, mutation)?,
+        DOMMutationType::kNormalize => Normalize(&mut tree, target)?,
         DOMMutationType::kSetOuterHTML => {
             // Element::setOuterHTML (element.cc): parse with the parent as
             // context, then ReplaceChild(fragment, this).
@@ -319,6 +324,310 @@ pub(crate) fn ReplaceChild<T: TreeMutation>(
         });
     }
     Ok(())
+}
+
+fn HierarchyRequestError(message: &'static str) -> DOMMutationError {
+    crate::error::DOMException {
+        kind: crate::error::DOMExceptionKind::HierarchyRequestError,
+        message,
+    }
+}
+
+/// Insert `node` (a DocumentFragment's children, or the node itself) into
+/// `parent` before `reference` (append when `None`): the insertion steps of
+/// ContainerNode::InsertBefore / AppendChild (container_node.cc), each
+/// child removed from its old parent first (CollectChildrenAndRemoveFromOldParent).
+fn InsertChildBefore<T: TreeMutation>(
+    tree: &mut T,
+    parent: usize,
+    node: usize,
+    reference: Option<usize>,
+) -> Result<(), DOMMutationError> {
+    let children = tree.Read(|d| {
+        if d.Node(node).Type() == DOMNodeType::kDocumentFragment {
+            d.Node(node).Children().to_vec()
+        } else {
+            vec![node]
+        }
+    });
+    for child in children {
+        if Some(child) == reference {
+            continue;
+        }
+        if !tree.RemoveNode(child) {
+            return Err(MovedByFocusListener());
+        }
+        tree.Write(|d| match reference.filter(|&r| d.Node(r).Parent() == Some(parent)) {
+            Some(reference) => d.InsertBefore(parent, child, reference),
+            None => d.AppendChild(parent, child),
+        });
+    }
+    Ok(())
+}
+
+/// ContainerNode::EnsurePreInsertionValidity (container_node.cc), the
+/// checks the parent can make: it holds children, `node` is not a
+/// host-including inclusive ancestor of it, and no Document is inserted.
+fn EnsurePreInsertionValidity<T: TreeMutation>(
+    tree: &T,
+    parent: usize,
+    node: usize,
+) -> Result<(), DOMMutationError> {
+    tree.Read(|d| {
+        if !matches!(
+            d.Node(parent).Type(),
+            DOMNodeType::kElement | DOMNodeType::kDocument | DOMNodeType::kDocumentFragment
+        ) {
+            return Err(HierarchyRequestError(
+                "This node type does not support this method.",
+            ));
+        }
+        if d.IsShadowIncludingInclusiveAncestor(node, parent) {
+            return Err(HierarchyRequestError("The new child element contains the parent."));
+        }
+        if d.Node(node).Type() == DOMNodeType::kDocument {
+            return Err(HierarchyRequestError(
+                "Nodes of type '#document' may not be inserted inside nodes of this type.",
+            ));
+        }
+        Ok(())
+    })
+}
+
+/// Node::ConvertNodeUnionsIntoNode (node.cc): one argument is the node
+/// itself, or a new Text node of `document`; several become a new
+/// DocumentFragment of `document` the nodes are appended to (moved out of
+/// their old parents) in order.
+fn ConvertNodesIntoNode<T: TreeMutation>(
+    tree: &mut T,
+    document: usize,
+    items: &[DOMNodeOrString],
+) -> Result<usize, DOMMutationError> {
+    let convert = |tree: &mut T, item: &DOMNodeOrString| match item {
+        DOMNodeOrString::Node(id) => tree.Read(|d| d.FindNodeById(*id).unwrap()),
+        DOMNodeOrString::String(units) => tree.Write(|d| {
+            let text = d.CreateTextUTF16(units);
+            d.AdoptNode(text, document);
+            text
+        }),
+    };
+    if let [item] = items {
+        return Ok(convert(tree, item));
+    }
+    let fragment = tree.Write(|d| {
+        let fragment = d.CreateDocumentFragment();
+        d.AdoptNode(fragment, document);
+        fragment
+    });
+    for item in items {
+        let node = convert(tree, item);
+        EnsurePreInsertionValidity(tree, fragment, node)?;
+        InsertChildBefore(tree, fragment, node, None)?;
+    }
+    Ok(fragment)
+}
+
+/// The ParentNode prepend / append / replaceChildren and ChildNode
+/// before / after / replaceWith methods (node.cc Node::prepend, append,
+/// replaceChildren, before, after, replaceWith; container_node.cc
+/// ReplaceChildren). The viable siblings are found before the arguments
+/// are converted (which moves them), the reference child after.
+pub(crate) fn InsertNodes<T: TreeMutation>(
+    tree: &mut T,
+    target: usize,
+    mutation: &DOMMutation,
+) -> Result<(), DOMMutationError> {
+    let document = tree.Read(|d| d.FindNodeById(mutation.source_node_id).unwrap());
+    let (child, arguments) = tree.Read(|d| {
+        let arguments: Vec<usize> = mutation
+            .nodes
+            .iter()
+            .filter_map(|item| match item {
+                DOMNodeOrString::Node(id) => d.FindNodeById(*id),
+                DOMNodeOrString::String(_) => None,
+            })
+            .collect();
+        (d.FindNodeById(mutation.child_node_id), arguments)
+    });
+    let siblings = |d: &PersistentDocument, node: usize| {
+        let parent = d.Node(node).Parent()?;
+        let children = d.Node(parent).Children().to_vec();
+        let index = children.iter().position(|&c| c == node)?;
+        Some((children, index))
+    };
+    // Node::FindViablePreviousSibling / FindViableNextSibling.
+    let viable = tree.Read(|d| {
+        let child = child?;
+        let (children, index) = siblings(d, child)?;
+        match mutation.insertion {
+            DOMNodeInsertion::Before => children[..index]
+                .iter()
+                .rev()
+                .copied()
+                .find(|c| !arguments.contains(c)),
+            DOMNodeInsertion::After | DOMNodeInsertion::ReplaceWith => children[index + 1..]
+                .iter()
+                .copied()
+                .find(|c| !arguments.contains(c)),
+            _ => None,
+        }
+    });
+    let node = ConvertNodesIntoNode(tree, document, &mutation.nodes)?;
+    let first_child = |d: &PersistentDocument| d.Node(target).Children().first().copied();
+    match mutation.insertion {
+        DOMNodeInsertion::Append => {
+            EnsurePreInsertionValidity(tree, target, node)?;
+            InsertChildBefore(tree, target, node, None)
+        }
+        DOMNodeInsertion::Prepend => {
+            EnsurePreInsertionValidity(tree, target, node)?;
+            let reference = tree.Read(first_child);
+            InsertChildBefore(tree, target, node, reference)
+        }
+        // ContainerNode::ReplaceChildren: validity, then remove every
+        // child (one focus step for the container), then insert.
+        DOMNodeInsertion::ReplaceChildren => {
+            EnsurePreInsertionValidity(tree, target, node)?;
+            tree.RemoveFocusedElementOfSubtree(target, true);
+            loop {
+                let Some(child) = tree.Read(|d| d.Node(target).Children().last().copied()) else {
+                    break;
+                };
+                tree.DetachChild(child);
+            }
+            InsertChildBefore(tree, target, node, None)
+        }
+        DOMNodeInsertion::Before => {
+            EnsurePreInsertionValidity(tree, target, node)?;
+            let reference = tree.Read(|d| match viable {
+                Some(previous) => siblings(d, previous)
+                    .and_then(|(children, index)| children.get(index + 1).copied()),
+                None => first_child(d),
+            });
+            InsertChildBefore(tree, target, node, reference)
+        }
+        DOMNodeInsertion::After => {
+            EnsurePreInsertionValidity(tree, target, node)?;
+            InsertChildBefore(tree, target, node, viable)
+        }
+        // Node::replaceWith: ReplaceChild when this is still the
+        // parent's child, else InsertBefore the viable next sibling.
+        DOMNodeInsertion::ReplaceWith => {
+            EnsurePreInsertionValidity(tree, target, node)?;
+            let child = child.expect("validated ChildNode receiver");
+            if tree.Read(|d| d.Node(child).Parent()) == Some(target) {
+                let replace = DOMMutation {
+                    mutation_type: DOMMutationType::kReplaceChild,
+                    target_node_id: mutation.target_node_id,
+                    child_node_id: tree.Read(|d| d.Node(node).Id()),
+                    before_node_id: mutation.child_node_id,
+                    ..Default::default()
+                };
+                ReplaceChild(tree, target, &replace)
+            } else {
+                InsertChildBefore(tree, target, node, viable)
+            }
+        }
+    }
+}
+
+/// Node::normalize (node.cc) with Text::MergeNextSiblingNodesIfPossible
+/// (text.cc): from the first post-order node of the subtree, an empty Text
+/// node is removed and a non-empty one absorbs the data of the Text
+/// siblings after it (appendData, then the sibling's removal).
+pub(crate) fn Normalize<T: TreeMutation>(tree: &mut T, root: usize) -> Result<(), DOMMutationError> {
+    // NodeTraversal::NextPostOrder within `root`.
+    let next_post_order = |d: &PersistentDocument, node: usize| -> Option<usize> {
+        if node == root {
+            return None;
+        }
+        let parent = d.Node(node).Parent()?;
+        let children = d.Node(parent).Children();
+        let index = children.iter().position(|&c| c == node)?;
+        match children.get(index + 1) {
+            Some(&sibling) => {
+                let mut current = sibling;
+                while let Some(&first) = d.Node(current).Children().first() {
+                    current = first;
+                }
+                Some(current)
+            }
+            None => Some(parent),
+        }
+    };
+    let mut node = tree.Read(|d| {
+        let mut current = root;
+        while let Some(&first) = d.Node(current).Children().first() {
+            current = first;
+        }
+        current
+    });
+    loop {
+        if node == root {
+            return Ok(());
+        }
+        let is_text = |d: &PersistentDocument, n: usize| d.Node(n).Type() == DOMNodeType::kText;
+        if !tree.Read(|d| is_text(d, node)) {
+            match tree.Read(|d| next_post_order(d, node)) {
+                Some(next) => node = next,
+                None => return Ok(()),
+            }
+            continue;
+        }
+        let length = |d: &PersistentDocument, n: usize| {
+            let units = d.CharacterDataUTF16Slice(n);
+            if units.is_empty() {
+                d.Node(n).Data().encode_utf16().count()
+            } else {
+                units.len()
+            }
+        };
+        if tree.Read(|d| length(d, node)) == 0 {
+            let next = tree.Read(|d| next_post_order(d, node));
+            if !tree.RemoveNode(node) {
+                return Err(MovedByFocusListener());
+            }
+            match next {
+                Some(next) => node = next,
+                None => return Ok(()),
+            }
+            continue;
+        }
+        loop {
+            let next = tree.Read(|d| {
+                let (children, index) = {
+                    let parent = d.Node(node).Parent()?;
+                    let children = d.Node(parent).Children();
+                    (children, children.iter().position(|&c| c == node)?)
+                };
+                children.get(index + 1).copied().filter(|&n| is_text(d, n))
+            });
+            let Some(next) = next else {
+                break;
+            };
+            let data = tree.Read(|d| {
+                let units = d.CharacterDataUTF16(next);
+                if units.is_empty() {
+                    d.Node(next).Data().encode_utf16().collect::<Vec<_>>()
+                } else {
+                    units.to_vec()
+                }
+            });
+            if !data.is_empty() {
+                tree.Write(|d| {
+                    let offset = length(d, node);
+                    d.ReplaceDataUTF16(node, offset, 0, &data)
+                })?;
+            }
+            if !tree.RemoveNode(next) {
+                return Err(MovedByFocusListener());
+            }
+        }
+        match tree.Read(|d| next_post_order(d, node)) {
+            Some(next) => node = next,
+            None => return Ok(()),
+        }
+    }
 }
 
 /// ContainerNode::RemoveChild's NotFoundError after the focus step

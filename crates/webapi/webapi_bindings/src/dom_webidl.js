@@ -839,65 +839,6 @@ Object.defineProperty(Image.prototype,'constructor',{value:Image,writable:true,c
 globalThis.Image=Image;
 Document.prototype.write = function(...text) { popupMethodResult(invoke(this, 'write', text.map(String).join(''))); };
 Document.prototype.writeln = function(...text) { popupMethodResult(invoke(this, 'write', text.map(String).join('') + '\n')); };
-// cpp: third_party/blink/renderer/core/dom/node.cc:1379-1394
-// Normalize every descendant container, then merge adjacent Text siblings and
-// remove empty Text nodes. Use the ordinary mutation surface so custom-element
-// reactions and MutationObserver records retain their existing task boundary.
-Node.prototype.normalize = function() {
-  requireInterface(this, 'Node');
-  let child = this.firstChild;
-  while (child) {
-    if (child.nodeType === 3) {
-      let next = child.nextSibling;
-      while (next?.nodeType === 3) {
-        child.data += next.data;
-        this.removeChild(next);
-        next = child.nextSibling;
-      }
-      if (child.data === '') {
-        next = child.nextSibling;
-        this.removeChild(child);
-        child = next;
-      } else child = child.nextSibling;
-    } else {
-      child.normalize();
-      child = child.nextSibling;
-    }
-  }
-};
-Element.prototype.append = function(...nodes) { for (let node of nodes) this.appendChild(node instanceof Node ? node : document.createTextNode(String(node))); };
-Element.prototype.prepend = function(...nodes) { const first = this.firstChild; for (let node of nodes) this.insertBefore(node instanceof Node ? node : document.createTextNode(String(node)), first); };
-Element.prototype.replaceChildren = function(...nodes) { while (this.firstChild) this.removeChild(this.firstChild); this.append(...nodes); };
-for(const prototype of [Document.prototype,DocumentFragment.prototype]) {
-  prototype.append=Element.prototype.append;
-  prototype.prepend=Element.prototype.prepend;
-  prototype.replaceChildren=Element.prototype.replaceChildren;
-}
-function childNodeValue(node) {
-  return node instanceof Node ? node : document.createTextNode(String(node));
-}
-function childBefore(...nodes) {
-  const parent=this.parentNode;
-  if(!parent)return;
-  for(const node of nodes)parent.insertBefore(childNodeValue(node),this);
-}
-function childAfter(...nodes) {
-  const parent=this.parentNode;
-  if(!parent)return;
-  const reference=this.nextSibling;
-  for(const node of nodes)parent.insertBefore(childNodeValue(node),reference);
-}
-function childReplaceWith(...nodes) {
-  const parent=this.parentNode;
-  if(!parent)return;
-  childBefore.apply(this,nodes);
-  if(this.parentNode===parent)parent.removeChild(this);
-}
-for(const prototype of [Element.prototype,Text.prototype,Comment.prototype]) {
-  prototype.before=childBefore;
-  prototype.after=childAfter;
-  prototype.replaceWith=childReplaceWith;
-}
 HTMLElement.prototype.focus = function() { invoke(this, 'focus'); };
 HTMLElement.prototype.blur = function() { invoke(this, 'blur'); };
 const validityControls = new WeakMap(), controlValidities = new WeakMap();
