@@ -45,10 +45,10 @@ impl PreparedStaticDocumentCommit {
         Some(choice)
     }
 }
-pub struct StaticDocumentInstallation {
+pub struct StaticDocumentInstallation<P: LoaderDocumentPipeline> {
     pub window_choice: document_loader::StaticDocumentWindowChoice,
-    pub services: LoaderDocumentServices,
-    pub script_executor: Option<ScriptExecutorHandle>,
+    pub services: LoaderDocumentServices<P>,
+    pub script_executor: Option<P::ScriptExecutor>,
 }
 pub struct StaticDocumentCommitResult {
     pub owners: LoaderDocumentOwners,
@@ -64,7 +64,7 @@ pub struct StaticDocumentReplacementNotification {
     pub history_item: Rc<navigation_history::HistoryItemOwner>,
     pub load_type: navigation_history::FrameLoadType,
 }
-impl LoaderEngine {
+impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     pub fn DocumentOwners(&self) -> LoaderDocumentOwners {
         LoaderDocumentOwners {
             navigation: self.NavigationState(),
@@ -76,12 +76,8 @@ impl LoaderEngine {
     /// separately delivers XHR abort/microtask dispatch, which may remove the
     /// frame; BeginStaticDocumentCommit is never called after such removal.
     pub fn DetachDocumentLoader(&mut self) {
-        if let Some(scheduler) = self
-            .pipeline
-            .as_ref()
-            .and_then(LoaderDocumentPipeline::Scheduler)
-        {
-            scheduler.StopModuleLoading();
+        if let Some(pipeline) = &self.pipeline {
+            pipeline.StopModuleLoading();
         }
         self.loader.StopLoading();
         self.lifecycle.loading.set(false);
@@ -138,9 +134,9 @@ impl LoaderEngine {
     pub fn CommitStaticDocument(
         &mut self,
         prepared: PreparedStaticDocumentCommit,
-        host: &mut dyn ScriptHost,
+        host: &mut dyn ScriptHost<Pipeline = P>,
         commit: &StaticDocumentCommit,
-        installation: StaticDocumentInstallation,
+        installation: StaticDocumentInstallation<P>,
     ) -> io::Result<StaticDocumentCommitResult> {
         if !Rc::ptr_eq(&prepared.owners.navigation, &self.NavigationState())
             || !Rc::ptr_eq(&prepared.owners.navigation, &commit.NavigationState())
@@ -173,7 +169,7 @@ impl LoaderEngine {
                 ));
             }
         }
-        if script_executor.is_some() != services.scripts.is_some() {
+        if script_executor.is_some() != P::ServicesHaveScripts(&services.parser) {
             return Err(io::Error::other(
                 "new Window script executor and bindings must belong to the same installation",
             ));
@@ -212,7 +208,7 @@ impl LoaderEngine {
     /// external parser-blocking script is the only parser wait boundary.
     pub fn StartStaticDocumentResponse(
         &mut self,
-        host: &mut dyn ScriptHost,
+        host: &mut dyn ScriptHost<Pipeline = P>,
     ) -> io::Result<Vec<LoaderEffect>> {
         if self.document_started
             || !self.loader.ForcesSynchronousParsing()

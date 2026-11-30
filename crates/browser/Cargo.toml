@@ -30,6 +30,7 @@ document_loader = { path = "../loader/document_loader" }
 document_resources = { path = "../document/document_resources" }
 document = { path = "../document" }
 loader = { path = "../loader/loader" }
+script_loading = { path = "../loader/script_loading" }
 resource = { path = "../loader/resource" }
 decode = { path = "../loader/decode" }
 interaction = { path = "../interaction/interaction" }

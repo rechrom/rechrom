@@ -5,28 +5,25 @@
 //! `LoaderEngine` owns one navigation's loader, URL, script scheduling state and
 //! completion policy. Input is `LoaderMutation`, output is `LoaderEffect`; the
 //! only injected service is `ScriptHost`. See crates/loader/README.md.
+//!
+//! The Loader names no script, binding or style package. The document's
+//! parser pipeline (HTMLParserScriptRunner / ScriptRunner and the parser's
+//! resource host) is created and run by the `ScriptHost` the embedding
+//! injects; the Loader owns it as an opaque `LoaderDocumentPipeline` and
+//! decides when it is pumped, polled and completed.
 
 mod navigation_document;
 mod static_document_commit;
 pub use navigation_document::{CreateChildFrameDocument, NavigationDocument};
-pub use script_loading::{dynamic_scripts, script_execution, script_scheduler};
 pub use static_document_commit::{
     LoaderDocumentOwners, PreparedStaticDocumentCommit, StaticDocumentCommitResult,
     StaticDocumentInstallation, StaticDocumentReplacementNotification,
 };
 
-pub use script_loading::{
-    ConnectedResourceDiscovery, ConnectedResourceEffects, ConnectedScriptPreparer,
-};
-
 use document_loader::{
     DocumentLoadBudget, DocumentLoadProgress, DocumentLoader, DocumentLoaderStatus,
 };
-use document_resources::DocumentResourceFetcher;
-use document::DocumentEngine;
 use dom::DOM;
-use javascript::javascript_runtime::JavaScriptException;
-use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
 use resource::ResourceFetcher;
 use std::{
     cell::{Cell, RefCell},
@@ -34,205 +31,101 @@ use std::{
     rc::Rc,
 };
 use url_loader::{URLRequest, URLResponseHead, URLWakeCallback};
-use webapi::dom_bindings::DOMJavaScriptBindings;
 
-/// Stable services supplied by the embedding document. LoaderEngine consumes
-/// these capabilities to construct its own parser and scheduling objects.
-pub struct LoaderDocumentServices {
+/// Stable services supplied by the embedding document. The Loader keeps the
+/// document owner (the parser builds into it, load completion reads it) and
+/// hands `parser` back to its `ScriptHost` when it creates the parser
+/// pipeline.
+pub struct LoaderDocumentServices<P: LoaderDocumentPipeline> {
     pub document: Rc<RefCell<DOM>>,
-    pub resources: Rc<DocumentResourceFetcher>,
-    pub scripts: Option<LoaderScriptServices>,
-    /// The embedding document owns the current media environment.  The HTML
-    /// loader uses the same evaluator as style resolution when deciding
-    /// whether a parser-created sheet blocks first paint.
-    pub render_blocking_media_matches: Rc<dyn Fn(&str) -> bool>,
+    /// The host's per-document parser services (resource clients, script
+    /// bindings, the render-blocking media evaluator). Opaque to the Loader.
+    pub parser: P::Services,
 }
 
-pub struct LoaderScriptServices {
-    pub bindings: Rc<RefCell<DOMJavaScriptBindings>>,
-    pub pending_host_errors: Option<Rc<dyn Fn() -> Vec<JavaScriptException>>>,
-}
 /// The embedding installed a replacement Document/Window. Its scheduler must
 /// retain the executor selected by that same Window transition.
-pub struct LoaderDocumentWindowInstallation {
-    pub script_executor: Option<ScriptExecutorHandle>,
+pub struct LoaderDocumentWindowInstallation<P: LoaderDocumentPipeline> {
+    pub script_executor: Option<P::ScriptExecutor>,
 }
 
-/// The mutually-exclusive parsing pipeline for one opened document. Its
-/// concrete scheduler/parser is created and retained by LoaderEngine.
-pub enum LoaderDocumentPipeline {
-    Script {
-        scheduler: script_scheduler::ScriptScheduler,
-        executor: ScriptExecutorHandle,
-    },
-    Resource(script_scheduler::ParserResourceDiscovery),
-}
+/// The parsing pipeline for one opened document: HTMLDocumentParser's host
+/// side (html_parser_script_runner.cc, core/script/script_runner.cc and the
+/// parser's resource discovery). The embedding's `ScriptHost` creates it per
+/// committed document; LoaderEngine retains it and drives it.
+///
+/// A script-disabled document has a pipeline without a script schedule: its
+/// task budget is always available, it has no dynamic scripts and dispatches
+/// no script-visible load event.
+pub trait LoaderDocumentPipeline {
+    /// The host's per-document parser services (`LoaderDocumentServices`).
+    type Services;
+    /// The script executor the committed Window selected.
+    type ScriptExecutor: Clone;
 
-impl LoaderDocumentPipeline {
-    fn Scheduler(&self) -> Option<&script_scheduler::ScriptScheduler> {
-        match self {
-            Self::Script { scheduler, .. } => Some(scheduler),
-            Self::Resource(_) => None,
-        }
-    }
+    /// Route module compilation completions to the navigation's wake
+    /// callback (the executor outlives any one pipeline).
+    fn SetModuleCompilationWake(executor: &Self::ScriptExecutor, wake: Option<URLWakeCallback>);
+    /// Whether `services` carry the script bindings an executor needs.
+    fn ServicesHaveScripts(services: &Self::Services) -> bool;
 
-    fn SchedulerMut(
-        &mut self,
-    ) -> Option<(&mut script_scheduler::ScriptScheduler, &dyn ScriptExecutor)> {
-        match self {
-            Self::Script {
-                scheduler,
-                executor,
-            } => Some((scheduler, &**executor)),
-            Self::Resource(_) => None,
-        }
-    }
-
-    fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
-        match self {
-            Self::Script { scheduler, .. } => scheduler.HasPendingRenderBlockingStyleSheets(),
-            Self::Resource(parser) => parser.HasPendingRenderBlockingStyleSheets(),
-        }
-    }
-
-    fn DidBeginRendering(&self) {
-        match self {
-            Self::Script { scheduler, .. } => scheduler.DidBeginRendering(),
-            Self::Resource(parser) => parser.DidBeginRendering(),
-        }
-    }
-
-    fn BeginDocument(&mut self, loader: &mut DocumentLoader) -> io::Result<()> {
-        match self {
-            Self::Script {
-                scheduler,
-                executor,
-            } => {
-                let mut result = None;
-                executor.WithRuntimeAndRealm(&mut |runtime, _| {
-                    result = Some(scheduler.BeginDocumentLoader(loader, runtime));
-                });
-                result.expect("ScriptExecutor must invoke the task")
-            }
-            Self::Resource(parser) => parser.BeginDocumentLoader(loader),
-        }
-    }
-
-    fn PumpDocument(
-        &mut self,
-        loader: &mut DocumentLoader,
-        budget: DocumentLoadBudget,
-        client: &mut dyn script_scheduler::ScriptLoadClient,
-    ) -> io::Result<DocumentLoadProgress> {
-        match self {
-            Self::Script {
-                scheduler,
-                executor,
-            } => {
-                let mut result = None;
-                executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-                    result =
-                        Some(scheduler.PumpDocumentLoader(loader, budget, runtime, realm, client));
-                });
-                result.expect("ScriptExecutor must invoke the task")
-            }
-            Self::Resource(parser) => parser.PumpDocumentLoader(loader, budget, client),
-        }
-    }
-
-    fn PollDocumentCompletion(
-        &mut self,
-        client: &mut dyn script_scheduler::ScriptLoadClient,
-    ) -> io::Result<bool> {
-        match self {
-            Self::Script {
-                scheduler,
-                executor,
-            } => {
-                let mut result = None;
-                executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-                    result = Some(scheduler.PollParsingCompletion(runtime, realm, client));
-                });
-                result.expect("ScriptExecutor must invoke the task")
-            }
-            Self::Resource(parser) => parser.PollStyleSheets(client),
-        }
-    }
-
-    fn ParseSuppliedDocument(
-        &mut self,
-        loader: &mut DocumentLoader,
-        source: &str,
-        chunk_size: usize,
-        token_budget: usize,
-        client: &mut dyn script_scheduler::ScriptLoadClient,
-    ) -> io::Result<()> {
-        match self {
-            Self::Script {
-                scheduler,
-                executor,
-            } => {
-                let mut result = None;
-                executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-                    result = Some(scheduler.ParseDocumentWithLoader(
-                        loader,
-                        source,
-                        chunk_size,
-                        token_budget,
-                        runtime,
-                        realm,
-                        client,
-                    ));
-                });
-                result.expect("ScriptExecutor must invoke the task")
-            }
-            Self::Resource(parser) => {
-                parser.ParseDocument(loader, source, chunk_size, token_budget, client)
-            }
-        }
-    }
-
-    fn FinishSuppliedStyleSheets(
-        &mut self,
-        client: &mut dyn script_scheduler::ScriptLoadClient,
-    ) -> io::Result<()> {
-        match self {
-            Self::Script {
-                scheduler,
-                executor,
-            } => {
-                let mut result = None;
-                executor.WithRuntimeAndRealm(&mut |runtime, realm| {
-                    result = Some(scheduler.FinishStyleSheets(None, runtime, realm, client));
-                });
-                result.expect("ScriptExecutor must invoke the task")
-            }
-            Self::Resource(parser) => parser.FinishStyleSheets(client),
-        }
-    }
+    /// True when this pipeline runs the document's script schedule.
+    fn RunsScripts(&self) -> bool;
+    /// DocumentLoader::CommitData → HTMLDocumentParser creation.
+    fn BeginDocument(&mut self, loader: &mut DocumentLoader) -> io::Result<()>;
+    fn BeginTaskTurn(&mut self, nonblocking: bool);
+    fn HasTaskBudget(&self) -> bool;
+    fn ConsumeTaskBudget(&mut self);
+    fn HasPendingDynamicScripts(&self) -> bool;
+    fn StopModuleLoading(&self);
+    fn HasPendingRenderBlockingStyleSheets(&self) -> bool;
+    fn DidBeginRendering(&self);
 }
 
 /// The one synchronous service the Loader needs from its embedding: script
 /// execution. A parser-blocking `<script>` runs in the middle of parsing
 /// (html_parser_script_runner.cc), so it cannot be deferred into an effect.
-/// Everything else the Loader needs from or tells its host crosses as
-/// `LoaderMutation` / `LoaderEffect` values.
+/// Every parser step that may run script therefore goes through the host,
+/// which lends the document's script client for that call. Everything else
+/// the Loader needs from or tells its host crosses as `LoaderMutation` /
+/// `LoaderEffect` values.
 pub trait ScriptHost {
-    /// The script client used while the parser pumps or polls completion.
-    fn WithScriptLoadClient(
+    type Pipeline: LoaderDocumentPipeline;
+
+    /// Create the committed document's parser pipeline and connect
+    /// script-inserted `<script>` preparation to its Window. Runs while the
+    /// parser state is installed, before parsing.
+    fn CreateDocumentPipeline(
         &mut self,
-        callback: &mut dyn FnMut(&mut dyn script_scheduler::ScriptLoadClient),
-    );
-    /// Connect script-inserted `<script>` preparation to the new document's
-    /// Window. Runs while the parser state is installed, before parsing.
-    fn InstallDynamicScriptHooks(&mut self, dynamic: &Rc<dynamic_scripts::DynamicScriptTasks>);
+        document: Rc<RefCell<DOM>>,
+        services: <Self::Pipeline as LoaderDocumentPipeline>::Services,
+        resources: Rc<ResourceFetcher>,
+        executor: Option<<Self::Pipeline as LoaderDocumentPipeline>::ScriptExecutor>,
+        url: &str,
+    ) -> io::Result<Self::Pipeline>;
+    /// HTMLDocumentParser::PumpTokenizer, running parser-blocking scripts.
+    fn PumpDocument(
+        &mut self,
+        pipeline: &mut Self::Pipeline,
+        loader: &mut DocumentLoader,
+        budget: DocumentLoadBudget,
+    ) -> io::Result<DocumentLoadProgress>;
+    /// After the parser finished: deferred scripts, DOMContentLoaded and the
+    /// remaining parser-inserted sheets. True once parsing is complete.
+    fn PollDocumentCompletion(&mut self, pipeline: &mut Self::Pipeline) -> io::Result<bool>;
+    /// Parse an embedding-supplied body to completion in one blocking turn.
+    fn ParseSuppliedDocument(
+        &mut self,
+        pipeline: &mut Self::Pipeline,
+        loader: &mut DocumentLoader,
+        source: &str,
+        chunk_size: usize,
+        token_budget: usize,
+    ) -> io::Result<()>;
+    fn FinishSuppliedStyleSheets(&mut self, pipeline: &mut Self::Pipeline) -> io::Result<()>;
     /// Script-visible part of Document::ImplicitClose / LocalDOMWindow load:
     /// readystatechange and load dispatch for a script-enabled document.
-    fn DispatchLoadEvent(
-        &mut self,
-        scheduler: &mut script_scheduler::ScriptScheduler,
-        executor: &dyn ScriptExecutor,
-    );
+    fn DispatchLoadEvent(&mut self, pipeline: &mut Self::Pipeline);
 }
 
 /// The host's half of a document commit (document_loader.cc CommitNavigation
@@ -283,11 +176,11 @@ impl PartialEq for LoaderCommitRequest {
 impl Eq for LoaderCommitRequest {}
 
 /// The host's reply to `LoaderEffect::CommitNavigation`.
-pub struct LoaderCommittedDocument {
+pub struct LoaderCommittedDocument<P: LoaderDocumentPipeline> {
     /// Present when the host installed a new Window; it selects the script
     /// executor the parser schedules against.
-    pub installation: Option<LoaderDocumentWindowInstallation>,
-    pub services: LoaderDocumentServices,
+    pub installation: Option<LoaderDocumentWindowInstallation<P>>,
+    pub services: LoaderDocumentServices<P>,
 }
 
 /// The host's reply to `LoaderEffect::UpdateDocumentResources`: how many
@@ -299,19 +192,19 @@ pub struct LoaderResourceReport {
     pub pending_load_blocking_images: bool,
 }
 
-pub enum LoaderMutation {
+pub enum LoaderMutation<P: LoaderDocumentPipeline> {
     Open {
         request: URLRequest,
         budget: DocumentLoadBudget,
     },
     CommitURL(String),
     /// Reply to `LoaderEffect::CommitNavigation`.
-    DocumentCommitted(LoaderCommittedDocument),
+    DocumentCommitted(LoaderCommittedDocument<P>),
     /// Reply to `LoaderEffect::UpdateDocumentResources`.
     DocumentResourcesUpdated(LoaderResourceReport),
-    /// The frame's current Document. The Loader creates the next Document
-    /// from it at commit (blob registry, Window reuse).
-    BindDocument(Rc<DocumentEngine>),
+    /// The frame's current Document owner. The Loader creates the next
+    /// Document from it at commit (blob registry, Window reuse).
+    BindDocument(Rc<RefCell<DOM>>),
     UpdateReadiness(LoaderReadiness),
     Stop,
     Fail {
@@ -323,13 +216,13 @@ pub enum LoaderMutation {
 /// Where a bounded navigation turn stopped. The Loader suspends at the two
 /// points where the host owns the work (document commit and resource
 /// delivery) and resumes on the next `Advance` after the host replies.
-enum AdvancePhase {
+enum AdvancePhase<P: LoaderDocumentPipeline> {
     Running,
     AwaitingCommit {
         url: String,
-        created: Option<Rc<DocumentEngine>>,
+        created: Option<Rc<RefCell<DOM>>>,
     },
-    Committed { url: String, services: LoaderDocumentServices },
+    Committed { url: String, services: LoaderDocumentServices<P> },
     AwaitingResources { parser_finished: bool },
     ResourcesReady { parser_finished: bool, report: LoaderResourceReport },
 }
@@ -405,7 +298,7 @@ impl LoaderDocumentLifecycleState {
         self.loading.get()
     }
 }
-pub struct LoaderEngine {
+pub struct LoaderEngine<P: LoaderDocumentPipeline> {
     resources: Rc<ResourceFetcher>,
     loader: DocumentLoader,
     current_url: String,
@@ -415,26 +308,28 @@ pub struct LoaderEngine {
     stopped: bool,
     failure: Option<String>,
     budget: DocumentLoadBudget,
-    pipeline: Option<LoaderDocumentPipeline>,
-    script_executor: Option<ScriptExecutorHandle>,
+    /// The committed document's parser pipeline, created by the host's
+    /// `ScriptHost::CreateDocumentPipeline`.
+    pipeline: Option<P>,
+    script_executor: Option<P::ScriptExecutor>,
     resource_completion_budget: Option<usize>,
     wake_callback: Option<URLWakeCallback>,
     diagnostic_read_ahead: Option<bool>,
     required_document_policy: Option<Rc<dom::document_policy::DocumentPolicyFeatureState>>,
-    phase: AdvancePhase,
+    phase: AdvancePhase<P>,
     /// The committed document's owner. The parser builds into it; load
     /// completion reads and writes its load state (Document::CheckCompleted).
     document: Option<Rc<RefCell<DOM>>>,
-    /// The frame's current Document, bound by the host and replaced by the
-    /// Document this Loader creates at each commit.
-    current_document: Option<Rc<DocumentEngine>>,
+    /// The frame's current Document owner, bound by the host and replaced by
+    /// the Document this Loader creates at each commit.
+    current_document: Option<Rc<RefCell<DOM>>>,
 }
 
 /// Opaque saved admission state while a rendering opportunity runs. Rendering
 /// may resolve styles, but it must not admit unrelated network completions.
 pub struct LoaderResourceCompletionScope(Option<usize>);
 
-impl LoaderEngine {
+impl<P: LoaderDocumentPipeline> LoaderEngine<P> {
     pub fn LifecycleState(&self) -> Rc<LoaderDocumentLifecycleState> {
         self.lifecycle.clone()
     }
@@ -446,7 +341,7 @@ impl LoaderEngine {
     }
     pub fn new(
         resources: Rc<ResourceFetcher>,
-        script_executor: Option<ScriptExecutorHandle>,
+        script_executor: Option<P::ScriptExecutor>,
     ) -> Self {
         Self {
             loader: DocumentLoader::WithResourceEngine(resources.clone()),
@@ -484,7 +379,7 @@ impl LoaderEngine {
         self.diagnostic_read_ahead = Some(scripting);
         self.loader.EnableDiagnosticReadAhead(scripting);
     }
-    pub fn ApplyMutation(&mut self, mutation: LoaderMutation) -> io::Result<LoaderEffect> {
+    pub fn ApplyMutation(&mut self, mutation: LoaderMutation<P>) -> io::Result<LoaderEffect> {
         match mutation {
             LoaderMutation::Open { request, budget } => {
                 if request.url.is_empty() {
@@ -537,7 +432,7 @@ impl LoaderEngine {
                     if let (Some(executor), Some(wake)) =
                         (&self.script_executor, &self.wake_callback)
                     {
-                        executor.SetModuleCompilationWake(Some(wake.clone()));
+                        P::SetModuleCompilationWake(executor, Some(wake.clone()));
                     }
                 }
                 self.document_initialized = true;
@@ -641,12 +536,8 @@ impl LoaderEngine {
     }
 
     pub fn Stop(&mut self) -> LoaderEffect {
-        if let Some(scheduler) = self
-            .pipeline
-            .as_ref()
-            .and_then(LoaderDocumentPipeline::Scheduler)
-        {
-            scheduler.StopModuleLoading();
+        if let Some(pipeline) = &self.pipeline {
+            pipeline.StopModuleLoading();
         }
         self.ApplyMutation(LoaderMutation::Stop)
             .expect("stopping a navigation cannot fail")
@@ -660,7 +551,10 @@ impl LoaderEngine {
     /// same task, replies with the matching `LoaderMutation`, and calls
     /// `Advance` again; the turn resumes where it stopped. On error the host
     /// records it with `Fail`.
-    pub fn Advance(&mut self, host: &mut dyn ScriptHost) -> io::Result<Vec<LoaderEffect>> {
+    pub fn Advance(
+        &mut self,
+        host: &mut dyn ScriptHost<Pipeline = P>,
+    ) -> io::Result<Vec<LoaderEffect>> {
         if !self.lifecycle.loading.get() {
             return Ok(Vec::new());
         }
@@ -679,17 +573,16 @@ impl LoaderEngine {
                 message,
             })
             .expect("recording a navigation failure cannot fail");
-        if let Some(scheduler) = self
-            .pipeline
-            .as_ref()
-            .and_then(LoaderDocumentPipeline::Scheduler)
-        {
-            scheduler.StopModuleLoading();
+        if let Some(pipeline) = &self.pipeline {
+            pipeline.StopModuleLoading();
         }
         effect
     }
 
-    fn AdvanceInternal(&mut self, host: &mut dyn ScriptHost) -> io::Result<Vec<LoaderEffect>> {
+    fn AdvanceInternal(
+        &mut self,
+        host: &mut dyn ScriptHost<Pipeline = P>,
+    ) -> io::Result<Vec<LoaderEffect>> {
         let mut effects = Vec::new();
         if matches!(
             self.phase,
@@ -710,17 +603,9 @@ impl LoaderEngine {
         }
         if matches!(self.phase, AdvancePhase::Committed { .. }) {
             self.InstallCommittedParserState(host)?;
-            if let Some((scheduler, _)) = self
-                .pipeline
-                .as_mut()
-                .and_then(LoaderDocumentPipeline::SchedulerMut)
-            {
-                scheduler.BeginTaskTurn(true);
-            }
-            self.pipeline
-                .as_mut()
-                .expect("document pipeline installed")
-                .BeginDocument(&mut self.loader)?;
+            let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
+            pipeline.BeginTaskTurn(true);
+            pipeline.BeginDocument(&mut self.loader)?;
             if !matches!(
                 self.loader.Status(),
                 DocumentLoaderStatus::kParsing | DocumentLoaderStatus::kFinished
@@ -740,13 +625,7 @@ impl LoaderEngine {
         }
         while self.loader.Status() == DocumentLoaderStatus::kParsing {
             let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-            let loader = &mut self.loader;
-            let budget = self.budget;
-            let mut result = None;
-            host.WithScriptLoadClient(&mut |client| {
-                result = Some(pipeline.PumpDocument(loader, budget, client));
-            });
-            result.expect("host must provide the script load client")?;
+            host.PumpDocument(pipeline, &mut self.loader, self.budget)?;
             if !self.loader.ForcesSynchronousParsing()
                 || self.loader.IsWaitingForParserBlockingScript()
             {
@@ -755,19 +634,14 @@ impl LoaderEngine {
         }
         let parser_finished = if self.loader.Status() == DocumentLoaderStatus::kFinished {
             let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-            let mut result = None;
-            host.WithScriptLoadClient(&mut |client| {
-                result = Some(pipeline.PollDocumentCompletion(client));
-            });
-            result.expect("host must provide the script load client")?
+            host.PollDocumentCompletion(pipeline)?
         } else {
             false
         };
         let task_available = self
             .pipeline
             .as_ref()
-            .and_then(LoaderDocumentPipeline::Scheduler)
-            .is_none_or(script_scheduler::ScriptScheduler::HasTaskBudget);
+            .is_none_or(P::HasTaskBudget);
         let allowance = match self.resource_completion_budget {
             Some(remaining) if task_available => remaining,
             Some(_) => 0,
@@ -783,7 +657,7 @@ impl LoaderEngine {
             && self
                 .pipeline
                 .as_ref()
-                .is_some_and(LoaderDocumentPipeline::HasPendingRenderBlockingStyleSheets);
+                .is_some_and(P::HasPendingRenderBlockingStyleSheets);
         self.phase = AdvancePhase::AwaitingResources { parser_finished };
         effects.push(LoaderEffect::UpdateDocumentResources {
             allowance,
@@ -797,7 +671,7 @@ impl LoaderEngine {
     /// (Document::CheckCompleted / ShouldComplete).
     fn CompleteTurn(
         &mut self,
-        host: &mut dyn ScriptHost,
+        host: &mut dyn ScriptHost<Pipeline = P>,
         parser_finished: bool,
         report: LoaderResourceReport,
     ) -> io::Result<LoaderEffect> {
@@ -805,12 +679,8 @@ impl LoaderEngine {
         if let Some(remaining) = self.resource_completion_budget.as_mut() {
             *remaining = remaining.saturating_sub(completed);
             if completed != 0 {
-                if let Some((scheduler, _)) = self
-                    .pipeline
-                    .as_mut()
-                    .and_then(LoaderDocumentPipeline::SchedulerMut)
-                {
-                    scheduler.ConsumeTaskBudget();
+                if let Some(pipeline) = self.pipeline.as_mut() {
+                    pipeline.ConsumeTaskBudget();
                 }
             }
         }
@@ -822,13 +692,11 @@ impl LoaderEngine {
             script_task_available: self
                 .pipeline
                 .as_ref()
-                .and_then(LoaderDocumentPipeline::Scheduler)
-                .is_none_or(script_scheduler::ScriptScheduler::HasTaskBudget),
+                .is_none_or(P::HasTaskBudget),
             dynamic_scripts_finished: !self
                 .pipeline
                 .as_ref()
-                .and_then(LoaderDocumentPipeline::Scheduler)
-                .is_some_and(script_scheduler::ScriptScheduler::HasPendingDynamicScripts),
+                .is_some_and(P::HasPendingDynamicScripts),
             image_events_finished: !report.pending_image_events,
             load_blocking_images_finished: !report.pending_load_blocking_images,
             load_event_delay_finished: self.LoadEventDelayCount() == 0,
@@ -836,12 +704,8 @@ impl LoaderEngine {
         let completion = self.ApplyMutation(LoaderMutation::UpdateReadiness(readiness))?;
         if completion == LoaderEffect::LoadFinished {
             let finished_navigation = self.loader.NavigationState();
-            if let Some((scheduler, _)) = self
-                .pipeline
-                .as_mut()
-                .and_then(LoaderDocumentPipeline::SchedulerMut)
-            {
-                scheduler.ConsumeTaskBudget();
+            if let Some(pipeline) = self.pipeline.as_mut() {
+                pipeline.ConsumeTaskBudget();
             }
             self.FinishLoad(host);
             finished_navigation.SetSentDidFinishLoad();
@@ -859,13 +723,11 @@ impl LoaderEngine {
     /// Document::ImplicitClose: run the script-visible load event, then mark
     /// the document complete. The host is notified through
     /// `LoaderEffect::LoadFinished`.
-    fn FinishLoad(&mut self, host: &mut dyn ScriptHost) {
-        if let Some(LoaderDocumentPipeline::Script {
-            scheduler,
-            executor,
-        }) = self.pipeline.as_mut()
-        {
-            host.DispatchLoadEvent(scheduler, &**executor);
+    fn FinishLoad(&mut self, host: &mut dyn ScriptHost<Pipeline = P>) {
+        if let Some(pipeline) = self.pipeline.as_mut() {
+            if pipeline.RunsScripts() {
+                host.DispatchLoadEvent(pipeline);
+            }
         }
         if let Some(document) = &self.document {
             let owner = document.borrow();
@@ -891,9 +753,14 @@ impl LoaderEngine {
     fn RequestCommit(&mut self, url: String, commit_url: bool) -> LoaderEffect {
         let initialize_document = !self.document_initialized;
         let document = initialize_document
-            .then(|| self.current_document.as_deref())
+            .then(|| self.current_document.as_ref())
             .flatten()
-            .map(|previous| Rc::new(navigation_document::CreateNavigationDocument(previous, &url)));
+            .map(|previous| {
+                Rc::new(navigation_document::CreateNavigationDocument(
+                    &previous.borrow(),
+                    &url,
+                ))
+            });
         self.phase = AdvancePhase::AwaitingCommit {
             url: url.clone(),
             created: document.as_ref().map(|created| created.document.clone()),
@@ -908,7 +775,10 @@ impl LoaderEngine {
         })
     }
 
-    fn InstallCommittedParserState(&mut self, host: &mut dyn ScriptHost) -> io::Result<()> {
+    fn InstallCommittedParserState(
+        &mut self,
+        host: &mut dyn ScriptHost<Pipeline = P>,
+    ) -> io::Result<()> {
         let AdvancePhase::Committed { url, services } =
             std::mem::replace(&mut self.phase, AdvancePhase::Running)
         else {
@@ -920,54 +790,25 @@ impl LoaderEngine {
         self.InstallParserState(host, services, &url)
     }
 
+    /// DocumentLoader::CommitData → InstallNewDocument creates the parser;
+    /// the host builds the parser's script runner and resource host over the
+    /// committed document (HTMLDocumentParser::Create →
+    /// HTMLParserScriptRunner, Document::GetScriptRunner).
     fn InstallParserState(
         &mut self,
-        host: &mut dyn ScriptHost,
-        services: LoaderDocumentServices,
+        host: &mut dyn ScriptHost<Pipeline = P>,
+        services: LoaderDocumentServices<P>,
         url: &str,
     ) -> io::Result<()> {
         assert!(self.pipeline.is_none(), "one pipeline per DocumentLoader");
-        let render_blocking_media_matches = services.render_blocking_media_matches.clone();
-        if self.script_executor.is_some() {
-            let script_services = services.scripts.ok_or_else(|| {
-                io::Error::other("script-enabled LoaderEngine requires script services")
-            })?;
-            self.resources.SetDocumentURL(url.to_owned());
-            let mut scheduler = script_scheduler::ScriptScheduler::WithResourceEngine(
-                services.document.clone(),
-                script_services.bindings.clone(),
-                self.resources.clone(),
-                script_services.pending_host_errors,
-            );
-            scheduler.SetRenderBlockingMediaEvaluator(render_blocking_media_matches);
-            scheduler.InstallResourceFetcher(services.resources)?;
-            let executor = self
-                .script_executor
-                .as_ref()
-                .expect("script-enabled LoaderEngine has an executor");
-            let dynamic = Rc::new(dynamic_scripts::DynamicScriptTasks::WithResourceEngine(
-                services.document,
-                script_services.bindings,
-                self.resources.clone(),
-                scheduler.StartedScripts(),
-                executor.SupportsModules(),
-            ));
-            scheduler.InstallDynamicScripts(&dynamic)?;
-            host.InstallDynamicScriptHooks(&dynamic);
-            self.pipeline = Some(LoaderDocumentPipeline::Script {
-                scheduler,
-                executor: executor.clone(),
-            });
-        } else {
-            let parser = script_scheduler::ParserResourceDiscovery::WithResourceEngine(
-                services.document,
-                self.resources.clone(),
-                services.resources,
-            );
-            parser.SetRenderBlockingMediaEvaluator(render_blocking_media_matches);
-            parser.SetDocumentURL(url.to_owned());
-            self.pipeline = Some(LoaderDocumentPipeline::Resource(parser));
-        }
+        let pipeline = host.CreateDocumentPipeline(
+            services.document,
+            services.parser,
+            self.resources.clone(),
+            self.script_executor.clone(),
+            url,
+        )?;
+        self.pipeline = Some(pipeline);
         Ok(())
     }
 
@@ -986,7 +827,7 @@ impl LoaderEngine {
     /// navigation, or `PrepareSuppliedDocument` otherwise.
     pub fn ParseSuppliedDocument(
         &mut self,
-        host: &mut dyn ScriptHost,
+        host: &mut dyn ScriptHost<Pipeline = P>,
         source: &str,
         chunk_size: usize,
         token_budget: usize,
@@ -1013,49 +854,27 @@ impl LoaderEngine {
         // loop), so it runs as one blocking turn. A one-task budget here is
         // spent by the first readiness step, and no later turn ever begins
         // inside the loop: an about:srcdoc frame then spins forever.
-        if let Some((scheduler, _)) = self
-            .pipeline
-            .as_mut()
-            .and_then(LoaderDocumentPipeline::SchedulerMut)
-        {
-            scheduler.BeginTaskTurn(false);
-        }
         let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-        let loader = &mut self.loader;
-        let mut result = None;
-        host.WithScriptLoadClient(&mut |client| {
-            result = Some(pipeline.ParseSuppliedDocument(
-                loader,
-                source,
-                chunk_size,
-                token_budget,
-                client,
-            ));
-        });
-        result.expect("host must provide the script load client")?;
+        pipeline.BeginTaskTurn(false);
+        host.ParseSuppliedDocument(pipeline, &mut self.loader, source, chunk_size, token_budget)?;
         self.document_started = true;
         Ok(LoaderEffect::DocumentStarted)
     }
 
-    pub fn FinishSuppliedStyleSheets(&mut self, host: &mut dyn ScriptHost) -> io::Result<()> {
+    pub fn FinishSuppliedStyleSheets(
+        &mut self,
+        host: &mut dyn ScriptHost<Pipeline = P>,
+    ) -> io::Result<()> {
         let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-        let mut result = None;
-        host.WithScriptLoadClient(&mut |client| {
-            result = Some(pipeline.FinishSuppliedStyleSheets(client));
-        });
-        result.expect("host must provide the script load client")
+        host.FinishSuppliedStyleSheets(pipeline)
     }
 
     /// Run the supplied document's load event. Returns `LoadFinished` for
     /// the host to notify its client.
-    pub fn FinishSuppliedLoad(&mut self, host: &mut dyn ScriptHost) -> LoaderEffect {
+    pub fn FinishSuppliedLoad(&mut self, host: &mut dyn ScriptHost<Pipeline = P>) -> LoaderEffect {
         let finished_navigation = self.loader.NavigationState();
-        if let Some((scheduler, _)) = self
-            .pipeline
-            .as_mut()
-            .and_then(LoaderDocumentPipeline::SchedulerMut)
-        {
-            scheduler.ConsumeTaskBudget();
+        if let Some(pipeline) = self.pipeline.as_mut() {
+            pipeline.ConsumeTaskBudget();
         }
         assert!(self.pipeline.is_some(), "document pipeline installed");
         self.FinishLoad(host);
@@ -1080,7 +899,7 @@ impl LoaderEngine {
     pub fn SetWakeCallback(&mut self, callback: URLWakeCallback) {
         self.wake_callback = Some(callback.clone());
         if let Some(executor) = &self.script_executor {
-            executor.SetModuleCompilationWake(Some(callback.clone()));
+            P::SetModuleCompilationWake(executor, Some(callback.clone()));
         }
         self.resources.SetWakeCallback(callback.clone());
         self.loader.SetWakeCallback(callback);
@@ -1090,12 +909,8 @@ impl LoaderEngine {
     /// resource completion scheduling.
     pub fn BeginTaskTurn(&mut self, milliseconds: f64) {
         self.resource_completion_budget = (!(milliseconds > 0.0)).then_some(1);
-        if let Some((scheduler, _)) = self
-            .pipeline
-            .as_mut()
-            .and_then(LoaderDocumentPipeline::SchedulerMut)
-        {
-            scheduler.BeginTaskTurn(!(milliseconds > 0.0));
+        if let Some(pipeline) = self.pipeline.as_mut() {
+            pipeline.BeginTaskTurn(!(milliseconds > 0.0));
         }
     }
 
@@ -1114,7 +929,7 @@ impl LoaderEngine {
     pub fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
         self.pipeline
             .as_ref()
-            .is_some_and(LoaderDocumentPipeline::HasPendingRenderBlockingStyleSheets)
+            .is_some_and(P::HasPendingRenderBlockingStyleSheets)
     }
 
     /// Records the first committed render for this document. Parser-discovered
@@ -1127,30 +942,26 @@ impl LoaderEngine {
     }
 
     /// Admit loading-related script work for this host task. The caller only
-    /// supplies the concrete runtime bridge; LoaderEngine owns ordering, limits
-    /// and whether ordinary host tasks may run afterward.
+    /// supplies the concrete runtime bridge over the script-running pipeline;
+    /// LoaderEngine owns ordering, limits and whether ordinary host tasks may
+    /// run afterward.
     pub fn RunScriptTaskTurn(
         &mut self,
         milliseconds: f64,
-        pump: impl FnOnce(
-            &mut script_scheduler::ScriptScheduler,
-            &dyn ScriptExecutor,
-            usize,
-        ) -> io::Result<usize>,
+        pump: impl FnOnce(&mut P, usize) -> io::Result<usize>,
     ) -> io::Result<bool> {
-        let Some((scheduler, executor)) = self
-            .pipeline
-            .as_mut()
-            .and_then(LoaderDocumentPipeline::SchedulerMut)
-        else {
+        let Some(pipeline) = self.pipeline.as_mut() else {
             return Ok(true);
         };
-        if !scheduler.HasTaskBudget() {
+        if !pipeline.RunsScripts() {
+            return Ok(true);
+        }
+        if !pipeline.HasTaskBudget() {
             return Ok(false);
         }
-        let progressed = pump(scheduler, executor, if milliseconds > 0.0 { 16 } else { 1 })?;
+        let progressed = pump(pipeline, if milliseconds > 0.0 { 16 } else { 1 })?;
         if progressed != 0 && !(milliseconds > 0.0) {
-            scheduler.ConsumeTaskBudget();
+            pipeline.ConsumeTaskBudget();
             return Ok(false);
         }
         Ok(true)
@@ -1244,13 +1055,43 @@ mod tests {
         }
     }
 
+    /// A script-disabled pipeline: this test never commits a document.
+    struct NoPipeline;
+    impl LoaderDocumentPipeline for NoPipeline {
+        type Services = ();
+        type ScriptExecutor = ();
+        fn SetModuleCompilationWake(_: &(), _: Option<URLWakeCallback>) {}
+        fn ServicesHaveScripts(_: &()) -> bool {
+            false
+        }
+        fn RunsScripts(&self) -> bool {
+            false
+        }
+        fn BeginDocument(&mut self, _: &mut DocumentLoader) -> io::Result<()> {
+            Ok(())
+        }
+        fn BeginTaskTurn(&mut self, _: bool) {}
+        fn HasTaskBudget(&self) -> bool {
+            true
+        }
+        fn ConsumeTaskBudget(&mut self) {}
+        fn HasPendingDynamicScripts(&self) -> bool {
+            false
+        }
+        fn StopModuleLoading(&self) {}
+        fn HasPendingRenderBlockingStyleSheets(&self) -> bool {
+            false
+        }
+        fn DidBeginRendering(&self) {}
+    }
+
     #[test]
     fn owns_one_document_open_lifecycle() {
         let resources = Rc::new(ResourceFetcher::new(
             Rc::new(RefCell::new(Loader)),
             String::new(),
         ));
-        let mut engine = LoaderEngine::new(resources, None);
+        let mut engine = LoaderEngine::<NoPipeline>::new(resources, None);
         assert_eq!(
             engine
                 .ApplyMutation(LoaderMutation::Open {
@@ -1271,7 +1112,7 @@ mod tests {
             Rc::new(RefCell::new(Loader)),
             String::new(),
         ));
-        let mut engine = LoaderEngine::new(resources, None);
+        let mut engine = LoaderEngine::<NoPipeline>::new(resources, None);
         assert_eq!(engine.AdoptDocument().unwrap(), LoaderEffect::DocumentStarted);
         assert!(engine.HasCommittedDocument());
         assert!(engine

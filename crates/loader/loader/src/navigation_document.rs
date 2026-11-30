@@ -2,15 +2,18 @@
 //! (document_loader.cc). The Loader creates the committed Document and decides
 //! whether it reuses the previous Window (ShouldReuseDOMWindow); the host then
 //! installs the Document and the selected Window into its Page or Frame.
-use document::DocumentEngine;
+//!
+//! The Document crosses as its shared `Rc<RefCell<DOM>>` owner (boundary 1);
+//! the host wraps that same owner in its document engine.
 use document_loader::{
     StaticDocumentWindowChoice, StaticDocumentWindowDisposition, StaticDocumentWindowReuseFacts,
 };
-use std::rc::Rc;
+use dom::DOM;
+use std::{cell::RefCell, rc::Rc};
 
 /// The Document a navigation commits, with its Window decision.
 pub struct NavigationDocument {
-    pub document: Rc<DocumentEngine>,
+    pub document: Rc<RefCell<DOM>>,
     pub window_choice: StaticDocumentWindowChoice,
 }
 
@@ -24,15 +27,12 @@ impl NavigationDocument {
 /// arena with the navigation's security origin and URL, the blob URL registry
 /// it inherits, and the Window reuse decision. A reused Window keeps the
 /// previous Document's execution context.
-pub(crate) fn CreateNavigationDocument(
-    previous: &DocumentEngine,
-    url: &str,
-) -> NavigationDocument {
-    let document = Rc::new(DocumentEngine::new());
+pub(crate) fn CreateNavigationDocument(previous: &DOM, url: &str) -> NavigationDocument {
+    let document = Rc::new(RefCell::new(DOM::new()));
     {
         let mut owner = document.borrow_mut();
         let next = owner.GetDocumentMut();
-        next.InheritBlobURLRegistryFrom(previous.borrow().GetDocument());
+        next.InheritBlobURLRegistryFrom(previous.GetDocument());
         let origin = dom::persistent_document::SecurityOrigin::CreateForNavigation(
             url,
             None,
@@ -42,12 +42,11 @@ pub(crate) fn CreateNavigationDocument(
         next.SetDocumentURL(url.to_owned());
     }
     let window_choice = StaticDocumentWindowChoice::ForNavigation(
-        previous.borrow().GetDocument(),
+        previous.GetDocument(),
         document.borrow().GetDocument().SecurityContext().Origin(),
         // The root has no anonymous owner and both actual isolation
         // owners currently use the non-isolated AgentCluster branch.
         (previous
-            .borrow()
             .GetDocument()
             .ExecutionContextIsolation()
             .CrossOriginIsolationKeyKnownAbsent()
@@ -70,7 +69,7 @@ pub(crate) fn CreateNavigationDocument(
             .document
             .borrow_mut()
             .GetDocumentMut()
-            .ReuseWindowExecutionContext(previous.borrow().GetDocument());
+            .ReuseWindowExecutionContext(previous.GetDocument());
     }
     created
 }
@@ -80,14 +79,14 @@ pub(crate) fn CreateNavigationDocument(
 /// URL). The child's provisional loader binds its fetch context and frame
 /// runtime to this Document before the response commits.
 pub fn CreateChildFrameDocument(
-    parent: &DocumentEngine,
+    parent: &DOM,
     policy: &dom::frame_owner_loading::FrameOwnerPolicy,
     url: &str,
-) -> Rc<DocumentEngine> {
-    let document = Rc::new(DocumentEngine::new());
+) -> Rc<RefCell<DOM>> {
+    let document = Rc::new(RefCell::new(DOM::new()));
     document
         .borrow_mut()
         .GetDocumentMut()
-        .InitializeLocalFrameNavigationDocument(parent.borrow().GetDocument(), policy, url);
+        .InitializeLocalFrameNavigationDocument(parent.GetDocument(), policy, url);
     document
 }

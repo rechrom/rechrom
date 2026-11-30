@@ -3,18 +3,17 @@ name = "loader"
 version = "0.0.1"
 edition = "2021"
 
+# A Loader engine package (tools/crate_ladder): it names only Loader
+# packages, `dom` (the parser target, boundary 1) and value or base roots.
+# Script execution and the parser's script/style host are injected through
+# `ScriptHost`; the assembly-side implementation is `script_loading`.
 [dependencies]
 navigation_history = { path = "../../document/navigation_history" }
 browser_tracing = { path = "../../tracing" }
-document = { path = "../../document" }
 document_loader = { path = "../document_loader" }
-document_resources = { path = "../../document/document_resources" }
 dom = { path = "../../dom" }
-javascript = { path = "../../javascript" }
 resource = { path = "../resource" }
-script_loading = { path = "../script_loading" }
 url_loader = { path = "../url_loader" }
-webapi = { path = "../../webapi" }
 
 [features]
 test_support = []

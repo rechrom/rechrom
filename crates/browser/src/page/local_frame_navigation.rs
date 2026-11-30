@@ -10,9 +10,10 @@ use dom::frame_owner_loading::{FrameOwnerLoadEffect, FrameOwnerLoadError, FrameO
 
 use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
 use super::opening::{LoaderHost, RouteLoaderEffects};
-use loader::{
-    LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentServices, LoaderEffect,
-    LoaderResourceReport, LoaderScriptServices, ScriptHost,
+use loader::{LoaderCommitRequest, LoaderEffect, LoaderResourceReport};
+use script_loading::{
+    LoaderCommittedDocument, LoaderDocumentServices, LoaderScriptHost, LoaderScriptServices,
+    ParserServices, ScriptLoadingHost,
 };
 
 /// ScriptController's lazy main-world context factory. Sharing this service
@@ -139,7 +140,7 @@ struct FrameDocumentLoader {
     script_executor: std::cell::OnceCell<Option<Rc<PendingFrameExecutor>>>,
     executor: std::cell::OnceCell<Option<ScriptExecutorHandle>>,
     client: Rc<RefCell<FrameLoadClient>>,
-    dynamic: RefCell<Option<Rc<loader::dynamic_scripts::DynamicScriptTasks>>>,
+    dynamic: RefCell<Option<Rc<script_loading::dynamic_scripts::DynamicScriptTasks>>>,
     navigation: FrameOwnerNavigation,
     cancelled: Cell<bool>,
     committed: Cell<bool>,
@@ -799,7 +800,11 @@ impl FrameDocumentLoader {
         let parent_resources = domain
             .Resources(frame.parent)
             .ok_or_else(|| io::Error::other("missing parent FetchContext"))?;
-        let document = loader::CreateChildFrameDocument(&parent, &self.navigation.policy, url);
+        let document = Rc::new(DocumentEngine::FromHandle(loader::CreateChildFrameDocument(
+            &parent.borrow(),
+            &self.navigation.policy,
+            url,
+        )));
         let resources = parent_resources.ForChildDocumentWithFetcher(
             self.navigation_fetcher.clone(),
             document.Handle(),
@@ -903,9 +908,9 @@ impl FrameDocumentLoader {
             engine.AdmitSuppliedDocumentRequest(&request)?;
             let committed = engine.CommitURL(url.to_owned())?;
             RouteLoaderEffects(&mut engine, &mut host, committed)?;
-            engine.ParseSuppliedDocument(&mut host, &source, 4096, 4096)?;
-            engine.FinishSuppliedStyleSheets(&mut host)?;
-            let finished = engine.FinishSuppliedLoad(&mut host);
+            engine.ParseSuppliedDocument(&mut LoaderScriptHost(&mut host), &source, 4096, 4096)?;
+            engine.FinishSuppliedStyleSheets(&mut LoaderScriptHost(&mut host))?;
+            let finished = engine.FinishSuppliedLoad(&mut LoaderScriptHost(&mut host));
             RouteLoaderEffects(&mut engine, &mut host, vec![finished])?;
         } else {
             self.engine
@@ -923,7 +928,7 @@ impl FrameDocumentLoader {
         {
             let mut engine = self.engine.borrow_mut();
             engine.BeginTaskTurn(milliseconds);
-            let result = match engine.Advance(&mut host) {
+            let result = match engine.Advance(&mut LoaderScriptHost(&mut host)) {
                 Ok(effects) => RouteLoaderEffects(&mut engine, &mut host, effects),
                 Err(error) => Err(error),
             };
@@ -933,7 +938,9 @@ impl FrameDocumentLoader {
                 }
             }
             result?;
-            engine.RunScriptTaskTurn(milliseconds, |scheduler, executor, limit| {
+            engine.RunScriptTaskTurn(milliseconds, |pipeline, limit| {
+                let (scheduler, executor) =
+                    pipeline.SchedulerMut().expect("RunScriptTaskTurn runs a script pipeline");
                 let mut progressed = 0;
                 executor.WithRuntimeAndRealm(&mut |runtime, realm| {
                     progressed = scheduler.PumpModules(runtime, realm, limit);
@@ -1038,28 +1045,31 @@ impl FrameLoaderHost {
         let owner = self.0.clone();
         LoaderDocumentServices {
             document: owner.Document().Handle(),
-            resources: owner.Resources().clone(),
-            scripts: owner.window.get().map(|window| LoaderScriptServices {
-                bindings: window.web_api.DOMBindings().clone(),
-                pending_host_errors: None,
-            }),
-            render_blocking_media_matches: Rc::new(move |query| {
-                let Some(page) = owner.page.upgrade() else {
-                    return false;
-                };
-                let constraints = owner.constraints.borrow();
-                let data = crate::style_services::MediaValuesForLayout(
-                    &constraints,
-                    page.preferred_color_scheme.get(),
-                    page.forced_colors.get(),
-                );
-                let evaluator =
-                    style::production_style_sheet::ProductionMediaQueryEvaluator::FromCachedData(
-                        &data,
+            parser: ParserServices {
+                resources: owner.Resources().clone(),
+                scripts: owner.window.get().map(|window| LoaderScriptServices {
+                    bindings: window.web_api.DOMBindings().clone(),
+                    pending_host_errors: None,
+                }),
+                render_blocking_media_matches: Rc::new(move |query| {
+                    let Some(page) = owner.page.upgrade() else {
+                        return false;
+                    };
+                    let constraints = owner.constraints.borrow();
+                    let data = crate::style_services::MediaValuesForLayout(
+                        &constraints,
+                        page.preferred_color_scheme.get(),
+                        page.forced_colors.get(),
                     );
-                evaluator
-                    .EvalSet(&style::media_queries::media_query_backend::ParseMediaQuerySet(query))
-            }),
+                    let evaluator =
+                        style::production_style_sheet::ProductionMediaQueryEvaluator::FromCachedData(
+                            &data,
+                        );
+                    evaluator.EvalSet(
+                        &style::media_queries::media_query_backend::ParseMediaQuerySet(query),
+                    )
+                }),
+            },
         }
     }
     fn DeliverDocumentResources(&mut self, allowance: usize) -> io::Result<usize> {
@@ -1090,13 +1100,13 @@ impl FrameLoaderHost {
         }
     }
 }
-impl ScriptHost for FrameLoaderHost {
+impl ScriptLoadingHost for FrameLoaderHost {
     fn WithScriptLoadClient(&mut self, callback: &mut dyn FnMut(&mut dyn ScriptLoadClient)) {
         callback(&mut *self.0.client.borrow_mut());
     }
     fn InstallDynamicScriptHooks(
         &mut self,
-        dynamic: &Rc<loader::dynamic_scripts::DynamicScriptTasks>,
+        dynamic: &Rc<script_loading::dynamic_scripts::DynamicScriptTasks>,
     ) {
         let prepare = Rc::downgrade(dynamic);
         self.0
@@ -1112,7 +1122,7 @@ impl ScriptHost for FrameLoaderHost {
     }
     fn DispatchLoadEvent(
         &mut self,
-        scheduler: &mut loader::script_scheduler::ScriptScheduler,
+        scheduler: &mut script_loading::script_scheduler::ScriptScheduler,
         executor: &dyn ScriptExecutor,
     ) {
         self.0
@@ -1121,13 +1131,13 @@ impl ScriptHost for FrameLoaderHost {
             .ApplyMutation(WebApiMutation::SetDocumentReadyState("complete".into()));
         executor.WithRuntimeAndRealm(&mut |runtime, realm| {
             scheduler.DispatchLifecycleEvent(
-                loader::script_scheduler::LifecycleEventType::kReadyStateChange,
+                script_loading::script_scheduler::LifecycleEventType::kReadyStateChange,
                 runtime,
                 realm,
                 &mut *self.0.client.borrow_mut(),
             );
             scheduler.DispatchLifecycleEvent(
-                loader::script_scheduler::LifecycleEventType::kLoad,
+                script_loading::script_scheduler::LifecycleEventType::kLoad,
                 runtime,
                 realm,
                 &mut *self.0.client.borrow_mut(),
@@ -1150,7 +1160,7 @@ impl LoaderHost for FrameLoaderHost {
         );
         let installation = if self.0.document.get().is_none() {
             let script_executor = self.0.InstallCommittedDocument(&request.url)?;
-            Some(loader::LoaderDocumentWindowInstallation { script_executor })
+            Some(script_loading::LoaderDocumentWindowInstallation { script_executor })
         } else {
             None
         };

@@ -44,7 +44,8 @@ use layout::lifecycle::LayoutUpdateKind;
 use layout::paint::{LayoutPaintOutput, PaintFragmentCursor};
 use layout::{editing::DocumentSelection, fragment::FragmentKind, paint::PaintResources, input::{ConstraintSpace, Offset, Color, IntSize}};
 pub use loader::LoaderStatus;
-use loader::{script_scheduler::ScriptLoadClient, LoaderEffect, LoaderEngine};
+use loader::LoaderEffect;
+use script_loading::{script_scheduler::ScriptLoadClient, LoaderEngine, LoaderScriptHost};
 use page_mutation::{PageMutation, ResourceMutation};
 pub use paint::paint_engine::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use raster::RasterEngine;
@@ -1034,7 +1035,7 @@ struct PageState {
     autoscroll_cursor_overridden: Cell<bool>,
     bindings: RefCell<Weak<RefCell<DOMJavaScriptBindings>>>,
     resources: RefCell<Option<Rc<DocumentResourceFetcher>>>,
-    connected_resources: loader::ConnectedResourceDiscovery,
+    connected_resources: script_loading::ConnectedResourceDiscovery,
     /// LazyLoadMediaObserver's retained HTML image candidates. DocumentResourceFetcher
     /// announces loader monitoring transitions; lifecycle visibility checks
     /// must not rediscover them with a document-wide geometry walk.
@@ -1998,7 +1999,7 @@ impl PageState {
         let style_font_metrics = Rc::new(crate::style_services::StyleFontMetricsResolver::new(
             &constraints,
         ));
-        let connected_resources = loader::ConnectedResourceDiscovery::new(document.Handle());
+        let connected_resources = script_loading::ConnectedResourceDiscovery::new(document.Handle());
         let preferred_color_scheme = if constraints.preferred_color_scheme == 1 {
             PreferredColorScheme::kDark
         } else {
@@ -5035,7 +5036,7 @@ impl Page {
             scripts.as_ref().map(|scripts| scripts.Executor()),
         );
         loader_engine
-            .ApplyMutation(loader::LoaderMutation::BindDocument(state.document.clone()))
+            .ApplyMutation(script_loading::LoaderMutation::BindDocument(state.document.Handle()))
             .expect("binding the initial document cannot fail");
         state.InstallDocumentLoaderOwners(loader_engine.DocumentOwners());
         let (interaction, form_controller) =
@@ -5346,7 +5347,9 @@ impl Page {
     ) -> io::Result<()> {
         self.loader_engine.PrepareForDocumentNavigation();
         self.loader_engine
-            .ApplyMutation(loader::LoaderMutation::BindDocument(self.state.document.clone()))?;
+            .ApplyMutation(script_loading::LoaderMutation::BindDocument(
+                self.state.document.Handle(),
+            ))?;
         self.loader_engine
             .Open(
                 request.clone(),
@@ -5630,7 +5633,7 @@ impl Page {
             &mut self.scripts,
             &mut self.script_client,
         );
-        let result = match self.loader_engine.Advance(&mut host) {
+        let result = match self.loader_engine.Advance(&mut LoaderScriptHost(&mut host)) {
             Ok(effects) => RouteLoaderEffects(&mut self.loader_engine, &mut host, effects),
             Err(error) => Err(error),
         };
@@ -5730,7 +5733,9 @@ impl Page {
     ) -> io::Result<()> {
         self.loader_engine.PrepareForDocumentNavigation();
         self.loader_engine
-            .ApplyMutation(loader::LoaderMutation::BindDocument(self.state.document.clone()))?;
+            .ApplyMutation(script_loading::LoaderMutation::BindDocument(
+                self.state.document.Handle(),
+            ))?;
         let previous_document = self.state.document.clone();
         let mut host = PageLoaderHost::new(
             &mut self.state,
@@ -5747,7 +5752,12 @@ impl Page {
         if result.is_ok() {
             result = self
                 .loader_engine
-                .ParseSuppliedDocument(&mut host, source, chunk_size, token_budget)
+                .ParseSuppliedDocument(
+                    &mut LoaderScriptHost(&mut host),
+                    source,
+                    chunk_size,
+                    token_budget,
+                )
                 .map(|_| ());
         }
         if !Rc::ptr_eq(&previous_document, &self.state.document) {
@@ -5877,7 +5887,10 @@ impl Page {
                 if let Some(scripts) = &mut self.scripts {
                     self.loader_engine.RunScriptTaskTurn(
                         milliseconds,
-                        |scheduler, executor, limit| {
+                        |pipeline, limit| {
+                            let (scheduler, executor) = pipeline
+                                .SchedulerMut()
+                                .expect("RunScriptTaskTurn runs a script pipeline");
                             scripts.PumpModuleTasks(scheduler, executor, limit)
                         },
                     )?

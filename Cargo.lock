@@ -292,6 +292,7 @@ dependencies = [
  "renderer_skia",
  "resize_observer",
  "resource",
+ "script_loading",
  "scroll_animation",
  "serde_json",
  "style",
@@ -2781,16 +2782,11 @@ name = "loader"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "document",
  "document_loader",
- "document_resources",
  "dom",
- "javascript",
  "navigation_history",
  "resource",
- "script_loading",
  "url_loader",
- "webapi",
 ]
 
 [[package]]
@@ -4249,6 +4245,7 @@ dependencies = [
  "html",
  "interaction",
  "javascript",
+ "loader",
  "resource",
  "style",
  "url",

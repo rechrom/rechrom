@@ -19,7 +19,7 @@ pub(super) struct LocalFrameWindow {
     credentialless: bool,
     pub(super) interaction: Rc<crate::interaction_services::PageInteraction>,
     pub(super) navigation: Rc<super::navigation_api::NavigationWindowEnvironment>,
-    pub(super) connected: Rc<loader::ConnectedResourceDiscovery>,
+    pub(super) connected: Rc<script_loading::ConnectedResourceDiscovery>,
     pending_events: Rc<Cell<usize>>,
     page: Weak<PageState>,
 }
@@ -273,7 +273,7 @@ impl LocalFrameScriptFactory {
         {
             interaction.SetFormStateFileReader(reader);
         }
-        let connected = Rc::new(loader::ConnectedResourceDiscovery::new(
+        let connected = Rc::new(script_loading::ConnectedResourceDiscovery::new(
             runtime.document.Handle(),
         ));
         connected.SetResources(runtime.resources.clone());

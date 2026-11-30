@@ -2,7 +2,7 @@
 use super::*;
 use interaction::event::EventListenerInvocation;
 use javascript::script_engine::ScriptExecutor;
-use loader::{
+use script_loading::{
     dynamic_scripts::DynamicScriptTasks,
     script_scheduler::{LifecycleEventType, ScriptScheduler},
     LoaderScriptServices,

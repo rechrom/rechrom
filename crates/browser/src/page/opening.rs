@@ -1,11 +1,12 @@
 use super::*;
 use document_resources::DocumentResourceFetcher;
 use javascript::script_engine::ScriptExecutor;
-use loader::{
+use loader::{LoaderCommitRequest, LoaderEffect, LoaderResourceReport};
+use script_loading::{
     dynamic_scripts::DynamicScriptTasks,
     script_scheduler::{ScriptLoadClient, ScriptScheduler},
-    LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentServices, LoaderEffect,
-    LoaderEngine, LoaderMutation, LoaderResourceReport, ScriptHost,
+    LoaderCommittedDocument, LoaderDocumentServices, LoaderEngine, LoaderMutation,
+    LoaderScriptHost, ParserServices, ScriptLoadingHost,
 };
 use std::{cell::RefCell, io, rc::Rc};
 
@@ -353,7 +354,7 @@ pub(super) fn ResolvePageStylesAndLoadResources(
 /// commit, a resource delivery or a load notification happens; the host does
 /// the Page- or Frame-owned work it names. Implemented by `PageLoaderHost`
 /// (main frame) and `FrameLoaderHost` (subframes).
-pub(super) trait LoaderHost: ScriptHost {
+pub(super) trait LoaderHost: ScriptLoadingHost {
     /// document_loader.cc CommitNavigation → InstallNewDocument: install the
     /// new Document/Window, publish the URL, and hand back its services.
     fn CommitNavigation(
@@ -403,7 +404,7 @@ pub(super) fn RouteLoaderEffects<H: LoaderHost>(
         if !resume {
             return Ok(());
         }
-        effects = engine.Advance(host)?;
+        effects = engine.Advance(&mut LoaderScriptHost(&mut *host))?;
     }
 }
 
@@ -446,7 +447,7 @@ impl<'a> PageLoaderHost<'a> {
     }
 }
 
-impl ScriptHost for PageLoaderHost<'_> {
+impl ScriptLoadingHost for PageLoaderHost<'_> {
     fn WithScriptLoadClient(&mut self, callback: &mut dyn FnMut(&mut dyn ScriptLoadClient)) {
         callback(&mut *self.script_client.borrow_mut());
     }
@@ -531,9 +532,9 @@ impl PageLoaderHost<'_> {
         created: &loader::NavigationDocument,
         resource_engine: Rc<ResourceFetcher>,
         owners: loader::LoaderDocumentOwners,
-    ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
+    ) -> io::Result<Option<script_loading::LoaderDocumentWindowInstallation>> {
         let previous = self.state.clone();
-        let document = created.document.clone();
+        let document = Rc::new(DocumentEngine::FromHandle(created.document.clone()));
         let choice = &created.window_choice;
         let timing = if created.ReusesInitialWindow() {
             previous.window_performance_timing.clone()
@@ -613,7 +614,7 @@ impl PageLoaderHost<'_> {
         *self.script_client = script_client;
         *self.interaction = interaction;
         *self.form_controller = form_controller;
-        Ok(Some(loader::LoaderDocumentWindowInstallation {
+        Ok(Some(script_loading::LoaderDocumentWindowInstallation {
             script_executor: self.scripts.as_ref().map(|scripts| scripts.Executor()),
         }))
     }
@@ -684,23 +685,25 @@ impl PageLoaderHost<'_> {
         let media_state = self.state.clone();
         LoaderDocumentServices {
             document: self.state.document.Handle(),
-            resources: self.resources.clone(),
-            scripts: self.scripts.as_deref().map(PageScripts::LoaderServices),
-            render_blocking_media_matches: Rc::new(move |condition| {
-                let constraints = media_state.constraints.borrow();
-                let values = crate::style_services::MediaValuesForLayout(
-                    &constraints,
-                    media_state.preferred_color_scheme.get(),
-                    media_state.forced_colors.get(),
-                );
-                let evaluator =
-                    style::production_style_sheet::ProductionMediaQueryEvaluator::FromCachedData(
-                        &values,
+            parser: ParserServices {
+                resources: self.resources.clone(),
+                scripts: self.scripts.as_deref().map(PageScripts::LoaderServices),
+                render_blocking_media_matches: Rc::new(move |condition| {
+                    let constraints = media_state.constraints.borrow();
+                    let values = crate::style_services::MediaValuesForLayout(
+                        &constraints,
+                        media_state.preferred_color_scheme.get(),
+                        media_state.forced_colors.get(),
                     );
-                let queries =
-                    style::media_queries::media_query_backend::ParseMediaQuerySet(condition);
-                evaluator.EvalSet(&queries)
-            }),
+                    let evaluator =
+                        style::production_style_sheet::ProductionMediaQueryEvaluator::FromCachedData(
+                            &values,
+                        );
+                    let queries =
+                        style::media_queries::media_query_backend::ParseMediaQuerySet(condition);
+                    evaluator.EvalSet(&queries)
+                }),
+            },
         }
     }
 

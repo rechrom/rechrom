@@ -213,6 +213,12 @@ const ENGINES: &[Engine] = &[
             // decisions and parser feeding. Its document-side resource
             // clients are the assembly crate `document_resources`.
             "document_loader",
+            // LoaderEngine: parser feeding and navigation completion. The
+            // parser's script runner and resource host are injected through
+            // `loader::ScriptHost` (html_parser_script_runner.cc runs a
+            // parser-blocking script mid-parse); the assembly crate
+            // `script_loading` implements it.
+            "loader",
             "resource",
             "url_loader",
             "http_transport",
@@ -305,7 +311,10 @@ const ASSEMBLY: &[&str] = &[
     // Layout resource catalog and compile modules, over the Loader's
     // request side.
     "document_resources",
-    "loader",
+    // The `loader::ScriptHost` implementation: HTMLParserScriptRunner,
+    // ScriptRunner and the parser's resource host compile and run scripts
+    // (`javascript`, `webapi`) and parse style sheets (`style`) for the
+    // Loader's parser pipeline.
     "script_loading",
     "open",
     "page_mutation",

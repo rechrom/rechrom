@@ -94,6 +94,11 @@ impl DocumentEngine {
             dom: Rc::new(RefCell::new(document)),
         }
     }
+    /// Own the arena the Loader created at commit (document_loader.cc
+    /// InstallNewDocument): the same shared owner, never a copy.
+    pub fn FromHandle(dom: Rc<RefCell<DOM>>) -> Self {
+        Self { dom }
+    }
 
     pub fn Handle(&self) -> Rc<RefCell<DOM>> {
         self.dom.clone()

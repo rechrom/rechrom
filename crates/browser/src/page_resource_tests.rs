@@ -8,7 +8,7 @@ use javascript::{
     javascript_runtime::JavaScriptRuntime, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
 };
 use layout::input::{ConstraintSpace, FontFace};
-use loader::script_scheduler::{ScriptLoadClient, ScriptScheduler};
+use script_loading::script_scheduler::{ScriptLoadClient, ScriptScheduler};
 use page_mutation::ResourceMutation;
 use std::{cell::RefCell, io, path::PathBuf, rc::Rc};
 use url_loader::{RequestDestination, URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -206,7 +206,7 @@ fn body() {
         .Succeeded());
     let mut scheduler =
         ScriptScheduler::new(document.clone(), bindings, loader, current_url.clone());
-    loader::script_scheduler::test_support::InstallLifecycleDispatcher(&mut scheduler);
+    script_loading::script_scheduler::test_support::InstallLifecycleDispatcher(&mut scheduler);
     scheduler.InstallResourceFetcher(resources.clone()).unwrap();
     let mut client = Client {
         document: document.clone(),

@@ -3,6 +3,10 @@ name = "script_loading"
 version = "0.0.1"
 edition = "2021"
 
+# Assembly tier (tools/crate_ladder): the `loader::ScriptHost`
+# implementation. It compiles and runs scripts and parses style sheets for
+# the Loader's parser pipeline, so it names `javascript`, `webapi`, `style`
+# and the document-side resource clients.
 [dependencies]
 foundation = { path = "../../foundation" }
 browser_tracing = { path = "../../tracing" }
@@ -12,6 +16,7 @@ document_resources = { path = "../../document/document_resources" }
 dom = { path = "../../dom" }
 html = { path = "../../document/html" }
 javascript = { path = "../../javascript" }
+loader = { path = "../loader" }
 resource = { path = "../resource" }
 style = { path = "../../style/style" }
 url_loader = { path = "../url_loader" }
