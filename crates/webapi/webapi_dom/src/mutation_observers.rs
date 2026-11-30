@@ -10,7 +10,8 @@ use dom::mutation_observers::{
 };
 use dom::DOM;
 use javascript::javascript_runtime::{
-    HostObjectId, HostObjectRef, HostValue, JavaScriptAgentMicrotasks, JavaScriptFunction,
+    HostObjectId, HostObjectRef, HostResult, HostValue, JavaScriptAgentMicrotasks,
+    JavaScriptFunction,
     JavaScriptHostObjectNamespace, JavaScriptHostRuntime, JavaScriptNull, JavaScriptRealm,
     WeakJavaScriptFunction, WeakJavaScriptHostObjectNamespace,
 };
@@ -135,6 +136,62 @@ struct ObserverRecord {
     old_value: bool,
     _roots: Rc<RecordRootLease>,
 }
+
+/// MutationRecord's native owner (mutation_record.cc): one delivered
+/// record, the lease that keeps its nodes' wrappers rooted (Blink traces
+/// them from the record) and its [SameObject] addedNodes / removedNodes
+/// NodeLists, created on first read.
+pub struct MutationRecordOwner {
+    pub(crate) target: u64,
+    pub(crate) data: Rc<CapturedMutationData>,
+    pub(crate) old_value: bool,
+    _roots: Rc<RecordRootLease>,
+    pub(crate) added_nodes: Cell<Option<HostObjectRef>>,
+    pub(crate) removed_nodes: Cell<Option<HostObjectRef>>,
+}
+
+impl From<ObserverRecord> for MutationRecordOwner {
+    fn from(record: ObserverRecord) -> Self {
+        Self {
+            target: record.target,
+            data: record.data,
+            old_value: record.old_value,
+            _roots: record._roots,
+            added_nodes: Cell::new(None),
+            removed_nodes: Cell::new(None),
+        }
+    }
+}
+
+/// A script MutationObserver (mutation_observer.cc V8DelegateImpl): its
+/// callback and wrapper. Its native owner lives in the facade's wrapper
+/// store; the observers owner keeps only a weak reference by id.
+pub struct ScriptMutationObserver {
+    pub(crate) id: MutationObserverId,
+    pub(crate) callback: JavaScriptFunction,
+    pub(crate) wrapper: Cell<u64>,
+    pub(crate) owner: Weak<DOMNativeMutationObservers>,
+}
+
+impl Drop for ScriptMutationObserver {
+    fn drop(&mut self) {
+        // A collected observer's registrations go with it (Blink's
+        // registrations hold the observer weakly).
+        if let Some(owner) = self.owner.upgrade() {
+            owner.script_observers.borrow_mut().remove(&self.id);
+            owner.Disconnect(self.id);
+        }
+    }
+}
+
+/// The facade's half of script MutationObserver delivery
+/// (MutationObserver::Deliver, mutation_observer.cc): a wrapper for each
+/// delivered MutationRecord, and the report of an exception the callback
+/// threw (V8MutationCallback::InvokeAndReportException).
+pub trait ScriptMutationObserverHost {
+    fn WrapRecord(&self, record: MutationRecordOwner) -> HostObjectRef;
+    fn ReportException(&self, runtime: &mut dyn JavaScriptHostRuntime, result: HostResult);
+}
 pub struct DOMNativeMutationObservers {
     self_: Weak<Self>,
     document: Weak<RefCell<DOM>>,
@@ -146,6 +203,10 @@ pub struct DOMNativeMutationObservers {
     pending: RefCell<BTreeSet<MutationObserverId>>,
     records: RefCell<HashMap<MutationObserverId, Vec<ObserverRecord>>>,
     delegates: RefCell<HashMap<MutationObserverId, Weak<dyn NativeMutationObserverDelegate>>>,
+    /// The generated MutationObserver's script observers by id; delivered
+    /// through `script_host` instead of the bootstrap's delivery wrapper.
+    script_observers: RefCell<HashMap<MutationObserverId, Weak<ScriptMutationObserver>>>,
+    script_host: RefCell<Option<Weak<dyn ScriptMutationObserverHost>>>,
     roots: Rc<MutationRoots>,
 }
 impl DOMNativeMutationObservers {
@@ -181,6 +242,8 @@ impl DOMNativeMutationObservers {
             pending: RefCell::new(BTreeSet::new()),
             records: RefCell::new(HashMap::new()),
             delegates: RefCell::new(HashMap::new()),
+            script_observers: RefCell::new(HashMap::new()),
+            script_host: RefCell::new(None),
             roots: Rc::new(MutationRoots {
                 graph,
                 counts: RefCell::new(HashMap::new()),
@@ -201,6 +264,95 @@ impl DOMNativeMutationObservers {
     }
     pub fn BindScriptDelivery(&self, callback: &JavaScriptFunction) {
         *self.script_delivery.borrow_mut() = callback.Downgrade();
+    }
+    /// The facade's record wrapping and exception reporting for the
+    /// generated MutationObserver's delivery.
+    pub fn BindScriptObserverHost(&self, host: &Rc<dyn ScriptMutationObserverHost>) {
+        *self.script_host.borrow_mut() = Some(Rc::downgrade(host));
+    }
+    /// MutationObserver::Create(ScriptState, V8MutationCallback)
+    /// (mutation_observer.cc:185-194): a new observer id of this document
+    /// whose delivery calls `callback`.
+    pub fn CreateScriptObserver(&self, callback: JavaScriptFunction) -> Rc<ScriptMutationObserver> {
+        let id = self
+            .Document()
+            .borrow_mut()
+            .GetDocumentMut()
+            .AllocateMutationObserverId();
+        let observer = Rc::new(ScriptMutationObserver {
+            id,
+            callback,
+            wrapper: Cell::new(0),
+            owner: self.self_.clone(),
+        });
+        self.script_observers
+            .borrow_mut()
+            .insert(id, Rc::downgrade(&observer));
+        observer
+    }
+    /// Node::RegisterMutationObserver for observer `id` on node `target`
+    /// with the options MutationObserver::observe validated.
+    pub fn Observe(&self, id: MutationObserverId, target: u64, options: MutationObserverOptions) -> bool {
+        let Some(document) = self.CurrentDocument() else {
+            return false;
+        };
+        let mut document = document.borrow_mut();
+        let d = document.GetDocumentMut();
+        let Some(target) = d.FindNodeById(target) else {
+            return false;
+        };
+        d.RegisterMutationObserver(id, target, options)
+    }
+    /// MutationObserver::takeRecords (mutation_observer.cc:277-282): the
+    /// observer's pending records, now owned by the caller.
+    pub fn TakeRecordOwners(&self, id: MutationObserverId) -> Vec<MutationRecordOwner> {
+        self.Take(id).into_iter().map(MutationRecordOwner::from).collect()
+    }
+    /// MutationObserver::Deliver (mutation_observer.cc:355-395) for a
+    /// generated script observer: the records become MutationRecord
+    /// wrappers and the callback runs with the observer as `this` and
+    /// second argument. `false` when `id` is not a generated observer (the
+    /// bootstrap's delivery wrapper answers it).
+    fn DeliverScriptObserver(
+        &self,
+        id: MutationObserverId,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> bool {
+        let Some(observer) = self.script_observers.borrow().get(&id).cloned() else {
+            return false;
+        };
+        let host = self.script_host.borrow().as_ref().and_then(Weak::upgrade);
+        let (Some(observer), Some(host)) = (observer.upgrade(), host) else {
+            // A collected observer delivers nothing.
+            self.Take(id);
+            return true;
+        };
+        let records = self.TakeRecordOwners(id);
+        if records.is_empty() {
+            return true;
+        }
+        let records = records
+            .into_iter()
+            .map(|record| HostValue::Object(host.WrapRecord(record)))
+            .collect::<Vec<_>>();
+        let wrap = |value: HostValue| {
+            self.object_namespace
+                .borrow()
+                .Upgrade()
+                .map_or_else(|| value.clone(), |namespace| namespace.Wrap(value.clone()))
+        };
+        let this = wrap(HostValue::Object(HostObjectRef {
+            id: observer.wrapper.get(),
+        }));
+        let result = runtime.CallValue(
+            &HostValue::JavaScriptFunction(observer.callback.clone()),
+            &this,
+            &[wrap(HostValue::Array(records)), this.clone()],
+        );
+        if result.thrown.is_some() || result.exception.is_some() {
+            host.ReportException(runtime, result);
+        }
+        true
     }
     fn CurrentDocument(&self) -> Option<Rc<RefCell<DOM>>> {
         let document = self.document.upgrade()?;
@@ -299,6 +451,16 @@ impl DOMNativeMutationObservers {
                     runtime.is_some(),
                     "a native-only Agent cannot contain script observers"
                 );
+                // The generated MutationObserver delivers natively.
+                if self.DeliverScriptObserver(
+                    id,
+                    runtime
+                        .as_mut()
+                        .map(|runtime| &mut **runtime)
+                        .expect("a native-only Agent cannot contain script observers"),
+                ) {
+                    continue;
+                }
                 let callback = self
                     .script_delivery
                     .borrow()

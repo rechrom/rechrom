@@ -16,6 +16,16 @@ dom = { path = "../../dom" }
 foundation = { path = "../../foundation" }
 browser_tracing = { path = "../../tracing" }
 
+# Wave B2, prepared, not routed: binds TreeWalker, NodeIterator,
+# MutationObserver, MutationRecord, XMLSerializer, DOMParser,
+# DOMImplementation, Selection, StaticRange, ShadowRoot and
+# Element.attachShadow / shadowRoot (build.rs reads CARGO_FEATURE_B2_PREPARED)
+# and compiles their native implementations. Off until the facade routes
+# them and the matching dom_webidl.js classes are deleted: the generated
+# interface objects would redeclare those classes in the bootstrap scope.
+[features]
+b2-prepared = []
+
 # idl/ holds Chromium's pinned .idl files (third_party/blink/renderer/core/dom
 # at 6c1d401f); build.rs generates their Impl traits, dispatch functions and
 # registration entries into OUT_DIR.
