@@ -103,20 +103,31 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   creation hook), operations with `name` / `length`, receiver brand checks,
   argument-count TypeErrors, the ECMAScript conversions that may call
   author code (ToString, ToNumber with the full 8/16/32-bit integer
-  conversion, interface brands, callbacks, dictionaries read in member
-  order, unions), Web IDL overload resolution (count, then the
-  distinguishing argument's type; the selected index crosses first) and
-  DOMException rethrow for [RaisesException]. Dictionaries cross as one
-  host value per member and unions with a dictionary as `[is_dictionary,
-  value, members...]` (`WireDictionary`, `WireUnionDictionary`); sequences
-  and records do not cross yet. `webapi_bindings::bootstrap::
+  conversion, interface brands, callback functions, callback interfaces,
+  dictionaries read in member order, unions), Web IDL overload resolution
+  (count, then the distinguishing argument's type; the selected index
+  crosses first) and DOMException rethrow for [RaisesException]. A
+  callback interface (EventListener) converts as Blink's V8 callback
+  interfaces do (`idlCallbackInterface`): a function is held itself, any
+  other object as one function per object and operation that looks the
+  operation (`handleEvent`) up each time it is called and calls it with the
+  object as `this`, so removal finds the registration. Dictionaries cross
+  as one host value per member and unions with a dictionary as
+  `[is_dictionary, value, members...]` (`WireDictionary`,
+  `WireUnionDictionary`); sequence return values cross as host Arrays (a
+  new JavaScript Array per call); sequence and record arguments do not
+  cross yet. An interface-typed value lent with its native owner
+  (`HostValue::Retained`: a wrapper of another host namespace) converts to
+  its wrapper; an implementation that needs the owner (AbortSignal, Event)
+  reads the raw value. `webapi_bindings::bootstrap::
   ComposeDOMBootstrap` splices each area's source into `dom_webidl.js` at
   that area's `/*@webidl-generated:<area>@*/` marker (events, dom, css
   after EventTarget; html after HTMLElement; `webapi::DOMBootstrapSource`).
   [HTMLConstructor] constructors are generated as constructHTMLElement
   calls with the interface's local name. `GenerateForCrate` (every member
-  native, no JavaScript) remains for the events area until its routing
-  lands. The facade's registry (`dom_bindings::GeneratedBindings`) records
+  native, no JavaScript) remains for the generator's own tests; every area
+  with an `idl/` directory now uses `GenerateBindings`. The facade's
+  registry (`dom_bindings::GeneratedBindings`) records
   each registered interface's area; a node member goes to the most derived
   declaring interface the node implements (html interfaces derive from the
   dom ones through the unregistered HTMLElement) and that area's
@@ -188,20 +199,42 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   host graph's listener edges and AbortSignal algorithms). The facade keeps
   the dispatch entry points (`DispatchEventListeners*`,
   `PrepareSyntheticDispatch`, the binding-state members of `GetBoundEvent`),
-  the add/removeEventListener and event-handler attribute glue, the
-  listener-target table, DataTransfer.setDragImage and the AbortSignal /
-  DataTransfer / InputDeviceCapabilities native objects (`abort_signals`).
-  Wave B1 (prepared, not routed yet): `idl/` holds Chromium's Event,
-  CustomEvent, UIEvent, MouseEvent, KeyboardEvent (subset: no constructor
-  or initKeyboardEvent), InputEvent and EventTarget `.idl` files with their
-  `*Init` / listener-options dictionaries; `script_event_binding` and
-  `event_target_binding` implement the generated traits over the same
-  natives (constructors read the generated dictionary readers), and
-  `bindings` exposes `INTERFACES`, `Implements` and `Dispatch` plus the two
-  ports the facade still has to implement: `EventBindingHost` (Event
-  wrapper table, CustomEvent detail, StaticRange boundaries) and
-  `EventTargetBindingHost` (listener records). The hand-written `__event*`
-  services stay until the facade routes the generated members.
+  the event-handler attribute glue, the listener-target table,
+  DataTransfer.setDragImage and the AbortSignal / DataTransfer /
+  InputDeviceCapabilities native objects (`abort_signals`).
+  Moved in B1 (`idl/`: Chromium's Event, CustomEvent, UIEvent, MouseEvent,
+  KeyboardEvent (subset: no constructor or initKeyboardEvent), InputEvent
+  and EventTarget `.idl` files with their `*Init` / listener-options
+  dictionaries; build.rs `GenerateBindings`): EventTarget, Event,
+  CustomEvent, UIEvent, MouseEvent and KeyboardEvent are generated
+  interface objects at the `events` marker, ahead of the dom area.
+  `script_event_binding` and `event_target_binding` implement their
+  traits (constructors read the generated dictionary readers);
+  `bindings` exposes `INTERFACES`, `Implements`, `Dispatch` and the two
+  ports the facade implements: `EventBindingHost` (the Event wrapper table,
+  CustomEvent::detail_ stored with the wrapper in `BoundEvents` with its
+  traced edge, the Window's EventTimeStampContext for Event.timeStamp) and
+  `EventTargetBindingHost` (listener records: the former
+  add/removeEventListener glue, `new EventTarget()` through
+  `AbortBindings::CreateGenericEventTarget`). The facade registers the area
+  (`IDLArea::Events`) and routes `DispatchEventsMember` (most derived
+  declaring events interface the receiver implements) ahead of the
+  hand-written members: host reads of a bound Event (then `GetBoundEvent`),
+  `__domAttributeGetter` / `__domAttributeSet`, operations in `call` and
+  constructors in `__idlConstruct`; the generated dispatchEvent (one
+  argument) is prepared as `PrepareGeneratedDispatch` into the existing
+  `PrepareSyntheticDispatch` (uninitialized Event: InvalidStateError). A
+  CustomEvent wrapper's prototype is CustomEvent's (`PrototypeFor`). UIEvent
+  `view` accepts this realm's global (`ViewFromValue`). On the Window,
+  `new EventTarget()` and brand checks of Window-namespace wrappers run in
+  the Window's own bindings (`IsWindowSupplementCall`). Still hand-written:
+  InputEvent (its StaticRange is a script object, so `targetRanges` and
+  getTargetRanges cannot cross as interface values), MouseEvent.fromElement
+  / toElement (script getters after the marker), document.createEvent and
+  the window_webidl.js Event subclasses (MessageEvent, ErrorEvent,
+  PopStateEvent, HashChangeEvent construct through the generated Event
+  constructor with `super()`; FormDataEvent / NavigateEvent create their
+  own native events).
 - `webapi_fetch` (wave R2): Blink core/fetch, core/xmlhttprequest,
   core/dom/abort_{controller,signal}, the Navigation API and History
   bindings (core/navigation_api, core/frame/history) and Trusted Types.
