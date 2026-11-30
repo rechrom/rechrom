@@ -429,19 +429,55 @@ impl AbortBindings {
                 };
             }
         }
-        if self.destroyed.get() || self.clock.is_none() {
-            return HostResult::Failure(
-                JavaScriptExceptionKind::kRuntimeError,
-                "native AbortSignal execution context is unavailable",
-            );
-        }
-        let invoker = AbortInvocation {
-            owner: self,
-            runtime: RefCell::new(runtime),
-            native_events: RefCell::new(Vec::new()),
-            synthetic: None,
+        let _ = (args, runtime);
+        HostResult::Failure(
+            JavaScriptExceptionKind::kTypeError,
+            "Illegal AbortSignal invocation",
+        )
+    }
+    /// One generated member of the fetch area's interfaces
+    /// (`webapi_fetch::bindings`) on wrapper `receiver`, with the current
+    /// script invocation (`fetch_bindings`).
+    pub(super) fn DispatchGenerated(
+        &self,
+        interface: &str,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        let result = if webapi_fetch::bindings::IsTrustedTypes(interface) {
+            webapi_fetch::bindings::DispatchTrustedTypes(
+                &self.trusted_types,
+                self,
+                runtime,
+                interface,
+                receiver,
+                operation,
+                member,
+                args,
+            )
+        } else {
+            if self.destroyed.get() || self.clock.is_none() {
+                return HostResult::Failure(
+                    JavaScriptExceptionKind::kRuntimeError,
+                    "native AbortSignal execution context is unavailable",
+                );
+            }
+            let invoker = AbortInvocation {
+                owner: self,
+                runtime: RefCell::new(runtime),
+                native_events: RefCell::new(Vec::new()),
+                synthetic: None,
+            };
+            webapi_fetch::bindings::DispatchAbort(
+                self, &invoker, interface, receiver, operation, member, args,
+            )
         };
-        webapi_fetch::abort_signal::Invoke(self, &invoker, receiver, member, args)
+        result.filter(|result| result.handled).unwrap_or_else(|| {
+            HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation")
+        })
     }
     pub(super) fn PrepareNativeDispatch(
         self: &Rc<Self>,

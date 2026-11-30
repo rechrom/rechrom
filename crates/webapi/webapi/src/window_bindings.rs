@@ -253,9 +253,13 @@ impl WindowJavaScriptBindings {
             call.arguments
         };
         match member {
+            // The Window's generic EventTarget and AbortController, and the
+            // static operations (AbortSignal.abort / timeout / any), belong
+            // to the Window's own wrapper store like its `__abort*` members.
             "__idlConstruct" => {
-                matches!(arguments.first(), Some(HostValue::String(interface)) if interface == "EventTarget")
+                matches!(arguments.first(), Some(HostValue::String(interface)) if interface == "EventTarget" || interface == "AbortController")
             }
+            "__idlStatic" => true,
             "__domHasInterface" => arguments
                 .first()
                 .and_then(webapi_bindings::native_reference::RetainedNamespace)

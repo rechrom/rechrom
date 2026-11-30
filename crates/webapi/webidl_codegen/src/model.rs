@@ -635,7 +635,9 @@ fn InterfaceMembers(members: &[InterfaceMember<'_>], file: &str, owner: &str) ->
                         "webidl_codegen: {file}: unnamed special operation on {owner} is not supported"
                     );
                 };
-                let name = identifier.0;
+                // Web IDL 2.2: a leading underscore escapes a keyword-like
+                // identifier (AbortSignal `_any`) and is not part of it.
+                let name = identifier.0.strip_prefix('_').unwrap_or(identifier.0);
                 let qualified = format!("{owner}.{name}");
                 let special = o.special.map(|special| match special {
                     WSpecial::Getter(_) => Special::Getter,

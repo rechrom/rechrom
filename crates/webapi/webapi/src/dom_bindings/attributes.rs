@@ -73,6 +73,11 @@ impl DOMJavaScriptBindings {
         if GeneratedBindings().Area(interface) == Some(IDLArea::Events) {
             return webapi_events::bindings::Implements(interface, self, receiver);
         }
+        // AbortController / AbortSignal and Trusted Types
+        // (`webapi_fetch::bindings`): the native object's interface.
+        if GeneratedBindings().Area(interface) == Some(IDLArea::Fetch) {
+            return self.FetchImplements(receiver, interface);
+        }
         if let Some(implements) = self.CSSImplements(receiver, interface) {
             return implements;
         }

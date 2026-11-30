@@ -653,35 +653,12 @@ globalThis.crypto = {
   }
 };
 // Abort state, composition, algorithms and timeout ownership are native.
-class AbortSignal extends EventTarget {
-  constructor() { throw new TypeError('Illegal constructor'); }
-  get aborted() { return scrollInvoke(this, '__abortSignalAborted'); }
-  get reason() { return scrollInvoke(this, '__abortSignalReason'); }
-  get onabort() { return scrollInvoke(this, '__abortGetAttributeListener'); }
-  set onabort(value) { scrollInvoke(this, '__abortSetAttributeListener', value); }
-  throwIfAborted() { scrollInvoke(this, '__abortSignalThrow'); }
-  static abort(reason = undefined) { return scrollInvoke(globalThis, '__abortStatic', reason); }
-  static timeout(milliseconds) {
-    milliseconds = Number(milliseconds);
-    if (!Number.isFinite(milliseconds) || milliseconds < 0 || milliseconds >= 2 ** 64) throw new TypeError('timeout is outside the unsigned long long range');
-    return scrollInvoke(globalThis, '__abortTimeout', Math.trunc(milliseconds));
-  }
-  static any(signals) { return scrollInvoke(globalThis, '__abortAny', ...Array.from(signals)); }
-}
-class AbortController {
-  constructor() {
-    const controller = scrollInvoke(globalThis, '__abortControllerCreate');
-    if (new.target !== AbortController) Object.setPrototypeOf(controller, new.target.prototype);
-    return controller;
-  }
-  get signal() { return scrollInvoke(this, '__abortControllerSignal'); }
-  abort(reason = undefined) { scrollInvoke(this, '__abortControllerAbort', reason); }
-}
-__domInstall('AbortSignal', AbortSignal.prototype);
-__domInstall('AbortController', AbortController.prototype);
-Object.defineProperty(AbortSignal.prototype, Symbol.toStringTag, {value:'AbortSignal', configurable:true});
-Object.defineProperty(AbortController.prototype, Symbol.toStringTag, {value:'AbortController', configurable:true});
-globalThis.AbortSignal = AbortSignal; globalThis.AbortController = AbortController;
+// AbortController / AbortSignal are generated (webapi_fetch, the DOM
+// bootstrap's `fetch` marker). AbortSignal's onabort EventHandler stays an
+// accessor over the native attribute listener.
+Object.defineProperty(AbortSignal.prototype, 'onabort', {configurable:true, enumerable:true,
+  get() { return scrollInvoke(this, '__abortGetAttributeListener'); },
+  set(value) { scrollInvoke(this, '__abortSetAttributeListener', value); }});
 // Source: CloseWatcher.idl and closewatcher/close_watcher.cc. Native state,
 // grouping, cancelability, abort algorithms and dispatch stay on the host.
 class CloseWatcher extends EventTarget {

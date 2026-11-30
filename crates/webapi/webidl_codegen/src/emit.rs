@@ -161,12 +161,18 @@ pub(crate) enum Wire {
     /// A union with this dictionary member.
     UnionDictionary(String, Vec<String>),
     Variadic,
+    /// A sequence argument (the last one): the wrapper iterates and
+    /// converts it (Web IDL 3.2.27) and its elements cross as the remaining
+    /// values, as a variadic argument's do.
+    Sequence,
 }
 
 impl Wire {
     pub(crate) fn Width(&self) -> usize {
         match self {
             Self::Plain | Self::Variadic => 1,
+            // Any number of values, including none: no required width.
+            Self::Sequence => 0,
             Self::Dictionary(_, members) => members.len(),
             Self::UnionDictionary(_, members) => members.len() + 2,
         }
@@ -369,6 +375,11 @@ impl Emitter<'_> {
             return Wire::Variadic;
         }
         let mut ext = argument.ty.ext.clone();
+        if !argument.optional
+            && matches!(self.Resolve(&argument.ty.ty, &mut ext.clone()), Res::Seq(_))
+        {
+            return Wire::Sequence;
+        }
         if let Res::Dict(name) = self.Resolve(&argument.ty.ty, &mut ext) {
             let names = self.DictionaryMemberNames(&name);
             return Wire::Dictionary(name, names);
@@ -1001,6 +1012,18 @@ fn ArgumentCode(
             .join(", ")
     };
     match wire {
+        Wire::Sequence => {
+            let Res::Seq(item) = res else {
+                unreachable!("webidl_codegen: a sequence wire carries a sequence type")
+            };
+            let item = Emitter::Convert(item, &[], 0);
+            return (
+                rust.clone(),
+                format!(
+                    "    let mut {ident}: {rust} = Vec::new();\n    for index in {offset}..arguments.len() {{\n        let ctx = {context};\n        let v0 = &arguments[index];\n        {ident}.push(({item})?);\n    }}\n"
+                ),
+            );
+        }
         Wire::Variadic => {
             return (
                 format!("Vec<{rust}>"),

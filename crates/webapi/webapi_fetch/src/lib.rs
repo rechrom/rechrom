@@ -13,7 +13,9 @@
 #![allow(non_snake_case)]
 
 pub mod abort_signal;
+pub mod bindings;
 pub mod doors;
+mod idl;
 pub mod navigation;
 pub mod script_value;
 pub mod trusted_types;

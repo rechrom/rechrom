@@ -21,6 +21,7 @@ mod css_wrappers;
 mod custom_elements;
 use css_wrappers::{CSSWrapperKey, CSSWrapperTable};
 mod editor_commands;
+mod fetch_bindings;
 mod element_internals;
 mod host_graph;
 mod input_event;
@@ -1992,7 +1993,6 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         match member {
             "execCommand" => P::NativeIdentity,
             member if member.starts_with("__trustedTypes") => P::NativeIdentity,
-            "__abortControllerAbort" | "__abortStatic" => P::Identity,
             "__formDataFileRemember"
             | "__formDataAppendFile"
             | "__formDataSetFile"
@@ -2031,6 +2031,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         // Proxy receiver once here and again in the actual property read.
         if call.symbol != HostSymbol::kNone || call.operation == HostOperation::kGet {
             return None;
+        }
+        // The fetch area's generated members (AbortController, AbortSignal,
+        // Trusted Types) run with the script invocation.
+        if let Some(continuation) = self.PrepareFetchMember(call) {
+            return Some(continuation);
         }
         // Ordinary properties are resolved by the JavaScript engine. Do not
         // prepare a native mutation until an installed IDL setter is selected.
@@ -2821,6 +2826,8 @@ pub(crate) enum IDLArea {
     Dom,
     Html,
     Css,
+    /// AbortController / AbortSignal and Trusted Types (`fetch_bindings`).
+    Fetch,
 }
 
 impl IDLArea {
@@ -2833,7 +2840,7 @@ impl IDLArea {
         match self {
             IDLArea::Dom => 1,
             IDLArea::Html => 2,
-            IDLArea::Css | IDLArea::Events => 0,
+            IDLArea::Css | IDLArea::Events | IDLArea::Fetch => 0,
         }
     }
 }
@@ -2861,6 +2868,7 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
             (IDLArea::Dom, webapi_dom::bindings::INTERFACES),
             (IDLArea::Html, webapi_html::bindings::INTERFACES),
             (IDLArea::Css, webapi_css::bindings::INTERFACES),
+            (IDLArea::Fetch, webapi_fetch::bindings::INTERFACES),
         ] {
             table.registry.Register(entries);
             for entry in entries {
@@ -2879,7 +2887,7 @@ pub(crate) fn NodeImplements(interface: &str, document: &dom::Document, index: u
         Some(IDLArea::Html) => webapi_html::bindings::Implements(interface, document, index),
         // Event-family members of a node (EventTarget) are the events
         // area's (`DispatchEventsMember`), not a node area's.
-        Some(IDLArea::Css) | Some(IDLArea::Events) | None => false,
+        Some(IDLArea::Css) | Some(IDLArea::Events) | Some(IDLArea::Fetch) | None => false,
     }
 }
 
@@ -2928,7 +2936,7 @@ fn DispatchGeneratedMember(
             selected, document, index, receiver, operation, member, arguments,
         )
         .map(GeneratedOperation::Html),
-        IDLArea::Css | IDLArea::Events => None,
+        IDLArea::Css | IDLArea::Events | IDLArea::Fetch => None,
     }
 }
 

@@ -1,0 +1,87 @@
+//! Routing of the fetch area's generated interfaces (`webapi_fetch::
+//! bindings`: AbortController, AbortSignal and Trusted Types) on the
+//! Window's native wrapper store (`AbortBindings`).
+//!
+//! A generated getter (`__domAttributeGetter`), setter
+//! (`__domAttributeSet`), operation, constructor (`__idlConstruct`) or
+//! static operation (`__idlStatic`) of one of those interfaces is prepared
+//! here as a continuation: AbortSignal's algorithms dispatch `abort` events
+//! and Trusted Types policies call author callbacks, so the native runs
+//! with the current script invocation once the bindings borrow is
+//! released.
+use super::*;
+use webapi_fetch::bindings as fetch;
+
+impl DOMJavaScriptBindings {
+    /// Whether wrapper `receiver` implements the fetch area's `interface`.
+    pub(super) fn FetchImplements(&self, receiver: HostObjectId, interface: &str) -> bool {
+        fetch::Implements(&*self.native_abort, interface, receiver)
+    }
+
+    pub(super) fn PrepareFetchMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        if call.receiver != 0 || call.operation != HostOperation::kCall {
+            return None;
+        }
+        let store = &*self.native_abort;
+        let receiver_interface =
+            |value: &HostValue| -> Option<(HostObjectId, &'static str)> {
+                let id = self.LocalHostObject(value)?;
+                Some((id, fetch::ReceiverInterface(store, id)?))
+            };
+        let declares = |interface: &str, member: &str| {
+            fetch::Interface(interface).is_some_and(|entry| entry.Member(member).is_some())
+        };
+        let (receiver, interface, operation, member, arguments): (
+            HostObjectId,
+            &'static str,
+            IDLOperation,
+            &str,
+            &[HostValue],
+        ) = match (call.member, call.arguments) {
+            ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..]) => {
+                let (id, actual) = receiver_interface(value)?;
+                if actual != interface {
+                    return None;
+                }
+                (id, actual, IDLOperation::Get, member, &[])
+            }
+            ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), rest @ ..])
+                if kind == "__idlConstruct" =>
+            {
+                let entry = fetch::Interface(interface)?;
+                (0, entry.name, IDLOperation::Construct, "constructor", rest)
+            }
+            ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), rest @ ..])
+                if kind == "__idlStatic" =>
+            {
+                let entry = fetch::Interface(interface)?;
+                (0, entry.name, IDLOperation::Call, member, rest)
+            }
+            ("__domInvoke", [value, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), argument, ..])
+                if kind == "__domAttributeSet" =>
+            {
+                let (id, actual) = receiver_interface(value)?;
+                if actual != interface {
+                    return None;
+                }
+                (id, actual, IDLOperation::Set, member, std::slice::from_ref(argument))
+            }
+            ("__domInvoke", [value, HostValue::String(member), rest @ ..])
+                if !member.starts_with("__") =>
+            {
+                let (id, actual) = receiver_interface(value)?;
+                if !declares(actual, member) {
+                    return None;
+                }
+                (id, actual, IDLOperation::Call, member, rest)
+            }
+            _ => return None,
+        };
+        let owner = self.native_abort.clone();
+        let member = member.to_owned();
+        let arguments = arguments.to_vec();
+        Some(Box::new(move |runtime| {
+            owner.DispatchGenerated(interface, receiver, operation, &member, &arguments, runtime)
+        }))
+    }
+}

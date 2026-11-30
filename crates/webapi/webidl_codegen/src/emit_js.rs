@@ -213,10 +213,17 @@ impl Emitter<'_> {
                 constructor: false,
             };
             let raises = installed.iter().any(|o| Has(&o.ext, "RaisesException"));
-            let receiver = if is_static { "globalThis" } else { "this" };
             let op_q = Quote(op_name);
+            // A static operation has no platform object receiver: it crosses
+            // as `__idlStatic` with its interface and name (Blink installs
+            // it on the interface object's template).
+            let callee = if is_static {
+                format!("globalThis, '__idlStatic', {q}, {op_q}")
+            } else {
+                format!("this, {op_q}")
+            };
             let call = |wire: &str| {
-                let call = format!("invoke({receiver}, {op_q}{wire})");
+                let call = format!("invoke({callee}{wire})");
                 if raises {
                     format!("return idlRaise({call});")
                 } else {
@@ -380,6 +387,24 @@ impl Emitter<'_> {
             let c = format!("c{index}");
             let prefix = format!("{}parameter {}", site.Prefix(), index + 1);
             match self.WireOf(argument) {
+                Wire::Sequence => {
+                    assert!(
+                        index + 1 == o.args.len(),
+                        "webidl_codegen: {}: a sequence argument crosses only last",
+                        site.Prefix()
+                    );
+                    let item = match self.Unalias(&argument.ty.ty) {
+                        IdlType::Sequence(item) | IdlType::FrozenArray(item) => item,
+                        other => panic!("webidl_codegen: {other:?} is not a sequence"),
+                    };
+                    let (inner, value) = self.ConvertJS(item, &[], "v", &prefix, site);
+                    let _ = writeln!(
+                        statements,
+                        "    const {c} = idlSequence({a}, v => {{\n{inner}    return {value}; }}, {});",
+                        Quote(&format!("{prefix} cannot be converted to a sequence."))
+                    );
+                    let _ = write!(wire, ", ...{c}");
+                }
                 Wire::Variadic => {
                     let (inner, value) = self.ConvertJS(&argument.ty.ty, &argument.ty.ext, "v", &prefix, site);
                     let _ = writeln!(

@@ -681,6 +681,16 @@ function idlObject(value, message) {
   return value;
 }
 function idlThrow(message) { throw new attributeTypeError(message); }
+// Web IDL 3.2.27 sequence<T>: iterate the object's @@iterator and convert
+// each value. The converted values cross as the remaining host arguments.
+function idlSequence(value, convert, message) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) throw new attributeTypeError(message);
+  const method = value[Symbol.iterator];
+  if (typeof method !== 'function') throw new attributeTypeError(message);
+  const iterator = method.call(value), result = [];
+  for (let step = iterator.next(); !step.done; step = iterator.next()) result.push(convert(step.value));
+  return result;
+}
 Object.defineProperty(ProcessingInstruction.prototype, 'sheet', {configurable:true, enumerable:true,
   get() { requireInterface(this, 'ProcessingInstruction'); return null; }});
 nativeAttribute(ShadowRoot, 'innerHTML', nullToEmptyString, {reactions:true});
@@ -916,73 +926,11 @@ HTMLFormElement.prototype.requestSubmit=function(submitter=null){
   invoke(this,'requestSubmit',submitter);
 };
 HTMLFormElement.prototype.submit=function(){invoke(this,'submit');};
-// The native Window factory owns policy callbacks and immutable TrustedHTML.
-// Prototype inheritance alone never supplies a Trusted Types brand.
+// The Trusted Types interfaces are generated (webapi_fetch, `fetch` marker).
+// execCommand's union conversion keeps this DOMString helper.
 function trustedTypesString(value) {
   if (typeof value === 'symbol') throw new attributeTypeError('Cannot convert a Symbol value to a string');
   return attributeString(value);
-}
-class TrustedHTML {
-  constructor() { throw new attributeTypeError('Illegal constructor'); }
-  toString() { return invoke(this, '__trustedTypesHTMLString'); }
-  toJSON() { return invoke(this, '__trustedTypesHTMLString'); }
-}
-class TrustedScript {
-  constructor() { throw new attributeTypeError('Illegal constructor'); }
-  toString() { return invoke(this, '__trustedTypesScriptString'); }
-  toJSON() { return invoke(this, '__trustedTypesScriptString'); }
-}
-class TrustedScriptURL {
-  constructor() { throw new attributeTypeError('Illegal constructor'); }
-  toString() { return invoke(this, '__trustedTypesScriptURLString'); }
-  toJSON() { return invoke(this, '__trustedTypesScriptURLString'); }
-}
-class TrustedTypePolicy {
-  constructor() { throw new attributeTypeError('Illegal constructor'); }
-  get name() { return invoke(this, '__trustedTypesPolicyName'); }
-  createHTML(input, ...args) {
-    invoke(this, '__trustedTypesPolicyName');
-    if (!arguments.length) throw new attributeTypeError('1 argument required');
-    return invoke(this, '__trustedTypesCreateHTML', trustedTypesString(input), ...args);
-  }
-  createScript(input, ...args) {
-    invoke(this, '__trustedTypesPolicyName');
-    if (!arguments.length) throw new attributeTypeError('1 argument required');
-    return invoke(this, '__trustedTypesCreateScript', trustedTypesString(input), ...args);
-  }
-  createScriptURL(input, ...args) {
-    invoke(this, '__trustedTypesPolicyName');
-    if (!arguments.length) throw new attributeTypeError('1 argument required');
-    return invoke(this, '__trustedTypesCreateScriptURL', trustedTypesString(input), ...args);
-  }
-}
-class TrustedTypePolicyFactory {
-  constructor() { throw new attributeTypeError('Illegal constructor'); }
-  createPolicy(name, options = {}) {
-    invoke(this, '__trustedTypesFactoryBrand');
-    if (!arguments.length) throw new attributeTypeError('1 argument required');
-    name = trustedTypesString(name);
-    if (options == null) options = {};
-    if (typeof options !== 'object' && typeof options !== 'function') throw new attributeTypeError('Policy options require a dictionary');
-    const createHTML = options.createHTML;
-    const createScript = options.createScript;
-    const createScriptURL = options.createScriptURL;
-    if (createHTML !== undefined && typeof createHTML !== 'function') throw new attributeTypeError('createHTML is not a callback');
-    if (createScript !== undefined && typeof createScript !== 'function') throw new attributeTypeError('createScript is not a callback');
-    if (createScriptURL !== undefined && typeof createScriptURL !== 'function') throw new attributeTypeError('createScriptURL is not a callback');
-    return invoke(this, '__trustedTypesCreatePolicy', name, createHTML, createScript, createScriptURL);
-  }
-  isHTML(value) { invoke(this, '__trustedTypesFactoryBrand'); if(!arguments.length)throw new attributeTypeError('1 argument required'); return invoke(globalThis, '__trustedTypesIsHTML', value); }
-  isScript(value) { invoke(this, '__trustedTypesFactoryBrand'); if(!arguments.length)throw new attributeTypeError('1 argument required'); return invoke(globalThis, '__trustedTypesIsScript', value); }
-  isScriptURL(value) { invoke(this, '__trustedTypesFactoryBrand'); if(!arguments.length)throw new attributeTypeError('1 argument required'); return invoke(globalThis, '__trustedTypesIsScriptURL', value); }
-  get emptyHTML() { return invoke(this, '__trustedTypesEmptyHTML'); }
-  get emptyScript() { return invoke(this, '__trustedTypesEmptyScript'); }
-  get defaultPolicy() { return invoke(this, '__trustedTypesDefaultPolicy'); }
-}
-for (const [name, constructor] of [['TrustedHTML',TrustedHTML],['TrustedScript',TrustedScript],['TrustedScriptURL',TrustedScriptURL],['TrustedTypePolicy',TrustedTypePolicy],['TrustedTypePolicyFactory',TrustedTypePolicyFactory]]) {
-  install(name, constructor.prototype);
-  Object.defineProperty(constructor.prototype, Symbol.toStringTag, {value:name, configurable:true});
-  Object.defineProperty(globalThis, name, {value:constructor, writable:true, configurable:true});
 }
 Object.defineProperty(globalThis, 'trustedTypes', {get() { return invoke(document, '__trustedTypesFactory'); }, enumerable:true, configurable:true});
 function documentEditorCommand(document, member, command, value) {

@@ -1,0 +1,17 @@
+// Copyright 2018 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied verbatim from Chromium third_party/blink/renderer/
+// core/dom/abort_controller.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+
+// https://dom.spec.whatwg.org/#interface-abortcontroller
+
+[
+    Exposed=(Window,Worker,ShadowRealm) // TODO(crbug.com/41480387): This should be Exposed=*
+] interface AbortController {
+    [CallWith=ScriptState, Measure] constructor();
+    [SameObject] readonly attribute AbortSignal signal;
+
+    [CallWith=ScriptState] undefined abort(optional any reason);
+};

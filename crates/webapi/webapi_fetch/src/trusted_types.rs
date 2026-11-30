@@ -3,7 +3,15 @@
 //! trusted_type_policy_factory.cc createPolicy; trusted_types_util.cc:195-207,
 //! 217-293,384-450,917-924. Native brands and policy maps retain their original
 //! Window/ScriptState owner; Document's compiled CSP decides permission/reporting.
+//! The interfaces are bound by the generated `*Impl` traits (idl/trusted_*.idl)
+//! over `TrustedTypesBinding`.
+use crate::idl::{
+    TrustedHTMLImpl, TrustedScriptImpl, TrustedScriptURLImpl, TrustedTypePolicyFactoryImpl,
+    TrustedTypePolicyImpl, TrustedTypePolicyOptions,
+};
 use crate::script_value::{host, value};
+use javascript::javascript_runtime::JavaScriptFunction;
+use webapi_bindings::idl::{DOMString, FromHostResult, IDLException, IDLResult};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 #[allow(unused_imports)]
 use foundation::content_security_policy::{CSPRequestPolicy, CSPSourceLocation, CSPWorld};
@@ -331,7 +339,10 @@ impl TrustedTypesState {
             ))
         }
     }
-    /// Run one `__trustedTypes*` host operation.
+    /// The `__trustedTypesFactory` (LocalDOMWindow::trustedTypes, the
+    /// `trustedTypes` global's getter) and `__trustedTypesIsHTML`
+    /// (Document.execCommand's union test) host operations. The interfaces
+    /// themselves are generated (`TrustedTypesBinding`).
     pub fn Invoke(
         &self,
         store: &dyn FetchBindingsHost,
@@ -346,228 +357,249 @@ impl TrustedTypesState {
                 "Illegal Trusted Types invocation",
             )
         };
-        if member == "__trustedTypesFactory" {
-            if store.IsContextDestroyed() {
-                return error();
-            }
-            let Some(document) = store.Document() else {
-                return error();
-            };
-            if receiver != document.borrow().GetDocument().RootHandle().Id() {
-                return error();
-            }
-            return HostResult {
-                value: trusted_value(store, self.Factory(store, runtime.CallbackContext().WorldId())),
-                ..Default::default()
-            };
-        }
-        if matches!(
-            member,
-            "__trustedTypesIsHTML" | "__trustedTypesIsScript" | "__trustedTypesIsScriptURL"
-        ) {
-            return HostResult {
-                value: HostValue::Boolean(args.first().is_some_and(|value| {
-                    match member {
-                        "__trustedTypesIsHTML" => {
-                            NativeFromValue::<NativeTrustedHTML>(store, value).is_some()
-                        }
-                        "__trustedTypesIsScript" => {
-                            NativeFromValue::<NativeTrustedScript>(store, value).is_some()
-                        }
-                        _ => NativeFromValue::<NativeTrustedScriptURL>(store, value).is_some(),
-                    }
-                })),
-                ..Default::default()
-            };
-        }
-        if matches!(
-            member,
-            "__trustedTypesHTMLString"
-                | "__trustedTypesScriptString"
-                | "__trustedTypesScriptURLString"
-        ) {
-            let value = HostValue::Object(HostObjectRef { id: receiver });
-            let output = match member {
-                "__trustedTypesHTMLString" => NativeFromValue::<NativeTrustedHTML>(store, &value)
-                    .map(|value| value.0.clone()),
-                "__trustedTypesScriptString" => {
-                    NativeFromValue::<NativeTrustedScript>(store, &value)
-                        .map(|value| value.0.clone())
-                }
-                _ => NativeFromValue::<NativeTrustedScriptURL>(store, &value)
-                    .map(|value| value.0.clone()),
-            };
-            let Some(output) = output else {
-                return error();
-            };
-            return HostResult {
-                value: HostValue::String16(output),
-                ..Default::default()
-            };
-        }
-        if store.IsContextDestroyed() {
-            return error();
-        }
-        if matches!(
-            member,
-            "__trustedTypesPolicyName"
-                | "__trustedTypesCreateHTML"
-                | "__trustedTypesCreateScript"
-                | "__trustedTypesCreateScriptURL"
-        ) {
-            let Some(policy) = NativeFromValue::<NativeTrustedTypePolicy>(
-                store,
-                &HostValue::Object(HostObjectRef { id: receiver }),
-            ) else {
-                return error();
-            };
-            if member == "__trustedTypesPolicyName" {
-                return HostResult {
-                    value: HostValue::String16(policy.name.clone()),
-                    ..Default::default()
-                };
-            }
-            let input = match string(runtime, args.first().unwrap_or(&HostValue::default())) {
-                Ok(input) => input,
-                Err(error) => return error,
-            };
-            let kind = match member {
-                "__trustedTypesCreateHTML" => TrustedTypeKind::Html,
-                "__trustedTypesCreateScript" => TrustedTypeKind::Script,
-                _ => TrustedTypeKind::ScriptUrl,
-            };
-            return match invoke_policy(
-                &policy,
-                kind,
-                input,
-                args.get(1..).unwrap_or_default(),
-                runtime,
-            ) {
-                Ok(output) => {
-                    let output = output.unwrap_or_else(|| Rc::from([]));
-                    let native: Rc<dyn ScriptNativeObject> = match kind {
-                        TrustedTypeKind::Html => Rc::new(NativeTrustedHTML(output)),
-                        TrustedTypeKind::Script => Rc::new(NativeTrustedScript(output)),
-                        TrustedTypeKind::ScriptUrl => Rc::new(NativeTrustedScriptURL(output)),
-                    };
-                    HostResult {
-                        value: trusted_value(store, native),
-                        ..Default::default()
-                    }
-                }
-                Err(error) => error,
-            };
-        }
-        let Some(factory) = NativeFromValue::<NativeTrustedTypeFactory>(
-            store,
-            &HostValue::Object(HostObjectRef { id: receiver }),
-        ) else {
-            return error();
-        };
         match member {
-            "__trustedTypesFactoryBrand" => HostResult::default(),
-            "__trustedTypesEmptyHTML" => HostResult {
-                value: trusted_value(store, factory.empty_html.clone()),
-                ..Default::default()
-            },
-            "__trustedTypesEmptyScript" => HostResult {
-                value: trusted_value(store, factory.empty_script.clone()),
-                ..Default::default()
-            },
-            "__trustedTypesDefaultPolicy" => HostResult {
-                value: factory
-                    .policies
-                    .borrow()
-                    .get(&"default".encode_utf16().collect::<Vec<_>>())
-                    .cloned()
-                    .map_or(HostValue::Null(JavaScriptNull), |policy| {
-                        trusted_value(store, policy)
-                    }),
-                ..Default::default()
-            },
-            "__trustedTypesCreatePolicy" => {
-                let name = match string(runtime, args.first().unwrap_or(&HostValue::default())) {
-                    Ok(name) => name,
-                    Err(error) => return error,
-                };
-                let mut callback = |index: usize, name: &'static str| {
-                    let callback = args.get(index).cloned().unwrap_or_default();
-                    if runtime.IsUndefined(&callback) {
-                        Ok(None)
-                    } else if runtime.IsCallable(&callback) {
-                        Ok(Some(value(callback)))
-                    } else {
-                        Err(HostResult::Failure(
-                            JavaScriptExceptionKind::kTypeError,
-                            name,
-                        ))
-                    }
-                };
-                let create_html = match callback(1, "createHTML is not a callback") {
-                    Ok(callback) => callback,
-                    Err(error) => return error,
-                };
-                let create_script = match callback(2, "createScript is not a callback") {
-                    Ok(callback) => callback,
-                    Err(error) => return error,
-                };
-                let create_script_url = match callback(3, "createScriptURL is not a callback") {
-                    Ok(callback) => callback,
-                    Err(error) => return error,
-                };
+            "__trustedTypesFactory" => {
+                if store.IsContextDestroyed() {
+                    return error();
+                }
                 let Some(document) = store.Document() else {
                     return error();
                 };
-                let policy_owner = document.borrow().GetDocument().ContentSecurityPolicy();
-                document
-                    .borrow()
-                    .GetDocument()
-                    .CountUse(dom::use_counter::WebFeature::kTrustedTypesCreatePolicy);
-                if name.is_empty() {
-                    document.borrow().GetDocument().CountUse(
-                        dom::use_counter::WebFeature::kTrustedTypesCreatePolicyWithEmptyName,
-                    );
+                if receiver != document.borrow().GetDocument().RootHandle().Id() {
+                    return error();
                 }
-                let duplicate = factory.policies.borrow().contains_key(name.as_ref());
-                let (allowed, details) = policy_owner.AllowTrustedTypePolicy(
-                    &name,
-                    duplicate,
-                    world(factory.world),
-                    location(runtime),
-                );
-                if !allowed
-                    || duplicate && name.as_ref() == "default".encode_utf16().collect::<Vec<_>>()
-                {
-                    let message = if duplicate && name.as_ref() == "default".encode_utf16().collect::<Vec<_>>() || details == dom::content_security_policy::TrustedTypePolicyDetails::DisallowedDuplicateName { format!("Policy with name \"{}\" already exists.", String::from_utf16_lossy(&name)) } else { format!("Policy \"{}\" disallowed.", String::from_utf16_lossy(&name)) };
-                    return HostResult::Failure(JavaScriptExceptionKind::kTypeError, &message);
-                }
-                let policy = Rc::new(NativeTrustedTypePolicy {
-                    name: name.clone(),
-                    create_html,
-                    create_script,
-                    create_script_url,
-                });
-                document
-                    .borrow()
-                    .GetDocument()
-                    .CountUse(dom::use_counter::WebFeature::kTrustedTypesPolicyCreated);
-                if name.as_ref() == "default".encode_utf16().collect::<Vec<_>>() {
-                    document
-                        .borrow()
-                        .GetDocument()
-                        .CountUse(dom::use_counter::WebFeature::kTrustedTypesDefaultPolicyCreated);
-                }
-                factory
-                    .policies
-                    .borrow_mut()
-                    .insert(name.to_vec(), policy.clone());
-                store.Trace(factory);
                 HostResult {
-                    value: trusted_value(store, policy),
+                    value: trusted_value(
+                        store,
+                        self.Factory(store, runtime.CallbackContext().WorldId()),
+                    ),
                     ..Default::default()
                 }
             }
+            "__trustedTypesIsHTML" => HostResult {
+                value: HostValue::Boolean(args.first().is_some_and(|value| {
+                    NativeFromValue::<NativeTrustedHTML>(store, value).is_some()
+                })),
+                ..Default::default()
+            },
             _ => error(),
         }
+    }
+}
+
+/// An exception a native helper answered with a host result (a TypeError,
+/// or the author exception a policy callback threw) as the IDL exception.
+fn Thrown(result: HostResult) -> IDLException {
+    match FromHostResult(result) {
+        Err(exception) => exception,
+        Ok(_) => IDLException::TypeError("Illegal Trusted Types invocation".into()),
+    }
+}
+
+fn Illegal() -> IDLException {
+    IDLException::TypeError("Illegal invocation".into())
+}
+
+/// The receiver of one generated Trusted Types member (trusted_html.idl,
+/// trusted_script.idl, trusted_script_url.idl, trusted_type_policy.idl,
+/// trusted_type_policy_factory.idl): wrapper `receiver` of the Window's
+/// store, with the script runtime policy callbacks run in.
+pub struct TrustedTypesBinding<'a> {
+    pub state: &'a TrustedTypesState,
+    pub store: &'a dyn FetchBindingsHost,
+    pub runtime: &'a mut dyn JavaScriptHostRuntime,
+    pub receiver: u64,
+}
+
+impl TrustedTypesBinding<'_> {
+    fn Native<T: Any>(&self) -> IDLResult<Rc<T>> {
+        NativeFromValue::<T>(self.store, &HostValue::Object(HostObjectRef { id: self.receiver }))
+            .ok_or_else(Illegal)
+    }
+    fn Wrap(&self, native: Rc<dyn ScriptNativeObject>) -> HostObjectRef {
+        self.store.Trace(native.clone());
+        HostObjectRef {
+            id: self.store.EnsureObject(native),
+        }
+    }
+    /// TrustedTypePolicy::CreateHTML / CreateScript / CreateScriptURL
+    /// (trusted_type_policy.cc): run the policy's callback, then wrap its
+    /// result (an empty string for null / undefined).
+    fn Create(
+        &mut self,
+        kind: TrustedTypeKind,
+        input: DOMString,
+        args: Vec<HostValue>,
+    ) -> IDLResult<HostObjectRef> {
+        if self.store.IsContextDestroyed() {
+            return Err(Illegal());
+        }
+        let policy = self.Native::<NativeTrustedTypePolicy>()?;
+        let input: Rc<[u16]> = input.ToUnits().into();
+        let output = invoke_policy(&policy, kind, input, &args, self.runtime)
+            .map_err(Thrown)?
+            .unwrap_or_else(|| Rc::from([]));
+        let native: Rc<dyn ScriptNativeObject> = match kind {
+            TrustedTypeKind::Html => Rc::new(NativeTrustedHTML(output)),
+            TrustedTypeKind::Script => Rc::new(NativeTrustedScript(output)),
+            TrustedTypeKind::ScriptUrl => Rc::new(NativeTrustedScriptURL(output)),
+        };
+        Ok(self.Wrap(native))
+    }
+    fn Factory(&self) -> IDLResult<Rc<NativeTrustedTypeFactory>> {
+        if self.store.IsContextDestroyed() {
+            return Err(Illegal());
+        }
+        self.Native::<NativeTrustedTypeFactory>()
+    }
+}
+
+impl TrustedHTMLImpl for TrustedTypesBinding<'_> {
+    fn stringifier(&mut self) -> IDLResult<DOMString> {
+        Ok(DOMString::Units(self.Native::<NativeTrustedHTML>()?.0.clone()))
+    }
+    fn toJSON(&mut self) -> IDLResult<DOMString> {
+        TrustedHTMLImpl::stringifier(self)
+    }
+}
+
+impl TrustedScriptImpl for TrustedTypesBinding<'_> {
+    fn stringifier(&mut self) -> IDLResult<DOMString> {
+        Ok(DOMString::Units(self.Native::<NativeTrustedScript>()?.0.clone()))
+    }
+    fn toJSON(&mut self) -> IDLResult<DOMString> {
+        TrustedScriptImpl::stringifier(self)
+    }
+}
+
+impl TrustedScriptURLImpl for TrustedTypesBinding<'_> {
+    fn stringifier(&mut self) -> IDLResult<DOMString> {
+        Ok(DOMString::Units(self.Native::<NativeTrustedScriptURL>()?.0.clone()))
+    }
+    fn toJSON(&mut self) -> IDLResult<DOMString> {
+        TrustedScriptURLImpl::stringifier(self)
+    }
+}
+
+impl TrustedTypePolicyImpl for TrustedTypesBinding<'_> {
+    fn name(&self) -> IDLResult<DOMString> {
+        if self.store.IsContextDestroyed() {
+            return Err(Illegal());
+        }
+        Ok(DOMString::Units(self.Native::<NativeTrustedTypePolicy>()?.name.clone()))
+    }
+    fn createHTML(&mut self, input: DOMString, args: Vec<HostValue>) -> IDLResult<HostObjectRef> {
+        self.Create(TrustedTypeKind::Html, input, args)
+    }
+    fn createScript(&mut self, input: DOMString, args: Vec<HostValue>) -> IDLResult<HostObjectRef> {
+        self.Create(TrustedTypeKind::Script, input, args)
+    }
+    fn createScriptURL(
+        &mut self,
+        input: DOMString,
+        args: Vec<HostValue>,
+    ) -> IDLResult<HostObjectRef> {
+        self.Create(TrustedTypeKind::ScriptUrl, input, args)
+    }
+}
+
+impl TrustedTypePolicyFactoryImpl for TrustedTypesBinding<'_> {
+    /// TrustedTypePolicyFactory::createPolicy (trusted_type_policy_factory.cc):
+    /// the Document's CSP decides whether the name is allowed.
+    fn createPolicy(
+        &mut self,
+        policyName: DOMString,
+        policyOptions: Option<TrustedTypePolicyOptions>,
+    ) -> IDLResult<HostObjectRef> {
+        let factory = self.Factory()?;
+        let name: Rc<[u16]> = policyName.ToUnits().into();
+        let (create_html, create_script, create_script_url) = match policyOptions {
+            Some(options) => (options.createHTML, options.createScript, options.createScriptURL),
+            None => (None, None, None),
+        };
+        let callback = |callback: Option<JavaScriptFunction>| {
+            callback.map(|callback| value(HostValue::JavaScriptFunction(callback)))
+        };
+        let Some(document) = self.store.Document() else {
+            return Err(Illegal());
+        };
+        let policy_owner = document.borrow().GetDocument().ContentSecurityPolicy();
+        document
+            .borrow()
+            .GetDocument()
+            .CountUse(dom::use_counter::WebFeature::kTrustedTypesCreatePolicy);
+        if name.is_empty() {
+            document.borrow().GetDocument().CountUse(
+                dom::use_counter::WebFeature::kTrustedTypesCreatePolicyWithEmptyName,
+            );
+        }
+        let default_name: Vec<u16> = "default".encode_utf16().collect();
+        let duplicate = factory.policies.borrow().contains_key(name.as_ref());
+        let (allowed, details) = policy_owner.AllowTrustedTypePolicy(
+            &name,
+            duplicate,
+            world(factory.world),
+            location(self.runtime),
+        );
+        let default_duplicate = duplicate && name.as_ref() == default_name.as_slice();
+        if !allowed || default_duplicate {
+            let message = if default_duplicate
+                || details == dom::content_security_policy::TrustedTypePolicyDetails::DisallowedDuplicateName
+            {
+                format!(
+                    "Policy with name \"{}\" already exists.",
+                    String::from_utf16_lossy(&name)
+                )
+            } else {
+                format!("Policy \"{}\" disallowed.", String::from_utf16_lossy(&name))
+            };
+            return Err(IDLException::TypeError(message));
+        }
+        let policy = Rc::new(NativeTrustedTypePolicy {
+            name: name.clone(),
+            create_html: callback(create_html),
+            create_script: callback(create_script),
+            create_script_url: callback(create_script_url),
+        });
+        document
+            .borrow()
+            .GetDocument()
+            .CountUse(dom::use_counter::WebFeature::kTrustedTypesPolicyCreated);
+        if name.as_ref() == default_name.as_slice() {
+            document
+                .borrow()
+                .GetDocument()
+                .CountUse(dom::use_counter::WebFeature::kTrustedTypesDefaultPolicyCreated);
+        }
+        factory
+            .policies
+            .borrow_mut()
+            .insert(name.to_vec(), policy.clone());
+        self.store.Trace(factory);
+        Ok(self.Wrap(policy))
+    }
+    fn isHTML(&mut self, checkedObject: HostValue) -> IDLResult<bool> {
+        Ok(NativeFromValue::<NativeTrustedHTML>(self.store, &checkedObject).is_some())
+    }
+    fn isScript(&mut self, checkedObject: HostValue) -> IDLResult<bool> {
+        Ok(NativeFromValue::<NativeTrustedScript>(self.store, &checkedObject).is_some())
+    }
+    fn isScriptURL(&mut self, checkedObject: HostValue) -> IDLResult<bool> {
+        Ok(NativeFromValue::<NativeTrustedScriptURL>(self.store, &checkedObject).is_some())
+    }
+    fn emptyHTML(&self) -> IDLResult<HostObjectRef> {
+        Ok(self.Wrap(self.Factory()?.empty_html.clone()))
+    }
+    fn emptyScript(&self) -> IDLResult<HostObjectRef> {
+        Ok(self.Wrap(self.Factory()?.empty_script.clone()))
+    }
+    fn defaultPolicy(&self) -> IDLResult<Option<HostObjectRef>> {
+        let policy = self
+            .Factory()?
+            .policies
+            .borrow()
+            .get(&"default".encode_utf16().collect::<Vec<_>>())
+            .cloned();
+        Ok(policy.map(|policy| self.Wrap(policy)))
     }
 }

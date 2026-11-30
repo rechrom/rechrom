@@ -47,6 +47,33 @@ pub enum IDLException {
     /// implementation yet; the dispatch answers "unhandled" so the caller's
     /// existing fallback (or its "not implemented" TypeError) stays in place.
     NotImplemented,
+    /// An exception script already threw while the implementation ran it
+    /// (an author callback's exception), or a script value the
+    /// implementation throws as is (AbortSignal::throwIfAborted's reason):
+    /// Blink's ExceptionState rethrowing the V8 exception.
+    Script(ScriptException),
+}
+
+/// The thrown script value or engine exception of `IDLException::Script`.
+#[derive(Clone)]
+pub struct ScriptException {
+    pub thrown: Option<HostValue>,
+    pub exception: Option<javascript::javascript_runtime::JavaScriptException>,
+}
+
+impl std::fmt::Debug for ScriptException {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScriptException")
+            .field("exception", &self.exception)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Script exceptions carry engine values without identity comparison.
+impl PartialEq for ScriptException {
+    fn eq(&self, _: &Self) -> bool {
+        false
+    }
 }
 
 impl IDLException {
@@ -72,6 +99,11 @@ impl IDLException {
                 crate::dom_exception::DOMExceptionRecord(&name, &message)
             }
             Self::NotImplemented => crate::host_result::unhandled(),
+            Self::Script(ScriptException { thrown, exception }) => HostResult {
+                thrown,
+                exception,
+                ..Default::default()
+            },
         }
     }
 }
@@ -86,10 +118,20 @@ pub fn FromHostResult(result: HostResult) -> IDLResult<HostValue> {
     if !result.handled {
         return Err(IDLException::NotImplemented);
     }
+    if result.thrown.is_some() {
+        return Err(IDLException::Script(ScriptException {
+            thrown: result.thrown,
+            exception: result.exception,
+        }));
+    }
     if let Some(exception) = result.exception {
         return Err(match exception.kind {
             JavaScriptExceptionKind::kRangeError => IDLException::RangeError(exception.message),
-            _ => IDLException::TypeError(exception.message),
+            JavaScriptExceptionKind::kTypeError => IDLException::TypeError(exception.message),
+            _ => IDLException::Script(ScriptException {
+                thrown: None,
+                exception: Some(exception),
+            }),
         });
     }
     if let HostValue::Record(fields) = &result.value {
