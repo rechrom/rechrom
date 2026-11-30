@@ -78,6 +78,23 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   on `javascript` (and the `url` crate). Helpers that read DOM, host-graph or
   event state (the DOMException native record, collections' wrapper
   identity) stay in the facade, which shares them across areas.
+- `webidl_codegen` (wave B0): the WebIDL generator (Blink
+  bindings/scripts/bind_gen), a build-dependency of area crates with an
+  `idl/` directory of Chromium's pinned `.idl` files. Their build.rs calls
+  `webidl_codegen::GenerateForCrate`, which parses the files with `weedle2`,
+  merges partials and mixins, fails on any unknown extended attribute and
+  writes `$OUT_DIR/webidl.rs` (included by the area's `idl` module): per
+  interface a `<Name>Impl` trait, `Dispatch<Name>(imp, operation, member,
+  arguments) -> Option<HostResult>` and a `<Name>_INTERFACE` registration
+  entry; per dictionary a struct with reader and writer; per enum a Rust
+  enum. The runtime half is `webapi_bindings::idl` (IDL value conversion,
+  `IDLException`, `IDLRegistry`). The bootstrap wrapper still runs the
+  ECMAScript conversions and brand checks; the dispatch converts the
+  resulting primitives. First interface: `webapi_dom`'s CharacterData
+  (`data`, `length`, `substringData`; the facade's `get` / `set` / `call`
+  route registered members through `DispatchGeneratedMember`). The partial
+  mutators (appendData / insertData / deleteData / replaceData) answer
+  NotImplemented until the DOM has a partial-replace mutation.
 - `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on
   the existing host-call glue. `location` (Location attributes,
   Location::SetLocation, History's same-origin URL update), `navigator`
