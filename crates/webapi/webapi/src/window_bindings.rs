@@ -41,14 +41,8 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "location",
     "navigator",
     "screen",
-    "innerWidth",
-    "innerHeight",
-    "outerWidth",
-    "outerHeight",
-    "devicePixelRatio",
     "structuredClone",
     "reportError",
-    "queueMicrotask",
     "__queueTask",
     "__request",
     "__requestSync",
@@ -59,12 +53,6 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "__bindEventTiming",
     "__randomHex",
     "__mediaQueryMatches",
-    "setTimeout",
-    "setInterval",
-    "clearTimeout",
-    "clearInterval",
-    "requestAnimationFrame",
-    "cancelAnimationFrame",
     "__performanceNow",
     "__performanceTimeOrigin",
     "__performanceTiming",
@@ -257,7 +245,7 @@ impl WindowJavaScriptBindings {
             // static operations (AbortSignal.abort / timeout / any), belong
             // to the Window's own wrapper store like its `__abort*` members.
             "__idlConstruct" => {
-                matches!(arguments.first(), Some(HostValue::String(interface)) if interface == "EventTarget" || interface == "AbortController")
+                matches!(arguments.first(), Some(HostValue::String(interface)) if interface == "EventTarget" || interface == "AbortController" || interface == "Headers")
             }
             "__idlStatic" => true,
             "__domHasInterface" => arguments
@@ -462,6 +450,94 @@ impl WindowJavaScriptBindings {
         )
     }
 
+    /// A generated member call of the realm global's Window interface
+    /// (window.idl is [Global]; `webapi_window::bindings::DispatchWindow`):
+    /// a native getter (`__domAttributeGetter` with interface `Window`) or
+    /// an operation (`__domInvoke` with a Window member name), whose
+    /// receiver is the global object (or undefined / null, which select it).
+    fn WindowGlobalCall<'c>(
+        call: &'c HostCall<'_>,
+    ) -> Option<(webapi_bindings::idl::IDLOperation, &'c str, &'c [HostValue])> {
+        use webapi_bindings::idl::IDLOperation;
+        if call.receiver != 0
+            || call.operation != HostOperation::kCall
+            || call.symbol != HostSymbol::kNone
+        {
+            return None;
+        }
+        let global = |value: &HostValue| {
+            matches!(
+                value,
+                HostValue::Object(HostObjectRef { id: 0 })
+                    | HostValue::Undefined(_)
+                    | HostValue::Null(_)
+            )
+        };
+        match (call.member, call.arguments) {
+            ("__domAttributeGetter", [receiver, HostValue::String(interface), HostValue::String(member), ..])
+                if interface == "Window" && global(receiver) =>
+            {
+                Some((IDLOperation::Get, member.as_str(), &[]))
+            }
+            ("__domInvoke", [HostValue::Object(HostObjectRef { id: 0 }), HostValue::String(member), rest @ ..])
+                if !member.starts_with("__")
+                    && webapi_window::bindings::IsWindowGlobalMember(member) =>
+            {
+                Some((IDLOperation::Call, member.as_str(), rest))
+            }
+            _ => None,
+        }
+    }
+
+    /// Run a generated Window member (`WindowGlobalCall`) over this
+    /// Window's viewport, timers and animation frame callbacks. `None` when
+    /// the member is not bound natively.
+    fn DispatchWindowGlobal<'r>(
+        &mut self,
+        call: &HostCall<'_>,
+        runtime: Option<&mut (dyn JavaScriptHostRuntime + 'r)>,
+    ) -> Option<HostResult> {
+        let (operation, member, arguments) = Self::WindowGlobalCall(call)?;
+        // CSSOM View's scroll offsets: the DOM bindings' viewport scroll
+        // door (`dom_bindings::viewport_scroll`).
+        let dom = self.dom.clone();
+        let mut scroll_offset = move |axis_x: bool| -> f64 {
+            let arguments = [
+                HostValue::Object(HostObjectRef { id: 0 }),
+                HostValue::String("viewportScrollOffset".into()),
+                HostValue::String(if axis_x { "x" } else { "y" }.into()),
+            ];
+            match dom
+                .borrow_mut()
+                .Invoke(&HostCall {
+                    receiver: 0,
+                    operation: HostOperation::kCall,
+                    member: "__domInvoke",
+                    symbol: HostSymbol::kNone,
+                    arguments: &arguments,
+                })
+                .value
+            {
+                HostValue::Number(offset) => offset,
+                _ => 0.0,
+            }
+        };
+        let runtime = runtime.filter(|_| {
+            self.bound_realm
+                .as_ref()
+                .is_some_and(|realm| realm.IsValid())
+        });
+        let mut binding = webapi_window::bindings::WindowGlobalBinding {
+            viewport: &self.viewport,
+            timers: &mut self.timers,
+            animation: &mut self.animation,
+            next_id: &mut self.next_timer,
+            scroll_offset: &mut scroll_offset,
+            runtime,
+        };
+        webapi_window::bindings::DispatchWindow(&mut binding, operation, member, arguments)
+    }
+
     /// The Window-owned object a generated getter, setter or operation call
     /// names as its receiver (`DispatchWindowObject`'s calls).
     fn DispatchWindowObjectReceiver(&self, call: &HostCall<'_>) -> Option<HostObjectId> {
@@ -543,6 +619,11 @@ impl WindowJavaScriptBindings {
                 navigator(navigation);
             }
             return operation.result;
+        }
+        if Self::WindowGlobalCall(call).is_some() {
+            if let Some(result) = self.DispatchWindowGlobal(call, runtime.as_deref_mut()) {
+                return result;
+            }
         }
         let receiver = call.receiver;
         let name = call.member;
@@ -807,25 +888,6 @@ impl WindowJavaScriptBindings {
                 return number(id as f64);
             }
         }
-        if receiver == 0 && name == "queueMicrotask" {
-            if call.operation == HostOperation::kGet {
-                return method(0, name);
-            }
-            if call.operation == HostOperation::kCall {
-                let Some(callback) = function_arg(args, 0) else {
-                    return error("queueMicrotask requires a function");
-                };
-                if self
-                    .bound_realm
-                    .as_ref()
-                    .is_none_or(|realm| !realm.IsValid())
-                    || runtime.is_none()
-                {
-                    return error("queueMicrotask requires a function");
-                }
-                return runtime.as_mut().unwrap().EnqueueMicrotask(&callback);
-            }
-        }
         if receiver == 0 && name == "reportError" {
             if call.operation == HostOperation::kGet {
                 return method(0, name);
@@ -867,68 +929,9 @@ impl WindowJavaScriptBindings {
                 return HostResult::default();
             }
         }
-        if receiver == 0
-            && matches!(
-                name,
-                "setTimeout"
-                    | "setInterval"
-                    | "clearTimeout"
-                    | "clearInterval"
-                    | "requestAnimationFrame"
-                    | "cancelAnimationFrame"
-            )
-        {
-            if call.operation == HostOperation::kGet {
-                return method(0, name);
-            }
-            if call.operation == HostOperation::kCall {
-                if name.starts_with("clear") || name == "cancelAnimationFrame" {
-                    if let Some(HostValue::Number(id)) = args.first() {
-                        if *id > 0.0 {
-                            let id = *id as u64;
-                            if name == "cancelAnimationFrame" {
-                                self.animation.CancelFrameCallback(id);
-                            } else {
-                                self.timers.Remove(id);
-                            }
-                        }
-                    }
-                    return HostResult::default();
-                }
-                if name == "requestAnimationFrame" {
-                    let _trace =
-                        browser_tracing::span("javascript", "Window.RequestAnimationFrame");
-                    let Some(callback) = function_arg(args, 0) else {
-                        return error("requestAnimationFrame requires a function");
-                    };
-                    let id = self.next_timer;
-                    self.next_timer += 1;
-                    self.animation.RegisterFrameCallback(id, callback);
-                    return number(id as f64);
-                }
-                let Some(callback) = args.first().filter(|v| {
-                    matches!(v, HostValue::JavaScriptFunction(_) | HostValue::String(_))
-                }) else {
-                    return error("Timer requires a function or source text");
-                };
-                let id = self.next_timer;
-                self.next_timer += 1;
-                self.timers.Install(
-                    id,
-                    callback.clone(),
-                    args.iter().skip(2).cloned().collect(),
-                    args.get(1),
-                    name == "setInterval",
-                );
-                return number(id as f64);
-            }
-        }
         if call.operation == HostOperation::kGet {
             if receiver == 0 {
                 match name {
-                    "innerWidth" | "outerWidth" => return number(self.viewport.width),
-                    "innerHeight" | "outerHeight" => return number(self.viewport.height),
-                    "devicePixelRatio" => return number(self.viewport.scale),
                     "navigator" => return object(NAVIGATOR),
                     "screen" => return object(SCREEN),
                     "performance" => return object(PERFORMANCE),
@@ -1031,6 +1034,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         if call.receiver == 0
             && !WINDOW_GLOBAL_NAMES.contains(&call.member)
             && self.DispatchWindowObjectReceiver(call).is_none()
+            && Self::WindowGlobalCall(call).is_none()
         {
             if self.IsWindowSupplementCall(call) {
                 self.window_namespace.Upgrade()
@@ -1093,23 +1097,13 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
                 self.location_navigator.clone(),
             ));
         }
-        // Window-owned operations (performance.now(), timers and animation
-        // frames: window_performance.cc, dom_window_timers.cc,
-        // LocalDOMWindow::requestAnimationFrame) run inside invoke() itself;
-        // no DOM operation prepares a continuation for them.
+        // Window-owned operations (performance.now() and the generated
+        // [Global] Window members: window_performance.cc, dom_timer.cc,
+        // LocalDOMWindow::requestAnimationFrame, queueMicrotask) run inside
+        // invoke() itself; no DOM operation prepares a continuation for them.
         if call.symbol == HostSymbol::kNone
             && call.operation == HostOperation::kCall
-            && (call.receiver == PERFORMANCE
-                || (call.receiver == 0
-                    && matches!(
-                        call.member,
-                        "setTimeout"
-                            | "setInterval"
-                            | "clearTimeout"
-                            | "clearInterval"
-                            | "requestAnimationFrame"
-                            | "cancelAnimationFrame"
-                    )))
+            && (call.receiver == PERFORMANCE || Self::WindowGlobalCall(call).is_some())
         {
             return None;
         }
@@ -1120,21 +1114,11 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     fn GlobalNames(&self) -> Vec<String> {
         self.globals.clone()
     }
-    // window.idl / window_or_worker_global_scope.idl regular operations that
-    // invoke() answers with the same Window method for every read.
+    // universal_global_scope.idl regular operations that invoke() answers
+    // with the same Window method for every read (the bound Window members
+    // are installed by the generated bootstrap).
     fn IsGlobalOperation(&self, name: &str) -> bool {
-        matches!(
-            name,
-            "setTimeout"
-                | "setInterval"
-                | "clearTimeout"
-                | "clearInterval"
-                | "requestAnimationFrame"
-                | "cancelAnimationFrame"
-                | "queueMicrotask"
-                | "reportError"
-                | "structuredClone"
-        )
+        matches!(name, "reportError" | "structuredClone")
     }
     // window.idl `[Replaceable] readonly attribute Navigator navigator`,
     // `Screen screen` and window_performance.idl `Performance performance`:
@@ -1579,11 +1563,20 @@ mod tests {
             None,
         );
         fn register(window: &mut WindowJavaScriptBindings, member: &str, delay: f64) -> u64 {
-            let args = [HostValue::String(member.into()), HostValue::Number(delay)];
+            // The generated wrapper's call: the global receiver, the
+            // selected overload (1: a source string handler), the converted
+            // arguments.
+            let args = [
+                HostValue::Object(HostObjectRef { id: 0 }),
+                HostValue::String(member.into()),
+                HostValue::Number(1.0),
+                HostValue::String(member.into()),
+                HostValue::Number(delay),
+            ];
             let result = window.Invoke(&HostCall {
                 receiver: 0,
                 operation: HostOperation::kCall,
-                member,
+                member: "__domInvoke",
                 symbol: HostSymbol::kNone,
                 arguments: &args,
             });
@@ -1597,9 +1590,13 @@ mod tests {
             window.Invoke(&HostCall {
                 receiver: 0,
                 operation: HostOperation::kCall,
-                member,
+                member: "__domInvoke",
                 symbol: HostSymbol::kNone,
-                arguments: &[HostValue::Number(id as f64)],
+                arguments: &[
+                    HostValue::Object(HostObjectRef { id: 0 }),
+                    HostValue::String(member.into()),
+                    HostValue::Number(id as f64),
+                ],
             });
         }
         let first = register(&mut window, "setTimeout", 1000.0);

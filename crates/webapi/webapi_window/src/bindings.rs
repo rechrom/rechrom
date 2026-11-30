@@ -13,7 +13,8 @@
 //! ([`WindowObjects`]).
 
 use javascript::javascript_runtime::{HostObjectId, HostResult, HostValue};
-use webapi_bindings::idl::IDLOperation;
+use javascript::javascript_runtime::JavaScriptFunction;
+use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult};
 
 use crate::doors::LocationNavigation;
 use crate::location::{Location, LocationBinding};
@@ -119,4 +120,190 @@ pub fn Dispatch(
         )),
         _ => None,
     }
+}
+
+/// The realm global's generated Window members (window.idl is [Global]:
+/// window_or_worker_global_scope_timers.idl, universal_global_scope.idl's
+/// queueMicrotask, requestAnimationFrame and the viewport attributes of
+/// local_dom_window.cc), over the Window's own state. The facade builds one
+/// per call and lends the viewport scroll read door and, when a script is
+/// running, the runtime whose microtask queue queueMicrotask posts to.
+pub struct WindowGlobalBinding<'a, 'r> {
+    pub viewport: &'a crate::viewport::WindowViewport,
+    pub timers: &'a mut crate::timers::WindowTimers,
+    pub animation: &'a mut crate::scripted_animation::ScriptedAnimationController,
+    /// One id space for timers and animation frame callbacks.
+    pub next_id: &'a mut u64,
+    /// LocalDOMWindow::scrollX / scrollY (`true`: the x axis), read after
+    /// the Page updated style and layout.
+    pub scroll_offset: &'a mut (dyn FnMut(bool) -> f64 + 'a),
+    pub runtime: Option<&'a mut (dyn javascript::javascript_runtime::JavaScriptHostRuntime + 'r)>,
+}
+
+impl WindowGlobalBinding<'_, '_> {
+    fn NextId(&mut self) -> u64 {
+        let id = *self.next_id;
+        *self.next_id += 1;
+        id
+    }
+    /// DOMTimer::Install (dom_timer.cc): `handler` is the function or the
+    /// source string the generated overload selected.
+    fn InstallTimer(
+        &mut self,
+        handler: HostValue,
+        timeout: i32,
+        arguments: Vec<HostValue>,
+        repeating: bool,
+    ) -> i32 {
+        let id = self.NextId();
+        self.timers.Install(
+            id,
+            handler,
+            arguments,
+            Some(&HostValue::Number(timeout as f64)),
+            repeating,
+        );
+        id as i32
+    }
+    fn ClearTimer(&mut self, handle: i32) {
+        if handle > 0 {
+            self.timers.Remove(handle as u64);
+        }
+    }
+}
+
+impl crate::idl::WindowImpl for WindowGlobalBinding<'_, '_> {
+    fn innerWidth(&self) -> IDLResult<i32> {
+        Ok(self.viewport.width as i32)
+    }
+    fn innerHeight(&self) -> IDLResult<i32> {
+        Ok(self.viewport.height as i32)
+    }
+    // The embeddings inject one viewport size, which is also the outer
+    // window's.
+    fn outerWidth(&self) -> IDLResult<i32> {
+        Ok(self.viewport.width as i32)
+    }
+    fn outerHeight(&self) -> IDLResult<i32> {
+        Ok(self.viewport.height as i32)
+    }
+    fn devicePixelRatio(&self) -> IDLResult<f64> {
+        Ok(self.viewport.scale)
+    }
+    // The scroll offsets read through the scroll door (`DispatchWindow`),
+    // which the `&self` getters cannot call.
+    fn scrollX(&self) -> IDLResult<f64> {
+        Err(IDLException::NotImplemented)
+    }
+    fn scrollY(&self) -> IDLResult<f64> {
+        Err(IDLException::NotImplemented)
+    }
+    fn pageXOffset(&self) -> IDLResult<f64> {
+        Err(IDLException::NotImplemented)
+    }
+    fn pageYOffset(&self) -> IDLResult<f64> {
+        Err(IDLException::NotImplemented)
+    }
+    /// LocalDOMWindow::requestAnimationFrame ->
+    /// ScriptedAnimationController::RegisterFrameCallback.
+    fn requestAnimationFrame(&mut self, callback: JavaScriptFunction) -> IDLResult<i32> {
+        let _trace = browser_tracing::span("javascript", "Window.RequestAnimationFrame");
+        let id = self.NextId();
+        self.animation.RegisterFrameCallback(id, callback);
+        Ok(id as i32)
+    }
+    fn cancelAnimationFrame(&mut self, handle: i32) -> IDLResult<()> {
+        if handle > 0 {
+            self.animation.CancelFrameCallback(handle as u64);
+        }
+        Ok(())
+    }
+    fn setTimeout(
+        &mut self,
+        handler: JavaScriptFunction,
+        timeout: i32,
+        arguments: Vec<HostValue>,
+    ) -> IDLResult<i32> {
+        Ok(self.InstallTimer(HostValue::JavaScriptFunction(handler), timeout, arguments, false))
+    }
+    fn setTimeout_1(
+        &mut self,
+        handler: HostValue,
+        timeout: i32,
+        arguments: Vec<HostValue>,
+    ) -> IDLResult<i32> {
+        Ok(self.InstallTimer(handler, timeout, arguments, false))
+    }
+    fn clearTimeout(&mut self, handle: i32) -> IDLResult<()> {
+        self.ClearTimer(handle);
+        Ok(())
+    }
+    fn setInterval(
+        &mut self,
+        handler: JavaScriptFunction,
+        timeout: i32,
+        arguments: Vec<HostValue>,
+    ) -> IDLResult<i32> {
+        Ok(self.InstallTimer(HostValue::JavaScriptFunction(handler), timeout, arguments, true))
+    }
+    fn setInterval_1(
+        &mut self,
+        handler: HostValue,
+        timeout: i32,
+        arguments: Vec<HostValue>,
+    ) -> IDLResult<i32> {
+        Ok(self.InstallTimer(handler, timeout, arguments, true))
+    }
+    fn clearInterval(&mut self, handle: i32) -> IDLResult<()> {
+        self.ClearTimer(handle);
+        Ok(())
+    }
+    /// UniversalGlobalScope::queueMicrotask (Microtask::EnqueueMicrotask
+    /// on the current script state).
+    fn queueMicrotask(&mut self, callback: JavaScriptFunction) -> IDLResult<()> {
+        let Some(runtime) = self.runtime.as_mut() else {
+            return Err(IDLException::TypeError(
+                "Failed to execute 'queueMicrotask' on 'Window': the script context is unavailable."
+                    .into(),
+            ));
+        };
+        let result = runtime.EnqueueMicrotask(&callback);
+        if result.exception.is_some() || result.thrown.is_some() {
+            return Err(IDLException::Script(webapi_bindings::idl::ScriptException {
+                thrown: result.thrown,
+                exception: result.exception,
+            }));
+        }
+        Ok(())
+    }
+}
+
+/// Dispatch one generated member of the realm global's Window interface.
+/// `None` when Window binds no such member natively for `operation`.
+pub fn DispatchWindow(
+    binding: &mut WindowGlobalBinding<'_, '_>,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    if operation == IDLOperation::Get {
+        let axis_x = match member {
+            "scrollX" | "pageXOffset" => Some(true),
+            "scrollY" | "pageYOffset" => Some(false),
+            _ => None,
+        };
+        if let Some(axis_x) = axis_x {
+            return Some(HostResult {
+                value: HostValue::Number((binding.scroll_offset)(axis_x)),
+                ..Default::default()
+            });
+        }
+    }
+    crate::idl::DispatchWindow(binding, operation, member, arguments)
+}
+
+/// Whether the realm global's Window interface declares `member` (a
+/// generated call with the global as receiver).
+pub fn IsWindowGlobalMember(member: &str) -> bool {
+    crate::idl::Window_INTERFACE.Member(member).is_some()
 }

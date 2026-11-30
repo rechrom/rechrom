@@ -11,14 +11,32 @@
 // injected processor count), Screen.onchange / isExtended (window
 // management).
 //
-// Window itself is the realm global (window.idl is [Global]); the generator
-// has no [Global] interface support, so its members (timers,
-// requestAnimationFrame, matchMedia, queueMicrotask, the viewport
-// attributes) stay answered by the facade's realm global host.
+// Window is the realm global (window.idl is [Global]): its bound members
+// are installed on the global object, whose prototype chain is Window ->
+// WindowProperties -> EventTarget. `bindings::WindowGlobalBinding`
+// implements them over the Window's viewport, DOMTimer and
+// ScriptedAnimationController; the facade's realm global host routes the
+// generated calls (receiver: the global). Unbound Window members stay
+// answered by the realm global host or the Window bootstrap.
 use webidl_codegen::Binding;
 
 fn main() {
     webidl_codegen::GenerateBindings(&[
+        Binding {
+            interface: "WindowProperties",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "Window",
+            native: &[
+                "innerWidth", "innerHeight", "outerWidth", "outerHeight", "devicePixelRatio",
+                "scrollX", "scrollY", "pageXOffset", "pageYOffset", "requestAnimationFrame",
+                "cancelAnimationFrame", "setTimeout", "setInterval", "clearTimeout",
+                "clearInterval", "queueMicrotask",
+            ],
+            host: &[],
+        },
         Binding {
             interface: "Location",
             native: &[

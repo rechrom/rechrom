@@ -65,20 +65,8 @@ function windowScroll(receiver, args, relative) {
 globalThis.scroll = function scroll() { return windowScroll(this,arguments,false); };
 globalThis.scrollTo = function scrollTo() { return windowScroll(this,arguments,false); };
 globalThis.scrollBy = function scrollBy() { return windowScroll(this,arguments,true); };
-for (const [property,axis] of [['scrollX','x'],['pageXOffset','x'],['scrollY','y'],['pageYOffset','y']]) {
-  Object.defineProperty(globalThis,property,{
-    configurable:true, enumerable:true,
-    get() {
-      if (this != null && this !== window && this !== globalThis) throw new TypeError('Illegal invocation');
-      return scrollInvoke(window,'viewportScrollOffset',axis);
-    },
-    // Window IDL marks these readonly attributes Replaceable.
-    set(value) {
-      if (this != null && this !== window && this !== globalThis) throw new TypeError('Illegal invocation');
-      Object.defineProperty(this == null ? globalThis : this,property,{value,writable:true,enumerable:true,configurable:true});
-    }
-  });
-}
+// scrollX / scrollY / pageXOffset / pageYOffset are generated [Global]
+// Window members (webapi_window).
 
 const request = __request;
 const requestSync = __requestSync;
@@ -680,26 +668,9 @@ class CloseWatcher extends EventTarget {
 __domInstall('CloseWatcher', CloseWatcher.prototype);
 Object.defineProperty(CloseWatcher.prototype, Symbol.toStringTag, {value:'CloseWatcher', configurable:true});
 globalThis.CloseWatcher = CloseWatcher;
-class Headers {
-  constructor(init = undefined) {
-    this._values = new Map();
-    if (init instanceof Headers) for (const [name,value] of init) this.append(name,value);
-    else if (init != null && typeof init[Symbol.iterator] === 'function')
-      for (const pair of init) { if (!pair || pair.length !== 2) throw new TypeError('Invalid header pair'); this.append(pair[0],pair[1]); }
-    else if (init != null) for (const [name,value] of Object.entries(init)) this.append(name,value);
-  }
-  _name(name) { name=String(name).trim().toLowerCase(); if (!name || !/^[!#$%&'*+.^_`|~0-9a-z-]+$/.test(name)) throw new TypeError('Invalid header name'); return name; }
-  append(name,value) { name=this._name(name); value=String(value).trim(); this._values.set(name,this._values.has(name)?this._values.get(name)+', '+value:value); }
-  set(name,value) { this._values.set(this._name(name),String(value).trim()); }
-  get(name) { return this._values.get(this._name(name)) ?? null; }
-  has(name) { return this._values.has(this._name(name)); }
-  delete(name) { this._values.delete(this._name(name)); }
-  entries() { return this._values.entries(); }
-  keys() { return this._values.keys(); }
-  values() { return this._values.values(); }
-  forEach(callback,thisArg) { for (const [name,value] of this) callback.call(thisArg,value,name,this); }
-  [Symbol.iterator]() { return this.entries(); }
-}
+// Headers is generated (webapi_fetch headers.idl, the DOM bootstrap's
+// `fetch` marker). Request / Response / fetch() stay script: their Body
+// mixin reads the script Blob / FormData / URLSearchParams values above.
 class Body {
   _initBody(body) { this._body=body == null ? '' : body instanceof Blob ? body : String(body); this.bodyUsed=false; }
   _consume() { if(this.bodyUsed)return Promise.reject(new TypeError('Body already used'));this.bodyUsed=true;return Promise.resolve(this._body); }
@@ -735,7 +706,7 @@ class Response extends Body {
   static redirect(url,status=302) { return new Response(null,{status,headers:{location:new URL(url,location.href).href}}); }
   static json(value,init={}) { const headers=new Headers(init.headers);if(!headers.has('content-type'))headers.set('content-type','application/json');return new Response(JSON.stringify(value),{...init,headers}); }
 }
-globalThis.Headers=Headers; globalThis.Request=Request; globalThis.Response=Response;
+globalThis.Request=Request; globalThis.Response=Response;
 globalThis.fetch=function(input,init={}) {
   let resource; try { resource=new Request(input,init); } catch(error) { return Promise.reject(error); }
   if(resource.signal?.aborted)return Promise.reject(resource.signal.reason??new DOMException('Aborted','AbortError'));

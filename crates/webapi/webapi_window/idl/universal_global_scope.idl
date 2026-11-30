@@ -1,0 +1,29 @@
+// Copyright 2024 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/frame/universal_global_scope.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. webidl_codegen binding:
+// queueMicrotask is bound natively; reportError and structuredClone stay
+// realm global host operations, isSecureContext is not bound and the Window
+// bootstrap supplies btoa / atob.
+
+[
+    Exposed=*
+] interface mixin UniversalGlobalScope {
+    // Secure Contexts
+    [ImplementedAs=isSecureContextForBindings, CallWith=ScriptState] readonly attribute boolean isSecureContext;
+
+    [CallWith=ScriptState] void reportError(any e);
+
+    // base64 utility methods
+    [RaisesException] DOMString btoa(DOMString btoa);
+    [RaisesException] DOMString atob(DOMString atob);
+
+    // microtask queuing
+    void queueMicrotask(VoidFunction callback);
+
+    // structured cloning
+    [RaisesException, CallWith=ScriptState, MeasureAs=StructuredCloneMethod] any structuredClone(any value, optional StructuredSerializeOptions options = {});
+};

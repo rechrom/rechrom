@@ -1,0 +1,20 @@
+// Copyright 2023 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/frame/window_properties.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. webidl_codegen binding: the
+// interface prototype object only (Window.prototype's [[Prototype]]); the
+// named getter is commented out (no unnamed special operations, and named
+// frame / element access on the global is not bound).
+
+// https://webidl.spec.whatwg.org/#dfn-named-properties-object
+//
+// Note that in the spec, the named properties object is not implemented as
+// its own idl interface. This is an implementation convenience.
+[
+    LegacyNoInterfaceObject
+] interface WindowProperties : EventTarget {
+    // [NotEnumerable, CrossOrigin] getter object (DOMString name);
+};
