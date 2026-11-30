@@ -1,17 +1,17 @@
-//! DragController's live DOM/FrameSelection/Editor leaves. Source policy is in
-//! default::DragController; every layout/DOM loan ends before listener entry.
+//! DragController's remaining drop-target leaves over the frame's resident
+//! hit test and file-input host (the edit target, file drops and the
+//! selection facts). The drop TextEvent, the drop fragment, the root
+//! editable element and the drag-state update after the edit are
+//! DragController's own (drag_controller.cc:175-218,577-597,669-767), over
+//! the drop frame's EditingEventDispatch.
 use super::*;
 use interaction_editing::core::editing::editing_position_context::{
     CompositionTextQuery as Q, CompositionTextResult as V, MouseSelectionGeometryQuery as MQ,
     MouseSelectionGeometryResult as MV,
 };
 use interaction_default::core::page::{
-    drag_controller::{DragCaret, DragEditTarget, DragFragment, DragSelectionFacts},
+    drag_controller::{DragCaret, DragEditTarget, DragSelectionFacts},
     drag_data::DragData,
-};
-use interaction_event_dispatch::core::{
-    dom::events::event::EventInterface,
-    events::text_event::{TextEvent, TextEventInputType},
 };
 use layout::editing::DOMSelection;
 impl PageDragTarget<'_, '_, '_, '_> {
@@ -20,11 +20,6 @@ impl PageDragTarget<'_, '_, '_, '_> {
             .Hit(event.PositionInRootFrame())
             .and_then(|hit| hit.InnerNode().and_then(|n| n.DOMNodeId()))
             .is_some()
-    }
-    pub(crate) fn DocumentIsEditable(&self) -> bool {
-        let owner = self.source.pointer.dispatcher.document.borrow();
-        let d = owner.GetDocument();
-        d.IsEditableForEditing(d.Root())
     }
     pub(crate) fn EditTarget(
         &self,
@@ -157,33 +152,6 @@ impl PageDragTarget<'_, '_, '_, '_> {
                 == interaction_editing::core::editing::text_granularity::TextGranularity::kWord,
         }
     }
-    pub(crate) fn DispatchDropTextInput(
-        &self,
-        caret: &DragCaret,
-        data: &DragData,
-    ) -> bool {
-        let Some(target) =
-            caret.EventTargetElement().and_then(|id| self.source.pointer.dispatcher.targets.ResolveTarget(id))
-        else {
-            return false;
-        };
-        let text = if caret.IsRichlyEditable() {
-            Vec::new()
-        } else {
-            data.PlainText()
-        };
-        let mut event = TextEvent::new(
-            Some(self.source.pointer.dispatcher.targets.WindowView()),
-            &text,
-            TextEventInputType::Drop,
-            self.source.pointer.dispatcher.units.event_dispatch.clock.as_ref(),
-        );
-        event.BaseEventMut().SetTrusted(true);
-        self.source
-            .pointer
-            .DispatchCanonical(&target, EventRef::new(event))
-            != NativeDispatchEventResult::kNotCanceled
-    }
     pub(crate) fn ReceiveDroppedFiles(
         &self,
         target: &EventTargetRef,
@@ -199,107 +167,6 @@ impl PageDragTarget<'_, '_, '_, '_> {
             },
             &data.Files(),
         )
-    }
-    pub(crate) fn CreateDropFragment(
-        &self,
-        data: &DragData,
-        caret: &DragCaret,
-        move_selection: bool,
-    ) -> Result<Option<(Rc<dyn DragFragment>, bool)>, &'static str> {
-        let dispatcher = self.source.pointer.dispatcher;
-        let frame = &dispatcher.frame_selection;
-        let rich = caret.IsRichlyEditable();
-        if rich || move_selection {
-            if let Some((html, base)) = data.HTML() {
-                let target = dispatcher.targets.DocumentOwner();
-                if let Some(fragment)=interaction_editing::core::editing::serializers::markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext(frame.MarkupSanitizationHost().as_ref(),&target,&html,0,html.len(),&base).map_err(|_|"DragData HTML sanitization")? {return Ok(Some((Rc::new(fragment),false)));}
-            }
-            if rich && data.Contains("text/uri-list") {
-                if let Some(url) = data.URLs().first() {
-                    let title = data.URLTitle();
-                    let label = if title.is_empty() {
-                        let plain = data.PlainText();
-                        if plain.is_empty() {
-                            url.encode_utf16().collect()
-                        } else {
-                            plain
-                        }
-                    } else {
-                        title.encode_utf16().collect()
-                    };
-                    let mut owner = dispatcher.document.borrow_mut();
-                    let d = owner.GetDocumentMut();
-                    let identity = d.RootHandle().Identity();
-                    let root = d.CreateDocumentFragment();
-                    let anchor = d.CreateElement(
-                        dom::DOMNamespace::kHTML,
-                        "a".into(),
-                        vec![dom::persistent_document::DOMAttribute {
-                            local_name: "href".into(),
-                            value: url.clone(),
-                            ..Default::default()
-                        }],
-                    );
-                    let text = d.CreateTextUTF16(&label);
-                    d.AppendChild(anchor, text);
-                    d.AppendChild(root, anchor);
-                    let fragment = interaction_editing::core::editing::serializers::selection_markup::RetainedFragment {
-                        root: d.Node(root).Id(),
-                        document: dispatcher.document.clone(),
-                        identity,
-                    };
-                    return Ok(Some((Rc::new(fragment), false)));
-                }
-            }
-        }
-        let text = data.PlainText();
-        if text.is_empty() {
-            return Ok(None);
-        }
-        let selection = caret
-            .Selection()
-            .ok_or("DragCaret disconnected selection")?;
-        let Some(V::FragmentFromTextContext(mut context)) =
-            frame.CompositionText(Q::FragmentFromTextContext(selection))
-        else {
-            return Err("DragData text fragment context");
-        };
-        context.default_paragraph_separator = dispatcher
-            .units.editing.editor
-            .ime_typing
-            .editor
-            .DefaultParagraphSeparator();
-        let fragment = interaction_editing::core::editing::serializers::selection_markup::CreateFragmentFromText(
-            &dispatcher.document,
-            &dispatcher.emit,
-            &context,
-            &text,
-        )
-        .map_err(|_| "DragData text fragment")?;
-        Ok(Some((Rc::new(fragment), true)))
-    }
-    pub(crate) fn RootEditableElement(&self) -> Option<EventTargetRef> {
-        self.source
-            .pointer
-            .dispatcher
-            .frame_selection
-            .VisibleSelectionRootEditableElement()
-            .and_then(|id| self.source.pointer.dispatcher.targets.ResolveTarget(id))
-    }
-    pub(crate) fn UpdateDragStateAfterEdit(&self, root: Option<&EventTargetRef>) {
-        let Some(root) = root else {
-            return;
-        };
-        let source = self.source.DragSource();
-        if source.as_ref().is_some_and(|source| {
-            !self
-                .source
-                .pointer
-                .Read(source, |d, i| d.IsConnectedToDocument(i))
-                .unwrap_or(false)
-        }) {
-            self.source.SetDragSource(Some(root));
-        }
     }
 }
 struct DropFiles<'a, 'listener, 'frame> {

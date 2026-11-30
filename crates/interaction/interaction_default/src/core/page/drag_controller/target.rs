@@ -47,7 +47,6 @@ pub struct DragSelectionFacts {
 pub trait DragTargetContext {
     fn HasView(&self) -> bool;
     fn HasDocumentAt(&self, event: &WebMouseEvent) -> bool;
-    fn DocumentIsEditable(&self) -> bool;
     fn NotifyDropUserActivation(&self);
     fn UpdateDragAndDrop(&self, event: &WebMouseEvent, data: &Rc<DataTransfer>) -> bool;
     fn CancelDragAndDrop(&self, event: &WebMouseEvent, data: &Rc<DataTransfer>);
@@ -61,18 +60,11 @@ pub trait DragTargetContext {
     fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool);
     fn SelectionFacts(&self) -> DragSelectionFacts;
     fn SmartInsertDeleteEnabled(&self) -> bool;
-    fn DispatchDropTextInput(&self, caret: &DragCaret, data: &DragData) -> bool;
     fn ReceiveDroppedFiles(
         &self,
         target: &EventTargetRef,
         data: &DragData,
     ) -> Result<bool, &'static str>;
-    fn CreateDropFragment(
-        &self,
-        data: &DragData,
-        caret: &DragCaret,
-        move_selection: bool,
-    ) -> Result<Option<(Rc<dyn DragFragment>, bool)>, &'static str>;
     /// The drop frame's editing owners (inner_frame->GetEditor(),
     /// GetInputMethodController() and its event dispatch), which run the
     /// drop's DeleteSelectionCommand / ReplaceSelectionCommand.
@@ -81,8 +73,6 @@ pub trait DragTargetContext {
     fn Selection(
         &self,
     ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection>;
-    fn RootEditableElement(&self) -> Option<EventTargetRef>;
-    fn UpdateDragStateAfterEdit(&self, root: Option<&EventTargetRef>);
     fn AcceptsLoadDrops(&self) -> bool;
     fn LoadDroppedURL(&self, url: &str, foreground: bool);
 }
@@ -93,6 +83,146 @@ use interaction_event_dispatch::core::dom::events::event_dispatch_result::Dispat
 use interaction_event_dispatch::core::events::input_event::{
     EventIsComposing, InputEvent, InputType,
 };
+
+/// IsEditable(*frame.GetDocument()) (drag_controller.cc:543), the drop
+/// frame's Document.
+fn DocumentIsEditable(editing: &dyn EditingEventDispatch) -> bool {
+    let owner = editing.Document().borrow();
+    let document = owner.GetDocument();
+    document.IsEditableForEditing(document.Root())
+}
+
+// Source: drag_controller.cc:577-597 DispatchTextInputEventFor: the drop
+// TextEvent (TextEvent::CreateForDrop with the drag's plain text unless the
+// caret is richly editable) at the event target the drag caret names.
+fn DispatchTextInputEventFor(
+    editing: &dyn EditingEventDispatch,
+    caret: &DragCaret,
+    data: &DragData,
+) -> DispatchEventResult {
+    use interaction_event_dispatch::core::events::text_event::{TextEvent, TextEventInputType};
+    let targets = editing.KeyboardTargets();
+    let Some(target) = caret
+        .EventTargetElement()
+        .and_then(|id| targets.ResolveTarget(id))
+    else {
+        return DispatchEventResult::kNotCanceled;
+    };
+    let text = if caret.IsRichlyEditable() {
+        Vec::new()
+    } else {
+        data.PlainText()
+    };
+    let mut event = TextEvent::new(
+        Some(targets.WindowView()),
+        &text,
+        TextEventInputType::Drop,
+        editing.EventClock(),
+    );
+    event.BaseEventMut().SetTrusted(true);
+    editing.DispatchEvent(&target, EventRef::new(event))
+}
+
+// Source: drag_controller.cc:175-218 DocumentFragmentFromDragData: the
+// drag's sanitized HTML, then (richly editable) an anchor for its URL, then
+// its plain text at the drag caret; the bool is whether the fragment came
+// from plain text (DragSourceType::kPlainTextSource).
+fn DocumentFragmentFromDragData(
+    editing: &dyn EditingEventDispatch,
+    data: &DragData,
+    caret: &DragCaret,
+    move_selection: bool,
+) -> Result<Option<(Rc<dyn DragFragment>, bool)>, &'static str> {
+    use interaction_editing::core::editing::editing_position_context::{
+        CompositionTextQuery as Q, CompositionTextResult as V,
+    };
+    use interaction_editing::core::editing::serializers::{
+        markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext,
+        selection_markup::{CreateFragmentFromText, RetainedFragment},
+    };
+    let frame = editing.FrameSelection();
+    let rich = caret.IsRichlyEditable();
+    if rich || move_selection {
+        if let Some((html, base)) = data.HTML() {
+            let target = editing.KeyboardTargets().DocumentOwner();
+            if let Some(fragment) = CreateStrictlyProcessedFragmentFromMarkupWithContext(
+                frame.MarkupSanitizationHost().as_ref(),
+                &target,
+                &html,
+                0,
+                html.len(),
+                &base,
+            )
+            .map_err(|_| "DragData HTML sanitization")?
+            {
+                return Ok(Some((Rc::new(fragment), false)));
+            }
+        }
+        if rich && data.Contains("text/uri-list") {
+            if let Some(url) = data.URLs().first() {
+                let title = data.URLTitle();
+                let label = if title.is_empty() {
+                    let plain = data.PlainText();
+                    if plain.is_empty() {
+                        url.encode_utf16().collect()
+                    } else {
+                        plain
+                    }
+                } else {
+                    title.encode_utf16().collect()
+                };
+                let document = editing.Document();
+                let mut owner = document.borrow_mut();
+                let d = owner.GetDocumentMut();
+                let identity = d.RootHandle().Identity();
+                let root = d.CreateDocumentFragment();
+                let anchor = d.CreateElement(
+                    dom::DOMNamespace::kHTML,
+                    "a".into(),
+                    vec![dom::persistent_document::DOMAttribute {
+                        local_name: "href".into(),
+                        value: url.clone(),
+                        ..Default::default()
+                    }],
+                );
+                let text = d.CreateTextUTF16(&label);
+                d.AppendChild(anchor, text);
+                d.AppendChild(root, anchor);
+                let fragment = RetainedFragment {
+                    root: d.Node(root).Id(),
+                    document: document.clone(),
+                    identity,
+                };
+                return Ok(Some((Rc::new(fragment), false)));
+            }
+        }
+    }
+    let text = data.PlainText();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let selection = caret
+        .Selection()
+        .ok_or("DragCaret disconnected selection")?;
+    let Some(V::FragmentFromTextContext(mut context)) =
+        frame.CompositionText(Q::FragmentFromTextContext(selection))
+    else {
+        return Err("DragData text fragment context");
+    };
+    context.default_paragraph_separator = editing
+        .EditingOwners()
+        .ime_typing
+        .editor
+        .DefaultParagraphSeparator();
+    let fragment = CreateFragmentFromText(
+        editing.Document(),
+        &editing.EditorCommandMutationEmitter(),
+        &context,
+        &text,
+    )
+    .map_err(|_| "DragData text fragment")?;
+    Ok(Some((Rc::new(fragment), true)))
+}
 
 /// The drop frame's IME has an active EditContext, which takes the drop's
 /// insertion (drag_controller.cc, both AfterDraggingWithEvents helpers).
@@ -255,7 +385,8 @@ impl DragController {
         let mut target = context.EditTarget(event, data, self.DidInitiateDrag())?;
         let caret = self.drag_caret.borrow().clone();
         if let Some(caret) = &caret {
-            if context.DispatchDropTextInput(caret.as_ref(), data) {
+            if DispatchTextInputEventFor(context.EditingDispatch(), caret.as_ref(), data)
+                != DispatchEventResult::kNotCanceled {
                 return Ok(true);
             }
         }
@@ -283,11 +414,16 @@ impl DragController {
         self.drag_caret.borrow_mut().take();
         let move_selection = self.DragIsMove(context, event);
         let Some((fragment, plain)) =
-            context.CreateDropFragment(data, caret.as_ref(), move_selection)?
+            DocumentFragmentFromDragData(context.EditingDispatch(), data, caret.as_ref(), move_selection)?
         else {
             return Ok(false);
         };
-        let root = context.RootEditableElement();
+        // inner_frame->Selection().ComputeVisibleSelectionInDomTreeDeprecated()
+        // .RootEditableElement() (drag_controller.cc:669-672).
+        let root = context
+            .Selection()
+            .VisibleSelectionRootEditableElement()
+            .and_then(|id| context.EditingDispatch().KeyboardTargets().ResolveTarget(id));
         let editing = context.EditingDispatch();
         // inner_frame->GetEditor().SetLastEditCommand(DragAndDropCommand)
         // (drag_controller.cc ConcludeEditDrag).
@@ -313,7 +449,22 @@ impl DragController {
                 return Ok(false);
             }
         }
-        context.UpdateDragStateAfterEdit(root.as_ref());
+        // root_editable_element's frame's EventHandler::
+        // UpdateDragStateAfterEditDragIfNeeded (drag_controller.cc:762-767,
+        // event_handler.cc:2495-2502): a drag source the insertion removed
+        // fires dragend at the root editable element.
+        if let Some(root) = &root {
+            let source = self.GetDragState().drag_src.borrow().clone();
+            let editing = context.EditingDispatch();
+            if source.is_some_and(|source| {
+                !editing
+                    .KeyboardTargets()
+                    .ReadNode(&source, |d, i| d.IsConnectedToDocument(i))
+                    .unwrap_or(false)
+            }) {
+                self.GetDragState().drag_src.replace(Some(root.clone()));
+            }
+        }
         Ok(true)
     }
     pub fn HandleTargetDrag(
@@ -415,7 +566,7 @@ impl DragController {
                     }
                 }
                 self.document_is_handling_drag.set(handled);
-                if !handled && context.AcceptsLoadDrops() && !context.DocumentIsEditable() {
+                if !handled && context.AcceptsLoadDrops() && !DocumentIsEditable(context.EditingDispatch()) {
                     operation = data.OperationForLoad(self.DidInitiateDrag());
                 }
                 Ok(DragTargetOperation {
@@ -451,7 +602,7 @@ impl DragController {
                 };
                 if matches!(result, Ok(false))
                     && context.AcceptsLoadDrops()
-                    && !context.DocumentIsEditable()
+                    && !DocumentIsEditable(context.EditingDispatch())
                     && data.OperationForLoad(self.DidInitiateDrag()) != DragOperation::None
                 {
                     for (index, url) in data.URLs().iter().enumerate() {

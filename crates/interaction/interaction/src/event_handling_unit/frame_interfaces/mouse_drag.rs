@@ -453,9 +453,6 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
     fn HasDocumentAt(&self, event: &WebMouseEvent) -> bool {
         self.HasDocumentAt(event)
     }
-    fn DocumentIsEditable(&self) -> bool {
-        self.DocumentIsEditable()
-    }
     fn NotifyDropUserActivation(&self) {
         self.source.pointer.owners.pointer_frame.activation.borrow_mut().Activate(
             interaction_input::public::common::frame::user_activation_state::UserActivationNotificationType::kInteraction,
@@ -485,33 +482,12 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
     fn SmartInsertDeleteEnabled(&self) -> bool {
         false
     }
-    fn DispatchDropTextInput(
-        &self,
-        caret: &interaction_default::core::page::drag_controller::DragCaret,
-        data: &interaction_default::core::page::drag_data::DragData,
-    ) -> bool {
-        self.DispatchDropTextInput(caret, data)
-    }
     fn ReceiveDroppedFiles(
         &self,
         target: &EventTargetRef,
         data: &interaction_default::core::page::drag_data::DragData,
     ) -> Result<bool, &'static str> {
         self.ReceiveDroppedFiles(target, data)
-    }
-    fn CreateDropFragment(
-        &self,
-        data: &interaction_default::core::page::drag_data::DragData,
-        caret: &interaction_default::core::page::drag_controller::DragCaret,
-        move_selection: bool,
-    ) -> Result<
-        Option<(
-            Rc<dyn interaction_default::core::page::drag_controller::DragFragment>,
-            bool,
-        )>,
-        &'static str,
-    > {
-        self.CreateDropFragment(data, caret, move_selection)
     }
     fn EditingDispatch(
         &self,
@@ -524,12 +500,6 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
         crate::core::input::event_handler::LocalFrameDOMDispatch::Selection(
             self.source.pointer.dispatcher,
         )
-    }
-    fn RootEditableElement(&self) -> Option<EventTargetRef> {
-        self.RootEditableElement()
-    }
-    fn UpdateDragStateAfterEdit(&self, root: Option<&EventTargetRef>) {
-        self.UpdateDragStateAfterEdit(root)
     }
     fn AcceptsLoadDrops(&self) -> bool {
         self.source.pointer.frame.AcceptsLoadDrops()
