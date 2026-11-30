@@ -121,5 +121,40 @@ fn main() {
             ],
             host: &["constructor", "cloneRange"],
         },
+        // Wave B2, prepared (`observers`, core/intersection_observer and
+        // core/resize_observer over the native value roots).
+        // window_webidl.js still replaces the IntersectionObserver(Entry)
+        // and ResizeObserver(Entry) classes; ResizeObserverSize becomes a
+        // new global. DOMRectReadOnly is a bootstrap script class, so the
+        // rect attributes are host members. dom_exception.idl is
+        // deliberately not bound (see its header).
+        Binding {
+            interface: "IntersectionObserver",
+            native: &[
+                "constructor", "root", "rootMargin", "scrollMargin", "thresholds", "delay",
+                "trackVisibility", "observe", "unobserve", "disconnect", "takeRecords",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "IntersectionObserverEntry",
+            native: &["time", "isIntersecting", "isVisible", "intersectionRatio", "target"],
+            host: &["rootBounds", "boundingClientRect", "intersectionRect"],
+        },
+        Binding {
+            interface: "ResizeObserver",
+            native: &["constructor", "observe", "unobserve", "disconnect"],
+            host: &[],
+        },
+        Binding {
+            interface: "ResizeObserverEntry",
+            native: &["target", "contentBoxSize", "borderBoxSize", "devicePixelContentBoxSize"],
+            host: &["contentRect"],
+        },
+        Binding {
+            interface: "ResizeObserverSize",
+            native: &["inlineSize", "blockSize"],
+            host: &[],
+        },
     ]);
 }

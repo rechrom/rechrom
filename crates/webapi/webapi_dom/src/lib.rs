@@ -27,6 +27,7 @@ pub mod geometry;
 pub mod idl;
 pub mod mutation_observers;
 pub mod node;
+pub mod observers;
 pub mod operations;
 pub mod range;
 pub mod range_binding;

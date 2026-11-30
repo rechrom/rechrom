@@ -5387,7 +5387,9 @@ dependencies = [
  "browser_tracing",
  "dom",
  "foundation",
+ "intersection_observer",
  "javascript",
+ "resize_observer",
  "webapi_bindings",
  "webidl_codegen",
 ]
