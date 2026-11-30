@@ -85,6 +85,9 @@ impl DOMJavaScriptBindings {
         if webapi_dom::geometry::IsGeometryInterface(interface) {
             return self.GeometryImplements(receiver, interface);
         }
+        if interface == "DOMTokenList" {
+            return self.IsTokenList(receiver);
+        }
         // CloseWatcher wrappers (webapi_html close_watcher.idl).
         if interface == "CloseWatcher" {
             return self.CloseWatcherImplements(receiver);

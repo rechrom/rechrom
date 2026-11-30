@@ -1025,6 +1025,11 @@ impl DOMJavaScriptBindings {
             );
             return Some(Self::value(HostValue::Number(value)));
         }
+        // HTMLIFrameElement.sandbox (html_iframe_element.idl is not bound):
+        // the element's DOMTokenList over `sandbox`.
+        if member == "__domTokenListSandbox" {
+            return Some(self.TokenListFor(receiver, "sandbox"));
+        }
         // Element.getClientRects / getBoundingClientRect (generated host
         // members of Element; `geometry_wrappers`).
         if matches!(member, "getClientRects" | "getBoundingClientRect") {

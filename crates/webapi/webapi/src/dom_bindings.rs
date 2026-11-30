@@ -23,6 +23,7 @@ use css_wrappers::{CSSWrapperKey, CSSWrapperTable};
 mod editor_commands;
 mod fetch_bindings;
 mod geometry_wrappers;
+mod token_lists;
 mod element_internals;
 mod host_graph;
 mod input_event;
@@ -159,6 +160,9 @@ pub struct DOMJavaScriptBindings {
     iterators: Rc<RefCell<HashMap<HostObjectId, CollectionIterator>>>,
     records: Rc<RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>>,
     native_record_classes: Rc<RefCell<HashMap<HostObjectId, &'static str>>>,
+    /// Each element's DOMTokenList per attribute ([SameObject] classList;
+    /// Blink keeps it in the element's rare data).
+    token_lists: RefCell<HashMap<(HostObjectId, &'static str), Rc<webapi_dom::dom_token_list::DOMTokenListNative>>>,
     task_attribution_tracker:
         Rc<std::cell::OnceCell<Rc<foundation::task_attribution::TaskAttributionTracker>>>,
     host_graph: Rc<DOMHostGraph>,
@@ -426,6 +430,7 @@ impl DOMJavaScriptBindings {
             iterators,
             records,
             native_record_classes,
+            token_lists: Default::default(),
             task_attribution_tracker: Default::default(),
             host_graph,
             next_collection_id,
@@ -866,7 +871,18 @@ impl DOMJavaScriptBindings {
             {
                 return result;
             }
+            // Attributes and indices of the DOMTokenList wrappers.
+            if let Some(result) =
+                self.DispatchGeneratedTokenList(receiver, IDLOperation::Get, member, &[])
+            {
+                return result;
+            }
             return Self::type_error("host object no longer exists");
+        }
+        // Element.classList (generated host member): the element's one
+        // DOMTokenList over `class`.
+        if member == "classList" {
+            return self.TokenListFor(receiver, "class");
         }
         let owner = self.document.borrow();
         let document = owner.GetDocument();
@@ -996,6 +1012,12 @@ impl DOMJavaScriptBindings {
         // Setters of the geometry wrappers (DOMRect x / y / width / height).
         if let Some(result) =
             self.DispatchGeneratedGeometry(receiver, IDLOperation::Set, member, arguments)
+        {
+            return result;
+        }
+        // DOMTokenList.value's setter.
+        if let Some(result) =
+            self.DispatchGeneratedTokenList(receiver, IDLOperation::Set, member, arguments)
         {
             return result;
         }
@@ -1600,6 +1622,12 @@ impl DOMJavaScriptBindings {
             // Operations of the geometry wrappers (toJSON, item).
             if let Some(result) =
                 self.DispatchGeneratedGeometry(receiver, IDLOperation::Call, member, arguments)
+            {
+                return result;
+            }
+            // Operations of the DOMTokenList wrappers.
+            if let Some(result) =
+                self.DispatchGeneratedTokenList(receiver, IDLOperation::Call, member, arguments)
             {
                 return result;
             }
@@ -2850,7 +2878,8 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         // require host property interception.
         (self.native_record_classes.borrow().contains_key(&id)
             && !self.native_abort.IsInputIndexedObject(id)
-            && !self.IsGeometryList(id))
+            && !self.IsGeometryList(id)
+            && !self.IsTokenList(id))
             || self.webgl_contexts.WrapperInterfaceName(id).is_some()
             || self.UsesOrdinaryNodeProperties(id)
             || self.css_wrappers.borrow().UsesOrdinaryProperties(id)

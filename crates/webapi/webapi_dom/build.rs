@@ -42,8 +42,18 @@ fn main() {
                 "getElementsByTagName", "getElementsByClassName", "setPointerCapture",
                 "releasePointerCapture", "hasPointerCapture", "scrollTop", "scrollLeft",
                 "scrollWidth", "scrollHeight", "clientTop", "clientLeft", "clientWidth",
-                "clientHeight", "getClientRects", "getBoundingClientRect",
+                "clientHeight", "getClientRects", "getBoundingClientRect", "classList",
             ],
+        },
+        // `dom_token_list`: a wrapper of the Window's store over the
+        // element's attribute.
+        Binding {
+            interface: "DOMTokenList",
+            native: &[
+                "length", "item", "contains", "add", "remove", "toggle", "replace", "supports",
+                "value", "toString", "iterable",
+            ],
+            host: &[],
         },
         // core/geometry (`geometry`): wrappers of the Window's store.
         Binding {

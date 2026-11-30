@@ -319,84 +319,6 @@ class CustomStateSet {
 }
 Object.defineProperty(CustomStateSet.prototype,Symbol.toStringTag,{value:'CustomStateSet',configurable:true});
 Object.defineProperty(globalThis,'CustomStateSet',{value:CustomStateSet,writable:true,configurable:true});
-const domTokenListState = new WeakMap(), domTokenLists = new WeakMap();
-class DOMTokenList {
-  constructor() { throw new TypeError('Illegal constructor'); }
-  get length() { return domTokenListTokens(this).length; }
-  item(index) { return domTokenListTokens(this)[Number(index)] ?? null; }
-  contains(token) { return domTokenListTokens(this).includes(domTokenListToken(token)); }
-  add(...tokens) {
-    tokens = tokens.map(domTokenListToken);
-    const current = domTokenListTokens(this);
-    for (const token of tokens) if (!current.includes(token)) current.push(token);
-    domTokenListSave(this, current);
-  }
-  remove(...tokens) {
-    tokens = tokens.map(domTokenListToken);
-    domTokenListSave(this, domTokenListTokens(this).filter(token => !tokens.includes(token)));
-  }
-  toggle(token, force) {
-    token = domTokenListToken(token);
-    const current = domTokenListTokens(this), present = current.includes(token);
-    if (force !== undefined ? !!force : !present) {
-      if (!present) { current.push(token); domTokenListSave(this, current); }
-      return true;
-    }
-    if (present) domTokenListSave(this, current.filter(value => value !== token));
-    return false;
-  }
-  replace(token, replacement) {
-    token = domTokenListToken(token); replacement = domTokenListToken(replacement);
-    const current = domTokenListTokens(this), index = current.indexOf(token);
-    if (index < 0) return false;
-    if (token !== replacement) {
-      const existing = current.indexOf(replacement);
-      if (existing >= 0) current.splice(existing, 1);
-      current[current.indexOf(token)] = replacement;
-      domTokenListSave(this, current);
-    }
-    return true;
-  }
-  supports() { throw new TypeError('DOMTokenList has no supported tokens'); }
-  get value() { const {element, attribute} = domTokenListStateFor(this); return element.getAttribute(attribute) || ''; }
-  set value(value) { const {element, attribute} = domTokenListStateFor(this); element.setAttribute(attribute, String(value)); }
-  toString() { return this.value; }
-  entries() { return domTokenListTokens(this).entries(); }
-  keys() { return domTokenListTokens(this).keys(); }
-  values() { return domTokenListTokens(this).values(); }
-  forEach(callback, thisArg) { let index=0; for (const token of this) callback.call(thisArg, token, index++, this); }
-  [Symbol.iterator]() { return this.values(); }
-}
-function domTokenListStateFor(list) {
-  const state = domTokenListState.get(list);
-  if (!state) throw new TypeError('Illegal invocation');
-  return state;
-}
-function domTokenListTokens(list) {
-  const {element, attribute} = domTokenListStateFor(list);
-  return [...new Set((element.getAttribute(attribute) || '').split(/[\t\n\f\r ]+/).filter(Boolean))];
-}
-function domTokenListToken(value) {
-  const token = String(value);
-  if (!token) throw new DOMException('The token provided must not be empty.', 'SyntaxError');
-  if (/[\t\n\f\r ]/.test(token))
-    throw new DOMException('The token provided contains HTML space characters.', 'InvalidCharacterError');
-  return token;
-}
-function domTokenListSave(list, tokens) {
-  const {element, attribute} = domTokenListStateFor(list);
-  element.setAttribute(attribute, tokens.join(' '));
-}
-function domTokenList(element, attribute) {
-  let lists = domTokenLists.get(element);
-  if (!lists) domTokenLists.set(element, lists = new Map());
-  if (!lists.has(attribute)) {
-    const list = Object.create(DOMTokenList.prototype);
-    domTokenListState.set(list, {element, attribute});
-    lists.set(attribute, list);
-  }
-  return lists.get(attribute);
-}
 class NodeList { constructor() { throw new TypeError('Illegal constructor'); } }
 class HTMLCollection { constructor() { throw new TypeError('Illegal constructor'); } }
 class HTMLOptionsCollection extends HTMLCollection {}
@@ -407,7 +329,7 @@ for (const [name, cls] of Object.entries({HTMLElement, SVGElement,
     HTMLScriptElement, HTMLStyleElement, HTMLLinkElement,
     HTMLMetaElement, HTMLIFrameElement, HTMLTemplateElement, HTMLSlotElement,
     HTMLHeadingElement, HTMLDivElement, HTMLLIElement, HTMLAnchorElement, HTMLMediaElement, HTMLVideoElement, HTMLAudioElement,
-    ShadowRoot, ElementInternals, DOMTokenList, NodeList, HTMLCollection, HTMLOptionsCollection})) {
+    ShadowRoot, ElementInternals, NodeList, HTMLCollection, HTMLOptionsCollection})) {
   Object.defineProperty(globalThis, name, {value:cls, writable:true, configurable:true});
   Object.defineProperty(cls.prototype, Symbol.toStringTag, {value:name, configurable:true});
   install(name, cls.prototype);
@@ -1297,13 +1219,11 @@ for (const [prototype,property,attribute] of [[HTMLFormElement.prototype,'noVali
   Object.defineProperty(prototype,property,{get(){return this.hasAttribute(attribute);},set(value){if(value)this.setAttribute(attribute,'');else this.removeAttribute(attribute);}});
 for (const property of ['hidden','disabled','multiple','required','autofocus'])
   Object.defineProperty(HTMLElement.prototype, property, {get() { return this.hasAttribute(property); }, set(value) { if (value) this.setAttribute(property, ''); else this.removeAttribute(property); }});
-Object.defineProperty(Element.prototype, 'classList', {
-  get() { return domTokenList(this, 'class'); },
-  set(value) { domTokenList(this, 'class').value = value; }
-});
-Object.defineProperty(HTMLIFrameElement.prototype, 'sandbox', {
-  get() { return domTokenList(this, 'sandbox'); },
-  set(value) { domTokenList(this, 'sandbox').value = value; }
+// HTMLIFrameElement.sandbox (html_iframe_element.idl is not bound): the
+// element's native DOMTokenList over `sandbox` ([PutForwards=value]).
+Object.defineProperty(HTMLIFrameElement.prototype, 'sandbox', {configurable:true, enumerable:true,
+  get() { return invoke(this, '__domTokenListSandbox'); },
+  set(value) { Reflect.set(invoke(this, '__domTokenListSandbox'), 'value', value); }
 });
 const observers = new Set(), observerIds = new WeakMap(), observerDocuments = new WeakMap(), mutationRecordLists = new WeakMap();
 function observerId(observer) {

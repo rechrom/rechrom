@@ -266,8 +266,24 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   toJSON are the generated members, NaN-safe edges, a rect with zero
   width or height is empty for the union, `item()` and indices return
   the same DOMRect object.
+  Wave B2 (DOMTokenList): `idl/dom_token_list.idl` is bound natively
+  (`dom_token_list`: the token set is the live attribute's
+  SpaceSplitString, each update step one setAttribute mutation the facade
+  emits; replace is infra's set replace; supports throws, as for a list
+  without supported tokens). Element.classList is a host member of the
+  generated Element: the facade keeps each element's one list per
+  attribute (`dom_bindings/token_lists.rs`, [SameObject]) as a wrapper of
+  the Window's store whose indexed properties are intercepted;
+  [PutForwards=value] is the generated setter. HTMLIFrameElement.sandbox
+  (its .idl is not bound) is a bootstrap accessor over the same native
+  list (`__domTokenListSandbox`). The bootstrap DOMTokenList class is
+  gone. Behaviour changes (Blink-correct): remove() on an absent
+  attribute does not create it, toggle(token, false) on an absent token
+  does not set the attribute, replace() follows set replace, errors are
+  the DOMException names Blink throws, iteration is the indexed
+  %Array.prototype% iterator.
   Still hand-written over them:
-  Element.attachShadow / shadowRoot / classList / attributes / scroll /
+  Element.attachShadow / shadowRoot / attributes / scroll /
   scrollTo / scrollBy (Promise<ScrollResult> is not bound yet) /
   style, HTMLElement.offset*, execCommand, createEvent, createTreeWalker,
   Range.createContextualFragment, and every interface outside core/dom.

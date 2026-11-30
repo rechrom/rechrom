@@ -218,6 +218,7 @@ impl AbortBindings {
                 | "DOMRectReadOnly"
                 | "DOMRect"
                 | "DOMRectList"
+                | "DOMTokenList"
         ) {
             self.classes
                 .borrow_mut()
