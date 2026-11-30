@@ -22,6 +22,7 @@ mod custom_elements;
 use css_wrappers::{CSSWrapperKey, CSSWrapperTable};
 mod editor_commands;
 mod fetch_bindings;
+mod geometry_wrappers;
 mod element_internals;
 mod host_graph;
 mod input_event;
@@ -859,6 +860,12 @@ impl DOMJavaScriptBindings {
             {
                 return result;
             }
+            // Attributes and DOMRectList indices of the geometry wrappers.
+            if let Some(result) =
+                self.DispatchGeneratedGeometry(receiver, IDLOperation::Get, member, &[])
+            {
+                return result;
+            }
             return Self::type_error("host object no longer exists");
         }
         let owner = self.document.borrow();
@@ -984,6 +991,12 @@ impl DOMJavaScriptBindings {
         // ordinary properties of the wrapper.
         // Setters of the generated CSS interfaces (`css_wrappers`).
         if let Some(result) = self.DispatchCSS(receiver, IDLOperation::Set, member, arguments) {
+            return result;
+        }
+        // Setters of the geometry wrappers (DOMRect x / y / width / height).
+        if let Some(result) =
+            self.DispatchGeneratedGeometry(receiver, IDLOperation::Set, member, arguments)
+        {
             return result;
         }
         if self.services.IsEvent(receiver) {
@@ -1253,7 +1266,8 @@ impl DOMJavaScriptBindings {
             || (matches!(mode, CallProfile::Layout)
                 && matches!(
                     member,
-                    "clientRects" | "metric" | "scrollOffset" | "computedStyle"
+                    "getClientRects" | "getBoundingClientRect" | "metric" | "scrollOffset"
+                        | "computedStyle"
                 ));
         let _profile = selected.then(|| {
             let trace = browser_tracing::span("dom", "DOM.Call");
@@ -1434,6 +1448,13 @@ impl DOMJavaScriptBindings {
                 | "assignedElements"
                 | "assign" => Self::type_error("Illegal invocation"),
                 "__idlConstruct" => self.IDLConstruct(arguments),
+                // The geometry interfaces' static fromRect.
+                "__idlStatic" => match arguments {
+                    [HostValue::String(interface), HostValue::String(member), rest @ ..] => self
+                        .ConstructGeometry(interface, IDLOperation::Call, member, rest)
+                        .unwrap_or_else(|| Self::type_error("Illegal invocation")),
+                    _ => Self::type_error("Illegal invocation"),
+                },
                 "__domInstall" => {
                     if let [HostValue::String(name), HostValue::JavaScriptValue(value), ..] =
                         arguments
@@ -1573,6 +1594,12 @@ impl DOMJavaScriptBindings {
             // Operations of the generated Range interfaces.
             if let Some(result) =
                 self.DispatchGeneratedRange(receiver, IDLOperation::Call, member, arguments)
+            {
+                return result;
+            }
+            // Operations of the geometry wrappers (toJSON, item).
+            if let Some(result) =
+                self.DispatchGeneratedGeometry(receiver, IDLOperation::Call, member, arguments)
             {
                 return result;
             }
@@ -2822,7 +2849,8 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         // prototype descriptors. Collections and other exotic records still
         // require host property interception.
         (self.native_record_classes.borrow().contains_key(&id)
-            && !self.native_abort.IsInputIndexedObject(id))
+            && !self.native_abort.IsInputIndexedObject(id)
+            && !self.IsGeometryList(id))
             || self.webgl_contexts.WrapperInterfaceName(id).is_some()
             || self.UsesOrdinaryNodeProperties(id)
             || self.css_wrappers.borrow().UsesOrdinaryProperties(id)
@@ -3187,6 +3215,11 @@ impl DOMJavaScriptBindings {
         };
         if interface == "Range" {
             return self.CreateRange(root);
+        }
+        if let Some(result) =
+            self.ConstructGeometry(interface, IDLOperation::Construct, "constructor", rest)
+        {
+            return result;
         }
         if interface == "CSSStyleSheet" {
             return self.ConstructCSSStyleSheet(rest);

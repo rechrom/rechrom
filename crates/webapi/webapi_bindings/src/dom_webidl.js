@@ -1390,26 +1390,6 @@ Element.prototype.scrollBy = function(x=0,y=0) {
   if(x && typeof x==='object') {this.scrollLeft+=Number(x.left??0);this.scrollTop+=Number(x.top??0);}
   else {this.scrollLeft+=Number(x);this.scrollTop+=Number(y);}
 };
-class DOMRectReadOnly {
-  constructor(x=0,y=0,width=0,height=0) { this.x=Number(x); this.y=Number(y); this.width=Number(width); this.height=Number(height); }
-  get left() { return Math.min(this.x,this.x+this.width); } get right() { return Math.max(this.x,this.x+this.width); }
-  get top() { return Math.min(this.y,this.y+this.height); } get bottom() { return Math.max(this.y,this.y+this.height); }
-  toJSON() { return {x:this.x,y:this.y,width:this.width,height:this.height,top:this.top,right:this.right,bottom:this.bottom,left:this.left}; }
-  static fromRect(r={}) { return new this(r.x,r.y,r.width,r.height); }
-}
-class DOMRect extends DOMRectReadOnly {}
-Object.assign(globalThis,{DOMRectReadOnly,DOMRect});
-Element.prototype.getClientRects = function() {
-  const raw=invoke(this,'clientRects'), result=[];
-  for(let i=0;i<raw.length;i++) result.push(DOMRect.fromRect(raw[i]));
-  result.item=function(i) { return this[i] || null; }; return result;
-};
-Element.prototype.getBoundingClientRect = function() {
-  const rects=this.getClientRects(); if(!rects.length) return new DOMRect();
-  const nonempty=rects.filter(r=>r.width || r.height); if(!nonempty.length) return rects[0];
-  const left=Math.min(...nonempty.map(r=>r.left)), top=Math.min(...nonempty.map(r=>r.top));
-  return new DOMRect(left,top,Math.max(...nonempty.map(r=>r.right))-left,Math.max(...nonempty.map(r=>r.bottom))-top);
-};
 wrap('addEventListener', EventTarget.prototype.addEventListener);
 wrap('removeEventListener', EventTarget.prototype.removeEventListener);
 wrap('dispatchEvent', EventTarget.prototype.dispatchEvent);

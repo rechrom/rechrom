@@ -215,6 +215,9 @@ impl AbortBindings {
                 | "XMLHttpRequest"
                 | "XMLHttpRequestUpload"
                 | "Range"
+                | "DOMRectReadOnly"
+                | "DOMRect"
+                | "DOMRectList"
         ) {
             self.classes
                 .borrow_mut()

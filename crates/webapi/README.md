@@ -247,10 +247,28 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   DOMString conversion, [RaisesException] rethrows its DOMException);
   execCommand stays script because its (DOMString or TrustedHTML) value
   must reach the Trusted Types check unconverted.
+  Wave B2 (geometry): `idl/` adds Chromium core/geometry's dom_rect,
+  dom_rect_read_only, dom_rect_list and dom_rect_init `.idl` files
+  (`inherit attribute` lowers to the derived interface's own accessor
+  pair; an interface with an indexed getter and no iterable gets
+  @@iterator = %Array.prototype.values%). DOMRectReadOnly, DOMRect and
+  DOMRectList are native (`geometry`: `DOMRectNative`,
+  `DOMRectListNative`, NanSafeMin/Max top/right/bottom/left, toJSON) and
+  their objects are wrappers of the Window's store
+  (`dom_bindings/geometry_wrappers.rs`, lent as `GeometryWrappers`; a
+  DOMRectList's indexed properties are intercepted, its rects keep one
+  wrapper each). Element.getClientRects / getBoundingClientRect are host
+  members of the generated Element answered over the Page's geometry door
+  (a new DOMRectList / DOMRect per call; the bounding rect is the
+  gfx::RectF::Union of the client rects). The bootstrap DOMRect classes
+  and the `clientRects` host member are gone. Behaviour changes
+  (Blink-correct): DOMRectReadOnly is read-only, DOMRect.fromRect /
+  toJSON are the generated members, NaN-safe edges, a rect with zero
+  width or height is empty for the union, `item()` and indices return
+  the same DOMRect object.
   Still hand-written over them:
-  Element.attachShadow / shadowRoot / classList / attributes /
-  getClientRects / getBoundingClientRect / scroll / scrollTo / scrollBy
-  (Promise<ScrollResult> and DOMRect need interfaces not copied yet) /
+  Element.attachShadow / shadowRoot / classList / attributes / scroll /
+  scrollTo / scrollBy (Promise<ScrollResult> is not bound yet) /
   style, HTMLElement.offset*, execCommand, createEvent, createTreeWalker,
   Range.createContextualFragment, and every interface outside core/dom.
 - `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on

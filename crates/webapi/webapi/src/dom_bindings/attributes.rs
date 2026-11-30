@@ -81,6 +81,10 @@ impl DOMJavaScriptBindings {
         if GeneratedBindings().Area(interface) == Some(IDLArea::Fetch) {
             return self.FetchImplements(receiver, interface);
         }
+        // DOMRectReadOnly / DOMRect / DOMRectList wrappers (`geometry_wrappers`).
+        if webapi_dom::geometry::IsGeometryInterface(interface) {
+            return self.GeometryImplements(receiver, interface);
+        }
         // CloseWatcher wrappers (webapi_html close_watcher.idl).
         if interface == "CloseWatcher" {
             return self.CloseWatcherImplements(receiver);

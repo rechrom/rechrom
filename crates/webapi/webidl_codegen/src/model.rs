@@ -618,9 +618,12 @@ fn InterfaceMembers(members: &[InterfaceMember<'_>], file: &str, owner: &str) ->
                     None => (false, false),
                     Some(StringifierOrInheritOrStatic::Static(_)) => (true, false),
                     Some(StringifierOrInheritOrStatic::Stringifier(_)) => (false, true),
-                    Some(StringifierOrInheritOrStatic::Inherit(_)) => {
-                        panic!("webidl_codegen: {file}: `inherit attribute` {qualified} is not supported")
-                    }
+                    // `inherit attribute` (Web IDL 2.5.2: the getter is the
+                    // inherited attribute's): Blink installs the derived
+                    // interface's own accessor pair (DOMRect.x over
+                    // DOMRectReadOnly's), so it lowers as a regular
+                    // attribute of this interface.
+                    Some(StringifierOrInheritOrStatic::Inherit(_)) => (false, false),
                 };
                 lowered.push(Member::Attribute(Attribute {
                     name: name.into(),

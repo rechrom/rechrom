@@ -1025,12 +1025,13 @@ impl DOMJavaScriptBindings {
             );
             return Some(Self::value(HostValue::Number(value)));
         }
-        // cpp: webapi/dom_bindings.cc:611-621
-        if member == "clientRects" {
-            return Some(Self::value(webapi_dom::geometry::ClientRects(
-                self.services.host.read_geometry.as_mut(),
-                receiver,
-            )));
+        // Element.getClientRects / getBoundingClientRect (generated host
+        // members of Element; `geometry_wrappers`).
+        if matches!(member, "getClientRects" | "getBoundingClientRect") {
+            if self.node(receiver).is_none() {
+                return Some(Self::type_error("Illegal invocation"));
+            }
+            return self.ElementGeometryCall(receiver, member);
         }
         if member != "computedStyle" {
             return None;

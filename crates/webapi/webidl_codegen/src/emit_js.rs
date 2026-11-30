@@ -313,6 +313,24 @@ impl Emitter<'_> {
             Member::Iterable { key, .. } => Some(key.is_some()),
             _ => None,
         });
+        // An interface that supports indexed properties (an indexed
+        // property getter) has @@iterator = %Array.prototype.values% even
+        // without an iterable declaration (Web IDL 3.7.10; Blink's
+        // interface template installs it for DOMRectList, NodeList, ...).
+        let indexed_getter = interface.members.iter().find_map(|m| match m {
+            Member::Operation(o) if o.special == Some(crate::model::Special::Getter)
+                && o.args.first().is_some_and(|a| matches!(self.Unalias(&a.ty.ty), IdlType::Integer(_))) =>
+            {
+                Some(o.name.as_str())
+            }
+            _ => None,
+        });
+        if iterable.is_none() && indexed_getter.is_some_and(|n| self.MemberBound(name, n).is_some()) {
+            let _ = writeln!(
+                out,
+                "Object.defineProperty(P, Symbol.iterator, {{value: Array.prototype.values, writable: true, configurable: true}});"
+            );
+        }
         if let Some(pair) = iterable {
             if self.MemberBound(name, "iterable").is_some() {
                 let indexed = interface.members.iter().any(|m| {

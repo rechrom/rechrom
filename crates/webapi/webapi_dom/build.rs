@@ -42,8 +42,27 @@ fn main() {
                 "getElementsByTagName", "getElementsByClassName", "setPointerCapture",
                 "releasePointerCapture", "hasPointerCapture", "scrollTop", "scrollLeft",
                 "scrollWidth", "scrollHeight", "clientTop", "clientLeft", "clientWidth",
-                "clientHeight",
+                "clientHeight", "getClientRects", "getBoundingClientRect",
             ],
+        },
+        // core/geometry (`geometry`): wrappers of the Window's store.
+        Binding {
+            interface: "DOMRectReadOnly",
+            native: &[
+                "constructor", "fromRect", "x", "y", "width", "height", "top", "right",
+                "bottom", "left", "toJSON",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "DOMRect",
+            native: &["constructor", "fromRect", "x", "y", "width", "height"],
+            host: &[],
+        },
+        Binding {
+            interface: "DOMRectList",
+            native: &["length", "item"],
+            host: &[],
         },
         Binding {
             interface: "CharacterData",
