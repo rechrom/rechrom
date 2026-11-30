@@ -17,7 +17,7 @@ use interaction::dispatch::core::dom::events::{
     event_target::{EventTarget, EventTargetHost, ScriptForbiddenScope, TaskAttributionState},
     registered_event_listener::RegisteredEventListener,
 };
-use interaction::scroll::core::frame::event_handler_registry::EventHandlerRegistryTarget;
+use interaction::core::frame::event_handler_registry::EventHandlerRegistryTarget;
 use std::{any::Any, rc::Weak};
 
 pub(super) type ListenerTargets = Rc<RefCell<HashMap<HostObjectId, Rc<EventTarget>>>>;
