@@ -13,3 +13,10 @@ javascript = { path = "../../javascript" }
 webapi_bindings = { path = "../webapi_bindings" }
 dom = { path = "../../dom" }
 canvas = { path = "../../canvas" }
+
+# idl/ holds Chromium's pinned .idl files (core/html/canvas and
+# modules/canvas/htmlcanvas at 6c1d401f); build.rs generates their Impl
+# traits, dispatch functions, registration entries and bootstrap
+# installation into OUT_DIR.
+[build-dependencies]
+webidl_codegen = { path = "../webidl_codegen" }

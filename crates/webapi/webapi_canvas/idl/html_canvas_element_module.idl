@@ -1,0 +1,33 @@
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/modules/canvas/
+// htmlcanvas/html_canvas_element_module.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15 with one webidl_codegen
+// adaptation: transferControlToOffscreen() is commented out (Rechrom has no
+// OffscreenCanvas and the hand-written binding never exposed it). The
+// original lines:
+//   [CallWith=ScriptState,
+//    RaisesException, MeasureAs=OffscreenCanvas] OffscreenCanvas transferControlToOffscreen();
+// HTMLCanvasElement.captureStream (modules/mediacapturefromelement) is not
+// copied for the same reason.
+
+// https://html.spec.whatwg.org/C/#the-canvas-element
+
+typedef (CanvasRenderingContext2D or
+         WebGLRenderingContext or
+         WebGL2RenderingContext or
+         WebGLRenderingContextWebGPU or
+         WebGL2RenderingContextWebGPU or
+         ImageBitmapRenderingContext or
+         GPUCanvasContext) RenderingContext;
+
+[
+    ImplementedAs=HTMLCanvasElementModule
+] partial interface HTMLCanvasElement
+{
+    [CallWith=ScriptState, MeasureAs=HTMLCanvasGetContext, RaisesException] RenderingContext? getContext(DOMString contextId, optional CanvasContextCreationAttributesModule attributes = {});
+
+    // Rechrom: transferControlToOffscreen() is not exposed (see the header).
+};

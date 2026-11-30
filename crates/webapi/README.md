@@ -120,7 +120,17 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   remaining values, like a variadic argument's; record arguments do not
   cross yet. A static operation crosses as `__idlStatic` with its
   interface and name. `IDLException::Script` carries an exception script
-  already threw (a callback's, or a value thrown as is). An interface-typed value lent with its native owner
+  already threw (a callback's, or a value thrown as is). Buffer sources (ArrayBuffer, ArrayBufferView, BufferSource,
+  typed arrays) are brand-checked by their internal slots
+  (`idlIsBufferSource`, also the overload test) and cross as a copied
+  ArrayBuffer (`idlBufferSource` -> `HostValue::Bytes` ->
+  `R::IDLBufferSource`); a [PassAsSpan] union of a typed array and a
+  sequence of its element type (WebGL's Float32List) crosses as that typed
+  array's bytes from either branch (`idlSpan`) and reaches the
+  implementation as `Vec<T>` (`R::ConvertSpan` over
+  `webapi_bindings::typed_array`), as Blink passes one span for both. A
+  [PermissiveDictionaryConversion] dictionary converts a non-object as the
+  empty dictionary. An interface-typed value lent with its native owner
   (`HostValue::Retained`: a wrapper of another host namespace) converts to
   its wrapper; an implementation that needs the owner (AbortSignal, Event)
   reads the raw value. `webapi_bindings::bootstrap::
@@ -345,7 +355,17 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   argument conversion (`html_canvas_element`). The 2D context,
   Path2D and ImageData have no script binding yet (getContext('2d') stays
   null); they belong here when bound. It depends on `webapi_bindings`,
-  `javascript`, `dom` and `canvas`.
+  `javascript`, `dom` and `canvas`. Wave B1 (prepared, not yet routed by
+  the facade): `idl/` holds Chromium's html_canvas_element (toDataURL /
+  toBlob commented out), html_canvas_element_module
+  (transferControlToOffscreen commented out) and a
+  canvas_context_creation_attributes_module subset (only `desynchronized`,
+  the member ParseGetContext reads); build.rs binds width / height natively
+  (`bindings::CanvasElementBinding`; a setter returns
+  `CanvasOperation::Mutate` with the content-attribute mutation) and
+  getContext as a `host` member, whose generated wire (`contextId`, the
+  `desynchronized` slot) is the one the facade's getContext arm already
+  reads.
 - `webapi_webgl` (wave R2): the script face of Blink modules/webgl over the
   `webgl` (gpu) engine facade. It holds the realm's WebGL context wrapper
   table and getContext()'s WebGL branch, behind its `webgl_vertical_slice`
@@ -353,10 +373,30 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   and the WebGLRenderingContext method / attribute conversion with
   typed-array arguments read through `webapi_bindings::typed_array`
   (`rendering_context`). It depends on `webapi_bindings`, `javascript`,
-  `webgl` and `canvas`.
+  `webgl` and `canvas`. Wave B1 (prepared, not yet routed by the facade):
+  `idl/` holds Chromium's webgl_rendering_context_base (createShader /
+  getUniformLocation spelled nullable, the TexImageSource texImage2D
+  overloads commented out), webgl_rendering_context,
+  webgl2_rendering_context(_base) (the WebGL2 overloads of bound WebGL1
+  members commented out), webgl_context_attributes and the WebGLBuffer /
+  Program / Shader / Texture / UniformLocation / VertexArrayObject files
+  (WebGLObject is not copied: it gets no interface object). build.rs binds
+  the members `rendering_context` answered: `bindings::WebGLContextBinding`
+  implements both context traits (the shared WebGLRenderingContextBase
+  members once, `webgl_base_members!`), and WebGL objects become wrappers
+  of `context_table::WebGLContexts` (`WrapObject`, `Object`,
+  `WrapperInterfaceName`, `Implements`) instead of script objects holding
+  an engine id. getActiveUniform / getActiveAttrib /
+  getShaderPrecisionFormat are `host` members (their WebGLActiveInfo /
+  WebGLShaderPrecisionFormat stay records), getParameter (typed-array
+  results), drawBuffers (a sequence argument) and `__snapshot` stay
+  hand-written script; `bindings::CallHostMember` answers all six through
+  `rendering_context`. The interfaces install whatever the feature; the
+  feature still gates context creation.
 - `webapi_webgpu` (wave R2): empty, reserved for Blink modules/webgpu over
   `crates/gpu/webgpu`. Exposing `navigator.gpu` would change feature
-  detection, so nothing is bound yet.
+  detection, so nothing is bound yet. `idl/` holds Chromium's
+  navigator_gpu.idl and gpu.idl as documentation only (no build.rs).
 - The facade keeps the canvas and WebGL host-call dispatch
   (`DOMJavaScriptBindings::call` routes `__canvasDimension`,
   `__canvasSetDimension` and `getContext` to `webapi_canvas` and the WebGL
@@ -364,7 +404,46 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   (canvas request -> WebGL context table), emitting the dimension mutation,
   the WebGL prototype lookup, the Page's `CanvasDirtyHandler` and
   `SnapshotCanvasPaintResources`. The HTMLCanvasElement / WebGL WebIDL
-  classes stay in `webapi_bindings`' bootstrap sources.
+  classes stay in `webapi_bindings`' bootstrap sources until the canvas
+  and webgl generated bindings are routed:
+  - `lib.rs` `DOMBootstrapSource` adds `("canvas",
+    webapi_canvas::bindings::BOOTSTRAP_SOURCE)` and `("webgl",
+    webapi_webgl::bindings::BOOTSTRAP_SOURCE)`; dom_webidl.js gets
+    `/*@webidl-generated:canvas@*/` where `class HTMLCanvasElement` is (after
+    the html marker) and, after a hand-written non-global
+    `class WebGLObject { constructor() { throw new TypeError('Illegal
+    constructor'); } }`, `/*@webidl-generated:webgl@*/` where the WebGL
+    classes are. The hand-written HTMLCanvasElement, `canvasUnsignedLong`,
+    the WebGL object classes, `webglObjectKey` / `webglId` / `webglBytes`,
+    both context classes, the constants loop and the `Object.assign` are
+    deleted, and HTMLCanvasElement / WebGLRenderingContext /
+    WebGL2RenderingContext leave the install loop (`idlInterface` installs
+    them). After the webgl marker the script keeps getParameter (wrapping
+    VIEWPORT / SCISSOR_BOX in Int32Array and the ALIASED ranges in
+    Float32Array) and `__snapshot` on both context prototypes and
+    drawBuffers on WebGL2RenderingContext's, each with `requireInterface`.
+  - `GeneratedBindings` registers `IDLArea::Canvas`
+    (`webapi_canvas::bindings::INTERFACES`, `Rank` 2 like Html) and
+    `IDLArea::WebGL` (`webapi_webgl::bindings::INTERFACES`, `Rank` 0, never
+    a node area). `NodeImplements` sends Canvas to
+    `webapi_canvas::bindings::Implements` and WebGL to `false`;
+    `DispatchGeneratedMember` sends Canvas to
+    `webapi_canvas::bindings::Dispatch` as `GeneratedOperation::Canvas`, and
+    `RunGenerated` emits `CanvasOperation::Mutate`'s mutation through
+    `emit_mutation` (as `__canvasSetDimension` did) and returns its result.
+    The getContext arm stays (Dispatch returns `None` for it); the
+    `__canvasDimension` / `__canvasSetDimension` arm and its entry in the
+    emitting-member list go.
+  - `ImplementsDOMInterface` asks `webapi_webgl::bindings::Implements(
+    &self.webgl_contexts, receiver, interface)` before the document lookup
+    (context receivers and WebGL object arguments of `__domHasInterface`);
+    `PrototypeFor` and `UsesOrdinaryProperties` use
+    `WrapperInterfaceName` / it so object wrappers get their generated
+    prototypes; the `call` arm at the WebGL context runs
+    `webapi_webgl::bindings::Dispatch(&self.webgl_contexts, receiver,
+    IDLOperation::Call, member, arguments, &mut || self.NotifyCanvasDirty(
+    receiver))` and, when it returns `None`, `CallHostMember` (which
+    replaces `CallWebGLContext` there).
 - `webapi_html` (wave R2): Blink core/html native implementations on the
   existing glue. It holds the HTMLImageElement reads (`image`), the form
   control value / checked / indeterminate / option selected reads and

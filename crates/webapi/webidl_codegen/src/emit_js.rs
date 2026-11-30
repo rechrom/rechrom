@@ -366,6 +366,12 @@ impl Emitter<'_> {
                 Kind::Enum(_) => (6, "true".into()),
                 Kind::Typedef(_) => (9, "true".into()),
             },
+            // Web IDL 3.7.7 step 12.4-12.7: an object with [[ArrayBufferData]]
+            // / [[ViewedArrayBuffer]] (or [[TypedArrayName]]) selects the
+            // buffer overload before object, sequence or dictionary types.
+            IdlType::Buffer(name) if *name != "Error" => {
+                (0, format!("idlIsBufferSource({value}, {})", Quote(name)))
+            }
             IdlType::Object | IdlType::Sequence(_) | IdlType::FrozenArray(_) | IdlType::Record(_) => {
                 (2, format!("({value} !== null && typeof {value} === 'object')"))
             }
@@ -386,13 +392,8 @@ impl Emitter<'_> {
             let a = format!("a{index}");
             let c = format!("c{index}");
             let prefix = format!("{}parameter {}", site.Prefix(), index + 1);
-            match self.WireOf(argument) {
+            match self.WireAt(&o.args, index) {
                 Wire::Sequence => {
-                    assert!(
-                        index + 1 == o.args.len(),
-                        "webidl_codegen: {}: a sequence argument crosses only last",
-                        site.Prefix()
-                    );
                     let item = match self.Unalias(&argument.ty.ty) {
                         IdlType::Sequence(item) | IdlType::FrozenArray(item) => item,
                         other => panic!("webidl_codegen: {other:?} is not a sequence"),
@@ -495,11 +496,24 @@ impl Emitter<'_> {
             unreachable!()
         };
         let all = self.DictionaryMembers(d);
-        let _ = writeln!(
-            out,
-            "    if ({value} != null && typeof {value} !== 'object' && typeof {value} !== 'function') throw new TypeError({});",
-            Quote(&format!("{prefix} is not of type '{dictionary}'."))
-        );
+        let value = if d.permissive {
+            // [PermissiveDictionaryConversion] (Blink bind_gen): a value that
+            // is not an object converts as the empty dictionary.
+            let object = format!("{c}_o");
+            let _ = writeln!(
+                out,
+                "    const {object} = ({value} !== null && (typeof {value} === 'object' || typeof {value} === 'function')) ? {value} : undefined;"
+            );
+            object
+        } else {
+            let _ = writeln!(
+                out,
+                "    if ({value} != null && typeof {value} !== 'object' && typeof {value} !== 'function') throw new TypeError({});",
+                Quote(&format!("{prefix} is not of type '{dictionary}'."))
+            );
+            value.to_owned()
+        };
+        let value = value.as_str();
         let mut slots = Vec::new();
         for (index, name) in members.iter().enumerate() {
             let member = all.iter().find(|m| &m.name == name).expect("dictionary member");
@@ -594,7 +608,43 @@ impl Emitter<'_> {
             _ => {}
         }
         let expression = match ty {
-            IdlType::Any | IdlType::Promise(_) | IdlType::Buffer(_) | IdlType::Symbol => value.to_owned(),
+            IdlType::Any | IdlType::Promise(_) | IdlType::Buffer("Error") | IdlType::Symbol => {
+                value.to_owned()
+            }
+            // ArrayBuffer / ArrayBufferView / BufferSource / typed arrays
+            // (Blink NativeValueTraits<DOMArrayBuffer...>, [AllowShared]):
+            // the brand check, then the bytes cross as a copied ArrayBuffer
+            // (`HostValue::Bytes`, read by `R::ConvertBufferSource`).
+            IdlType::Buffer(name) => format!(
+                "idlBufferSource({value}, {}, {})",
+                Quote(name),
+                Quote(&format!("{prefix} is not of type '{name}'."))
+            ),
+            // A [PassAsSpan] union of a typed array and a sequence of its
+            // element type (WebGL's Float32List): either branch crosses as
+            // that typed array's bytes (`R::ConvertSpan`), as Blink hands the
+            // implementation one span for both.
+            IdlType::Union(_) if Has(&ext, "PassAsSpan") => {
+                let mut members = Vec::new();
+                self.UnionMembers(ty, &mut members);
+                let typed = members.iter().find_map(|member| match member {
+                    IdlType::Buffer(name) => Some(*name),
+                    _ => None,
+                });
+                match typed {
+                    Some(name) if crate::emit::SpanElement(name).is_some() => format!(
+                        "idlSpan({value}, {}, {})",
+                        Quote(name),
+                        Quote(&format!("{prefix} is not of type '{}'.", ty.Display()))
+                    ),
+                    Some(name) => format!(
+                        "idlBufferSource({value}, {}, {})",
+                        Quote(name),
+                        Quote(&format!("{prefix} is not of type '{name}'."))
+                    ),
+                    None => value.to_owned(),
+                }
+            }
             IdlType::Object => format!(
                 "idlObject({value}, {})",
                 Quote(&format!("{prefix} is not of type 'object'."))

@@ -81,6 +81,29 @@ pub(crate) enum Res {
     Nullable(Box<Res>),
     Seq(Box<Res>),
     Record(Box<Res>),
+    /// ArrayBuffer, ArrayBufferView, BufferSource or a typed array: the
+    /// bytes the bootstrap copied (`R::IDLBufferSource`; Blink's
+    /// DOMArrayBuffer / DOMArrayBufferView / typed-array NativeValueTraits).
+    Buffer,
+    /// A [PassAsSpan] union of a typed array and a sequence of its element
+    /// type (WebGL's Float32List): the elements, by Rust element type
+    /// (Blink passes `base::span<const T>` for either branch).
+    Span(&'static str),
+}
+
+/// The Rust element type of a typed array, for [PassAsSpan] unions.
+pub(crate) fn SpanElement(typed_array: &str) -> Option<&'static str> {
+    Some(match typed_array {
+        "Int8Array" => "i8",
+        "Uint8Array" | "Uint8ClampedArray" => "u8",
+        "Int16Array" => "i16",
+        "Uint16Array" => "u16",
+        "Int32Array" => "i32",
+        "Uint32Array" => "u32",
+        "Float32Array" => "f32",
+        "Float64Array" => "f64",
+        _ => return None,
+    })
 }
 
 const ALLOW: &str =
@@ -282,7 +305,11 @@ impl Emitter<'_> {
     pub(crate) fn Resolve(&self, ty: &IdlType, ext: &mut Vec<ExtAttr>) -> Res {
         match ty {
             IdlType::Undefined => Res::Undefined,
-            IdlType::Any | IdlType::Object | IdlType::Symbol | IdlType::Buffer(_) => Res::Value,
+            IdlType::Any | IdlType::Object | IdlType::Symbol | IdlType::Buffer("Error") => {
+                Res::Value
+            }
+            IdlType::Buffer(_) => Res::Buffer,
+            IdlType::Union(_) if Has(ext, "PassAsSpan") => self.SpanOf(ty),
             IdlType::Promise(_) | IdlType::Union(_) => Res::Value,
             IdlType::Annotated(inner, attributes) => {
                 ext.extend(attributes.iter().cloned());
@@ -353,6 +380,20 @@ impl Emitter<'_> {
         nullable
     }
 
+    /// A [PassAsSpan] union (Blink bind_gen passes `base::span<const T>`
+    /// for both its typed-array and its sequence branch): the typed-array
+    /// member's elements, or the bytes of a BufferSource member.
+    pub(crate) fn SpanOf(&self, ty: &IdlType) -> Res {
+        let mut members = Vec::new();
+        self.UnionMembers(ty, &mut members);
+        for member in members {
+            if let IdlType::Buffer(name) = member {
+                return SpanElement(name).map_or(Res::Buffer, Res::Span);
+            }
+        }
+        Res::Value
+    }
+
     /// The single dictionary member of a union type, if any.
     pub(crate) fn UnionDictionary(&self, ty: &IdlType) -> Option<String> {
         if !matches!(self.Unalias(ty), IdlType::Union(_))
@@ -368,6 +409,16 @@ impl Emitter<'_> {
             }
             _ => None,
         })
+    }
+
+    /// The wire of argument `index` of `arguments`: a sequence crosses
+    /// spread only as the last argument; an earlier one crosses as one
+    /// value (which the dispatch rejects until the wire carries it).
+    pub(crate) fn WireAt(&self, arguments: &[Argument], index: usize) -> Wire {
+        match self.WireOf(&arguments[index]) {
+            Wire::Sequence if index + 1 != arguments.len() => Wire::Plain,
+            wire => wire,
+        }
     }
 
     pub(crate) fn WireOf(&self, argument: &Argument) -> Wire {
@@ -413,6 +464,8 @@ impl Emitter<'_> {
             Res::Nullable(inner) => format!("Option<{}>", Self::RustType(inner)),
             Res::Seq(inner) => format!("Vec<{}>", Self::RustType(inner)),
             Res::Record(inner) => format!("R::IDLRecord<{}>", Self::RustType(inner)),
+            Res::Buffer => "R::IDLBufferSource".into(),
+            Res::Span(element) => format!("Vec<{element}>"),
         }
     }
 
@@ -456,6 +509,8 @@ impl Emitter<'_> {
             Res::Str(_) if Has(ext, "LegacyNullToEmptyString") => {
                 format!("R::ConvertLegacyNullToEmptyString({v}, &ctx)")
             }
+            Res::Buffer => format!("R::ConvertBufferSource({v}, &ctx)"),
+            Res::Span(element) => format!("R::ConvertSpan::<{element}>({v}, &ctx)"),
             Res::Nullable(inner) => format!(
                 "(if R::IsNullish({v}) {{ Ok(None) }} else {{ ({}).map(Some) }})",
                 Self::Convert(inner, ext, depth)
@@ -605,9 +660,16 @@ impl Emitter<'_> {
                 let _ = writeln!(writes, "        if let Some(value) = self.{field} {{ fields.push((\"{}\".into(), R::IntoIDLValue::IntoIDLValue(value))); }}", Escape(&member.name));
             }
         }
+        // [PermissiveDictionaryConversion]: a non-object value reads as the
+        // empty dictionary (`R::DictionaryMember` finds no member in it).
+        let check = if d.permissive {
+            ""
+        } else {
+            "        R::CheckDictionary(value, &ctx)?;\n"
+        };
         let _ = writeln!(
             self.out,
-            "/// IDL dictionary {name} ({}).\n{ALLOW}\n#[derive(Clone)]\npub struct {name} {{\n{fields}}}\n{ALLOW}\nimpl R::FromIDLValue for {name} {{\n    fn FromIDLValue(value: &R::HostValue, context: &R::IDLContext) -> R::IDLResult<Self> {{\n        let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n        let ctx = R::IDLContext {{ type_name: \"{name}\", ..*context }};\n        R::CheckDictionary(value, &ctx)?;\n        Ok(Self {{\n{reads}        }})\n    }}\n}}\n{ALLOW}\nimpl R::IntoIDLValue for {name} {{\n    fn IntoIDLValue(self) -> R::HostValue {{\n        let mut fields = Vec::new();\n{writes}        R::HostValue::Record(fields)\n    }}\n}}\n",
+            "/// IDL dictionary {name} ({}).\n{ALLOW}\n#[derive(Clone)]\npub struct {name} {{\n{fields}}}\n{ALLOW}\nimpl R::FromIDLValue for {name} {{\n    fn FromIDLValue(value: &R::HostValue, context: &R::IDLContext) -> R::IDLResult<Self> {{\n        let undefined = R::HostValue::Undefined(R::JavaScriptUndefined);\n        let ctx = R::IDLContext {{ type_name: \"{name}\", ..*context }};\n{check}        Ok(Self {{\n{reads}        }})\n    }}\n}}\n{ALLOW}\nimpl R::IntoIDLValue for {name} {{\n    fn IntoIDLValue(self) -> R::HostValue {{\n        let mut fields = Vec::new();\n{writes}        R::HostValue::Record(fields)\n    }}\n}}\n",
             d.file
         );
     }
@@ -949,7 +1011,7 @@ impl Emitter<'_> {
                 if argument.variadic { format!("index - {offset} + {}", index + 1) } else { (index + 1).to_string() },
                 Escape(&argument.ty.ty.Display())
             );
-            let wire = self.WireOf(argument);
+            let wire = self.WireAt(&o.args, index);
             let convert = Self::Convert(&res, &ext, 0);
             let (ty, code) = ArgumentCode(self, argument, &res, &wire, offset, &ident, &context, &convert, &owner);
             parameters.push(format!("{}: {ty}", RustIdent(&argument.name)));

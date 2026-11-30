@@ -48,10 +48,15 @@ pub const KNOWN: &[(&str, &[Position], Use)] = &[
     ("LegacyUnforgeable", &[P::Member, P::Interface], Use::Applied),
     ("Exposed", &[P::Interface, P::Member, P::Includes], Use::Applied),
     ("LegacyNoInterfaceObject", &[P::Interface], Use::Applied),
+    // A non-object value converts as an empty dictionary instead of throwing
+    // (Blink IDLExtendedAttributes.md; HTMLCanvasElement.getContext's
+    // CanvasContextCreationAttributesModule).
+    ("PermissiveDictionaryConversion", &[P::Dictionary], Use::Applied),
     // Metadata: behaviour outside the dispatch.
     ("Affects", &[P::Member], Use::Metadata),
     ("CallWith", &[P::Member], Use::Metadata),
     ("SetterCallWith", &[P::Member], Use::Metadata),
+    ("GetterCallWith", &[P::Member], Use::Metadata),
     ("NewObject", &[P::Member], Use::Metadata),
     ("SameObject", &[P::Member], Use::Metadata),
     ("SaveSameObject", &[P::Member], Use::Metadata),
@@ -94,7 +99,6 @@ pub const KNOWN: &[(&str, &[Position], Use)] = &[
     ("Serializable", &[P::Interface], Use::Metadata),
     ("Transferable", &[P::Interface], Use::Metadata),
     ("ImplementedInPrivateScript", &[P::Member], Use::Metadata),
-    ("PermissiveDictionaryConversion", &[P::Dictionary], Use::Metadata),
     ("AllowShared", &[P::Type], Use::Metadata),
     ("FlexibleArrayBufferView", &[P::Type], Use::Metadata),
     ("BufferSourceTypeNoSizeLimit", &[P::Type], Use::Metadata),
