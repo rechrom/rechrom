@@ -39,9 +39,10 @@ crates/webapi/
                           (exists)
   webapi_fetch/           fetch, XMLHttpRequest, AbortSignal, Navigation API,
                           Trusted Types  (exists)
-  webapi_canvas/          CanvasRenderingContext2D bindings
-  webapi_webgl/           WebGL bindings
-  webapi_webgpu/          WebGPU bindings
+  webapi_canvas/          HTMLCanvasElement, CanvasRenderingContext2D bindings
+                          (exists)
+  webapi_webgl/           WebGL bindings  (exists)
+  webapi_webgpu/          WebGPU bindings  (exists, empty)
   value roots:            fileapi, intersection_observer, resize_observer
                           (exist; WebGL/WebGPU API state lives in crates/gpu)
 ```
@@ -139,6 +140,33 @@ crates/webapi/
   Selection wrappers (interaction's ScriptNativeObject), activeElement and
   currentScript, and roots MutationRecord nodes in its host graph through
   `webapi_dom::mutation_observers::HostObjectRooting`.
+- `webapi_canvas` (wave R2): the script face of Blink core/html/canvas and
+  modules/canvas over the `canvas` engine facade. It holds HTMLCanvasElement
+  width/height reflection (attribute parse, IDL getter, unsigned long setter
+  conversion and the content-attribute `DOMMutation`) and getContext()
+  argument conversion (`html_canvas_element`). The 2D context,
+  Path2D and ImageData have no script binding yet (getContext('2d') stays
+  null); they belong here when bound. It depends on `webapi_bindings`,
+  `javascript`, `dom` and `canvas`.
+- `webapi_webgl` (wave R2): the script face of Blink modules/webgl over the
+  `webgl` (gpu) engine facade. It holds the realm's WebGL context wrapper
+  table and getContext()'s WebGL branch, behind its `webgl_vertical_slice`
+  feature (`context_table`; `webapi/webgl_vertical_slice` forwards to it),
+  and the WebGLRenderingContext method / attribute conversion with
+  typed-array arguments read through `webapi_bindings::typed_array`
+  (`rendering_context`). It depends on `webapi_bindings`, `javascript`,
+  `webgl` and `canvas`.
+- `webapi_webgpu` (wave R2): empty, reserved for Blink modules/webgpu over
+  `crates/gpu/webgpu`. Exposing `navigator.gpu` would change feature
+  detection, so nothing is bound yet.
+- The facade keeps the canvas and WebGL host-call dispatch
+  (`DOMJavaScriptBindings::call` routes `__canvasDimension`,
+  `__canvasSetDimension` and `getContext` to `webapi_canvas` and the WebGL
+  context's members to `webapi_webgl`), the cross-area getContext wiring
+  (canvas request -> WebGL context table), emitting the dimension mutation,
+  the WebGL prototype lookup, the Page's `CanvasDirtyHandler` and
+  `SnapshotCanvasPaintResources`. The HTMLCanvasElement / WebGL WebIDL
+  classes stay in `webapi_bindings`' bootstrap sources.
 
 ## Rules
 
