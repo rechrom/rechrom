@@ -27,7 +27,7 @@ use interaction_event_dispatch::core::dom::events::{
     event::EventTargetRef, event_dispatch_result::DispatchEventResult as NativeDispatchEventResult,
 };
 use interaction_focus::core::dom::document_focus::DocumentFocus;
-use layout::editing::{DOMSelection, EditingPositionWithAffinity};
+use layout::editing::EditingPositionWithAffinity;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -38,21 +38,15 @@ pub struct MouseSelectionSettings {
     pub middle_click_paste_allowed: bool,
 }
 /// Native frame effects which are outside selection's algorithm/position
-/// owner. Missing effects are errors, never successful placeholder methods.
+/// owner (Settings, EventHandler's context menu, the clipboard command).
+/// Missing effects are errors, never successful placeholder methods. The
+/// Document's markers, the selection paint invalidation, the
+/// TextSuggestionController tap and LocalFrame::IsFocusedOrMainFrame are
+/// FrameMouseSelection's own, over the frame's EditingEventDispatch.
 pub trait SelectionControllerServices {
-    fn MarkerOwner(&self) -> crate::core::editing::editing_position_context::CompositionMarkerOwner;
     fn Settings(&self) -> MouseSelectionSettings;
     fn ShowContextMenu(&self, kind: SelectionContextMenu) -> Result<(), &'static str>;
-    fn MarkSelectionEndpointsForRepaint(
-        &self,
-        selection: Option<DOMSelection>,
-    ) -> Result<(), &'static str>;
-    fn HandlePotentialSuggestionTap(
-        &self,
-        position: EditingPositionWithAffinity,
-    ) -> Result<(), &'static str>;
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str>;
-    fn IsFocusedOrMainFrame(&self) -> bool;
 }
 #[derive(Clone, Debug)]
 pub enum MouseSelectionError {
@@ -103,6 +97,45 @@ impl<'a> FrameMouseSelection<'a> {
     }
     fn Fault(&self, leaf: &'static str) {
         *self.error.borrow_mut() = Some(MouseSelectionError::SourceLeaf(leaf));
+    }
+    /// The Document's DocumentMarkerController owner (Document::Markers())
+    /// for this frame's Document.
+    fn MarkerOwner(&self) -> crate::core::editing::editing_position_context::CompositionMarkerOwner {
+        let dispatch = self.positions.dispatch;
+        let identity = dispatch.Document().borrow().GetDocument().RootHandle().Identity();
+        dispatch.EditingOwners().ime_typing.MarkerOwner(identity)
+    }
+    // Source: selection_controller.cc:554 with
+    // text_suggestion_controller.cc:215-260 HandlePotentialSuggestionTap:
+    // a tap on a spelling, grammar or suggestion marker starts the
+    // suggestion menu timer unless the menu is already open.
+    fn HandlePotentialSuggestionTapAt(
+        &self,
+        position: EditingPositionWithAffinity,
+    ) -> Result<(), &'static str> {
+        use crate::core::editing::editing_position_context::{
+            CompositionTextQuery, CompositionTextResult,
+        };
+        let dispatch = self.positions.dispatch;
+        let frame = dispatch.FrameSelection();
+        let editor = dispatch.EditingOwners();
+        if !frame.IsAvailable() || editor.ime_typing.text_suggestion.is_suggestion_menu_open.get() {
+            return Ok(());
+        }
+        let owner = self.MarkerOwner();
+        let Some(CompositionTextResult::PotentialSuggestionTap(found)) =
+            frame.CompositionText(CompositionTextQuery::PotentialSuggestionTap { owner, position })
+        else {
+            return Err("TextSuggestionController marker geometry");
+        };
+        if found {
+            // Text suggestion menus are an Android embedder capability. The
+            // retained host is optional on other platforms, as in Blink.
+            if let Some(host) = editor.ime_typing.text_suggestion_host.borrow().as_ref() {
+                host.StartSuggestionMenuTimer()?;
+            }
+        }
+        Ok(())
     }
     fn Effect(&self, result: Result<(), &'static str>) {
         if let Err(leaf) = result {
@@ -228,7 +261,11 @@ impl SelectionControllerOwner<S> for FrameMouseSelection<'_> {
         self.Effect(self.services.ShowContextMenu(k))
     }
     fn MarkSelectionEndpointsForRepaint(&self, s: &S) {
-        self.Effect(self.services.MarkSelectionEndpointsForRepaint(s.value))
+        // MarkSelectionEndpointsForRepaint (selection_controller.cc:145-160).
+        self.positions
+            .dispatch
+            .FrameSelection()
+            .MarkSelectionEndpointsForRepaint(s.value)
     }
     fn BindOriginalAnchorToCurrentContext(&self) {
         O::BindOriginalAnchorToCurrentContext(&self.positions)
@@ -240,7 +277,7 @@ impl SelectionControllerOwner<S> for FrameMouseSelection<'_> {
         self.services.Settings().middle_click_paste_allowed
     }
     fn IsFocusedOrMainFrame(&self) -> bool {
-        self.services.IsFocusedOrMainFrame()
+        self.positions.dispatch.FrameSelection().IsFocusedOrMainFrame()
     }
     fn ExecutePasteGlobalSelection(&self) -> bool {
         match self.services.ExecutePasteGlobalSelection() {
@@ -379,7 +416,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
         let focused = self.positions.dispatch.KeyboardState().borrow().focused_node_id;
         self.Query(Q::Misspelled {
             position: p.value,
-            owner: self.services.MarkerOwner(),
+            owner: self.MarkerOwner(),
             focused,
             page_default,
         })
@@ -388,7 +425,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     fn SpellCheckMarkerGroupAtPosition(&self, p: &P) -> Option<(P, P)> {
         match self.Query(Q::MarkerGroup {
             position: p.value,
-            owner: self.services.MarkerOwner(),
+            owner: self.MarkerOwner(),
         })? {
             V::Bounds(Some((a, b))) => Some((self.positions.Position(a)?, self.positions.Position(b)?)),
             _ => None,
@@ -404,7 +441,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
         let p = G::PositionOfHit(&self.positions, h, false)?;
         match self.Query(Q::Annotation {
             position: p.value,
-            owner: self.services.MarkerOwner(),
+            owner: self.MarkerOwner(),
             has_inner_node: true,
             has_frame: true,
         })? {
@@ -568,7 +605,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
         }
     }
     fn HandlePotentialSuggestionTap(&self, p: &P) {
-        self.Effect(self.services.HandlePotentialSuggestionTap(p.value))
+        self.Effect(self.HandlePotentialSuggestionTapAt(p.value))
     }
     fn HitTestAtContentsPoint(&self, p: (f64, f64), m: bool) -> H {
         use interaction_hit_testing::core::layout::{

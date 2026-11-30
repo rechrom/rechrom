@@ -11,14 +11,10 @@ use interaction_editing::core::editing::frame_selection_positions::{
     FrameSelectionPositions, SelectionFrameView,
 };
 use super::*;
-use interaction_editing::core::editing::editing_position_context::{
-    CompositionMarkerOwner, CompositionTextQuery as Q, CompositionTextResult as V,
-};
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::hit_testing_unit::pointer_hit_test::{InteractionTextSettings, PagePointerGeometry};
 use interaction_editing::core::editing::selection_controller::SelectionContextMenu;
 use interaction_input::ui::base::mojom::menu_source_type::MenuSourceType;
-use layout::editing::{DOMSelection, EditingPositionWithAffinity};
 
 /// The frame's LocalFrameView, Settings and resident hit test as its
 /// SelectionController reads them (`interaction_editing`'s
@@ -103,36 +99,25 @@ pub(crate) fn PageMouseSelection<'a>(
     )
 }
 
-/// The frame's SelectionController services (Settings, document markers,
-/// paint invalidation, suggestion taps, middle-click paste and its context
-/// menus, which are the frame EventHandler's ShowNonLocatedContextMenu).
+/// The frame's SelectionController services (Settings, middle-click paste
+/// and its context menus, which are the frame EventHandler's
+/// ShowNonLocatedContextMenu).
 pub(crate) struct PageMouseSelectionServicesOwner<'a, 'listener, 'frame> {
     dispatcher: &'a EventDispatcher<'listener, 'frame>,
     controls: Rc<PagePointerScrollControlOwners>,
-    document_identity: u128,
 }
 impl<'a, 'listener, 'frame> PageMouseSelectionServicesOwner<'a, 'listener, 'frame> {
     pub(crate) fn new(
         dispatcher: &'a EventDispatcher<'listener, 'frame>,
         controls: Rc<PagePointerScrollControlOwners>,
     ) -> Self {
-        let document_identity = dispatcher
-            .document
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity();
         Self {
             dispatcher,
             controls,
-            document_identity,
         }
     }
     pub(crate) fn Controls(&self) -> Rc<PagePointerScrollControlOwners> {
         self.controls.clone()
-    }
-    fn Frame(&self) -> &crate::editing_unit::frame_selection::PageFrameSelection {
-        &self.dispatcher.frame_selection
     }
 }
 impl SelectionControllerServices for PageMouseSelectionServicesOwner<'_, '_, '_> {
@@ -144,12 +129,6 @@ impl SelectionControllerServices for PageMouseSelectionServicesOwner<'_, '_, '_>
             spellcheck_enabled_by_default: true,
             middle_click_paste_allowed: true,
         }
-    }
-    fn MarkerOwner(&self) -> CompositionMarkerOwner {
-        self.dispatcher
-            .units.editing.editor
-            .ime_typing
-            .MarkerOwner(self.document_identity)
     }
     // Source: selection_controller.cc:1218-1224,1260-1263:
     // frame_->GetEventHandler().ShowNonLocatedContextMenu(nullptr, source).
@@ -167,59 +146,11 @@ impl SelectionControllerServices for PageMouseSelectionServicesOwner<'_, '_, '_>
         );
         Ok(())
     }
-    fn MarkSelectionEndpointsForRepaint(
-        &self,
-        selection: Option<DOMSelection>,
-    ) -> Result<(), &'static str> {
-        self.Frame().MarkSelectionEndpointsForRepaint(selection);
-        Ok(())
-    }
-    fn HandlePotentialSuggestionTap(
-        &self,
-        position: EditingPositionWithAffinity,
-    ) -> Result<(), &'static str> {
-        let owner = self.MarkerOwner();
-        if !self.Frame().IsAvailable()
-            || self
-                .dispatcher
-                .units.editing.editor
-                .ime_typing
-                .text_suggestion
-                .is_suggestion_menu_open
-                .get()
-        {
-            return Ok(());
-        }
-        let Some(V::PotentialSuggestionTap(found)) = self
-            .Frame()
-            .CompositionText(Q::PotentialSuggestionTap { owner, position })
-        else {
-            return Err("TextSuggestionController marker geometry");
-        };
-        if found {
-            // Text suggestion menus are an Android embedder capability. The
-            // retained host is optional on other platforms, as in Blink.
-            if let Some(host) = self
-                .dispatcher
-                .units.editing.editor
-                .ime_typing
-                .text_suggestion_host
-                .borrow()
-                .as_ref()
-            {
-                host.StartSuggestionMenuTimer()?;
-            }
-        }
-        Ok(())
-    }
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str> {
         crate::event_dispatch_unit::dispatcher::clipboard_commands::Execute(
             self.dispatcher,
             interaction_editing::core::editing::commands::editor_command_table::ExecuteFunction::ClipboardCommands_ExecutePasteGlobalSelection,
         )
         .expect("clipboard command descriptor")
-    }
-    fn IsFocusedOrMainFrame(&self) -> bool {
-        self.Frame().IsFocusedOrMainFrame()
     }
 }
