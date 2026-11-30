@@ -41,7 +41,9 @@ fn main() {
                 "cancelAnimationFrame", "setTimeout", "setInterval", "clearTimeout",
                 "clearInterval", "queueMicrotask",
             ],
-            host: &[],
+            // fetch() (window_or_worker_global_scope_fetch.idl): the facade
+            // runs the fetch area's GlobalFetch over the Window's loader.
+            host: &["fetch"],
         },
         Binding {
             interface: "Location",

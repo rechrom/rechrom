@@ -8,8 +8,8 @@
 //! its Headers object owns the header list (guard "none": the response /
 //! immutable guards are not translated).
 //!
-//! Prepared, not routed: the Window bootstrap's script Response class
-//! still answers script, and fetch() still resolves it.
+//! Routed through `body_bindings::DispatchBody`; fetch() resolves with
+//! `Response::FromNetwork` (`global_fetch`).
 
 use crate::blob::RejectPromise;
 use crate::body::{Body, BodyConsumer, BodyData, ExtractBody};
@@ -53,7 +53,7 @@ impl Response {
     /// The Response of a completed network fetch (Response::Create(
     /// ExecutionContext*, FetchResponseData*) over the loader's data): a
     /// basic response with the transport's status, final URL, header list
-    /// and body bytes. For the facade's fetch() once it is routed.
+    /// and body bytes. fetch()'s network and blob: URL responses.
     pub fn FromNetwork(
         status: u16,
         status_text: String,

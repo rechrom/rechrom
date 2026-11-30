@@ -13,7 +13,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use webapi_bindings::url_record::*;
 use webapi_window::doors::{AnimationTick, LocationNavigator, TaskRegistrationFlusher};
 use webapi_window::location::Location;
 use webapi_window::scripted_animation::ScriptedAnimationController;
@@ -43,9 +42,6 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "structuredClone",
     "reportError",
     "__queueTask",
-    "__request",
-    "__requestSync",
-    "__cancelRequest",
     "__queueScrollCompletion",
     "__bindEventTiming",
     "__randomHex",
@@ -57,7 +53,7 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
 
 // XMLHttpRequest / fetch() loading lives in the fetch area
 // (`webapi_fetch::xml_http_request`); the Window keeps its networking task.
-use webapi_fetch::xml_http_request::{NativeCompletion, NetworkJob, XMLHttpRequestLoader};
+use webapi_fetch::xml_http_request::{NativeCompletion, XMLHttpRequestLoader};
 
 /// Hands a native XMLHttpRequest's loader completion to its request in the
 /// Window's wrapper store, with the request's start and end as
@@ -726,74 +722,21 @@ impl WindowJavaScriptBindings {
             }
             return error("random byte count is required");
         }
-        if receiver == 0 && name == "__cancelRequest" {
-            if call.operation == HostOperation::kGet {
-                return method(0, name);
-            }
-            if call.operation == HostOperation::kCall && !args.is_empty() {
-                if let HostValue::Number(id) = args[0] {
-                    self.xhr.borrow_mut().Cancel(id);
-                }
-                return HostResult::default();
-            }
-        }
-        if receiver == 0 && matches!(name, "structuredClone" | "__request" | "__requestSync") {
+        if receiver == 0 && name == "structuredClone" {
             if call.operation == HostOperation::kGet {
                 return method(0, name);
             }
             if call.operation == HostOperation::kCall {
-                if name == "structuredClone" {
-                    if args.is_empty()
-                        || self
-                            .bound_realm
-                            .as_ref()
-                            .is_none_or(|realm| !realm.IsValid())
-                        || runtime.is_none()
-                    {
-                        return error("structuredClone requires a value");
-                    }
-                    return runtime.as_mut().unwrap().Clone(&args[0]);
-                }
-                let synchronous = name == "__requestSync";
-                let expected = if synchronous { 4 } else { 6 };
-                if args.len() != expected {
-                    return error("invalid request arguments");
-                }
-                let (Some(method), Some(url), Some(body), Some(headers)) = (
-                    text_arg(args, 0),
-                    text_arg(args, 1),
-                    text_arg(args, 2),
-                    text_arg(args, 3),
-                ) else {
-                    return error("invalid request arguments");
-                };
-                let mut resolved = url.to_owned();
-                if url.find(':').is_none()
-                    || url.find(['/', '?', '#']).unwrap_or(usize::MAX)
-                        < url.find(':').unwrap_or(usize::MAX)
+                if args.is_empty()
+                    || self
+                        .bound_realm
+                        .as_ref()
+                        .is_none_or(|realm| !realm.IsValid())
+                    || runtime.is_none()
                 {
-                    let mut address = URLRecord::new();
-                    if address.set(self.location.Href()) && address.set(url) {
-                        resolved = address.part(URL);
-                    }
+                    return error("structuredClone requires a value");
                 }
-                let id = self.xhr.borrow_mut().AllocateRequestId();
-                let request = XMLHttpRequestLoader::Request(
-                    method,
-                    resolved,
-                    self.location.Href().to_owned(),
-                    body,
-                    headers,
-                );
-                if synchronous {
-                    return self.xhr.borrow_mut().SendSynchronous(&request);
-                }
-                let (Some(success), Some(failure)) = (function_arg(args, 4), function_arg(args, 5))
-                else {
-                    return error("invalid request arguments");
-                };
-                self.xhr.borrow_mut().Send(id, &request, success, failure);
-                return number(id as f64);
+                return runtime.as_mut().unwrap().Clone(&args[0]);
             }
         }
         if receiver == 0 && name == "reportError" {
@@ -1009,6 +952,13 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         // [Global] Window members: window_performance.cc, dom_timer.cc,
         // LocalDOMWindow::requestAnimationFrame, queueMicrotask) run inside
         // invoke() itself; no DOM operation prepares a continuation for them.
+        // fetch() (window_or_worker_global_scope_fetch.idl, a host member
+        // of the generated Window): GlobalFetch over the Window's wrapper
+        // store (the DOM bindings' `PrepareInvocation`); constructing the
+        // Request runs script.
+        if let Some((_, "fetch", _)) = Self::WindowGlobalCall(call) {
+            return self.InvocationDOM(call).borrow_mut().PrepareInvocation(call);
+        }
         if call.symbol == HostSymbol::kNone
             && call.operation == HostOperation::kCall
             && (call.receiver == PERFORMANCE || Self::WindowGlobalCall(call).is_some())
@@ -1091,8 +1041,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
 }
 
 enum Task {
-    Network(NetworkJob),
-    /// A native XMLHttpRequest's loader completion.
+    /// A native XMLHttpRequest's or fetch()'s loader completion.
     NativeNetwork(NativeCompletion),
     Host(HostTaskCallback),
     Timer(Timer),
@@ -1100,10 +1049,10 @@ enum Task {
 }
 impl WindowJavaScriptBindings {
     fn take_network(&mut self) -> Option<Task> {
-        let mut xhr = self.xhr.borrow_mut();
-        xhr.TakeCompleted()
-            .map(Task::Network)
-            .or_else(|| xhr.TakeCompletedNative().map(Task::NativeNetwork))
+        self.xhr
+            .borrow_mut()
+            .TakeCompletedNative()
+            .map(Task::NativeNetwork)
     }
     fn next_timer(&self) -> Option<(u64, Instant)> {
         self.timers.Next()
@@ -1262,7 +1211,7 @@ impl WindowJavaScriptBindings {
                 let task_started = browser_tracing::profile_input()
                     .then(Instant::now);
                 let task_kind = match &task {
-                    Task::Network(_) | Task::NativeNetwork(_) => "network",
+                    Task::NativeNetwork(_) => "network",
                     Task::Host(HostTaskCallback::Plain(_)) => "host-plain",
                     Task::Host(HostTaskCallback::WithRuntime(_)) => "host-runtime",
                     Task::AnimationFrame(_) => "animation-frame",
@@ -1288,28 +1237,6 @@ impl WindowJavaScriptBindings {
                 }
                 let timer_task = matches!(&task, Task::Timer(_));
                 let result = match task {
-                    Task::Network(job) => {
-                        if let Some(response) = job.response {
-                            runtime.Call(
-                                realm,
-                                &job.success,
-                                &HostValue::Object(HostObjectRef { id: 0 }),
-                                &[
-                                    HostValue::Number(response.status as f64),
-                                    HostValue::Bytes(response.body.into()),
-                                    HostValue::String(response.final_url),
-                                    HostValue::String(response.mime_type),
-                                ],
-                            )
-                        } else {
-                            runtime.Call(
-                                realm,
-                                &job.failure,
-                                &HostValue::Object(HostObjectRef { id: 0 }),
-                                &[HostValue::String(job.error)],
-                            )
-                        }
-                    }
                     Task::NativeNetwork(completion) => {
                         // ThreadableLoaderClient callbacks of the request;
                         // its listeners run in the Window's wrapper store.

@@ -363,7 +363,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   wrappers retain (`script_value`). It borrows the facade's native
   wrapper store through `wrapper_store::FetchBindingsHost`; the Page's
   AbortSignal timeout task runner and the XHR transport are its `doors`.
-  The facade keeps the `__navigation*` / `__request*` dispatch, the
+  The facade keeps the `__navigation*` dispatch, the
   wrapper store, the EventTarget glue and the Navigation
   ScriptInvocation.
   Wave B1 (routed): `idl/` holds Chromium's abort_controller,
@@ -394,13 +394,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   the guard is always "none"). A Headers wrapper lives in the document
   bindings' native store, like the Trusted Types objects, and is
   dispatched by `AbortBindings::DispatchGenerated` without a script
-  invocation. Request / Response / fetch() stay bootstrap script (until
-  wave B3's routing; meanwhile its blob: URLs reject): their Body mixin
-  reads the native Blob / FormData / URLSearchParams values and fetch()
-  resolves a script Response
-  over a script Blob of the `__request` transport's bytes, so the area has
-  no native Request / Response / fetch to bind; they construct the
-  generated Headers.
+  invocation. Request and Response own a Headers object (wave B3).
   Navigation API (routed): `idl/` holds Chromium's navigation_api files
   (navigation, navigation_history_entry, navigation_destination,
   navigation_transition (`from` spelled nullable), navigation_activation,
@@ -443,13 +437,14 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   flight roots its wrapper ([ActiveScriptWrappable] HasPendingActivity,
   root reason 13); ExecutionContext teardown disposes it. `response` is a
   host member (`XMLHttpRequest::ResponseValue`): text, null and the
-  ArrayBuffer cross as values, json (null when the text does not parse) and
-  the Blob through the bootstrap's `__xmlHttpRequestResponseValue`. The
-  bootstrap XMLHttpRequest class is gone; window_webidl.js keeps the
-  EventHandler attributes on the generated prototypes. fetch() keeps the
-  script-callback `__request` jobs.
-  Wave B3 (`body_bindings::DispatchBody`; Blob, File, URL,
-  URLSearchParams and FormData routed, Request / Response prepared): `idl/`
+  ArrayBuffer cross as values, json parses with the realm's intrinsic
+  JSON (null when the text does not parse) and the Blob is a native Blob.
+  send() extracts its XMLHttpRequestBodyInit with `body::ExtractBody`
+  (Blob, buffer source, FormData multipart, URLSearchParams, string; the
+  body's Content-Type when none is set). The bootstrap XMLHttpRequest
+  class is gone; window_webidl.js keeps the EventHandler attributes on the
+  generated prototypes.
+  Wave B3 (routed, `body_bindings::DispatchBody`): `idl/`
   adds Chromium's blob, blob_property_bag, file, file_property_bag
   (core/fileapi), url, url_file_api, url_search_params (core/url),
   form_data (core/html/forms), body, request, request_init, response and
@@ -501,6 +496,30 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   URLSearchParams follow the URL Standard (`url` crate), `new URL(relative)`
   without a base throws, createObjectURL registers in the Document's
   PublicURLManager.
+  Request, Response and fetch() (routed): Request / Response route like
+  Blob. fetch is a host member of the generated Window
+  (webapi_window's copy of window_or_worker_global_scope_fetch.idl, its
+  RequestInfo / RequestInit crossing as `any`): the facade
+  (`dom_bindings/abort_signals/fetch.rs`) calls the bootstrap's
+  `__fetchRequest`, which invokes the initial value of Request as
+  constructor (a throw rejects the promise) and hands the Request to
+  `__fetchStart`; `global_fetch::StartFetch` answers a blob: URL from the
+  Document's PublicURLManager or prepares the load, which the Window's
+  loader runs as a native job (`XMLHttpRequestLoader::StartFetch`,
+  `LoaderClient::Fetch`). The networking task resolves the promise with
+  `global_fetch::NetworkResponse` (Response::FromNetwork) or rejects with
+  "Failed to fetch". An abort algorithm on the request's signal records
+  the reason; the aborting invocation cancels the load and rejects with
+  it when it returns (FetchManager::Loader::Abort). The bootstrap Body /
+  Request / Response / fetch and the realm global's script-callback
+  `__request` / `__requestSync` / `__cancelRequest` jobs are gone.
+  Behaviour changes (Blink-correct): Request / Response follow request.cc
+  / response.cc (method normalization and validation, mode / credentials /
+  cache enums, dependent signals, bodies of every BodyInit kind with their
+  Content-Type, one-time bodies, Response.json / redirect / error
+  validation); fetch() bodies are sent for Blob, FormData (multipart) and
+  URLSearchParams, the response carries the transport's header list, and
+  blob: URLs read the PublicURLManager registry.
 - `webapi_dom` (wave R2): Blink core/dom native implementations, on the
   existing glue (no codegen yet). It holds the Node / CharacterData /
   ProcessingInstruction attribute reads (`node`), the Element (`element`)
@@ -724,7 +743,7 @@ glue that phase B's generated bindings replace:
   namespace host (`DOMJavaScriptBindings::get` / `set` / `call` /
   `PrepareInvocation`) that routes each string-keyed host call (`__dom*`,
   `__canvas*`, `__abort*`, `__navigation*`, `__trustedTypes*`,
-  `__request*`, ...) to its area, the DOM mutation emitter,
+  `__fetchStart`, ...) to its area, the DOM mutation emitter,
   `DOMBindingsHost` (which carries the areas' doors from Page) and the
   cross-area wiring (getContext -> WebGL context table, selector queries ->
   static NodeList, FormData construction over the Page's door).

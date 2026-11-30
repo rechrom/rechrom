@@ -11,8 +11,8 @@
 //! (AbortSignal::Composite, the AbortSignal(script_state, signals)
 //! constructor).
 //!
-//! Prepared, not routed: the Window bootstrap's script Request class still
-//! answers script; fetch() still runs over the `__request` transport.
+//! Routed through `body_bindings::DispatchBody`; fetch() constructs one
+//! and loads it (`global_fetch`).
 
 use crate::blob::RejectPromise;
 use crate::body::{Body, BodyConsumer, BodyData, ExtractBody};

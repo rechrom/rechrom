@@ -68,8 +68,6 @@ globalThis.scrollBy = function scrollBy() { return windowScroll(this,arguments,t
 // scrollX / scrollY / pageXOffset / pageYOffset are generated [Global]
 // Window members (webapi_window).
 
-const request = __request;
-const cancelRequest = __cancelRequest;
 const randomHex = __randomHex;
 const queueTask = __queueTask;
 
@@ -429,60 +427,6 @@ class CloseWatcher extends EventTarget {
 __domInstall('CloseWatcher', CloseWatcher.prototype);
 Object.defineProperty(CloseWatcher.prototype, Symbol.toStringTag, {value:'CloseWatcher', configurable:true});
 globalThis.CloseWatcher = CloseWatcher;
-// Headers is generated (webapi_fetch headers.idl, the DOM bootstrap's
-// `fetch` marker). Request / Response / fetch() stay script: their Body
-// mixin reads the native Blob / FormData / URLSearchParams values.
-class Body {
-  _initBody(body) { this._body=body == null ? '' : body instanceof Blob ? body : String(body); this.bodyUsed=false; }
-  _consume() { if(this.bodyUsed)return Promise.reject(new TypeError('Body already used'));this.bodyUsed=true;return Promise.resolve(this._body); }
-  text() { return this._consume().then(body=>body instanceof Blob?body.text():String(body)); }
-  json() { return this.text().then(JSON.parse); }
-  blob() { return this._consume().then(body=>body instanceof Blob?body:new Blob([body],{type:this.headers?.get('content-type')||''})); }
-  arrayBuffer() { return this.blob().then(blob=>blob.arrayBuffer()); }
-}
-class Request extends Body {
-  constructor(input, init = {}) {
-    super(); const source=input instanceof Request?input:null;
-    const address=source?source.url:String(input);
-    this.url=/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(address)?address:new URL(address,location.href).href;
-    this.method=String(init.method??source?.method??'GET').toUpperCase();
-    this.headers=new Headers(init.headers??source?.headers);
-    this.signal=init.signal??source?.signal??new AbortController().signal;
-    this.credentials=init.credentials??source?.credentials??'same-origin';
-    this.mode=init.mode??source?.mode??'cors'; this.cache=init.cache??source?.cache??'default';
-    this.redirect=init.redirect??source?.redirect??'follow'; this.referrer=init.referrer??source?.referrer??'about:client';
-    this._initBody(init.body??(source?source._body:null));
-  }
-  clone() { if(this.bodyUsed)throw new TypeError('Body already used');return new Request(this); }
-}
-class Response extends Body {
-  constructor(body = null, init = {}) {
-    super(); this.status=init.status===undefined?200:Number(init.status); this.statusText=String(init.statusText||'');
-    this.headers=new Headers(init.headers); this.url=String(init.url||''); this.redirected=!!init.redirected; this.type=init.type||'basic';
-    this._initBody(body);
-  }
-  get ok() { return this.status>=200&&this.status<=299; }
-  clone() { if(this.bodyUsed)throw new TypeError('Body already used');return new Response(this._body,{status:this.status,statusText:this.statusText,headers:this.headers,url:this.url,redirected:this.redirected,type:this.type}); }
-  static error() { return new Response(null,{status:0,type:'error'}); }
-  static redirect(url,status=302) { return new Response(null,{status,headers:{location:new URL(url,location.href).href}}); }
-  static json(value,init={}) { const headers=new Headers(init.headers);if(!headers.has('content-type'))headers.set('content-type','application/json');return new Response(JSON.stringify(value),{...init,headers}); }
-}
-globalThis.Request=Request; globalThis.Response=Response;
-globalThis.fetch=function(input,init={}) {
-  let resource; try { resource=new Request(input,init); } catch(error) { return Promise.reject(error); }
-  if(resource.signal?.aborted)return Promise.reject(resource.signal.reason??new DOMException('Aborted','AbortError'));
-  // blob: URLs resolve through the Document's PublicURLManager once fetch() is native.
-  if (resource.url.startsWith('blob:')) return Promise.reject(new TypeError('Failed to fetch'));
-  return new Promise((resolve,reject)=>{
-    let settled=false, id=0;
-    const abort=()=>{if(settled)return;settled=true;if(id)cancelRequest(id);reject(resource.signal.reason??new DOMException('Aborted','AbortError'));};
-    resource.signal?.addEventListener('abort',abort,{once:true});
-    id=request(resource.method,resource.url,resource._body instanceof Blob?'':String(resource._body||''),
-      [...resource.headers].map(([name,value])=>name+':'+value).join('\n'),
-      (status,bytes,url,mime)=>{if(settled)return;settled=true;const headers=new Headers();if(mime)headers.set('content-type',mime);resolve(new Response(new Blob([bytes],{type:mime}),{status,url,headers}));},
-      ()=>{if(settled)return;settled=true;reject(new TypeError('Failed to fetch'));});
-  });
-};
 // XMLHttpRequest is generated (webapi_fetch xml_http_request.idl, installed
 // at the DOM bootstrap's fetch marker); its EventHandler attributes are not
 // bound there and stay here. A finished request's resource timing entry

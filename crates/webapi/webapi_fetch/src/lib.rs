@@ -14,13 +14,13 @@
 //! Trusted Types are routed; XMLHttpRequest (`xml_http_request::
 //! XMLHttpRequestBinding` over the native request state machine) and the
 //! Navigation API (`navigation::NavigationBinding`) are prepared, not yet
-//! routed by the facade. Wave B3 (`body_bindings`; Blob, File, URL,
-//! URLSearchParams and FormData routed, Request / Response prepared):
+//! routed by the facade. Wave B3 (`body_bindings`, routed):
 //! Blob / File (`blob`, core/fileapi), URL / URLSearchParams (`dom_url`,
 //! core/url and url_file_api), FormData (`form_data`,
 //! core/html/forms/form_data; here because the BodyInit unions brand-test
 //! it), Request / Response with the Body mixin and body extraction
-//! (`request`, `response`, `body`) and their promises (`promise`). It never names the `webapi` facade or another `webapi_*`
+//! (`request`, `response`, `body`), their promises (`promise`) and fetch()
+//! (`global_fetch`). It never names the `webapi` facade or another `webapi_*`
 //! area (crates/webapi/README.md).
 #![allow(non_snake_case)]
 
@@ -32,6 +32,7 @@ pub mod body_bindings;
 pub mod doors;
 pub mod dom_url;
 pub mod form_data;
+pub mod global_fetch;
 pub mod headers;
 mod idl;
 pub mod navigation;

@@ -712,6 +712,8 @@ pub struct XMLHttpRequestBinding<'a> {
     pub loader: &'a dyn XMLHttpRequestLoaderHost,
     pub events: &'a dyn XMLHttpRequestEventDispatcher,
     pub document_url: &'a str,
+    /// The facade's cryptographic random source (multipart boundaries).
+    pub random_bytes: &'a dyn Fn(&mut [u8]),
     pub receiver: u64,
 }
 
@@ -892,9 +894,11 @@ impl XMLHttpRequestImpl for XMLHttpRequestBinding<'_> {
         self.store.Trace(request);
         Ok(HostObjectRef { id })
     }
-    /// send (xml_http_request.cc:728-857): InitSend, the USVString body
-    /// (UTF-8, text/plain;charset=UTF-8 when no Content-Type is set), then
-    /// CreateRequest.
+    /// send (xml_http_request.cc:728-857): InitSend, the body extracted
+    /// from the XMLHttpRequestBodyInit (body::ExtractBody: a Blob, buffer
+    /// source, FormData, URLSearchParams or USVString; the Content-Type it
+    /// implies when none is set), then CreateRequest. A null body sends
+    /// none.
     fn send(&mut self, body: HostValue) -> IDLResult<()> {
         let request = self.Request()?;
         if self.store.IsContextDestroyed() {
@@ -911,10 +915,9 @@ impl XMLHttpRequestImpl for XMLHttpRequestBinding<'_> {
             }
             state.error = false;
         }
-        let text = match body {
-            HostValue::String(text) => Some(text),
-            HostValue::String16(units) => Some(String::from_utf16_lossy(&units)),
-            _ => None,
+        let extracted = match body {
+            HostValue::Undefined(_) | HostValue::Null(_) => None,
+            body => Some(crate::body::ExtractBody(self.store, self.random_bytes, &body)?),
         };
         let http_body = {
             let mut state = request.state.borrow_mut();
@@ -926,20 +929,18 @@ impl XMLHttpRequestImpl for XMLHttpRequestBinding<'_> {
                     .url
                     .as_ref()
                     .is_some_and(|url| matches!(url.scheme(), "http" | "https" | "data" | "blob"));
-            match text {
-                Some(text) if valid => {
+            match extracted {
+                Some(extracted) if valid => {
                     // UpdateContentTypeAndCharset (xml_http_request.cc:1597-1618):
-                    // the default type when none is set.
-                    if !state
+                    // the body's type when none is set.
+                    let has_type = state
                         .request_headers
                         .iter()
-                        .any(|(key, _)| key.eq_ignore_ascii_case("content-type"))
-                    {
-                        state
-                            .request_headers
-                            .push(("Content-Type".into(), "text/plain;charset=UTF-8".into()));
+                        .any(|(key, _)| key.eq_ignore_ascii_case("content-type"));
+                    if let (false, Some(content_type)) = (has_type, extracted.content_type) {
+                        state.request_headers.push(("Content-Type".into(), content_type));
                     }
-                    Some(text.into_bytes())
+                    Some(extracted.data.ReadSync()?.to_vec())
                 }
                 _ => None,
             }

@@ -53,6 +53,10 @@ class HTMLElement extends Element {
 // fetch area's (webapi_fetch).
 /*@webidl-generated:window@*/
 /*@webidl-generated:fetch@*/
+// fetch() invokes the initial value of Request as constructor with its
+// input and init (global_fetch.cc:79-85); the facade starts the load of
+// that Request (`__fetchStart`) and returns its promise.
+wrap('__fetchRequest',function(input,init){return invoke(globalThis,'__fetchStart',new Request(input,init));});
 class SVGElement extends Element {}
 class SVGGeometryElement extends SVGElement {}
 class SVGPathElement extends SVGGeometryElement {}

@@ -159,6 +159,7 @@ pub fn DispatchXMLHttpRequest(
     loader: &dyn XMLHttpRequestLoaderHost,
     events: &dyn XMLHttpRequestEventDispatcher,
     document_url: &str,
+    random_bytes: &dyn Fn(&mut [u8]),
     interface: &str,
     receiver: HostObjectId,
     operation: IDLOperation,
@@ -171,6 +172,7 @@ pub fn DispatchXMLHttpRequest(
         loader,
         events,
         document_url,
+        random_bytes,
         receiver,
     };
     match interface {

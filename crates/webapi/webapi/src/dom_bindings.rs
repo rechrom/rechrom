@@ -575,6 +575,14 @@ impl DOMJavaScriptBindings {
     pub fn HostObjectNamespace(&self) -> Option<JavaScriptHostObjectNamespace> {
         self.object_namespace.Upgrade()
     }
+    /// The generated Window's `fetch` host member
+    /// (window_or_worker_global_scope_fetch.idl): GlobalFetch::fetch in the
+    /// Window's wrapper store, once the bindings borrow is released.
+    pub(crate) fn PrepareWindowFetch(&self, arguments: &[HostValue]) -> HostContinuation {
+        let owner = self.window_native_bindings.clone();
+        let arguments = arguments.to_vec();
+        Box::new(move |runtime| owner.Fetch(&arguments, runtime))
+    }
     /// Reusing an existing Context keeps its installed, original IDL objects;
     /// it does not evaluate bootstrap or consult replaceable author globals.
     pub fn CopyWindowIDLBindingsForReuse(&mut self, previous: &Self) {
@@ -1391,6 +1399,9 @@ impl DOMJavaScriptBindings {
                                 self.window_native_bindings.BindScriptJSON(name, value);
                             }
                         }
+                        if name == "__fetchRequest" {
+                            self.window_native_bindings.BindFetchRequestConstructor(value);
+                        }
                         if name.starts_with("__xmlHttpRequest") {
                             self.window_native_bindings.BindXMLHttpRequestScript(name, value);
                         }
@@ -2034,6 +2045,16 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         if call.symbol != HostSymbol::kNone || call.operation == HostOperation::kGet {
             return None;
         }
+        // The generated Window's fetch() host member.
+        if call.receiver == 0 && call.operation == HostOperation::kCall && call.member == "__domInvoke" {
+            if let [HostValue::Object(HostObjectRef { id: 0 }), HostValue::String(member), arguments @ ..] =
+                call.arguments
+            {
+                if member == "fetch" {
+                    return Some(self.PrepareWindowFetch(arguments));
+                }
+            }
+        }
         // The fetch area's generated members (AbortController, AbortSignal,
         // Trusted Types) run with the script invocation.
         if let Some(continuation) = self.PrepareFetchMember(call) {
@@ -2198,7 +2219,8 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 || member.starts_with("__formData")
                 || (member.starts_with("__inputDataTransfer")
                     && member != "__inputDataTransferSetDragImage")
-                || member == "__eventTargetCreate")
+                || member == "__eventTargetCreate"
+                || member == "__fetchStart")
             && !matches!(
                 member,
                 "__abortGetAttributeListener" | "__abortSetAttributeListener"

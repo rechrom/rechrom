@@ -1,6 +1,6 @@
 //! Selection of the native implementation of the generated Blob, File,
 //! FormData, URL, URLSearchParams, Request and Response interfaces (wave
-//! B3). The facade recognises their generated
+//! B3, routed). The facade recognises their generated
 //! members on wrappers of the Window's store (`bindings::ReceiverInterface`
 //! answers their native objects' interfaces) and call [`DispatchBody`]
 //! from its prepared continuation, which lends the realm runtime: Blob and

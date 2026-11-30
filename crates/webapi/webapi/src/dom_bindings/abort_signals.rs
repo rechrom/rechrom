@@ -24,6 +24,7 @@ use std::{any::Any, collections::HashSet, rc::Weak};
 
 mod body;
 mod close_watcher;
+mod fetch;
 mod form_data;
 mod input_event_data_transfer;
 mod navigation;
@@ -72,6 +73,12 @@ pub(super) struct AbortBindings {
         std::cell::OnceCell<Rc<RefCell<webapi_fetch::xml_http_request::XMLHttpRequestLoader>>>,
     xhr_script: xml_http_request::XMLHttpRequestScript,
     xhr_pending: RefCell<HashSet<u64>>,
+    // fetch(): the bootstrap's initial Request constructor, the loads in
+    // flight by loader id and the aborts the current invocation settles
+    // (`fetch`).
+    fetch_request: RefCell<Option<JavaScriptFunction>>,
+    fetches: RefCell<HashMap<u64, fetch::PendingFetch>>,
+    fetch_aborts: RefCell<Vec<(u64, HostValue)>>,
     trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
     close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
 }
@@ -117,6 +124,9 @@ impl AbortBindings {
             xhr_loader: Default::default(),
             xhr_script: Default::default(),
             xhr_pending: Default::default(),
+            fetch_request: Default::default(),
+            fetches: Default::default(),
+            fetch_aborts: Default::default(),
             trusted_types: Default::default(),
             close_watcher_host: Default::default(),
         });
@@ -174,6 +184,8 @@ impl AbortBindings {
                 | "File"
                 | "URL"
                 | "URLSearchParams"
+                | "Request"
+                | "Response"
                 | "DataTransfer"
                 | "DataTransferItemList"
                 | "DataTransferItem"
@@ -427,6 +439,7 @@ impl AbortBindings {
             && !member.starts_with("__formData")
             && !member.starts_with("__inputDataTransfer")
             && member != "__eventTargetCreate"
+            && member != "__fetchStart"
         {
             return None;
         }
@@ -434,7 +447,9 @@ impl AbortBindings {
         let member = member.to_owned();
         let args = args.to_vec();
         Some(Box::new(move |runtime| {
-            if member.starts_with("__closeWatcher") {
+            if member == "__fetchStart" && receiver == 0 {
+                owner.FetchStart(&args, runtime)
+            } else if member.starts_with("__closeWatcher") {
                 owner.InvokeCloseWatcher(receiver, &member, &args, runtime)
             } else if member.starts_with("__trustedTypes") {
                 owner
@@ -668,6 +683,7 @@ impl AbortBindings {
         }
         self.navigation.ContextDestroyed(self);
         self.XMLHttpRequestContextDestroyed();
+        self.FetchContextDestroyed();
         if self.destroyed.replace(true) {
             return;
         }
@@ -1039,6 +1055,11 @@ impl ScopedEventListenerInvoker for AbortInvocation<'_, '_> {
 }
 impl Drop for AbortInvocation<'_, '_> {
     fn drop(&mut self) {
+        // fetch() loads whose signal aborted in this invocation
+        // (FetchManager::Loader::Abort).
+        if !self.owner.fetch_aborts.borrow().is_empty() {
+            self.owner.RunFetchAborts(&mut **self.runtime.borrow_mut());
+        }
         for &id in self.native_events.borrow().iter() {
             self.owner.events.borrow_mut().EndNative(id);
             if let (Some((argument, target)), Some(update)) = (

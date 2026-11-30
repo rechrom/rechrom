@@ -48,12 +48,20 @@ impl ScriptJSON for RealmJSON {
         runtime: &mut dyn JavaScriptHostRuntime,
         value: &HostValue,
     ) -> HostResult {
-        Self::Call(&self.stringify, runtime, value.clone())
+        let mut result = Self::Call(&self.stringify, runtime, value.clone());
+        // The serialized string crosses as a string value, not as a script
+        // value handle.
+        if let HostValue::JavaScriptValue(_) = &result.value {
+            if let Some(units) = runtime.PrimitiveString(&result.value) {
+                result.value = HostValue::String16(units);
+            }
+        }
+        result
     }
 }
 
 /// base::RandBytes.
-fn RandomBytes(bytes: &mut [u8]) {
+pub(super) fn RandomBytes(bytes: &mut [u8]) {
     getrandom::fill(bytes).expect("the platform random source");
 }
 

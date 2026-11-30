@@ -19,10 +19,8 @@
 // FormData (core/html/forms; its constructor is a host member) and
 // Request / Response with the Body mixin (core/fetch).
 //
-// Still hand-written in the Window bootstrap: Request / Response / fetch()
-// (their Body mixin and BodyInit read the bootstrap's script Blob, FormData
-// and URLSearchParams values, and fetch() resolves a script Response over a
-// script Blob of the `__request` transport's bytes).
+// fetch() is a host member of the generated Window (webapi_window); the
+// facade runs `global_fetch` over the Window's loader.
 //
 // The Navigation API is routed (`navigation::NavigationBinding`; the
 // NavigateEvent constructor, formData and sourceElement are host members;
@@ -46,8 +44,7 @@ fn main() {
             ],
             host: &[],
         },
-        // Wave B3 (`body_bindings`; Blob, File, FormData, URL and
-        // URLSearchParams routed). Not bound: Blob.stream / textStream / bytes, File.
+        // Wave B3 (`body_bindings`, routed). Not bound: Blob.stream / textStream / bytes, File.
         // lastModifiedDate, Body.formData / bytes / textStream and the
         // stream body attributes (commented out in the copied idl/ files).
         Binding {

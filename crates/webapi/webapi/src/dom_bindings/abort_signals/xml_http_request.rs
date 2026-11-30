@@ -12,7 +12,8 @@ use interaction::dispatch::core::dom::events::event::{Event, EventTargetRef};
 use webapi_bindings::idl::{IDLOperation, IntoIDLValue};
 use webapi_fetch::doors::{XMLHttpRequestEventDispatcher, XMLHttpRequestProgress};
 use webapi_fetch::xml_http_request::{
-    NativeCompletion, NativeResult, XMLHttpRequest, XMLHttpRequestLoader, XMLHttpResponseValue,
+    LoaderClient, NativeCompletion, NativeResult, XMLHttpRequest, XMLHttpRequestLoader,
+    XMLHttpResponseValue,
 };
 
 pub use crate::window_bindings::XMLHttpRequestCompletion;
@@ -126,6 +127,7 @@ impl AbortBindings {
                 &*loader,
                 &invoker,
                 &document_url,
+                &body::RandomBytes,
                 interface,
                 receiver,
                 operation,
@@ -201,7 +203,13 @@ impl AbortBindings {
         end: f64,
         runtime: &mut dyn JavaScriptHostRuntime,
     ) {
-        let Some(request) = completion.client.upgrade() else {
+        let request = match &completion.client {
+            LoaderClient::XMLHttpRequest(client) => client.upgrade(),
+            LoaderClient::Fetch => {
+                return self.CompleteFetch(completion.id, completion.result, runtime);
+            }
+        };
+        let Some(request) = request else {
             return;
         };
         let Some(loader) = self.xhr_loader.get().cloned() else {

@@ -1,0 +1,20 @@
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/fetch/window_or_worker_global_scope_fetch.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. webidl_codegen binding: fetch
+// is a host member of the Window; RequestInfo and RequestInit belong to the
+// fetch area (an area names no other area), so `input` and `init` cross as
+// `any` and the facade invokes the initial value of Request as constructor
+// with them (global_fetch.cc:79-85), and the result crosses as `any` (the
+// facade's Promise<Response>).
+
+// https://fetch.spec.whatwg.org/#fetch-method
+
+[
+    ImplementedAs=GlobalFetch
+] partial interface mixin WindowOrWorkerGlobalScope {
+    [CallWith=ScriptState, NewObject, RaisesException] any fetch(any input, optional any init);
+};
