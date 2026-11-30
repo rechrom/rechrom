@@ -11,6 +11,13 @@
 // injected processor count), Screen.onchange / isExtended (window
 // management).
 //
+// History (history.idl) is bound in full (`history::HistoryBinding` over
+// interaction's History, whose HistoryEnvironment the Page implements). Its
+// receiver is the Window's History wrapper in the native wrapper store, not
+// a Window-owned object id, so the facade selects it by the wrapper's
+// native owner (`bindings::DispatchHistory`). Not routed yet: the bootstrap
+// History class (window_webidl.js) still replaces the generated one.
+//
 // Window itself is the realm global (window.idl is [Global]); the generator
 // has no [Global] interface support, so its members (timers,
 // requestAnimationFrame, matchMedia, queueMicrotask, the viewport
@@ -45,6 +52,14 @@ fn main() {
         Binding {
             interface: "MimeTypeArray",
             native: &["length", "item", "namedItem"],
+            host: &[],
+        },
+        Binding {
+            interface: "History",
+            native: &[
+                "length", "scrollRestoration", "state", "go", "back", "forward", "pushState",
+                "replaceState",
+            ],
             host: &[],
         },
         Binding {

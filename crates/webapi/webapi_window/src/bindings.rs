@@ -16,7 +16,10 @@ use javascript::javascript_runtime::{HostObjectId, HostResult, HostValue};
 use webapi_bindings::idl::IDLOperation;
 
 use crate::doors::LocationNavigation;
+use crate::history::{HistoryBinding, HistoryScriptValues};
 use crate::location::{Location, LocationBinding};
+use interaction::default::core::frame::history::History;
+use interaction::dispatch::bindings::script_invocation::ScriptInvocation;
 use crate::navigator::{EmptyPluginArray, NavigatorBinding, ScreenBinding};
 use crate::window_objects::{LOCATION, MIME_TYPES, NAVIGATOR, PLUGINS, SCREEN};
 
@@ -119,4 +122,28 @@ pub fn Dispatch(
         )),
         _ => None,
     }
+}
+
+/// Dispatch `member` of the Window's History (history.idl). History is not
+/// a Window-owned object id: its receiver is the History wrapper of the
+/// Window's native wrapper store, which the facade resolves to the native
+/// owner, and its members run in the facade's current script invocation
+/// ([CallWith=ScriptState]: state deserialization, pushState
+/// serialization, the navigate event). The facade traces the History after
+/// the call (its per-world state cache retains script values). `None` when
+/// History binds no such member for `operation`.
+pub fn DispatchHistory(
+    history: &History,
+    invocation: &dyn ScriptInvocation,
+    values: &dyn HistoryScriptValues,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    let mut binding = HistoryBinding {
+        history,
+        invocation,
+        values,
+    };
+    crate::idl::DispatchHistory(&mut binding, operation, member, arguments)
 }
