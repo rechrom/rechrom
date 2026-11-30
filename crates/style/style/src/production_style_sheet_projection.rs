@@ -530,7 +530,7 @@ pub fn GetInlineCSSText(
     context: Option<&crate::DocumentCSSOMContext>,
 ) -> String {
     let parsed = ResolveInlineStyleFor(style, standard_mode, context);
-    crate::production_style_sheet::SerializeProperties(&parsed.properties)
+    crate::production_style_sheet::SerializeProperties(&parsed.properties).to_string()
 }
 
 /// AbstractPropertySetCSSStyleDeclaration::getPropertyPriority
