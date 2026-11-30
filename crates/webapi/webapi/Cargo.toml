@@ -7,7 +7,7 @@ edition = "2021"
 default = []
 # A verified real-GPU vertical slice used by focused tests. Production keeps
 # WebGL feature detection false until the minimum WebGL1 API is complete.
-webgl_vertical_slice = []
+webgl_vertical_slice = ["webapi_webgl/webgl_vertical_slice"]
 
 [dependencies]
 style = { path = "../../style/style" }
@@ -36,7 +36,11 @@ getrandom = "0.4"
 # Path::length for SVGGeometryElement.getTotalLength).
 paint_skia = { path = "../../paint/paint_skia" }
 canvas = { path = "../../canvas" }
-webgl = { path = "../../gpu/webgl" }
+# Blink modules/canvas, modules/webgl and modules/webgpu bindings
+# (crates/webapi/README.md).
+webapi_canvas = { path = "../webapi_canvas" }
+webapi_webgl = { path = "../webapi_webgl" }
+webapi_webgpu = { path = "../webapi_webgpu" }
 
 [dev-dependencies]
 html = { path = "../../document/html" }

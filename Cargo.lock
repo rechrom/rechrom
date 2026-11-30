@@ -5321,11 +5321,13 @@ dependencies = [
  "skia",
  "style",
  "webapi_bindings",
+ "webapi_canvas",
  "webapi_dom",
  "webapi_events",
  "webapi_fetch",
+ "webapi_webgl",
+ "webapi_webgpu",
  "webapi_window",
- "webgl",
  "xhr_transport",
 ]
 
@@ -5335,6 +5337,16 @@ version = "0.0.1"
 dependencies = [
  "javascript",
  "url",
+]
+
+[[package]]
+name = "webapi_canvas"
+version = "0.0.1"
+dependencies = [
+ "canvas",
+ "dom",
+ "javascript",
+ "webapi_bindings",
 ]
 
 [[package]]
@@ -5369,6 +5381,20 @@ dependencies = [
  "webapi_bindings",
  "xhr_transport",
 ]
+
+[[package]]
+name = "webapi_webgl"
+version = "0.0.1"
+dependencies = [
+ "canvas",
+ "javascript",
+ "webapi_bindings",
+ "webgl",
+]
+
+[[package]]
+name = "webapi_webgpu"
+version = "0.0.1"
 
 [[package]]
 name = "webapi_window"

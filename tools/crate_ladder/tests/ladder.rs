@@ -280,15 +280,20 @@ const ENGINES: &[Engine] = &[
         // slices: `webapi_window` is core/frame, `webapi_events` core/dom/events
         // + core/events, `webapi_fetch` core/fetch + core/xmlhttprequest +
         // AbortSignal + the Navigation API + Trusted Types, `webapi_dom`
-        // core/dom) name the bindings runtime, roots and the upstream engines
-        // below, never the facade or another area
-        // (`webapi_areas_never_name_areas`).
+        // core/dom, `webapi_canvas` core/html/canvas + modules/canvas over
+        // `canvas`, `webapi_webgl` modules/webgl over `webgl`, and the empty
+        // `webapi_webgpu` reserved for modules/webgpu) name the bindings
+        // runtime, roots and the upstream engines below, never the facade or
+        // another area (`webapi_areas_never_name_areas`).
         internals: &[
             "webapi_bindings",
             "webapi_window",
             "webapi_events",
             "webapi_fetch",
             "webapi_dom",
+            "webapi_canvas",
+            "webapi_webgl",
+            "webapi_webgpu",
         ],
         uses: &[
             "dom",
@@ -298,8 +303,11 @@ const ENGINES: &[Engine] = &[
             "javascript",
             "xhr_transport",
             // WebGL context state and validation (crates/gpu/README.md):
-            // Blink modules/webgl, below the bindings.
+            // Blink modules/webgl, below the `webapi_webgl` bindings.
             "webgl",
+            // HTMLCanvasElement context ownership, below the
+            // `webapi_canvas` bindings (the facade still names it for
+            // SnapshotCanvasPaintResources).
             "canvas",
         ],
     },
