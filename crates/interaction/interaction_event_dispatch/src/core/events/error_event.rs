@@ -35,6 +35,29 @@ impl ErrorEvent {
             world: None,
         }
     }
+    /// error_event.cc:59-81 ErrorEvent(script_state, type, initializer):
+    /// the init's message, filename / lineno / colno as the location, the
+    /// constructing world, and `error` unless it is absent, null or
+    /// undefined (the caller passes `None` for those; error() then reads
+    /// null).
+    pub fn WithInitializer(
+        event_type: impl Into<std::string::String>,
+        init: &EventInit,
+        message: String,
+        location: ScriptSourceLocation,
+        error: Option<crate::bindings::script_invocation::Value>,
+        world: i32,
+        clock: &dyn EventClock,
+    ) -> Self {
+        Self {
+            event: Event::CreateWithInitializer(event_type, init, clock),
+            message,
+            location,
+            unsanitized_message: None,
+            error,
+            world: Some(world),
+        }
+    }
     /// ErrorEvent.cc:102-106,108-121: retain the original thrown value/world.
     pub fn CreateForScript(
         message: String,

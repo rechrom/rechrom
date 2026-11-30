@@ -74,8 +74,50 @@ pub fn IsNavigation(interface: &str) -> bool {
             | "NavigationTransition"
             | "NavigationActivation"
             | "NavigationPrecommitController"
+            | "NavigationDeferPageSwapController"
             | "NavigateEvent"
     )
+}
+
+pub use crate::navigation::{IsNavigationEvent, NavigationEventImplements};
+
+/// Dispatch `member` of PopStateEvent, ErrorEvent or
+/// NavigationCurrentEntryChangeEvent on Event wrapper `receiver` (0 for a
+/// constructor) in the Window's navigation script invocation; `history`
+/// is the Window's History (PopStateEvent.state). The receiver check is
+/// [`NavigationEventImplements`]; the inherited Event members stay the
+/// events area's. `None` when the interface binds no such member.
+#[allow(clippy::too_many_arguments)]
+pub fn DispatchNavigationEvent(
+    state: &NavigationState,
+    store: &dyn FetchBindingsHost,
+    invocation: &dyn ScriptInvocation,
+    history: Option<&std::rc::Rc<interaction::default::core::frame::history::History>>,
+    interface: &str,
+    receiver: HostObjectId,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    use crate::idl;
+    let mut binding = crate::navigation::NavigationEventBinding {
+        state,
+        store,
+        invocation,
+        history,
+        receiver,
+    };
+    match interface {
+        "PopStateEvent" => idl::DispatchPopStateEvent(&mut binding, operation, member, arguments),
+        "ErrorEvent" => idl::DispatchErrorEvent(&mut binding, operation, member, arguments),
+        "NavigationCurrentEntryChangeEvent" => idl::DispatchNavigationCurrentEntryChangeEvent(
+            &mut binding,
+            operation,
+            member,
+            arguments,
+        ),
+        _ => None,
+    }
 }
 
 /// The XMLHttpRequest interfaces (`xml_http_request::XMLHttpRequestBinding`;
@@ -137,6 +179,9 @@ pub fn DispatchNavigation(
             idl::DispatchNavigationPrecommitController(&mut binding, operation, member, arguments)
         }
         "NavigateEvent" => idl::DispatchNavigateEvent(&mut binding, operation, member, arguments),
+        "NavigationDeferPageSwapController" => {
+            idl::DispatchNavigationDeferPageSwapController(&mut binding, operation, member, arguments)
+        }
         _ => None,
     };
     // The projection traces the receiver after every member (its retained

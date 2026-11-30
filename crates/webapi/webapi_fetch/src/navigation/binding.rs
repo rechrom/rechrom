@@ -21,9 +21,9 @@
 
 use super::{Handler, NavigationState};
 use crate::idl::{
-    self, NavigateEventImpl, NavigationActivationImpl, NavigationDestinationImpl,
-    NavigationHistoryEntryImpl, NavigationImpl, NavigationPrecommitControllerImpl,
-    NavigationTransitionImpl,
+    self, NavigateEventImpl, NavigationActivationImpl, NavigationDeferPageSwapControllerImpl,
+    NavigationDestinationImpl, NavigationHistoryEntryImpl, NavigationImpl,
+    NavigationPrecommitControllerImpl, NavigationTransitionImpl,
 };
 use crate::script_value::{host, value};
 use crate::wrapper_store::FetchBindingsHost;
@@ -383,6 +383,46 @@ impl NavigateEventImpl for NavigationBinding<'_> {
     fn scroll(&mut self) -> IDLResult<()> {
         self.With(|event: &NavigateEventOwner| {
             event.Scroll(self.invocation).map_err(|error| self.Thrown(error))
+        })
+    }
+    /// NavigateEvent::deferPageSwap (navigate_event.cc; runtime feature
+    /// NavigateEventDeferCrossDocumentCommit, "experimental"). The
+    /// options' handler is the NavigationDeferPageSwapHandler the native
+    /// event runs with its NavigationDeferPageSwapController. A missing
+    /// handler keeps the bootstrap method's TypeError.
+    fn deferPageSwap(&mut self, options: idl::NavigationDeferPageSwapOptions) -> IDLResult<()> {
+        let handler = options
+            .handler
+            .ok_or_else(|| IDLException::TypeError("handler is required".into()))?;
+        self.With(|event: &NavigateEventOwner| {
+            event
+                .DeferPageSwap(self.invocation, InterceptHandler(handler))
+                .map_err(|error| self.Thrown(error))
+        })
+    }
+}
+
+impl NavigationDeferPageSwapControllerImpl for NavigationBinding<'_> {
+    /// NavigationDeferPageSwapController::addRestoreCallback: the callback
+    /// runs with the Window's Navigation as its receiver.
+    fn addRestoreCallback(&mut self, callback: JavaScriptFunction) -> IDLResult<()> {
+        let navigation = self
+            .state
+            .NavigationOwner()
+            .as_ref()
+            .map(Rc::downgrade)
+            .unwrap_or_default();
+        self.With(|controller: &NavigationController| match controller {
+            NavigationController::DeferPageSwap(_) => controller
+                .AddRestoreCallback(
+                    self.invocation,
+                    Rc::new(super::Restore {
+                        callback: value(HostValue::JavaScriptFunction(callback.clone())),
+                        navigation,
+                    }),
+                )
+                .map_err(|error| self.Thrown(error)),
+            NavigationController::Precommit(_) => Err(Illegal()),
         })
     }
 }
