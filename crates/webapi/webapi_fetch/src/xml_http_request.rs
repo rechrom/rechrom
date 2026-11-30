@@ -5,11 +5,11 @@
 //! task source that runs a completed request's callbacks; this loader owns
 //! the transport, the request ids and the in-flight operations.
 //!
-//! Wave B (prepared, not routed): the native XMLHttpRequest itself
-//! (`binding`: the generated `XMLHttpRequestImpl` over xml_http_request.cc's
-//! state machine) starts its requests here as native jobs
-//! (`StartNative` / `TakeCompletedNative`), next to the bootstrap's
-//! script-callback jobs, which fetch() keeps using.
+//! Wave B (routed): the native XMLHttpRequest itself (`binding`: the
+//! generated `XMLHttpRequestImpl` over xml_http_request.cc's state machine)
+//! starts its requests here as native jobs (`StartNative`; the Window's
+//! networking task takes them with `TakeCompletedNative`), next to the
+//! bootstrap's script-callback jobs, which fetch() keeps using.
 
 use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptFunction};
 use std::rc::Weak;
@@ -301,5 +301,29 @@ impl XMLHttpRequestLoader {
             }
         }
         None
+    }
+}
+
+/// The Window's loader as a native XMLHttpRequest's ThreadableLoader door:
+/// the facade lends the Window's `RefCell` (WindowJavaScriptBindings' `xhr`,
+/// shared with the Window's wrapper store); each call borrows it only for
+/// the loader operation, which never runs script.
+impl crate::doors::XMLHttpRequestLoaderHost for std::cell::RefCell<XMLHttpRequestLoader> {
+    fn Start(
+        &self,
+        client: Weak<XMLHttpRequest>,
+        request: XMLHttpRequestData,
+        timeout_ms: u32,
+    ) -> u64 {
+        self.borrow_mut().StartNative(client, &request, timeout_ms)
+    }
+    fn SetTimeout(&self, id: u64, timeout_ms: u32) {
+        self.borrow_mut().SetNativeTimeout(id, timeout_ms);
+    }
+    fn Cancel(&self, id: u64) {
+        self.borrow_mut().CancelNative(id);
+    }
+    fn LoadSynchronously(&self, request: XMLHttpRequestData) -> Result<XMLHttpResponseData, String> {
+        self.borrow_mut().LoadSynchronously(&request)
     }
 }

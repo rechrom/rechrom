@@ -17,21 +17,18 @@
 // Still hand-written in the Window bootstrap: Request / Response / fetch()
 // (their Body mixin and BodyInit read the bootstrap's script Blob, FormData
 // and URLSearchParams values, and fetch() resolves a script Response over a
-// script Blob of the `__request` transport's bytes) and XMLHttpRequest (its
-// event target and upload subset).
+// script Blob of the `__request` transport's bytes).
 //
 // The Navigation API is routed (`navigation::NavigationBinding`; the
 // NavigateEvent constructor, formData and sourceElement are host members;
 // deferPageSwap and the EventHandler attributes are not bound and stay
 // bootstrap script on the generated prototypes).
 //
-// Prepared, not routed (the window_webidl.js class still replaces the
-// generated interface object, and the facade does not dispatch these
-// receivers yet): XMLHttpRequest (`xml_http_request::XMLHttpRequestBinding`;
-// `response` is a host member, the EventHandler attributes, responseXML and
-// the runtime-disabled setPrivateToken / setAttributionReporting are not
-// bound) with its XMLHttpRequestEventTarget / XMLHttpRequestUpload interface
-// objects.
+// XMLHttpRequest is routed (`xml_http_request::XMLHttpRequestBinding`;
+// `response` is a host member; the EventHandler attributes stay bootstrap
+// script; responseXML and the runtime-disabled setPrivateToken /
+// setAttributionReporting are not bound) with its XMLHttpRequestEventTarget
+// / XMLHttpRequestUpload interface objects.
 use webidl_codegen::Binding;
 
 fn main() {

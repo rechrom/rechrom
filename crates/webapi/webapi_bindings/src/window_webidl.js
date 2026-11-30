@@ -69,7 +69,6 @@ globalThis.scrollBy = function scrollBy() { return windowScroll(this,arguments,t
 // Window members (webapi_window).
 
 const request = __request;
-const requestSync = __requestSync;
 const cancelRequest = __cancelRequest;
 const randomHex = __randomHex;
 const queueTask = __queueTask;
@@ -700,105 +699,28 @@ globalThis.fetch=function(input,init={}) {
       ()=>{if(settled)return;settled=true;reject(new TypeError('Failed to fetch'));});
   });
 };
-class XMLHttpRequest extends EventTarget {
-  constructor() {
-    super();
-    this.readyState = 0; this.responseText = ''; this.response = ''; this.responseType = '';
-    this.status = 0; this.statusText = ''; this.responseURL = ''; this.timeout = 0;
-    this.withCredentials = false; this._generation = 0; this._headers = {};
-  }
-  _fire(type) { this.dispatchEvent(new Event(type)); }
-  open(method, url, async = true) {
-    this._cancel();
-    this._generation++; this._method = String(method).toUpperCase(); this._url = String(url);
-    this._async = Boolean(async);
-    this.readyState = 1; this._sent = false; this._fire('readystatechange');
-  }
-  setRequestHeader(name, value) { if (/[\r\n]/.test(String(name)+String(value))) throw new TypeError('Invalid header'); this._headers[String(name).toLowerCase()] = String(value); }
-  getResponseHeader(name) { return String(name).toLowerCase() === 'content-type' ? this._mime || null : null; }
-  getAllResponseHeaders() { return this._mime ? 'content-type: ' + this._mime + '\r\n' : ''; }
-  overrideMimeType(value) { this._overrideMime = String(value); }
-  get timeout() { return this._timeout || 0; }
-  set timeout(value) {
-    this._timeout = Number(value) >>> 0;
-    if (this._sent) this._armTimeout();
-  }
-  _armTimeout() {
-    clearTimeout(this._timeoutId);
-    if (!this.timeout) return;
-    const generation = this._generation;
-    this._timeoutId = setTimeout(() => {
-      if (generation === this._generation && this._sent) this._fail('timeout');
-    }, Math.max(0, this.timeout - (performance.now() - this._started)));
-  }
-  _cancel() { if (this._requestId) cancelRequest(this._requestId); this._requestId = 0; clearTimeout(this._timeoutId); }
-  _fail(type) {
-    this._cancel(); this._generation++; this.status = 0;
-    this.responseText = ''; this.response = ''; this.responseURL = '';
-    this.readyState = 4; this._sent = false;
-    this._fire('readystatechange'); this._fire(type); this._fire('loadend');
-  }
-  abort() {
-    if (this._sent && this.readyState !== 4) this._fail('abort');
-    else { this._cancel(); this._generation++; }
-    this.readyState = 0;
-  }
-  send(body = null) {
-    if (this.readyState !== 1 || this._sent) throw new Error('InvalidStateError');
-    this._sent = true;
-    if (!this._async) {
-      // Chromium XMLHttpRequest::CreateRequest selects
-      // kRequestSynchronously and does not dispatch intermediate events while
-      // send() is blocked (xml_http_request.cc:1097-1169).
-      let result;
-      try {
-        result = requestSync(this._method, this._url, body == null ? '' : String(body), Object.entries(this._headers).map(([k,v])=>k+':'+v).join('\n'));
-      } catch (error) {
-        this.status = 0; this.responseText = ''; this.response = ''; this.responseURL = '';
-        this.readyState = 4; this._sent = false;
-        throw new DOMException('Failed to load XMLHttpRequest', 'NetworkError');
-      }
-      this.status = result.status; this.responseURL = result.url; this._mime = this._overrideMime || result.mime;
-      const text = new TextDecoder().decode(result.bytes);
-      this.responseText = text;
-      this.response = this.responseType === 'arraybuffer' ? result.bytes.slice(0)
-        : this.responseType === 'blob' ? new Blob([result.bytes], {type:this._mime})
-        : this.responseType === 'json' ? JSON.parse(text) : text;
-      this.readyState = 4; this._sent = false;
-      return;
-    }
-    this._fire('loadstart'); const generation = this._generation;
-    const started = this._started = performance.now();
-    this._requestId = request(this._method, this._url, body == null ? '' : String(body), Object.entries(this._headers).map(([k,v])=>k+':'+v).join('\n'), (status, bytes, url, mime) => {
-      if (generation !== this._generation) return;
-      timeline.push({name:url, entryType:'resource', initiatorType:'xmlhttprequest',
-                     startTime:started, duration:performance.now()-started});
-      this._requestId = 0; clearTimeout(this._timeoutId);
-      this.status = status; this.responseURL = url; this._mime = this._overrideMime || mime;
-      this.readyState = 2; this._fire('readystatechange');
-      const text = new TextDecoder().decode(bytes);
-      this.responseText = text; this.readyState = 3; this._fire('readystatechange'); this._fire('progress');
-      this.response = this.responseType === 'arraybuffer' ? bytes.slice(0)
-        : this.responseType === 'blob' ? new Blob([bytes], {type:this._mime})
-        : this.responseType === 'json' ? JSON.parse(text) : text;
-      this.readyState = 4; this._sent = false; this._fire('readystatechange'); this._fire('load'); this._fire('loadend');
-    }, () => {
-      if (generation !== this._generation) return;
-      this._fail('error');
-    });
-    this._armTimeout();
-  }
-}
-for (const [name,value] of Object.entries({UNSENT:0, OPENED:1, HEADERS_RECEIVED:2, LOADING:3, DONE:4})) {
-  Object.defineProperty(XMLHttpRequest, name, {value});
-  Object.defineProperty(XMLHttpRequest.prototype, name, {value});
-}
-for (const type of ['loadstart','progress','abort','error','load','timeout','loadend','readystatechange']) Object.defineProperty(XMLHttpRequest.prototype, 'on'+type, {
+// XMLHttpRequest is generated (webapi_fetch xml_http_request.idl, installed
+// at the DOM bootstrap's fetch marker); its EventHandler attributes are not
+// bound there and stay here. ResponseJSON / ResponseBlob create their script
+// objects through `__xmlHttpRequestResponseValue`; a finished request's
+// resource timing entry comes through `__xmlHttpRequestResourceTiming`.
+for (const type of ['loadstart','progress','abort','error','load','timeout','loadend']) Object.defineProperty(XMLHttpRequestEventTarget.prototype, 'on'+type, {
   configurable:true, enumerable:true,
   get() { return scrollInvoke(this, '__eventTargetHandlerGet', type); },
   set(value) { scrollInvoke(this, '__eventTargetHandlerSet', type, value); }
 });
-globalThis.XMLHttpRequest = XMLHttpRequest;
+Object.defineProperty(XMLHttpRequest.prototype, 'onreadystatechange', {
+  configurable:true, enumerable:true,
+  get() { return scrollInvoke(this, '__eventTargetHandlerGet', 'readystatechange'); },
+  set(value) { scrollInvoke(this, '__eventTargetHandlerSet', 'readystatechange', value); }
+});
+__domWrap('__xmlHttpRequestResponseValue', function(kind, value, type) {
+  if (kind === 'json') { try { return JSON.parse(value); } catch { return null; } }
+  return new Blob([value], {type});
+});
+__domWrap('__xmlHttpRequestResourceTiming', function(name, startTime, duration) {
+  timeline.push({name, entryType:'resource', initiatorType:'xmlhttprequest', startTime, duration});
+});
 class Storage {
   constructor() { this._data = new Map(); }
   get length() { return this._data.size; }

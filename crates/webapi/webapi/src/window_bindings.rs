@@ -60,7 +60,14 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
 
 // XMLHttpRequest / fetch() loading lives in the fetch area
 // (`webapi_fetch::xml_http_request`); the Window keeps its networking task.
-use webapi_fetch::xml_http_request::{NetworkJob, XMLHttpRequestLoader};
+use webapi_fetch::xml_http_request::{NativeCompletion, NetworkJob, XMLHttpRequestLoader};
+
+/// Hands a native XMLHttpRequest's loader completion to its request in the
+/// Window's wrapper store, with the request's start and end as
+/// DOMHighResTimeStamps (its resource timing entry) and the turn's host
+/// runtime.
+pub type XMLHttpRequestCompletion =
+    Rc<dyn Fn(NativeCompletion, f64, f64, &mut dyn JavaScriptHostRuntime)>;
 
 // cpp: webapi/window_bindings.h:21-75
 pub struct WindowJavaScriptBindings {
@@ -68,7 +75,10 @@ pub struct WindowJavaScriptBindings {
     dom_namespace: WeakJavaScriptHostObjectNamespace,
     window_dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
     window_namespace: WeakJavaScriptHostObjectNamespace,
-    xhr: XMLHttpRequestLoader,
+    // Shared with the Window wrapper store, whose native XMLHttpRequests
+    // start their loads here (`XMLHttpRequestLoaderHost`).
+    xhr: Rc<RefCell<XMLHttpRequestLoader>>,
+    xhr_completion: Option<XMLHttpRequestCompletion>,
     user_agent: String,
     document_id: u64,
     globals: Vec<String>,
@@ -148,7 +158,8 @@ impl WindowJavaScriptBindings {
             window_namespace: Default::default(),
             dom,
             dom_namespace: Default::default(),
-            xhr: XMLHttpRequestLoader::new(xhr_transport),
+            xhr: Rc::new(RefCell::new(XMLHttpRequestLoader::new(xhr_transport))),
+            xhr_completion: None,
             user_agent,
             document_id,
             globals,
@@ -246,7 +257,7 @@ impl WindowJavaScriptBindings {
             // to the Window's own wrapper store like its `__abort*` members;
             // a constructed NavigateEvent reads the Window's Navigation.
             "__idlConstruct" => {
-                matches!(arguments.first(), Some(HostValue::String(interface)) if matches!(interface.as_str(), "EventTarget" | "AbortController" | "NavigateEvent"))
+                matches!(arguments.first(), Some(HostValue::String(interface)) if matches!(interface.as_str(), "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest"))
             }
             "__idlStatic" => true,
             "__domHasInterface" => arguments
@@ -273,7 +284,7 @@ impl WindowJavaScriptBindings {
         self.timers.Clear();
         self.animation.Reset();
         self.host_tasks.Clear();
-        self.xhr.Clear();
+        self.xhr.borrow_mut().Clear();
         self.task_registration_flusher = None;
         self.location_navigator = None;
         self.animation_tick = None;
@@ -293,16 +304,30 @@ impl WindowJavaScriptBindings {
         if let Some(due) = self.animation.FallbackDue() {
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
-        if self.xhr.HasPending() {
+        if self.xhr.borrow().HasPending() {
             // XMLHttpRequestOperation is a poll interface. Polling remains a
             // Window task until the transport grows a typed wake callback.
             let due = now + Duration::from_millis(1);
+            wake = Some(wake.map_or(due, |current| current.min(due)));
+        }
+        // A native XMLHttpRequest's ThreadableLoader timeout timer.
+        if let Some(due) = self.xhr.borrow().NextNativeDeadline() {
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
         if let Some(due) = self.host_tasks.NextDeadline(now) {
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
         wake
+    }
+    /// The Window's request loader, lent to its wrapper store's native
+    /// XMLHttpRequests (their ThreadableLoader).
+    pub fn XMLHttpRequestLoader(&self) -> Rc<RefCell<XMLHttpRequestLoader>> {
+        self.xhr.clone()
+    }
+    /// The wrapper store's hand-off of a native request's completion,
+    /// run by this Window's networking task.
+    pub fn BindXMLHttpRequestCompletion(&mut self, completion: XMLHttpRequestCompletion) {
+        self.xhr_completion = Some(completion);
     }
     pub fn SetViewport(&mut self, width: f64, height: f64, scale: f64) {
         self.viewport.SetViewport(width, height, scale);
@@ -813,7 +838,7 @@ impl WindowJavaScriptBindings {
             }
             if call.operation == HostOperation::kCall && !args.is_empty() {
                 if let HostValue::Number(id) = args[0] {
-                    self.xhr.Cancel(id);
+                    self.xhr.borrow_mut().Cancel(id);
                 }
                 return HostResult::default();
             }
@@ -858,7 +883,7 @@ impl WindowJavaScriptBindings {
                         resolved = address.part(URL);
                     }
                 }
-                let id = self.xhr.AllocateRequestId();
+                let id = self.xhr.borrow_mut().AllocateRequestId();
                 let request = XMLHttpRequestLoader::Request(
                     method,
                     resolved,
@@ -867,13 +892,13 @@ impl WindowJavaScriptBindings {
                     headers,
                 );
                 if synchronous {
-                    return self.xhr.SendSynchronous(&request);
+                    return self.xhr.borrow_mut().SendSynchronous(&request);
                 }
                 let (Some(success), Some(failure)) = (function_arg(args, 4), function_arg(args, 5))
                 else {
                     return error("invalid request arguments");
                 };
-                self.xhr.Send(id, &request, success, failure);
+                self.xhr.borrow_mut().Send(id, &request, success, failure);
                 return number(id as f64);
             }
         }
@@ -1173,13 +1198,18 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
 
 enum Task {
     Network(NetworkJob),
+    /// A native XMLHttpRequest's loader completion.
+    NativeNetwork(NativeCompletion),
     Host(HostTaskCallback),
     Timer(Timer),
     AnimationFrame(Instant),
 }
 impl WindowJavaScriptBindings {
     fn take_network(&mut self) -> Option<Task> {
-        self.xhr.TakeCompleted().map(Task::Network)
+        let mut xhr = self.xhr.borrow_mut();
+        xhr.TakeCompleted()
+            .map(Task::Network)
+            .or_else(|| xhr.TakeCompletedNative().map(Task::NativeNetwork))
     }
     fn next_timer(&self) -> Option<(u64, Instant)> {
         self.timers.Next()
@@ -1338,7 +1368,7 @@ impl WindowJavaScriptBindings {
                 let task_started = browser_tracing::profile_input()
                     .then(Instant::now);
                 let task_kind = match &task {
-                    Task::Network(_) => "network",
+                    Task::Network(_) | Task::NativeNetwork(_) => "network",
                     Task::Host(HostTaskCallback::Plain(_)) => "host-plain",
                     Task::Host(HostTaskCallback::WithRuntime(_)) => "host-runtime",
                     Task::AnimationFrame(_) => "animation-frame",
@@ -1384,6 +1414,31 @@ impl WindowJavaScriptBindings {
                                 &HostValue::Object(HostObjectRef { id: 0 }),
                                 &[HostValue::String(job.error)],
                             )
+                        }
+                    }
+                    Task::NativeNetwork(completion) => {
+                        // ThreadableLoaderClient callbacks of the request;
+                        // its listeners run in the Window's wrapper store.
+                        let (handler, timing) = {
+                            let w = window.borrow();
+                            (w.xhr_completion.clone(), w.performance_timing.clone())
+                        };
+                        let start = timing.MonotonicTimeToDOMHighResTimeStamp(completion.started);
+                        let end = timing.MonotonicTimeToDOMHighResTimeStamp(Instant::now());
+                        let mut completion = Some(completion);
+                        match handler {
+                            Some(handler) => match runtime.WithHostRuntime(realm, &mut |runtime| {
+                                if let Some(completion) = completion.take() {
+                                    handler(completion, start, end, runtime);
+                                }
+                            }) {
+                                Ok(()) => JavaScriptResult::default(),
+                                Err(error) => JavaScriptResult {
+                                    exception: Some(error),
+                                    ..Default::default()
+                                },
+                            },
+                            None => JavaScriptResult::default(),
                         }
                     }
                     Task::Host(run) => {
@@ -1468,7 +1523,7 @@ impl WindowJavaScriptBindings {
             if now >= deadline
                 || (w.timers.IsEmpty()
                     && w.animation.FallbackDue().is_none()
-                    && !w.xhr.HasPending()
+                    && !w.xhr.borrow().HasPending()
                     && w.host_tasks.IsEmpty())
             {
                 break;
@@ -1479,7 +1534,7 @@ impl WindowJavaScriptBindings {
             if let Some(due) = w.animation.FallbackDue() {
                 wake = wake.min(due);
             }
-            if w.xhr.HasPending() || !w.host_tasks.IsEmpty() {
+            if w.xhr.borrow().HasPending() || !w.host_tasks.IsEmpty() {
                 wake = wake.min(now + Duration::from_millis(1));
             }
             drop(w);

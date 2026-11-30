@@ -542,6 +542,19 @@ impl DOMJavaScriptBindings {
             .Id();
         self.host_graph.SetRoot(id, 0, false);
     }
+    /// Lend the Window's request loader to its wrapper store: native
+    /// XMLHttpRequests start their loads there (ThreadableLoader).
+    pub fn BindXMLHttpRequestLoader(
+        &self,
+        loader: Rc<RefCell<webapi_fetch::xml_http_request::XMLHttpRequestLoader>>,
+    ) {
+        self.window_native_bindings.BindXMLHttpRequestLoader(loader);
+    }
+    /// The Window networking task's hand-off of a native XMLHttpRequest
+    /// completion to its request, in the Window's wrapper store.
+    pub fn XMLHttpRequestCompletion(&self) -> abort_signals::XMLHttpRequestCompletion {
+        self.window_native_bindings.XMLHttpRequestCompletion()
+    }
     pub(crate) fn DocumentURLForWindow(&self) -> String {
         self.document
             .borrow()
@@ -1360,6 +1373,9 @@ impl DOMJavaScriptBindings {
                         }
                         if name == "__inputDataTransferFileValue" {
                             self.native_abort.BindInputFileProjection(value);
+                        }
+                        if name.starts_with("__xmlHttpRequest") {
+                            self.window_native_bindings.BindXMLHttpRequestScript(name, value);
                         }
                         if name == "__deliverMutationObserver" {
                             self.native_mutation_observers.BindScriptDelivery(value);

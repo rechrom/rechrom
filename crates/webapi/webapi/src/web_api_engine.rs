@@ -115,6 +115,13 @@ impl WebApiEngine {
         let navigation_effects = emit_effect.clone();
         WindowJavaScriptBindings::BindPerformanceEffects(&window);
         Self::ConnectAbortTaskRunner(&dom, &window);
+        // The Window's loader is the native XMLHttpRequests' ThreadableLoader;
+        // its networking task hands their completions back to the Window's
+        // wrapper store.
+        dom.borrow()
+            .BindXMLHttpRequestLoader(window.borrow().XMLHttpRequestLoader());
+        let completion = dom.borrow().XMLHttpRequestCompletion();
+        window.borrow_mut().BindXMLHttpRequestCompletion(completion);
         window
             .borrow_mut()
             .SetLocationNavigator(Rc::new(move |navigation| {

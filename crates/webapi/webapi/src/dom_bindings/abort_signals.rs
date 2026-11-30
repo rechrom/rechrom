@@ -27,6 +27,8 @@ mod form_data;
 mod input_event_data_transfer;
 mod navigation;
 mod trusted_types;
+mod xml_http_request;
+pub(super) use xml_http_request::XMLHttpRequestCompletion;
 
 // Native script values and the Page timeout task door belong to the fetch
 // area (`webapi_fetch`); the wrapper store below stays in the facade.
@@ -62,6 +64,12 @@ pub(super) struct AbortBindings {
     navigation: webapi_fetch::navigation::NavigationState,
     // The Window's History (LocalDOMWindow::history(), `webapi_window`).
     history: webapi_window::history::HistoryOwner,
+    // The Window's request loader, the bootstrap's XMLHttpRequest script
+    // values and the requests in flight (`xml_http_request`).
+    xhr_loader:
+        std::cell::OnceCell<Rc<RefCell<webapi_fetch::xml_http_request::XMLHttpRequestLoader>>>,
+    xhr_script: xml_http_request::XMLHttpRequestScript,
+    xhr_pending: RefCell<HashSet<u64>>,
     trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
     close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
 }
@@ -105,6 +113,9 @@ impl AbortBindings {
             form_data_constructor: Default::default(),
             navigation: Default::default(),
             history: Default::default(),
+            xhr_loader: Default::default(),
+            xhr_script: Default::default(),
+            xhr_pending: Default::default(),
             trusted_types: Default::default(),
             close_watcher_host: Default::default(),
         });
@@ -170,6 +181,8 @@ impl AbortBindings {
                 | "TrustedTypePolicy"
                 | "TrustedTypePolicyFactory"
                 | "Headers"
+                | "XMLHttpRequest"
+                | "XMLHttpRequestUpload"
                 | "Range"
         ) {
             self.classes
@@ -453,6 +466,10 @@ impl AbortBindings {
     ) -> HostResult {
         let result = if interface == "Headers" {
             webapi_fetch::bindings::DispatchHeaders(self, receiver, operation, member, args)
+        } else if webapi_fetch::bindings::IsXMLHttpRequest(interface) {
+            self.DispatchXMLHttpRequestGenerated(
+                interface, receiver, operation, member, args, runtime,
+            )
         } else if webapi_fetch::bindings::IsNavigation(interface) {
             // The Navigation API runs in the Window's navigation script
             // invocation ([CallWith=ScriptState]: promises, serialization,
@@ -628,6 +645,7 @@ impl AbortBindings {
             }
         }
         self.navigation.ContextDestroyed(self);
+        self.XMLHttpRequestContextDestroyed();
         if self.destroyed.replace(true) {
             return;
         }
@@ -715,6 +733,16 @@ impl webapi_fetch::wrapper_store::NativeEventWrappers for AbortBindings {
             .borrow()
             .iter()
             .find_map(|(id, target)| matches(target).then_some(*id))
+    }
+    /// A generic EventTarget of this realm for the native object bound at
+    /// `id` (XMLHttpRequest, XMLHttpRequestUpload), as EventTarget::Create
+    /// makes for `new EventTarget()`.
+    fn CreateEventTarget(&self, id: u64) -> Option<Rc<EventTarget>> {
+        if self.destroyed.get() {
+            return None;
+        }
+        event_listeners::CreateGenericTarget(self.document.clone(), self.graph.clone(), id)
+            .EventTarget()
     }
 }
 impl webapi_fetch::wrapper_store::FetchExecutionContext for AbortBindings {

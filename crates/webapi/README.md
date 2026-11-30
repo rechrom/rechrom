@@ -370,8 +370,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   generated interfaces are installed at the DOM bootstrap's `fetch`
   marker. Still bootstrap script: AbortSignal.onabort (EventHandler),
   `trustedTypes` and Document.execCommand's TrustedHTML union test (the
-  remaining `__trustedTypesFactory` / `__trustedTypesIsHTML`),
-  XMLHttpRequest.
+  remaining `__trustedTypesFactory` / `__trustedTypesIsHTML`).
   Wave B2: Chromium's headers.idl is bound natively (`headers`:
   FetchHeaderList's validation, combination and sort-and-combine,
   headers.cc's append / delete / get / getSetCookie / has / set and the
@@ -405,17 +404,33 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   NavigationDeferPageSwapController, NavigationCurrentEntryChangeEvent and
   the `__navigationEventBase` Event-member overrides of NavigateEvent.
   `window.navigation` stays the `__navigationWindow` getter.
-  Prepared, not routed: `idl/` also holds Chromium's xml_http_request,
+  XMLHttpRequest (routed): `idl/` also holds Chromium's xml_http_request,
   xml_http_request_event_target and xml_http_request_upload.
   `xml_http_request::XMLHttpRequestBinding` implements
   `XMLHttpRequestImpl` over a native XMLHttpRequest (xml_http_request.cc's
-  state machine) whose loads go through the
-  `doors::XMLHttpRequestLoaderHost` door (the Window loader's native jobs)
-  and whose events go through `doors::XMLHttpRequestEventDispatcher`;
-  `response` is a host member (`XMLHttpRequest::ResponseValue`).
-  `bindings::DispatchXMLHttpRequest` selects it; `Implements` follows
-  inheritance within the area. The bootstrap XMLHttpRequest class still
-  replaces the generated interface object.
+  state machine); `bindings::DispatchXMLHttpRequest` selects it and
+  `Implements` follows inheritance within the area. The requests live in
+  the Window's wrapper store (`__idlConstruct('XMLHttpRequest')` is a
+  Window supplement call) over an EventTarget from
+  `event_listeners::CreateGenericTarget` (`CreateEventTarget`). The facade
+  (`dom_bindings/abort_signals/xml_http_request.rs`) implements the doors:
+  `XMLHttpRequestLoaderHost` is the Window's `XMLHttpRequestLoader`
+  (WindowJavaScriptBindings' `xhr`, shared as `Rc<RefCell<_>>` with the
+  store), `XMLHttpRequestEventDispatcher` dispatches trusted events
+  through the store's listener invocation (progress events are plain
+  Events: there is no native ProgressEvent yet). The Window's networking
+  task takes `TakeCompletedNative` completions (and wakes at
+  `NextNativeDeadline` for loader timeouts) and hands them to the store
+  (`XMLHttpRequestCompletion`), which adds the resource timing entry as
+  before and runs DidFinishLoading / DidFail / DidTimeout. A request in
+  flight roots its wrapper ([ActiveScriptWrappable] HasPendingActivity,
+  root reason 13); ExecutionContext teardown disposes it. `response` is a
+  host member (`XMLHttpRequest::ResponseValue`): text, null and the
+  ArrayBuffer cross as values, json (null when the text does not parse) and
+  the Blob through the bootstrap's `__xmlHttpRequestResponseValue`. The
+  bootstrap XMLHttpRequest class is gone; window_webidl.js keeps the
+  EventHandler attributes on the generated prototypes. fetch() keeps the
+  script-callback `__request` jobs.
 - `webapi_dom` (wave R2): Blink core/dom native implementations, on the
   existing glue (no codegen yet). It holds the Node / CharacterData /
   ProcessingInstruction attribute reads (`node`), the Element (`element`)

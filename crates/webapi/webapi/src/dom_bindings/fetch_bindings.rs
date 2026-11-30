@@ -147,8 +147,11 @@ impl DOMJavaScriptBindings {
             _ => return None,
         };
         // The Navigation API's owners (and the NavigateEvent constructor's
-        // Navigation) belong to the Window's store.
-        let owner = if receiver == 0 && fetch::IsNavigation(interface) {
+        // Navigation) and the XMLHttpRequests (over the Window's loader)
+        // belong to the Window's store.
+        let owner = if receiver == 0
+            && (fetch::IsNavigation(interface) || fetch::IsXMLHttpRequest(interface))
+        {
             self.window_native_bindings.clone()
         } else {
             self.FetchStore(receiver)
