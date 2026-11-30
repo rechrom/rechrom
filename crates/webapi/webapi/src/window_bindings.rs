@@ -962,7 +962,12 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         // Request runs script.
         // matchMedia (window.idl, a host member): the Window store's
         // MediaQueryMatcher, likewise.
-        if let Some((_, "fetch" | "matchMedia", _)) = Self::WindowGlobalCall(call) {
+        // localStorage / sessionStorage (window_local_storage.idl, host
+        // members): the Window store's areas; the first read creates the
+        // named-property wrapper with the runtime.
+        if let Some((_, "fetch" | "matchMedia" | "localStorage" | "sessionStorage", _)) =
+            Self::WindowGlobalCall(call)
+        {
             return self.InvocationDOM(call).borrow_mut().PrepareInvocation(call);
         }
         if call.symbol == HostSymbol::kNone

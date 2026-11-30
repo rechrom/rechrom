@@ -104,6 +104,10 @@ impl DOMJavaScriptBindings {
         if interface == "History" {
             return self.HistoryImplements(receiver);
         }
+        // The Window's Storage areas (webapi_window storage.idl).
+        if interface == "Storage" {
+            return self.StorageImplements(receiver);
+        }
         // The Window's MediaQueryLists (webapi_window media_query_list.idl).
         if interface == "MediaQueryList" {
             return self.MediaQueryListImplements(receiver);

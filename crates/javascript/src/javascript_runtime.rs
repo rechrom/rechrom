@@ -310,6 +310,10 @@ pub enum HostNamedSetterConversion {
     /// toString (css_style_declaration.cc AnonymousNamedSetter resolves the
     /// property before converting).
     LegacyNullToEmptyString,
+    /// `DOMString`: ToString of any value (a Symbol throws), as
+    /// V8Storage::NamedPropertySetterCallback converts with
+    /// NativeValueTraits<IDLString>.
+    DOMString,
 }
 
 /// One platform object with a named property interceptor: V8

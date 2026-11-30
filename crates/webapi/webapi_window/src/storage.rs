@@ -7,8 +7,12 @@
 //! keeps both areas in memory for its lifetime, as window_webidl.js does
 //! today; the per-area quota and the QuotaExceededError are Blink's.
 //!
-//! Prepared, not routed: window_webidl.js still assigns its own Storage
-//! class and both attributes.
+//! Routed: Window.localStorage / sessionStorage are host members of the
+//! generated Window; the facade keeps both areas in the Window's wrapper
+//! store and gives each one wrapper with Storage's named-property
+//! interceptor (`NamedPropertyQuery`, getItem / setItem). The runtime's
+//! interceptor has no deleter or enumerator yet, so `delete storage[key]`
+//! and own-key enumeration do not reach the area.
 
 use crate::idl::StorageImpl;
 use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;

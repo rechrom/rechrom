@@ -363,18 +363,6 @@ Object.setPrototypeOf(crypto, Crypto.prototype);
 __domWrap('__xmlHttpRequestResourceTiming', function(name, startTime, duration) {
   timeline.push({name, entryType:'resource', initiatorType:'xmlhttprequest', startTime, duration});
 });
-class Storage {
-  constructor() { this._data = new Map(); }
-  get length() { return this._data.size; }
-  key(index) { return [...this._data.keys()][Number(index)] ?? null; }
-  getItem(key) { key=String(key); return this._data.has(key) ? this._data.get(key) : null; }
-  setItem(key,value) { this._data.set(String(key),String(value)); }
-  removeItem(key) { this._data.delete(String(key)); }
-  clear() { this._data.clear(); }
-}
-globalThis.Storage = Storage;
-globalThis.localStorage = new Storage();
-globalThis.sessionStorage = new Storage();
 // Window::getSelection (window.idl, not bound): the document's one
 // generated Selection (webapi_dom selection.idl).
 globalThis.getSelection = function getSelection() { return scrollInvoke(document, '__selectionObject'); };

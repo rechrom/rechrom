@@ -653,6 +653,45 @@ impl DOMJavaScriptBindings {
             owner.DispatchMediaQueryListGenerated(receiver, operation, &member, &arguments, runtime)
         }))
     }
+    /// The generated Storage members (length, key, getItem, setItem,
+    /// removeItem, clear) on a Storage wrapper of the Window's store.
+    fn PrepareStorageMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        if call.receiver != 0 || call.operation != HostOperation::kCall {
+            return None;
+        }
+        let store = &self.window_native_bindings;
+        let area = |value: &HostValue| -> Option<HostObjectId> {
+            let id = self.LocalHostObject(value)?;
+            store.StorageOf(id).map(|_| id)
+        };
+        let (receiver, operation, member, arguments): (HostObjectId, IDLOperation, &str, &[HostValue]) =
+            match (call.member, call.arguments) {
+                ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..])
+                    if interface == "Storage" =>
+                {
+                    (area(value)?, IDLOperation::Get, member, &[])
+                }
+                ("__domInvoke", [value, HostValue::String(member), rest @ ..])
+                    if matches!(
+                        member.as_str(),
+                        "key" | "getItem" | "setItem" | "removeItem" | "clear"
+                    ) =>
+                {
+                    (area(value)?, IDLOperation::Call, member, rest)
+                }
+                _ => return None,
+            };
+        let owner = store.clone();
+        let member = member.to_owned();
+        let arguments = arguments.to_vec();
+        Some(Box::new(move |_| {
+            owner.DispatchStorageGenerated(receiver, operation, &member, &arguments)
+        }))
+    }
+    /// Whether wrapper `receiver` is one of the Window's Storage areas.
+    pub(super) fn StorageImplements(&self, receiver: HostObjectId) -> bool {
+        self.window_native_bindings.StorageOf(receiver).is_some()
+    }
     /// Whether wrapper `receiver` is one of the Window's MediaQueryLists.
     pub(super) fn MediaQueryListImplements(&self, receiver: HostObjectId) -> bool {
         self.window_native_bindings.MediaQueryListOf(receiver).is_some()
@@ -1185,6 +1224,12 @@ impl DOMJavaScriptBindings {
         // (css_style_declaration.cc:173-243 AnonymousNamedGetter/Setter); no
         // other host operation can claim these members, so they bypass the
         // generic operation lookup below.
+        // V8Storage's named property callbacks (storage_area.cc:129-175).
+        if abort_signals::STORAGE_NAMED_MEMBERS.contains(&member) {
+            return self
+                .window_native_bindings
+                .StorageNamedProperty(receiver, member, arguments);
+        }
         if matches!(
             member,
             "__cssStyleNamedGet"
@@ -2233,6 +2278,26 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         // Proxy receiver once here and again in the actual property read.
         if call.symbol != HostSymbol::kNone || call.operation == HostOperation::kGet {
             return None;
+        }
+        // Window.localStorage / sessionStorage (window_local_storage.idl,
+        // window_session_storage.idl: host members of the generated Window):
+        // the Window store's areas, whose first read creates the
+        // named-property wrapper.
+        if call.receiver == 0 && call.operation == HostOperation::kCall && call.member == "__domAttributeGetter" {
+            if let [HostValue::Object(HostObjectRef { id: 0 }), HostValue::String(interface), HostValue::String(member), ..] =
+                call.arguments
+            {
+                if interface == "Window" && matches!(member.as_str(), "localStorage" | "sessionStorage") {
+                    let owner = self.window_native_bindings.clone();
+                    let local = member == "localStorage";
+                    let prototype = self.prototypes.get("Storage").cloned();
+                    return Some(Box::new(move |runtime| owner.StorageWrapper(local, prototype, runtime)));
+                }
+            }
+        }
+        // The generated Storage members on a Storage wrapper.
+        if let Some(continuation) = self.PrepareStorageMember(call) {
+            return Some(continuation);
         }
         // The generated Window's fetch() host member.
         if call.receiver == 0 && call.operation == HostOperation::kCall && call.member == "__domInvoke" {

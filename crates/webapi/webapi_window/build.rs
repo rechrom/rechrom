@@ -51,8 +51,10 @@ fn main() {
             // fetch() (window_or_worker_global_scope_fetch.idl): the facade
             // runs the fetch area's GlobalFetch over the Window's loader.
             // matchMedia (window.idl): the facade's MediaQueryMatcher in the
-            // Window's wrapper store.
-            host: &["fetch", "matchMedia"],
+            // Window's wrapper store. localStorage / sessionStorage
+            // (window_local_storage.idl, window_session_storage.idl): the
+            // Window store's areas behind Storage's named-property wrapper.
+            host: &["fetch", "matchMedia", "localStorage", "sessionStorage"],
         },
         Binding {
             interface: "Location",
@@ -164,10 +166,9 @@ fn main() {
             native: &["timeRemaining", "didTimeout"],
             host: &[],
         },
-        // Wave B2, prepared (`storage`): window_webidl.js still assigns its
-        // own Storage class; Window.localStorage / sessionStorage
-        // (window_local_storage.idl, window_session_storage.idl) are not
-        // bound until that assignment is deleted.
+        // Routed (`storage`): the areas live in the Window's wrapper store;
+        // the facade installs the named-property interceptor
+        // (StorageArea::AnonymousNamedGetter / Setter, NamedPropertyQuery).
         Binding {
             interface: "Storage",
             native: &["length", "key", "getItem", "setItem", "removeItem", "clear"],

@@ -838,6 +838,20 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     legacy code from `dom_exception::FindLegacyErrorCode` (its own code
     table is gone); the window_webidl.js DOMException class stays (its
     prototype's [[Prototype]] must be %Error.prototype%).
+  - Storage (routed, group 2b): Window.localStorage / sessionStorage are
+    host members of the generated Window (window_local_storage.idl,
+    window_session_storage.idl). The facade keeps both `storage` areas in
+    the Window's wrapper store (`abort_signals/storage.rs`); the first read
+    creates the area's one wrapper with Storage's named-property
+    interceptor (StorageArea::AnonymousNamedGetter / Setter,
+    NamedPropertyQuery; the runtime's new `HostNamedSetterConversion::
+    DOMString` converts the assigned value), and the generated members
+    dispatch `storage::DispatchStorage`. The window_webidl.js Storage
+    class is gone. Behaviour changes (Blink-correct): `storage.key = v`
+    and `storage.key` read and write items, Storage is not constructible,
+    members brand-check their receiver, a 10 MiB per-area quota throws
+    QuotaExceededError. Not yet: `delete storage.key` and own-key
+    enumeration (the interceptor has no deleter / enumerator).
   - Html area: `custom_element_registry` (DefineInternal over dom's
     definitions, the realm half behind `CustomElementScriptRegistry`).
 - The facade routes the canvas and WebGL generated bindings (routed in

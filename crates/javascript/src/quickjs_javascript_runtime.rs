@@ -974,6 +974,13 @@ impl NamedPropertyInterceptor for HostNamedProperties {
                 let _conversion = bridge_profile::enter(bridge_profile::Phase::Arguments);
                 from_js_argument(value, ctx, &state, false)
             }
+            HostNamedSetterConversion::DOMString => {
+                let text = ctx.to_js_string(value)?;
+                match text.to_host_string() {
+                    Ok(text) => HostValue::String(text),
+                    Err(units) => HostValue::String16(units.into()),
+                }
+            }
             HostNamedSetterConversion::LegacyNullToEmptyString => match value {
                 Value::Str(text) => match text.to_host_string() {
                     Ok(text) => HostValue::String(text),

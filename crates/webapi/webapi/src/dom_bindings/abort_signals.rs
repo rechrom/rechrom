@@ -29,9 +29,11 @@ mod form_data;
 mod input_event_data_transfer;
 mod media_query_list;
 mod navigation;
+mod storage;
 mod trusted_types;
 mod xml_http_request;
 pub(super) use xml_http_request::XMLHttpRequestCompletion;
+pub(super) use storage::STORAGE_NAMED_MEMBERS;
 
 // Native script values and the Page timeout task door belong to the fetch
 // area (`webapi_fetch`); the wrapper store below stays in the facade.
@@ -89,6 +91,10 @@ pub(super) struct AbortBindings {
     event_target_operations: RefCell<(Option<JavaScriptFunction>, Option<JavaScriptFunction>)>,
     trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
     close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
+    // The Window's localStorage / sessionStorage areas and the ids whose
+    // named-property wrapper exists (`storage`).
+    storage: webapi_window::storage::WindowStorage,
+    storage_wrappers: RefCell<HashSet<u64>>,
 }
 impl AbortBindings {
     pub(super) fn new(
@@ -141,6 +147,8 @@ impl AbortBindings {
             event_target_operations: Default::default(),
             trusted_types: Default::default(),
             close_watcher_host: Default::default(),
+            storage: Default::default(),
+            storage_wrappers: Default::default(),
         });
         let observer: Rc<dyn AbortSignalRegistryObserver> = owner.clone();
         assert!(owner
