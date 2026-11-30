@@ -1522,6 +1522,22 @@ impl PageState {
         if self.style_engine.borrow().IsDetached() {
             return;
         }
+        // LayoutObject::WillBeDestroyed (layout_object.cc:4086-4091): the
+        // root Document's LayoutObjects the Page's AutoscrollController holds
+        // stop it (StopAutoscrollIfNeeded) before the tree detaches. The root
+        // frame's identity is this PageState, as its autoscroll layouts
+        // report it.
+        if let Some(root) = self.RootInteraction() {
+            let service = root
+                .PageInputControllers()
+                .autoscroll_services
+                .borrow()
+                .as_ref()
+                .cloned();
+            if let Some(service) = service {
+                service.LayoutTreeOfFrameWillBeDestroyed(self as *const Self as usize);
+            }
+        }
         {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();

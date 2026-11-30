@@ -201,16 +201,6 @@ impl AutoscrollControllerState {
     pub fn AutoscrollFrameIdentity(&self) -> Option<usize> {
         self.layout.borrow().as_ref()?.FrameIdentity()
     }
-    pub fn MiddleClickAutoscrollUsesFrame(&self, identity: usize) -> bool {
-        self.MiddleClickAutoscrollInProgress()
-            && [
-                self.horizontal.borrow().clone(),
-                self.vertical.borrow().clone(),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|layout| layout.FrameIdentity() == Some(identity))
-    }
     // Source: autoscroll_controller.cc:141-150,523-535.
     pub fn StopAutoscroll(&self, services: &dyn AutoscrollStopServices) {
         let pressed = self.pressed.borrow_mut().take();
@@ -225,6 +215,68 @@ impl AutoscrollControllerState {
         }
         self.layout.borrow_mut().take();
         self.autoscroll_type.set(AutoscrollType::None);
+    }
+    // Source: autoscroll_controller.cc:152-173 (StopAutoscrollIfNeeded).
+    pub fn StopAutoscrollIfNeeded(
+        &self,
+        layout: &dyn AutoscrollLayout,
+        services: &dyn AutoscrollStopServices,
+    ) {
+        let same = |slot: &RefCell<Option<Rc<dyn AutoscrollLayout>>>| {
+            slot.borrow()
+                .as_ref()
+                .is_some_and(|owner| owner.Identity() == layout.Identity())
+        };
+        if same(&self.pressed) {
+            self.pressed.borrow_mut().take();
+        }
+        if same(&self.horizontal) {
+            self.horizontal.borrow_mut().take();
+        }
+        if same(&self.vertical) {
+            self.vertical.borrow_mut().take();
+        }
+        if self.MiddleClickAutoscrollInProgress()
+            && self.horizontal.borrow().is_none()
+            && self.vertical.borrow().is_none()
+        {
+            // page_->GetChromeClient().AutoscrollEnd(layout_object->GetFrame()).
+            services.SystemAutoscrollEnd();
+            self.autoscroll_type.set(AutoscrollType::None);
+        }
+        if !same(&self.layout) {
+            return;
+        }
+        // UpdateCachedAutoscrollForSelectionState(false)
+        // (autoscroll_controller.cc:523-535).
+        let notify = self.layout.borrow().as_ref().is_some_and(|owner| {
+            owner.FrameIdentity().is_some() && owner.IsAttachedOutermostMainFrame()
+        });
+        if notify {
+            services.NotifyAutoscrollForSelectionInMainFrame(false);
+        }
+        self.layout.borrow_mut().take();
+        self.autoscroll_type.set(AutoscrollType::None);
+    }
+    /// LayoutObject::WillBeDestroyed (layout_object.cc:4086-4091) for the
+    /// layout tree of the frame named `frame_identity` (its Document's
+    /// layout detach): each LayoutObject this controller holds in that frame
+    /// runs `page->GetAutoscrollController().StopAutoscrollIfNeeded(this)`.
+    /// Objects of other frames keep their autoscroll, as in Blink, where
+    /// EventHandler::Clear (event_handler.cc:327-347) never stops it.
+    pub fn LayoutTreeOfFrameWillBeDestroyed(
+        &self,
+        frame_identity: usize,
+        services: &dyn AutoscrollStopServices,
+    ) {
+        let held = [&self.pressed, &self.horizontal, &self.vertical, &self.layout]
+            .into_iter()
+            .filter_map(|slot| slot.borrow().clone())
+            .filter(|layout| layout.FrameIdentity() == Some(frame_identity))
+            .collect::<Vec<_>>();
+        for layout in held {
+            self.StopAutoscrollIfNeeded(layout.as_ref(), services);
+        }
     }
     // Source: autoscroll_controller.cc:357-372.
     pub fn StopMiddleClickAutoscroll(&self, services: &dyn AutoscrollStopServices) {
@@ -311,43 +363,7 @@ impl<F: SelectionAutoscrollFrame + ?Sized> AutoscrollController<'_, F> {
         self.state.StopAutoscroll(self);
     }
     pub fn StopAutoscrollIfNeeded(&self, layout: &dyn AutoscrollLayout) {
-        if self
-            .pressed
-            .borrow()
-            .as_ref()
-            .is_some_and(|owner| owner.Identity() == layout.Identity())
-        {
-            self.pressed.borrow_mut().take();
-        }
-        if self
-            .horizontal
-            .borrow()
-            .as_ref()
-            .is_some_and(|owner| owner.Identity() == layout.Identity())
-        {
-            self.horizontal.borrow_mut().take();
-        }
-        if self
-            .vertical
-            .borrow()
-            .as_ref()
-            .is_some_and(|owner| owner.Identity() == layout.Identity())
-        {
-            self.vertical.borrow_mut().take();
-        }
-        if self.MiddleClickAutoscrollInProgress()
-            && self.horizontal.borrow().is_none()
-            && self.vertical.borrow().is_none()
-        {
-            self.frame.SystemAutoscrollEnd();
-            self.autoscroll_type.set(AutoscrollType::None);
-        }
-        if !self.AutoscrollInProgressFor(layout) {
-            return;
-        }
-        self.UpdateCachedSelectionState(false);
-        self.layout.borrow_mut().take();
-        self.autoscroll_type.set(AutoscrollType::None);
+        self.state.StopAutoscrollIfNeeded(layout, self);
     }
     pub fn UpdateDragAndDrop(
         &self,

@@ -1295,7 +1295,7 @@ impl LocalFrame {
         }
 
         if let Some(domain) = self.domain.upgrade() {
-            domain.StopMiddleClickAutoscrollForFrame(self.state.Identity());
+            domain.LayoutTreeOfFrameWillBeDestroyed(self.state.Identity());
         }
         let old = self.runtime.borrow_mut().take();
         if let Some(old) = old {
@@ -1367,7 +1367,7 @@ impl ContentFrameSource for LocalFrame {
                 .borrow_mut()
                 .remove(&self.state.Identity());
         }
-        domain.StopMiddleClickAutoscrollForFrame(self.state.Identity());
+        domain.LayoutTreeOfFrameWillBeDestroyed(self.state.Identity());
         self.state
             .Lifecycle()
             .AdvanceTo(FrameLifecycleState::Detaching);

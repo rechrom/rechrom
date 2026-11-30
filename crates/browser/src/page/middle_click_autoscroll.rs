@@ -115,24 +115,26 @@ impl AutoscrollFrame for MiddleClickFrame {
 }
 
 impl LocalFrameDomain {
-    pub(super) fn StopMiddleClickAutoscrollForFrame(&self, token: u64) {
+    /// The child frame's Document is about to detach its layout tree
+    /// (Document::Shutdown): each of its LayoutObjects the Page's
+    /// AutoscrollController holds runs StopAutoscrollIfNeeded
+    /// (layout_object.cc:4086-4091, autoscroll_controller.cc:152-173). The
+    /// frame identity is the one its `PageAutoscrollLayout`s report.
+    pub(super) fn LayoutTreeOfFrameWillBeDestroyed(&self, token: u64) {
         let Some(frame) = self.Frame(token) else {
             return;
         };
         let Some(root) = self.FocusInteraction(self.root) else {
             return;
         };
-        let owners = root.PageInputControllers();
-        if owners
-            .autoscroll_controller
-            .MiddleClickAutoscrollUsesFrame(Rc::as_ptr(&frame) as usize)
-        {
-            let service = owners.autoscroll_services.borrow().as_ref().cloned();
-            if let Some(service) = service {
-                owners
-                    .autoscroll_controller
-                    .StopMiddleClickAutoscroll(service.StopServices());
-            }
+        let service = root
+            .PageInputControllers()
+            .autoscroll_services
+            .borrow()
+            .as_ref()
+            .cloned();
+        if let Some(service) = service {
+            service.LayoutTreeOfFrameWillBeDestroyed(Rc::as_ptr(&frame) as usize);
         }
     }
 }

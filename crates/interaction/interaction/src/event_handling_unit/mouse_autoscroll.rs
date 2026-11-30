@@ -62,6 +62,14 @@ impl PageMouseAutoscroll {
     pub fn NeedsAnimationInFrame(&self, frame_identity: usize) -> bool {
         self.NeedsAnimation() && self.state.AutoscrollFrameIdentity() == Some(frame_identity)
     }
+    /// LayoutObject::WillBeDestroyed's autoscroll stop
+    /// (layout_object.cc:4086-4091) for the layout tree of the frame named
+    /// `frame_identity`, run by the embedding where it detaches that
+    /// Document's layout tree.
+    pub fn LayoutTreeOfFrameWillBeDestroyed(&self, frame_identity: usize) {
+        self.state
+            .LayoutTreeOfFrameWillBeDestroyed(frame_identity, self.stop.as_ref());
+    }
     pub fn StopServices(&self) -> &dyn AutoscrollStopServices {
         self.stop.as_ref()
     }
