@@ -432,18 +432,18 @@ impl AbortBindings {
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult {
         let i = self.NavigationInvocation(runtime);
-        let history = self.history.Current();
         if member == "__navigationHistoryWindow" && receiver == 0 {
             // LocalDOMWindow::history().
             return HostResult {
-                value: history
+                value: self
+                    .history
+                    .Current()
                     .map(|history| host(&i.NativeObjectValue(history)))
                     .unwrap_or_default(),
                 ..Default::default()
             };
         }
-        self.navigation
-            .Invoke(self, &i, receiver, member, args, history.as_ref())
+        self.navigation.Invoke(self, &i, receiver, member, args)
     }
     /// The History bound to wrapper `receiver` of this Window's store.
     pub(in crate::dom_bindings) fn HistoryOf(

@@ -198,13 +198,12 @@ fn main() {
             ],
             host: &["constructor", "formData", "sourceElement"],
         },
-        // Wave B2, prepared, not routed: NavigationDeferPageSwapController
+        // Wave B2 (routed): NavigationDeferPageSwapController
         // (navigation_defer_page_swap_controller.idl, runtime feature
         // NavigateEventDeferCrossDocumentCommit) and NavigateEvent.
         // deferPageSwap (`navigation::NavigationBinding`); the Event
         // subclasses that retain script values or Navigation API natives
-        // (`navigation::NavigationEventBinding`). The window_webidl.js
-        // classes and the deferPageSwap method still replace them.
+        // (`navigation::NavigationEventBinding`, `DispatchNavigationEvent`).
         Binding {
             interface: "NavigationDeferPageSwapController",
             native: &["addRestoreCallback"],

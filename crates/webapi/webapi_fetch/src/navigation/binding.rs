@@ -513,11 +513,11 @@ impl NavigationState {
                     present(2),
                     present(3),
                 ];
-                self.Invoke(store, i, 0, "__navigationCreateNavigateEvent", &legacy, None)
+                self.Invoke(store, i, 0, "__navigationCreateNavigateEvent", &legacy)
             }
-            "formData" => self.Invoke(store, i, receiver, "__navigationEventFormData", &[], None),
+            "formData" => self.Invoke(store, i, receiver, "__navigationEventFormData", &[]),
             "sourceElement" => {
-                self.Invoke(store, i, receiver, "__navigationEventSourceElement", &[], None)
+                self.Invoke(store, i, receiver, "__navigationEventSourceElement", &[])
             }
             _ => return None,
         })

@@ -75,9 +75,9 @@ fn main() {
             ],
             host: &[],
         },
-        // Wave B2, prepared, not routed (`close_watcher::CloseWatcherBinding`
-        // over the Window's store and the CloseWatcherHost door): the
-        // window_webidl.js class still replaces the interface object.
+        // Wave B2, routed (`close_watcher::CloseWatcherBinding` over the
+        // Window's store and the CloseWatcherHost door; the facade's
+        // `PrepareCloseWatcherMember`).
         // oncancel / onclose are generated EventHandler attributes.
         Binding {
             interface: "CloseWatcher",

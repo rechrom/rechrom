@@ -448,7 +448,6 @@ impl AbortBindings {
         args: &[HostValue],
     ) -> Option<HostContinuation> {
         if !member.starts_with("__abort")
-            && !member.starts_with("__closeWatcher")
             && !member.starts_with("__navigation")
             && !member.starts_with("__trustedTypes")
             && !member.starts_with("__formData")
@@ -464,8 +463,6 @@ impl AbortBindings {
         Some(Box::new(move |runtime| {
             if member == "__fetchStart" && receiver == 0 {
                 owner.FetchStart(&args, runtime)
-            } else if member.starts_with("__closeWatcher") {
-                owner.InvokeCloseWatcher(receiver, &member, &args, runtime)
             } else if member.starts_with("__trustedTypes") {
                 owner
                     .trusted_types
@@ -534,6 +531,23 @@ impl AbortBindings {
                 &self.navigation,
                 self,
                 &i,
+                interface,
+                receiver,
+                operation,
+                member,
+                args,
+            )
+        } else if webapi_fetch::bindings::IsNavigationEvent(interface) {
+            // PopStateEvent / ErrorEvent / NavigationCurrentEntryChangeEvent
+            // retain script values: the Window's navigation script
+            // invocation, with the Window's History for PopStateEvent.state.
+            let i = self.NavigationInvocation(runtime);
+            let history = self.history.Current();
+            webapi_fetch::bindings::DispatchNavigationEvent(
+                &self.navigation,
+                self,
+                &i,
+                history.as_ref(),
                 interface,
                 receiver,
                 operation,

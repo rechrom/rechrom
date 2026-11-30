@@ -231,7 +231,6 @@ impl WindowJavaScriptBindings {
         ) || member.starts_with("on")
             || member.starts_with("__navigation")
             || member.starts_with("__abort")
-            || member.starts_with("__closeWatcher")
     }
     /// Whether a Window-global host call runs in the Window's own bindings
     /// (its supplement members; `new EventTarget()`, whose generic target
@@ -250,9 +249,11 @@ impl WindowJavaScriptBindings {
             // The Window's generic EventTarget and AbortController, and the
             // static operations (AbortSignal.abort / timeout / any), belong
             // to the Window's own wrapper store like its `__abort*` members;
-            // a constructed NavigateEvent reads the Window's Navigation.
+            // a constructed NavigateEvent reads the Window's Navigation, and
+            // CloseWatcher and PopStateEvent / ErrorEvent /
+            // NavigationCurrentEntryChangeEvent were Window supplement members.
             "__idlConstruct" => {
-                matches!(arguments.first(), Some(HostValue::String(interface)) if matches!(interface.as_str(), "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest"))
+                matches!(arguments.first(), Some(HostValue::String(interface)) if matches!(interface.as_str(), "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "NavigationCurrentEntryChangeEvent"))
             }
             "__idlStatic" => true,
             "__domHasInterface" => arguments

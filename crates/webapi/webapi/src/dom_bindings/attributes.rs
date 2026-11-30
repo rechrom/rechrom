@@ -81,6 +81,10 @@ impl DOMJavaScriptBindings {
         if GeneratedBindings().Area(interface) == Some(IDLArea::Fetch) {
             return self.FetchImplements(receiver, interface);
         }
+        // CloseWatcher wrappers (webapi_html close_watcher.idl).
+        if interface == "CloseWatcher" {
+            return self.CloseWatcherImplements(receiver);
+        }
         // The Window's History (webapi_window history.idl).
         if interface == "History" {
             return self.HistoryImplements(receiver);

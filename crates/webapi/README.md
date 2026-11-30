@@ -403,10 +403,9 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   InputEvent (its StaticRange is a script object, so `targetRanges` and
   getTargetRanges cannot cross as interface values), MouseEvent.fromElement
   / toElement (script getters after the marker), document.createEvent and
-  the window_webidl.js Event subclasses (MessageEvent, ErrorEvent,
-  PopStateEvent, HashChangeEvent construct through the generated Event
-  constructor with `super()`; FormDataEvent / NavigateEvent create their
-  own native events).
+  the window_webidl.js Event subclasses (MessageEvent constructs through
+  the generated Event constructor with `super()`; FormDataEvent /
+  NavigateEvent create their own native events).
 - `webapi_fetch` (wave R2): Blink core/fetch, core/xmlhttprequest,
   core/dom/abort_{controller,signal}, the Navigation API and History
   bindings (core/navigation_api, core/frame/history) and Trusted Types.
@@ -466,11 +465,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   store, and `AbortBindings::DispatchGenerated` runs
   `bindings::DispatchNavigation` in the Window's navigation script
   invocation. The bootstrap Navigation classes are gone; window_webidl.js
-  keeps what the pinned .idl files do not bind on the generated
-  prototypes (the EventHandler attributes are generated):
-  NavigateEvent.deferPageSwap,
-  NavigationDeferPageSwapController, NavigationCurrentEntryChangeEvent and
-  the `__navigationEventBase` Event-member overrides of NavigateEvent.
+  keeps only the `__navigationEventBase` Event-member overrides of
+  NavigateEvent.
   `window.navigation` stays the `__navigationWindow` getter.
   XMLHttpRequest (routed): `idl/` also holds Chromium's xml_http_request,
   xml_http_request_event_target and xml_http_request_upload.
@@ -677,7 +673,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   GPURequestAdapterOptions, GPUTextureFormat and WGSLLanguageFeatures
   .idl files and a cross-area include (Navigator lives in webapi_window),
   so the facade wires `navigator.gpu` to the webgpu area's GPU.
-- Wave B2 part 2 (partly routed, see below): the window_webidl.js remainder.
+- Wave B2 part 2 (routed, see below): the window_webidl.js remainder.
   Events area (`script_event_binding::event_init_events`): ProgressEvent,
   MediaQueryListEvent (interaction's new translated events),
   PageTransitionEvent and HashChangeEvent with their *Init constructors,
@@ -713,6 +709,26 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   for TextEncoder.encode). Behaviour changes (Blink-correct): every
   WHATWG encoding label and the utf-16 / legacy decoders, fatal and
   ignoreBOM, streaming across decode() calls.
+  PopStateEvent, ErrorEvent and NavigationCurrentEntryChangeEvent are
+  routed: `bindings::ReceiverInterface` names an Event wrapper's
+  translated InterfaceName for them (trusted events have no store object),
+  and `AbortBindings::DispatchGenerated` runs `DispatchNavigationEvent` in
+  the Window's navigation script invocation with the Window's History;
+  their constructors run in the Window's own bindings. NavigateEvent.
+  deferPageSwap and NavigationDeferPageSwapController are the generated
+  members (the controller has no global property: its interface is
+  [RuntimeEnabled]). CloseWatcher is routed: the facade's
+  `PrepareCloseWatcherMember` runs the generated constructor (in the
+  Window's own bindings) and requestClose / close / destroy through
+  `close_watcher::DispatchCloseWatcher` over the Window's store and the
+  CloseWatcherHost door; oncancel / onclose are generated EventHandler
+  attributes. The window_webidl.js classes, the deferPageSwap override
+  and the `__closeWatcher*`, `__navigationPopState*`,
+  `__navigationError*`, `__navigationEntryChange*`,
+  `__navigationCreateEntryChangeEvent`, `__navigationEventDeferPageSwap`
+  and `__navigationControllerRestore` members are gone. PopStateEvent.
+  state's [CachedAttribute] is not cached by the binding (a script or
+  History state keeps its identity; a deserialized one is new per read).
 - The facade routes the canvas and WebGL generated bindings (routed in
   phase B): `lib.rs` `DOMBootstrapSource` installs
   `webapi_canvas::bindings::BOOTSTRAP_SOURCE` at dom_webidl.js's

@@ -59,6 +59,46 @@ impl DOMJavaScriptBindings {
         }))
     }
 
+    /// The generated CloseWatcher (webapi_html close_watcher.idl): its
+    /// constructor (`__idlConstruct`) and operations on a CloseWatcher
+    /// wrapper of this store, prepared as a continuation (requestClose and
+    /// close run the cancel / close listeners).
+    pub(super) fn PrepareCloseWatcherMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        use webapi_bindings::idl::IDLOperation;
+        use webapi_html::close_watcher::CloseWatcherBindings;
+        if call.receiver != 0 || call.operation != HostOperation::kCall {
+            return None;
+        }
+        let (receiver, operation, member, arguments): (HostObjectId, IDLOperation, &str, &[HostValue]) =
+            match (call.member, call.arguments) {
+                ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), rest @ ..])
+                    if kind == "__idlConstruct" && interface == "CloseWatcher" =>
+                {
+                    (0, IDLOperation::Construct, "constructor", rest)
+                }
+                ("__domInvoke", [value, HostValue::String(member), rest @ ..])
+                    if matches!(member.as_str(), "requestClose" | "close" | "destroy") =>
+                {
+                    let id = self.LocalHostObject(value)?;
+                    self.native_abort.CloseWatcher(id)?;
+                    (id, IDLOperation::Call, member, rest)
+                }
+                _ => return None,
+            };
+        let owner = self.native_abort.clone();
+        let member = member.to_owned();
+        let arguments = arguments.to_vec();
+        Some(Box::new(move |runtime| {
+            owner.DispatchCloseWatcherGenerated(receiver, operation, &member, &arguments, runtime)
+        }))
+    }
+
+    /// Whether wrapper `receiver` is a CloseWatcher of this store.
+    pub(super) fn CloseWatcherImplements(&self, receiver: HostObjectId) -> bool {
+        use webapi_html::close_watcher::CloseWatcherBindings;
+        self.native_abort.CloseWatcher(receiver).is_some()
+    }
+
     /// Whether wrapper `receiver` is the Window's History (history.idl).
     pub(super) fn HistoryImplements(&self, receiver: HostObjectId) -> bool {
         self.window_native_bindings.HistoryOf(receiver).is_some()

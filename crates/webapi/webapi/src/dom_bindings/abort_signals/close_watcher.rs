@@ -9,24 +9,36 @@ impl AbortBindings {
     pub(in crate::dom_bindings) fn BindCloseWatcherHost(&self, host: services::CloseWatcherHost) {
         *self.close_watcher_host.borrow_mut() = Some(host);
     }
-    pub(super) fn InvokeCloseWatcher(
+    /// One generated CloseWatcher member (`webapi_html::close_watcher::
+    /// DispatchCloseWatcher`) on wrapper `receiver` (0 for the
+    /// constructor), with the document's CloseWatcher stack door and the
+    /// current runtime.
+    pub(in crate::dom_bindings) fn DispatchCloseWatcherGenerated(
         &self,
         receiver: u64,
+        operation: webapi_bindings::idl::IDLOperation,
         member: &str,
         args: &[HostValue],
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult {
         let host = self.close_watcher_host.borrow().clone();
-        webapi_html::close_watcher::Invoke(self, host, receiver, member, args, runtime)
+        let mut binding = webapi_html::close_watcher::CloseWatcherBinding {
+            bindings: self,
+            host,
+            receiver,
+            runtime,
+        };
+        webapi_html::close_watcher::DispatchCloseWatcher(&mut binding, operation, member, args)
+            .filter(|result| result.handled)
+            .unwrap_or_else(|| {
+                HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation")
+            })
     }
 }
 
 // The wrapper store lent to the HTML area's CloseWatcher bindings. Each
 // method forwards to the store's own inherent operation.
 impl webapi_html::close_watcher::CloseWatcherBindings for AbortBindings {
-    fn Exception(&self, name: &str, message: &str) -> HostValue {
-        (self.exception)(name, message)
-    }
     fn IsContextDestroyed(&self) -> bool {
         self.destroyed.get()
     }

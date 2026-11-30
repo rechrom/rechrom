@@ -17,7 +17,6 @@ use interaction::dispatch::core::dom::events::event_target::EventTarget;
 use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange, HostResult, HostValue, JavaScriptHostRuntime,
 };
-use webapi_bindings::host_result::type_error;
 use webapi_bindings::idl::{IDLException, IDLResult};
 
 pub use crate::doors::CloseWatcherHost;
@@ -29,8 +28,6 @@ const CLOSE_WATCHER_ROOT_REASON: u64 = 13;
 /// (DOMDataStore, the ScriptWrappable trace graph and the Window
 /// ExecutionContext). Each method forwards to the store's own operation.
 pub trait CloseWatcherBindings {
-    /// A DOMException value named `name`.
-    fn Exception(&self, name: &str, message: &str) -> HostValue;
     /// ExecutionContext::IsContextDestroyed.
     fn IsContextDestroyed(&self) -> bool;
     /// The AbortSignal a script value wraps.
@@ -62,61 +59,6 @@ impl AbortAlgorithm for DestroyOnAbortAlgorithm {
     }
     fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
         visit(self.watcher.clone());
-    }
-}
-
-fn invalid_state(bindings: &dyn CloseWatcherBindings, message: &str) -> HostResult {
-    HostResult {
-        thrown: Some(bindings.Exception("InvalidStateError", message)),
-        ..Default::default()
-    }
-}
-
-/// `__closeWatcherCreate` (the CloseWatcher constructor, receiver 0) and
-/// the `__closeWatcherDestroy` / `__closeWatcherRequestClose` /
-/// `__closeWatcherClose` operations. `host` is `None` in a detached Window.
-pub fn Invoke(
-    bindings: &dyn CloseWatcherBindings,
-    host: Option<CloseWatcherHost>,
-    receiver: u64,
-    member: &str,
-    args: &[HostValue],
-    runtime: &mut dyn JavaScriptHostRuntime,
-) -> HostResult {
-    let Some(host) = host else {
-        return invalid_state(bindings, "CloseWatchers cannot be created in detached Windows");
-    };
-    if member == "__closeWatcherCreate" && receiver == 0 {
-        if bindings.IsContextDestroyed() {
-            return invalid_state(bindings, "CloseWatchers cannot be created in detached Windows");
-        }
-        let signal = match args.first() {
-            None | Some(HostValue::Undefined(_)) => None,
-            Some(value) => match bindings.SignalFromValue(value) {
-                Some(signal) => Some(signal),
-                None => return type_error("signal is not an AbortSignal"),
-            },
-        };
-        return match CreateWatcher(bindings, &host, signal) {
-            Ok(id) => HostResult {
-                value: HostValue::Object(HostObjectRef { id }),
-                ..Default::default()
-            },
-            Err(message) => invalid_state(bindings, &message),
-        };
-    }
-    let Some(watcher) = bindings.CloseWatcher(receiver) else {
-        return type_error("Illegal CloseWatcher invocation");
-    };
-    let operation = match member {
-        "__closeWatcherDestroy" => WatcherOperation::Destroy,
-        "__closeWatcherRequestClose" => WatcherOperation::RequestClose,
-        "__closeWatcherClose" => WatcherOperation::Close,
-        _ => return type_error("Illegal CloseWatcher invocation"),
-    };
-    match RunOperation(bindings, &host, &watcher, operation, runtime) {
-        Ok(()) => HostResult::default(),
-        Err(message) => invalid_state(bindings, &message),
     }
 }
 

@@ -42,8 +42,21 @@ pub fn IsTrustedTypes(interface: &str) -> bool {
 /// The generated interface of wrapper `receiver`: its native object's
 /// interface, when this area binds it.
 pub fn ReceiverInterface(store: &dyn FetchBindingsHost, receiver: HostObjectId) -> Option<&'static str> {
-    let native = store.ScriptObject(receiver)?;
-    Interface(native.ScriptInterfaceName()).map(|entry| entry.name)
+    if let Some(native) = store.ScriptObject(receiver) {
+        if let Some(entry) = Interface(native.ScriptInterfaceName()) {
+            return Some(entry.name);
+        }
+    }
+    // PopStateEvent, ErrorEvent and NavigationCurrentEntryChangeEvent are
+    // Event wrappers (trusted ones carry no store object): the translated
+    // Event's InterfaceName.
+    let event = store.BoundEvent(receiver)?;
+    let event = event.borrow();
+    let name = event.InterfaceName();
+    if !IsNavigationEvent(&name) {
+        return None;
+    }
+    Interface(&name).map(|entry| entry.name)
 }
 
 /// Whether wrapper `receiver` implements this area's interface

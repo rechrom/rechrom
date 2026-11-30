@@ -2106,9 +2106,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             "__formDataEventCreate" => P::NativeIdentity,
             "__inputDataTransferTypesRemember" => P::Identity,
             "__inputEventConvertView" => P::Identity,
-            "__navigationCreateNavigateEvent" | "__navigationCreateEntryChangeEvent" => {
-                P::NativeIdentity
-            }
+            "__navigationCreateNavigateEvent" => P::NativeIdentity,
             member if member.starts_with("__navigation") => P::Identity,
             "__domInvoke" if receiver == 0 => P::Forwarded {
                 receiver: 0,
@@ -2157,6 +2155,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         // The fetch area's generated members (AbortController, AbortSignal,
         // Trusted Types) run with the script invocation.
         if let Some(continuation) = self.PrepareFetchMember(call) {
+            return Some(continuation);
+        }
+        // The generated CloseWatcher (webapi_html close_watcher.idl).
+        if let Some(continuation) = self.PrepareCloseWatcherMember(call) {
             return Some(continuation);
         }
         // The Window's generated History (webapi_window history.idl).
@@ -2316,7 +2318,6 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         }
         if call.operation == HostOperation::kCall
             && (member.starts_with("__abort")
-                || member.starts_with("__closeWatcher")
                 || member.starts_with("__navigation")
                 || member.starts_with("__trustedTypes")
                 || member.starts_with("__formData")

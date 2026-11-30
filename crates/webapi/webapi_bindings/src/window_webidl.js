@@ -356,27 +356,6 @@ Object.setPrototypeOf(crypto, Crypto.prototype);
     }});
   Object.defineProperty(Crypto.prototype.getRandomValues, 'length', {value: 1});
 }
-// Source: CloseWatcher.idl and closewatcher/close_watcher.cc. Native state,
-// grouping, cancelability, abort algorithms and dispatch stay on the host.
-class CloseWatcher extends EventTarget {
-  constructor(options = {}) {
-    if (options != null && typeof options !== 'object' && typeof options !== 'function') throw new TypeError('CloseWatcher options must be a dictionary');
-    const signal = options == null ? undefined : options.signal;
-    const watcher = scrollInvoke(globalThis, '__closeWatcherCreate', signal);
-    if (new.target !== CloseWatcher) Object.setPrototypeOf(watcher, new.target.prototype);
-    return watcher;
-  }
-  requestClose() { scrollInvoke(this, '__closeWatcherRequestClose'); }
-  close() { scrollInvoke(this, '__closeWatcherClose'); }
-  destroy() { scrollInvoke(this, '__closeWatcherDestroy'); }
-  get oncancel() { return scrollInvoke(this, '__eventTargetHandlerGet', 'cancel'); }
-  set oncancel(value) { scrollInvoke(this, '__eventTargetHandlerSet', 'cancel', value); }
-  get onclose() { return scrollInvoke(this, '__eventTargetHandlerGet', 'close'); }
-  set onclose(value) { scrollInvoke(this, '__eventTargetHandlerSet', 'close', value); }
-}
-__domInstall('CloseWatcher', CloseWatcher.prototype);
-Object.defineProperty(CloseWatcher.prototype, Symbol.toStringTag, {value:'CloseWatcher', configurable:true});
-globalThis.CloseWatcher = CloseWatcher;
 // XMLHttpRequest is generated (webapi_fetch xml_http_request.idl, installed
 // at the DOM bootstrap's fetch marker, with its EventHandler attributes). A
 // finished request's resource timing entry comes through
@@ -886,63 +865,12 @@ Object.defineProperty(globalThis,'__browserUpdateResizeObservations',{
   value(){computeResizeObservations(resizeObservers);},
   configurable:true
 });
-// The Navigation API interfaces are generated (webapi_fetch navigation_api
-// .idl files, installed at the DOM bootstrap's fetch marker, with their
-// EventHandler attributes). Not bound there and kept here: NavigateEvent's
-// deferPageSwap and NavigationDeferPageSwapController (not in the pinned
-// .idl files).
-Object.defineProperty(NavigateEvent.prototype,'deferPageSwap',{value:function deferPageSwap(options){if(typeof options?.handler!=='function')throw new TypeError('handler is required');scrollInvoke(this,'__navigationEventDeferPageSwap',options.handler);},writable:true,enumerable:true,configurable:true});
-class NavigationDeferPageSwapController {
-  constructor(){throw new TypeError('Illegal constructor');}
-  addRestoreCallback(callback){if(typeof callback!=='function')throw new TypeError('callback must be callable');scrollInvoke(this,'__navigationControllerRestore',callback);}
-}
-class ErrorEvent extends Event {
-  constructor(type,init={}) {super(type,init);for(const [name,value] of Object.entries({message:String(init.message??''),filename:String(init.filename??''),lineno:Number(init.lineno??0)>>>0,colno:Number(init.colno??0)>>>0,error:init.error??null}))Object.defineProperty(this,name,{value,enumerable:true,configurable:true});}
-  get message(){return scrollInvoke(this,'__navigationErrorMessage');}
-  get filename(){return scrollInvoke(this,'__navigationErrorFilename');}
-  get lineno(){return scrollInvoke(this,'__navigationErrorLine');}
-  get colno(){return scrollInvoke(this,'__navigationErrorColumn');}
-  get error(){return scrollInvoke(this,'__navigationErrorValue');}
-}
-// PopStateEvent.state is cached on the wrapper in the current world, matching
-// its CachedAttribute IDL. Synthetic events retain the supplied value directly.
-const popStateValues=new WeakMap(), popStateTransitions=new WeakMap();
-class PopStateEvent extends Event {
-  constructor(type,init={}) {
-    if(arguments.length===0)throw new TypeError('PopStateEvent requires type');
-    init=init==null?{}:Object(init);
-    super(String(type),init);
-    const state=init.state;
-    popStateValues.set(this,state===undefined?null:state);
-    popStateTransitions.set(this,!!init.hasUAVisualTransition);
-  }
-  get state(){
-    if(!popStateValues.has(this))popStateValues.set(this,scrollInvoke(this,'__navigationPopStateState'));
-    return popStateValues.get(this);
-  }
-  get hasUAVisualTransition(){return popStateTransitions.has(this)?popStateTransitions.get(this):scrollInvoke(this,'__navigationPopStateHasUAVisualTransition');}
-}
-class NavigationCurrentEntryChangeEvent extends Event {
-  constructor(type,init) {
-    if(arguments.length<2)throw new TypeError('NavigationCurrentEntryChangeEvent requires type and eventInit');
-    type=String(type);init=init==null?{}:Object(init);
-    const bubbles=!!init.bubbles,cancelable=!!init.cancelable,composed=!!init.composed,from=init.from;
-    if(from===undefined)throw new TypeError('from is required');
-    const kind=init.navigationType,navigationType=kind==null?null:String(kind);
-    if(navigationType!==null&&!['push','replace','reload','traverse'].includes(navigationType))throw new TypeError('Invalid NavigationType');
-    const event=scrollInvoke(globalThis,'__navigationCreateEntryChangeEvent',type,navigationType,from,bubbles,cancelable,composed);
-    if(new.target!==NavigationCurrentEntryChangeEvent)Object.setPrototypeOf(event,new.target.prototype);
-    return event;
-  }
-  get from(){return scrollInvoke(this,'__navigationEntryChangeFrom');}
-  get navigationType(){return scrollInvoke(this,'__navigationEntryChangeType');}
-}
-for(const EventClass of [NavigateEvent,NavigationCurrentEntryChangeEvent]){
-  for(const name of ['type','bubbles','cancelable','composed','isTrusted','defaultPrevented','timeStamp'])Object.defineProperty(EventClass.prototype,name,{get(){return scrollInvoke(this,'__navigationEventBase',name);},enumerable:true,configurable:true});
-  for(const name of ['preventDefault','stopPropagation','stopImmediatePropagation'])Object.defineProperty(EventClass.prototype,name,{value:function(){scrollInvoke(this,name);},writable:true,enumerable:true,configurable:true});
-}
-for(const C of [NavigationDeferPageSwapController,NavigationCurrentEntryChangeEvent,ErrorEvent,PopStateEvent]){
-  __domInstall(C.name,C.prototype);Object.defineProperty(C.prototype,Symbol.toStringTag,{value:C.name,configurable:true});globalThis[C.name]=C;
-}
+// The Navigation API interfaces, NavigateEvent.deferPageSwap,
+// NavigationDeferPageSwapController and the PopStateEvent / ErrorEvent /
+// NavigationCurrentEntryChangeEvent Event subclasses are generated
+// (webapi_fetch, the DOM bootstrap's fetch marker). Kept here: NavigateEvent's
+// Event-member reads over its native event.
+for(const name of ['type','bubbles','cancelable','composed','isTrusted','defaultPrevented','timeStamp'])Object.defineProperty(NavigateEvent.prototype,name,{get(){return scrollInvoke(this,'__navigationEventBase',name);},enumerable:true,configurable:true});
+for(const name of ['preventDefault','stopPropagation','stopImmediatePropagation'])Object.defineProperty(NavigateEvent.prototype,name,{value:function(){scrollInvoke(this,name);},writable:true,enumerable:true,configurable:true});
 Object.defineProperty(globalThis,'navigation',{get(){return scrollInvoke(globalThis,'__navigationWindow');},enumerable:true,configurable:true});
 })()

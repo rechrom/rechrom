@@ -7,7 +7,6 @@
 //! invocation, which borrows the executing VM.
 use crate::script_value::{host, value};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
-use interaction::default::core::frame::history::History;
 use interaction::default::core::navigation_api::{
     navigate_event::{NavigateEventOwner, NavigationController, NavigationHandler},
     navigation_api::{NavigationApi, NavigationRestoreCallback, NavigationType},
@@ -15,7 +14,7 @@ use interaction::default::core::navigation_api::{
 use interaction::dispatch::bindings::script_invocation::{
     ScriptInvocation, ScriptNativeObject, ScriptPromise, Value,
 };
-use interaction::dispatch::core::dom::events::event::{EventRef, EventTimeStampContext};
+use interaction::dispatch::core::dom::events::event::EventTimeStampContext;
 use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue, JavaScriptNull,
     JavaScriptUndefined,
@@ -96,17 +95,6 @@ impl NavigationRestoreCallback for Restore {
         let _ = api;
     }
 }
-fn kind(v: NavigationType) -> HostValue {
-    HostValue::String(
-        match v {
-            NavigationType::Push => "push",
-            NavigationType::Replace => "replace",
-            NavigationType::Reload => "reload",
-            NavigationType::Traverse => "traverse",
-        }
-        .into(),
-    )
-}
 /// The Window's Navigation owner
 /// (LocalDOMWindow::navigation()) and the
 /// time-stamp context of the events they dispatch.
@@ -149,8 +137,7 @@ impl NavigationState {
         }
     }
     /// Run one `__navigation*` host operation in the facade's current
-    /// script invocation `i`; `history` is the Window's History
-    /// (`webapi_window::history::HistoryOwner`), read by PopStateEvent.state.
+    /// script invocation `i`.
     pub fn Invoke(
         &self,
         store: &dyn FetchBindingsHost,
@@ -158,7 +145,6 @@ impl NavigationState {
         receiver: u64,
         member: &str,
         args: &[HostValue],
-        history: Option<&Rc<History>>,
     ) -> HostResult {
         // Identity policy preserves state/info/callback identity. Project only
         // Web IDL's already-converted primitive metadata after borrowing the VM.
@@ -179,7 +165,6 @@ impl NavigationState {
             .collect::<Vec<_>>();
         let metadata: &[usize] = match member {
             "__navigationCreateNavigateEvent" => &[4, 5, 6, 10, 12, 13, 14],
-            "__navigationCreateEntryChangeEvent" => &[3, 4, 5],
             _ => &[],
         };
         for &index in metadata {
@@ -259,32 +244,6 @@ impl NavigationState {
                 store.Trace(event);
                 return Ok(store.NativeValue(id));
             }
-            if member == "__navigationCreateEntryChangeEvent" && receiver == 0 {
-                use interaction::default::core::navigation_api::navigation_history_entry::NavigationHistoryEntryOwner;
-                use interaction::default::core::navigation_api::navigation_current_entry_change_event::NavigationCurrentEntryChangeEvent;
-                let from = args
-                    .get(2)
-                    .and_then(|v| NativeFromValue::<NavigationHistoryEntryOwner>(store, v))
-                    .ok_or_else(|| {
-                        i.TypeError(
-                            &"from must be a NavigationHistoryEntry"
-                                .encode_utf16()
-                                .collect::<Vec<_>>(),
-                        )
-                    })?;
-                let b = |n| matches!(args.get(n), Some(HostValue::Boolean(true)));
-                let clock = store.Clock().expect("Window EventClock");
-                let native = EventRef::new(NavigationCurrentEntryChangeEvent { event: interaction::dispatch::core::dom::events::event::Event::CreateWithInitializer(&string_arg(args.first()), &interaction::dispatch::core::dom::events::event::EventInit { bubbles: b(3), cancelable: b(4), composed: b(5) }, clock.as_ref()), from: Some(from.clone()), navigation_type: args.get(1).filter(|v| !i.IsNull(&value((*v).clone()))).map(|v| navigation_type(&string_arg(Some(v)))) });
-                let id = store.BindConstructedEvent(&native);
-                let from_id = store.EnsureObject(from.clone());
-                store.Trace(from);
-                store.PublishChange(C::Reference {
-                    owner: id,
-                    slot: 0,
-                    target: Some(from_id),
-                });
-                return Ok(store.NativeValue(id));
-            }
             if member == "__navigationWindow" && receiver == 0 {
                 return Ok(self
                     .navigation
@@ -316,86 +275,8 @@ impl NavigationState {
                     _ => HostValue::default(),
                 });
             }
-            if member.starts_with("__navigationError") {
-                let native = store.BoundEvent(receiver)
-                    .expect("native ErrorEvent");
-                let typed = native
-                    .Typed::<interaction::dispatch::core::events::error_event::ErrorEvent>()
-                    .expect("ErrorEvent");
-                let event = typed.borrow();
-                return Ok(match member {
-                    "__navigationErrorMessage" => HostValue::String16(
-                        (0..event.message().length())
-                            .map(|n| event.message().CodeUnitAt(n))
-                            .collect::<Vec<_>>()
-                            .into(),
-                    ),
-                    "__navigationErrorFilename" => HostValue::String(event.filename().into()),
-                    "__navigationErrorLine" => HostValue::Number(event.lineno() as f64),
-                    "__navigationErrorColumn" => HostValue::Number(event.colno() as f64),
-                    "__navigationErrorValue" => host(&event.Error(i)),
-                    _ => HostValue::default(),
-                });
-            }
-            if member.starts_with("__navigationPopState") {
-                let native = store.BoundEvent(receiver).ok_or_else(|| {
-                    i.TypeError(
-                        &"Illegal PopStateEvent invocation"
-                            .encode_utf16()
-                            .collect::<Vec<_>>(),
-                    )
-                })?;
-                let typed = native
-                    .Typed::<interaction::dispatch::core::events::pop_state_event::PopStateEvent>()
-                    .ok_or_else(|| {
-                        i.TypeError(
-                            &"Illegal PopStateEvent invocation"
-                                .encode_utf16()
-                                .collect::<Vec<_>>(),
-                        )
-                    })?;
-                let event = typed.borrow();
-                return Ok(match member {
-                    "__navigationPopStateState" => {
-                        let history = history.cloned().filter(|history| {
-                            history.IsSameAsCurrentState(&event.SerializedState())
-                        });
-                        if let Some(history) = history {
-                            let state = history.StateHelper(i)?;
-                            store.Trace(history);
-                            host(&state)
-                        } else {
-                            host(&event.State(i)?)
-                        }
-                    }
-                    "__navigationPopStateHasUAVisualTransition" => {
-                        HostValue::Boolean(event.hasUAVisualTransition())
-                    }
-                    _ => HostValue::default(),
-                });
-            }
-            if member == "__navigationEntryChangeFrom" || member == "__navigationEntryChangeType" {
-                let native = store.BoundEvent(receiver)
-                    .expect("native currententrychange event");
-                let typed = native.Typed::<interaction::default::core::navigation_api::navigation_current_entry_change_event::NavigationCurrentEntryChangeEvent>().expect("NavigationCurrentEntryChangeEvent");
-                let event = typed.borrow();
-                return Ok(if member == "__navigationEntryChangeType" {
-                    event
-                        .navigation_type
-                        .map(kind)
-                        .unwrap_or(HostValue::Null(JavaScriptNull))
-                } else {
-                    event
-                        .from
-                        .clone()
-                        .map(|v| host(&i.NativeObjectValue(v)))
-                        .unwrap_or(HostValue::Null(JavaScriptNull))
-                });
-            }
             // The generated Navigation API members run in `binding`; what is
-            // left here is the members the pinned .idl files do not bind
-            // (deferPageSwap, NavigationDeferPageSwapController) and the
-            // NavigateEvent host members (`InvokeHost`).
+            // left here is the NavigateEvent host members (`InvokeHost`).
             let object = store
                 .ScriptObject(receiver)
                 .ok_or_else(|| {
@@ -418,16 +299,6 @@ impl NavigationState {
                         Some(interaction::default::core::navigation_api::navigate_event::NavigateEventSourceElement::Native(target)) => store.FindEventTarget(&mut |owner| { let candidate = owner.AsEventTargetRef(); Rc::ptr_eq(&candidate, target) }).map(|id| HostValue::Object(HostObjectRef { id })).unwrap_or(HostValue::Null(JavaScriptNull)),
                         None => HostValue::Null(JavaScriptNull),
                     },
-                    "__navigationEventDeferPageSwap" => {
-                        event.DeferPageSwap(
-                            i,
-                            Rc::new(Handler {
-                                callback: value(args.first().cloned().unwrap_or_default()),
-                                task_state: Default::default(),
-                            }),
-                        )?;
-                        HostValue::default()
-                    }
                     _ => {
                         return Err(i.TypeError(
                             &"Unknown NavigateEvent member"
@@ -436,28 +307,6 @@ impl NavigationState {
                         ))
                     }
                 });
-            }
-            if let Some(controller) = object.AsAny().downcast_ref::<NavigationController>() {
-                if member != "__navigationControllerRestore" {
-                    return Err(i.TypeError(
-                        &"Unknown navigation controller member"
-                            .encode_utf16()
-                            .collect::<Vec<_>>(),
-                    ));
-                }
-                controller.AddRestoreCallback(
-                    i,
-                    Rc::new(Restore {
-                        callback: value(args.first().cloned().unwrap_or_default()),
-                        navigation: self
-                            .navigation
-                            .borrow()
-                            .as_ref()
-                            .map(Rc::downgrade)
-                            .unwrap_or_default(),
-                    }),
-                )?;
-                return Ok(HostValue::default());
             }
             Err(i.TypeError(
                 &"Illegal Navigation invocation"
