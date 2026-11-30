@@ -7,8 +7,9 @@
 // webidl_codegen binding: the constructor, formData and sourceElement are host
 // members (their values keep the native owner of another namespace: a
 // script FormData, a DOM Element); deferPageSwap (runtime feature
-// NavigateEventDeferCrossDocumentCommit, NavigationDeferPageSwapOptions not
-// copied) stays a bootstrap method.
+// NavigateEventDeferCrossDocumentCommit) is bound over the copied
+// navigation_defer_page_swap_options.idl (prepared; the bootstrap method
+// still replaces it).
 
 // https://wicg.github.io/navigation-api/
 [

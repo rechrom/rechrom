@@ -18,6 +18,9 @@ webapi_bindings = { path = "../webapi_bindings" }
 xhr_transport = { path = "../../loader/xhr_transport" }
 # XMLHttpRequest::open's CompleteURL and SetUser / SetPass (KURL).
 url = "2.5.8"
+# modules/encoding TextDecoder / TextEncoder: the WHATWG Encoding Standard
+# codecs Blink's TextCodec registry provides (also fileapi's FileReader).
+encoding_rs = "0.8"
 
 # idl/ holds Chromium's pinned .idl files (core/dom abort_controller /
 # abort_signal and core/trustedtypes at 6c1d401f); build.rs generates their

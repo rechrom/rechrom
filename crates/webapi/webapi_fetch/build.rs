@@ -194,9 +194,50 @@ fn main() {
             native: &[
                 "navigationType", "destination", "canIntercept", "userInitiated", "hashChange",
                 "signal", "downloadRequest", "info", "hasUAVisualTransition", "intercept",
-                "scroll",
+                "scroll", "deferPageSwap",
             ],
             host: &["constructor", "formData", "sourceElement"],
+        },
+        // Wave B2, prepared, not routed: NavigationDeferPageSwapController
+        // (navigation_defer_page_swap_controller.idl, runtime feature
+        // NavigateEventDeferCrossDocumentCommit) and NavigateEvent.
+        // deferPageSwap (`navigation::NavigationBinding`); the Event
+        // subclasses that retain script values or Navigation API natives
+        // (`navigation::NavigationEventBinding`). The window_webidl.js
+        // classes and the deferPageSwap method still replace them.
+        Binding {
+            interface: "NavigationDeferPageSwapController",
+            native: &["addRestoreCallback"],
+            host: &[],
+        },
+        Binding {
+            interface: "NavigationCurrentEntryChangeEvent",
+            native: &["constructor", "navigationType", "from"],
+            host: &[],
+        },
+        Binding {
+            interface: "PopStateEvent",
+            native: &["constructor", "state", "hasUAVisualTransition"],
+            host: &[],
+        },
+        Binding {
+            interface: "ErrorEvent",
+            native: &["constructor", "message", "filename", "lineno", "colno", "error"],
+            host: &[],
+        },
+        // Wave B2, prepared, not routed (`encoding`, modules/encoding over
+        // encoding_rs): the window_webidl.js classes still replace these.
+        // encodeInto writes into the caller's view (the buffer wire copies
+        // it), so it stays a bootstrap method over `encoding::EncodeInto`.
+        Binding {
+            interface: "TextEncoder",
+            native: &["constructor", "encoding", "encode"],
+            host: &[],
+        },
+        Binding {
+            interface: "TextDecoder",
+            native: &["constructor", "encoding", "fatal", "ignoreBOM", "decode"],
+            host: &[],
         },
     ]);
 }

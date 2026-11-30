@@ -649,9 +649,39 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `rendering_context`. The interfaces install whatever the feature; the
   feature still gates context creation.
 - `webapi_webgpu` (wave R2): empty, reserved for Blink modules/webgpu over
-  `crates/gpu/webgpu`. Exposing `navigator.gpu` would change feature
-  detection, so nothing is bound yet. `idl/` holds Chromium's
-  navigator_gpu.idl and gpu.idl as documentation only (no build.rs).
+  `crates/gpu/webgpu`. `idl/` holds Chromium's navigator_gpu.idl and
+  gpu.idl as documentation only (no build.rs). NotSupported surface
+  (wave B2 design, not built): at the pinned revision NavigatorGPU has no
+  RuntimeEnabled flag, so Blink exposes `navigator.gpu` in every secure
+  context whether or not a GPU exists ([SecureContext, SameObject];
+  GPU::gpu creates the Navigator supplement). Without a usable Dawn
+  control client GPU::RequestAdapterImpl resolves `requestAdapter()` with
+  null ("Failed to create WebGPU Context Provider" as a console warning)
+  and never rejects. The Rechrom surface is therefore: GPU (Exposed
+  Window, SecureContext) bound with `requestAdapter` resolving null,
+  `getPreferredCanvasFormat` (gpu.cc:403-411: "rgba8unorm" on Android and
+  Linux, "bgra8unorm" on Windows and macOS) and
+  `wgslLanguageFeatures` (an empty WGSLLanguageFeatures setlike);
+  NavigatorGPU.gpu as a webapi_window Navigator member that the facade
+  resolves to the Window's one GPU object (like navigator.plugins), only
+  in secure contexts; the GPUAdapter / GPUDevice interfaces are not
+  exposed until `crates/gpu/webgpu` has an adapter. This needs the
+  GPURequestAdapterOptions, GPUTextureFormat and WGSLLanguageFeatures
+  .idl files and a cross-area include (Navigator lives in webapi_window),
+  so the facade wires `navigator.gpu` to the webgpu area's GPU.
+- Wave B2 part 2 (prepared, not routed): the window_webidl.js remainder.
+  Events area (`script_event_binding::event_init_events`): ProgressEvent,
+  MediaQueryListEvent (interaction's new translated events),
+  PageTransitionEvent and HashChangeEvent with their *Init constructors,
+  plus `CreateProgressEvent` / `CreateMediaQueryListEvent` for the
+  trusted XMLHttpRequest and MediaQueryList dispatches. Fetch area:
+  PopStateEvent, ErrorEvent and NavigationCurrentEntryChangeEvent
+  (`navigation::NavigationEventBinding`, `DispatchNavigationEvent`),
+  NavigateEvent.deferPageSwap and NavigationDeferPageSwapController
+  (`NavigationBinding`), TextEncoder / TextDecoder (`encoding`). Window
+  area: btoa / atob (`base64`, generated Window members) and Crypto
+  randomUUID (`crypto`). Html area: CloseWatcher
+  (`close_watcher::CloseWatcherBinding`).
 - The facade routes the canvas and WebGL generated bindings (routed in
   phase B): `lib.rs` `DOMBootstrapSource` installs
   `webapi_canvas::bindings::BOOTSTRAP_SOURCE` at dom_webidl.js's

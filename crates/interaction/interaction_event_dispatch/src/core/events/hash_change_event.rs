@@ -22,6 +22,23 @@ impl HashChangeEvent {
             involvement,
         }
     }
+    /// hash_change_event.h:63-70 HashChangeEvent(type, initializer): an
+    /// absent oldURL / newURL stays the empty string; the involvement is
+    /// kNone.
+    pub fn WithInitializer(
+        event_type: impl Into<String>,
+        init: &crate::core::dom::events::event::EventInit,
+        old_url: Option<String>,
+        new_url: Option<String>,
+        clock: &dyn EventClock,
+    ) -> Self {
+        Self {
+            event: Event::CreateWithInitializer(event_type, init, clock),
+            old_url: old_url.unwrap_or_default(),
+            new_url: new_url.unwrap_or_default(),
+            involvement: UserNavigationInvolvement::None,
+        }
+    }
     pub fn oldURL(&self) -> &str {
         &self.old_url
     }

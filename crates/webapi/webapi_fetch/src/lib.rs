@@ -31,6 +31,7 @@ pub mod body;
 pub mod body_bindings;
 pub mod doors;
 pub mod dom_url;
+pub mod encoding;
 pub mod form_data;
 pub mod global_fetch;
 pub mod headers;

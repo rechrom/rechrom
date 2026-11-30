@@ -28,6 +28,8 @@ use std::{
 
 mod binding;
 pub use binding::NavigationBinding;
+mod events;
+pub use events::{IsNavigationEvent, NavigationEventBinding, NavigationEventImplements};
 
 struct Handler {
     callback: Value,

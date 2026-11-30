@@ -12,11 +12,38 @@ use std::rc::Rc;
 
 pub struct PopStateEvent {
     event: Event,
+    /// pop_state_event.h `state_` (WorldSafeV8Reference): the
+    /// PopStateEventInit state of a script-constructed event (null when
+    /// absent), returned as is by state().
+    state: Option<Value>,
     serialized_state: Option<Rc<dyn SerializedScriptValue>>,
     has_ua_visual_transition: bool,
     involvement: UserNavigationInvolvement,
 }
 impl PopStateEvent {
+    /// pop_state_event.cc:62-73 PopStateEvent(script_state, type,
+    /// initializer). `state` is the init's state, already defaulted to
+    /// null by the caller when absent (Blink sets v8::Null).
+    pub fn WithInitializer(
+        event_type: impl Into<std::string::String>,
+        init: &crate::core::dom::events::event::EventInit,
+        state: Value,
+        has_ua_visual_transition: bool,
+        clock: &dyn EventClock,
+    ) -> Self {
+        Self {
+            event: Event::CreateWithInitializer(event_type, init, clock),
+            state: Some(state),
+            serialized_state: None,
+            has_ua_visual_transition,
+            involvement: UserNavigationInvolvement::None,
+        }
+    }
+    /// The retained script state of a script-constructed event
+    /// (pop_state_event.cc:89-90: returned before any serialized state).
+    pub fn ScriptState(&self) -> Option<Value> {
+        self.state.clone()
+    }
     pub fn Create(
         state: Option<Rc<dyn SerializedScriptValue>>,
         has_ua_visual_transition: bool,
@@ -25,12 +52,18 @@ impl PopStateEvent {
     ) -> Self {
         Self {
             event: Event::CreateWithType("popstate", clock),
+            state: None,
             serialized_state: state,
             has_ua_visual_transition,
             involvement,
         }
     }
+    /// pop_state_event.cc:85-106 without the History branch (the binding
+    /// checks History::IsSameAsCurrentState first, after the script state).
     pub fn State(&self, invocation: &dyn ScriptInvocation) -> Result<Value, Value> {
+        if let Some(state) = self.state.clone() {
+            return Ok(state);
+        }
         self.serialized_state.as_ref().map_or_else(
             || Ok(invocation.Null()),
             |state| invocation.Deserialize(state),
@@ -55,5 +88,20 @@ impl EventInterface for PopStateEvent {
     }
     fn InterfaceName(&self) -> &str {
         "PopStateEvent"
+    }
+}
+
+// pop_state_event.cc:108-112 PopStateEvent::Trace traces `state_`.
+impl crate::bindings::script_invocation::ScriptNativeObject for std::cell::RefCell<PopStateEvent> {
+    fn AsAny(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn ScriptInterfaceName(&self) -> &'static str {
+        "PopStateEvent"
+    }
+    fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value)) {
+        if let Some(state) = self.borrow().state.clone() {
+            visit(state);
+        }
     }
 }

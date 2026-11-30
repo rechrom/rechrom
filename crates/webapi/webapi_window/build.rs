@@ -40,6 +40,9 @@ fn main() {
                 "scrollX", "scrollY", "pageXOffset", "pageYOffset", "requestAnimationFrame",
                 "cancelAnimationFrame", "setTimeout", "setInterval", "clearTimeout",
                 "clearInterval", "queueMicrotask",
+                // Wave B2, prepared (`base64`): window_webidl.js still
+                // assigns its own btoa / atob over these.
+                "btoa", "atob",
             ],
             // fetch() (window_or_worker_global_scope_fetch.idl): the facade
             // runs the fetch area's GlobalFetch over the Window's loader.
@@ -91,6 +94,17 @@ fn main() {
             interface: "MediaQueryList",
             native: &["media", "matches"],
             host: &["addListener", "removeListener"],
+        },
+        // Wave B2, prepared (`crypto`): the interface object only gains
+        // randomUUID; getRandomValues (in-place view fill) and the
+        // Window's `crypto` attribute (window_or_worker_global_scope_
+        // crypto.idl, not copied: binding it would install a getter the
+        // bootstrap's `globalThis.crypto = ...` cannot assign over) wait
+        // for the facade. subtle (SubtleCrypto) is not exposed.
+        Binding {
+            interface: "Crypto",
+            native: &["randomUUID"],
+            host: &[],
         },
         Binding {
             interface: "Screen",

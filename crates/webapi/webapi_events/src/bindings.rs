@@ -112,6 +112,13 @@ pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         "MouseEvent" => owner.IsMouseEvent(),
         "KeyboardEvent" => owner.IsKeyboardEvent(),
         "InputEvent" => owner.IsInputEvent(),
+        // Blink's DowncastTraits for these subclasses compare
+        // InterfaceName() (hash_change_event.h:89-94 and the generated
+        // V8 type checks of progress / media query list / page transition
+        // events).
+        "ProgressEvent" | "MediaQueryListEvent" | "PageTransitionEvent" | "HashChangeEvent" => {
+            owner.InterfaceName() == interface
+        }
         _ => false,
     }
 }
@@ -140,6 +147,14 @@ pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         "UIEvent" => idl::DispatchUIEvent(&mut binding, operation, member, arguments),
         "MouseEvent" => idl::DispatchMouseEvent(&mut binding, operation, member, arguments),
         "KeyboardEvent" => idl::DispatchKeyboardEvent(&mut binding, operation, member, arguments),
+        "ProgressEvent" => idl::DispatchProgressEvent(&mut binding, operation, member, arguments),
+        "MediaQueryListEvent" => {
+            idl::DispatchMediaQueryListEvent(&mut binding, operation, member, arguments)
+        }
+        "PageTransitionEvent" => {
+            idl::DispatchPageTransitionEvent(&mut binding, operation, member, arguments)
+        }
+        "HashChangeEvent" => idl::DispatchHashChangeEvent(&mut binding, operation, member, arguments),
         _ => None,
     }
 }

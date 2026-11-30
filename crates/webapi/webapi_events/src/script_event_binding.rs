@@ -38,6 +38,9 @@ use crate::script_event::{
     ScriptEventTarget, ScriptView, WithEventClock,
 };
 
+mod event_init_events;
+pub use event_init_events::{CreateMediaQueryListEvent, CreateProgressEvent};
+
 /// The receiver of one generated Event-family member: wrapper `receiver`
 /// (0 for a constructor) of the realm `host`.
 pub struct ScriptEventBinding<'a, H: EventBindingHost + ?Sized> {

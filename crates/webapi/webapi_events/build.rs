@@ -1,6 +1,6 @@
 // Generate the WebIDL bindings of idl/*.idl (copied from Chromium
-// third_party/blink/renderer/core/dom/events, core/events and core/timing
-// at the pinned revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15;
+// third_party/blink/renderer/core/dom/events, core/events, core/timing and
+// core/css (media_query_list_event*.idl) at the pinned revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15;
 // keyboard_event.idl is a marked subset) into $OUT_DIR/webidl.rs and the
 // bootstrap installation of the bound interfaces into $OUT_DIR/webidl.js.
 //
@@ -60,6 +60,32 @@ fn main() {
                 "key", "code", "location", "ctrlKey", "shiftKey", "altKey", "metaKey", "repeat",
                 "isComposing", "getModifierState", "charCode", "keyCode",
             ],
+            host: &[],
+        },
+        // Wave B2 (`script_event_binding::event_init_events`): plain-valued
+        // Event subclasses over the translated Blink Events. Their
+        // constructors run through the facade's existing events-area
+        // `__idlConstruct` arm; HashChangeEvent's interface object is still
+        // replaced by the window_webidl.js class until that block is
+        // deleted.
+        Binding {
+            interface: "ProgressEvent",
+            native: &["constructor", "lengthComputable", "loaded", "total"],
+            host: &[],
+        },
+        Binding {
+            interface: "MediaQueryListEvent",
+            native: &["constructor", "media", "matches"],
+            host: &[],
+        },
+        Binding {
+            interface: "PageTransitionEvent",
+            native: &["constructor", "persisted"],
+            host: &[],
+        },
+        Binding {
+            interface: "HashChangeEvent",
+            native: &["constructor", "oldURL", "newURL"],
             host: &[],
         },
     ]);
