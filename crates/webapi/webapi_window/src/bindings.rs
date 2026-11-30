@@ -14,7 +14,7 @@
 
 use javascript::javascript_runtime::{HostObjectId, HostResult, HostValue};
 use javascript::javascript_runtime::JavaScriptFunction;
-use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult};
+use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
 
 use crate::doors::LocationNavigation;
 use crate::history::{HistoryBinding, HistoryScriptValues};
@@ -260,6 +260,14 @@ impl crate::idl::WindowImpl for WindowGlobalBinding<'_, '_> {
     fn clearInterval(&mut self, handle: i32) -> IDLResult<()> {
         self.ClearTimer(handle);
         Ok(())
+    }
+    /// UniversalGlobalScope::btoa (universal_global_scope.cc:23-38).
+    fn btoa(&mut self, value: DOMString) -> IDLResult<DOMString> {
+        crate::base64::Btoa(&value)
+    }
+    /// UniversalGlobalScope::atob (universal_global_scope.cc:40-62).
+    fn atob(&mut self, value: DOMString) -> IDLResult<DOMString> {
+        crate::base64::Atob(&value)
     }
     /// UniversalGlobalScope::queueMicrotask (Microtask::EnqueueMicrotask
     /// on the current script state).

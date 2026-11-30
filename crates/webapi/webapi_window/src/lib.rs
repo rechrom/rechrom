@@ -28,6 +28,11 @@
 //! - `task_queue`: the Window's host task source.
 //! - `performance`: the Window clock, Performance time origin and Event
 //!   Timing records.
+//! - `base64`: UniversalGlobalScope btoa / atob (the generated Window
+//!   members; prepared, window_webidl.js still replaces them).
+//! - `crypto`: the Window's Crypto (randomUUID is the generated
+//!   `CryptoImpl` member; getRandomValues' native checks for the facade's
+//!   in-place host member). Prepared, not routed.
 //! - `doors`: the backward edges to Page (navigation, animation ticks, task
 //!   registration, viewport scrolling).
 //!
@@ -35,7 +40,9 @@
 //! (`style`, `interaction`), never `webapi` or another `webapi_*` area.
 #![allow(non_snake_case)]
 
+pub mod base64;
 pub mod bindings;
+pub mod crypto;
 pub mod doors;
 pub mod history;
 mod idl;
