@@ -7,12 +7,13 @@
 //! table (`services`) and the host graph.
 use super::*;
 use interaction::dispatch::core::{
-    dom::events::event::{EventClock, EventRef, EventTargetRef},
+    dom::events::event::{EventClock, EventRef, EventTargetRef, EventTimeStampContext},
     events::{
         input_event::DataTransferRef,
         ui_event::{AbstractViewRef, InputDeviceCapabilitiesRef},
     },
 };
+use webapi_events::bindings::EventBindingHost;
 use webapi_events::script_event::{self as script_event, ScriptEventHost};
 
 impl ScriptEventHost for DOMJavaScriptBindings {
@@ -33,7 +34,24 @@ impl ScriptEventHost for DOMJavaScriptBindings {
         self.services.BindInputEvent(event)
     }
     fn ViewFromValue(&self, value: &HostValue) -> Option<AbstractViewRef> {
-        self.native_abort.InputViewFromValue(value)
+        if let Some(view) = self.native_abort.InputViewFromValue(value) {
+            return Some(view);
+        }
+        // This realm's global (`Window? view` as the generated bindings pass
+        // it): the Window whose Document this realm binds
+        // (native_value_traits_impl.h:1417-1437 ToLocalDOMWindow).
+        if self.LocalHostObject(value) == Some(0) {
+            return Some(
+                self.services
+                    .host
+                    .resolve_event_target
+                    .as_ref()
+                    .and_then(|resolve| resolve(0))
+                    .and_then(|target| target.AsAbstractView())
+                    .unwrap_or_else(|| self.ListenerTarget(0) as _),
+            );
+        }
+        None
     }
     fn EventViewValue(&self, event: HostObjectId, view: &AbstractViewRef) -> Option<HostValue> {
         self.native_abort.InputViewValue(event, view)
@@ -75,27 +93,80 @@ impl ScriptEventHost for DOMJavaScriptBindings {
     }
 }
 
+// The generated Event-family interfaces' port (`webapi_events::bindings`).
+impl EventBindingHost for DOMJavaScriptBindings {
+    fn BoundEvents(&self) -> &RefCell<webapi_events::bound_events::BoundEvents> {
+        &self.services.events
+    }
+    fn CustomEventDetail(&self, event: HostObjectId) -> Option<HostValue> {
+        self.services.events.borrow().CustomEventDetail(event)
+    }
+    fn SetCustomEventDetail(&mut self, event: HostObjectId, detail: HostValue) {
+        // The wrapper table queues the detail_ trace edge with its other
+        // Event::Trace changes (drained by the host graph).
+        self.services
+            .events
+            .borrow_mut()
+            .SetCustomEventDetail(event, detail);
+    }
+    fn TimeStampContext(&self) -> Option<Rc<dyn EventTimeStampContext>> {
+        self.EventTimeStampContext()
+    }
+}
+
 impl DOMJavaScriptBindings {
     /// `__eventCreate(interface, type, bubbles, cancelable, composed, ...)`.
     pub(super) fn CreateScriptEvent(&mut self, arguments: &[HostValue]) -> HostResult {
         script_event::CreateScriptEvent(self, arguments)
     }
 
-    /// UIEvent.initUIEvent (ui_event.cc:68-84) on any UIEvent subclass.
-    pub(super) fn InitScriptUIEvent(
+    /// One member of the generated events-area interfaces on wrapper
+    /// `receiver`: the most derived registered interface declaring `member`
+    /// that the receiver implements (Blink installs a member once, on its
+    /// declaring interface) answers it. `None` when no events-area
+    /// interface binds it for this receiver, or its native implementation
+    /// declined; the hand-written Event members then answer.
+    pub(super) fn DispatchEventsMember(
         &mut self,
         receiver: HostObjectId,
+        operation: IDLOperation,
+        member: &str,
         arguments: &[HostValue],
-    ) -> HostResult {
-        script_event::InitScriptUIEvent(self, receiver, arguments)
+    ) -> Option<HostResult> {
+        let table = GeneratedBindings();
+        let registry = &table.registry;
+        let mut selected: Option<&IDLInterfaceEntry> = None;
+        for &entry in registry.Declaring(member) {
+            if table.Area(entry.name) != Some(IDLArea::Events)
+                || !webapi_events::bindings::Implements(entry.name, &*self, receiver)
+            {
+                continue;
+            }
+            if selected.map_or(true, |current| registry.Inherits(entry.name, current.name)) {
+                selected = Some(entry);
+            }
+        }
+        let interface = selected?.name;
+        webapi_events::bindings::Dispatch(interface, self, receiver, operation, member, arguments)
+            .filter(|result| result.handled)
     }
 
-    /// MouseEvent.initMouseEvent (mouse_event.cc:218-247).
-    pub(super) fn InitScriptMouseEvent(
-        &mut self,
-        receiver: HostObjectId,
-        arguments: &[HostValue],
-    ) -> HostResult {
-        script_event::InitScriptMouseEvent(self, receiver, arguments)
+    /// The local wrapper id of an interface-typed argument: a wrapper of
+    /// this realm's host namespace, as it crossed or still lent with its
+    /// native owner.
+    pub(super) fn LocalHostObject(&self, value: &HostValue) -> Option<HostObjectId> {
+        match value {
+            HostValue::Object(object) => Some(object.id),
+            HostValue::Retained(_, inner) => {
+                let namespace = webapi_bindings::native_reference::RetainedNamespace(value)?;
+                let local = self.HostObjectNamespace()?.Downgrade();
+                if namespace.Is(&local) {
+                    self.LocalHostObject(inner)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
     }
 }

@@ -1047,6 +1047,13 @@ impl DOMJavaScriptBindings {
         if let Some(result) = self.DispatchCSS(receiver, IDLOperation::Call, member, arguments) {
             return result;
         }
+        // Operations of the generated EventTarget and Event-family
+        // interfaces (`webapi_events::bindings`).
+        if let Some(result) =
+            self.DispatchEventsMember(receiver, IDLOperation::Call, member, arguments)
+        {
+            return result;
+        }
         if member == "__formElements" {
             let valid = {
                 let owner = self.document.borrow();
@@ -1206,15 +1213,9 @@ impl DOMJavaScriptBindings {
         if let Some(result) = self.CallDOMService(receiver, member, arguments) {
             return result;
         }
-        if matches!(
-            member,
-            "__eventTargetBrand" | "__eventTargetHandlerGet" | "__eventTargetHandlerSet"
-        ) {
+        if matches!(member, "__eventTargetHandlerGet" | "__eventTargetHandlerSet") {
             if !self.IsEventTargetReceiver(receiver) {
                 return Self::type_error("Illegal EventTarget invocation");
-            }
-            if member == "__eventTargetBrand" {
-                return Self::value(HostValue::Boolean(true));
             }
             let Some(HostValue::String(kind)) = arguments.first() else {
                 return Self::type_error("EventHandler requires an event type");
@@ -1237,78 +1238,6 @@ impl DOMJavaScriptBindings {
         }
         if member == "__abortSetAttributeListener" {
             return self.set(receiver, "onabort", arguments);
-        }
-        // cpp: webapi/dom_bindings.cc:743-775
-        if matches!(member, "addEventListener" | "removeEventListener") {
-            if !self.IsEventTargetReceiver(receiver) {
-                return Self::type_error("Illegal EventTarget invocation");
-            }
-            let Some(HostValue::String(kind)) = arguments.first() else {
-                return Self::type_error("EventTarget requires an event type");
-            };
-            let callback = match arguments.get(1) {
-                None | Some(HostValue::Null(_)) | Some(HostValue::Undefined(_)) => {
-                    return HostResult::default()
-                }
-                Some(HostValue::JavaScriptFunction(callback)) => callback,
-                _ => return Self::type_error("EventTarget callback conversion required"),
-            };
-            let capture = match arguments.get(2) {
-                None => false,
-                Some(HostValue::Boolean(capture)) => *capture,
-                _ => return Self::type_error("listener options currently require a boolean"),
-            };
-            let target = self.ListenerTarget(receiver);
-            let reference_slot = self.NewListenerSlot();
-            let listener = Rc::new(Listener::new(
-                receiver,
-                ListenerCallback::Rooted(callback.clone()),
-                reference_slot,
-                false,
-                self.callback_context.borrow().clone(),
-                self.callback_context.clone(),
-                { let weak = Rc::downgrade(&self.native_abort); let weak: std::rc::Weak<dyn std::any::Any> = weak; weak },
-            ));
-            if member == "removeEventListener" {
-                target.removeEventListener(kind, Some(listener.as_ref()), capture);
-            } else {
-                use interaction::dispatch::core::dom::events::add_event_listener_options_resolved::AddEventListenerOptionsResolved;
-                let mut options = AddEventListenerOptionsResolved::new();
-                options.setCapture(capture);
-                match arguments.get(3) {
-                    None => {}
-                    Some(HostValue::Boolean(once)) => options.setOnce(*once),
-                    _ => return Self::type_error("bad_variant_access"),
-                }
-                match arguments.get(4) {
-                    None | Some(HostValue::Undefined(_)) => {}
-                    Some(HostValue::Boolean(passive)) => options.setPassive(*passive),
-                    _ => return Self::type_error("bad_variant_access"),
-                }
-                let listener = Rc::new(Listener::new(
-                    receiver,
-                    self.StoreListenerCallback(receiver, reference_slot, callback),
-                    reference_slot,
-                    false,
-                    self.callback_context.borrow().clone(),
-                    self.callback_context.clone(),
-                    { let weak = Rc::downgrade(&self.native_abort); let weak: std::rc::Weak<dyn std::any::Any> = weak; weak },
-                ));
-                match arguments.get(5) {
-                    None | Some(HostValue::Undefined(_)) | Some(HostValue::Null(_)) => {}
-                    Some(signal) => {
-                        let Some(signal) = self.native_abort.SignalFromValue(signal) else {
-                            self.RemoveListenerReference(&listener);
-                            return Self::type_error("signal is not an AbortSignal");
-                        };
-                        options.setSignal(signal);
-                    }
-                }
-                if !target.addEventListenerWithOptions(kind, Some(listener.clone()), options) {
-                    self.RemoveListenerReference(&listener);
-                }
-            }
-            return HostResult::default();
         }
         // cpp: webapi/dom_bindings.cc:650-665
         if receiver == 0 && member == "cssSupports" {
@@ -2337,6 +2266,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             } else {
                 call.arguments
             };
+            // The generated EventTarget.dispatchEvent passes the checked
+            // Event alone (`webapi_events::bindings`).
+            if let [event] = arguments {
+                return Some(self.PrepareGeneratedDispatch(id, event));
+            }
             return Some(self.PrepareSyntheticDispatch(id, arguments));
         }
         }
@@ -2713,7 +2647,21 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             };
         }
         match call.operation {
-            HostOperation::kGet => self.get(call.receiver, call.member),
+            HostOperation::kGet => {
+                // A bound Event's members: the generated events-area
+                // attributes first, then the wrapper's dispatch state.
+                if self.services.IsEvent(call.receiver) {
+                    if let Some(result) = self.DispatchEventsMember(
+                        call.receiver,
+                        IDLOperation::Get,
+                        call.member,
+                        &[],
+                    ) {
+                        return result;
+                    }
+                }
+                self.get(call.receiver, call.member)
+            }
             HostOperation::kSet => self.set(call.receiver, call.member, call.arguments),
             HostOperation::kCall => self.call(call.receiver, call.member, call.arguments),
             HostOperation::kConstruct => Self::type_error("DOM constructors are not installed yet"),
@@ -2746,6 +2694,13 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 });
         }
         if let Some(name) = self.services.EventInterfaceName(id) {
+            // Interaction has no native CustomEvent: the wrapper with a
+            // detail_ is one (custom_event.h InterfaceName).
+            let name = if self.services.events.borrow().CustomEventDetail(id).is_some() {
+                "CustomEvent".to_owned()
+            } else {
+                name
+            };
             return self
                 .prototypes
                 .get(&name)
@@ -2862,6 +2817,7 @@ fn GeneratedInterfaces() -> &'static IDLRegistry {
 /// The area whose bindings implement a registered interface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IDLArea {
+    Events,
     Dom,
     Html,
     Css,
@@ -2870,12 +2826,14 @@ pub(crate) enum IDLArea {
 impl IDLArea {
     /// Inheritance between areas for node receivers: every html interface
     /// extends HTMLElement (hand-written, unregistered), which extends the
-    /// dom area's Element.
+    /// dom area's Element. The events area's EventTarget is reached
+    /// through registered inheritance (Node : EventTarget) and answered by
+    /// `DispatchEventsMember`.
     fn Rank(self) -> u8 {
         match self {
             IDLArea::Dom => 1,
             IDLArea::Html => 2,
-            IDLArea::Css => 0,
+            IDLArea::Css | IDLArea::Events => 0,
         }
     }
 }
@@ -2899,6 +2857,7 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
             areas: HashMap::new(),
         };
         for (area, entries) in [
+            (IDLArea::Events, webapi_events::bindings::INTERFACES),
             (IDLArea::Dom, webapi_dom::bindings::INTERFACES),
             (IDLArea::Html, webapi_html::bindings::INTERFACES),
             (IDLArea::Css, webapi_css::bindings::INTERFACES),
@@ -2918,7 +2877,9 @@ pub(crate) fn NodeImplements(interface: &str, document: &dom::Document, index: u
     match GeneratedBindings().Area(interface) {
         Some(IDLArea::Dom) => webapi_dom::bindings::Implements(interface, document, index),
         Some(IDLArea::Html) => webapi_html::bindings::Implements(interface, document, index),
-        Some(IDLArea::Css) | None => false,
+        // Event-family members of a node (EventTarget) are the events
+        // area's (`DispatchEventsMember`), not a node area's.
+        Some(IDLArea::Css) | Some(IDLArea::Events) | None => false,
     }
 }
 
@@ -2967,7 +2928,7 @@ fn DispatchGeneratedMember(
             selected, document, index, receiver, operation, member, arguments,
         )
         .map(GeneratedOperation::Html),
-        IDLArea::Css => None,
+        IDLArea::Css | IDLArea::Events => None,
     }
 }
 
@@ -3026,6 +2987,21 @@ impl DOMJavaScriptBindings {
         let [HostValue::String(interface), rest @ ..] = arguments else {
             return Self::type_error("Illegal constructor");
         };
+        // The events area's constructors (Event::Create, CustomEvent,
+        // UIEvent, MouseEvent, EventTarget::Create).
+        if GeneratedBindings().Area(interface) == Some(IDLArea::Events) {
+            let interface = interface.clone();
+            return webapi_events::bindings::Dispatch(
+                &interface,
+                self,
+                0,
+                IDLOperation::Construct,
+                "constructor",
+                rest,
+            )
+            .filter(|result| result.handled)
+            .unwrap_or_else(|| Self::type_error("Illegal constructor"));
+        }
         let root = {
             let owner = self.document.borrow();
             let document = owner.GetDocument();

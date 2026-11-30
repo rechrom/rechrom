@@ -1,20 +1,16 @@
-//! Event, CustomEvent, UIEvent, MouseEvent, KeyboardEvent and InputEvent
-//! behind their generated `<Name>Impl` traits (idl/event.idl,
-//! custom_event.idl, ui_event.idl, mouse_event.idl, keyboard_event.idl,
-//! input_event.idl). Every member reads or updates the translated Blink
-//! Event of the wrapper (`ScriptEventHost::NativeEvent`) and the realm's
-//! Event wrapper table (`BoundEvents`), as the hand-written `__event*`
-//! services and `NativeEventMember` do; constructors read their `*Init`
-//! dictionaries through the generated readers.
+//! Event, CustomEvent, UIEvent, MouseEvent and KeyboardEvent behind their
+//! generated `<Name>Impl` traits (idl/event.idl, custom_event.idl,
+//! ui_event.idl, mouse_event.idl, keyboard_event.idl). Every member reads
+//! or updates the translated Blink Event of the wrapper
+//! (`ScriptEventHost::NativeEvent`) and the realm's Event wrapper table
+//! (`BoundEvents`); constructors read their `*Init` dictionaries through the
+//! generated readers.
 //!
-//! Members whose state is not native yet answer
-//! `IDLException::NotImplemented`, which the generated dispatch turns into
-//! "unhandled" so the caller's existing path stays in place: Event.timeStamp
-//! (Event::timeStamp needs the realm's EventTimeStampContext,
-//! event.cc:376-394), MouseEvent.fromElement / toElement (declared `Node`,
-//! not nullable), UIEvent.pseudoTarget (no CSSPseudoElement wrapper) and
-//! InputEvent.getTargetRanges (no StaticRange wrapper; the JavaScript
-//! StaticRange is built from `__inputEventTargetRanges`).
+//! Not bound (build.rs): MouseEvent.fromElement / toElement (declared
+//! `Node`, not nullable; the bootstrap keeps their getters),
+//! UIEvent.pseudoTarget (runtime feature off) and InputEvent (its
+//! StaticRange is a script object; `input_event` keeps the hand-written
+//! interface).
 
 use interaction::dispatch::core::{
     dom::events::{
@@ -36,7 +32,7 @@ use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 use crate::bindings::EventBindingHost;
 use crate::bound_events::EventPathTargets;
 use crate::idl;
-use crate::input_event::{ConstructInputEvent, InitInputEventUIEvent, ScriptInputEventInit};
+use crate::input_event::InitInputEventUIEvent;
 use crate::script_event::{
     BindScriptEvent, EventViewValue, InitMouseEventOn, InitUIEventOn, MouseEventInitArguments,
     ScriptEventTarget, ScriptView, WithEventClock,
@@ -65,7 +61,7 @@ impl<'a, H: EventBindingHost + ?Sized> ScriptEventBinding<'a, H> {
     }
 
     /// Event::initEvent (event.cc:115-138) plus the wrapper's stop flags,
-    /// as the facade's `__eventInit`.
+    /// (a stopped Event can be dispatched again).
     fn InitEvent(&mut self, kind: &DOMString, bubbles: bool, cancelable: bool) -> IDLResult<()> {
         let mut events = self.host.BoundEvents().borrow_mut();
         let Some(bound) = events.RecordMut(self.receiver) else {
@@ -269,10 +265,14 @@ impl<H: EventBindingHost + ?Sized> idl::EventImpl for ScriptEventBinding<'_, H> 
     fn isTrusted(&self) -> IDLResult<bool> {
         self.Bool(NativeEvent::isTrusted)
     }
-    // event.cc:376-394: needs the realm's EventTimeStampContext; the
-    // wrapper keeps its own timeStamp until the facade supplies it.
+    // event.cc:376-394 Event::timeStamp(ScriptState): the creation time
+    // (platform_time_stamp_, from the Event clock) as a DOMHighResTimeStamp
+    // relative to the Window's performance time origin.
     fn timeStamp(&self) -> IDLResult<f64> {
-        Err(IDLException::NotImplemented)
+        let native = self.Native()?;
+        let context = self.host.TimeStampContext();
+        let owner = native.borrow();
+        Ok(owner.BaseEvent().timeStamp(context.as_deref()))
     }
     // event.h:218-221 srcElement() is target().
     fn srcElement(&self) -> IDLResult<Option<HostObjectRef>> {
@@ -434,10 +434,6 @@ impl<H: EventBindingHost + ?Sized> idl::UIEventImpl for ScriptEventBinding<'_, H
         }
         Ok(owner.AsUIEvent().ok_or(IDLException::NotImplemented)?.which())
     }
-    // No CSSPseudoElement wrapper yet.
-    fn pseudoTarget(&self) -> IDLResult<Option<HostObjectRef>> {
-        Err(IDLException::NotImplemented)
-    }
     // ui_event.cc:68-84; InputEvent keeps its payload and range owners
     // (input_event.rs InitInputEventUIEvent).
     fn initUIEvent(
@@ -538,14 +534,6 @@ impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_
     }
     fn movementY(&self) -> IDLResult<i32> {
         self.Mouse(MouseEvent::movementY)
-    }
-    // mouse_event.idl declares a non-nullable Node; Blink returns null
-    // outside mouseover/mouseout. The wrapper keeps its own getters.
-    fn fromElement(&self) -> IDLResult<HostObjectRef> {
-        Err(IDLException::NotImplemented)
-    }
-    fn toElement(&self) -> IDLResult<HostObjectRef> {
-        Err(IDLException::NotImplemented)
     }
     fn layerX(&self) -> IDLResult<i32> {
         self.Mouse(MouseEvent::layerX)
@@ -693,96 +681,5 @@ impl<H: EventBindingHost + ?Sized> idl::KeyboardEventImpl for ScriptEventBinding
     fn getModifierState(&mut self, key: DOMString) -> IDLResult<bool> {
         let key = key.ToText();
         self.KeyState(|keys| keys.getModifierState(&key))
-    }
-}
-
-// cpp: third_party/blink/renderer/core/events/input_event.{h,cc}
-impl<H: EventBindingHost + ?Sized> idl::InputEventImpl for ScriptEventBinding<'_, H> {
-    // input_event.h:111-115
-    fn data(&self) -> IDLResult<Option<DOMString>> {
-        let native = self.Native()?;
-        let owner = native.borrow();
-        let input = owner.AsInputEvent().ok_or(IDLException::NotImplemented)?;
-        Ok(input.dataUTF16().map(|units| DOMString::Units(units)))
-    }
-    fn isComposing(&self) -> IDLResult<bool> {
-        let native = self.Native()?;
-        let owner = native.borrow();
-        Ok(owner
-            .AsInputEvent()
-            .ok_or(IDLException::NotImplemented)?
-            .isComposing())
-    }
-    fn inputType(&self) -> IDLResult<DOMString> {
-        let native = self.Native()?;
-        let owner = native.borrow();
-        Ok(DOMString::Text(
-            owner
-                .AsInputEvent()
-                .ok_or(IDLException::NotImplemented)?
-                .inputType()
-                .into(),
-        ))
-    }
-    fn dataTransfer(&self) -> IDLResult<Option<HostObjectRef>> {
-        let native = self.Native()?;
-        let transfer = {
-            let owner = native.borrow();
-            owner
-                .AsInputEvent()
-                .ok_or(IDLException::NotImplemented)?
-                .dataTransfer()
-        };
-        match transfer {
-            None => Ok(None),
-            Some(transfer) => {
-                Self::ObjectValue(self.host.EventDataTransferValue(self.receiver, transfer))
-            }
-        }
-    }
-    // No StaticRange wrapper yet (`__inputEventTargetRanges`).
-    fn getTargetRanges(&mut self) -> IDLResult<Vec<HostObjectRef>> {
-        Err(IDLException::NotImplemented)
-    }
-    // input_event.cc:111-142 InputEvent::Create(type, InputEventInit)
-    fn Constructor(&mut self, kind: DOMString, init: idl::InputEventInit) -> IDLResult<HostObjectRef> {
-        let view = self.View(init.view, "InputEvent view requires a nullable Window")?;
-        let source_capabilities = self.Capabilities(
-            init.sourceCapabilities,
-            "InputEvent sourceCapabilities requires InputDeviceCapabilities",
-        )?;
-        let data_transfer = match init.dataTransfer.flatten() {
-            None => None,
-            Some(object) => Some(
-                self.host
-                    .DataTransferFromValue(&HostValue::Object(object))
-                    .ok_or_else(|| {
-                        IDLException::TypeError(
-                            "InputEvent dataTransfer requires a DataTransfer".into(),
-                        )
-                    })?,
-            ),
-        };
-        let mut target_ranges = Vec::with_capacity(init.targetRanges.len());
-        for range in init.targetRanges {
-            target_ranges.push(self.host.StaticRangeBoundaries(range).ok_or_else(|| {
-                IDLException::TypeError("InputEvent target range requires DOM boundaries".into())
-            })?);
-        }
-        let script_init = ScriptInputEventInit {
-            bubbles: init.bubbles,
-            cancelable: init.cancelable,
-            composed: init.composed,
-            view,
-            detail: init.detail,
-            source_capabilities,
-            input_type: init.inputType.ToText(),
-            data: init.data.flatten().map(|data| data.ToUnits().into()),
-            data_transfer,
-            is_composing: init.isComposing,
-            target_ranges,
-        };
-        ConstructInputEvent(&mut *self.host, kind.ToText(), script_init)
-            .map_err(IDLException::TypeError)
     }
 }

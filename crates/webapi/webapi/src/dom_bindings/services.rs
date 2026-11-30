@@ -163,7 +163,7 @@ pub struct DOMBindingsHost {
 // live in the events area (crate `webapi_events`); DOMServices owns this
 // realm's instance and its wrapper-id allocation.
 pub(super) use webapi_events::bound_events::{
-    BoundEvent, BoundEvents, EventPathValue as event_path_value, NativeTargetId, SyntheticDispatch,
+    BoundEvent, BoundEvents, NativeTargetId, SyntheticDispatch,
 };
 pub(super) use webapi_events::event_clock::StandaloneEventClock;
 
@@ -504,6 +504,49 @@ impl DOMJavaScriptBindings {
         self.services.host.submit_form = handler;
     }
 
+    /// EventTarget.dispatchEvent of the generated bindings
+    /// (event_target.cc:841 dispatchEventForBindings): the wrapper's
+    /// translated Event, lent as it crossed (a wrapper id, or a retained
+    /// native reference of another namespace), goes through the realm's
+    /// synthetic dispatch, which keeps the uninitialized-Event
+    /// InvalidStateError and the "being dispatched" check.
+    pub(super) fn PrepareGeneratedDispatch(
+        &mut self,
+        receiver: HostObjectId,
+        event: &HostValue,
+    ) -> HostContinuation {
+        let native = match event {
+            HostValue::Object(object) => self.services.events.borrow().NativeEvent(object.id),
+            HostValue::Retained(..) => webapi_bindings::native_reference::RetainedNativeOwner::<
+                interaction::dispatch::core::dom::events::event::EventRef,
+            >(event)
+            .map(|event| event.as_ref().clone()),
+            _ => None,
+        };
+        let Some(native) = native else {
+            return Box::new(|_: &mut dyn JavaScriptHostRuntime| {
+                Self::type_error(
+                    "Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.",
+                )
+            });
+        };
+        let arguments = {
+            let owner = native.borrow();
+            let base = owner.BaseEvent();
+            [
+                HostValue::String(base.r#type().into()),
+                HostValue::Boolean(base.bubbles()),
+                HostValue::Boolean(base.cancelable()),
+                HostValue::Boolean(base.composed()),
+                event.clone(),
+                HostValue::default(),
+                HostValue::Boolean(true),
+                HostValue::Boolean(false),
+            ]
+        };
+        self.PrepareSyntheticDispatch(receiver, &arguments)
+    }
+
     // cpp: webapi/dom_bindings.cc:634-653
     pub(super) fn PrepareSyntheticDispatch(
         &mut self,
@@ -732,40 +775,10 @@ impl DOMJavaScriptBindings {
         if let Some(result) = self.CallInputEventService(receiver, member, arguments) {
             return Some(result);
         }
-        if member == "__eventBrand" {
-            return Some(if self.services.IsEvent(receiver) {
-                Self::value(HostValue::Boolean(true))
-            } else {
-                Self::type_error("argument is not an Event")
-            });
-        }
-        match member {
-            "__eventCreate" if receiver == 0 => return Some(self.CreateScriptEvent(arguments)),
-            "__uiEventInit" => return Some(self.InitScriptUIEvent(receiver, arguments)),
-            "__mouseEventInit" => return Some(self.InitScriptMouseEvent(receiver, arguments)),
-            _ => {}
-        }
-        if member == "__eventInit" {
-            let [HostValue::String(kind), HostValue::Boolean(bubbles), HostValue::Boolean(cancelable), ..] =
-                arguments
-            else {
-                return Some(Self::type_error("Event init conversion required"));
-            };
-            let mut events = self.services.events.borrow_mut();
-            let Some(bound) = events.RecordMut(receiver) else {
-                return Some(Self::type_error("Illegal Event invocation"));
-            };
-            let native = &bound.native;
-            if native.borrow().BaseEvent().IsBeingDispatched() {
-                return Some(HostResult::default());
-            }
-            native
-                .borrow_mut()
-                .BaseEventMut()
-                .initEvent(kind, *bubbles, *cancelable);
-            bound.stop_propagation = false;
-            bound.stop_immediate_propagation = false;
-            return Some(HostResult::default());
+        // document.createEvent's uninitialized Event (the generated Event
+        // interfaces construct through `__idlConstruct`).
+        if member == "__eventCreate" && receiver == 0 {
+            return Some(self.CreateScriptEvent(arguments));
         }
         if receiver == 0 && member == "__documentDomainGet" {
             let owner = self.document.borrow();
@@ -813,18 +826,13 @@ impl DOMJavaScriptBindings {
             {
                 return Some(Self::type_error("Illegal invocation"));
             }
-            return self.GetBoundEvent(receiver, name);
-        }
-        if member == "__eventComposedPath" {
-            let events = self.services.events.borrow();
-            let Some(bound) = events.Record(receiver) else {
-                return Some(Self::type_error("Illegal invocation"));
-            };
-            return Some(Self::value(if bound.dispatching {
-                event_path_value(&bound.native, bound.current_target)
-            } else {
-                HostValue::Record(vec![("length".into(), HostValue::Number(0.0))])
-            }));
+            let name = name.clone();
+            if let Some(result) =
+                self.DispatchEventsMember(receiver, IDLOperation::Get, &name, &[])
+            {
+                return Some(result);
+            }
+            return self.GetBoundEvent(receiver, &name);
         }
         if member == "__mutationObserverId" {
             let id = self

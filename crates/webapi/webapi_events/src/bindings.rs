@@ -4,16 +4,19 @@
 //! implementation. The facade registers `INTERFACES` and, for a member a
 //! registered interface declares, calls `Dispatch` with the most derived
 //! declaring interface the receiver implements (as it does for
-//! `webapi_dom::bindings`).
+//! `webapi_dom::bindings`), ahead of its hand-written Event members.
 //!
 //! What the generated members need from the facade arrives through two
 //! ports beside `script_event::ScriptEventHost`: `EventBindingHost` (the
-//! realm's Event wrapper table, CustomEvent's traced detail and StaticRange
-//! boundaries) and `EventTargetBindingHost` (the listener records, which
-//! the facade owns with its listener-target table and AbortSignal).
+//! realm's Event wrapper table, CustomEvent's traced detail and the
+//! Window's time origin) and `EventTargetBindingHost` (the listener
+//! records, which the facade owns with its listener-target table and
+//! AbortSignal).
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
+use interaction::dispatch::core::dom::events::event::EventTimeStampContext;
 use javascript::javascript_runtime::{
     HostObjectId, HostObjectRef, HostResult, HostValue, JavaScriptFunction,
 };
@@ -24,7 +27,7 @@ use crate::event_target_binding::EventTargetBinding;
 use crate::script_event::ScriptEventHost;
 use crate::script_event_binding::ScriptEventBinding;
 
-pub use crate::idl::INTERFACES;
+pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
 /// What the generated Event-family interfaces need beyond
 /// `ScriptEventHost`. The facade implements it.
@@ -37,10 +40,10 @@ pub trait EventBindingHost: ScriptEventHost {
     /// Makes `event` a CustomEvent and retains `detail` as its traced
     /// detail_ (custom_event.cc:43-51, 63-64).
     fn SetCustomEventDetail(&mut self, event: HostObjectId, detail: HostValue);
-    /// The boundaries of a StaticRange wrapper
-    /// (input_event_init.idl `targetRanges`); `None` when `range` is not a
-    /// StaticRange.
-    fn StaticRangeBoundaries(&self, range: HostObjectRef) -> Option<dom::DOMStaticRange>;
+    /// The Window's performance time origin and clamping for
+    /// Event::timeStamp (event.cc:376-394; WindowPerformance). `None`
+    /// before the Window binds its performance (timeStamp is then 0).
+    fn TimeStampContext(&self) -> Option<Rc<dyn EventTimeStampContext>>;
 }
 
 /// The resolved listener options of addEventListener
@@ -51,18 +54,19 @@ pub struct ListenerOptions {
     pub capture: bool,
     pub once: Option<bool>,
     pub passive: Option<bool>,
-    /// The `signal` value; the facade checks the AbortSignal brand.
-    pub signal: Option<HostObjectRef>,
+    /// The `signal` member as it crossed (a wrapper id, or a retained
+    /// native reference lending its AbortSignal); the facade checks the
+    /// AbortSignal brand on its native owner.
+    pub signal: Option<HostValue>,
 }
 
 /// The EventTarget listener records the generated EventTarget members
-/// reach. The facade implements it over its listener-target table
-/// (`DOMJavaScriptBindings::call`'s add/removeEventListener glue).
+/// reach. The facade implements it over its listener-target table.
 pub trait EventTargetBindingHost {
     /// Whether wrapper `receiver` is an EventTarget (a Node, the Window or
     /// a generic / AbortSignal target).
     fn IsEventTarget(&self, receiver: HostObjectId) -> bool;
-    /// `new EventTarget()` (the facade's `__eventTargetCreate`).
+    /// `new EventTarget()`: a generic EventTarget (EventTarget::Create).
     fn CreateEventTarget(&mut self) -> IDLResult<HostObjectRef>;
     /// EventTarget::addEventListener with resolved options
     /// (event_target.cc:575-600).
@@ -86,7 +90,7 @@ pub trait EventTargetBindingHost {
 /// Whether wrapper `receiver` implements the generated interface
 /// `interface` (the most derived Event interface is the translated
 /// Event's own: event.h IsUIEvent / IsMouseEvent / IsKeyboardEvent /
-/// IsInputEvent).
+/// IsInputEvent; a CustomEvent is a wrapper with a detail_).
 pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
     interface: &str,
     host: &H,
@@ -114,7 +118,7 @@ pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
 
 /// Dispatch `member` of the generated interface `interface` on wrapper
 /// `receiver` (0 for a constructor), which implements it. `None` when the
-/// interface declares no such member for `operation`; an
+/// interface binds no such member for `operation`; an
 /// `IDLException::NotImplemented` member answers "unhandled".
 pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
     interface: &str,
@@ -136,7 +140,6 @@ pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         "UIEvent" => idl::DispatchUIEvent(&mut binding, operation, member, arguments),
         "MouseEvent" => idl::DispatchMouseEvent(&mut binding, operation, member, arguments),
         "KeyboardEvent" => idl::DispatchKeyboardEvent(&mut binding, operation, member, arguments),
-        "InputEvent" => idl::DispatchInputEvent(&mut binding, operation, member, arguments),
         _ => None,
     }
 }

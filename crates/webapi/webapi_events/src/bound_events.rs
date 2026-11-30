@@ -8,7 +8,8 @@ use interaction::dispatch::core::dom::events::event::{
 };
 use interaction::event::EventPhase;
 use javascript::javascript_runtime::{
-    HostObjectId, HostObjectRef, HostObjectTraceChange as C, HostValue,
+    HostObjectId, HostObjectTraceChange as C, HostValue, JavaScriptNull,
+    WeakJavaScriptFunction, WeakJavaScriptValue,
 };
 
 // cpp: webapi/dom_bindings.h:84-111
@@ -101,20 +102,6 @@ pub fn EventPathTargets(native: &EventRef, current_target: HostObjectId) -> Vec<
         .collect()
 }
 
-/// Event.composedPath() projected to binding identities.
-pub fn EventPathValue(native: &EventRef, current_target: HostObjectId) -> HostValue {
-    let nodes = EventPathTargets(native, current_target);
-    let mut values = Vec::with_capacity(nodes.len() + 1);
-    values.push(("length".into(), HostValue::Number(nodes.len() as f64)));
-    values.extend(
-        nodes
-            .into_iter()
-            .enumerate()
-            .map(|(index, id)| (index.to_string(), HostValue::Object(HostObjectRef { id }))),
-    );
-    HostValue::Record(values)
-}
-
 // cpp: webapi/dom_bindings.h:139-141
 // A dispatchEvent() whose JavaScript handle is not a bound native wrapper:
 // listeners receive that handle for the Event of this native identity.
@@ -125,6 +112,18 @@ pub struct SyntheticDispatch {
     pub target: HostObjectId,
 }
 
+/// The trace slot of CustomEvent::detail_ on its wrapper.
+const CUSTOM_EVENT_DETAIL: u64 = u64::MAX - 11;
+
+/// CustomEvent::detail_ (custom_event.h: TraceWrapperV8Reference). A script
+/// value is held through the wrapper's traced edge, read back weakly;
+/// primitives and host wrappers are held as values.
+enum CustomEventDetail {
+    Value(HostValue),
+    Script(WeakJavaScriptValue),
+    Function(WeakJavaScriptFunction),
+}
+
 // Event::Trace owns target/path references. A dispatch supplies a temporary
 // native root; a retained JS wrapper subsequently owns only the final target.
 #[derive(Default)]
@@ -133,8 +132,76 @@ pub struct BoundEvents {
     native_identities: HashMap<usize, HostObjectId>,
     active: std::collections::HashSet<HostObjectId>,
     pending: Vec<C>,
+    /// The wrappers that are CustomEvents (interaction has no native
+    /// CustomEvent; the detail_ member lives with the wrapper).
+    custom_details: HashMap<HostObjectId, CustomEventDetail>,
 }
 impl BoundEvents {
+    /// CustomEvent::detail() (custom_event.cc:67-72) of wrapper `id`; `None`
+    /// when the wrapper is not a CustomEvent. A collected script value
+    /// reads as null.
+    pub fn CustomEventDetail(&self, id: HostObjectId) -> Option<HostValue> {
+        let null = || HostValue::Null(JavaScriptNull);
+        Some(match self.custom_details.get(&id)? {
+            CustomEventDetail::Value(value) => value.clone(),
+            CustomEventDetail::Script(weak) => weak
+                .Upgrade()
+                .map_or_else(null, HostValue::JavaScriptValue),
+            CustomEventDetail::Function(weak) => weak
+                .Upgrade()
+                .map_or_else(null, HostValue::JavaScriptFunction),
+        })
+    }
+
+    /// Makes wrapper `id` a CustomEvent whose detail_ is `detail`
+    /// (custom_event.cc:43-51 Create, 57-65 initCustomEvent): the new value
+    /// replaces the wrapper's traced detail edge.
+    pub fn SetCustomEventDetail(&mut self, id: HostObjectId, detail: HostValue) {
+        let slot = CUSTOM_EVENT_DETAIL;
+        let (stored, change) = match detail {
+            HostValue::JavaScriptValue(value) => {
+                let stored = match value.Downgrade() {
+                    Some(weak) => CustomEventDetail::Script(weak),
+                    None => CustomEventDetail::Value(HostValue::JavaScriptValue(value.clone())),
+                };
+                (stored, C::ValueReference { owner: id, slot, value: Some(value) })
+            }
+            HostValue::JavaScriptFunction(function) => (
+                CustomEventDetail::Function(function.Downgrade()),
+                C::FunctionReference { owner: id, slot, function: Some(function) },
+            ),
+            // A platform object lent across host namespaces: its original
+            // binding cell is the traced script value.
+            value @ HostValue::Retained(..) => {
+                match webapi_bindings::native_reference::RetainedNativeReference(&value)
+                    .map(|reference| reference.BindingCell().clone())
+                {
+                    Some(cell) => {
+                        let stored = match cell.Downgrade() {
+                            Some(weak) => CustomEventDetail::Script(weak),
+                            None => CustomEventDetail::Value(value),
+                        };
+                        (stored, C::ValueReference { owner: id, slot, value: Some(cell) })
+                    }
+                    None => (
+                        CustomEventDetail::Value(value),
+                        C::ValueReference { owner: id, slot, value: None },
+                    ),
+                }
+            }
+            HostValue::Object(object) => (
+                CustomEventDetail::Value(HostValue::Object(object)),
+                C::Reference { owner: id, slot, target: Some(object.id) },
+            ),
+            value => (
+                CustomEventDetail::Value(value),
+                C::ValueReference { owner: id, slot, value: None },
+            ),
+        };
+        self.custom_details.insert(id, stored);
+        self.pending.push(change);
+    }
+
     fn NativeDispatchState(
         native: &EventRef,
         fallback_target: HostObjectId,
@@ -282,6 +349,7 @@ impl BoundEvents {
         if let Some(bound) = self.records.remove(&id) {
             self.native_identities.remove(&bound.native.Identity());
         }
+        self.custom_details.remove(&id);
         self.active.remove(&id);
     }
 }

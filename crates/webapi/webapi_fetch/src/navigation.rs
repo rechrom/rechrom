@@ -145,6 +145,11 @@ impl NavigationState {
     pub fn BindTimeStampContext(&self, context: Rc<dyn EventTimeStampContext>) {
         *self.time_stamp.borrow_mut() = Some(context);
     }
+    /// The Window's Event::timeStamp context (its WindowPerformance), as
+    /// bound by the Page; also read by the generated Event bindings.
+    pub fn TimeStampContext(&self) -> Option<Rc<dyn EventTimeStampContext>> {
+        self.time_stamp.borrow().clone()
+    }
     /// Assemble the native Window owner before exposing its Web IDL getter.
     pub fn InstallNavigationApi(&self, store: &dyn FetchBindingsHost, api: Rc<NavigationApi>) {
         let id = store.EnsureObject(api.clone());

@@ -349,6 +349,20 @@ impl AbortBindings {
             .insert(signal.Identity(), reference.BindingCell().Downgrade()?);
         Some(signal)
     }
+    /// EventTarget::Create (event_target.cc): a generic EventTargetImpl
+    /// owned and traced by this realm; `None` once the context is
+    /// destroyed.
+    pub(super) fn CreateGenericEventTarget(&self) -> Option<u64> {
+        if self.destroyed.get() {
+            return None;
+        }
+        let id = self.Allocate();
+        let target =
+            event_listeners::CreateGenericTarget(self.document.clone(), self.graph.clone(), id);
+        self.StoreAt(id, target.clone());
+        self.Trace(target);
+        Some(id)
+    }
     pub(super) fn NativeTarget(&self, id: u64) -> Option<Rc<EventTarget>> {
         self.objects.borrow().get(&id)?.EventTarget()
     }
@@ -407,16 +421,13 @@ impl AbortBindings {
         args: &[HostValue],
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult {
-        if member == "__eventTargetCreate" && receiver == 0 && !self.destroyed.get() {
-            let id = self.Allocate();
-            let target =
-                event_listeners::CreateGenericTarget(self.document.clone(), self.graph.clone(), id);
-            self.StoreAt(id, target.clone());
-            self.Trace(target);
-            return HostResult {
-                value: HostValue::Object(HostObjectRef { id }),
-                ..Default::default()
-            };
+        if member == "__eventTargetCreate" && receiver == 0 {
+            if let Some(id) = self.CreateGenericEventTarget() {
+                return HostResult {
+                    value: HostValue::Object(HostObjectRef { id }),
+                    ..Default::default()
+                };
+            }
         }
         if self.destroyed.get() || self.clock.is_none() {
             return HostResult::Failure(

@@ -513,6 +513,13 @@ impl JavaScriptHostObjectNamespace {
     }
 }
 impl WeakJavaScriptHostObjectNamespace {
+    /// Whether both handles name the same host-object namespace.
+    pub fn Is(&self, other: &WeakJavaScriptHostObjectNamespace) -> bool {
+        match (&self.storage, &other.storage) {
+            (Some(a), Some(b)) => std::rc::Weak::ptr_eq(a, b),
+            _ => false,
+        }
+    }
     pub fn Upgrade(&self) -> Option<JavaScriptHostObjectNamespace> {
         Some(JavaScriptHostObjectNamespace {
             storage: self.storage.as_ref()?.upgrade()?,

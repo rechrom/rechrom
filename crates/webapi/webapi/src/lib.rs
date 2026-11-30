@@ -18,7 +18,8 @@ pub fn DOMBootstrapSource() -> &'static str {
     static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SOURCE.get_or_init(|| {
         webapi_bindings::bootstrap::ComposeDOMBootstrap(&[
-            ("dom", webapi_dom::bindings::BOOTSTRAP_SOURCE),
+            ("events", webapi_events::bindings::BOOTSTRAP_SOURCE),
+            ("dom",webapi_dom::bindings::BOOTSTRAP_SOURCE),
             ("css", webapi_css::bindings::BOOTSTRAP_SOURCE),
             ("html", webapi_html::bindings::BOOTSTRAP_SOURCE),
         ])

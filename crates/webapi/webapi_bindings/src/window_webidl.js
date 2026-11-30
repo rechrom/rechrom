@@ -693,8 +693,6 @@ class CloseWatcher extends EventTarget {
 __domInstall('CloseWatcher', CloseWatcher.prototype);
 Object.defineProperty(CloseWatcher.prototype, Symbol.toStringTag, {value:'CloseWatcher', configurable:true});
 globalThis.CloseWatcher = CloseWatcher;
-class CustomEvent extends Event { constructor(type, options = {}) { super(type, options); this.detail = options.detail ?? null; } }
-globalThis.CustomEvent = CustomEvent;
 class Headers {
   constructor(init = undefined) {
     this._values = new Map();

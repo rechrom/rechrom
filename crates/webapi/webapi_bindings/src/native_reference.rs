@@ -4,7 +4,9 @@
 //! the original binding cell and native owner as a
 //! `JavaScriptNativeObjectReference`; these readers unwrap it.
 
-use javascript::javascript_runtime::{HostValue, JavaScriptNativeObjectReference};
+use javascript::javascript_runtime::{
+    HostValue, JavaScriptNativeObjectReference, WeakJavaScriptHostObjectNamespace,
+};
 use std::any::Any;
 use std::rc::Rc;
 
@@ -14,6 +16,18 @@ pub fn RetainedNativeReference(value: &HostValue) -> Option<&JavaScriptNativeObj
         return None;
     };
     owner.downcast_ref::<JavaScriptNativeObjectReference>()
+}
+
+/// The host-object namespace a retained wrapper value belongs to (a lent
+/// native reference's, or the namespace that wrapped it).
+pub fn RetainedNamespace(value: &HostValue) -> Option<WeakJavaScriptHostObjectNamespace> {
+    let HostValue::Retained(owner, _) = value else {
+        return None;
+    };
+    if let Some(reference) = owner.downcast_ref::<JavaScriptNativeObjectReference>() {
+        return Some(reference.Namespace().clone());
+    }
+    owner.downcast_ref::<WeakJavaScriptHostObjectNamespace>().cloned()
 }
 
 /// The native owner of type `T` behind a retained host value.

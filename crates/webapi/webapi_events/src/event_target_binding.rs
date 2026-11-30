@@ -63,11 +63,17 @@ fn AddOptions(options: Option<HostValue>) -> IDLResult<ListenerOptions> {
         });
     }
     let options = idl::AddEventListenerOptions::FromIDLValue(&value, &context)?;
+    // The AbortSignal crosses as the raw member value: a retained native
+    // reference keeps lending its owner (a signal of another host
+    // namespace) to the facade's brand check.
+    let signal = options
+        .signal
+        .and_then(|_| webapi_bindings::idl::DictionaryMember(&value, "signal").cloned());
     Ok(ListenerOptions {
         capture: options.capture,
         once: Some(options.once),
         passive: options.passive,
-        signal: options.signal,
+        signal,
     })
 }
 
@@ -114,17 +120,11 @@ impl<H: EventTargetBindingHost + ?Sized> idl::EventTargetImpl for EventTargetBin
         self.host
             .RemoveEventListener(self.receiver, &kind.ToText(), listener, capture)
     }
-    // event_target.cc:841 dispatchEventForBindings: dispatch runs as the facade's dispatchEvent
-    // continuation (it calls listeners), not as a synchronous host call.
+    // event_target.cc:841 dispatchEventForBindings calls listeners, so it
+    // runs as the facade's dispatchEvent continuation once the bindings
+    // borrow is released (`DOMJavaScriptBindings::PrepareInvocation`), never
+    // as this synchronous host call.
     fn dispatchEventForBindings(&mut self, _event: HostObjectRef) -> IDLResult<bool> {
-        Err(IDLException::NotImplemented)
-    }
-    // No Observable yet.
-    fn when(
-        &mut self,
-        _kind: DOMString,
-        _options: idl::ObservableEventListenerOptions,
-    ) -> IDLResult<HostObjectRef> {
         Err(IDLException::NotImplemented)
     }
     // event_target.cc EventTarget::Create (a generic EventTargetImpl).

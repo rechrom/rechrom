@@ -242,8 +242,32 @@ impl WindowJavaScriptBindings {
             || member.starts_with("__abort")
             || member.starts_with("__closeWatcher")
     }
+    /// Whether a Window-global host call runs in the Window's own bindings
+    /// (its supplement members; `new EventTarget()`, whose generic target
+    /// belongs to the Window like `__eventTargetCreate`'s; and a generated
+    /// brand check of a wrapper of the Window's namespace).
+    fn IsWindowSupplementCall(&self, call: &HostCall<'_>) -> bool {
+        let Some(member) = Self::WindowMember(call) else {
+            return false;
+        };
+        let arguments = if call.member == "__domInvoke" {
+            call.arguments.get(2..).unwrap_or(&[])
+        } else {
+            call.arguments
+        };
+        match member {
+            "__idlConstruct" => {
+                matches!(arguments.first(), Some(HostValue::String(interface)) if interface == "EventTarget")
+            }
+            "__domHasInterface" => arguments
+                .first()
+                .and_then(webapi_bindings::native_reference::RetainedNamespace)
+                .is_some_and(|namespace| namespace.Is(&self.window_namespace)),
+            member => Self::IsWindowSupplementMember(member),
+        }
+    }
     fn InvocationDOM(&self, call: &HostCall<'_>) -> Rc<RefCell<dyn JavaScriptHostBindings>> {
-        if Self::WindowMember(call).is_some_and(Self::IsWindowSupplementMember) {
+        if self.IsWindowSupplementCall(call) {
             self.window_dom.clone()
         } else {
             self.dom.clone()
@@ -911,7 +935,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     }
     fn ArgumentNamespace(&self, call: &HostCall<'_>) -> Option<JavaScriptHostObjectNamespace> {
         if call.receiver == 0 && !WINDOW_GLOBAL_NAMES.contains(&call.member) {
-            if Self::WindowMember(call).is_some_and(Self::IsWindowSupplementMember) {
+            if self.IsWindowSupplementCall(call) {
                 self.window_namespace.Upgrade()
             } else {
                 self.dom_namespace.Upgrade()

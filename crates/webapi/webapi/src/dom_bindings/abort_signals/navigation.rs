@@ -446,6 +446,13 @@ impl DOMJavaScriptBindings {
     pub fn NavigationWindowEventTarget(&self) -> Rc<EventTarget> {
         self.ListenerTarget(0)
     }
+    /// The Window's Event::timeStamp context bound by the Page.
+    pub(in crate::dom_bindings) fn EventTimeStampContext(
+        &self,
+    ) -> Option<Rc<dyn interaction::dispatch::core::dom::events::event::EventTimeStampContext>>
+    {
+        self.window_native_bindings.navigation.TimeStampContext()
+    }
     pub fn BindNavigationTimeStampContext(
         &self,
         context: Rc<dyn interaction::dispatch::core::dom::events::event::EventTimeStampContext>,

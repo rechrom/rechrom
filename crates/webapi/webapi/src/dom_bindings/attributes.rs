@@ -46,10 +46,14 @@ impl DOMJavaScriptBindings {
             _ if *lenient => return HostResult::default(),
             _ => return Self::type_error("Illegal invocation"),
         };
-        // Attributes of the generated CSS interfaces (`css_wrappers`).
+        // Attributes of the generated CSS interfaces (`css_wrappers`), then
+        // of the generated events-area interfaces.
         let result = match self.DispatchCSS(receiver, IDLOperation::Get, member, &[]) {
             Some(result) => result,
-            None => self.get(receiver, member),
+            None => match self.DispatchEventsMember(receiver, IDLOperation::Get, member, &[]) {
+                Some(result) => result,
+                None => self.get(receiver, member),
+            },
         };
         if result.handled {
             result
@@ -65,6 +69,10 @@ impl DOMJavaScriptBindings {
     }
 
     fn ImplementsDOMInterface(&self, receiver: HostObjectId, interface: &str) -> bool {
+        // EventTarget and the Event family (`webapi_events::bindings`).
+        if GeneratedBindings().Area(interface) == Some(IDLArea::Events) {
+            return webapi_events::bindings::Implements(interface, self, receiver);
+        }
         if let Some(implements) = self.CSSImplements(receiver, interface) {
             return implements;
         }
@@ -120,9 +128,9 @@ impl DOMJavaScriptBindings {
     ) -> HostResult {
         if operation == "__domHasInterface" {
             let implements = match arguments {
-                [HostValue::Object(object), HostValue::String(interface), ..] => {
-                    self.ImplementsDOMInterface(object.id, interface)
-                }
+                [value, HostValue::String(interface), ..] => self
+                    .LocalHostObject(value)
+                    .is_some_and(|id| self.ImplementsDOMInterface(id, interface)),
                 _ => false,
             };
             return Self::value(HostValue::Boolean(implements));
@@ -132,6 +140,14 @@ impl DOMJavaScriptBindings {
         };
         if !self.ImplementsDOMInterface(receiver, interface) {
             return Self::type_error("Illegal invocation");
+        }
+        // Setters of the generated events-area interfaces
+        // (Event.returnValue / cancelBubble).
+        if GeneratedBindings().Area(interface) == Some(IDLArea::Events) {
+            let member = member.clone();
+            return self
+                .DispatchEventsMember(receiver, IDLOperation::Set, &member, rest)
+                .unwrap_or_else(|| Self::type_error("Native attribute is not implemented"));
         }
         // No second state owner and no fallback after a selected native member:
         // use the existing getter/typed setter and preserve its exception.

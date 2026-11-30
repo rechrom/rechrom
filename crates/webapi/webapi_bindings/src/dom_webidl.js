@@ -1,134 +1,6 @@
 (function() {
 'use strict';
 const invoke = __domInvoke, install = __domInstall, wrap = __domWrap;
-const callbacks = new WeakMap();
-function callbackFunction(callback) {
-  if (callback == null) return null;
-  if (typeof callback === 'function') return callback;
-  if (typeof callback !== 'object') throw new TypeError('Listener must be an object');
-  let wrapped = callbacks.get(callback);
-  if (!wrapped) { wrapped = function(event) { return callback.handleEvent(event); }; callbacks.set(callback, wrapped); }
-  return wrapped;
-}
-class EventTarget {
-  constructor() {
-    const target = invoke(globalThis, '__eventTargetCreate');
-    if (new.target !== EventTarget) Object.setPrototypeOf(target, new.target.prototype);
-    return target;
-  }
-  addEventListener(type, callback, options) {
-    invoke(this, '__eventTargetBrand');
-    const object = options != null && (typeof options === 'object' || typeof options === 'function');
-    const capture = object ? !!options.capture : !!options;
-    const once = object ? !!options.once : false;
-    const passiveValue = object ? options.passive : undefined;
-    const passive = passiveValue === undefined ? undefined : !!passiveValue;
-    const signal = object ? options.signal : undefined;
-    const fn = callbackFunction(callback);
-    if (signal != null) invoke(signal, '__abortSignalBrand');
-    invoke(this, 'addEventListener', String(type), fn, capture, once, passive, signal);
-  }
-  removeEventListener(type, callback, options) {
-    invoke(this, '__eventTargetBrand');
-    const capture = options != null && typeof options === 'object' ? !!options.capture : !!options;
-    const fn = callbackFunction(callback);
-    invoke(this, 'removeEventListener', String(type), fn, capture);
-  }
-  dispatchEvent(event) {
-    invoke(this, '__eventTargetBrand');
-    invoke(event, '__eventBrand');
-    const result = invoke(this, 'dispatchEvent', String(event.type), !!event.bubbles, !!event.cancelable, !!event.composed, event, undefined, true, false);
-    if (result && result.exceptionName) throw new DOMException(result.message, result.exceptionName);
-    return result;
-  }
-}
-install('EventTarget', EventTarget.prototype);
-Object.defineProperty(EventTarget.prototype, Symbol.toStringTag, {value:'EventTarget', configurable:true});
-// Every Event is a translated Blink Event (Event::Create, UIEvent::Create,
-// MouseEvent::Create): the constructor asks the host to create and bind it,
-// and its members are answered by the host from that Event.
-function createNativeEvent(newTarget, base, kind, type, options, extra) {
-  const event = invoke(globalThis, '__eventCreate', kind, String(type), !!options.bubbles, !!options.cancelable, !!options.composed, ...extra);
-  if (newTarget !== base) Object.setPrototypeOf(event, newTarget.prototype);
-  event.timeStamp = globalThis.performance ? performance.now() : 0;
-  return event;
-}
-class Event {
-  constructor(type, options = {}) {
-    if (options == null) options = {};
-    return createNativeEvent(new.target, Event, 'Event', type, options, []);
-  }
-  initEvent(type, bubbles = false, cancelable = false) { invoke(this, '__eventInit', String(type), !!bubbles, !!cancelable); }
-  get target() { return invoke(this,'__eventAttribute','target'); }
-  get currentTarget() { return invoke(this,'__eventAttribute','currentTarget'); }
-  get eventPhase() { return invoke(this,'__eventAttribute','eventPhase'); }
-  composedPath() { return Array.from(invoke(this, '__eventComposedPath')); }
-  preventDefault() { invoke(this, 'preventDefault'); }
-  stopPropagation() { invoke(this, 'stopPropagation'); }
-  stopImmediatePropagation() { invoke(this, 'stopImmediatePropagation'); }
-}
-globalThis.Event = Event;
-__domInstall('Event', Event.prototype);
-Object.defineProperty(Event.prototype, 'composedPath', {enumerable:true});
-
-// Chromium: core/events/ui_event.{idl,cc} and mouse_event.{idl,cc}.
-// Constructed UI events keep their WebIDL-owned state in JavaScript; dispatch
-// still crosses the existing Event boundary and therefore preserves the same
-// target/path/default-action ownership as Event.
-function nativeView(view) { return view == null ? null : invoke(globalThis, '__inputEventConvertView', view); }
-class UIEvent extends Event {
-  constructor(type, options = {}) {
-    if (options == null) options = {};
-    return createNativeEvent(new.target, UIEvent, 'UIEvent', type, options,
-      [nativeView(options.view), options.detail === undefined ? 0 : (+options.detail) | 0]);
-  }
-  initUIEvent(type, bubbles = false, cancelable = false, view = null, detail = 0) {
-    invoke(this, '__uiEventInit', String(type), !!bubbles, !!cancelable, nativeView(view), (+detail) | 0);
-  }
-  get sourceCapabilities() { return null; }
-  get which() { return 0; }
-}
-globalThis.UIEvent = UIEvent;
-__domInstall('UIEvent', UIEvent.prototype);
-Object.defineProperty(UIEvent.prototype, Symbol.toStringTag, {value:'UIEvent', configurable:true});
-
-const modifierNames = new Map([
-  ['Alt','altKey'], ['AltGraph','modifierAltGraph'], ['CapsLock','modifierCapsLock'],
-  ['Control','ctrlKey'], ['Fn','modifierFn'], ['Meta','metaKey'],
-  ['NumLock','modifierNumLock'], ['ScrollLock','modifierScrollLock'],
-  ['Shift','shiftKey'], ['Symbol','modifierSymbol']
-]);
-class MouseEvent extends UIEvent {
-  constructor(type, options = {}) {
-    if (options == null) options = {};
-    const n = (value) => Number(value ?? 0);
-    return createNativeEvent(new.target, MouseEvent, 'MouseEvent', type, options, [
-      nativeView(options.view), options.detail === undefined ? 0 : (+options.detail) | 0,
-      n(options.screenX), n(options.screenY), n(options.clientX), n(options.clientY),
-      !!options.ctrlKey, !!options.shiftKey, !!options.altKey, !!options.metaKey,
-      !!options.modifierAltGraph, !!options.modifierCapsLock, !!options.modifierFn,
-      !!options.modifierNumLock, !!options.modifierScrollLock, !!options.modifierSymbol,
-      n(options.button) << 16 >> 16, n(options.buttons) & 0xffff,
-      n(options.movementX) | 0, n(options.movementY) | 0,
-      options.relatedTarget == null ? null : options.relatedTarget]);
-  }
-  get relatedTarget() { return null; }
-  getModifierState(key) { const member = modifierNames.get(String(key)); return member ? !!this[member] : false; }
-  initMouseEvent(type, bubbles = false, cancelable = false, view = null, detail = 0,
-                 screenX = 0, screenY = 0, clientX = 0, clientY = 0,
-                 ctrlKey = false, altKey = false, shiftKey = false, metaKey = false,
-                 button = 0, relatedTarget = null) {
-    invoke(this, '__mouseEventInit', String(type), !!bubbles, !!cancelable, nativeView(view), (+detail) | 0,
-      (+screenX) | 0, (+screenY) | 0, (+clientX) | 0, (+clientY) | 0,
-      !!ctrlKey, !!altKey, !!shiftKey, !!metaKey, Number(button) << 16 >> 16, relatedTarget);
-  }
-  get fromElement() { return this.type === 'mouseout' || this.type === 'mouseleave' ? this.target : this.relatedTarget; }
-  get toElement() { return this.type === 'mouseout' || this.type === 'mouseleave' ? this.relatedTarget : this.target; }
-}
-globalThis.MouseEvent = MouseEvent;
-__domInstall('MouseEvent', MouseEvent.prototype);
-Object.defineProperty(MouseEvent.prototype, Symbol.toStringTag, {value:'MouseEvent', configurable:true});
-
 wrap('__callEventHandler',function(callback,event){if(callback.call(this,event)===false)event.preventDefault();});
 const customElementConstructionStack=[];
 function constructHTMLElement(newTarget, activeInterface, tag) {
@@ -152,6 +24,19 @@ function constructHTMLElement(newTarget, activeInterface, tag) {
 // interface objects, members and prototype registration. They extend the
 // interfaces above; the script below extends and completes them.
 /*@webidl-generated:events@*/
+// MouseEvent.fromElement / toElement (mouse_event.cc): not bound, their
+// IDL type is a non-nullable Node although Blink returns null outside a
+// mouse transition.
+Object.defineProperties(MouseEvent.prototype, {
+  fromElement: {configurable:true, enumerable:true, get() {
+    requireInterface(this, 'MouseEvent');
+    return this.type === 'mouseout' || this.type === 'mouseleave' ? this.target : this.relatedTarget;
+  }},
+  toElement: {configurable:true, enumerable:true, get() {
+    requireInterface(this, 'MouseEvent');
+    return this.type === 'mouseout' || this.type === 'mouseleave' ? this.relatedTarget : this.target;
+  }},
+});
 /*@webidl-generated:dom@*/
 /*@webidl-generated:css@*/
 class HTMLElement extends Element {
@@ -449,7 +334,6 @@ Document.prototype.createEvent = function(type) {
   String(type);
   const event = invoke(globalThis, '__eventCreate', 'Uninitialized', '');
   Object.setPrototypeOf(event, Event.prototype);
-  event.timeStamp = globalThis.performance ? performance.now() : 0;
   event.initCustomEvent = function(name,bubbles,cancelable,detail) { this.initEvent(name,bubbles,cancelable); this.detail=detail; };
   return event;
 };
@@ -655,7 +539,7 @@ function domTokenList(element, attribute) {
 class NodeList { constructor() { throw new TypeError('Illegal constructor'); } }
 class HTMLCollection { constructor() { throw new TypeError('Illegal constructor'); } }
 class HTMLOptionsCollection extends HTMLCollection {}
-for (const [name, cls] of Object.entries({EventTarget, HTMLElement, SVGElement,
+for (const [name, cls] of Object.entries({HTMLElement, SVGElement,
     SVGGeometryElement, SVGPathElement, MathMLElement,
     HTMLTextAreaElement, HTMLButtonElement, HTMLFormElement,
     HTMLLabelElement, HTMLPreElement,
@@ -763,6 +647,30 @@ function idlInterfaceValue(value, name, message) {
 function idlCallback(value, message) {
   if (typeof value !== 'function') throw new attributeTypeError(message);
   return value;
+}
+// A callback interface value (Blink V8 callback interfaces,
+// callback_interface_base.cc): a callable object is invoked itself (with the
+// callback this value); any other object's `operation` is looked up each time
+// it is called and invoked with the object as this. The host holds one
+// function per object and operation, so the same object always names the
+// same registration (EventTarget.removeEventListener).
+const callbackInterfaceFunctions = new WeakMap();
+function idlCallbackInterface(value, operation, message) {
+  if (typeof value === 'function') return value;
+  if (typeof value !== 'object' || value === null) throw new attributeTypeError(message);
+  let functions = callbackInterfaceFunctions.get(value);
+  if (!functions) callbackInterfaceFunctions.set(value, functions = new Map());
+  let call = functions.get(operation);
+  if (!call) {
+    call = function(...args) {
+      const method = value[operation];
+      if (typeof method !== 'function')
+        throw new attributeTypeError("The '" + operation + "' property of the callback interface is not callable.");
+      return Reflect.apply(method, value, args);
+    };
+    functions.set(operation, call);
+  }
+  return call;
 }
 function idlObject(value, message) {
   if ((typeof value !== 'object' || value === null) && typeof value !== 'function') throw new attributeTypeError(message);
