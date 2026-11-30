@@ -20,3 +20,10 @@ style = { path = "../../style/style" }
 interaction = { path = "../../interaction/interaction" }
 url = "2.5.8"
 getrandom = "0.4"
+
+# idl/ holds Chromium's pinned .idl files (core/frame location, navigator and
+# its mixins, screen; core/events navigator_events; modules/plugins at
+# 6c1d401f); build.rs generates their Impl traits, dispatch functions,
+# registration entries and bootstrap installation into OUT_DIR.
+[build-dependencies]
+webidl_codegen = { path = "../webidl_codegen" }

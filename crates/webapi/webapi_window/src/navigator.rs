@@ -1,58 +1,158 @@
 //! Navigator (core/frame/navigator.cc, navigator_id.cc, navigator_language.cc,
-//! navigator_on_line.cc), its empty MimeTypeArray/PluginArray
-//! (core/page/plugins) and Screen (core/frame/screen.cc) attribute values.
-//! Moved from crates/webapi/webapi/src/window_bindings.rs.
+//! navigator_on_line.cc, navigator_cookies.cc, core/events navigator_events.cc,
+//! modules/plugins navigator_plugins.cc), its empty MimeTypeArray /
+//! PluginArray (modules/plugins dom_plugin_array.cc, dom_mime_type_array.cc)
+//! and Screen (core/frame/screen.cc) behind their generated `*Impl` traits
+//! (idl/navigator*.idl, plugin_array.idl, mime_type_array.idl, screen.idl).
 
+use crate::idl::{MimeTypeArrayImpl, NavigatorImpl, PluginArrayImpl, ScreenImpl};
 use crate::window_objects::{MIME_TYPES, PLUGINS};
-use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptNull};
-use webapi_bindings::host_result::{method, number, object, string, unhandled, value};
+use javascript::javascript_runtime::HostObjectRef;
+use webapi_bindings::idl::{DOMString, IDLResult};
 
-/// `navigator.<name>` for a Window whose user agent is `user_agent`.
-pub fn NavigatorAttribute(user_agent: &str, name: &str) -> HostResult {
-    match name {
-        "userAgent" => string(user_agent.to_owned()),
-        "appVersion" => string(
+fn text(value: &str) -> IDLResult<DOMString> {
+    Ok(DOMString::Text(value.to_owned()))
+}
+
+/// The Window's Navigator for a Window whose user agent is `user_agent`.
+pub struct NavigatorBinding<'a> {
+    pub user_agent: &'a str,
+}
+
+impl NavigatorImpl for NavigatorBinding<'_> {
+    // navigator.cc: vendorSub is empty, productSub is "20030107" and vendor
+    // is the embedder's (Chromium: "Google Inc.").
+    fn vendorSub(&self) -> IDLResult<DOMString> {
+        text("")
+    }
+    fn productSub(&self) -> IDLResult<DOMString> {
+        text("20030107")
+    }
+    fn vendor(&self) -> IDLResult<DOMString> {
+        text("Google Inc.")
+    }
+    // NavigatorCookies::cookieEnabled: the Window has no cookie store.
+    fn cookieEnabled(&self) -> IDLResult<bool> {
+        Ok(false)
+    }
+    // navigator_id.cc: appCodeName / appName / product are constants.
+    fn appCodeName(&self) -> IDLResult<DOMString> {
+        text("Mozilla")
+    }
+    fn appName(&self) -> IDLResult<DOMString> {
+        text("Netscape")
+    }
+    // NavigatorID::appVersion: the user agent after its "Mozilla/" prefix.
+    fn appVersion(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(
             String::from_utf8_lossy(
-                user_agent
+                self.user_agent
                     .as_bytes()
                     .get(8..)
                     .expect("user agent shorter than source substr offset"),
             )
             .into_owned(),
-        ),
-        "platform" => string("MacIntel"),
-        "language" => string("en-US"),
-        "vendor" => string("Google Inc."),
-        "cookieEnabled" => value(HostValue::Boolean(false)),
-        "onLine" => value(HostValue::Boolean(true)),
-        "maxTouchPoints" => number(0.0),
-        "mimeTypes" => object(MIME_TYPES),
-        "plugins" => object(PLUGINS),
-        _ => unhandled(),
+        ))
+    }
+    fn platform(&self) -> IDLResult<DOMString> {
+        text("MacIntel")
+    }
+    fn product(&self) -> IDLResult<DOMString> {
+        text("Gecko")
+    }
+    fn userAgent(&self) -> IDLResult<DOMString> {
+        text(self.user_agent)
+    }
+    fn language(&self) -> IDLResult<DOMString> {
+        text("en-US")
+    }
+    // NavigatorLanguage::languages: the accept-languages list, whose first
+    // entry is `language`.
+    fn languages(&self) -> IDLResult<Vec<DOMString>> {
+        Ok(vec![DOMString::Text("en-US".into())])
+    }
+    fn onLine(&self) -> IDLResult<bool> {
+        Ok(true)
+    }
+    // NavigatorPlugins: the Window's empty plugin and MIME type arrays.
+    fn plugins(&self) -> IDLResult<HostObjectRef> {
+        Ok(HostObjectRef { id: PLUGINS })
+    }
+    fn mimeTypes(&self) -> IDLResult<HostObjectRef> {
+        Ok(HostObjectRef { id: MIME_TYPES })
+    }
+    fn javaEnabled(&mut self) -> IDLResult<bool> {
+        Ok(false)
+    }
+    // NavigatorPlugins::pdfViewerEnabled: no PDF viewer plugin.
+    fn pdfViewerEnabled(&self) -> IDLResult<bool> {
+        Ok(false)
+    }
+    // NavigatorEvents::maxTouchPoints: no touch screen is injected.
+    fn maxTouchPoints(&self) -> IDLResult<i32> {
+        Ok(0)
     }
 }
 
-/// A member read of the empty `navigator.mimeTypes` / `navigator.plugins`.
-pub fn PluginArrayAttribute(receiver: u64, name: &str) -> HostResult {
-    match name {
-        "length" => number(0.0),
-        "item" | "namedItem" => method(receiver, name),
-        _ => unhandled(),
+/// `navigator.plugins` / `navigator.mimeTypes`: always empty.
+pub struct EmptyPluginArray;
+
+impl PluginArrayImpl for EmptyPluginArray {
+    fn length(&self) -> IDLResult<u32> {
+        Ok(0)
+    }
+    fn item(&mut self, _index: u32) -> IDLResult<Option<HostObjectRef>> {
+        Ok(None)
+    }
+    fn namedItem(&mut self, _name: DOMString) -> IDLResult<Option<HostObjectRef>> {
+        Ok(None)
+    }
+    fn refresh(&mut self, _reload: bool) -> IDLResult<()> {
+        Ok(())
     }
 }
 
-/// `item()` / `namedItem()` of an empty array.
-pub fn PluginArrayItem() -> HostResult {
-    value(HostValue::Null(JavaScriptNull))
+impl MimeTypeArrayImpl for EmptyPluginArray {
+    fn length(&self) -> IDLResult<u32> {
+        Ok(0)
+    }
+    fn item(&mut self, _index: u32) -> IDLResult<Option<HostObjectRef>> {
+        Ok(None)
+    }
+    fn namedItem(&mut self, _name: DOMString) -> IDLResult<Option<HostObjectRef>> {
+        Ok(None)
+    }
 }
 
-/// `screen.<name>`: the screen is the injected viewport, 24-bit colour.
-pub fn ScreenAttribute(width: f64, height: f64, name: &str) -> HostResult {
-    match name {
-        "width" | "availWidth" => number(width),
-        "height" | "availHeight" => number(height),
-        "availLeft" | "availTop" => number(0.0),
-        "colorDepth" | "pixelDepth" => number(24.0),
-        _ => unhandled(),
+/// `screen`: the screen is the injected viewport, 24-bit colour.
+pub struct ScreenBinding {
+    pub width: f64,
+    pub height: f64,
+}
+
+impl ScreenImpl for ScreenBinding {
+    fn availWidth(&self) -> IDLResult<i32> {
+        Ok(self.width as i32)
+    }
+    fn availHeight(&self) -> IDLResult<i32> {
+        Ok(self.height as i32)
+    }
+    fn width(&self) -> IDLResult<i32> {
+        Ok(self.width as i32)
+    }
+    fn height(&self) -> IDLResult<i32> {
+        Ok(self.height as i32)
+    }
+    fn colorDepth(&self) -> IDLResult<u32> {
+        Ok(24)
+    }
+    fn pixelDepth(&self) -> IDLResult<u32> {
+        Ok(24)
+    }
+    fn availLeft(&self) -> IDLResult<i32> {
+        Ok(0)
+    }
+    fn availTop(&self) -> IDLResult<i32> {
+        Ok(0)
     }
 }

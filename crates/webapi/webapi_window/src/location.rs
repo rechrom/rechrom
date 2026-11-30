@@ -5,6 +5,8 @@
 //! navigation leaves through the `LocationNavigator` door.
 
 use crate::doors::{LocationNavigation, LocationNavigator};
+use crate::idl::LocationImpl;
+use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 use javascript::javascript_runtime::{
     HostContinuation, HostResult, HostValue, JavaScriptExceptionKind,
 };
@@ -171,6 +173,187 @@ impl Location {
             }
             HostResult::default()
         })
+    }
+}
+
+/// Location (location.idl) behind the generated `LocationImpl`: attribute
+/// reads of the Window's Location, and Location::SetLocation for `assign`,
+/// `replace` and the attribute setters (location.cc:157-345). The FrameLoader
+/// request is left in `navigation`; the facade hands it to the
+/// `LocationNavigator` door once its Window borrow is released.
+pub struct LocationBinding<'a> {
+    pub location: &'a Location,
+    pub navigation: Option<LocationNavigation>,
+}
+
+impl LocationBinding<'_> {
+    fn Read(&self, name: &str) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(
+            self.location.Attribute(name).cloned().unwrap_or_default(),
+        ))
+    }
+
+    /// The document URL as a parsed URL (KURL of GetDocument()->Url()).
+    fn DocumentURL(&self) -> Option<url::Url> {
+        url::Url::parse(self.location.Href()).ok()
+    }
+
+    /// Location::SetLocation (location.cc:274-345): complete `input`
+    /// against the entered document, throw SyntaxError for an invalid URL,
+    /// then request a kStandard or kReplaceCurrentItem navigation.
+    fn SetLocation(&mut self, input: &str, replace_history: bool) -> IDLResult<()> {
+        let referrer = self.location.Href().to_owned();
+        let completed = url::Url::parse(&referrer)
+            .ok()
+            .and_then(|base| base.join(input).ok())
+            .or_else(|| url::Url::parse(input).ok());
+        let Some(url) = completed else {
+            return Err(IDLException::DOM(
+                "SyntaxError",
+                format!("'{input}' is not a valid URL."),
+            ));
+        };
+        self.navigation = Some(LocationNavigation {
+            url: url.into(),
+            referrer,
+            replace_history,
+        });
+        Ok(())
+    }
+
+    /// The setters that edit one component of the document URL, then
+    /// SetLocation (location.cc:165-242).
+    fn SetComponent(&mut self, edit: impl FnOnce(&mut url::Url) -> IDLResult<()>) -> IDLResult<()> {
+        let Some(mut url) = self.DocumentURL() else {
+            return Ok(());
+        };
+        edit(&mut url)?;
+        self.SetLocation(url.as_str(), false)
+    }
+}
+
+impl LocationImpl for LocationBinding<'_> {
+    fn assign(&mut self, url: DOMString) -> IDLResult<()> {
+        self.SetLocation(&url.ToText(), false)
+    }
+    fn replace(&mut self, url: DOMString) -> IDLResult<()> {
+        self.SetLocation(&url.ToText(), true)
+    }
+    fn href(&self) -> IDLResult<DOMString> {
+        self.Read("href")
+    }
+    fn setHref(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetLocation(&value.ToText(), false)
+    }
+    fn toString(&mut self) -> IDLResult<DOMString> {
+        self.Read("href")
+    }
+    fn origin(&self) -> IDLResult<DOMString> {
+        self.Read("origin")
+    }
+    fn protocol(&self) -> IDLResult<DOMString> {
+        self.Read("protocol")
+    }
+    fn setProtocol(&mut self, value: DOMString) -> IDLResult<()> {
+        let protocol = value.ToText();
+        self.SetComponent(|url| {
+            let scheme = protocol.split(':').next().unwrap_or_default();
+            url.set_scheme(scheme).map_err(|()| {
+                IDLException::DOM("SyntaxError", format!("'{protocol}' is an invalid protocol."))
+            })
+        })
+    }
+    fn host(&self) -> IDLResult<DOMString> {
+        self.Read("host")
+    }
+    // KURL::SetHostAndPort: the host, then the port after its last ':'.
+    fn setHost(&mut self, value: DOMString) -> IDLResult<()> {
+        let value = value.ToText();
+        self.SetComponent(|url| {
+            // An IPv6 literal keeps its colons inside the brackets.
+            let split = match value.find(']') {
+                Some(end) if value.starts_with('[') => value[end..].find(':').map(|n| end + n),
+                _ => value.find(':'),
+            };
+            let (host, port) = match split {
+                Some(at) => (&value[..at], Some(&value[at + 1..])),
+                None => (value.as_str(), None),
+            };
+            if url.set_host(Some(host)).is_ok() {
+                if let Some(port) = port.and_then(|port| port.parse::<u16>().ok()) {
+                    let _ = url.set_port(Some(port));
+                }
+            }
+            Ok(())
+        })
+    }
+    fn hostname(&self) -> IDLResult<DOMString> {
+        self.Read("hostname")
+    }
+    fn setHostname(&mut self, value: DOMString) -> IDLResult<()> {
+        let value = value.ToText();
+        self.SetComponent(|url| {
+            let _ = url.set_host(Some(&value));
+            Ok(())
+        })
+    }
+    fn port(&self) -> IDLResult<DOMString> {
+        self.Read("port")
+    }
+    // KURL::SetPort: the leading digits; an empty port clears it.
+    fn setPort(&mut self, value: DOMString) -> IDLResult<()> {
+        let value = value.ToText();
+        self.SetComponent(|url| {
+            let digits: String = value.chars().take_while(char::is_ascii_digit).collect();
+            let port = if value.is_empty() {
+                Some(None)
+            } else {
+                digits.parse::<u16>().ok().map(Some)
+            };
+            if let Some(port) = port {
+                let _ = url.set_port(port);
+            }
+            Ok(())
+        })
+    }
+    fn pathname(&self) -> IDLResult<DOMString> {
+        self.Read("pathname")
+    }
+    fn setPathname(&mut self, value: DOMString) -> IDLResult<()> {
+        let value = value.ToText();
+        self.SetComponent(|url| {
+            url.set_path(&value);
+            Ok(())
+        })
+    }
+    fn search(&self) -> IDLResult<DOMString> {
+        self.Read("search")
+    }
+    // KURL::SetQuery: a leading '?' is not part of the query.
+    fn setSearch(&mut self, value: DOMString) -> IDLResult<()> {
+        let value = value.ToText();
+        self.SetComponent(|url| {
+            let query = value.strip_prefix('?').unwrap_or(&value);
+            url.set_query((!query.is_empty()).then_some(query));
+            Ok(())
+        })
+    }
+    fn hash(&self) -> IDLResult<DOMString> {
+        self.Read("hash")
+    }
+    // Location::setHash: no navigation when the canonical fragment does
+    // not change (location.cc:225-242).
+    fn setHash(&mut self, value: DOMString) -> IDLResult<()> {
+        let value = value.ToText();
+        let Some(mut url) = self.DocumentURL() else {
+            return Ok(());
+        };
+        let old = url.fragment().map(str::to_owned);
+        url.set_fragment(Some(value.strip_prefix('#').unwrap_or(&value)));
+        if old.as_deref().unwrap_or_default() == url.fragment().unwrap_or_default() {
+            return Ok(());
+        }
+        self.SetLocation(url.as_str(), false)
     }
 }
 

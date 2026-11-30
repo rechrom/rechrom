@@ -17,9 +17,6 @@ use std::time::{Duration, Instant};
 use webapi_bindings::url_record::*;
 use webapi_window::doors::{AnimationTick, LocationNavigator, TaskRegistrationFlusher};
 use webapi_window::location::Location;
-use webapi_window::navigator::{
-    NavigatorAttribute, PluginArrayAttribute, PluginArrayItem, ScreenAttribute,
-};
 use webapi_window::scripted_animation::ScriptedAnimationController;
 use webapi_window::task_queue::{
     HostTaskCallback, HostTaskReadiness, HostTaskReady, RuntimeTask, RuntimeTaskReady,
@@ -28,7 +25,7 @@ use webapi_window::task_queue::{
 use webapi_window::timers::{Timer, WindowTimers};
 use webapi_window::viewport::WindowViewport;
 use webapi_window::window_objects::{
-    LOCATION, MIME_TYPES, NAVIGATOR, PERFORMANCE, PERFORMANCE_TIMING, PLUGINS, SCREEN,
+    LOCATION, NAVIGATOR, PERFORMANCE, PERFORMANCE_TIMING, SCREEN,
 };
 use xhr_transport::*;
 
@@ -376,6 +373,91 @@ impl WindowJavaScriptBindings {
         self.task_registration_flusher = Some(flusher);
     }
 
+    /// A generated member call on a Window-owned platform object (Location,
+    /// Navigator, Screen, the plugin arrays: `webapi_window::bindings`):
+    /// the generated getter (`__domAttributeGetter`), setter
+    /// (`__domAttributeSet`), operation and brand check
+    /// (`__domHasInterface`) reach the realm global host with the object as
+    /// their receiver argument. `None` for any other call.
+    fn DispatchWindowObject(
+        &self,
+        call: &HostCall<'_>,
+    ) -> Option<webapi_window::bindings::WindowOperation> {
+        use webapi_bindings::idl::IDLOperation;
+        use webapi_window::bindings as generated;
+        if call.receiver != 0
+            || call.operation != HostOperation::kCall
+            || call.symbol != HostSymbol::kNone
+        {
+            return None;
+        }
+        fn object(value: Option<&HostValue>) -> Option<HostObjectId> {
+            let mut value = value?;
+            while let HostValue::Retained(_, inner) = value {
+                value = inner;
+            }
+            match value {
+                HostValue::Object(object)
+                    if generated::GENERATED_RECEIVERS.contains(&object.id) =>
+                {
+                    Some(object.id)
+                }
+                _ => None,
+            }
+        }
+        let arguments = call.arguments;
+        let (receiver, operation, member, rest): (_, _, &str, &[HostValue]) = match call.member {
+            "__domAttributeGetter" => match arguments {
+                [receiver, HostValue::String(_), HostValue::String(member), ..] => {
+                    (object(Some(receiver))?, IDLOperation::Get, member, &[])
+                }
+                _ => return None,
+            },
+            "__domInvoke" => match arguments {
+                [_, HostValue::String(member), candidate, HostValue::String(interface), ..]
+                    if member == "__domHasInterface" =>
+                {
+                    let receiver = object(Some(candidate))?;
+                    return Some(generated::WindowOperation {
+                        result: value(HostValue::Boolean(generated::Implements(
+                            interface, receiver,
+                        ))),
+                        navigation: None,
+                    });
+                }
+                [receiver, HostValue::String(member), HostValue::String(_), HostValue::String(attribute), value, ..]
+                    if member == "__domAttributeSet" =>
+                {
+                    (
+                        object(Some(receiver))?,
+                        IDLOperation::Set,
+                        attribute,
+                        std::slice::from_ref(value),
+                    )
+                }
+                [receiver, HostValue::String(member), rest @ ..] if !member.starts_with("__") => {
+                    (object(Some(receiver))?, IDLOperation::Call, member, rest)
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let objects = generated::WindowObjects {
+            location: &self.location,
+            user_agent: &self.user_agent,
+            screen_width: self.viewport.width,
+            screen_height: self.viewport.height,
+        };
+        Some(
+            generated::Dispatch(&objects, receiver, operation, member, rest).unwrap_or_else(|| {
+                generated::WindowOperation {
+                    result: error("Illegal invocation"),
+                    navigation: None,
+                }
+            }),
+        )
+    }
+
     pub fn SetLocationNavigator(&mut self, navigator: LocationNavigator) {
         self.location_navigator = Some(navigator);
     }
@@ -426,6 +508,16 @@ impl WindowJavaScriptBindings {
         call: &HostCall<'_>,
         mut runtime: Option<&mut dyn JavaScriptHostRuntime>,
     ) -> HostResult {
+        // A generated member of a Window-owned platform object without a
+        // prepared continuation (a direct host call): navigate in place.
+        if let Some(operation) = self.DispatchWindowObject(call) {
+            if let (Some(navigation), Some(navigator)) =
+                (operation.navigation, self.location_navigator.clone())
+            {
+                navigator(navigation);
+            }
+            return operation.result;
+        }
         let receiver = call.receiver;
         let name = call.member;
         let args = call.arguments;
@@ -822,15 +914,6 @@ impl WindowJavaScriptBindings {
                     _ => {}
                 }
             }
-            if receiver == NAVIGATOR {
-                return NavigatorAttribute(&self.user_agent, name);
-            }
-            if receiver == MIME_TYPES || receiver == PLUGINS {
-                return PluginArrayAttribute(receiver, name);
-            }
-            if receiver == SCREEN {
-                return ScreenAttribute(self.viewport.width, self.viewport.height, name);
-            }
             if (receiver == 0 || receiver == self.document_id) && name == "location" {
                 return object(LOCATION);
             }
@@ -860,16 +943,6 @@ impl WindowJavaScriptBindings {
             }
             if receiver == PERFORMANCE_TIMING {
                 return number(self.performance_timing.TimeOrigin());
-            }
-            if receiver == LOCATION {
-                return if matches!(name, "toString" | "assign" | "replace") {
-                    method(receiver, name)
-                } else {
-                    self.location
-                        .Attribute(name)
-                        .cloned()
-                        .map_or_else(unhandled, string)
-                };
             }
         }
         if call.operation == HostOperation::kSet && receiver == self.document_id {
@@ -903,14 +976,6 @@ impl WindowJavaScriptBindings {
             }
             if receiver == PERFORMANCE && name == "timing" {
                 return object(PERFORMANCE_TIMING);
-            }
-            if receiver == LOCATION && name == "toString" {
-                return string(self.location.Href().to_owned());
-            }
-            if (receiver == MIME_TYPES || receiver == PLUGINS)
-                && matches!(name, "item" | "namedItem")
-            {
-                return PluginArrayItem();
             }
         }
         if webapi_window::window_objects::ALL.contains(&receiver) {
@@ -968,23 +1033,31 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     }
 
     fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        let location_call = call.receiver == LOCATION
-            && call.operation == HostOperation::kCall
-            && matches!(call.member, "assign" | "replace");
+        // The generated members of Location, Navigator, Screen and the
+        // plugin arrays run here; Location::SetLocation's navigation request
+        // leaves through the door once Window's borrow is released.
+        if let Some(operation) = self.DispatchWindowObject(call) {
+            let navigator = self.location_navigator.clone();
+            return Some(Box::new(move |_| {
+                if let (Some(navigation), Some(navigator)) = (operation.navigation, navigator) {
+                    navigator(navigation);
+                }
+                operation.result
+            }));
+        }
+        // window.location / document.location [PutForwards=href]: the
+        // assignment is Location's href setter.
         let href_set = call.operation == HostOperation::kSet
-            && ((call.receiver == LOCATION && call.member == "href")
-                || ((call.receiver == 0 || call.receiver == self.document_id)
-                    && call.member == "location"));
-        if call.symbol == HostSymbol::kNone && (location_call || href_set) {
+            && (call.receiver == 0 || call.receiver == self.document_id)
+            && call.member == "location";
+        if call.symbol == HostSymbol::kNone && href_set {
             let argument = call.arguments.first().cloned();
-            let missing = location_call && argument.is_none();
-            let replace_history = location_call && call.member == "replace";
             // Location::SetLocation (webapi_window): coercion may execute
             // user JS, so it runs outside Window's borrow.
             return Some(self.location.SetLocationContinuation(
                 argument,
-                missing,
-                replace_history,
+                false,
+                false,
                 self.location_navigator.clone(),
             ));
         }
@@ -1076,13 +1149,17 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         // Performance (performance.idl) is an ordinary platform object:
         // its members live on Performance.prototype, installed by the Window
         // bootstrap, so reading performance.now is a property load.
+        // Location, Navigator, Screen and the plugin arrays are ordinary
+        // platform objects of the generated Window-area interfaces.
         id == PERFORMANCE
+            || webapi_window::bindings::GENERATED_RECEIVERS.contains(&id)
             || (id != self.document_id && self.dom.borrow().UsesOrdinaryProperties(id))
     }
     fn PrototypeFor(&mut self, id: u64) -> HostResult {
-        // The Window bootstrap gives Performance its prototype; no DOM
-        // interface owns this id.
-        if id == PERFORMANCE {
+        // The Window bootstrap gives Performance and the generated
+        // Window-area objects their prototypes; no DOM interface owns these
+        // ids.
+        if id == PERFORMANCE || webapi_window::bindings::GENERATED_RECEIVERS.contains(&id) {
             return unhandled();
         }
         self.dom.borrow_mut().PrototypeFor(id)

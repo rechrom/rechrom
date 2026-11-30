@@ -4,9 +4,15 @@
 //! crates/webapi/webapi/src/window_bindings.rs and
 //! dom_bindings/viewport_scroll.rs on the existing host-call glue.
 //!
-//! - `location`: Location attributes, Location::SetLocation and History's
-//!   same-origin URL update.
-//! - `navigator`: Navigator, its empty plugin arrays, Screen.
+//! - `bindings` (wave B1): the generated interfaces of `idl/` (Chromium's
+//!   location, navigator + mixins, plugin / MIME type arrays and screen
+//!   `.idl` files) and the selection of the Window-owned object that
+//!   implements them; the facade's Window bindings route their generated
+//!   members here.
+//! - `location`: Location attributes, Location::SetLocation (the generated
+//!   `LocationImpl`) and History's same-origin URL update.
+//! - `navigator`: Navigator, its empty plugin arrays, Screen (the generated
+//!   `NavigatorImpl`, `PluginArrayImpl`, `MimeTypeArrayImpl`, `ScreenImpl`).
 //! - `viewport`: inner/outer size, devicePixelRatio, media preferences and
 //!   matchMedia.
 //! - `viewport_scroll`: CSSOM View's Window scroll conversion.
@@ -23,7 +29,9 @@
 //! (`style`, `interaction`), never `webapi` or another `webapi_*` area.
 #![allow(non_snake_case)]
 
+pub mod bindings;
 pub mod doors;
+mod idl;
 pub mod location;
 pub mod navigator;
 pub mod performance;

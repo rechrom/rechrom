@@ -22,6 +22,7 @@ pub fn DOMBootstrapSource() -> &'static str {
             ("dom",webapi_dom::bindings::BOOTSTRAP_SOURCE),
             ("css", webapi_css::bindings::BOOTSTRAP_SOURCE),
             ("html", webapi_html::bindings::BOOTSTRAP_SOURCE),
+            ("window", webapi_window::bindings::BOOTSTRAP_SOURCE),
         ])
     })
 }

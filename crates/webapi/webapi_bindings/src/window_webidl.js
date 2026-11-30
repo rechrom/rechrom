@@ -1,5 +1,15 @@
 (function() {
 'use strict';
+// The Window's Location, Navigator, Screen and plugin arrays are ordinary
+// platform objects of the generated Window-area interfaces
+// (webapi_window::bindings, installed at the DOM bootstrap's `window`
+// marker). The realm global host creates them, so their prototypes are
+// set here, before any member is read.
+Object.setPrototypeOf(location, Location.prototype);
+Object.setPrototypeOf(navigator, Navigator.prototype);
+Object.setPrototypeOf(screen, Screen.prototype);
+Object.setPrototypeOf(navigator.plugins, PluginArray.prototype);
+Object.setPrototypeOf(navigator.mimeTypes, MimeTypeArray.prototype);
 // performance.idl: the Window's Performance is an ordinary platform object
 // whose operations and attributes live on Performance.prototype
 // (window_performance.cc). The Window host supplies their native values.

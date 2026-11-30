@@ -44,6 +44,10 @@ class HTMLElement extends Element {
 }
 // The generated HTMLElement subclasses of the html area.
 /*@webidl-generated:html@*/
+// The Window-owned platform objects' interfaces (webapi_window) and the
+// fetch area's (webapi_fetch).
+/*@webidl-generated:window@*/
+/*@webidl-generated:fetch@*/
 class SVGElement extends Element {}
 class SVGGeometryElement extends SVGElement {}
 class SVGPathElement extends SVGGeometryElement {}
