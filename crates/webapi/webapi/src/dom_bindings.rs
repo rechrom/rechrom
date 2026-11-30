@@ -61,6 +61,9 @@ use webapi_dom::collections::{
 };
 use webapi_dom::node::IsCharacterData as is_character_data;
 use webapi_dom::serialization::SerializeNode as serialize_node;
+// CSSStyleDeclaration's inline-style property vocabulary (Blink core/css)
+// lives in the `webapi_css` area package.
+use webapi_css::css_style_declaration::InlineStyleProperty;
 
 const GLOBAL_NAMES: &[&str] = &[
     "document",
@@ -256,19 +259,6 @@ impl DOMJavaScriptBindings {
                 .sum(),
             events,
             event_identities,
-        }
-    }
-    fn selector_error(error: style::persistent_selector::PersistentSelectorError) -> HostResult {
-        match error {
-            style::persistent_selector::PersistentSelectorError::Syntax(error) => {
-                HostResult::Failure(JavaScriptExceptionKind::kSyntaxError, error.message.Utf8())
-            }
-            style::persistent_selector::PersistentSelectorError::Unsupported(message) => {
-                HostResult::Failure(
-                    JavaScriptExceptionKind::kRuntimeError,
-                    format!("NotSupportedError: {}", message),
-                )
-            }
         }
     }
     /// EventListenerProperties::blocking_event_listeners analogue used when
@@ -2021,33 +2011,10 @@ impl DOMJavaScriptBindings {
             else {
                 return Self::value(HostValue::Boolean(false));
             };
-            let supported = !value.is_empty()
-                && match property.as_str() {
-                    "color" | "background-color" | "border-color" => {
-                        value == "currentcolor"
-                            || css_parser::color_parser::ParseCSSColor(value).is_some()
-                    }
-                    "width" | "height" | "font-size" | "margin-left" | "padding-left" => {
-                        value == "auto"
-                            || css_parser::length_percentage_parser::ParseLengthPercentage(
-                                value, 16.0,
-                            )
-                            .is_some()
-                    }
-                    "display" => matches!(
-                        value.as_str(),
-                        "none"
-                            | "block"
-                            | "inline"
-                            | "flex"
-                            | "grid"
-                            | "inline-block"
-                            | "contents"
-                            | "table"
-                    ),
-                    _ => false,
-                };
-            return Self::value(HostValue::Boolean(supported));
+            // The CSS namespace lives in the CSS area (Blink core/css).
+            return Self::value(HostValue::Boolean(webapi_css::css_namespace::Supports(
+                property, value,
+            )));
         }
         // cpp: webapi/dom_bindings.cc:701-742
         if let Some(state) = self.iterators.borrow_mut().get_mut(&receiver) {
@@ -2479,240 +2446,19 @@ impl DOMJavaScriptBindings {
                 };
                 Self::node_reference(document, sibling)
             }
-            // cpp: webapi/dom_bindings.cc:833-846
-            "stylesheetConstruct" => {
-                if node.Type() != DOMNodeType::kDocument {
-                    return Self::type_error("CSSStyleSheet constructor requires a Document");
-                }
+            // CSSStyleSheet, document.styleSheets and adoptedStyleSheets live
+            // in the CSS area (Blink core/css).
+            // cpp: webapi/dom_bindings.cc:833-869
+            member if webapi_css::style_sheet::IsStyleSheetMember(member) => {
                 drop(owner);
-                let mut owner = self.document.borrow_mut();
-                let document = owner.GetDocumentMut();
-                let sheet = style::ParseCSS("");
-                let identity = match document.RegisterConstructedStyleSheet(sheet) {
-                    Ok(identity) => identity,
-                    Err(_) => return Self::type_error("Could not construct CSSStyleSheet"),
-                };
-                Self::value(HostValue::Number(identity as f64))
-            }
-            "stylesheetReplaceSync" => {
-                let (Some(HostValue::Number(identity)), Some(HostValue::String(text))) =
-                    (arguments.first(), arguments.get(1))
-                else {
-                    return Self::type_error("replaceSync requires a constructed sheet and text");
-                };
-                let raw_identity = *identity;
-                let identity = raw_identity as u64;
-                if identity == 0 || identity as f64 != raw_identity {
-                    return Self::type_error("Invalid constructed stylesheet identity");
-                }
-                let replacement = style::ParseCSS(text);
-                drop(owner);
-                let mut owner = self.document.borrow_mut();
-                let changed = match owner
-                    .GetDocumentMut()
-                    .ReplaceConstructedStyleSheet(identity, replacement)
-                {
-                    Ok(changed) => changed,
-                    Err(_) => return Self::type_error("Unknown constructed stylesheet"),
-                };
-                drop(owner);
-                if changed {
-                    if let Some(invalidate) = self.services.host.invalidate_style.as_mut() {
-                        invalidate();
-                    }
-                }
-                HostResult::default()
-            }
-            "adoptedStyleSheetCount" | "adoptedStyleSheetIdentity" | "setAdoptedStyleSheets" => {
-                if node.Type() != DOMNodeType::kDocument
-                    && (node.Type() != DOMNodeType::kDocumentFragment
-                        || document.ShadowHost(index).is_none())
-                {
-                    return Self::type_error(
-                        "adoptedStyleSheets requires a Document or ShadowRoot",
-                    );
-                }
-                if member == "adoptedStyleSheetCount" {
-                    return Self::value(HostValue::Number(
-                        document.AdoptedStyleSheetsForTreeScope(index).len() as f64,
-                    ));
-                }
-                if member == "adoptedStyleSheetIdentity" {
-                    let Some(HostValue::Number(position)) = arguments.first() else {
-                        return Self::type_error("adopted stylesheet index is required");
-                    };
-                    let sheets = document.AdoptedStyleSheetsForTreeScope(index);
-                    let position = *position as usize;
-                    return Self::value(HostValue::Number(
-                        sheets.get(position).map_or(0, |sheet| sheet.Identity()) as f64,
-                    ));
-                }
-                let mut identities = Vec::with_capacity(arguments.len());
-                for value in arguments {
-                    let HostValue::Number(identity) = value else {
-                        return Self::type_error(
-                            "adoptedStyleSheets requires CSSStyleSheet objects",
-                        );
-                    };
-                    let converted = *identity as u64;
-                    if converted == 0 || converted as f64 != *identity {
-                        return Self::type_error("Invalid constructed stylesheet identity");
-                    }
-                    identities.push(converted);
-                }
-                drop(owner);
-                let mut owner = self.document.borrow_mut();
-                let changed = match owner
-                    .GetDocumentMut()
-                    .SetAdoptedStyleSheets(index, identities)
-                {
-                    Ok(changed) => changed,
-                    Err(_) => {
-                        return Self::type_error("Cannot adopt stylesheet in this tree scope");
-                    }
-                };
-                drop(owner);
-                if changed {
-                    if let Some(invalidate) = self.services.host.invalidate_style.as_mut() {
-                        invalidate();
-                    }
-                }
-                HostResult::default()
-            }
-            "stylesheetCount" => Self::value(HostValue::Number(
-                document.StyleSheetsForNode(index).len() as f64,
-            )),
-            "stylesheetOwner"
-            | "stylesheetRuleCount"
-            | "stylesheetRuleText"
-            | "constructedStylesheetRuleCount"
-            | "constructedStylesheetRuleText" => {
-                let constructed = member.starts_with("constructed");
-                let sheets = document.StyleSheetsForNode(index);
-                let Some(HostValue::Number(sheet_index)) = arguments.first() else {
-                    return Self::value(HostValue::Null(Default::default()));
-                };
-                let sheet = if constructed {
-                    document.ConstructedStyleSheet(*sheet_index as u64)
-                } else {
-                    (*sheet_index >= 0.0)
-                        .then(|| sheets.get(*sheet_index as usize))
-                        .flatten()
-                };
-                let Some(sheet) = sheet else {
-                    return Self::value(HostValue::Null(Default::default()));
-                };
-                if member == "stylesheetOwner" {
-                    return Self::value(if sheet.owner_node_id != 0 {
-                        HostValue::Object(HostObjectRef {
-                            id: sheet.owner_node_id,
-                        })
-                    } else {
-                        HostValue::Null(Default::default())
-                    });
-                }
-                if member.ends_with("RuleCount") {
-                    return Self::value(HostValue::Number(sheet.rules.len() as f64));
-                }
-                let Some(HostValue::Number(rule_index)) = arguments.get(1) else {
-                    return Self::value(HostValue::String(String::new()));
-                };
-                if *rule_index < 0.0 || *rule_index >= sheet.rules.len() as f64 {
-                    return Self::value(HostValue::String(String::new()));
-                }
-                let rule = &sheet.rules[*rule_index as usize];
-                let mut text = rule.selector_text.clone() + " {";
-                for declaration in &rule.declarations {
-                    text.push_str(&declaration.property);
-                    text.push(':');
-                    text.push_str(&declaration.value);
-                    text.push(';');
-                }
-                text.push('}');
-                Self::value(HostValue::String(text))
-            }
-            // cpp: webapi/dom_bindings.cc:847-869
-            "stylesheetInsertRule"
-            | "stylesheetDeleteRule"
-            | "constructedStylesheetInsertRule"
-            | "constructedStylesheetDeleteRule" => {
-                let constructed = member.starts_with("constructed");
-                let sheets = document.StyleSheetsForNode(index);
-                let (Some(HostValue::Number(sheet_index)), Some(HostValue::Number(rule_index))) =
-                    (arguments.first(), arguments.get(1))
-                else {
-                    return Self::type_error("Invalid stylesheet index");
-                };
-                if *sheet_index < 0.0 || *rule_index < 0.0 {
-                    return Self::type_error("Invalid stylesheet index");
-                }
-                let sheet = if constructed {
-                    document.ConstructedStyleSheet(*sheet_index as u64)
-                } else {
-                    sheets.get(*sheet_index as usize)
-                };
-                let Some(sheet) = sheet else {
-                    return Self::type_error("Invalid stylesheet index");
-                };
-                if *rule_index > sheet.rules.len() as f64
-                    || (member.ends_with("DeleteRule") && *rule_index == sheet.rules.len() as f64)
-                {
-                    return HostResult::Failure(
-                        javascript::javascript_runtime::JavaScriptExceptionKind::kRangeError,
-                        "CSS rule index out of bounds",
-                    );
-                }
-                let index = *rule_index as usize;
-                let sheet = if member.ends_with("InsertRule") {
-                    let text = match arguments.get(2) {
-                        Some(HostValue::String(text)) => text.as_str(),
-                        _ => "",
-                    };
-                    style::InsertCSSStyleSheetRule(sheet, index, text)
-                } else {
-                    style::DeleteCSSStyleSheetRule(sheet, index)
-                };
-                let sheet = match sheet {
-                    Ok(sheet) => sheet,
-                    Err(style::CSSStyleSheetRuleMutationError::IndexSize) => {
-                        return HostResult::Failure(
-                            javascript::javascript_runtime::JavaScriptExceptionKind::kRangeError,
-                            "CSS rule index out of bounds",
-                        );
-                    }
-                    Err(style::CSSStyleSheetRuleMutationError::Syntax) => {
-                        return HostResult::Failure(
-                            javascript::javascript_runtime::JavaScriptExceptionKind::kSyntaxError,
-                            "Expected one CSS style rule",
-                        );
-                    }
-                    Err(style::CSSStyleSheetRuleMutationError::MissingTypedBacking) => {
-                        return HostResult::Failure(
-                            javascript::javascript_runtime::JavaScriptExceptionKind::kTypeError,
-                            "Stylesheet has no current parsed owner",
-                        );
-                    }
-                };
-                drop(owner);
-                if constructed {
-                    let mut owner = self.document.borrow_mut();
-                    let changed = match owner
-                        .GetDocumentMut()
-                        .ReplaceConstructedStyleSheet(*sheet_index as u64, sheet)
-                    {
-                        Ok(changed) => changed,
-                        Err(_) => return Self::type_error("Unknown constructed stylesheet"),
-                    };
-                    drop(owner);
-                    if changed {
-                        if let Some(invalidate) = self.services.host.invalidate_style.as_mut() {
-                            invalidate();
-                        }
-                    }
-                } else if let Some(emit) = self.services.host.emit_style_sheet.as_mut() {
-                    emit(sheet);
-                }
-                Self::value(HostValue::Number(index as f64))
+                webapi_css::style_sheet::Call(
+                    &self.document,
+                    index,
+                    member,
+                    arguments,
+                    self.services.host.invalidate_style.as_mut(),
+                    self.services.host.emit_style_sheet.as_mut(),
+                )
             }
             // cpp: webapi/dom_bindings.cc:779-804
             "serializeNode" => {
@@ -3123,17 +2869,10 @@ impl DOMJavaScriptBindings {
                 let Some(HostValue::String(property)) = arguments.first() else {
                     return Self::type_error("style property name is required");
                 };
+                // CSSStyleDeclaration lives in the CSS area (Blink core/css).
                 if member == "hasStyle" {
-                    // Source: CSSStyleDeclaration's named-property getter in
-                    // core/css/css_style_declaration.idl:38-44 and generated
-                    // css_property_names.cc:1886-1895.  `property in style`
-                    // tests the exposed CSS property table, not the current
-                    // declaration value.
                     return Self::value(HostValue::Boolean(
-                        style::css_property_names::FindProperty(
-                            property.to_ascii_lowercase().as_bytes(),
-                        )
-                        .is_some(),
+                        webapi_css::css_style_declaration::HasNamedProperty(property),
                     ));
                 }
                 if member == "setStyle" {
@@ -3152,56 +2891,39 @@ impl DOMJavaScriptBindings {
                         priority,
                     );
                 }
-                let inline_style = node.InlineStyle();
-                let standard_mode = node.Namespace() == DOMNamespace::kHTML
-                    && document.GetCompatibilityMode()
-                        != dom::persistent_document::CompatibilityMode::kQuirks;
-                let cssom_context =
-                    self.services
-                        .host
-                        .cssom_document
-                        .as_ref()
-                        .map(|(source, policy)| {
-                            source.CSSOMContextForElement(
-                                document,
-                                index,
-                                policy.Get(),
-                                self.cssom_world.borrow().clone(),
-                            )
-                        });
-                if let Some(context) = &cssom_context {
-                    return Self::value(HostValue::String(
-                        style::GetInlineCSSDeclarationWithContext(&inline_style, property, context),
-                    ));
-                }
-                Self::value(HostValue::String(style::GetInlineCSSDeclaration(
-                    &inline_style,
-                    property,
-                    standard_mode,
-                )))
+                Self::value(HostValue::String(
+                    webapi_css::css_style_declaration::GetPropertyValue(
+                        document,
+                        index,
+                        property,
+                        self.services.host.cssom_document.as_ref(),
+                        &self.cssom_world,
+                    ),
+                ))
             }
             // cpp: webapi/dom_bindings.cc:922-949
             "querySelectorAll" => {
                 let Some(HostValue::String(selector)) = arguments.first() else {
                     return Self::type_error("querySelectorAll requires a selector");
                 };
-                let mut service = self.selector_service.borrow_mut();
-                service.interaction.focused_node_id = self.focused_node;
-                let result = service.QueryAll(document, index, selector);
-                drop(service);
-                let nodes = match result {
-                    Ok(nodes) => nodes,
-                    Err(error) => return Self::selector_error(error),
+                // SelectorQuery lives in the CSS area (Blink core/css); this
+                // branch keeps the static NodeList wrapper.
+                let snapshot = match webapi_css::selector_query::QueryAll(
+                    &self.selector_service,
+                    self.focused_node,
+                    document,
+                    index,
+                    selector,
+                ) {
+                    Ok(snapshot) => snapshot,
+                    Err(error) => return error,
                 };
                 let id = self.allocate_collection_id();
                 let collection = NodeCollection {
                     root: receiver,
                     kind: "snapshot".into(),
                     query: selector.clone(),
-                    snapshot: nodes
-                        .into_iter()
-                        .map(|node| document.Node(node).Id())
-                        .collect(),
+                    snapshot,
                     membership_cache: RefCell::new(None),
                 };
                 self.StoreCollection(id, collection);
@@ -3221,36 +2943,14 @@ impl DOMJavaScriptBindings {
                     query,
                 )))
             }
-            "querySelector" | "matches" | "closest" => {
-                let Some(HostValue::String(selector)) = arguments.first() else {
-                    return Self::type_error(&format!("{member} requires a selector"));
-                };
-                let mut service = self.selector_service.borrow_mut();
-                service.interaction.focused_node_id = self.focused_node;
-                if member == "matches" {
-                    return match service.Matches(document, index, selector) {
-                        Ok(value) => Self::value(HostValue::Boolean(value)),
-                        Err(error) => Self::selector_error(error),
-                    };
-                }
-                let result = if member == "closest" {
-                    service.Closest(document, index, selector)
-                } else {
-                    service.QueryFirst(document, index, selector)
-                };
-                let found = match result {
-                    Ok(found) => found,
-                    Err(error) => return Self::selector_error(error),
-                };
-                found.map_or_else(
-                    || Self::value(HostValue::Null(JavaScriptNull)),
-                    |node| {
-                        Self::value(HostValue::Object(HostObjectRef {
-                            id: document.Node(node).Id(),
-                        }))
-                    },
-                )
-            }
+            "querySelector" | "matches" | "closest" => webapi_css::selector_query::QueryOne(
+                &self.selector_service,
+                self.focused_node,
+                document,
+                index,
+                member,
+                arguments,
+            ),
             // cpp: html_dialog_element.cc:148-224,552-616;
             //      html_element.cc:1927-1935, Show/HidePopoverInternal.
             "showModal" | "close" | "showPopover" | "hidePopover" => {
@@ -4346,105 +4046,6 @@ fn is_method(node_type: DOMNodeType, member: &str) -> bool {
     false
 }
 
-/// An ECMAScript array index (CanonicalNumericIndexString below 2^32 - 1):
-/// the V8 indexed interceptor's keys.
-fn CSSStyleArrayIndex(name: &str) -> Option<usize> {
-    let bytes = name.as_bytes();
-    if bytes.is_empty()
-        || !bytes.iter().all(u8::is_ascii_digit)
-        || (bytes.len() > 1 && bytes[0] == b'0')
-    {
-        return None;
-    }
-    name.parse::<u32>()
-        .ok()
-        .filter(|&index| index != u32::MAX)
-        .map(|index| index as usize)
-}
-
-/// css_style_declaration.cc ParseCSSPropertyID: the script-visible camelCase
-/// (or dashed) name to the CSS property name. "webkitFoo"/"WebkitFoo" gain
-/// the vendor dash; a leading upper-case letter otherwise, or a mix of dashes
-/// and upper-case letters ("border-rightColor"), names no property.
-fn ParseCSSPropertyName(name: &str) -> Option<String> {
-    let bytes = name.as_bytes();
-    if bytes.is_empty() || !name.is_ascii() {
-        return None;
-    }
-    let mut builder = String::with_capacity(bytes.len() + 4);
-    // HasCSSPropertyNamePrefix(name, "webkit"): first letter case-insensitive.
-    if bytes[0].to_ascii_lowercase() == b'w' && bytes.get(1..6) == Some(b"ebkit".as_slice()) {
-        builder.push('-');
-    } else if bytes[0].is_ascii_uppercase() {
-        return None;
-    }
-    let mut has_seen_dash = false;
-    let mut has_seen_upper = bytes[0].is_ascii_uppercase();
-    builder.push(char::from(bytes[0].to_ascii_lowercase()));
-    for &c in &bytes[1..] {
-        if c.is_ascii_uppercase() {
-            has_seen_upper = true;
-            builder.push('-');
-            builder.push(char::from(c.to_ascii_lowercase()));
-        } else {
-            has_seen_dash |= c == b'-';
-            builder.push(char::from(c));
-        }
-    }
-    if has_seen_dash && has_seen_upper {
-        return None;
-    }
-    Some(builder)
-}
-
-/// css_style_declaration.cc CssPropertyInfo: a static map from the script
-/// name to its known property, filled on first use, so a hot
-/// AnonymousNamedGetter/Setter resolves the property with one lookup.
-/// Custom properties ("--x") are not named properties. The entry keeps the
-/// unresolved CSSPropertyID next to the CSS name, as Blink's
-/// CssPropertyInfo returns the CSSPropertyID that AnonymousNamedSetter hands
-/// to SetPropertyInternal.
-fn CssPropertyInfo(name: &str) -> Option<Rc<CSSNamedProperty>> {
-    thread_local! {
-        static PROPERTIES: RefCell<HashMap<String, Option<Rc<CSSNamedProperty>>>> =
-            RefCell::new(HashMap::new());
-    }
-    if let Some(cached) = PROPERTIES.with(|map| map.borrow().get(name).cloned()) {
-        return cached;
-    }
-    let property = ParseCSSPropertyName(name)
-        .filter(|property| {
-            !property.starts_with("--")
-                && style::css_property_names::FindProperty(property.as_bytes()).is_some()
-        })
-        .map(|property| {
-            Rc::new(CSSNamedProperty {
-                id: style::CSSOMPropertyID(&property)
-                    .filter(|id| *id != foundation::CSSPropertyID::kVariable),
-                name: property,
-            })
-        });
-    PROPERTIES.with(|map| {
-        map.borrow_mut()
-            .insert(name.to_owned(), property.clone())
-    });
-    property
-}
-
-/// One CssPropertyInfo entry: the CSS property name and, when the name maps
-/// to a known property, its unresolved CSSPropertyID.
-struct CSSNamedProperty {
-    name: String,
-    id: Option<foundation::CSSPropertyID>,
-}
-
-/// The property a CSSOM inline-style write names: the CSSOM name of
-/// setProperty()/removeProperty(), or the id a named setter already resolved.
-enum InlineStyleProperty<'a> {
-    Name(&'a str),
-    Resolved(&'a CSSNamedProperty),
-}
-
 // cpp: webapi/dom_bindings.cc:189-197
 fn is_event_handler(name: &str) -> bool {
     matches!(
@@ -4585,12 +4186,10 @@ impl DOMJavaScriptBindings {
         self.next_collection_id.set(id + 1);
         id
     }
-    /// V8CSSStyleDeclaration's named/indexed property callbacks:
-    /// CSSStyleDeclaration::AnonymousNamedGetter/AnonymousNamedSetter
-    /// (css_style_declaration.cc:173-243) resolve the script name once through
-    /// CssPropertyInfo, then run the property's get/set; an unknown name is
-    /// not intercepted. Array-index names are the indexed getter item()
-    /// (css_style_declaration.idl).
+    /// V8CSSStyleDeclaration's named/indexed property callbacks. The CSS area
+    /// (`webapi_css::css_style_declaration`) resolves the call; the setter
+    /// and getter re-enter this dispatch as Blink's interceptors call
+    /// SetPropertyInternal / getPropertyValue.
     fn CallCSSStyleDeclaration(
         &mut self,
         receiver: HostObjectId,
@@ -4598,89 +4197,31 @@ impl DOMJavaScriptBindings {
         arguments: &[HostValue],
     ) -> HostResult {
         let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        let Some(index) = document.FindNodeById(receiver) else {
-            return Self::type_error("host object no longer exists");
-        };
-        let node = document.Node(index);
-        if node.Type() != DOMNodeType::kElement {
-            return Self::type_error("Illegal invocation");
-        }
-        let key = match arguments.first() {
-            Some(HostValue::String(key)) => Some(key.as_str()),
-            _ => None,
-        };
-        let item_index = if member == "__cssStyleItem" {
-            Some(match arguments.first() {
-                Some(HostValue::Number(index)) if *index >= 0.0 => *index as usize,
-                _ => usize::MAX,
-            })
-        } else if member == "__cssStyleLength" {
-            None
-        } else {
-            key.and_then(CSSStyleArrayIndex)
-        };
-        if member == "__cssStyleLength" || item_index.is_some() {
-            // No indexed setter: an index assignment is ignored.
-            if member == "__cssStyleNamedSet" {
-                return HostResult::default();
-            }
-            // CSSPropertyValueSet::PropertyCount/PropertyAt over the
-            // element's declaration (one entry per longhand).
-            let inline_style = node.InlineStyle();
-            let declarations = style::ParseCSSDeclarationList(inline_style.SourceText());
-            if member == "__cssStyleLength" {
-                return Self::value(HostValue::Number(declarations.len() as f64));
-            }
-            let property = declarations
-                .into_iter()
-                .nth(item_index.unwrap_or(usize::MAX))
-                .map(|declaration| declaration.property);
-            return match (member, property) {
-                ("__cssStyleItem", property) => {
-                    Self::value(HostValue::String(property.unwrap_or_default()))
-                }
-                ("__cssStyleNamedQuery", property) => {
-                    Self::value(HostValue::Boolean(property.is_some()))
-                }
-                (_, Some(property)) => Self::value(HostValue::String(property)),
-                (_, None) => Self::unhandled(),
-            };
-        }
-        let Some(property) = key.and_then(CssPropertyInfo) else {
-            return Self::unhandled();
-        };
-        match member {
-            "__cssStyleNamedQuery" => Self::value(HostValue::Boolean(true)),
-            // AnonymousNamedSetter -> SetPropertyInternal(property id, value,
-            // important = false): the resolved id goes straight to the
-            // declaration's parser, without a second name lookup.
-            "__cssStyleNamedSet" => {
-                let Some(HostValue::String(value)) = arguments.get(1) else {
-                    return Self::type_error("style value is required");
-                };
-                drop(owner);
-                self.SetInlineStyleDeclaration(
+        let call = webapi_css::css_style_declaration::ResolveNamedPropertyCall(
+            owner.GetDocument(),
+            receiver,
+            member,
+            arguments,
+        );
+        drop(owner);
+        match call {
+            webapi_css::css_style_declaration::NamedPropertyCall::Done(result) => result,
+            webapi_css::css_style_declaration::NamedPropertyCall::Set(property, value) => self
+                .SetInlineStyleDeclaration(
                     receiver,
                     InlineStyleProperty::Resolved(&*property),
                     value,
                     "",
-                )
-            }
-            _ => {
-                drop(owner);
-                self.call(
-                    receiver,
-                    "getStyle",
-                    &[HostValue::String(property.name.clone())],
-                )
-            }
+                ),
+            webapi_css::css_style_declaration::NamedPropertyCall::Get(property) => self.call(
+                receiver,
+                "getStyle",
+                &[HostValue::String(property.name.clone())],
+            ),
         }
     }
-    /// AbstractPropertySetCSSStyleDeclaration::SetPropertyInternal on the
-    /// element's InlineCSSStyleDeclaration (css_style_declaration.cc,
-    /// abstract_property_set_css_style_declaration.cc): edit the retained
-    /// declaration, then report InlineStyleChanged as one DOM mutation.
+    /// AbstractPropertySetCSSStyleDeclaration::SetPropertyInternal in the CSS
+    /// area; this branch emits the InlineStyleChanged mutation it returns.
     fn SetInlineStyleDeclaration(
         &self,
         receiver: HostObjectId,
@@ -4693,99 +4234,20 @@ impl DOMJavaScriptBindings {
         let Some(index) = document.FindNodeById(receiver) else {
             return Self::type_error("host object no longer exists");
         };
-        let node = document.Node(index);
-        let inline_style = node.InlineStyle();
-        let standard_mode = node.Namespace() == DOMNamespace::kHTML
-            && document.GetCompatibilityMode()
-                != dom::persistent_document::CompatibilityMode::kQuirks;
-        let cssom_context = self
-            .services
-            .host
-            .cssom_document
-            .as_ref()
-            .map(|(source, policy)| {
-                source.CSSOMContextForElement(
-                    document,
-                    index,
-                    policy.Get(),
-                    self.cssom_world.borrow().clone(),
-                )
-            });
-        let result = match property {
-            InlineStyleProperty::Resolved(CSSNamedProperty { id: Some(id), .. })
-                if priority.is_empty() =>
-            {
-                let value = foundation::String::FromUtf8(value.as_bytes());
-                Some(match &cssom_context {
-                    Some(context) => style::SetInlineCSSPropertyWithContext(
-                        &inline_style,
-                        *id,
-                        &value,
-                        false,
-                        context,
-                    ),
-                    None => style::SetInlineCSSProperty(
-                        &inline_style,
-                        *id,
-                        &value,
-                        false,
-                        standard_mode,
-                    ),
-                })
-            }
-            property => {
-                let name = match property {
-                    InlineStyleProperty::Name(name) => name,
-                    InlineStyleProperty::Resolved(property) => property.name.as_str(),
-                };
-                match &cssom_context {
-                    Some(context) => style::SetInlineCSSDeclarationWithContext(
-                        &inline_style,
-                        name,
-                        value,
-                        priority,
-                        context,
-                    ),
-                    None => style::SetInlineCSSDeclaration(
-                        &inline_style,
-                        name,
-                        value,
-                        priority,
-                        standard_mode,
-                    ),
-                }
-            }
-        };
-        let Some(result) = result else {
-            return HostResult::default();
-        };
-        let (mutation_type, inline_style_independent, inline_style) = match result {
-            // DOM retains the declaration itself and serializes the style
-            // attribute lazily (Element::SynchronizeStyleAttribute on read);
-            // the CSSOM write path builds no attribute text.
-            style::CSSInlineDeclarationMutation::Changed(style) => {
-                (DOMMutationType::kSetAttribute, false, Some(style))
-            }
-            style::CSSInlineDeclarationMutation::ChangedIndependent(style) => {
-                (DOMMutationType::kSetAttribute, true, Some(style))
-            }
-            style::CSSInlineDeclarationMutation::Unchanged => {
-                if document.CustomElementDefinitionForElement(index).is_none() {
-                    return HostResult::default();
-                }
-                (DOMMutationType::kNotifyInlineStyleUnchanged, false, None)
-            }
-        };
+        let mutation = webapi_css::css_style_declaration::SetPropertyInternal(
+            document,
+            receiver,
+            index,
+            property,
+            value,
+            priority,
+            self.services.host.cssom_document.as_ref(),
+            &self.cssom_world,
+        );
         drop(owner);
-        self.EmitOwnedMutation(DOMMutation {
-            mutation_type,
-            target_node_id: receiver,
-            name: "style".into(),
-            value: String::new(),
-            inline_style_independent,
-            inline_style,
-            ..Default::default()
-        });
+        if let Some(mutation) = mutation {
+            self.EmitOwnedMutation(mutation);
+        }
         HostResult::default()
     }
     /// Emit a mutation this branch owns. While PrepareInvocation captures

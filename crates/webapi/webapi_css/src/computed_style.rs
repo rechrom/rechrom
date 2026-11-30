@@ -1,0 +1,362 @@
+//! CSSComputedStyleDeclaration (Blink core/css/css_computed_style_declaration.cc
+//! and the longhands' CSSValueFromComputedStyleInternal), the native side of
+//! getComputedStyle, moved from the `computedStyle` arm of
+//! `DOMJavaScriptBindings::CallDOMService` in
+//! crates/webapi/webapi/src/dom_bindings/services.rs. The lifecycle update
+//! and the used layout metrics cross the Page doors in `crate::doors`; the
+//! computed values are read from the element's own ComputedStyle owner.
+
+use std::cell::RefCell;
+
+use dom::DOM;
+use javascript::javascript_runtime::{HostObjectId, HostResult, HostValue};
+use webapi_bindings::host_result::value as host_value;
+use webapi_bindings::idl_conversion::dom_number_string;
+
+use crate::doors::{ReadUsedMetric, UpdateStyleForNode};
+
+/// CSSComputedStyleDeclaration::GetPropertyValue for one CSS property name
+/// of the element `node` (wrapper id `receiver`). Always `Some`; the option
+/// is the facade's CallDOMService "handled" shape.
+// cpp: webapi/dom_bindings.cc (computedStyle)
+pub fn GetPropertyValue(
+    document_owner: &RefCell<DOM>,
+    receiver: HostObjectId,
+    node: usize,
+    property: &str,
+    update_style: Option<&mut UpdateStyleForNode>,
+    read_metric: Option<&mut ReadUsedMetric>,
+) -> Option<HostResult> {
+    let mut trace = browser_tracing::span("dom", "DOM.ReadComputedStyle");
+    let layout_dependent = matches!(property, "width" | "height");
+    trace.set("layout_dependent", layout_dependent as u8 as f64);
+    if let Some(update) = update_style {
+        update(receiver);
+    }
+    // CSSComputedStyleDeclaration::GetPropertyCSSValue updates style and
+    // any required layout before borrowing the current computed style.
+    // No document borrow may survive a reentrant measurement callback.
+    let metric = if layout_dependent {
+        let (has_box, border_box) = {
+            let document = document_owner.borrow();
+            let Some(resolved) = document.GetDocument().ResolvedStyleFor(node) else {
+                return Some(host_value(HostValue::String(String::new())));
+            };
+            // CSSOM resolved width/height use computed lengths for
+            // display:none/contents, including SVG hidden layout containers.
+            let has_box = resolved.generates_box
+                && unsafe { resolved.computed_style_owner.Get().as_ref() }.is_none_or(|style| {
+                    !matches!(
+                        style.Display(),
+                        foundation::EDisplay::kNone | foundation::EDisplay::kContents
+                    )
+                });
+            (
+                has_box,
+                unsafe { resolved.computed_style_owner.Get().as_ref() }
+                    .is_some_and(|style| style.BoxSizing() == foundation::EBoxSizing::kBorderBox),
+            )
+        };
+        if has_box {
+            let name = match (property, border_box) {
+                ("width", true) => "borderBoxWidth",
+                ("height", true) => "borderBoxHeight",
+                ("width", false) => "contentWidth",
+                _ => "contentHeight",
+            };
+            read_metric.and_then(|read| read(receiver, name))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let _serialization_trace = browser_tracing::span("dom", "DOM.SerializeComputedStyle");
+    let document = document_owner.borrow();
+    let resolved = document.GetDocument().ResolvedStyleFor(node);
+    let Some(resolved) = resolved else {
+        return Some(host_value(HostValue::String(String::new())));
+    };
+    let Some(s) = resolved.ComputedStyle() else {
+        return Some(host_value(HostValue::String(String::new())));
+    };
+    let number = |n: f64| {
+        if n.is_nan() {
+            if n.is_sign_negative() {
+                "-nan".into()
+            } else {
+                "nan".into()
+            }
+        } else if n.is_infinite() {
+            if n.is_sign_negative() {
+                "-inf".into()
+            } else {
+                "inf".into()
+            }
+        } else {
+            dom_number_string(n)
+        }
+    };
+    let px = |n: f64| format!("{}px", number(n));
+    // Source: core/css/properties/longhands/longhands_custom.cc
+    // Color::CSSValueFromComputedStyleInternal. CSSOM exposes the
+    // resolved current color, not the authored token (which may be an
+    // inherited value, currentColor or a custom-property substitution).
+    let serialize_color = |color: foundation::Color| {
+        use foundation::ColorSpace;
+        if foundation::Color::IsLegacyColorSpace(color.GetColorSpace()) {
+            let (red, green, blue) = color.ToSRGB();
+            let channel = |value: f32| ((value + 1e-7).clamp(0.0, 1.0) * 255.0).round() as i32;
+            let red = channel(red);
+            let green = channel(green);
+            let blue = channel(blue);
+            if color.IsOpaque() {
+                format!("rgb({red}, {green}, {blue})")
+            } else {
+                // CSSOM serializes legacy alpha through its 8-bit value,
+                // choosing the shortest exact two- or three-decimal form.
+                let alpha = ((color.Alpha() + 1e-7) * 255.0).round().clamp(0.0, 255.0);
+                let two = (alpha * 100.0 / 255.0).round() / 100.0;
+                let serialized = if (two * 255.0).round() == alpha {
+                    two
+                } else {
+                    (alpha * 1000.0 / 255.0).round() / 1000.0
+                };
+                format!(
+                    "rgba({red}, {green}, {blue}, {})",
+                    dom_number_string(serialized as f64)
+                )
+            }
+        } else {
+            let name = match color.GetColorSpace() {
+                ColorSpace::kSRGB => "srgb",
+                ColorSpace::kSRGBLinear => "srgb-linear",
+                ColorSpace::kDisplayP3 => "display-p3",
+                ColorSpace::kDisplayP3Linear => "display-p3-linear",
+                ColorSpace::kA98RGB => "a98-rgb",
+                ColorSpace::kProPhotoRGB => "prophoto-rgb",
+                ColorSpace::kRec2020 => "rec2020",
+                ColorSpace::kRec2100Linear => "rec2100-linear",
+                ColorSpace::kXYZD50 => "xyz-d50",
+                ColorSpace::kXYZD65 => "xyz-d65",
+                ColorSpace::kLab => "lab",
+                ColorSpace::kOklab => "oklab",
+                ColorSpace::kLch => "lch",
+                ColorSpace::kOklch => "oklch",
+                ColorSpace::kNone => "srgb",
+                _ => unreachable!("legacy colors were handled above"),
+            };
+            let component = |value: f32, is_none: bool| {
+                is_none
+                    .then(|| "none".into())
+                    .unwrap_or_else(|| dom_number_string(value as f64))
+            };
+            let values = format!(
+                "{} {} {}",
+                component(color.Param0(), color.Param0IsNone()),
+                component(color.Param1(), color.Param1IsNone()),
+                component(color.Param2(), color.Param2IsNone())
+            );
+            let alpha = if color.IsOpaque() && !color.AlphaIsNone() {
+                String::new()
+            } else {
+                format!(" / {}", component(color.Alpha(), color.AlphaIsNone()))
+            };
+            if foundation::Color::IsLightnessFirstComponent(color.GetColorSpace()) {
+                format!("{name}({values}{alpha})")
+            } else {
+                format!("color({name} {values}{alpha})")
+            }
+        }
+    };
+    let value = match property {
+        "display" => if resolved.display_contents {
+            "contents"
+        } else if !resolved.generates_box {
+            "none"
+        } else {
+            match s.Display() {
+                foundation::EDisplay::kInline => "inline",
+                foundation::EDisplay::kBlock => "block",
+                foundation::EDisplay::kListItem
+                | foundation::EDisplay::kInlineListItem
+                | foundation::EDisplay::kFlowRootListItem
+                | foundation::EDisplay::kInlineFlowRootListItem => "list-item",
+                foundation::EDisplay::kInlineBlock => "inline-block",
+                foundation::EDisplay::kTable => "table",
+                foundation::EDisplay::kInlineTable => "inline-table",
+                foundation::EDisplay::kTableRowGroup => "table-row-group",
+                foundation::EDisplay::kTableHeaderGroup => "table-header-group",
+                foundation::EDisplay::kTableFooterGroup => "table-footer-group",
+                foundation::EDisplay::kTableRow => "table-row",
+                foundation::EDisplay::kTableColumnGroup => "table-column-group",
+                foundation::EDisplay::kTableColumn => "table-column",
+                foundation::EDisplay::kTableCell => "table-cell",
+                foundation::EDisplay::kTableCaption => "table-caption",
+                foundation::EDisplay::kWebkitBox | foundation::EDisplay::kFlex => "flex",
+                foundation::EDisplay::kWebkitInlineBox | foundation::EDisplay::kInlineFlex => {
+                    "inline-flex"
+                }
+                foundation::EDisplay::kGrid => "grid",
+                foundation::EDisplay::kInlineGrid => "inline-grid",
+                foundation::EDisplay::kFlowRoot => "flow-root",
+                foundation::EDisplay::kMath => "math",
+                foundation::EDisplay::kBlockMath => "block math",
+                foundation::EDisplay::kRuby => "ruby",
+                foundation::EDisplay::kBlockRuby => "block ruby",
+                foundation::EDisplay::kRubyText => "ruby-text",
+                foundation::EDisplay::kGridLanes => "grid-lanes",
+                foundation::EDisplay::kInlineGridLanes => "inline grid-lanes",
+                foundation::EDisplay::kLayoutCustom => "block",
+                foundation::EDisplay::kInlineLayoutCustom => "inline",
+                foundation::EDisplay::kContents => "contents",
+                foundation::EDisplay::kNone => "none",
+            }
+        }
+        .into(),
+        "position" => match s.GetPosition() {
+            foundation::EPosition::kStatic => "static",
+            foundation::EPosition::kRelative => "relative",
+            foundation::EPosition::kAbsolute => "absolute",
+            foundation::EPosition::kFixed => "fixed",
+            foundation::EPosition::kSticky => "sticky",
+        }
+        .into(),
+        "direction" => if s.Direction() == foundation::TextDirection::kRtl {
+            "rtl"
+        } else {
+            "ltr"
+        }
+        .into(),
+        "visibility" => match s.Visibility() {
+            foundation::style_constants::EVisibility::kVisible => "visible",
+            foundation::style_constants::EVisibility::kHidden => "hidden",
+            foundation::style_constants::EVisibility::kCollapse => "collapse",
+        }
+        .into(),
+        "box-sizing" => if s.BoxSizing() == foundation::EBoxSizing::kBorderBox {
+            "border-box"
+        } else {
+            "content-box"
+        }
+        .into(),
+        "opacity" => number(s.Opacity() as f64),
+        "color" => serialize_color(s.GetCurrentColor(None)),
+        "zoom" => number(s.Zoom() as f64),
+        "font-size" => px(s.GetFontDescription().SpecifiedSize() as f64),
+        "font-weight" => number(s.GetFontDescription().Weight().ToFloat() as f64),
+        "font-style" => if s.GetFontDescription().Style().ToFloat() != 0.0 {
+            "italic"
+        } else {
+            "normal"
+        }
+        .into(),
+        "line-height" => {
+            style::production_css_value::Value::Create(s.LineHeight(), s.EffectiveZoom())
+                .CssText()
+                .Utf8()
+        }
+        // CSSComputedStyleDeclaration serializes the resolved inherited
+        // alignment.  Hydration libraries use this value when replacing
+        // one text node with block line wrappers; returning the empty
+        // string makes them freeze the wrappers at their `left` fallback
+        // even though Layout used the parent's centered alignment.
+        "text-align" => match s.GetTextAlign() {
+            foundation::ETextAlign::kStart => "start",
+            foundation::ETextAlign::kEnd => "end",
+            foundation::ETextAlign::kLeft => "left",
+            foundation::ETextAlign::kRight => "right",
+            foundation::ETextAlign::kCenter => "center",
+            foundation::ETextAlign::kJustify => "justify",
+            foundation::ETextAlign::kMatchParent => "match-parent",
+            foundation::ETextAlign::kWebkitLeft => "-webkit-left",
+            foundation::ETextAlign::kWebkitRight => "-webkit-right",
+            foundation::ETextAlign::kWebkitCenter => "-webkit-center",
+        }
+        .into(),
+        "text-align-last" => match s.TextAlignLast() {
+            foundation::ETextAlignLast::kAuto => "auto",
+            foundation::ETextAlignLast::kStart => "start",
+            foundation::ETextAlignLast::kEnd => "end",
+            foundation::ETextAlignLast::kLeft => "left",
+            foundation::ETextAlignLast::kRight => "right",
+            foundation::ETextAlignLast::kCenter => "center",
+            foundation::ETextAlignLast::kJustify => "justify",
+            foundation::ETextAlignLast::kMatchParent => "match-parent",
+        }
+        .into(),
+        "width" | "height" => metric.map(px).unwrap_or_else(|| {
+            // Width/Height::CSSValueFromComputedStyleInternal uses the
+            // computed Length when no layout object supplies a used size.
+            let length = if property == "width" {
+                s.Width()
+            } else {
+                s.Height()
+            };
+            style::production_css_value::Value::Create(length, s.EffectiveZoom())
+                .CssText()
+                .Utf8()
+        }),
+        "min-width" | "min-height" | "max-width" | "max-height" => {
+            // Source: MinWidth/MinHeight/MaxWidth/MaxHeight::
+            // CSSValueFromComputedStyleInternal. Unlike width/height these
+            // properties always expose the computed Length; there is no
+            // layout-object used-size substitution.
+            let length = match property {
+                "min-width" => s.MinWidth(),
+                "min-height" => s.MinHeight(),
+                "max-width" => s.MaxWidth(),
+                "max-height" => s.MaxHeight(),
+                _ => unreachable!(),
+            };
+            if length.IsAuto() && !(s.IsFlexOrGridOrCustomItem() && !s.IsEnsuredInDisplayNone()) {
+                // ComputedStyleUtils::MinWidthOrMinHeightAuto resolves the
+                // ordinary block-item initial value to a used zero. Flex,
+                // grid and custom-layout items retain the `auto` keyword.
+                "0px".into()
+            } else if length.IsNone() {
+                "none".into()
+            } else {
+                style::production_css_value::Value::Create(length, s.EffectiveZoom())
+                    .CssText()
+                    .Utf8()
+            }
+        }
+        p if p.starts_with("padding-") || p.starts_with("margin-") || p.starts_with("border-") => {
+            let side = p.split_once('-').unwrap().1;
+            let side = side.strip_suffix("-width").unwrap_or(side);
+            if p.starts_with("border-") {
+                let width = match side {
+                    "top" => s.BorderTopWidth(),
+                    "right" => s.BorderRightWidth(),
+                    "bottom" => s.BorderBottomWidth(),
+                    "left" => s.BorderLeftWidth(),
+                    _ => return Some(host_value(HostValue::String(String::new()))),
+                };
+                px(width as f64 / s.EffectiveZoom().max(f32::MIN_POSITIVE) as f64)
+            } else {
+                let length = match (p.starts_with("padding-"), side) {
+                    (true, "top") => s.PaddingTop(),
+                    (true, "right") => s.PaddingRight(),
+                    (true, "bottom") => s.PaddingBottom(),
+                    (true, "left") => s.PaddingLeft(),
+                    (false, "top") => s.MarginTop(),
+                    (false, "right") => s.MarginRight(),
+                    (false, "bottom") => s.MarginBottom(),
+                    (false, "left") => s.MarginLeft(),
+                    _ => return Some(host_value(HostValue::String(String::new()))),
+                };
+                style::production_css_value::Value::Create(length, s.EffectiveZoom())
+                    .CssText()
+                    .Utf8()
+            }
+        }
+        p if p.starts_with("--") => resolved
+            .custom_properties
+            .get(p)
+            .and_then(|v| v.clone())
+            .unwrap_or_default(),
+        _ => String::new(),
+    };
+    Some(host_value(HostValue::String(value)))
+}

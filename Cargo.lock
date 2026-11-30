@@ -5303,8 +5303,6 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "canvas",
- "css_parser",
- "cssom",
  "dom",
  "fileapi",
  "foundation",
@@ -5321,6 +5319,7 @@ dependencies = [
  "skia",
  "style",
  "webapi_bindings",
+ "webapi_css",
  "webapi_dom",
  "webapi_events",
  "webapi_fetch",
@@ -5335,6 +5334,20 @@ version = "0.0.1"
 dependencies = [
  "javascript",
  "url",
+]
+
+[[package]]
+name = "webapi_css"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "css_parser",
+ "cssom",
+ "dom",
+ "foundation",
+ "javascript",
+ "style",
+ "webapi_bindings",
 ]
 
 [[package]]

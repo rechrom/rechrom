@@ -280,7 +280,8 @@ const ENGINES: &[Engine] = &[
         // slices: `webapi_window` is core/frame, `webapi_events` core/dom/events
         // + core/events, `webapi_fetch` core/fetch + core/xmlhttprequest +
         // AbortSignal + the Navigation API + Trusted Types, `webapi_dom`
-        // core/dom) name the bindings runtime, roots and the upstream engines
+        // core/dom, `webapi_css` core/css) name the bindings runtime, roots
+        // and the upstream engines
         // below, never the facade or another area
         // (`webapi_areas_never_name_areas`).
         internals: &[
@@ -289,6 +290,7 @@ const ENGINES: &[Engine] = &[
             "webapi_events",
             "webapi_fetch",
             "webapi_dom",
+            "webapi_css",
         ],
         uses: &[
             "dom",
