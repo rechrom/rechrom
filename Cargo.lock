@@ -5322,6 +5322,7 @@ dependencies = [
  "style",
  "webapi_bindings",
  "webapi_events",
+ "webapi_fetch",
  "webapi_window",
  "webgl",
  "xhr_transport",
@@ -5357,6 +5358,19 @@ dependencies = [
  "interaction",
  "javascript",
  "webapi_bindings",
+]
+
+[[package]]
+name = "webapi_fetch"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "interaction",
+ "javascript",
+ "navigation_history",
+ "webapi_bindings",
+ "xhr_transport",
 ]
 
 [[package]]

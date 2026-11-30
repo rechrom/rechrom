@@ -37,7 +37,8 @@ crates/webapi/
   webapi_css/             CSSOM, computed style, media queries
   webapi_window/          Window, Location, History, timers, rAF, performance
                           (exists)
-  webapi_fetch/           fetch, XMLHttpRequest, URL
+  webapi_fetch/           fetch, XMLHttpRequest, AbortSignal, Navigation API,
+                          Trusted Types  (exists)
   webapi_canvas/          CanvasRenderingContext2D bindings
   webapi_webgl/           WebGL bindings
   webapi_webgpu/          WebGPU bindings
@@ -76,7 +77,8 @@ crates/webapi/
   `WindowJavaScriptBindings` (realm global host, member dispatch, DOM
   fallback), the Window task turn (`RunTaskTurn`,
   `RunAnimationFrameCallbacks`) that selects between the area's task
-  sources and the network source, the XHR/URL records and
+  sources and the network source (whose loader is
+  `webapi_fetch::xml_http_request`), the URL records and
   structuredClone/queueMicrotask/reportError forwarding to the runtime.
   `webapi::window_bindings::{WindowPerformanceTiming, LocationNavigation}`
   and `webapi::dom_bindings::{ViewportScrollState, ViewportScrollBehavior}`
@@ -103,6 +105,21 @@ crates/webapi/
   the add/removeEventListener and event-handler attribute glue, the
   listener-target table, DataTransfer.setDragImage and the AbortSignal /
   DataTransfer / InputDeviceCapabilities native objects (`abort_signals`).
+- `webapi_fetch` (wave R2): Blink core/fetch, core/xmlhttprequest,
+  core/dom/abort_{controller,signal}, the Navigation API and History
+  bindings (core/navigation_api, core/frame/history) and Trusted Types.
+  It holds the XMLHttpRequest / fetch() request loader
+  (`xml_http_request`; the Window keeps its networking task), the
+  AbortController / AbortSignal operations (`abort_signal`), the
+  Navigation / History projection and the Window's Navigation and History
+  owners (`navigation`), the Trusted Types brands, policies and
+  per-world factories (`trusted_types`) and the native script values
+  wrappers retain (`script_value`). It borrows the facade's native
+  wrapper store through `wrapper_store::FetchBindingsHost`; the Page's
+  AbortSignal timeout task runner and the XHR transport are its `doors`.
+  The facade keeps the `__abort*` / `__navigation*` / `__trustedTypes*`
+  / `__request*` dispatch, the wrapper store, the EventTarget glue and
+  the Navigation ScriptInvocation.
 
 ## Rules
 
