@@ -2250,6 +2250,7 @@ name = "interaction_event_handling"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "fileapi",
  "foundation",
  "image_resource",
  "interaction_default",

@@ -18,3 +18,5 @@ interaction_editing = { path = "../interaction_editing" }
 interaction_default = { path = "../interaction_default" }
 interaction_scrolling = { path = "../interaction_scrolling" }
 image_resource = { path = "../../image_resource" }
+# MouseFrameGeometry::EnumerateDroppedDirectory names the dropped File.
+fileapi = { path = "../../webapi/fileapi" }

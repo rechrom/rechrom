@@ -31,7 +31,7 @@ pub use interaction_event_handling::event_handling_unit::mouse_autoscroll;
 /// The embedding's VisualViewport / widget coordinate values for the
 /// non-located context menu (core `context_menu_coordinates`).
 pub use crate::core::frame::context_menu_coordinates as nonlocated_context_menu_coordinates;
-pub(crate) mod page_chrome_client;
+pub(crate) use interaction_event_handling::event_handling_unit::page_chrome_client;
 pub(crate) mod event_handler_operations;
 pub mod input_errors;
 pub use interaction_event_handling::event_handling_unit::source_input_managers;

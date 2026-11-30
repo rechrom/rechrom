@@ -4,7 +4,7 @@
 //! platform drag session and paints the drag images from the frame's
 //! resident paint owners.
 
-use crate::event_dispatch_unit::dispatcher::MouseFrameGeometryRef;
+use super::mouse_frame_geometry::MouseFrameGeometryRef;
 use interaction_default::core::page::chrome_client::{ChromeClient, DragImageResult};
 use interaction_default::core::page::drag_controller::{
     DragOverlay, SystemDragRequest, SystemDragSupport,
@@ -12,9 +12,9 @@ use interaction_default::core::page::drag_controller::{
 
 /// The frame's ChromeClient for one call. `failed` reports whether the
 /// current input already failed: a failed input starts no platform drag.
-pub(crate) struct PageChromeClient<'a> {
-    pub(crate) frame: MouseFrameGeometryRef,
-    pub(crate) failed: Box<dyn Fn() -> bool + 'a>,
+pub struct PageChromeClient<'a> {
+    pub frame: MouseFrameGeometryRef,
+    pub failed: Box<dyn Fn() -> bool + 'a>,
 }
 
 impl ChromeClient for PageChromeClient<'_> {
