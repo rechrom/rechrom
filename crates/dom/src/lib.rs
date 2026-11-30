@@ -13,6 +13,7 @@ pub mod custom_elements;
 pub mod document_base_url;
 pub mod document_lifecycle;
 pub mod document_metadata;
+pub mod document_mutation;
 pub mod document_policy;
 pub mod dom_mutation;
 pub mod element_internals;

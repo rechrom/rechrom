@@ -2,11 +2,17 @@
 //! Native fragment creation from core/editing/serializers/serialization.cc
 //! 153–181,402–527. All nodes are allocated in the destination DOM arena.
 use super::{
-    html_parser::{InertHTMLParserHost, ParseHTMLFragmentUTF16WithPolicyAndHost},
+    html_parser::{
+        InertHTMLParserHost, ParseHTMLFragment, ParseHTMLFragmentUTF16WithPolicyAndHost,
+    },
     parser::parser_content_policy::ParserContentPolicy,
     HTMLParserHost,
 };
-use dom::persistent_document::{DOMNamespace, DOMNodeType, PersistentDocument};
+use dom::{
+    dom_mutation::{DOMMutation, DOMMutationError},
+    error::{DOMException, DOMExceptionKind},
+    persistent_document::{DOMNamespace, DOMNodeType, PersistentDocument},
+};
 
 pub const FRAGMENT_MARKER: &str = "webkit-fragment-marker";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -223,4 +229,38 @@ pub fn CreateFragmentFromMarkupWithContextAndHost(
     // collection. The result was adopted into the destination document.
     let _ = tagged_document;
     Ok(Some(fragment))
+}
+
+/// The innerHTML fragment parser lent to `dom::document_mutation`'s
+/// `ApplyDOMMutation` (and `tree_mutation::ApplyMutation`) for
+/// `kSetInnerHTML`; returns the insertion target and the parsed fragment.
+pub fn ParseInnerHTMLFragment(
+    document: &mut PersistentDocument,
+    mutation: &DOMMutation,
+) -> Result<(usize, usize), DOMMutationError> {
+    let Some(mut target) = document.FindNodeById(mutation.target_node_id) else {
+        return Err(DOMException {
+            kind: DOMExceptionKind::InvalidArgument,
+            message: "invalid innerHTML target",
+        });
+    };
+    if !matches!(
+        document.Node(target).Type(),
+        DOMNodeType::kElement | DOMNodeType::kDocumentFragment
+    ) {
+        return Err(DOMException {
+            kind: DOMExceptionKind::InvalidArgument,
+            message: "invalid innerHTML target",
+        });
+    }
+    // cpp: ShadowRoot::SetInnerHTMLInternal supplies host() as the HTML
+    // fragment context. A ShadowRoot itself has no element namespace.
+    let context = document
+        .Node(document.ShadowHost(target).unwrap_or(target))
+        .clone();
+    let fragment = ParseHTMLFragment(document, &context, &mutation.value);
+    if let Some(contents) = document.TemplateContents(target) {
+        target = contents;
+    }
+    Ok((target, fragment))
 }
