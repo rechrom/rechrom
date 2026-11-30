@@ -366,7 +366,7 @@ impl PageKeyboardEventManagerFrameOwner {
         &'a self,
         turn: &'a dyn PageEventHandlerFrameRegistry<'scope>,
     ) -> KeyboardCall<'a, 'scope> {
-        let services = crate::event_handling_unit::frame_interfaces::gesture_input::event_handler_managers::FrameCallServices::Bind(
+        let services = crate::event_handling_unit::event_handler_operations::FrameCallServices::Bind(
             turn,
             &self.identity,
         );

@@ -42,7 +42,7 @@ impl ResidentEditingPositionQueries for PageResidentEditingPositions {
         interaction::editing::core::editing::frame_selection_positions::ContainsPoint(
                 selection,
                 state.document.Handle(),
-                &interaction::event_handling_unit::frame_interfaces::mouse_selection_services::PageSelectionFrameView::ForGeometry(
+                &interaction::hit_testing_unit::pointer_hit_test::PointerGeometrySelectionView(
                     Rc::new(super::pointer_geometry::PagePointerGeometryProvider(
                         self.0.clone(),
                     )),

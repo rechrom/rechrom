@@ -83,14 +83,7 @@ pub trait PagePointerGeometry {
     fn PageScaleFactor(&self) -> f32;
     fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> PhysicalSize;
 }
-/// Source DOM virtuals. Listener interest and focusability are supplied by
-/// their existing owners; geometry and adjustment policy are not delegated.
-pub trait PointerAdjustmentDOMFacts {
-    fn WillRespondToMouseClickEvents(&self, node: u64) -> bool;
-    fn WillRespondToMouseMoveEvents(&self, node: u64) -> bool;
-    fn IsMouseFocusable(&self, node: u64) -> bool;
-    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool;
-}
+pub use crate::core::input::touch_adjustment::PointerAdjustmentDOMFacts;
 pub struct PreparedPointerHitTest<'a> {
     pub document: &'a InteractionDocument,
     pub layout: LayoutOutput<'a>,
@@ -492,5 +485,29 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
                 .is_some_and(|facts| facts.HasActivationBehavior())
         })
         .unwrap_or(false)
+    }
+}
+
+/// The frame's resident geometry as the SelectionController's frame view
+/// outside an input (FrameSelection::Contains over its hit test and
+/// Settings, with no LocalFrameView coordinate conversion).
+pub struct PointerGeometrySelectionView(pub std::rc::Rc<dyn PagePointerGeometry>);
+impl interaction_editing::core::editing::frame_selection_positions::SelectionFrameView
+    for PointerGeometrySelectionView
+{
+    fn TextSettings(&self) -> Option<InteractionTextSettings> {
+        self.0.InteractionTextSettings()
+    }
+    fn HasView(&self) -> bool {
+        false
+    }
+    fn ConvertFromRootFrame(&self, _: (f64, f64)) -> Option<(f64, f64)> {
+        None
+    }
+    fn HitTest(&self, location: HitTestLocation, request: u32) -> Result<PointerHitResult, String> {
+        self.0
+            .HitTest(location, request)
+            .map(|hit| hit.result)
+            .map_err(|error| format!("{error:?}"))
     }
 }

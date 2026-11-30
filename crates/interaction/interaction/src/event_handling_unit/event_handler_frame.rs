@@ -69,7 +69,7 @@ pub trait PageEventHandlerFrameDomain {
     fn SubframeForTarget(&self, target: &EventTargetRef) -> PageEventHandlerSubframe;
 }
 /// The input's facade services the frame interfaces of EventHandler's
-/// members read (`frame_interfaces`): each frame's dispatcher bound to the
+/// members read (the dispatcher's frame leaves): each frame's dispatcher bound to the
 /// input, the input's modifiers and key, and the frame's Page activity,
 /// cursor visibility and LocalFrame domain.
 pub trait PageEventHandlerFrameRegistry<'scope> {

@@ -306,67 +306,6 @@ impl<'a> Interaction<'a> {
             .unbuffered_requested
             .replace(false)
     }
-    /// EventHandler's ancestor over/out step before forwarding to a local
-    /// subframe. Reuses the canonical pointer/mouse boundary dispatch owners.
-    pub fn DispatchLocalFrameMouseBoundary(
-        &self,
-        mouse: &crate::input_event::MouseEvent,
-        document: &InteractionDocument,
-        target: Option<u64>,
-        left_frame: bool,
-    ) -> Result<(), crate::native_interaction::InteractionError> {
-        let _emit_state = self.ExitGuard();
-        let scale = self
-            .units.event_handling.mouse_frame_geometry
-            .borrow()
-            .as_ref()
-            .and_then(|geometry| geometry.LayoutZoomFactor())
-            .unwrap_or(1.0);
-        let native = mouse
-            .ToWebEventWithWidgetScale(self.units.event_dispatch.clock.Now(), scale)
-            .map_err(|error| {
-                crate::native_interaction::InteractionError::SourceInput(format!(
-                    "boundary mouse input: {error:?}"
-                ))
-            })?;
-        let dispatcher = self.Dispatcher(document, None);
-        if target.is_some() && mouse.r#type == MouseEventType::kDown {
-            if let Some(binding) = self.units.event_handling.pointer_binding.borrow().clone() {
-                let point = self
-                    .units.event_handling.mouse_frame_geometry
-                    .borrow()
-                    .as_ref()
-                    .and_then(|frame| frame.ConvertFromRootFrame(native.PositionInRootFrame()))
-                    .expect("prepared local FrameView");
-                let hit = binding.geometry.HitTestInLocalFrame(
-                    interaction_hit_testing::core::layout::hit_test_location::HitTestLocation::FromPointF(point),
-                    interaction_hit_testing::core::layout::hit_test_request::RequestType::kReadOnly as u32,
-                ).map_err(|error| crate::native_interaction::InteractionError::SourceInput(format!("parent selection hit: {error:?}")))?;
-                crate::event_handling_unit::frame_interfaces::gesture_mouse_defaults::PageGestureMouseDefaults::new(
-                    &dispatcher, &self.units.event_handling.source_input, binding.geometry,
-                ).PassPressToSubframe(&native, &hit.result)
-                    .map_err(|error| crate::native_interaction::InteractionError::SourceInput(format!("parent selection press: {error:?}")))?;
-            }
-        }
-        dispatcher.SetElementUnderMouseAndDispatchBoundaryEvents(
-            self.units.event_handling.source_input.pointer.as_ref(),
-            &self.units.event_handling.source_input.mouse,
-            &native,
-            target,
-        );
-        self.units.state.borrow_mut().hovered_node_id = target;
-        if mouse.r#type == MouseEventType::kDown {
-            self.units.state.borrow_mut().pressed_node_id = target;
-        }
-        if mouse.r#type == MouseEventType::kUp {
-            self.units.state.borrow_mut().pressed_node_id = None;
-        }
-        if left_frame {
-            self.units.event_handling.source_input.mouse.SetLastMousePositionAsUnknown();
-            self.units.event_handling.source_input.pointer.RemoveLastMousePosition();
-        }
-        self.CompleteInput(InteractionResult::default()).map(|_| ())
-    }
     pub fn CurrentTouchActionForGesture(
         &self,
     ) -> interaction_input::ui::events::gesture_detection::filtered_gesture_provider::TouchAction
@@ -1432,38 +1371,6 @@ impl<'a> Interaction<'a> {
         *self.units.event_handling.source_input.frame_view.tap_friendliness_checker.borrow_mut() =
             checker;
     }
-    /// Document animation samples the canonical AutoscrollController with
-    /// fresh listener/selection ports on every rendering opportunity.
-    pub fn AnimateSelectionAutoscroll(
-        &self,
-        document: &InteractionDocument,
-        now: interaction_input::base::time::time::TimeTicks,
-    ) -> Result<(), String> {
-        use interaction_default::core::page::autoscroll_controller::AutoscrollType;
-        if !matches!(
-            self.units.event_handling.AutoscrollController().autoscroll_type.get(),
-            AutoscrollType::Selection | AutoscrollType::DragAndDrop
-        ) {
-            return Ok(());
-        }
-        let _emit_state = self.ExitGuard();
-        let binding = self
-            .units.event_handling.pointer_binding
-            .borrow()
-            .clone()
-            .ok_or("AutoscrollController missing native geometry")?;
-        binding
-            .geometry
-            .PrepareLifecycleExceptPaint()
-            .map_err(|e| format!("{e:?}"))?;
-        crate::event_handling_unit::frame_interfaces::gesture_mouse_defaults::PageGestureMouseDefaults::new(
-            &self.Dispatcher(document, None),
-            &self.units.event_handling.source_input,
-            binding.geometry,
-        )
-        .AnimateSelectionAutoscroll(now)
-        .map_err(|e| e.to_string())
-    }
     pub fn DirectoryFilesChosen(
         &self,
         document: &InteractionDocument,
@@ -1786,17 +1693,6 @@ impl<'a> Interaction<'a> {
             ));
         }
         Ok(())
-    }
-    fn CompleteInput(
-        &self,
-        result: InteractionResult,
-    ) -> Result<InteractionResult, crate::native_interaction::InteractionError> {
-        if let Some(error) = self.units.event_handling.pointer_input_error.borrow_mut().take() {
-            return Err(crate::native_interaction::InteractionError::SourceInput(
-                error.to_string(),
-            ));
-        }
-        Ok(result)
     }
     /// Script-triggered focus uses the same canonical FocusController entry as
     /// native focus input. It needs no hit-test snapshot and retains no former

@@ -17,7 +17,8 @@
 //! The unit also holds the code that binds each input to the frame
 //! (`event_handler_binding`, `event_handler_frame`) and the bodies of the
 //! manager operations that still run on the frame's facade dispatcher
-//! (`frame_interfaces`, `keyboard_event_manager`); each moves into
+//! (`keyboard_event_manager`, the dispatcher's frame leaves in
+//! `event_handler_binding::manager_dispatch`); each moves into
 //! its core/input member once the dispatcher services it uses leave the
 //! facade.
 
@@ -31,7 +32,8 @@ pub mod mouse_autoscroll;
 /// non-located context menu (core `context_menu_coordinates`).
 pub use crate::core::frame::context_menu_coordinates as nonlocated_context_menu_coordinates;
 pub(crate) mod page_chrome_client;
-pub mod frame_interfaces;
+pub(crate) mod event_handler_operations;
+pub mod input_errors;
 pub mod source_input_managers;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -52,7 +54,7 @@ pub use interaction_input::platform::widget::input::frame_aligned_input_queue;
 use crate::frame::PointerInputBinding;
 use crate::event_handling_unit::source_input_managers::ResidentCursorOwners;
 use crate::core::frame::web_frame_widget_impl::WidgetKeyboardState;
-use crate::event_handling_unit::frame_interfaces::gesture_input::event_handler_managers::PageEventHandlerOperations;
+use crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations;
 use crate::core::input::event_handler_managers::EventHandlerManagerStates;
 use crate::core::input::event_handler::{
     EventHandler, EventHandlerManagers, EventHandlerMembers, EventHandlerTaskRunner,
@@ -94,8 +96,6 @@ pub(crate) struct FrameEventHandling {
     page: RefCell<Rc<PageInputControllers>>,
     /// The frame's resident pointer geometry and scroll controls.
     pub(crate) pointer_binding: Rc<RefCell<Option<PointerInputBinding>>>,
-    pub(crate) pointer_input_error:
-        Rc<RefCell<Option<crate::event_dispatcher::PointerInputError>>>,
     pub(crate) mouse_frame_geometry:
         Rc<RefCell<Option<crate::event_dispatcher::MouseFrameGeometryRef>>>,
     pub(crate) widget_cursor_control: Rc<
@@ -133,7 +133,6 @@ impl FrameEventHandling {
             source_input: Default::default(),
             page: Default::default(),
             pointer_binding: Rc::new(RefCell::new(None)),
-            pointer_input_error: Rc::new(RefCell::new(None)),
             mouse_frame_geometry: Rc::new(RefCell::new(None)),
             widget_cursor_control: Default::default(),
             widget_keyboard: Default::default(),
@@ -238,10 +237,7 @@ impl FrameEventHandling {
         self.operations
             .borrow_mut()
             .get_or_insert_with(|| {
-                Rc::new(PageEventHandlerOperations::new(
-                    identity.clone(),
-                    &self.source_input,
-                ))
+                Rc::new(PageEventHandlerOperations::new(identity.clone()))
             })
             .clone()
     }

@@ -90,7 +90,7 @@ pub trait PointerMouseManager {
         pointer_type: &str,
         down_target: Option<PointerTargetRef>,
         up_target: Option<PointerTargetRef>,
-    );
+    ) -> WebInputEventResult;
 }
 
 // Source: pointer_event_manager.cc:52-55,174-223,284-289,315-369,580-600,

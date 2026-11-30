@@ -1,12 +1,11 @@
 //! Node and Window EventTargets over the live DOM owner live in
 //! `interaction_event_dispatch` (`core::dom::events::node_event_targets`);
-//! the facade adds only its node-id resolver and the PointerEventManager view.
+//! the facade adds only its node-id resolver.
 
 pub use interaction_event_dispatch::core::dom::events::node_event_targets::*;
 
-use std::rc::Rc;
 
-use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 
 use crate::event_dispatch_unit::event::EventTargetResolver;
 
@@ -24,28 +23,11 @@ impl EventTargetResolver for DomEventTargets {
     }
 }
 
-/// Project the resident dispatch path for PointerEventManager's removal checks
-/// (pointer_event_manager.cc:1090-1096). The path itself owns the contexts; no
-/// second node list or path is published.
-pub fn PointerNodeEventContexts(
-    event: &EventRef,
-) -> Rc<dyn crate::core::input::pointer_event_manager::PointerNodeEventContexts> {
-    use interaction_event_dispatch::core::dom::events::event_dispatcher::DispatchPathRef;
-    struct Contexts(DispatchPathRef);
-    impl crate::core::input::pointer_event_manager::PointerNodeEventContexts for Contexts {
-        fn Len(&self) -> usize {
-            self.0.borrow().NodeEventContexts().len()
-        }
-        fn GetNode(&self, index: usize) -> EventTargetRef {
-            self.0.borrow().at(index).GetNode()
-        }
-    }
-    Rc::new(Contexts(event.borrow().BaseEvent().GetEventPath()))
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
     use dom::persistent_document::DOMNamespace;
     use interaction_event_dispatch::core::dom::events::{
         event::{Event, EventPathRef},
