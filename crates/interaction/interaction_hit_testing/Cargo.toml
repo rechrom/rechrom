@@ -13,6 +13,10 @@ dom = { path = "../../dom" }
 # HitTestResult::GetImage names the ImageResourceContent a LayoutImage holds.
 image_resource = { path = "../../image_resource" }
 layout = { path = "../../layout/layout" }
+# PrePaint's committed FragmentData through PaintLayerQueries, ClipPathClipper
+# and the PaintLayer classification (core/paint code that reads Layout).
 paint = { path = "../../paint" }
+# Property nodes, GeometryMapper, contoured rects and path hit-test values.
+paint_model = { path = "../../paint/paint_model" }
 layout_style = { path = "../../layout/layout_style" }
 layout_geometry = { path = "../../layout/layout_geometry" }

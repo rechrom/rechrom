@@ -23,13 +23,13 @@ use layout_style::style::{
     computed_style_constants::GeometryBox,
     reference_clip_path_operation::ReferenceClipPathOperation,
 };
-use paint::{
-    clip_path_clipper::{
-        ClipContentKind, ClipPathContent, ClipPathGeometry, ClipPathLocation, ClipPathReference,
-        ClipPathResource,
-    },
-    path_hit_test::{PaintPathHitTest, PaintPathHitTestFactory},
+// ClipPathClipper is core/paint code that reads Layout fragments; it lives
+// in PrePaint (clip_path_clipper.h) and is reached through the Paint facade.
+use paint::clip_path_clipper::{
+    ClipContentKind, ClipPathContent, ClipPathGeometry, ClipPathLocation, ClipPathReference,
+    ClipPathResource,
 };
+use paint_model::path_hit_test::{PaintPathHitTest, PaintPathHitTestFactory};
 
 struct BorrowedPaintPath<'a>(&'a dyn PaintPathHitTest);
 impl PathHitTest for BorrowedPaintPath<'_> {
@@ -55,7 +55,7 @@ impl ClipPathLocation for HitTestLocation {
     }
     fn IntersectsContouredRect(
         &self,
-        rect: &paint::contoured_rect::ContouredRect,
+        rect: &paint_model::contoured_rect::ContouredRect,
         factory: &dyn PaintPathHitTestFactory,
     ) -> bool {
         HitTestLocation::IntersectsContouredRect(
@@ -102,10 +102,10 @@ impl ClipPathGeometry<HitTestLocation> for ResidentClipGeometry<'_> {
     fn ContouredBorderReferenceBox(
         &self,
         geometry: GeometryBox,
-    ) -> paint::contoured_rect::ContouredRect {
+    ) -> paint_model::contoured_rect::ContouredRect {
         let owner = self.source.PaintIdentity();
         let outsets = owner.ReferenceBoxBorderBoxOutsets(geometry);
-        paint::contoured_rect::border::GeometryBoxReference(
+        paint_model::contoured_rect::border::GeometryBoxReference(
             self.source.Style(),
             owner.ClipPathBorderBox(),
             geometry,

@@ -9,7 +9,8 @@ use super::wheel_event_regions::{
     WheelEventRegion, WheelEventRegionAttachment, WheelEventRegionRect,
 };
 use dom::{persistent_document::DOMNodeType, Document};
-use paint::paint_engine::{PaintArtifact, PaintRect};
+use paint::paint_engine::PaintArtifact;
+use paint_model::PaintRect;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockingWheelEventRegions {
