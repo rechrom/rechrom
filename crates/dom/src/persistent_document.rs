@@ -1391,6 +1391,9 @@ pub struct PersistentDocument {
     pub(crate) custom_elements: crate::custom_elements::CustomElementRegistry,
     pub(super) sequential_focus_navigation_starting_point: Option<crate::range::DOMRangeHandle>,
     pub(crate) ranges: Vec<std::rc::Weak<std::cell::RefCell<crate::range::RangeData>>>,
+    // Document::node_iterators_ (document.h): the weak live NodeIterators.
+    pub(crate) node_iterators:
+        Vec<std::rc::Weak<std::cell::RefCell<crate::node_iterator::NodeIteratorData>>>,
     pub(crate) mutation_observers: crate::mutation_observers::MutationObservers,
     pub(crate) mutation_record_captures: crate::mutation_observers::MutationRecordCaptures,
     collection_membership_revision: u64,
@@ -1691,6 +1694,7 @@ impl PersistentDocument {
             unload_started: std::cell::Cell::new(false),
             custom_elements: Default::default(),
             ranges: Vec::new(),
+            node_iterators: Vec::new(),
             sequential_focus_navigation_starting_point: None,
             mutation_observers: Default::default(),
             mutation_record_captures: Default::default(),
@@ -3216,6 +3220,21 @@ impl PersistentDocument {
         }
         let body = self.CreateElement(DOMNamespace::kHTML, "body".into(), Vec::new());
         self.AppendChild(html, body);
+        root
+    }
+
+    /// An empty XMLDocument of `kind` (Blink dom_implementation.cc
+    /// DOMImplementation::createDocument: XMLDocument::CreateSVG /
+    /// CreateXHTML / XMLDocument, before its children are appended).
+    pub fn CreateXMLDocument(&mut self, kind: DOMDocumentType) -> usize {
+        let root = self.Allocate(
+            DOMNodeType::kDocument,
+            DOMNamespace::kNone,
+            "#document".into(),
+            String::new(),
+            Vec::new(),
+        );
+        self.document_types.insert(self.arena[root].id, kind);
         root
     }
 
@@ -6091,6 +6110,8 @@ impl PersistentDocument {
                 .map(|index| self.arena[parent].children[index]),
             self.arena[parent].children.get(position + 1).copied(),
         );
+        // Document::NodeWillBeRemoved: the NodeIterators, then the Ranges.
+        self.NodeIteratorNodeWillBeRemoved(child);
         self.RangeNodeWillBeRemoved(child);
         // Document::NodeWillBeRemoved notifies EventHandler after Range has
         // adjusted its boundaries and before RemoveBetween changes ancestry.

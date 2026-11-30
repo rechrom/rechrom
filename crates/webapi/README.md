@@ -763,6 +763,28 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   and `__navigationControllerRestore` members are gone. PopStateEvent.
   state's [CachedAttribute] is not cached by the binding (a script or
   History state keeps its identity; a deserialized one is new per read).
+- Wave B2 part 3 (dom, prepared, not routed): `webapi_dom/idl/` adds
+  Chromium's tree_walker, node_iterator, node_filter, mutation_observer
+  (+ _init), mutation_record, xml_serializer, dom_parser,
+  dom_implementation, selection, static_range (+ _init) and shadow_root
+  (+ _init) `.idl` files (headers name the adaptations). Without the
+  `webapi_dom` feature `b2-prepared` they only register (the facade's
+  brand checks ask `bindings::Implements`, which answers ShadowRoot);
+  with it build.rs binds them and compiles the natives: `traversal`
+  (TreeWalker / NodeIterator over the DOM-owned
+  `dom::DOMNodeIteratorHandle`, which Document::NodeWillBeRemoved moves;
+  the filter runs through `NodeFilterHost`), `mutation_observer_binding`
+  (over `DOMNativeMutationObservers`, which now delivers generated
+  observers natively through `ScriptMutationObserverHost`),
+  `dom_parsing` (XMLSerializer, DOMParser through `DOMParserHost`,
+  DOMImplementation with the DOM owner's new kCreateDocumentType /
+  kCreateXMLDocument mutations), `selection_binding` (over
+  `SelectionHost`), `static_range` and `shadow_root_binding` (ShadowRoot
+  and Element.attachShadow / shadowRoot on `NodeBinding`). Non-node
+  objects live in the facade's store through `wrappers::DOMWrapperStore`.
+  Routing turns the feature on, deletes the matching dom_webidl.js
+  classes (they would redeclare the generated ones in the bootstrap
+  scope) and the window_webidl.js Selection, and wires the hosts.
 - The facade routes the canvas and WebGL generated bindings (routed in
   phase B): `lib.rs` `DOMBootstrapSource` installs
   `webapi_canvas::bindings::BOOTSTRAP_SOURCE` at dom_webidl.js's

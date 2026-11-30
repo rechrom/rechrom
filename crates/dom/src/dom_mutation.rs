@@ -91,6 +91,15 @@ pub enum DOMMutationType {
     kInsertNodes,
     /// Node::normalize (node.cc): `target_node_id` is the node.
     kNormalize,
+    /// DOMImplementation::createDocumentType (dom_implementation.cc): the
+    /// document `target_node_id` allocates DocumentType `child_node_id`
+    /// with name `name`, publicId `value` and systemId `namespace_uri`.
+    kCreateDocumentType,
+    /// DOMImplementation::createDocument (dom_implementation.cc): a new
+    /// XMLDocument `child_node_id` (SVG / XHTML / XML by `namespace_uri`),
+    /// then DocumentType `source_node_id` (0: none) and the element
+    /// `qualified_name` in `namespace_uri` (None: none) appended to it.
+    kCreateXMLDocument,
 }
 
 /// One argument of the ParentNode / ChildNode insertion methods after its
@@ -207,13 +216,37 @@ pub(crate) fn ValidateDOMMutation(
         | DOMMutationType::kCreateElement
         | DOMMutationType::kCreateText
         | DOMMutationType::kCreateComment
-        | DOMMutationType::kCreateFragment => {
+        | DOMMutationType::kCreateFragment
+        | DOMMutationType::kCreateDocumentType => {
             if document.Node(target).Type() != DOMNodeType::kDocument
                 || mutation.child_node_id != document.NextNodeId()
             {
                 return Err(DOMException {
                     kind: DOMExceptionKind::InvalidArgument,
                     message: "invalid node allocation mutation",
+                });
+            }
+        }
+        DOMMutationType::kCreateXMLDocument => {
+            if document.Node(target).Type() != DOMNodeType::kDocument
+                || mutation.child_node_id != document.NextNodeId()
+            {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::InvalidArgument,
+                    message: "invalid node allocation mutation",
+                });
+            }
+            // The binding passes a DocumentType without a parent (a parented
+            // doctype would be moved by Blink's AppendChild).
+            if mutation.source_node_id != 0
+                && document.FindNodeById(mutation.source_node_id).is_none_or(|doctype| {
+                    document.Node(doctype).Type() != DOMNodeType::kDocumentType
+                        || document.Node(doctype).Parent().is_some()
+                })
+            {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::InvalidArgument,
+                    message: "invalid document type for createDocument",
                 });
             }
         }
@@ -656,6 +689,45 @@ pub fn TryApplyDOMMutations(
                     None
                 });
             }
+            // cpp: dom_implementation.cc DOMImplementation::createDocumentType
+            DOMMutationType::kCreateDocumentType => {
+                document.CreateDocumentType(
+                    mutation.name.clone(),
+                    mutation.value.clone(),
+                    mutation.namespace_uri.clone(),
+                );
+            }
+            // cpp: dom_implementation.cc DOMImplementation::createDocument
+            DOMMutationType::kCreateXMLDocument => {
+                const SVG: &str = "http://www.w3.org/2000/svg";
+                const XHTML: &str = "http://www.w3.org/1999/xhtml";
+                let kind = if mutation.namespace_uri == SVG {
+                    crate::persistent_document::DOMDocumentType::kSVG
+                } else {
+                    crate::persistent_document::DOMDocumentType::kXML
+                };
+                let created = document.CreateXMLDocument(kind);
+                debug_assert_eq!(document.Node(created).Id(), mutation.child_node_id);
+                if mutation.source_node_id != 0 {
+                    let doctype = document
+                        .FindNodeById(mutation.source_node_id)
+                        .expect("validated createDocument doctype");
+                    document.AppendChild(created, doctype);
+                    document.AdoptNode(doctype, created);
+                }
+                if let Some(name) = &mutation.qualified_name {
+                    let namespace = match mutation.namespace_uri.as_str() {
+                        SVG => DOMNamespace::kSVG,
+                        "http://www.w3.org/1998/Math/MathML" => DOMNamespace::kMathML,
+                        XHTML => DOMNamespace::kHTML,
+                        _ => DOMNamespace::kNone,
+                    };
+                    let element =
+                        document.CreateElementWithQualifiedName(namespace, name.clone(), Vec::new());
+                    document.AppendChild(created, element);
+                    document.AdoptNode(element, created);
+                }
+            }
             DOMMutationType::kCreateElement => {
                 // bool_value distinguishes Document::createElementNS from the
                 // ordinary HTML creation convenience when namespace is null.
@@ -1032,6 +1104,7 @@ pub fn TryApplyDOMMutations(
                 | DOMMutationType::kCreateText
                 | DOMMutationType::kCreateComment
                 | DOMMutationType::kCreateFragment
+                | DOMMutationType::kCreateDocumentType
         ) {
             let child = document
                 .FindNodeById(mutation.child_node_id)
@@ -1099,6 +1172,8 @@ pub fn DOMMutationTypeName(mutation_type: DOMMutationType) -> &'static str {
         DOMMutationType::kExitFullscreen => "exit-fullscreen",
         DOMMutationType::kAssignSlotNodes => "assign-slot-nodes",
         DOMMutationType::kNotifyInlineStyleUnchanged => "notify-inline-style-unchanged",
+        DOMMutationType::kCreateDocumentType => "create-document-type",
+        DOMMutationType::kCreateXMLDocument => "create-xml-document",
     }
 }
 

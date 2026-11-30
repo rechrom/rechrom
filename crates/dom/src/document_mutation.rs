@@ -159,6 +159,8 @@ pub fn ApplyDOMMutationInTurn(
     // validation/application before suppressing cross-engine work.
     let no_lifecycle_change = match mutation.mutation_type {
         DOMMutationType::kCreateDocument
+        | DOMMutationType::kCreateDocumentType
+        | DOMMutationType::kCreateXMLDocument
         | DOMMutationType::kCreateElement
         | DOMMutationType::kCreateText
         | DOMMutationType::kCreateComment

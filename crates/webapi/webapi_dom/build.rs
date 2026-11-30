@@ -1,6 +1,7 @@
-// Generate the WebIDL bindings of idl/*.idl (copied verbatim from Chromium
-// third_party/blink/renderer/core/dom at the pinned revision
-// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15) into $OUT_DIR/webidl.rs and
+// Generate the WebIDL bindings of idl/*.idl (copied from Chromium
+// third_party/blink/renderer/core/dom, core/xml and core/editing at the
+// pinned revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15; verbatim unless
+// the file's header names its adaptation) into $OUT_DIR/webidl.rs and
 // the bootstrap installation of the bound interfaces into
 // $OUT_DIR/webidl.js.
 //
@@ -14,7 +15,7 @@ use webidl_codegen::Binding;
 const PARENT_NODE_HOST: &[&str] = &["children", "querySelector", "querySelectorAll"];
 
 fn main() {
-    webidl_codegen::GenerateBindings(&[
+    let mut bindings = vec![
         Binding {
             interface: "Node",
             native: &[
@@ -150,5 +151,108 @@ fn main() {
             ],
             host: &["constructor", "cloneRange"],
         },
-    ]);
+    ];
+    // Wave B2, prepared, not routed (Cargo feature `b2-prepared`; see
+    // Cargo.toml). Without it the idl files are lowered for their
+    // registration entries only and the dom_webidl.js classes answer.
+    if std::env::var_os("CARGO_FEATURE_B2_PREPARED").is_some() {
+        for binding in &mut bindings {
+            match binding.interface {
+                // element.idl attachShadow / shadowRoot (OpenShadowRoot).
+                "Element" => binding.native = Extend(binding.native, &["attachShadow", "shadowRoot"]),
+                // document.idl: the facade creates these objects in its
+                // wrapper store (`traversal::CreateTreeWalker` /
+                // `CreateNodeIterator`, `dom_parsing::CreateDOMImplementation`).
+                "Document" => {
+                    binding.host = Extend(
+                        binding.host,
+                        &["createTreeWalker", "createNodeIterator", "implementation"],
+                    )
+                }
+                _ => {}
+            }
+        }
+        bindings.extend([
+            Binding {
+                interface: "TreeWalker",
+                native: &[
+                    "root", "whatToShow", "filter", "currentNode", "parentNode", "firstChild",
+                    "lastChild", "previousSibling", "nextSibling", "previousNode", "nextNode",
+                ],
+                host: &[],
+            },
+            Binding {
+                interface: "NodeIterator",
+                native: &[
+                    "root", "referenceNode", "pointerBeforeReferenceNode", "whatToShow",
+                    "filter", "nextNode", "previousNode", "detach",
+                ],
+                host: &[],
+            },
+            Binding {
+                interface: "MutationObserver",
+                native: &["constructor", "observe", "disconnect", "takeRecords"],
+                host: &[],
+            },
+            Binding {
+                interface: "MutationRecord",
+                native: &[
+                    "type", "target", "addedNodes", "removedNodes", "previousSibling",
+                    "nextSibling", "attributeName", "attributeNamespace", "oldValue",
+                ],
+                host: &[],
+            },
+            Binding {
+                interface: "XMLSerializer",
+                native: &["constructor", "serializeToString"],
+                host: &[],
+            },
+            Binding {
+                interface: "DOMParser",
+                native: &["constructor", "parseFromString"],
+                host: &[],
+            },
+            Binding {
+                interface: "DOMImplementation",
+                native: &["createDocumentType", "createDocument", "createHTMLDocument", "hasFeature"],
+                host: &[],
+            },
+            // getComposedRanges (GetComposedRangesOptions is not in idl/)
+            // and modify (FrameSelection::Modify) stay unbound.
+            Binding {
+                interface: "Selection",
+                native: &[
+                    "anchorNode", "anchorOffset", "focusNode", "focusOffset", "isCollapsed",
+                    "rangeCount", "type", "getRangeAt", "addRange", "removeRange",
+                    "removeAllRanges", "empty", "collapse", "setPosition", "collapseToStart",
+                    "collapseToEnd", "extend", "setBaseAndExtent", "selectAllChildren",
+                    "deleteFromDocument", "containsNode", "toString", "direction", "baseNode",
+                    "baseOffset", "extentNode", "extentOffset",
+                ],
+                host: &[],
+            },
+            Binding {
+                interface: "StaticRange",
+                native: &["constructor"],
+                host: &[],
+            },
+            // getHTML, setHTMLUnsafe and the streaming / positional HTML
+            // setters stay unbound.
+            Binding {
+                interface: "ShadowRoot",
+                native: &[
+                    "mode", "host", "innerHTML", "delegatesFocus", "slotAssignment",
+                    "serializable", "clonable", "referenceTarget",
+                ],
+                host: &[],
+            },
+        ]);
+    }
+    webidl_codegen::GenerateBindings(&bindings);
+}
+
+/// `list` followed by `extra`, for a build-script-lifetime binding list.
+#[allow(non_snake_case)]
+fn Extend(list: &'static [&'static str], extra: &[&'static str]) -> &'static [&'static str] {
+    Box::leak([list, extra].concat().into_boxed_slice())
 }

@@ -23,7 +23,7 @@ pub struct RangeBinding<'a> {
     pub(crate) ranges: &'a dyn Fn(u64) -> Option<DOMRangeHandle>,
 }
 
-fn Exception(error: DOMRangeError) -> IDLException {
+pub(crate) fn Exception(error: DOMRangeError) -> IDLException {
     let error = dom::error::DOMException::from(error);
     let name = match error.kind {
         dom::error::DOMExceptionKind::InvalidArgument => match error.message {
