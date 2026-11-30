@@ -118,6 +118,7 @@ members = [
     "crates/webapi/webapi_canvas",
     "crates/webapi/webapi_webgl",
     "crates/webapi/webapi_webgpu",
+    "crates/webapi/webapi_html",
     "crates/interaction/interaction_input",
     "crates/interaction/interaction_event_dispatch",
     "crates/interaction/interaction_editing",

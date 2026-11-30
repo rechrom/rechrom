@@ -26,6 +26,9 @@ webapi_window = { path = "../webapi_window" }
 # Trusted Types bindings (crates/webapi/README.md).
 webapi_fetch = { path = "../webapi_fetch" }
 webapi_dom = { path = "../webapi_dom" }
+# Blink core/html area: HTMLElement members, forms and constraint
+# validation, images, dialog / popover, CloseWatcher, FormData.
+webapi_html = { path = "../webapi_html" }
 dom = { path = "../../dom" }
 cssom = { path = "../../cssom" }
 css_parser = { path = "../../css_parser", features = ["tokenizer", "color_parser"] }

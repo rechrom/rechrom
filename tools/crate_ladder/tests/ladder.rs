@@ -280,7 +280,7 @@ const ENGINES: &[Engine] = &[
         // slices: `webapi_window` is core/frame, `webapi_events` core/dom/events
         // + core/events, `webapi_fetch` core/fetch + core/xmlhttprequest +
         // AbortSignal + the Navigation API + Trusted Types, `webapi_dom`
-        // core/dom, `webapi_canvas` core/html/canvas + modules/canvas over
+        // core/dom, `webapi_html` core/html, `webapi_canvas` core/html/canvas + modules/canvas over
         // `canvas`, `webapi_webgl` modules/webgl over `webgl`, and the empty
         // `webapi_webgpu` reserved for modules/webgpu) name the bindings
         // runtime, roots and the upstream engines below, never the facade or
@@ -294,6 +294,7 @@ const ENGINES: &[Engine] = &[
             "webapi_canvas",
             "webapi_webgl",
             "webapi_webgpu",
+            "webapi_html",
         ],
         uses: &[
             "dom",

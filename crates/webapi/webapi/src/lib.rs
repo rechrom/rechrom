@@ -155,4 +155,6 @@ mod tests {
     }
 }
 
-pub mod form_validation;
+// The UA constraint-validation pattern engine and validity bindings live in
+// the HTML area (Blink core/html/forms; `webapi_html::form_validation`).
+pub use webapi_html::form_validation;
