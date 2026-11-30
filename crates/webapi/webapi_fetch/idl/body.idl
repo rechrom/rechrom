@@ -1,0 +1,38 @@
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/fetch/body.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: bound natively on Request and Response by
+// webapi_fetch::body (prepared, not routed); the promises are created and
+// settled with the realm runtime in the call. Not bound (commented out):
+// formData() (no multipart / urlencoded body parser), the runtime-disabled
+// bytes() and textStream().
+// webidl_codegen: BodyInit is the fetch spec's union without its
+// ReadableStream member (the runtime-enabled upload streaming is off and
+// there is no ReadableStream). Blink spells the RequestInit member and the
+// Response constructor argument `any` and extracts it with V8 type tests
+// (request.cc ExtractBody); here the wrapper converts the union.
+
+// https://fetch.spec.whatwg.org/#bodyinit
+typedef XMLHttpRequestBodyInit BodyInit;
+
+// https://fetch.spec.whatwg.org/#body
+
+[
+    ActiveScriptWrappable
+] interface mixin Body {
+    readonly attribute boolean bodyUsed;
+    [CallWith=ScriptState, NewObject, RaisesException] Promise<ArrayBuffer> arrayBuffer();
+    [CallWith=ScriptState, NewObject, RaisesException] Promise<Blob> blob();
+    // [RuntimeEnabled=FetchBodyBytes, CallWith=ScriptState, NewObject, RaisesException] Promise<Uint8Array> bytes();
+    // [CallWith=ScriptState, NewObject, RaisesException] Promise<FormData> formData();
+    [CallWith=ScriptState, NewObject, RaisesException] Promise<any> json();
+    [CallWith=ScriptState, NewObject, RaisesException] Promise<USVString> text();
+    // [RuntimeEnabled=TextStreamMethod, CallWith=ScriptState, RaisesException] ReadableStream textStream();
+
+    // body attribute is defined in sub-interfaces, because the IDL processor
+    // cannot deal with attribute inheritance with runtime enabled flag.
+    // [RuntimeEnabled=ExperimentalStream] readonly attribute ReadableByteStream body;
+};

@@ -18,6 +18,9 @@
 //!   `NavigatorImpl`, `PluginArrayImpl`, `MimeTypeArrayImpl`, `ScreenImpl`).
 //! - `viewport`: inner/outer size, devicePixelRatio, media preferences and
 //!   matchMedia.
+//! - `media_query_list`: MediaQueryList (the generated
+//!   `MediaQueryListImpl`) and the Window's MediaQueryMatcher (prepared,
+//!   not routed: the bootstrap MediaQueryList class still answers script).
 //! - `viewport_scroll`: CSSOM View's Window scroll conversion.
 //! - `timers`: DOMTimer (setTimeout / setInterval).
 //! - `scripted_animation`: ScriptedAnimationController and its
@@ -37,6 +40,7 @@ pub mod doors;
 pub mod history;
 mod idl;
 pub mod location;
+pub mod media_query_list;
 pub mod navigator;
 pub mod performance;
 pub mod scripted_animation;

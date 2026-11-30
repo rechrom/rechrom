@@ -239,9 +239,11 @@ impl Emitter<'_> {
             let op_q = Quote(op_name);
             // A static operation has no platform object receiver: it crosses
             // as `__idlStatic` with its interface and name (Blink installs
-            // it on the interface object's template).
+            // it on the interface object's template); `static <name>` when a
+            // regular operation shares the name (`Emitter::DispatchKey`).
             let callee = if is_static {
-                format!("globalThis, '__idlStatic', {q}, {op_q}")
+                let key = Self::DispatchKey(&operations, op_name, true);
+                format!("globalThis, '__idlStatic', {q}, {}", Quote(&key))
             } else if is_global {
                 format!("globalThis, {op_q}")
             } else {
@@ -435,12 +437,23 @@ impl Emitter<'_> {
     /// overload's arguments.
     fn ArgumentsJS(&self, o: &Operation, site: &Site<'_>) -> (String, String) {
         let mut statements = String::new();
-        let mut wire = String::new();
+        // The fixed-width values in argument order, then the dynamic-width
+        // argument's (`Emitter::WireOrder`); the conversions still run in
+        // argument order.
+        let mut fixed = String::new();
+        let mut dynamic = String::new();
         for (index, argument) in o.args.iter().enumerate() {
             let a = format!("a{index}");
             let c = format!("c{index}");
             let prefix = format!("{}parameter {}", site.Prefix(), index + 1);
-            match self.WireAt(&o.args, index) {
+            let at = self.WireAt(&o.args, index);
+            let mut tail_piece: Option<String> = None;
+            let wire = if self.IsDynamic(&at) && !matches!(at, Wire::Dictionary(..)) {
+                &mut dynamic
+            } else {
+                &mut fixed
+            };
+            match at {
                 Wire::Sequence => {
                     let item = match self.Unalias(&argument.ty.ty) {
                         IdlType::Sequence(item) | IdlType::FrozenArray(item) => item,
@@ -463,10 +476,12 @@ impl Emitter<'_> {
                     let _ = write!(wire, ", ...{c}");
                 }
                 Wire::Dictionary(dictionary, members) => {
-                    let slots = self.DictionaryJS(&dictionary, &members, &a, &c, &prefix, site, &mut statements);
+                    let mut tail = None;
+                    let slots = self.DictionaryJS(&dictionary, &members, &a, &c, &prefix, site, &mut statements, Some(&mut tail));
                     for slot in slots {
                         let _ = write!(wire, ", {slot}");
                     }
+                    tail_piece = tail;
                 }
                 Wire::UnionDictionary(dictionary, members) => {
                     let _ = writeln!(statements, "    let {c}_is, {c}_v;");
@@ -493,7 +508,7 @@ impl Emitter<'_> {
                     let mut dictionary_statements = String::new();
                     let d = format!("{a}_d");
                     let _ = writeln!(dictionary_statements, "    const {d} = {a};");
-                    let slots = self.DictionaryJS(&dictionary, &members, &d, &format!("{c}_d"), &prefix, site, &mut dictionary_statements);
+                    let slots = self.DictionaryJS(&dictionary, &members, &d, &format!("{c}_d"), &prefix, site, &mut dictionary_statements, None);
                     for (name, slot) in names.iter().zip(&slots) {
                         let _ = writeln!(dictionary_statements, "    {name} = {slot};");
                     }
@@ -532,8 +547,11 @@ impl Emitter<'_> {
                     let _ = write!(wire, ", {c}");
                 }
             }
+            if let Some(tail) = tail_piece {
+                let _ = write!(dynamic, ", ...{tail}");
+            }
         }
-        (statements, wire)
+        (statements, fixed + &dynamic)
     }
 
     /// Read and convert a dictionary's members from `value` in member
@@ -548,10 +566,15 @@ impl Emitter<'_> {
         prefix: &str,
         site: &Site<'_>,
         out: &mut String,
+        mut tail: Option<&mut Option<String>>,
     ) -> Vec<String> {
         let Kind::Dictionary(d) = self.model.Lookup(dictionary) else {
             unreachable!()
         };
+        // The structured member (`Emitter::DictionaryTail`) of a dictionary
+        // argument: its slot is `true` when present and its tagged form goes
+        // to the end of the wire.
+        let tail_member = if tail.is_some() { self.DictionaryTail(dictionary) } else { None };
         let all = self.DictionaryMembers(d);
         let value = if d.permissive {
             // [PermissiveDictionaryConversion] (Blink bind_gen): a value that
@@ -585,6 +608,19 @@ impl Emitter<'_> {
                 );
             }
             let member_prefix = format!("{prefix}: The '{name}' member of '{dictionary}'");
+            if tail_member.as_deref() == Some(name.as_str()) {
+                let converter = self.StructuredJS(&member.ty.ty, &member.ext, &member_prefix, site);
+                let tagged = format!("{c}_t");
+                let _ = writeln!(
+                    out,
+                    "    const {tagged} = [];\n    if ({raw} !== undefined) ({converter})({raw}, {tagged});\n    const {slot} = {raw} === undefined ? undefined : true;"
+                );
+                if let Some(tail) = tail.as_deref_mut() {
+                    *tail = Some(tagged);
+                }
+                slots.push(slot);
+                continue;
+            }
             let (inner, converted) = self.ConvertJS(&member.ty.ty, &member.ext, &raw, &member_prefix, site);
             if inner.is_empty() {
                 let _ = writeln!(out, "    const {slot} = {raw} === undefined ? undefined : {converted};");
@@ -781,10 +817,20 @@ impl Emitter<'_> {
                 let mut members = Vec::new();
                 let nullable = self.UnionMembers(ty, &mut members);
                 let mut checks = Vec::new();
+                // Web IDL 3.2.24 steps 4-5: an object with [[ArrayBufferData]]
+                // or [[ViewedArrayBuffer]] converts to the union's buffer
+                // member, after its interface members (BodyInit's BufferSource).
+                let mut buffers = Vec::new();
+                let mut interfaces = Vec::new();
                 for member in &members {
                     match member {
+                        // Another area's interface (Element.innerHTML's
+                        // TrustedHTML) still converts by its other members.
                         IdlType::Named(n) if matches!(self.model.Lookup(n), Kind::Interface(_)) => {
-                            checks.push(format!("hasInterface({value}, {})", Quote(n)));
+                            interfaces.push(format!("hasInterface({value}, {})", Quote(n)));
+                        }
+                        IdlType::Buffer(name) if *name != "Error" => {
+                            buffers.push(format!("idlIsBufferSource({value}, {})", Quote(name)));
                         }
                         IdlType::Named(n) if matches!(self.model.Lookup(n), Kind::Callback) => {
                             checks.push(if self.model.CallbackInterfaceOperation(n).is_some() {
@@ -802,6 +848,17 @@ impl Emitter<'_> {
                 let mut expression = self.PrimitiveUnionJS(&members, value, prefix);
                 if !checks.is_empty() {
                     expression = format!("(({}) ? {value} : {expression})", checks.join(" || "));
+                }
+                // The bytes cross as a copied ArrayBuffer (`HostValue::Bytes`),
+                // as an argument of a buffer type does.
+                if !buffers.is_empty() {
+                    expression = format!(
+                        "(({}) ? idlBufferSource({value}, 'BufferSource', '') : {expression})",
+                        buffers.join(" || ")
+                    );
+                }
+                if !interfaces.is_empty() {
+                    expression = format!("(({}) ? {value} : {expression})", interfaces.join(" || "));
                 }
                 if nullable {
                     expression = format!("({value} == null ? null : {expression})");

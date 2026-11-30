@@ -79,6 +79,15 @@ fn main() {
             ],
             host: &[],
         },
+        // Prepared, not routed (`media_query_list`): the window_webidl.js
+        // MediaQueryList class still replaces the interface object.
+        // addListener / removeListener are answered by the facade's
+        // EventTarget listener records; onchange is not bound.
+        Binding {
+            interface: "MediaQueryList",
+            native: &["media", "matches"],
+            host: &["addListener", "removeListener"],
+        },
         Binding {
             interface: "Screen",
             native: &[

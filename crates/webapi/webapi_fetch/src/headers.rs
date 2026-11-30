@@ -2,9 +2,10 @@
 //! Chromium core/fetch/headers.cc and fetch_header_list.cc: the header
 //! list, its validation, combination and the sort-and-combine iteration.
 //!
-//! Request and Response are still bootstrap script (their Body mixin reads
-//! script Blob / FormData values), so every Headers object they create is a
-//! script-constructed one: its guard is "none" (headers.cc kNoneGuard).
+//! Every Headers object has the guard "none" (headers.cc kNoneGuard): the
+//! request, request-no-cors, response and immutable guards are not
+//! translated, so the native Request / Response (prepared, not routed)
+//! share this owner with that guard.
 
 use crate::idl::HeadersImpl;
 use crate::wrapper_store::FetchBindingsHost;
@@ -47,6 +48,21 @@ impl FetchHeaderList {
     }
     pub fn Append(&mut self, name: &str, value: &str) {
         self.list.push((name.to_owned(), value.to_owned()));
+    }
+    /// The header list in insertion order (the request a fetch() sends).
+    pub fn List(&self) -> &[(String, String)] {
+        &self.list
+    }
+    /// FetchHeaderList::ClearList.
+    pub fn ClearList(&mut self) {
+        self.list.clear();
+    }
+    /// FetchHeaderList::ExtractMIMEType (fetch_header_list.cc:59-69): the
+    /// combined Content-Type value, ASCII lowercase, or the empty string.
+    pub fn ExtractMIMEType(&self) -> String {
+        self.Get("content-type")
+            .map(|value| value.to_ascii_lowercase())
+            .unwrap_or_default()
     }
     /// FetchHeaderList::Set: the first match takes the value, the others
     /// are removed; no match appends.
@@ -117,6 +133,54 @@ impl FetchHeaderList {
 /// Headers (headers.h): its header list. Its guard is always "none".
 pub struct Headers {
     pub header_list: RefCell<FetchHeaderList>,
+}
+
+impl Headers {
+    /// Headers::Create with an empty list.
+    pub fn Create() -> std::rc::Rc<Self> {
+        std::rc::Rc::new(Self {
+            header_list: RefCell::new(FetchHeaderList::default()),
+        })
+    }
+    /// Headers::Create(FetchHeaderList*) over a copy of `list`
+    /// (FetchHeaderList::Clone): Request / Response clone and the copy of
+    /// an input Request's headers.
+    pub fn CreateWithList(list: &FetchHeaderList) -> std::rc::Rc<Self> {
+        std::rc::Rc::new(Self {
+            header_list: RefCell::new(FetchHeaderList {
+                list: list.list.clone(),
+            }),
+        })
+    }
+    /// Headers::FillWith (headers.cc:333-370): the converted HeadersInit,
+    /// a sequence of name/value pairs or a record.
+    pub fn FillWith(&self, init: Option<HostValue>) -> IDLResult<()> {
+        match init {
+            Some(HostValue::Array(pairs)) => {
+                for pair in pairs {
+                    let HostValue::Array(pair) = pair else {
+                        return Err(Invalid("Invalid value"));
+                    };
+                    let [name, value] = pair.as_slice() else {
+                        return Err(Invalid("Invalid value"));
+                    };
+                    HeadersBinding::AppendTo(self, &ByteString(name)?, &ByteString(value)?)?;
+                }
+            }
+            Some(HostValue::Record(entries)) => {
+                for (name, value) in entries {
+                    HeadersBinding::AppendTo(self, &name, &ByteString(&value)?)?;
+                }
+            }
+            Some(HostValue::Undefined(_)) | None => {}
+            Some(_) => return Err(Invalid("Invalid value")),
+        }
+        Ok(())
+    }
+    /// Headers::append (headers.cc:75-140) for the none guard.
+    pub fn Append(&self, name: &str, value: &str) -> IDLResult<()> {
+        HeadersBinding::AppendTo(self, name, value)
+    }
 }
 
 impl ScriptNativeObject for Headers {
@@ -195,29 +259,8 @@ impl HeadersImpl for HeadersBinding<'_> {
     /// Headers::Create + FillWith (headers.cc:52-62, 333-370): a sequence
     /// of name/value pairs, or a record.
     fn Constructor(&mut self, init: Option<HostValue>) -> IDLResult<HostObjectRef> {
-        let headers = std::rc::Rc::new(Headers {
-            header_list: RefCell::new(FetchHeaderList::default()),
-        });
-        match init {
-            Some(HostValue::Array(pairs)) => {
-                for pair in pairs {
-                    let HostValue::Array(pair) = pair else {
-                        return Err(Invalid("Invalid value"));
-                    };
-                    let [name, value] = pair.as_slice() else {
-                        return Err(Invalid("Invalid value"));
-                    };
-                    Self::AppendTo(&headers, &ByteString(name)?, &ByteString(value)?)?;
-                }
-            }
-            Some(HostValue::Record(entries)) => {
-                for (name, value) in entries {
-                    Self::AppendTo(&headers, &name, &ByteString(&value)?)?;
-                }
-            }
-            Some(HostValue::Undefined(_)) | None => {}
-            Some(_) => return Err(Invalid("Invalid value")),
-        }
+        let headers = Headers::Create();
+        headers.FillWith(init)?;
         let id = self.store.Allocate();
         self.store.StoreAt(id, headers);
         Ok(HostObjectRef { id })

@@ -1,0 +1,18 @@
+// Copyright 2016 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/fileapi/url_file_api.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: both static operations are bound natively by
+// webapi_fetch::url over the Window's PublicURLManager (prepared, not
+// routed).
+
+// https://w3c.github.io/FileAPI/#creating-revoking
+[
+    ImplementedAs=URLFileAPI,
+    Exposed=(Window,DedicatedWorker,SharedWorker)
+] partial interface URL {
+    [CallWith=ScriptState, RaisesException] static DOMString createObjectURL(Blob blob);
+    [CallWith=ScriptState] static undefined revokeObjectURL(DOMString url);
+};
