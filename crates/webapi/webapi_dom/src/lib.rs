@@ -1,7 +1,8 @@
 //! WebAPI DOM area (Blink third_party/blink/renderer/core/dom): the native
 //! implementations behind the Node, Element, Document, NodeList /
-//! HTMLCollection, markup serialization, DOMException and MutationObserver
-//! interfaces. The facade (`webapi::dom_bindings::DOMJavaScriptBindings`)
+//! HTMLCollection, markup serialization, DOMException, MutationObserver
+//! and Range interfaces, and the DOM setters and methods (`operations`).
+//! The facade (`webapi::dom_bindings::DOMJavaScriptBindings`)
 //! keeps the host-call dispatch entry points and calls into this package;
 //! the Page callbacks it needs are the typed doors in `doors`.
 //!

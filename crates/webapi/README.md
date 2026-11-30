@@ -130,17 +130,32 @@ crates/webapi/
   membership and its arena-revision cache (`collections`), markup
   serialization for innerHTML / outerHTML (`serialization`), the DOM
   exception-kind mapping (`dom_exception`), Element geometry and used
-  metrics (`geometry`) and MutationObserverAgentData
-  (`mutation_observers`, `DOMNativeMutationObservers`). Its Page callbacks
+  metrics (`geometry`), MutationObserverAgentData
+  (`mutation_observers`, `DOMNativeMutationObservers`), the Node / Element
+  / Document / ShadowRoot setters and methods (`operations` dispatching
+  into `node`, `element`, `document`: textContent / data / nodeValue /
+  innerHTML / id / className setters, cloneNode, appendChild /
+  insertBefore / removeChild, contains, isEqualNode, the getAttribute /
+  setAttribute family, attachShadow, importNode, the create* factories,
+  getElementById), the NamedNodeMap Attr records
+  (`element::AttrRecords`) and the Range operations (`range`). An
+  operation answers with the one `DOMMutation` to apply and its result;
+  the facade releases its document borrow and `operations::Run` hands the
+  mutation to the facade's emitter (Page applies it through
+  `dom::document_mutation::ApplyDOMMutationInTurn`). TreeWalker /
+  NodeIterator, DOMTokenList, replaceChild and toggleAttribute are
+  bootstrap WebIDL script over these natives. Its Page callbacks
   are the geometry/style doors in `doors` (UpdateStyleForNode,
   ReadElementGeometry, ReadUsedMetric, WriteElementScroll: Page runs
   UpdateStyleAndLayoutForNode and answers with foundation values), which
   `DOMBindingsHost` carries. It depends on `webapi_bindings`,
-  `javascript`, `dom` and `foundation`. The facade keeps the host-call
-  dispatch (`DOMJavaScriptBindings::get` / `set` / `call`), collection
-  wrapper ids and the live-collection table, the selector-query snapshot
-  (Style's selector service), DOM mutation setters and methods, Range /
-  Selection wrappers (interaction's ScriptNativeObject), activeElement and
+  `javascript`, `dom`, `foundation` and `browser_tracing`. The facade
+  keeps the host-call dispatch (`DOMJavaScriptBindings::get` / `set` /
+  `call`) and the mutation emitter, collection and Attr record wrapper ids
+  and the live-collection table, the selector-query entry glue over the
+  CSS area's selector queries, the Range wrapper and the Selection host
+  (interaction's ScriptNativeObject and FrameSelection), Document.hasFocus
+  (its focus door), the slot and custom-element glue, activeElement and
   currentScript, and roots MutationRecord nodes in its host graph through
   `webapi_dom::mutation_observers::HostObjectRooting`.
 - `webapi_canvas` (wave R2): the script face of Blink core/html/canvas and
