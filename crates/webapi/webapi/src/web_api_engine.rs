@@ -1,4 +1,11 @@
-//! Document-scoped Web API state and its typed Page boundary.
+//! `WebApiEngine`: the WebAPI facade object (crates/webapi/README.md).
+//!
+//! Document-scoped Web API state and its typed Page boundary. The engine owns
+//! the document's host-binding objects and is the only WebAPI object Page
+//! hands to the JavaScript runtime: its Window bindings are the realm global
+//! host (`RealmGlobalHost`) and its DOM bindings are the host-object
+//! namespace host (`BindInitialHostObjectNamespace`). Both keep their
+//! existing identity; the engine wraps them, it does not re-dispatch calls.
 //!
 //! JavaScript host calls remain synchronous inside the DOM and Window binding
 //! implementations. Observable work for other engines is emitted as effects;
@@ -12,7 +19,9 @@ use crate::{
 use dom::{dom_mutation::DOMMutation, DOM};
 use foundation::begin_frame::BeginFrameSource;
 use javascript::{
-    javascript_runtime::{JavaScriptException, JavaScriptRealm, JavaScriptRuntime},
+    javascript_runtime::{
+        JavaScriptException, JavaScriptHostBindings, JavaScriptRealm, JavaScriptRuntime,
+    },
     script_engine::ScriptSource,
 };
 use std::{cell::RefCell, rc::Rc, sync::Arc, time::Instant};
@@ -214,6 +223,12 @@ impl WebApiEngine {
 
     pub fn WindowBindings(&self) -> &Rc<RefCell<WindowJavaScriptBindings>> {
         &self.window
+    }
+
+    /// The host the runtime installs as a realm's global object: the Window
+    /// bindings, with their existing identity.
+    pub fn RealmGlobalHost(&self) -> Rc<RefCell<dyn JavaScriptHostBindings>> {
+        self.window.clone()
     }
 
     pub fn BindRuntime(&self, realm: &JavaScriptRealm) {

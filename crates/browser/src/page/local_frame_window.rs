@@ -5,8 +5,7 @@ use super::local_frame::{LocalFrame, LocalFrameDomain, LocalFrameRuntime};
 use super::local_frame_navigation::LocalFrameScriptFactory;
 use super::*;
 use javascript::javascript_runtime::{
-    HostResult, HostValue, JavaScriptExceptionKind, JavaScriptHostBindings,
-    JavaScriptNativeFunction,
+    HostResult, HostValue, JavaScriptExceptionKind, JavaScriptNativeFunction,
 };
 use javascript::script_engine::{ScriptExecutor, ScriptExecutorHandle};
 use webapi::dom_bindings::{FrameProperty, FramePropertyGetter};
@@ -350,7 +349,7 @@ impl LocalFrameScriptFactory {
         let realm = {
             let mut script = script.borrow_mut();
             let parent = script.Realm().clone();
-            let global: Rc<RefCell<dyn JavaScriptHostBindings>> = web_api.WindowBindings().clone();
+            let global = web_api.RealmGlobalHost();
             let realm = script
                 .RuntimeMut()
                 .CreateChildRealm(&parent, global)
@@ -439,7 +438,7 @@ impl LocalFrameScriptFactory {
         host: &mut dyn JavaScriptHostRuntime,
     ) -> Result<Rc<LocalFrameWindow>, JavaScriptException> {
         let web_api = self.PrepareWindow(frame, &runtime, None);
-        let realm = host.CreateChildRealm(web_api.WindowBindings().clone())?;
+        let realm = host.CreateChildRealm(web_api.RealmGlobalHost())?;
         let mut outcome = Ok(());
         host.WithRealm(&realm, &mut |host| {
             outcome = (|| {
