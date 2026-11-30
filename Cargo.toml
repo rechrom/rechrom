@@ -111,6 +111,8 @@ members = [
     "crates/javascript",
     "crates/webapi/webapi",
     "crates/webapi/webapi_bindings",
+    "crates/webapi/webapi_events",
+    "crates/webapi/webapi_window",
     "crates/webapi/webapi_fetch",
     "crates/interaction/interaction_input",
     "crates/interaction/interaction_event_dispatch",

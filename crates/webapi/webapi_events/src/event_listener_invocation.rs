@@ -1,12 +1,20 @@
-//! Live QuickJS binding ports for JSBasedEventListener's source lifecycle.
-use super::*;
+//! Live QuickJS binding ports for JSBasedEventListener's source lifecycle
+//! (moved from crates/webapi/webapi/src/dom_bindings/event_listener_invocation.rs).
+//! Chromium bindings/core/v8/js_based_event_listener.cc.
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::event_listeners::Listener;
 use interaction::dispatch::{
     bindings::js_based_event_listener::{
         self as source, CurrentEventScope, JSListenerInvocation, ScriptState,
     },
     core::dom::events::event::{DOMWrapperWorld, EventRef},
 };
-use javascript::javascript_runtime::JavaScriptCallbackContext;
+use javascript::javascript_runtime::{
+    HostValue, JavaScriptCallbackContext, JavaScriptExceptionKind, JavaScriptFunction,
+    JavaScriptHostRuntime,
+};
 
 struct World(i32);
 impl DOMWrapperWorld for World {
@@ -26,7 +34,7 @@ impl Drop for RestoreCurrentEvent {
     }
 }
 
-pub(super) struct Invocation<'a, 'runtime> {
+pub struct Invocation<'a, 'runtime> {
     pub listener: &'a Listener,
     pub callback: &'a JavaScriptFunction,
     pub runtime: &'a RefCell<&'runtime mut dyn JavaScriptHostRuntime>,
@@ -45,7 +53,7 @@ impl Invocation<'_, '_> {
         let error = runtime.NewError(JavaScriptExceptionKind::kRuntimeError, message);
         (self.report_error.borrow_mut())(&mut **runtime, &error);
     }
-    pub(super) fn Invoke(&self, event: &EventRef) {
+    pub fn Invoke(&self, event: &EventRef) {
         source::Invoke(self, event);
     }
 }

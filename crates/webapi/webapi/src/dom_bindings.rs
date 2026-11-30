@@ -29,10 +29,14 @@ mod services;
 mod text_control_selection;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod abort_signals;
-mod event_listener_invocation;
 mod event_listeners;
-use event_listeners::{Listener, ListenerTargets};
+use event_listeners::{Listener, ListenerCallback, ListenerTargets};
 use interaction::core::frame::event_handler_registry::EventHandlerRegistryTargets;
+/// JSBasedEventListener invocation (crate `webapi_events`).
+use webapi_events::event_listener_invocation;
+/// Read-only access to the original Document's live listener registrations
+/// (crate `webapi_events`).
+pub use webapi_events::event_listeners::DOMEventListenerInterest;
 /// The listener-invocation vocabulary `DOMJavaScriptBindings::DispatchEventListeners`
 /// takes. Script loading runs a document lifecycle step's listeners through
 /// these bindings (Blink: ScriptLoader::DispatchLoadEvent,
@@ -116,139 +120,6 @@ struct CollectionIterator {
     index: usize,
     done: bool,
 }
-#[derive(Clone)]
-enum ListenerCallback {
-    // Window/global targets live for the realm. Native DOM targets instead
-    // own their callback through the engine-traced owner cell.
-    Rooted(JavaScriptFunction),
-    Traced(javascript::javascript_runtime::WeakJavaScriptFunction),
-}
-impl ListenerCallback {
-    fn Resolve(&self) -> Option<JavaScriptFunction> {
-        match self {
-            Self::Rooted(callback) => Some(callback.clone()),
-            Self::Traced(callback) => callback.Upgrade(),
-        }
-    }
-    fn Matches(&self, callback: &JavaScriptFunction) -> bool {
-        self.Resolve().as_ref() == Some(callback)
-    }
-}
-/// Read-only access to the original Document's live listener registrations.
-/// Retaining this port does not borrow the JavaScript bindings across dispatch
-/// or freeze registrations before synchronous listener reentry.
-#[derive(Clone)]
-pub struct DOMEventListenerInterest {
-    document: dom::persistent_document::DOMOwnerHandle,
-    listeners: ListenerTargets,
-    registry: Rc<EventHandlerRegistryTargets>,
-}
-
-impl DOMEventListenerInterest {
-    /// Frame-wide source EventHandlerRegistry fact, updated by registration.
-    /// This query is constant time and never inspects DOM or listener vectors.
-    pub fn HasPointerRawUpdateEventHandlers(&self) -> bool {
-        self.registry.HasPointerRawUpdateEventHandlers()
-    }
-    pub fn DocumentIdentity(&self) -> dom::persistent_document::DOMOwnerHandle {
-        self.document
-    }
-
-    // Chromium: core/dom/events/event_target.h:414-419;
-    // core/dom/events/event_listener_map.cc:56-62.
-    pub fn HasEventListeners(
-        &self,
-        document: dom::persistent_document::DOMOwnerHandle,
-        target: HostObjectId,
-        event_type: &str,
-    ) -> bool {
-        document == self.document
-            && self
-                .listeners
-                .borrow()
-                .get(&target)
-                .is_some_and(|target| target.HasEventListenersForType(event_type))
-    }
-
-    // Chromium: core/dom/events/event_target.h:432-438;
-    // core/dom/events/event_listener_map.cc:64-76.
-    pub fn HasCapturingEventListeners(
-        &self,
-        document: dom::persistent_document::DOMOwnerHandle,
-        target: HostObjectId,
-        event_type: &str,
-    ) -> bool {
-        document == self.document
-            && self
-                .listeners
-                .borrow()
-                .get(&target)
-                .is_some_and(|target| target.HasCapturingEventListeners(event_type))
-    }
-}
-
-impl interaction::event::EventListenerInterest for DOMEventListenerInterest {
-    fn HasPointerEventHandlers(&self) -> bool {
-        self.registry.HasPointerEventHandlers()
-    }
-    fn HasPointerRawUpdateEventHandlers(&self) -> bool {
-        self.registry.HasPointerRawUpdateEventHandlers()
-    }
-    fn HasTouchEventHandlers(&self) -> bool {
-        self.registry.HasTouchEventHandlers()
-    }
-    fn HasBlockingTouchHandler(
-        &self,
-        document: dom::persistent_document::DOMOwnerHandle,
-        target_node_id: u64,
-    ) -> bool {
-        document == self.document
-            && self
-                .listeners
-                .borrow()
-                .get(&target_node_id)
-                .is_some_and(|target| {
-                    self.registry
-                        .HasBlockingTouchHandler(&target.AsEventTargetRef())
-                })
-    }
-    fn HasAttributeEventListener(
-        &self,
-        document: dom::persistent_document::DOMOwnerHandle,
-        target_node_id: u64,
-        event_type: &str,
-    ) -> bool {
-        document == self.document
-            && self
-                .listeners
-                .borrow()
-                .get(&target_node_id)
-                .is_some_and(|target| target.GetAttributeEventListener(event_type).is_some())
-    }
-    fn HasEventListeners(
-        &self,
-        document: dom::persistent_document::DOMOwnerHandle,
-        target_node_id: u64,
-        event_type: &str,
-    ) -> bool {
-        DOMEventListenerInterest::HasEventListeners(self, document, target_node_id, event_type)
-    }
-
-    fn HasCapturingEventListeners(
-        &self,
-        document: dom::persistent_document::DOMOwnerHandle,
-        target_node_id: u64,
-        event_type: &str,
-    ) -> bool {
-        DOMEventListenerInterest::HasCapturingEventListeners(
-            self,
-            document,
-            target_node_id,
-            event_type,
-        )
-    }
-}
-
 // Scoped ownership adapter for source DOMBindingsHost::change_focus.
 pub type FocusChangeHandler = Rc<dyn Fn(HostObjectId, bool, &mut dyn JavaScriptHostRuntime)>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -353,11 +224,11 @@ impl DOMJavaScriptBindings {
         self.native_abort.BindScheduler(scheduler);
     }
     pub fn EventListenerInterest(&self) -> DOMEventListenerInterest {
-        DOMEventListenerInterest {
-            document: self.document.borrow().GetDocument().RootHandle(),
-            listeners: self.listeners.clone(),
-            registry: self.event_handler_registry.clone(),
-        }
+        DOMEventListenerInterest::new(
+            self.document.borrow().GetDocument().RootHandle(),
+            self.listeners.clone(),
+            self.event_handler_registry.clone(),
+        )
     }
 
     /// Document's original SelectorQuery cache, shared with native consumers.

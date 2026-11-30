@@ -276,11 +276,13 @@ const ENGINES: &[Engine] = &[
         //
         // crates/webapi/README.md. `webapi_bindings` (Blink bindings/core/v8
         // helpers) names no engine besides `javascript`
-        // (`webapi_bindings_names_no_engine`).
-        // `webapi_fetch` is the fetch area (fetch, XHR, AbortSignal,
-        // Navigation API, Trusted Types); areas never name each other
-        // (`webapi_fetch_names_no_other_area`).
-        internals: &["webapi_bindings", "webapi_fetch"],
+        // (`webapi_bindings_names_no_engine`). Area packages (Blink module
+        // slices: `webapi_window` is core/frame, `webapi_events` core/dom/events
+        // + core/events, `webapi_fetch` core/fetch + core/xmlhttprequest +
+        // AbortSignal + the Navigation API + Trusted Types) name the bindings
+        // runtime, roots and the upstream engines below, never the facade or
+        // another area (`webapi_areas_never_name_areas`).
+        internals: &["webapi_bindings", "webapi_window", "webapi_events", "webapi_fetch"],
         uses: &[
             "dom",
             "cssom",
@@ -679,20 +681,25 @@ fn webapi_bindings_names_no_engine() {
     assert!(engines.is_empty(), "webapi_bindings names engine crates: {engines:?}");
 }
 
-/// The fetch area (`webapi_fetch`) names `webapi_bindings`, roots and its
-/// upstream engines, never the `webapi` facade or another `webapi_*` area
-/// (crates/webapi/README.md "Areas never call areas").
+/// WebAPI area packages (`webapi_<area>` other than `webapi_bindings`) are
+/// vertical slices by Blink module: each names `webapi_bindings`, roots and
+/// its upstream engines, never the `webapi` facade or another area. Shared
+/// needs move to `webapi_bindings` or a value root; cross-area wiring
+/// happens in the facade (crates/webapi/README.md).
 #[test]
-fn webapi_fetch_names_no_other_area() {
+fn webapi_areas_never_name_areas() {
     let graph = graph();
-    let deps = graph.get("webapi_fetch").expect("webapi_fetch is a workspace crate");
-    let areas: Vec<_> = deps
-        .iter()
-        .filter(|dep| {
-            dep.as_str() == "webapi"
-                || (dep.starts_with("webapi_") && dep.as_str() != "webapi_bindings")
-        })
-        .cloned()
-        .collect();
-    assert!(areas.is_empty(), "webapi_fetch names WebAPI areas: {areas:?}");
+    let is_area = |name: &str| name.starts_with("webapi_") && name != "webapi_bindings";
+    let mut violations = Vec::new();
+    for (from, deps) in &graph {
+        if !is_area(from) {
+            continue;
+        }
+        for to in deps {
+            if to == "webapi" || is_area(to) {
+                violations.push(format!("{from} -> {to}"));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "WebAPI areas naming the facade or another area:\n{}", violations.join("\n"));
 }

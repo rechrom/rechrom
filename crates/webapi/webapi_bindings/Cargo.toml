@@ -8,3 +8,5 @@ edition = "2021"
 # roots, never a document engine (crates/webapi/README.md).
 [dependencies]
 javascript = { path = "../../javascript" }
+# WHATWG URL parsing behind `url_record` (shared by Location, History and URL).
+url = "2.5.8"

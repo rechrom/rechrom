@@ -32,10 +32,11 @@ crates/webapi/
   webapi_bindings/        WebIDL plumbing: host-call dispatch, wrappers,
                           bootstrap sources, value conversion  (exists)
   webapi_dom/             Node, Element, Document, ranges, mutation observers
-  webapi_events/          Event, EventTarget, listener records
+  webapi_events/          Event, EventTarget, listener records  (exists)
   webapi_html/            HTML element interfaces, forms, form validation
   webapi_css/             CSSOM, computed style, media queries
   webapi_window/          Window, Location, History, timers, rAF, performance
+                          (exists)
   webapi_fetch/           fetch, XMLHttpRequest, AbortSignal, Navigation API,
                           Trusted Types  (exists)
   webapi_canvas/          CanvasRenderingContext2D bindings
@@ -54,10 +55,56 @@ crates/webapi/
   (`host_result`), argument readers (`arguments`), DOMString conversion
   (`idl_conversion`), typed-array element readers (`typed_array`),
   DOMException throw records (`dom_exception`) and cross-namespace
-  native-object reference access (`native_reference`). It depends only on
-  `javascript`. Helpers that read DOM, host-graph or event state (the
-  DOMException native record, the DOM exception-kind mapping, collections,
-  serialization) stay in the facade until their area package exists.
+  native-object reference access (`native_reference`), and the WHATWG URL
+  record (`url_record`) shared by Location/History and URL. It depends only
+  on `javascript` (and the `url` crate). Helpers that read DOM, host-graph or
+  event state (the DOMException native record, the DOM exception-kind
+  mapping, collections, serialization) stay in the facade until their area
+  package exists.
+- `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on
+  the existing host-call glue. `location` (Location attributes,
+  Location::SetLocation, History's same-origin URL update), `navigator`
+  (Navigator, its empty plugin arrays, Screen), `viewport` (inner/outer
+  size, devicePixelRatio, media preferences, matchMedia), `viewport_scroll`
+  (CSSOM View's Window scroll conversion), `timers` (DOMTimer),
+  `scripted_animation` (ScriptedAnimationController /
+  FrameRequestCallbackCollection), `task_queue` (the Window host task
+  source), `performance` (WindowPerformanceTiming, Event Timing records) and
+  `window_objects` (the Window-owned host object ids). `doors` holds its
+  backward edges to Page: `LocationNavigation` / `LocationNavigator`, the
+  `AnimationTick`, the `TaskRegistrationFlusher` and the viewport scroll
+  read/write doors installed through `DOMBindingsHost`. The facade keeps
+  `WindowJavaScriptBindings` (realm global host, member dispatch, DOM
+  fallback), the Window task turn (`RunTaskTurn`,
+  `RunAnimationFrameCallbacks`) that selects between the area's task
+  sources and the network source (whose loader is
+  `webapi_fetch::xml_http_request`), the URL records and
+  structuredClone/queueMicrotask/reportError forwarding to the runtime.
+  `webapi::window_bindings::{WindowPerformanceTiming, LocationNavigation}`
+  and `webapi::dom_bindings::{ViewportScrollState, ViewportScrollBehavior}`
+  re-export the area's types.
+- `webapi_events` (wave R2): the Web IDL side of Blink core/dom/events and
+  core/events over the translated Events and EventTargets of
+  `interaction::dispatch`. It holds the Event wrapper table and its trace
+  edges (`bound_events`), the standalone Event clock (`event_clock`), the
+  EventTarget listener records, their EventTarget hosts, the realm's
+  `DOMEventListenerInterest` (`event_listeners`), JSBasedEventListener
+  invocation (`event_listener_invocation`), the document lifecycle Events
+  (`lifecycle_event`), the Event / UIEvent / MouseEvent constructors,
+  initializers and native member reads (`script_event`) and the InputEvent
+  constructor, attributes and target ranges (`input_event`). It depends on
+  `webapi_bindings`, `dom` and the `interaction` facade (whose `dispatch` is
+  interaction_event_dispatch and whose `core` holds
+  interaction_event_handling's EventHandlerRegistry). The facade implements
+  its two ports: `script_event::ScriptEventHost` (Window view, DataTransfer
+  and InputDeviceCapabilities wrappers, dispatch-target resolver, Event
+  wrapper ids, host graph) and `event_listeners::ListenerBindingGraph` (the
+  host graph's listener edges and AbortSignal algorithms). The facade keeps
+  the dispatch entry points (`DispatchEventListeners*`,
+  `PrepareSyntheticDispatch`, the binding-state members of `GetBoundEvent`),
+  the add/removeEventListener and event-handler attribute glue, the
+  listener-target table, DataTransfer.setDragImage and the AbortSignal /
+  DataTransfer / InputDeviceCapabilities native objects (`abort_signals`).
 - `webapi_fetch` (wave R2): Blink core/fetch, core/xmlhttprequest,
   core/dom/abort_{controller,signal}, the Navigation API and History
   bindings (core/navigation_api, core/frame/history) and Trusted Types.
@@ -84,7 +131,8 @@ crates/webapi/
   `_html`, `_css`, `_window`, `_fetch`, `_canvas`, `_webgl`, `_webgpu`)
   depends on `webapi_bindings`, value roots and its direct upstream engines,
   never on another area. Shared needs move to `webapi_bindings` or a value
-  root; cross-area wiring happens in the facade.
+  root; cross-area wiring happens in the facade (guard:
+  `tools/crate_ladder` `webapi_areas_never_name_areas`).
 - **Direct upstream access.** An area reads and mutates its upstream engine
   (`dom`, `cssom`, `style`, `layout`, `interaction`, loader transports)
   directly through that engine's public interface, as Blink bindings call

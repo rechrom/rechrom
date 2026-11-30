@@ -1,26 +1,44 @@
 #![allow(non_snake_case)]
 
-use crate::url_record::*;
+//! The Window bindings object: the realm global host of one Window. It
+//! dispatches host calls to the Window area's native members
+//! (`webapi_window`: Location, History, Navigator, Screen, timers,
+//! requestAnimationFrame, the task queue, Performance, matchMedia) and owns
+//! the cross-area wiring: the fallback to the DOM bindings, the network task
+//! source, URL records and the Window task turn that selects between them.
+
 use foundation::begin_frame::BeginFrameSource;
 use javascript::javascript_runtime::*;
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-mod window_performance_timing;
-pub use window_performance_timing::WindowPerformanceTiming;
-mod window_event_timing;
+use webapi_bindings::url_record::*;
+use webapi_window::doors::{AnimationTick, LocationNavigator, TaskRegistrationFlusher};
+use webapi_window::location::Location;
+use webapi_window::navigator::{
+    NavigatorAttribute, PluginArrayAttribute, PluginArrayItem, ScreenAttribute,
+};
+use webapi_window::scripted_animation::ScriptedAnimationController;
+use webapi_window::task_queue::{
+    HostTaskCallback, HostTaskReadiness, HostTaskReady, RuntimeTask, RuntimeTaskReady,
+    WindowTaskQueue,
+};
+use webapi_window::timers::{Timer, WindowTimers};
+use webapi_window::viewport::WindowViewport;
+use webapi_window::window_objects::{
+    LOCATION, MIME_TYPES, NAVIGATOR, PERFORMANCE, PERFORMANCE_TIMING, PLUGINS, SCREEN,
+};
 use xhr_transport::*;
 
-// cpp: webapi/window_bindings.cc:17-23
-const PERFORMANCE: u64 = u64::MAX;
-const LOCATION: u64 = PERFORMANCE - 1;
-const NAVIGATOR: u64 = PERFORMANCE - 2;
-const PERFORMANCE_TIMING: u64 = PERFORMANCE - 3;
-const MIME_TYPES: u64 = PERFORMANCE - 4;
-const PLUGINS: u64 = PERFORMANCE - 5;
-const SCREEN: u64 = PERFORMANCE - 6;
+// The Window area's native members keep their facade paths for Page, the
+// loader and tests.
+pub use webapi_window::doors::LocationNavigation;
+pub use webapi_window::performance::WindowPerformanceTiming;
+#[cfg(test)]
+use webapi_window::timers::{MAX_TIMER_NESTING_LEVEL, MINIMUM_NESTED_TIMER_INTERVAL_MS};
+
 const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "performance",
     "location",
@@ -54,60 +72,10 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "__performanceTimeOrigin",
     "__performanceTiming",
 ];
-// Blink DOMTimer uses the same values. Timers installed by deeply nested
-// timer callbacks must stop behaving like an unrestricted busy loop.
-const MAX_TIMER_NESTING_LEVEL: u32 = 6;
-const MINIMUM_NESTED_TIMER_INTERVAL_MS: f64 = 4.0;
 
-#[derive(Clone)]
-struct Timer {
-    callback: HostValue,
-    arguments: Vec<HostValue>,
-    due: Instant,
-    interval_ms: f64,
-    repeating: bool,
-    nesting_level: u32,
-}
 // XMLHttpRequest / fetch() loading lives in the fetch area
 // (`webapi_fetch::xml_http_request`); the Window keeps its networking task.
 use webapi_fetch::xml_http_request::{NetworkJob, XMLHttpRequestLoader};
-// Rust borrow adapter for the Page-owned runtime captured by C++ host tasks.
-// The task receives the turn's active runtime after the Window borrow is released.
-type RuntimeTask = Box<dyn FnOnce(&mut dyn JavaScriptRuntime, &JavaScriptRealm)>;
-struct AbortTimeoutCancellation(Rc<RefCell<Option<RuntimeTask>>>);
-impl interaction::default::core::dom::abort_signal::CancellableAbortTask
-    for AbortTimeoutCancellation
-{
-    fn Cancel(&self) {
-        self.0.borrow_mut().take();
-    }
-}
-enum HostTaskCallback {
-    Plain(Box<dyn FnOnce()>),
-    WithRuntime(RuntimeTask),
-}
-type RuntimeTaskReady = Rc<dyn Fn(&mut dyn JavaScriptRuntime, &JavaScriptRealm) -> bool>;
-#[derive(Clone)]
-enum HostTaskReady {
-    Plain(Rc<dyn Fn() -> bool>),
-    WithRuntime(RuntimeTaskReady),
-}
-struct HostTask {
-    identity: Option<u64>,
-    ready_at: Option<Instant>,
-    never_ready: bool,
-    run: Option<HostTaskCallback>,
-    ready: Option<HostTaskReady>,
-}
-/// Navigation is handed to the embedder; it must start after active script returns.
-#[derive(Clone, Debug)]
-pub struct LocationNavigation {
-    pub url: String,
-    pub referrer: String,
-    pub replace_history: bool,
-}
-type LocationNavigator = Rc<dyn Fn(LocationNavigation)>;
-type AnimationTick = Rc<RefCell<Box<dyn FnMut(f64)>>>;
 
 // cpp: webapi/window_bindings.h:21-75
 pub struct WindowJavaScriptBindings {
@@ -119,37 +87,18 @@ pub struct WindowJavaScriptBindings {
     user_agent: String,
     document_id: u64,
     globals: Vec<String>,
-    location: HashMap<String, String>,
+    location: Location,
     location_navigator: Option<LocationNavigator>,
-    document_domain: String,
     url_records: HashMap<u64, HashMap<String, HostValue>>,
     next_url_record: u64,
-    width: f64,
-    height: f64,
-    scale: f64,
-    preferred_color_scheme: style::PreferredColorScheme,
-    prefers_reduced_motion: bool,
-    forced_colors: style::media_queries::forced_colors::ForcedColors,
+    viewport: WindowViewport,
     performance_timing: Rc<WindowPerformanceTiming>,
     event_timing_callback: Option<JavaScriptFunction>,
+    // One id space for timers and animation frame callbacks.
     next_timer: u64,
-    timers: HashMap<u64, Timer>,
-    timer_deadlines: BTreeSet<(Instant, u64)>,
-    timer_nesting_level: u32,
-    // FrameRequestCallbackCollection (core/dom/
-    // frame_request_callback_collection.h at 6c1d401f): frame_callbacks_ in
-    // registration (= id) order, and callbacks_to_invoke_, the list swapped
-    // out for the frame being run. A cancelled entry that is being invoked
-    // keeps its slot without a callback. The two buffers trade places every
-    // frame, so a registration does not reallocate.
-    animation_callbacks: Vec<(u64, Option<JavaScriptFunction>)>,
-    animation_callbacks_to_invoke: Vec<(u64, Option<JavaScriptFunction>)>,
-    animation_fallback_due: Option<Instant>,
-    animation_dispatching: bool,
-    last_animation_frame: Option<Instant>,
-    begin_frame_source: Option<Arc<dyn BeginFrameSource>>,
-    host_tasks: Vec<HostTask>,
-    next_host_task: u64,
+    timers: WindowTimers,
+    animation: ScriptedAnimationController,
+    host_tasks: WindowTaskQueue,
     // Exceptions raised by posted-message callbacks are reported at the end
     // of their task, just like timer and network callback exceptions.  The
     // callback itself runs after releasing Window's borrow, so retain the
@@ -160,7 +109,7 @@ pub struct WindowJavaScriptBindings {
     bound_realm: Option<WeakJavaScriptRealm>,
     // Releases the Window host borrow before registering Page's deferred Rust
     // ownership adapters. Source EnqueueTask itself remains synchronous.
-    task_registration_flusher: Option<Rc<dyn Fn()>>,
+    task_registration_flusher: Option<TaskRegistrationFlusher>,
 }
 
 // HostResult builders and argument readers live in the bindings runtime
@@ -209,7 +158,7 @@ impl WindowJavaScriptBindings {
         } else {
             0
         };
-        let mut result = Self {
+        Self {
             window_dom: dom.clone(),
             window_namespace: Default::default(),
             dom,
@@ -218,39 +167,23 @@ impl WindowJavaScriptBindings {
             user_agent,
             document_id,
             globals,
-            location: HashMap::new(),
+            location: Location::new(),
             location_navigator: None,
-            document_domain: String::new(),
             url_records: HashMap::new(),
             next_url_record: !4095,
-            width: 0.0,
-            height: 0.0,
-            scale: 1.0,
-            preferred_color_scheme: style::PreferredColorScheme::kLight,
-            prefers_reduced_motion: false,
-            forced_colors: style::media_queries::forced_colors::ForcedColors::kNone,
+            viewport: WindowViewport::default(),
             performance_timing,
             event_timing_callback: None,
             next_timer: 1,
-            timers: HashMap::new(),
-            timer_deadlines: BTreeSet::new(),
-            timer_nesting_level: 0,
-            animation_callbacks: Vec::new(),
-            animation_callbacks_to_invoke: Vec::new(),
-            animation_fallback_due: None,
-            animation_dispatching: false,
-            last_animation_frame: None,
-            begin_frame_source: None,
-            host_tasks: Vec::new(),
-            next_host_task: 0,
+            timers: WindowTimers::new(),
+            animation: ScriptedAnimationController::new(),
+            host_tasks: WindowTaskQueue::new(),
             posted_message_errors: Rc::new(RefCell::new(Vec::new())),
             next_task_source: 0,
             animation_tick: animation_tick.map(|f| Rc::new(RefCell::new(f))),
             bound_realm: None,
             task_registration_flusher: None,
-        };
-        result.SetURL("about:blank".into());
-        result
+        }
     }
 
     // Rust lifetime adapter: during InvokeWithRuntime the engine reborrows its
@@ -323,13 +256,9 @@ impl WindowJavaScriptBindings {
     /// this Window's task sources. Keepalive resources live in ResourceFetcher,
     /// independently of these non-keepalive XMLHttpRequest operations.
     pub fn ResetForNewWindow(&mut self) {
-        self.timers.clear();
-        self.timer_deadlines.clear();
-        self.animation_callbacks.clear();
-        self.animation_callbacks_to_invoke.clear();
-        self.animation_fallback_due = None;
-        self.begin_frame_source = None;
-        self.host_tasks.clear();
+        self.timers.Clear();
+        self.animation.Reset();
+        self.host_tasks.Clear();
         self.xhr.Clear();
         self.task_registration_flusher = None;
         self.location_navigator = None;
@@ -337,23 +266,17 @@ impl WindowJavaScriptBindings {
         self.event_timing_callback = None;
     }
     pub fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
-        self.begin_frame_source = source;
-        self.animation_fallback_due = None;
-        self.ScheduleAnimationFrame();
+        self.animation.SetBeginFrameSource(source);
     }
     pub fn HasPendingAnimationFrames(&self) -> bool {
-        !self.animation_callbacks.is_empty()
-            || self
-                .animation_callbacks_to_invoke
-                .iter()
-                .any(|(_, callback)| callback.is_some())
+        self.animation.HasPendingAnimationFrames()
     }
     /// Earliest owner-thread turn which can advance a Window task source.
     /// The embedding event loop supplies `now`; Window never blocks or owns a
     /// clock-driven message pump.
     pub fn NextTaskDeadline(&self, now: Instant) -> Option<Instant> {
         let mut wake = self.next_timer().map(|(_, due)| due);
-        if let Some(due) = self.animation_fallback_due {
+        if let Some(due) = self.animation.FallbackDue() {
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
         if self.xhr.HasPending() {
@@ -362,84 +285,38 @@ impl WindowJavaScriptBindings {
             let due = now + Duration::from_millis(1);
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
-        for task in &self.host_tasks {
-            if task.never_ready {
-                continue;
-            }
-            let due = if let Some(due) = task.ready_at.filter(|due| *due > now) {
-                due
-            } else {
-                let ready = match &task.ready {
-                    None => true,
-                    Some(HostTaskReady::Plain(ready)) => ready(),
-                    Some(HostTaskReady::WithRuntime(_)) => false,
-                };
-                if ready {
-                    now
-                } else {
-                    now + Duration::from_millis(1)
-                }
-            };
+        if let Some(due) = self.host_tasks.NextDeadline(now) {
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
         wake
     }
-    fn ScheduleAnimationFrame(&mut self) {
-        if !self.HasPendingAnimationFrames() {
-            return;
-        }
-        if let Some(source) = &self.begin_frame_source {
-            source.request_begin_frame();
-        } else if self.animation_fallback_due.is_none() {
-            self.animation_fallback_due = Some(Instant::now() + Duration::from_millis(16));
-        }
-    }
     pub fn SetViewport(&mut self, width: f64, height: f64, scale: f64) {
-        self.width = width;
-        self.height = height;
-        self.scale = scale;
+        self.viewport.SetViewport(width, height, scale);
     }
     /// Inject a host preference; this binding never queries platform APIs.
     pub fn SetPreferredColorScheme(&mut self, preference: style::PreferredColorScheme) {
-        self.preferred_color_scheme = preference;
+        self.viewport.preferred_color_scheme = preference;
     }
     pub fn SetPrefersReducedMotion(&mut self, preference: bool) {
-        self.prefers_reduced_motion = preference;
+        self.viewport.prefers_reduced_motion = preference;
     }
     pub fn SetForcedColors(
         &mut self,
         forced_colors: style::media_queries::forced_colors::ForcedColors,
     ) {
-        self.forced_colors = forced_colors;
+        self.viewport.forced_colors = forced_colors;
     }
     pub fn BootstrapSource() -> String {
         crate::WindowBootstrapSource()
     }
     pub fn EnqueueTask(&mut self, task: Box<dyn FnOnce()>, ready: Option<Rc<dyn Fn() -> bool>>) {
-        self.host_tasks.push(HostTask {
-            identity: None,
-            ready_at: None,
-            never_ready: false,
-            run: Some(HostTaskCallback::Plain(task)),
-            ready: ready.map(HostTaskReady::Plain),
-        });
+        self.host_tasks.EnqueueTask(task, ready);
     }
 
     /// Cancellable native task on the same Window task source. EventHandler
     /// timers are task-runner timers, so DOMTimer's nesting clamp does not apply.
     pub fn EnqueueDelayedNativeTask(&mut self, delay: Duration, task: Box<dyn FnOnce()>) -> u64 {
-        let identity = self.next_host_task;
-        self.next_host_task = identity
-            .checked_add(1)
-            .expect("native Window task identity");
-        self.host_tasks.push(HostTask {
-            identity: Some(identity),
-            ready_at: Some(Instant::now() + delay),
-            never_ready: false,
-            run: Some(HostTaskCallback::Plain(task)),
-            ready: None,
-        });
-        identity
+        self.host_tasks.EnqueueDelayedNativeTask(delay, task)
     }
     /// AbortSignal::timeout uses the same Window task source with a
     /// cancellable callback payload, released synchronously on cancellation.
@@ -448,28 +325,10 @@ impl WindowJavaScriptBindings {
         delay: Duration,
         callback: RuntimeTask,
     ) -> Rc<dyn interaction::default::core::dom::abort_signal::CancellableAbortTask> {
-        let callback = Rc::new(RefCell::new(Some(callback)));
-        let captured = callback.clone();
-        let ready_at = Instant::now().checked_add(delay);
-        self.host_tasks.push(HostTask {
-            identity: None,
-            ready_at,
-            never_ready: ready_at.is_none(),
-            run: Some(HostTaskCallback::WithRuntime(Box::new(
-                move |runtime, realm| {
-                    let callback = captured.borrow_mut().take();
-                    if let Some(callback) = callback {
-                        callback(runtime, realm);
-                    }
-                },
-            ))),
-            ready: None,
-        });
-        Rc::new(AbortTimeoutCancellation(callback))
+        self.host_tasks.EnqueueAbortTimeout(delay, callback)
     }
     pub fn CancelNativeTask(&mut self, identity: u64) {
-        self.host_tasks
-            .retain(|task| task.identity != Some(identity));
+        self.host_tasks.CancelNativeTask(identity);
     }
 
     // cpp: webapi/window_bindings.cc:354-360
@@ -480,29 +339,16 @@ impl WindowJavaScriptBindings {
         task: RuntimeTask,
         ready: Option<Rc<dyn Fn() -> bool>>,
     ) {
-        self.host_tasks.push(HostTask {
-            identity: None,
-            ready_at: None,
-            never_ready: false,
-            run: Some(HostTaskCallback::WithRuntime(task)),
-            ready: ready.map(HostTaskReady::Plain),
-        });
+        self.host_tasks.EnqueueTaskWithRuntime(task, ready);
     }
 
     /// Prepare/poll runtime-owned resources before a task becomes runnable.
     /// Called without a Window borrow. Readiness must not execute page script.
     pub fn EnqueueTaskWithRuntimeReadiness(&mut self, task: RuntimeTask, ready: RuntimeTaskReady) {
-        self.host_tasks.push(HostTask {
-            identity: None,
-            ready_at: None,
-            never_ready: false,
-            run: Some(HostTaskCallback::WithRuntime(task)),
-            ready: Some(HostTaskReady::WithRuntime(ready)),
-        });
+        self.host_tasks.EnqueueTaskWithRuntimeReadiness(task, ready);
     }
 
-    // cpp: webapi/window_bindings.cc:66-96
-    pub fn SetTaskRegistrationFlusher(&mut self, flusher: Rc<dyn Fn()>) {
+    pub fn SetTaskRegistrationFlusher(&mut self, flusher: TaskRegistrationFlusher) {
         self.task_registration_flusher = Some(flusher);
     }
 
@@ -511,60 +357,42 @@ impl WindowJavaScriptBindings {
     }
 
     pub fn SetURL(&mut self, input: String) {
-        self.location = HashMap::from([
-            ("host".into(), String::new()),
-            ("hostname".into(), String::new()),
-            ("port".into(), String::new()),
-        ]);
-        self.location.insert("href".into(), input.clone());
-        let colon = input.find(':');
-        let protocol = colon.map_or_else(String::new, |n| input[..n + 1].to_owned());
-        self.location.insert("protocol".into(), protocol.clone());
-        self.location.insert("origin".into(), "null".into());
-        let mut url = URLRecord::new();
-        if url.set(&input) {
-            let hostname = url.part(HOST);
-            let mut port = url.part(PORT);
-            if (protocol == "https:" && port == "443") || (protocol == "http:" && port == "80") {
-                port.clear();
-            }
-            self.document_domain = hostname.clone();
-            self.location.insert("hostname".into(), hostname.clone());
-            self.location.insert("port".into(), port.clone());
-            let authority = hostname
-                + &if port.is_empty() {
-                    String::new()
-                } else {
-                    format!(":{port}")
+        self.location.SetURL(input);
+    }
+
+    /// WindowPerformance's ready Event Timing entries are delivered to the
+    /// bound `__bindEventTiming` callback as tasks on this Window's task
+    /// source; other effects are traced by the Window area.
+    pub(crate) fn BindPerformanceEffects(window: &Rc<RefCell<Self>>) {
+        let timing = window.borrow().performance_timing.clone();
+        let window = Rc::downgrade(window);
+        webapi_window::performance::BindEventTimingEffects(
+            &timing,
+            Rc::new(move |record| {
+                let Some(window) = window.upgrade() else {
+                    return;
                 };
-            self.location.insert("host".into(), authority.clone());
-            self.location.insert("pathname".into(), url.part(PATH));
-            if protocol == "https:" || protocol == "http:" {
-                self.location
-                    .insert("origin".into(), protocol + "//" + &authority);
-            }
-        } else {
-            let begin = colon.map_or(0, |n| n + 1);
-            let end = input[begin..]
-                .find(['?', '#'])
-                .map_or(input.len(), |n| begin + n);
-            self.location
-                .insert("pathname".into(), input[begin..end].into());
-        }
-        let hash = input.find('#');
-        let query = input.find('?');
-        self.location.insert(
-            "hash".into(),
-            hash.filter(|&n| n + 1 < input.len())
-                .map_or_else(String::new, |n| input[n..].into()),
-        );
-        self.location.insert(
-            "search".into(),
-            query
-                .filter(|&n| n < hash.unwrap_or(usize::MAX) && n + 1 < input.len())
-                .map_or_else(String::new, |n| {
-                    input[n..hash.unwrap_or(input.len())].into()
-                }),
+                let (callback, errors) = {
+                    let window = window.borrow();
+                    (
+                        window.event_timing_callback.clone(),
+                        window.posted_message_errors.clone(),
+                    )
+                };
+                let Some(callback) = callback else {
+                    return;
+                };
+                window.borrow_mut().EnqueueTaskWithRuntime(
+                    Box::new(move |runtime, realm| {
+                        let result =
+                            runtime.Call(realm, &callback, &HostValue::default(), &[record]);
+                        if let Some(error) = result.exception {
+                            errors.borrow_mut().push(error);
+                        }
+                    }),
+                    None,
+                );
+            }),
         );
     }
 
@@ -580,33 +408,10 @@ impl WindowJavaScriptBindings {
         if receiver == 0 && name == "__mediaQueryMatches" {
             return match call.operation {
                 HostOperation::kGet => method(0, name),
-                HostOperation::kCall => {
-                    use style::media_queries::media_query_backend::{
-                        ForMediaValues, ParseMediaQuerySet,
-                    };
-                    use style::media_queries::{MediaValuesCached, MediaValuesCachedData};
-                    let queries = ParseMediaQuerySet(text_arg(args, 0).unwrap_or(""));
-                    let values = MediaValuesCached::new(&MediaValuesCachedData {
-                        viewport_width: self.width,
-                        viewport_height: self.height,
-                        small_viewport_width: self.width,
-                        small_viewport_height: self.height,
-                        large_viewport_width: self.width,
-                        large_viewport_height: self.height,
-                        dynamic_viewport_width: self.width,
-                        dynamic_viewport_height: self.height,
-                        device_width: self.width as i32,
-                        device_height: self.height as i32,
-                        device_pixel_ratio: self.scale as f32,
-                        media_type: foundation::String::from("screen"),
-                        preferred_color_scheme: self.preferred_color_scheme,
-                        prefers_reduced_motion: self.prefers_reduced_motion,
-                        forced_colors: self.forced_colors,
-                        scripting: style::media_queries::scripting::Scripting::kEnabled,
-                        ..Default::default()
-                    });
-                    value(HostValue::Boolean(ForMediaValues(&values).Eval(&queries)))
-                }
+                HostOperation::kCall => value(HostValue::Boolean(
+                    self.viewport
+                        .MediaQueryMatches(text_arg(args, 0).unwrap_or("")),
+                )),
                 _ => unhandled(),
             };
         }
@@ -680,7 +485,8 @@ impl WindowJavaScriptBindings {
                 ));
             }
         }
-        if receiver == 0 && matches!(name, "__urlParts" | "__historyUpdate") {
+        // History::pushState / replaceState URL update (webapi_window).
+        if receiver == 0 && name == "__historyUpdate" {
             if call.operation == HostOperation::kGet {
                 return method(0, name);
             }
@@ -688,7 +494,18 @@ impl WindowJavaScriptBindings {
                 let Some(input) = text_arg(args, 0) else {
                     return error("URL requires a string");
                 };
-                let base = text_arg(args, 1).unwrap_or(&self.location["href"]);
+                return self.location.UpdateHistoryURL(input, text_arg(args, 1));
+            }
+        }
+        if receiver == 0 && name == "__urlParts" {
+            if call.operation == HostOperation::kGet {
+                return method(0, name);
+            }
+            if call.operation == HostOperation::kCall {
+                let Some(input) = text_arg(args, 0) else {
+                    return error("URL requires a string");
+                };
+                let base = text_arg(args, 1).unwrap_or(self.location.Href());
                 let mut url = URLRecord::new();
                 url.set(base);
                 if !url.set(input) {
@@ -709,13 +526,6 @@ impl WindowJavaScriptBindings {
                         format!(":{port}")
                     };
                 let origin = url.origin();
-                if name == "__historyUpdate" {
-                    if origin != self.location["origin"] {
-                        return error("History URL must have the same origin");
-                    }
-                    self.SetURL(href);
-                    return HostResult::default();
-                }
                 let query = url.part(QUERY);
                 let fragment = url.part(FRAGMENT);
                 let id = self.next_url_record;
@@ -832,7 +642,7 @@ impl WindowJavaScriptBindings {
                         < url.find(':').unwrap_or(usize::MAX)
                 {
                     let mut address = URLRecord::new();
-                    if address.set(&self.location["href"]) && address.set(url) {
+                    if address.set(self.location.Href()) && address.set(url) {
                         resolved = address.part(URL);
                     }
                 }
@@ -840,7 +650,7 @@ impl WindowJavaScriptBindings {
                 let request = XMLHttpRequestLoader::Request(
                     method,
                     resolved,
-                    self.location["href"].clone(),
+                    self.location.Href().to_owned(),
                     body,
                     headers,
                 );
@@ -935,36 +745,15 @@ impl WindowJavaScriptBindings {
                         if *id > 0.0 {
                             let id = *id as u64;
                             if name == "cancelAnimationFrame" {
-                                // FrameRequestCallbackCollection::
-                                // CancelFrameCallback: erase a pending entry;
-                                // an entry of the running frame is only
-                                // marked cancelled. Both lists are id-ordered.
-                                if let Ok(index) = self
-                                    .animation_callbacks
-                                    .binary_search_by_key(&id, |(id, _)| *id)
-                                {
-                                    self.animation_callbacks.remove(index);
-                                } else if let Ok(index) = self
-                                    .animation_callbacks_to_invoke
-                                    .binary_search_by_key(&id, |(id, _)| *id)
-                                {
-                                    self.animation_callbacks_to_invoke[index].1 = None;
-                                }
-                                if !self.HasPendingAnimationFrames() {
-                                    self.animation_fallback_due = None;
-                                }
-                            } else if let Some(timer) = self.timers.remove(&id) {
-                                self.timer_deadlines.remove(&(timer.due, id));
+                                self.animation.CancelFrameCallback(id);
+                            } else {
+                                self.timers.Remove(id);
                             }
                         }
                     }
                     return HostResult::default();
                 }
                 if name == "requestAnimationFrame" {
-                    // LocalDOMWindow::requestAnimationFrame ->
-                    // ScriptedAnimationController::RegisterFrameCallback ->
-                    // FrameRequestCallbackCollection::RegisterFrameCallback:
-                    // append to frame_callbacks_ (a reused buffer).
                     let _trace =
                         browser_tracing::span("javascript", "Window.RequestAnimationFrame");
                     let Some(callback) = function_arg(args, 0) else {
@@ -972,16 +761,7 @@ impl WindowJavaScriptBindings {
                     };
                     let id = self.next_timer;
                     self.next_timer += 1;
-                    self.animation_callbacks.push((id, Some(callback)));
-                    // PageAnimator::ScheduleVisualUpdate returns while
-                    // servicing_animations_; ScriptedAnimationController::
-                    // ServiceScriptedAnimations requests the next frame once,
-                    // after its callbacks (ScheduleAnimationIfNeeded). A rAF
-                    // registered by a frame callback posts no frame request
-                    // from inside that callback.
-                    if !self.animation_dispatching {
-                        self.ScheduleAnimationFrame();
-                    }
+                    self.animation.RegisterFrameCallback(id, callback);
                     return number(id as f64);
                 }
                 let Some(callback) = args.first().filter(|v| {
@@ -989,56 +769,24 @@ impl WindowJavaScriptBindings {
                 }) else {
                     return error("Timer requires a function or source text");
                 };
-                let delay = match args.get(1) {
-                    Some(HostValue::Number(n)) if n.is_finite() => n.clamp(0.0, 2147483647.0),
-                    _ => 0.0,
-                };
-                // Chromium's DOMTimer inherits the nesting level of the
-                // currently firing timer and clamps levels above six to 4ms.
-                // Keep setInterval's historical 1ms floor at low nesting.
-                let nesting_level = self.timer_nesting_level.saturating_add(1);
-                let delay = if nesting_level > MAX_TIMER_NESTING_LEVEL {
-                    delay.max(MINIMUM_NESTED_TIMER_INTERVAL_MS)
-                } else {
-                    delay
-                };
                 let id = self.next_timer;
                 self.next_timer += 1;
-                let due = Instant::now() + milliseconds(delay);
-                browser_tracing::instant(
-                    "timer",
-                    "TimerInstalled",
-                    &[
-                        ("id", id as f64),
-                        ("delay_ms", delay),
-                        ("nesting", nesting_level as f64),
-                        ("repeating", (name == "setInterval") as u8 as f64),
-                    ],
-                );
-                let replaced = self.timers.insert(
+                self.timers.Install(
                     id,
-                    Timer {
-                        callback: callback.clone(),
-                        arguments: args.iter().skip(2).cloned().collect(),
-                        due,
-                        interval_ms: delay.max(1.0),
-                        repeating: name == "setInterval",
-                        nesting_level,
-                    },
+                    callback.clone(),
+                    args.iter().skip(2).cloned().collect(),
+                    args.get(1),
+                    name == "setInterval",
                 );
-                if let Some(timer) = replaced {
-                    self.timer_deadlines.remove(&(timer.due, id));
-                }
-                self.timer_deadlines.insert((due, id));
                 return number(id as f64);
             }
         }
         if call.operation == HostOperation::kGet {
             if receiver == 0 {
                 match name {
-                    "innerWidth" | "outerWidth" => return number(self.width),
-                    "innerHeight" | "outerHeight" => return number(self.height),
-                    "devicePixelRatio" => return number(self.scale),
+                    "innerWidth" | "outerWidth" => return number(self.viewport.width),
+                    "innerHeight" | "outerHeight" => return number(self.viewport.height),
+                    "devicePixelRatio" => return number(self.viewport.scale),
                     "navigator" => return object(NAVIGATOR),
                     "screen" => return object(SCREEN),
                     "performance" => return object(PERFORMANCE),
@@ -1051,50 +799,20 @@ impl WindowJavaScriptBindings {
                 }
             }
             if receiver == NAVIGATOR {
-                return match name {
-                    "userAgent" => string(self.user_agent.clone()),
-                    "appVersion" => string(
-                        String::from_utf8_lossy(
-                            self.user_agent
-                                .as_bytes()
-                                .get(8..)
-                                .expect("user agent shorter than source substr offset"),
-                        )
-                        .into_owned(),
-                    ),
-                    "platform" => string("MacIntel"),
-                    "language" => string("en-US"),
-                    "vendor" => string("Google Inc."),
-                    "cookieEnabled" => value(HostValue::Boolean(false)),
-                    "onLine" => value(HostValue::Boolean(true)),
-                    "maxTouchPoints" => number(0.0),
-                    "mimeTypes" => object(MIME_TYPES),
-                    "plugins" => object(PLUGINS),
-                    _ => unhandled(),
-                };
+                return NavigatorAttribute(&self.user_agent, name);
             }
             if receiver == MIME_TYPES || receiver == PLUGINS {
-                return match name {
-                    "length" => number(0.0),
-                    "item" | "namedItem" => method(receiver, name),
-                    _ => unhandled(),
-                };
+                return PluginArrayAttribute(receiver, name);
             }
             if receiver == SCREEN {
-                return match name {
-                    "width" | "availWidth" => number(self.width),
-                    "height" | "availHeight" => number(self.height),
-                    "availLeft" | "availTop" => number(0.0),
-                    "colorDepth" | "pixelDepth" => number(24.0),
-                    _ => unhandled(),
-                };
+                return ScreenAttribute(self.viewport.width, self.viewport.height, name);
             }
             if (receiver == 0 || receiver == self.document_id) && name == "location" {
                 return object(LOCATION);
             }
             if receiver == self.document_id {
                 match name {
-                    "URL" | "documentURI" => return string(self.location["href"].clone()),
+                    "URL" | "documentURI" => return string(self.location.Href().to_owned()),
                     "cookie" => return string(""),
                     "domain" => {
                         return self.dom.borrow_mut().Invoke(&HostCall {
@@ -1124,7 +842,7 @@ impl WindowJavaScriptBindings {
                     method(receiver, name)
                 } else {
                     self.location
-                        .get(name)
+                        .Attribute(name)
                         .cloned()
                         .map_or_else(unhandled, string)
                 };
@@ -1138,8 +856,8 @@ impl WindowJavaScriptBindings {
                 let Some(domain) = text_arg(args, 0) else {
                     return error("Invalid document.domain");
                 };
-                if self.location["hostname"] != domain
-                    && !self.location["hostname"].ends_with(&format!(".{domain}"))
+                if self.location.Hostname() != domain
+                    && !self.location.Hostname().ends_with(&format!(".{domain}"))
                 {
                     return error("Invalid document.domain");
                 }
@@ -1163,25 +881,15 @@ impl WindowJavaScriptBindings {
                 return object(PERFORMANCE_TIMING);
             }
             if receiver == LOCATION && name == "toString" {
-                return string(self.location["href"].clone());
+                return string(self.location.Href().to_owned());
             }
             if (receiver == MIME_TYPES || receiver == PLUGINS)
                 && matches!(name, "item" | "namedItem")
             {
-                return value(HostValue::Null(JavaScriptNull));
+                return PluginArrayItem();
             }
         }
-        if [
-            LOCATION,
-            PERFORMANCE,
-            PERFORMANCE_TIMING,
-            NAVIGATOR,
-            MIME_TYPES,
-            PLUGINS,
-            SCREEN,
-        ]
-        .contains(&receiver)
-        {
+        if webapi_window::window_objects::ALL.contains(&receiver) {
             return unhandled();
         }
         match runtime {
@@ -1220,17 +928,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     }
 
     fn OwnsGlobalHostObject(&self, id: HostObjectId) -> bool {
-        [
-            LOCATION,
-            PERFORMANCE,
-            PERFORMANCE_TIMING,
-            NAVIGATOR,
-            MIME_TYPES,
-            PLUGINS,
-            SCREEN,
-        ]
-        .contains(&id)
-            || self.url_records.contains_key(&id)
+        webapi_window::window_objects::ALL.contains(&id) || self.url_records.contains_key(&id)
     }
     fn ArgumentPolicy(
         &self,
@@ -1256,47 +954,15 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         if call.symbol == HostSymbol::kNone && (location_call || href_set) {
             let argument = call.arguments.first().cloned();
             let missing = location_call && argument.is_none();
-            let argument = argument.unwrap_or_default();
-            let referrer = self.location["href"].clone();
-            let navigator = self.location_navigator.clone();
             let replace_history = location_call && call.member == "replace";
-            // Blink Location::SetLocation completes against the entered document,
-            // then requests kStandard or kReplaceCurrentItem navigation. Do not
-            // mutate current Location while the outgoing document still runs.
-            // Coercion may execute user JS, so it must run outside Window's borrow.
-            return Some(Box::new(move |runtime| {
-                if missing {
-                    return error("Location method requires a URL");
-                }
-                let converted = runtime.ToString(&argument);
-                if converted.exception.is_some() || converted.thrown.is_some() {
-                    return converted;
-                }
-                let text = match converted.value {
-                    HostValue::String(text) => text,
-                    // Location.href is USVString: this is its declared IDL
-                    // replacement of unpaired surrogates, after VM ToString.
-                    HostValue::String16(units) => String::from_utf16_lossy(&units),
-                    _ => unreachable!(),
-                };
-                let resolved = url::Url::parse(&referrer)
-                    .ok()
-                    .and_then(|base| base.join(&text).ok());
-                let Some(url) = resolved else {
-                    return HostResult::Failure(
-                        JavaScriptExceptionKind::kSyntaxError,
-                        "Invalid navigation URL",
-                    );
-                };
-                if let Some(navigator) = navigator {
-                    navigator(LocationNavigation {
-                        url: url.into(),
-                        referrer,
-                        replace_history,
-                    });
-                }
-                HostResult::default()
-            }));
+            // Location::SetLocation (webapi_window): coercion may execute
+            // user JS, so it runs outside Window's borrow.
+            return Some(self.location.SetLocationContinuation(
+                argument,
+                missing,
+                replace_history,
+                self.location_navigator.clone(),
+            ));
         }
         // Window-owned operations (performance.now(), timers and animation
         // frames: window_performance.cc, dom_window_timers.cc,
@@ -1322,7 +988,6 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
             .borrow_mut()
             .PrepareInvocation(call)
     }
-
     fn GlobalNames(&self) -> Vec<String> {
         self.globals.clone()
     }
@@ -1411,47 +1076,19 @@ impl WindowJavaScriptBindings {
         self.xhr.TakeCompleted().map(Task::Network)
     }
     fn next_timer(&self) -> Option<(u64, Instant)> {
-        // HashMap iteration scans capacity, including slots left by cancelled
-        // timers. Keep exact deadline/id ordering in a live-entry-only index.
-        self.timer_deadlines.first().map(|&(due, id)| (id, due))
+        self.timers.Next()
     }
     fn take_timer(&mut self) -> Option<Task> {
         let now = Instant::now();
         // Headless users without an embedder source retain a natural timed
         // frame fallback. Attached sources exclusively drive animation frames.
-        if let Some(due) = self.animation_fallback_due {
-            if self.begin_frame_source.is_none()
-                && !self.animation_dispatching
-                && due <= now
-                && self
-                    .next_timer()
-                    .is_none_or(|(_, timer_due)| due <= timer_due)
-            {
-                self.animation_fallback_due = None;
-                return Some(Task::AnimationFrame(now));
-            }
+        if self
+            .animation
+            .TakeFallbackFrame(now, self.next_timer().map(|(_, due)| due))
+        {
+            return Some(Task::AnimationFrame(now));
         }
-        let (id, due) = self.next_timer()?;
-        if due > now {
-            return None;
-        }
-        let mut timer = self.timers[&id].clone();
-        self.timer_deadlines.remove(&(due, id));
-        if timer.repeating {
-            timer.nesting_level = timer.nesting_level.saturating_add(1);
-            if timer.nesting_level == MAX_TIMER_NESTING_LEVEL + 1 {
-                timer.interval_ms = timer.interval_ms.max(MINIMUM_NESTED_TIMER_INTERVAL_MS);
-            }
-            let next_due = Instant::now() + milliseconds(timer.interval_ms);
-            let stored = self.timers.get_mut(&id).unwrap();
-            stored.due = next_due;
-            stored.interval_ms = timer.interval_ms;
-            stored.nesting_level = timer.nesting_level;
-            self.timer_deadlines.insert((next_due, id));
-        } else {
-            self.timers.remove(&id);
-        }
-        Some(Task::Timer(timer))
+        self.timers.TakeDue(now).map(Task::Timer)
     }
 
     /// Blink FrameRequestCallbackCollection snapshots registrations before
@@ -1466,25 +1103,9 @@ impl WindowJavaScriptBindings {
         let _trace = browser_tracing::span("task", "Window.AnimationFrameCallbacks");
         let (timestamp, tick) = {
             let mut w = window.borrow_mut();
-            if w.animation_dispatching
-                || w.last_animation_frame
-                    .is_some_and(|last| frame_time <= last)
-            {
+            if !w.animation.BeginFrame(frame_time) {
                 return;
             }
-            w.animation_dispatching = true;
-            w.last_animation_frame = Some(frame_time);
-            w.animation_fallback_due = None;
-            // FrameRequestCallbackCollection::ExecuteFrameCallbacks:
-            // swap(callbacks_to_invoke_, frame_callbacks_). The emptied
-            // to-invoke buffer of the previous frame receives the new
-            // registrations; no key list is collected.
-            let w = &mut *w;
-            debug_assert!(w.animation_callbacks_to_invoke.is_empty());
-            std::mem::swap(
-                &mut w.animation_callbacks,
-                &mut w.animation_callbacks_to_invoke,
-            );
             (
                 w.performance_timing
                     .MonotonicTimeToDOMHighResTimeStamp(frame_time),
@@ -1501,14 +1122,8 @@ impl WindowJavaScriptBindings {
             }
             // Release Window's borrow before script/checkpoints reenter it.
             // A reset Window empties the list; a cancelled entry is None.
-            let entry: Option<Option<JavaScriptFunction>> = {
-                let mut w = window.borrow_mut();
-                let taken = w
-                    .animation_callbacks_to_invoke
-                    .get_mut(index)
-                    .map(|(_, callback)| callback.take());
-                taken
-            };
+            let entry: Option<Option<JavaScriptFunction>> =
+                window.borrow_mut().animation.TakeCallbackToInvoke(index);
             let Some(callback) = entry else {
                 break;
             };
@@ -1539,29 +1154,7 @@ impl WindowJavaScriptBindings {
             let _flush = browser_tracing::span("task", "Window.FlushTaskRegistrations");
             flusher();
         }
-        let mut w = window.borrow_mut();
-        {
-            let w = &mut *w;
-            // A destroyed realm stops the frame early; its unrun callbacks
-            // stay registered ahead of the newer ones, in id order.
-            if w.animation_callbacks_to_invoke
-                .iter()
-                .any(|(_, callback)| callback.is_some())
-            {
-                w.animation_callbacks_to_invoke
-                    .retain(|(_, callback)| callback.is_some());
-                w.animation_callbacks_to_invoke
-                    .append(&mut w.animation_callbacks);
-                std::mem::swap(
-                    &mut w.animation_callbacks,
-                    &mut w.animation_callbacks_to_invoke,
-                );
-            }
-            // Keep the buffer's capacity for the next frame's swap.
-            w.animation_callbacks_to_invoke.clear();
-        }
-        w.animation_dispatching = false;
-        w.ScheduleAnimationFrame();
+        window.borrow_mut().animation.FinishFrame();
     }
 
     // cpp: webapi/window_bindings.cc:362-453
@@ -1597,13 +1190,13 @@ impl WindowJavaScriptBindings {
                         let mut index = 0;
                         let mut task = None;
                         loop {
-                            let ready = {
-                                let w = window.borrow();
-                                w.host_tasks
-                                    .get(index)
-                                    .map(|t| (t.ready.clone(), t.ready_at, t.never_ready))
-                            };
-                            let Some((ready, ready_at, never_ready)) = ready else {
+                            let readiness = window.borrow().host_tasks.ReadinessAt(index);
+                            let Some(HostTaskReadiness {
+                                ready,
+                                ready_at,
+                                never_ready,
+                            }) = readiness
+                            else {
                                 break;
                             };
                             let runnable = !never_ready
@@ -1617,13 +1210,7 @@ impl WindowJavaScriptBindings {
                                 };
                             if runnable {
                                 task = Some(Task::Host(
-                                    window
-                                        .borrow_mut()
-                                        .host_tasks
-                                        .remove(index)
-                                        .run
-                                        .take()
-                                        .unwrap(),
+                                    window.borrow_mut().host_tasks.TakeAt(index),
                                 ));
                                 break;
                             }
@@ -1724,7 +1311,7 @@ impl WindowJavaScriptBindings {
                         // Timer callbacks install descendants at this timer's
                         // inherited level. Reset after the callback's required
                         // microtask checkpoint, matching DOMTimer::Fired.
-                        window.borrow_mut().timer_nesting_level = timer.nesting_level;
+                        window.borrow_mut().timers.SetNestingLevel(timer.nesting_level);
                         match timer.callback {
                             HostValue::JavaScriptFunction(f) => runtime.Call(
                                 realm,
@@ -1755,7 +1342,7 @@ impl WindowJavaScriptBindings {
                     report_error(&error);
                 }
                 if timer_task {
-                    window.borrow_mut().timer_nesting_level = 0;
+                    window.borrow_mut().timers.SetNestingLevel(0);
                 }
                 if let Some(started) = task_started {
                     let elapsed = started.elapsed();
@@ -1773,20 +1360,20 @@ impl WindowJavaScriptBindings {
             let now = Instant::now();
             let w = window.borrow();
             if now >= deadline
-                || (w.timers.is_empty()
-                    && w.animation_fallback_due.is_none()
+                || (w.timers.IsEmpty()
+                    && w.animation.FallbackDue().is_none()
                     && !w.xhr.HasPending()
-                    && w.host_tasks.is_empty())
+                    && w.host_tasks.IsEmpty())
             {
                 break;
             }
             let mut wake = w
                 .next_timer()
                 .map_or(deadline, |(_, due)| due.min(deadline));
-            if let Some(due) = w.animation_fallback_due {
+            if let Some(due) = w.animation.FallbackDue() {
                 wake = wake.min(due);
             }
-            if w.xhr.HasPending() || !w.host_tasks.is_empty() {
+            if w.xhr.HasPending() || !w.host_tasks.IsEmpty() {
                 wake = wake.min(now + Duration::from_millis(1));
             }
             drop(w);
@@ -1794,6 +1381,7 @@ impl WindowJavaScriptBindings {
         }
     }
 }
+
 
 #[cfg(test)]
 mod tests {
@@ -1892,18 +1480,15 @@ mod tests {
             (interval, due),
             (later, due + Duration::from_millis(1)),
         ] {
-            let timer = window.timers.get_mut(&id).unwrap();
-            window.timer_deadlines.remove(&(timer.due, id));
-            timer.due = deadline;
-            window.timer_deadlines.insert((deadline, id));
+            window.timers.SetDueForTesting(id, deadline);
         }
         assert_eq!(window.next_timer(), Some((first, due)));
         cancel(&mut window, "clearTimeout", first);
         cancel(&mut window, "cancelAnimationFrame", 999999);
         assert_eq!(window.next_timer(), Some((interval, due)));
         assert!(matches!(window.take_timer(), Some(Task::Timer(timer)) if timer.repeating));
-        assert!(window.timers[&interval].due > due);
-        assert_eq!(window.timer_deadlines.len(), window.timers.len());
+        assert!(window.timers.Get(interval).unwrap().due > due);
+        assert_eq!(window.timers.DeadlineCount(), window.timers.Len());
         // A selected interval is already rescheduled before its callback can
         // cancel itself or register another timer.
         cancel(&mut window, "clearInterval", interval);
@@ -1912,34 +1497,31 @@ mod tests {
         assert!(matches!(window.take_timer(), Some(Task::Timer(timer)) if !timer.repeating));
         assert_eq!(window.next_timer().unwrap().0, nested);
         assert!(window.take_timer().is_some());
-        assert!(window.timers.is_empty());
-        assert!(window.timer_deadlines.is_empty());
+        assert!(window.timers.IsEmpty());
+        assert_eq!(window.timers.DeadlineCount(), 0);
         assert_eq!(window.next_timer(), None);
 
         // Blink DOMTimer clamps deeply nested one-shot timers, and raises a
         // fast interval to the same floor after repeated fires cross the
         // nesting threshold.
-        window.timer_nesting_level = MAX_TIMER_NESTING_LEVEL;
+        window.timers.SetNestingLevel(MAX_TIMER_NESTING_LEVEL);
         let clamped = register(&mut window, "setTimeout", 0.0);
-        assert_eq!(window.timers[&clamped].nesting_level, 7);
+        assert_eq!(window.timers.Get(clamped).unwrap().nesting_level, 7);
         assert_eq!(
-            window.timers[&clamped].interval_ms,
+            window.timers.Get(clamped).unwrap().interval_ms,
             MINIMUM_NESTED_TIMER_INTERVAL_MS
         );
         cancel(&mut window, "clearTimeout", clamped);
 
-        window.timer_nesting_level = 0;
+        window.timers.SetNestingLevel(0);
         let fast_interval = register(&mut window, "setInterval", 0.0);
-        assert_eq!(window.timers[&fast_interval].interval_ms, 1.0);
+        assert_eq!(window.timers.Get(fast_interval).unwrap().interval_ms, 1.0);
         for _ in 0..6 {
-            let old_due = window.timers[&fast_interval].due;
-            window.timer_deadlines.remove(&(old_due, fast_interval));
-            window.timers.get_mut(&fast_interval).unwrap().due = due;
-            window.timer_deadlines.insert((due, fast_interval));
+            window.timers.SetDueForTesting(fast_interval, due);
             assert!(window.take_timer().is_some());
         }
         assert_eq!(
-            window.timers[&fast_interval].interval_ms,
+            window.timers.Get(fast_interval).unwrap().interval_ms,
             MINIMUM_NESTED_TIMER_INTERVAL_MS
         );
     }
