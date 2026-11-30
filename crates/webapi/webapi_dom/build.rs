@@ -40,7 +40,9 @@ fn main() {
             host: &[
                 "children", "querySelector", "querySelectorAll", "closest", "matches",
                 "getElementsByTagName", "getElementsByClassName", "setPointerCapture",
-                "releasePointerCapture", "hasPointerCapture",
+                "releasePointerCapture", "hasPointerCapture", "scrollTop", "scrollLeft",
+                "scrollWidth", "scrollHeight", "clientTop", "clientLeft", "clientWidth",
+                "clientHeight",
             ],
         },
         Binding {

@@ -228,9 +228,16 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   converts through its stringifier). Behaviour changes (Blink-correct):
   the collections are [SameObject], links / anchors exist,
   getElementsByName is live, plugins is embeds.
+  Element's CSSOM View attributes (scrollTop / scrollLeft with their
+  setters, scrollWidth / scrollHeight, clientTop / clientLeft /
+  clientWidth / clientHeight) are host members of the generated Element;
+  the facade's `ElementScrollAttribute` answers them through the Layout
+  doors (`scrollOffset`, `metric`) as before.
   Still hand-written over them:
-  Element.attachShadow / shadowRoot / classList / attributes / geometry /
-  scrolling / style, execCommand, createEvent, createTreeWalker,
+  Element.attachShadow / shadowRoot / classList / attributes /
+  getClientRects / getBoundingClientRect / scroll / scrollTo / scrollBy
+  (Promise<ScrollResult> and DOMRect need interfaces not copied yet) /
+  style, HTMLElement.offset*, execCommand, createEvent, createTreeWalker,
   Range.createContextualFragment, and every interface outside core/dom.
 - `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on
   the existing host-call glue. `location` (Location attributes,

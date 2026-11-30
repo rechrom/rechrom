@@ -46,6 +46,9 @@ impl DOMJavaScriptBindings {
             _ if *lenient => return HostResult::default(),
             _ => return Self::type_error("Illegal invocation"),
         };
+        if let Some(result) = self.ElementScrollAttribute(receiver, interface, member, None) {
+            return result;
+        }
         // Attributes of the generated CSS interfaces (`css_wrappers`), then
         // of the generated events-area interfaces.
         let result = match self.DispatchCSS(receiver, IDLOperation::Get, member, &[]) {
@@ -141,6 +144,47 @@ impl DOMJavaScriptBindings {
         }
     }
 
+    /// The CSSOM View attributes of the generated Element (element.idl
+    /// scrollTop / scrollLeft / scrollWidth / scrollHeight / clientTop /
+    /// clientLeft / clientWidth / clientHeight; element.cc): host members
+    /// answered by the Layout doors (`scrollOffset`, `metric`). `setter`
+    /// carries a setter's converted value.
+    fn ElementScrollAttribute(
+        &mut self,
+        receiver: HostObjectId,
+        interface: &str,
+        member: &str,
+        setter: Option<&[HostValue]>,
+    ) -> Option<HostResult> {
+        if interface != "Element" {
+            return None;
+        }
+        let member = member.to_owned();
+        match member.as_str() {
+            "scrollTop" | "scrollLeft" => {
+                let axis = HostValue::String(if member == "scrollLeft" { "x" } else { "y" }.into());
+                let mut arguments = vec![axis];
+                if let Some(value) = setter {
+                    arguments.push(value.first().cloned().unwrap_or(HostValue::Number(0.0)));
+                }
+                let result = self.CallDOMService(receiver, "scrollOffset", &arguments)?;
+                Some(if setter.is_some() && result.exception.is_none() {
+                    HostResult::default()
+                } else {
+                    result
+                })
+            }
+            "scrollWidth" | "scrollHeight" | "clientTop" | "clientLeft" | "clientWidth"
+            | "clientHeight" => {
+                if setter.is_some() {
+                    return None;
+                }
+                self.CallDOMService(receiver, "metric", &[HostValue::String(member)])
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn AttributeCall(
         &mut self,
         receiver: HostObjectId,
@@ -169,6 +213,11 @@ impl DOMJavaScriptBindings {
             return self
                 .DispatchEventsMember(receiver, IDLOperation::Set, &member, rest)
                 .unwrap_or_else(|| Self::type_error("Native attribute is not implemented"));
+        }
+        if let Some(result) =
+            self.ElementScrollAttribute(receiver, interface, member, Some(rest))
+        {
+            return result;
         }
         // No second state owner and no fallback after a selected native member:
         // use the existing getter/typed setter and preserve its exception.

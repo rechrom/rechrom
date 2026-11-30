@@ -1372,10 +1372,6 @@ globalThis.getComputedStyle = function getComputedStyle(element, pseudoElement) 
 };
 for (const property of ['offsetWidth','offsetHeight','offsetLeft','offsetTop'])
   Object.defineProperty(HTMLElement.prototype,property,{get(){return invoke(this,'metric',property);}});
-for (const property of ['clientWidth','clientHeight','clientLeft','clientTop','scrollWidth','scrollHeight'])
-  Object.defineProperty(Element.prototype,property,{get(){return invoke(this,'metric',property);}});
-for (const [property,axis] of [['scrollLeft','x'],['scrollTop','y']])
-  Object.defineProperty(Element.prototype,property,{configurable:true,enumerable:true,get(){return invoke(this,'scrollOffset',axis);},set(value){invoke(this,'scrollOffset',axis,Number(value));}});
 Element.prototype.scroll = Element.prototype.scrollTo = function(x=0,y=0) {
   if(x && typeof x==='object') {if(x.left!==undefined)this.scrollLeft=x.left;if(x.top!==undefined)this.scrollTop=x.top;}
   else {this.scrollLeft=x;this.scrollTop=y;}
