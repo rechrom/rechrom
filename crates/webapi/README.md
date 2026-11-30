@@ -34,6 +34,7 @@ crates/webapi/
   webapi_dom/             Node, Element, Document, ranges, mutation observers  (exists)
   webapi_events/          Event, EventTarget, listener records  (exists)
   webapi_html/            HTML element interfaces, forms, form validation
+                          (exists)
   webapi_css/             CSSOM, computed style, media queries
   webapi_window/          Window, Location, History, timers, rAF, performance
                           (exists)
@@ -139,6 +140,29 @@ crates/webapi/
   Selection wrappers (interaction's ScriptNativeObject), activeElement and
   currentScript, and roots MutationRecord nodes in its host graph through
   `webapi_dom::mutation_observers::HostObjectRooting`.
+- `webapi_html` (wave R2): Blink core/html native implementations on the
+  existing glue. It holds the HTMLImageElement reads (`image`), the form
+  control value / checked / indeterminate / option selected reads and
+  writes (`forms`, returning the `DOMMutation` the facade emits), the
+  constraint-validation bindings and the UA pattern engine
+  (`form_validation`; `webapi::form_validation` re-exports it), the
+  HTMLDialogElement showModal / close and popover mutations (`dialog`),
+  the CloseWatcher bindings (`close_watcher`, over the facade's wrapper
+  store lent as `CloseWatcherBindings`) and the FormData operations
+  (`form_data`, over the File wrappers lent as `FormDataBindings`). Its
+  Page callbacks are the `doors`: `FocusChangeHandler` (focus / blur),
+  `FormValidationHandler` (checkValidity / reportValidity),
+  `SubmitFormHandler` (submit / requestSubmit), `FormDataConstructor`
+  (FormData(form, submitter)) and `CloseWatcherHost` (the document's
+  CloseWatcher stack); `webapi::dom_bindings` re-exports them. It depends
+  on `webapi_bindings`, `javascript`, `dom`, `interaction` (core/html
+  forms, validation, CloseWatcher and fileapi values) and `foundation`.
+  The facade keeps the host-call dispatch, the `PrepareInvocation`
+  continuations that call the doors, the `__formElements` collection, the
+  wrapper store with its File wrappers and FormData / FormDataEvent
+  construction, ElementInternals, the DOMException mapping of dialog /
+  popover failures and the InputEvent DataTransfer projection (Blink
+  core/clipboard, not core/html).
 
 ## Rules
 

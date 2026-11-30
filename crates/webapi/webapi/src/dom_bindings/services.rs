@@ -7,51 +7,9 @@ use javascript::javascript_runtime::{
     JavaScriptRuntime,
 };
 
-/// Native CloseWatcher operations are routed to Interaction's canonical
-/// document stack; only the invocation borrows the current JavaScript runtime.
-#[derive(Clone)]
-pub struct CloseWatcherHost {
-    pub create: Rc<
-        dyn Fn(
-            u64,
-            Rc<interaction::dispatch::core::dom::events::event_target::EventTarget>,
-            bool,
-        ) -> Result<
-            Rc<interaction::default::core::html::closewatcher::close_watcher::NativeCloseWatcher>,
-            String,
-        >,
-    >,
-    pub invoke: Rc<
-        dyn Fn(
-            foundation::popup_types::CloseWatcherId,
-            bool,
-            &mut dyn JavaScriptHostRuntime,
-        ) -> Result<(), String>,
-    >,
-    pub destroy: Rc<dyn Fn(foundation::popup_types::CloseWatcherId)>,
-}
-
-// Rust ownership adapter for the callbacks in DOMBindingsHost.
-// Page must supply real resolution and measurement; absent callbacks retain the
-// source's default behavior and do not imply that a Page has been implemented.
-pub type FormValidationHandler = Rc<
-    dyn Fn(
-        HostObjectId,
-        bool,
-        &mut dyn JavaScriptHostRuntime,
-    ) -> Result<bool, interaction::default_actions_unit::form_validation::ValidationRequired>,
->;
-
-pub type FormDataConstructor = Rc<
-    dyn Fn(
-        HostObjectId,
-        Option<HostObjectId>,
-        &mut dyn JavaScriptHostRuntime,
-    ) -> Result<
-        Rc<interaction::dispatch::core::fileapi::form_data_object::FormDataObject>,
-        interaction::dispatch::core::fileapi::form_data_object::FormDataConstructionError,
-    >,
->;
+// The HTML area's Page doors (Blink core/html: the CloseWatcher stack, form
+// validation and FormData construction; `webapi_html::doors`).
+pub use webapi_html::doors::{CloseWatcherHost, FormDataConstructor, FormValidationHandler};
 
 /// Dispatches a script-dispatched Blink Event at its target (the embedder's
 /// Node::DispatchEvent for EventTarget::dispatchEventForBindings).
@@ -173,9 +131,7 @@ pub struct DOMBindingsHost {
         Rc<style::DocumentCSSOMSource>,
         foundation::referrer_policy::ReferrerPolicyReadHandle,
     )>,
-    pub submit_form: Option<
-        Rc<dyn Fn(HostObjectId, Option<HostObjectId>, bool, &mut dyn JavaScriptHostRuntime)>,
-    >,
+    pub submit_form: Option<webapi_html::doors::SubmitFormHandler>,
     pub sample_animation:
         Option<Box<dyn FnMut(HostObjectId, u64, f64, Vec<cssom::CSSDeclaration>)>>,
     /// Update normal style, then ensure the queried element's computed style.
@@ -543,9 +499,7 @@ impl DOMJavaScriptBindings {
 
     pub fn SetFormSubmissionHandler(
         &mut self,
-        handler: Option<
-            Rc<dyn Fn(HostObjectId, Option<HostObjectId>, bool, &mut dyn JavaScriptHostRuntime)>,
-        >,
+        handler: Option<webapi_html::doors::SubmitFormHandler>,
     ) {
         self.services.host.submit_form = handler;
     }

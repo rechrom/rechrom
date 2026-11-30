@@ -20,7 +20,6 @@ mod attributes;
 mod custom_elements;
 mod editor_commands;
 mod element_internals;
-mod form_validation;
 mod host_graph;
 mod input_event;
 mod script_event;
@@ -61,6 +60,9 @@ use webapi_dom::collections::{
 };
 use webapi_dom::node::IsCharacterData as is_character_data;
 use webapi_dom::serialization::SerializeNode as serialize_node;
+// Native HTML interface implementations (Blink core/html) live in the
+// `webapi_html` area package.
+use webapi_html::forms::IsFormControl as is_control;
 
 const GLOBAL_NAMES: &[&str] = &[
     "document",
@@ -84,8 +86,8 @@ const GLOBAL_NAMES: &[&str] = &[
     "onkeyup",
 ];
 
-// Scoped ownership adapter for source DOMBindingsHost::change_focus.
-pub type FocusChangeHandler = Rc<dyn Fn(HostObjectId, bool, &mut dyn JavaScriptHostRuntime)>;
+// HTMLElement::focus / blur door (`webapi_html::doors`).
+pub use webapi_html::doors::FocusChangeHandler;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerCaptureOperation {
     Set,
@@ -837,40 +839,9 @@ impl DOMJavaScriptBindings {
         {
             return result;
         }
-        // cpp: webapi/dom_bindings.cc:391-411
-        if node.IsHTMLElement("img") {
-            let loader = document.EnsureHTMLImageLoader(index);
-            let selection = document.ResponsiveImageSelectionFor(index);
-            let image = loader.GetContent().and_then(|content| content.Metadata());
-            match member {
-                "complete" => {
-                    return Self::value(HostValue::Boolean(loader.ImageComplete()));
-                }
-                "naturalWidth" => {
-                    return Self::value(HostValue::Number(image.map_or(0.0, |image| {
-                        image
-                            .NaturalSizeForCandidate(
-                                true,
-                                selection.and_then(|selection| selection.density),
-                            )
-                            .0
-                    })));
-                }
-                "naturalHeight" => {
-                    return Self::value(HostValue::Number(image.map_or(0.0, |image| {
-                        image
-                            .NaturalSizeForCandidate(
-                                true,
-                                selection.and_then(|selection| selection.density),
-                            )
-                            .1
-                    })));
-                }
-                "currentSrc" => {
-                    return Self::value(HostValue::String(document.ImageCurrentSrc(index)));
-                }
-                _ => {}
-            }
+        // HTMLImageElement attributes (Blink core/html).
+        if let Some(result) = webapi_html::image::GetImageAttribute(document, index, node, member) {
+            return result;
         }
         // Element, Node and CharacterData attributes (Blink core/dom).
         if let Some(result) = webapi_dom::element::GetElementAttribute(node, member) {
@@ -879,24 +850,9 @@ impl DOMJavaScriptBindings {
         if let Some(result) = webapi_dom::node::GetNodeAttribute(document, index, node, member) {
             return result;
         }
-        match member {
-            "value" if is_control(node) => {
-                Self::value(HostValue::String16(document.ControlValueUTF16(index)))
-            }
-            "value" if node.IsHTMLElement("option") => {
-                Self::value(HostValue::String(document.OptionValue(index)))
-            }
-            "selected" if node.IsHTMLElement("option") => {
-                Self::value(HostValue::Boolean(document.OptionSelected(index)))
-            }
-            "checked" if node.IsHTMLElement("input") => {
-                Self::value(HostValue::Boolean(document.ControlChecked(index)))
-            }
-            "indeterminate" if node.IsHTMLElement("input") => {
-                Self::value(HostValue::Boolean(document.ControlIndeterminate(index)))
-            }
-            _ => Self::unhandled(),
-        }
+        // Form control attributes (Blink core/html/forms).
+        webapi_html::forms::GetFormControlAttribute(document, index, node, member)
+            .unwrap_or_else(Self::unhandled)
     }
 
     fn node_reference(document: &Document, node: Option<usize>) -> HostResult {
@@ -942,29 +898,24 @@ impl DOMJavaScriptBindings {
         if self.services.IsEvent(receiver) {
             return Self::unhandled();
         }
+        // HTMLOptionElement.selected (Blink core/html/forms).
         if member == "selected" {
-            let Some(index) = self.node(receiver) else {
-                return Self::type_error("Invalid option receiver");
+            let index = self.node(receiver);
+            // The read borrow ends with this statement, before the emitter
+            // applies the mutation.
+            let write = webapi_html::forms::SetOptionSelected(
+                self.document.borrow().GetDocument(),
+                index,
+                receiver,
+                arguments,
+            );
+            return match write {
+                Ok(write) => {
+                    (self.emit_mutation.borrow_mut())(&write.mutation);
+                    write.result
+                }
+                Err(error) => error,
             };
-            if !self
-                .document
-                .borrow()
-                .GetDocument()
-                .Node(index)
-                .IsHTMLElement("option")
-            {
-                return Self::type_error("selected requires an option");
-            }
-            let Some(HostValue::Boolean(value)) = arguments.first() else {
-                return Self::type_error("selected requires a boolean");
-            };
-            (self.emit_mutation.borrow_mut())(&DOMMutation {
-                mutation_type: DOMMutationType::kSetOptionSelected,
-                target_node_id: receiver,
-                bool_value: *value,
-                ..Default::default()
-            });
-            return Self::value(HostValue::Boolean(*value));
         }
         // cpp: webapi/dom_bindings.cc:479-495
         if is_event_handler(member) {
@@ -980,39 +931,18 @@ impl DOMJavaScriptBindings {
         };
         let owner = self.document.borrow();
         let node = owner.GetDocument().Node(index);
-        if member == "checked" {
-            if !node.IsHTMLElement("input") {
-                return Self::type_error("checked is only writable on input elements");
-            }
-            let Some(HostValue::Boolean(value)) = arguments.first() else {
-                return Self::type_error("checked requires a boolean");
+        // HTMLInputElement.checked / indeterminate (Blink core/html/forms).
+        if let Some(write) =
+            webapi_html::forms::SetInputBooleanState(node, receiver, member, arguments)
+        {
+            return match write {
+                Ok(write) => {
+                    drop(owner);
+                    (self.emit_mutation.borrow_mut())(&write.mutation);
+                    write.result
+                }
+                Err(error) => error,
             };
-            let value = *value;
-            drop(owner);
-            (self.emit_mutation.borrow_mut())(&DOMMutation {
-                mutation_type: DOMMutationType::kSetControlChecked,
-                target_node_id: receiver,
-                bool_value: value,
-                ..Default::default()
-            });
-            return Self::value(HostValue::Boolean(value));
-        }
-        if member == "indeterminate" {
-            if !node.IsHTMLElement("input") {
-                return Self::type_error("indeterminate is only writable on input elements");
-            }
-            let Some(HostValue::Boolean(value)) = arguments.first() else {
-                return Self::type_error("indeterminate requires a boolean");
-            };
-            let value = *value;
-            drop(owner);
-            (self.emit_mutation.borrow_mut())(&DOMMutation {
-                mutation_type: DOMMutationType::kSetControlIndeterminate,
-                target_node_id: receiver,
-                bool_value: value,
-                ..Default::default()
-            });
-            return Self::value(HostValue::Boolean(value));
         }
         if !matches!(
             member,
@@ -1020,19 +950,15 @@ impl DOMJavaScriptBindings {
         ) {
             return Self::unhandled();
         }
-        // value is a WebIDL DOMString, so isolated UTF-16 surrogates must
-        // survive both the JavaScript bridge and the DOM mutation transaction.
-        if member == "value" && is_control(node) {
-            if let Some(HostValue::String16(units)) = arguments.first() {
-                let units = units.clone();
+        // The form control value setter for a UTF-16 DOMString
+        // (Blink core/html/forms).
+        if member == "value" {
+            if let Some(write) =
+                webapi_html::forms::SetControlValueUTF16(node, receiver, arguments)
+            {
                 drop(owner);
-                (self.emit_mutation.borrow_mut())(&DOMMutation {
-                    mutation_type: DOMMutationType::kSetControlValue,
-                    target_node_id: receiver,
-                    utf16_value: Some(units.clone()),
-                    ..Default::default()
-                });
-                return Self::value(HostValue::String16(units));
+                (self.emit_mutation.borrow_mut())(&write.mutation);
+                return write.result;
             }
         }
         let Some(value) = dom_string_argument(arguments.first()) else {
@@ -1155,11 +1081,17 @@ impl DOMJavaScriptBindings {
         if member.starts_with("__internals") {
             return self.CallElementInternals(receiver, member, arguments);
         }
-        if matches!(
-            member,
-            "__controlValidity" | "__validityBrand" | "setCustomValidity"
-        ) {
-            return self.CallFormValidation(receiver, member, arguments);
+        // Constraint validation (Blink core/html/forms; `webapi_html`).
+        if webapi_html::form_validation::IsFormValidationMember(member) {
+            let emit = self.emit_mutation.clone();
+            return webapi_html::form_validation::CallFormValidation(
+                &self.document,
+                &self.form_validation_state,
+                &mut |mutation| (emit.borrow_mut())(mutation),
+                receiver,
+                member,
+                arguments,
+            );
         }
         if matches!(
             member,
@@ -3253,38 +3185,14 @@ impl DOMJavaScriptBindings {
             }
             // cpp: html_dialog_element.cc:148-224,552-616;
             //      html_element.cc:1927-1935, Show/HidePopoverInternal.
+            // The mutation is built by the HTML area (`webapi_html::dialog`);
+            // the facade emits it and maps the owner's DOMException.
             "showModal" | "close" | "showPopover" | "hidePopover" => {
-                if matches!(member, "showModal" | "close") && !node.IsHTMLElement("dialog") {
-                    return Self::type_error("dialog method requires a dialog receiver");
-                }
-                let mutation = DOMMutation {
-                    mutation_type: if matches!(member, "showModal" | "close") {
-                        DOMMutationType::kSetDialogModal
-                    } else {
-                        DOMMutationType::kSetPopoverOpen
-                    },
-                    target_node_id: receiver,
-                    bool_value: matches!(member, "showModal" | "showPopover"),
-                    utf16_value: if member == "close" {
-                        match arguments.first() {
-                            Some(HostValue::String16(value)) => Some(value.clone()),
-                            Some(HostValue::String(value)) => {
-                                Some(value.encode_utf16().collect::<Vec<_>>().into())
-                            }
-                            _ => None,
-                        }
-                    } else {
-                        None
-                    },
-                    source_node_id: if member == "showPopover" {
-                        match arguments.first() {
-                            Some(HostValue::Object(source)) => source.id,
-                            _ => 0,
-                        }
-                    } else {
-                        0
-                    },
-                    ..Default::default()
+                let mutation = match webapi_html::dialog::DialogOrPopoverMutation(
+                    node, receiver, member, arguments,
+                ) {
+                    Ok(mutation) => mutation,
+                    Err(error) => return error,
                 };
                 drop(owner);
                 if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -3858,16 +3766,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         if call.operation == HostOperation::kCall
             && matches!(member, "checkValidity" | "reportValidity")
         {
-            let allowed = {
-                let owner = self.document.borrow();
-                let d = owner.GetDocument();
-                d.FindNodeById(id).is_some_and(|i| {
-                    d.FormControlClass(i).is_some()
-                        || d.ElementInternalsTargetIsFormAssociated(i)
-                        || d.Node(i).IsHTMLElement("form")
-                })
-            };
-            if !allowed {
+            if !webapi_html::form_validation::IsValidationTarget(&self.document, id) {
                 return Some(Box::new(|_| Self::type_error("Illegal invocation")));
             }
             let handler = self.services.host.validate_form.clone();
@@ -4866,9 +4765,6 @@ impl DOMJavaScriptBindings {
         }
         webapi_dom::collections::CollectionMembers(document, collection)
     }
-}
-fn is_control(node: &dom::persistent_document::DOMNode) -> bool {
-    node.IsHTMLElement("input") || node.IsHTMLElement("textarea") || node.IsHTMLElement("select")
 }
 
 #[cfg(test)]

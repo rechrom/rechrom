@@ -165,17 +165,9 @@ impl AbortBindings {
                     self.Trace(data);
                     result(self.NativeValue(id))
                 }
-                Err(FormDataConstructionError::TypeError(message)) => {
-                    HostResult::Failure(JavaScriptExceptionKind::kTypeError, message)
+                Err(error) => {
+                    webapi_html::form_data::ConstructionFailure(error, &*self.exception)
                 }
-                Err(FormDataConstructionError::NotFound(message)) => HostResult {
-                    thrown: Some((self.exception)("NotFoundError", message)),
-                    ..Default::default()
-                },
-                Err(FormDataConstructionError::InvalidState(message)) => HostResult {
-                    thrown: Some((self.exception)("InvalidStateError", message)),
-                    ..Default::default()
-                },
             };
         }
         if member == "__formDataFileCreate" && receiver == 0 {
@@ -299,64 +291,24 @@ impl AbortBindings {
         let Some(data) = object.AsAny().downcast_ref::<FormDataObject>() else {
             return invalid();
         };
-        let name = text(0);
-        let output = match member {
-            "__formDataBrand" => HostValue::default(),
-            "__formDataGet" => data
-                .Read(|d| d.Get(&name))
-                .map(|v| self.FormValue(v))
-                .unwrap_or(HostValue::Null(JavaScriptNull)),
-            "__formDataGetAll" => HostValue::Array(
-                data.Read(|d| d.GetAll(&name))
-                    .into_iter()
-                    .map(|v| self.FormValue(v))
-                    .collect(),
-            ),
-            "__formDataHas" => HostValue::Boolean(data.Read(|d| d.Has(&name))),
-            "__formDataDelete" => {
-                data.Mutate(|d| d.Delete(&name));
-                HostValue::default()
-            }
-            "__formDataAppend" => {
-                data.Mutate(|d| d.AppendString(name, text(1)));
-                HostValue::default()
-            }
-            "__formDataSet" => {
-                data.Mutate(|d| d.Set(name, EntryValue::String(text(1))));
-                HostValue::default()
-            }
-            "__formDataAppendFile" | "__formDataSetFile" => {
-                let Some(file) = args
-                    .get(1)
-                    .and_then(|v| self.NativeFromValue::<NativeFormFile>(v))
-                else {
-                    return invalid();
-                };
-                let filename =
-                    matches!(args.get(2), Some(HostValue::Boolean(true))).then(|| text(3));
-                data.Mutate(|d| {
-                    if member == "__formDataSetFile" {
-                        d.SetFileWithFilename(name, file.file.clone(), filename)
-                    } else {
-                        d.AppendFileWithFilename(name, file.file.clone(), filename)
-                    }
-                });
-                HostValue::default()
-            }
-            "__formDataEntryAt" => {
-                let index = match args.first() {
-                    Some(HostValue::Number(n)) => *n as usize,
-                    _ => return invalid(),
-                };
-                data.Read(|d| d.EntryAt(index))
-                    .map(|(name, v)| {
-                        HostValue::Array(vec![HostValue::String(name), self.FormValue(v)])
-                    })
-                    .unwrap_or(HostValue::Null(JavaScriptNull))
-            }
-            _ => return invalid(),
+        // FormData's operations live in the HTML area
+        // (`webapi_html::form_data`, Blink core/html/forms/form_data.cc).
+        let Some(output) =
+            webapi_html::form_data::InvokeFormDataMember(self, data, member, args)
+        else {
+            return invalid();
         };
         self.Trace(object);
         result(output)
+    }
+}
+
+// The File wrapper projection lent to the HTML area's FormData bindings.
+impl webapi_html::form_data::FormDataBindings for AbortBindings {
+    fn FormValue(&self, entry: EntryValue) -> HostValue {
+        AbortBindings::FormValue(self, entry)
+    }
+    fn FileFromValue(&self, value: &HostValue) -> Option<Arc<File>> {
+        self.InputFileFromValue(value)
     }
 }
