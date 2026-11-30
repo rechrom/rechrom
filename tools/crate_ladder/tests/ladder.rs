@@ -277,7 +277,10 @@ const ENGINES: &[Engine] = &[
         // crates/webapi/README.md. `webapi_bindings` (Blink bindings/core/v8
         // helpers) names no engine besides `javascript`
         // (`webapi_bindings_names_no_engine`).
-        internals: &["webapi_bindings"],
+        // `webapi_fetch` is the fetch area (fetch, XHR, AbortSignal,
+        // Navigation API, Trusted Types); areas never name each other
+        // (`webapi_fetch_names_no_other_area`).
+        internals: &["webapi_bindings", "webapi_fetch"],
         uses: &[
             "dom",
             "cssom",
@@ -674,4 +677,22 @@ fn webapi_bindings_names_no_engine() {
         .cloned()
         .collect();
     assert!(engines.is_empty(), "webapi_bindings names engine crates: {engines:?}");
+}
+
+/// The fetch area (`webapi_fetch`) names `webapi_bindings`, roots and its
+/// upstream engines, never the `webapi` facade or another `webapi_*` area
+/// (crates/webapi/README.md "Areas never call areas").
+#[test]
+fn webapi_fetch_names_no_other_area() {
+    let graph = graph();
+    let deps = graph.get("webapi_fetch").expect("webapi_fetch is a workspace crate");
+    let areas: Vec<_> = deps
+        .iter()
+        .filter(|dep| {
+            dep.as_str() == "webapi"
+                || (dep.starts_with("webapi_") && dep.as_str() != "webapi_bindings")
+        })
+        .cloned()
+        .collect();
+    assert!(areas.is_empty(), "webapi_fetch names WebAPI areas: {areas:?}");
 }

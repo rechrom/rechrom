@@ -4,7 +4,6 @@
 use super::*;
 use interaction::{
     default::core::dom::{
-        abort_controller::AbortController,
         abort_signal::{
             AbortSignal, AbortSignalContext, AbortSignalInvocation, AbortSignalTimeoutTask,
             AlgorithmHandle, CancellableAbortTask,
@@ -29,36 +28,10 @@ mod input_event_data_transfer;
 mod navigation;
 mod trusted_types;
 
-enum StoredValue {
-    Rooted(HostValue),
-    Traced(WeakJavaScriptValue),
-}
-struct AbortValue(RefCell<StoredValue>);
-impl ScriptValue for AbortValue {}
-fn value(host: HostValue) -> Value {
-    Rc::new(AbortValue(RefCell::new(StoredValue::Rooted(host))))
-}
-fn host(value: &Value) -> HostValue {
-    match &*(value.as_ref() as &dyn Any)
-        .downcast_ref::<AbortValue>()
-        .expect("native abort script value")
-        .0
-        .borrow()
-    {
-        StoredValue::Rooted(value) => value.clone(),
-        StoredValue::Traced(value) => {
-            HostValue::JavaScriptValue(value.Upgrade().expect("traced AbortSignal reason"))
-        }
-    }
-}
-
-pub(super) type AbortTaskScheduler = Rc<
-    dyn Fn(
-        u64,
-        bool,
-        Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>,
-    ) -> Rc<dyn CancellableAbortTask>,
->;
+// Native script values and the Page timeout task door belong to the fetch
+// area (`webapi_fetch`); the wrapper store below stays in the facade.
+use webapi_fetch::script_value::{host, value};
+pub(super) use webapi_fetch::doors::AbortTaskScheduler;
 pub(super) struct AbortBindings {
     self_: Weak<Self>,
     document: event_listeners::NativeEventContext,
@@ -84,14 +57,10 @@ pub(super) struct AbortBindings {
     destroyed: Cell<bool>,
     form_files: RefCell<HashMap<usize, Weak<form_data::NativeFormFile>>>,
     form_data_constructor: RefCell<Option<super::services::FormDataConstructor>>,
-    navigation_time_stamp: RefCell<
-        Option<Rc<dyn interaction::dispatch::core::dom::events::event::EventTimeStampContext>>,
-    >,
-    navigation: RefCell<
-        Option<Rc<interaction::default::core::navigation_api::navigation_api::NavigationApi>>,
-    >,
-    history: RefCell<Option<Rc<interaction::default::core::frame::history::History>>>,
-    trusted_types: RefCell<HashMap<i32, Rc<trusted_types::NativeTrustedTypeFactory>>>,
+    // The Window's Navigation / History owners and Trusted Types factories
+    // (fetch area, `webapi_fetch`).
+    navigation: webapi_fetch::navigation::NavigationState,
+    trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
     close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
 }
 impl AbortBindings {
@@ -133,10 +102,8 @@ impl AbortBindings {
             form_files: Default::default(),
             form_data_constructor: Default::default(),
             navigation: Default::default(),
-            history: Default::default(),
             trusted_types: Default::default(),
             close_watcher_host: Default::default(),
-            navigation_time_stamp: Default::default(),
         });
         let observer: Rc<dyn AbortSignalRegistryObserver> = owner.clone();
         assert!(owner
@@ -244,11 +211,7 @@ impl AbortBindings {
                         value: Some(current.clone()),
                     }]);
                     if let Some(weak) = current.Downgrade() {
-                        *(value.as_ref() as &dyn Any)
-                            .downcast_ref::<AbortValue>()
-                            .expect("abort reason")
-                            .0
-                            .borrow_mut() = StoredValue::Traced(weak);
+                        webapi_fetch::script_value::SetTraced(&value, weak, "abort reason");
                     }
                 }
                 HostValue::Retained(..) => {
@@ -256,7 +219,7 @@ impl AbortBindings {
                         let current = reference.BindingCell().clone();
                         self.Publish([C::ValueReference { owner: id, slot, value: Some(current.clone()) }]);
                         if let Some(weak) = current.Downgrade() {
-                            *(value.as_ref() as &dyn Any).downcast_ref::<AbortValue>().expect("native script field").0.borrow_mut() = StoredValue::Traced(weak);
+                            webapi_fetch::script_value::SetTraced(&value, weak, "native script field");
                         }
                     }
                 }
@@ -423,7 +386,9 @@ impl AbortBindings {
             if member.starts_with("__closeWatcher") {
                 owner.InvokeCloseWatcher(receiver, &member, &args, runtime)
             } else if member.starts_with("__trustedTypes") {
-                owner.InvokeTrustedTypes(receiver, &member, &args, runtime)
+                owner
+                    .trusted_types
+                    .Invoke(&*owner, receiver, &member, &args, runtime)
             } else if member.starts_with("__inputDataTransfer") {
                 owner.InvokeInputDataTransfer(receiver, &member, &args, runtime)
             } else if member.starts_with("__formData") {
@@ -442,12 +407,6 @@ impl AbortBindings {
         args: &[HostValue],
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult {
-        let error = || {
-            HostResult::Failure(
-                JavaScriptExceptionKind::kTypeError,
-                "Illegal AbortSignal invocation",
-            )
-        };
         if member == "__eventTargetCreate" && receiver == 0 && !self.destroyed.get() {
             let id = self.Allocate();
             let target =
@@ -471,107 +430,7 @@ impl AbortBindings {
             native_events: RefCell::new(Vec::new()),
             synthetic: None,
         };
-        match member {
-            "__abortControllerCreate" if receiver == 0 => {
-                let signal_id = self.Allocate();
-                let controller = AbortController::new(self.Context(signal_id));
-                let id = self.Allocate();
-                self.StoreAt(signal_id, controller.Signal().clone());
-                self.StoreAt(id, controller.clone());
-                self.Trace(controller);
-                HostResult {
-                    value: HostValue::Object(HostObjectRef { id }),
-                    ..Default::default()
-                }
-            }
-            "__abortControllerSignal" | "__abortControllerAbort" => {
-                let Some(object) = self.objects.borrow().get(&receiver).cloned() else {
-                    return error();
-                };
-                let Some(controller) = object.AsAny().downcast_ref::<AbortController>() else {
-                    return error();
-                };
-                if member == "__abortControllerSignal" {
-                    let id = self.EnsureObject(controller.Signal().clone());
-                    HostResult {
-                        value: HostValue::Object(HostObjectRef { id }),
-                        ..Default::default()
-                    }
-                } else {
-                    controller
-                        .Signal()
-                        .SignalAbort(&invoker, value(args.first().cloned().unwrap_or_default()));
-                    HostResult::default()
-                }
-            }
-            "__abortStatic" | "__abortTimeout" | "__abortAny" if receiver == 0 => {
-                let id = self.Allocate();
-                let signal = if member == "__abortStatic" {
-                    let reason = value(args.first().cloned().unwrap_or_default());
-                    if invoker.IsUndefined(&reason) {
-                        AbortSignal::StaticAbortWithoutReason(self.Context(id), &invoker)
-                    } else {
-                        AbortSignal::StaticAbort(self.Context(id), reason)
-                    }
-                } else if member == "__abortTimeout" {
-                    if self.scheduler.get().is_none() {
-                        return HostResult::Failure(
-                            JavaScriptExceptionKind::kRuntimeError,
-                            "native AbortSignal timer runner is unavailable",
-                        );
-                    }
-                    let Some(HostValue::Number(milliseconds)) = args.first() else {
-                        return error();
-                    };
-                    AbortSignal::Timeout(self.Context(id), *milliseconds as u64)
-                } else {
-                    let sources = args
-                        .iter()
-                        .map(|arg| self.SignalFromValue(arg))
-                        .collect::<Option<Vec<_>>>();
-                    let Some(sources) = sources else {
-                        return error();
-                    };
-                    AbortSignal::Composite(self.Context(id), &sources)
-                };
-                self.StoreAt(id, signal.clone());
-                self.Trace(signal);
-                HostResult {
-                    value: HostValue::Object(HostObjectRef { id }),
-                    ..Default::default()
-                }
-            }
-            "__abortSignalBrand"
-            | "__abortSignalAborted"
-            | "__abortSignalReason"
-            | "__abortSignalThrow" => {
-                let Some(signal) = self.Signal(receiver) else {
-                    return error();
-                };
-                match member {
-                    "__abortSignalBrand" => HostResult {
-                        value: HostValue::Boolean(true),
-                        ..Default::default()
-                    },
-                    "__abortSignalAborted" => HostResult {
-                        value: HostValue::Boolean(signal.Aborted()),
-                        ..Default::default()
-                    },
-                    "__abortSignalReason" => HostResult {
-                        value: host(&signal.Reason(&invoker)),
-                        ..Default::default()
-                    },
-                    _ => match signal.ThrowIfAborted() {
-                        Ok(()) => HostResult::default(),
-                        Err(reason) => HostResult {
-                            thrown: Some(host(&reason)),
-                            ..Default::default()
-                        },
-                    },
-                }
-            }
-            _ => error(),
-        }
+        webapi_fetch::abort_signal::Invoke(self, &invoker, receiver, member, args)
     }
     pub(super) fn PrepareNativeDispatch(
         self: &Rc<Self>,
@@ -688,38 +547,8 @@ impl AbortBindings {
         }
     }
     pub(super) fn ContextDestroyed(&self) {
-        for factory in self
-            .trusted_types
-            .borrow_mut()
-            .drain()
-            .map(|(_, factory)| factory)
-        {
-            if let Some(&id) = self.identities.borrow().get(&factory.ScriptIdentity()) {
-                self.Publish([C::Root {
-                    id,
-                    reason: 12,
-                    rooted: false,
-                }]);
-            }
-        }
-        if let Some(history) = self.history.borrow_mut().take() {
-            if let Some(&id) = self.identities.borrow().get(&history.ScriptIdentity()) {
-                self.Publish([C::Root {
-                    id,
-                    reason: 9,
-                    rooted: false,
-                }]);
-            }
-        }
-        if let Some(navigation) = self.navigation.borrow_mut().take() {
-            if let Some(&id) = self.identities.borrow().get(&navigation.ScriptIdentity()) {
-                self.Publish([C::Root {
-                    id,
-                    reason: 9,
-                    rooted: false,
-                }]);
-            }
-        }
+        self.trusted_types.ContextDestroyed(self);
+        self.navigation.ContextDestroyed(self);
         if self.destroyed.replace(true) {
             return;
         }
@@ -760,6 +589,73 @@ impl AbortSignalRegistryObserver for AbortBindings {
             rooted: !self.destroyed.get(),
         }]);
         self.Trace(registry);
+    }
+}
+// The wrapper store lent to the fetch area (`webapi_fetch::wrapper_store`).
+// Each method forwards to the store's own inherent operation.
+impl webapi_fetch::wrapper_store::NativeWrapperStore for AbortBindings {
+    fn Allocate(&self) -> u64 {
+        AbortBindings::Allocate(self)
+    }
+    fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>) {
+        AbortBindings::StoreAt(self, id, object)
+    }
+    fn EnsureObject(&self, object: Rc<dyn ScriptNativeObject>) -> u64 {
+        AbortBindings::EnsureObject(self, object)
+    }
+    fn Trace(&self, object: Rc<dyn ScriptNativeObject>) {
+        AbortBindings::Trace(self, object)
+    }
+    fn PublishChange(&self, change: C) {
+        self.Publish([change]);
+    }
+    fn NativeValue(&self, id: u64) -> HostValue {
+        AbortBindings::NativeValue(self, id)
+    }
+    fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
+        self.objects.borrow().get(&id).cloned()
+    }
+    fn WrapperId(&self, identity: usize) -> Option<u64> {
+        self.identities.borrow().get(&identity).copied()
+    }
+}
+impl webapi_fetch::wrapper_store::NativeEventWrappers for AbortBindings {
+    fn BindConstructedEvent(&self, event: &EventRef) -> u64 {
+        self.events
+            .borrow_mut()
+            .BindConstructedNative(event, || self.Allocate())
+    }
+    fn BoundEvent(&self, id: u64) -> Option<EventRef> {
+        self.events.borrow().NativeEvent(id)
+    }
+    fn FindEventTarget(
+        &self,
+        matches: &mut dyn FnMut(&Rc<EventTarget>) -> bool,
+    ) -> Option<u64> {
+        self.listeners
+            .borrow()
+            .iter()
+            .find_map(|(id, target)| matches(target).then_some(*id))
+    }
+}
+impl webapi_fetch::wrapper_store::FetchExecutionContext for AbortBindings {
+    fn IsContextDestroyed(&self) -> bool {
+        self.destroyed.get()
+    }
+    fn Document(&self) -> Option<Rc<RefCell<DOM>>> {
+        self.document.borrow().upgrade()
+    }
+    fn Clock(&self) -> Option<Rc<dyn EventClock>> {
+        self.clock.clone()
+    }
+    fn AbortSignalContext(&self, id: u64) -> Rc<dyn AbortSignalContext> {
+        self.Context(id)
+    }
+    fn SignalFromValue(&self, value: &HostValue) -> Option<Rc<AbortSignal>> {
+        AbortBindings::SignalFromValue(self, value)
+    }
+    fn HasTimeoutScheduler(&self) -> bool {
+        self.scheduler.get().is_some()
     }
 }
 struct SignalContext {

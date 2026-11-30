@@ -68,14 +68,9 @@ struct Timer {
     repeating: bool,
     nesting_level: u32,
 }
-struct NetworkJob {
-    success: JavaScriptFunction,
-    failure: JavaScriptFunction,
-    id: u64,
-    operation: Option<Box<dyn XMLHttpRequestOperation>>,
-    response: Option<XMLHttpResponseData>,
-    error: String,
-}
+// XMLHttpRequest / fetch() loading lives in the fetch area
+// (`webapi_fetch::xml_http_request`); the Window keeps its networking task.
+use webapi_fetch::xml_http_request::{NetworkJob, XMLHttpRequestLoader};
 // Rust borrow adapter for the Page-owned runtime captured by C++ host tasks.
 // The task receives the turn's active runtime after the Window borrow is released.
 type RuntimeTask = Box<dyn FnOnce(&mut dyn JavaScriptRuntime, &JavaScriptRealm)>;
@@ -120,7 +115,7 @@ pub struct WindowJavaScriptBindings {
     dom_namespace: WeakJavaScriptHostObjectNamespace,
     window_dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
     window_namespace: WeakJavaScriptHostObjectNamespace,
-    xhr_transport: Box<dyn XMLHttpRequestTransport>,
+    xhr: XMLHttpRequestLoader,
     user_agent: String,
     document_id: u64,
     globals: Vec<String>,
@@ -153,8 +148,6 @@ pub struct WindowJavaScriptBindings {
     animation_dispatching: bool,
     last_animation_frame: Option<Instant>,
     begin_frame_source: Option<Arc<dyn BeginFrameSource>>,
-    next_request: u64,
-    network_jobs: Vec<NetworkJob>,
     host_tasks: Vec<HostTask>,
     next_host_task: u64,
     // Exceptions raised by posted-message callbacks are reported at the end
@@ -221,7 +214,7 @@ impl WindowJavaScriptBindings {
             window_namespace: Default::default(),
             dom,
             dom_namespace: Default::default(),
-            xhr_transport,
+            xhr: XMLHttpRequestLoader::new(xhr_transport),
             user_agent,
             document_id,
             globals,
@@ -248,8 +241,6 @@ impl WindowJavaScriptBindings {
             animation_dispatching: false,
             last_animation_frame: None,
             begin_frame_source: None,
-            next_request: 1,
-            network_jobs: Vec::new(),
             host_tasks: Vec::new(),
             next_host_task: 0,
             posted_message_errors: Rc::new(RefCell::new(Vec::new())),
@@ -339,7 +330,7 @@ impl WindowJavaScriptBindings {
         self.animation_fallback_due = None;
         self.begin_frame_source = None;
         self.host_tasks.clear();
-        self.network_jobs.clear();
+        self.xhr.Clear();
         self.task_registration_flusher = None;
         self.location_navigator = None;
         self.animation_tick = None;
@@ -365,7 +356,7 @@ impl WindowJavaScriptBindings {
         if let Some(due) = self.animation_fallback_due {
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
-        if !self.network_jobs.is_empty() {
+        if self.xhr.HasPending() {
             // XMLHttpRequestOperation is a poll interface. Polling remains a
             // Window task until the transport grows a typed wake callback.
             let due = now + Duration::from_millis(1);
@@ -800,7 +791,7 @@ impl WindowJavaScriptBindings {
             }
             if call.operation == HostOperation::kCall && !args.is_empty() {
                 if let HostValue::Number(id) = args[0] {
-                    self.network_jobs.retain(|job| job.id as f64 != id);
+                    self.xhr.Cancel(id);
                 }
                 return HostResult::default();
             }
@@ -845,67 +836,22 @@ impl WindowJavaScriptBindings {
                         resolved = address.part(URL);
                     }
                 }
-                let id = self.next_request;
-                self.next_request += 1;
-                let request = XMLHttpRequestData {
-                    method: method.into(),
-                    url: resolved,
-                    referrer: self.location["href"].clone(),
-                    body: body.as_bytes().to_vec(),
-                    headers: headers
-                        .split_terminator('\n')
-                        .filter_map(|line| line.split_once(':').map(|(k, v)| (k.into(), v.into())))
-                        .collect(),
-                };
+                let id = self.xhr.AllocateRequestId();
+                let request = XMLHttpRequestLoader::Request(
+                    method,
+                    resolved,
+                    self.location["href"].clone(),
+                    body,
+                    headers,
+                );
                 if synchronous {
-                    // Source: core/xmlhttprequest/xml_http_request.cc:1097-1159.
-                    // Blink selects kRequestSynchronously and returns from
-                    // send() only after ThreadableLoader has completed.  Keep
-                    // that blocking behavior at the existing typed transport
-                    // boundary; no Window task or XHR progress event is
-                    // dispatched while this operation is pending.
-                    let mut operation = match self.xhr_transport.Start(&request) {
-                        Ok(operation) => operation,
-                        Err(e) => return error(&e.to_string()),
-                    };
-                    loop {
-                        match operation.Poll() {
-                            Ok(Some(response)) => {
-                                return value(HostValue::Record(vec![
-                                    ("status".into(), HostValue::Number(response.status as f64)),
-                                    ("bytes".into(), HostValue::Bytes(response.body.into())),
-                                    ("url".into(), HostValue::String(response.final_url)),
-                                    ("mime".into(), HostValue::String(response.mime_type)),
-                                ]));
-                            }
-                            Ok(None) => std::thread::sleep(Duration::from_millis(1)),
-                            Err(e) => return error(&e.to_string()),
-                        }
-                    }
+                    return self.xhr.SendSynchronous(&request);
                 }
                 let (Some(success), Some(failure)) = (function_arg(args, 4), function_arg(args, 5))
                 else {
                     return error("invalid request arguments");
                 };
-                let mut job = NetworkJob {
-                    success,
-                    failure,
-                    id,
-                    operation: None,
-                    response: None,
-                    error: String::new(),
-                };
-                match self.xhr_transport.Start(&request) {
-                    Ok(mut operation) => {
-                        match operation.Poll() {
-                            Ok(response) => job.response = response,
-                            Err(e) => job.error = e.to_string(),
-                        };
-                        job.operation = Some(operation);
-                    }
-                    Err(e) => job.error = e.to_string(),
-                }
-                self.network_jobs.push(job);
+                self.xhr.Send(id, &request, success, failure);
                 return number(id as f64);
             }
         }
@@ -1462,24 +1408,7 @@ enum Task {
 }
 impl WindowJavaScriptBindings {
     fn take_network(&mut self) -> Option<Task> {
-        for index in 0..self.network_jobs.len() {
-            let job = &mut self.network_jobs[index];
-            if job.response.is_none() && job.error.is_empty() {
-                match job
-                    .operation
-                    .as_mut()
-                    .expect("pending request has operation")
-                    .Poll()
-                {
-                    Ok(response) => job.response = response,
-                    Err(e) => job.error = e.to_string(),
-                }
-            }
-            if job.response.is_some() || !job.error.is_empty() {
-                return Some(Task::Network(self.network_jobs.remove(index)));
-            }
-        }
-        None
+        self.xhr.TakeCompleted().map(Task::Network)
     }
     fn next_timer(&self) -> Option<(u64, Instant)> {
         // HashMap iteration scans capacity, including slots left by cancelled
@@ -1846,7 +1775,7 @@ impl WindowJavaScriptBindings {
             if now >= deadline
                 || (w.timers.is_empty()
                     && w.animation_fallback_due.is_none()
-                    && w.network_jobs.is_empty()
+                    && !w.xhr.HasPending()
                     && w.host_tasks.is_empty())
             {
                 break;
@@ -1857,7 +1786,7 @@ impl WindowJavaScriptBindings {
             if let Some(due) = w.animation_fallback_due {
                 wake = wake.min(due);
             }
-            if !w.network_jobs.is_empty() || !w.host_tasks.is_empty() {
+            if w.xhr.HasPending() || !w.host_tasks.is_empty() {
                 wake = wake.min(now + Duration::from_millis(1));
             }
             drop(w);
