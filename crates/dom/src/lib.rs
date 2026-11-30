@@ -27,6 +27,8 @@ pub mod image_resource;
 pub mod mutation_observers;
 pub mod native_execution_context_lifetime;
 pub mod node_references;
+pub mod node_iterator;
+pub use node_iterator::DOMNodeIteratorHandle;
 pub mod node_removal_observer;
 pub mod persistent_document;
 pub mod popup_state;
