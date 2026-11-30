@@ -1,0 +1,25 @@
+// Copyright 2021 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/html/closewatcher/close_watcher.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen adaptation: the EventHandler attributes (oncancel,
+// onclose) are commented out (the generator has no EventHandler type;
+// window_webidl.js keeps their accessors over the native attribute
+// listener).
+
+// https://github.com/WICG/close-watcher
+[
+  Exposed=Window
+] interface CloseWatcher : EventTarget {
+  [CallWith=ScriptState, RaisesException, MeasureAs=CloseWatcherScriptConstructor] constructor(optional CloseWatcherOptions options = {});
+
+  [ImplementedAs=requestCloseForBinding] void requestClose();
+  void close();
+  void destroy();
+
+  // attribute EventHandler oncancel;
+  // attribute EventHandler onclose;
+};

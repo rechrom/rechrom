@@ -18,6 +18,7 @@ use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange, HostResult, HostValue, JavaScriptHostRuntime,
 };
 use webapi_bindings::host_result::type_error;
+use webapi_bindings::idl::{IDLException, IDLResult};
 
 pub use crate::doors::CloseWatcherHost;
 
@@ -96,53 +97,167 @@ pub fn Invoke(
                 None => return type_error("signal is not an AbortSignal"),
             },
         };
-        let aborted = signal.as_ref().is_some_and(|signal| signal.Aborted());
-        let id = bindings.Allocate();
-        let target = bindings.CreateEventTarget(id);
-        let watcher = match (host.create)(id, target, aborted) {
-            Ok(watcher) => watcher,
-            Err(message) => return invalid_state(bindings, &message),
-        };
-        bindings.StoreAt(id, watcher.clone());
-        if !aborted {
-            if let Some(signal) = signal {
-                let algorithm = Rc::new(DestroyOnAbortAlgorithm {
-                    watcher: watcher.clone(),
-                    host: host.clone(),
-                });
-                *watcher.abort_handle.borrow_mut() = signal.AddScopedAlgorithm(algorithm);
-            }
-            bindings.PublishChange(HostObjectTraceChange::Root {
-                id,
-                reason: CLOSE_WATCHER_ROOT_REASON,
-                rooted: true,
-            });
-            *watcher.did_destroy.borrow_mut() =
-                Some(bindings.UnrootOnDestroy(id, Rc::downgrade(&watcher)));
-        }
-        bindings.Trace(watcher.clone());
-        return HostResult {
-            value: HostValue::Object(HostObjectRef { id }),
-            ..Default::default()
+        return match CreateWatcher(bindings, &host, signal) {
+            Ok(id) => HostResult {
+                value: HostValue::Object(HostObjectRef { id }),
+                ..Default::default()
+            },
+            Err(message) => invalid_state(bindings, &message),
         };
     }
     let Some(watcher) = bindings.CloseWatcher(receiver) else {
         return type_error("Illegal CloseWatcher invocation");
     };
-    let result = match member {
-        "__closeWatcherDestroy" => {
-            (host.destroy)(watcher.watcher);
-            Ok(())
-        }
-        "__closeWatcherRequestClose" => (host.invoke)(watcher.watcher, true, runtime),
-        "__closeWatcherClose" => (host.invoke)(watcher.watcher, false, runtime),
+    let operation = match member {
+        "__closeWatcherDestroy" => WatcherOperation::Destroy,
+        "__closeWatcherRequestClose" => WatcherOperation::RequestClose,
+        "__closeWatcherClose" => WatcherOperation::Close,
         _ => return type_error("Illegal CloseWatcher invocation"),
     };
-    bindings.Trace(watcher.clone());
-    match result {
+    match RunOperation(bindings, &host, &watcher, operation, runtime) {
         Ok(()) => HostResult::default(),
         Err(message) => invalid_state(bindings, &message),
     }
+}
+
+/// close_watcher.cc:28-40 CloseWatcher::Create(script_state, options):
+/// the native watcher bound to a new wrapper, destroyed by `signal`'s
+/// abort, rooted until destroyed. `Err` is an InvalidStateError message.
+fn CreateWatcher(
+    bindings: &dyn CloseWatcherBindings,
+    host: &CloseWatcherHost,
+    signal: Option<Rc<AbortSignal>>,
+) -> Result<u64, String> {
+    let aborted = signal.as_ref().is_some_and(|signal| signal.Aborted());
+    let id = bindings.Allocate();
+    let target = bindings.CreateEventTarget(id);
+    let watcher = (host.create)(id, target, aborted)?;
+    bindings.StoreAt(id, watcher.clone());
+    if !aborted {
+        if let Some(signal) = signal {
+            let algorithm = Rc::new(DestroyOnAbortAlgorithm {
+                watcher: watcher.clone(),
+                host: host.clone(),
+            });
+            *watcher.abort_handle.borrow_mut() = signal.AddScopedAlgorithm(algorithm);
+        }
+        bindings.PublishChange(HostObjectTraceChange::Root {
+            id,
+            reason: CLOSE_WATCHER_ROOT_REASON,
+            rooted: true,
+        });
+        *watcher.did_destroy.borrow_mut() =
+            Some(bindings.UnrootOnDestroy(id, Rc::downgrade(&watcher)));
+    }
+    bindings.Trace(watcher.clone());
+    Ok(id)
+}
+
+#[derive(Clone, Copy)]
+enum WatcherOperation {
+    RequestClose,
+    Close,
+    Destroy,
+}
+
+/// close_watcher.cc requestCloseForBinding / close / destroy over the
+/// document's CloseWatcher stack. `Err` is an InvalidStateError message.
+fn RunOperation(
+    bindings: &dyn CloseWatcherBindings,
+    host: &CloseWatcherHost,
+    watcher: &Rc<NativeCloseWatcher>,
+    operation: WatcherOperation,
+    runtime: &mut dyn JavaScriptHostRuntime,
+) -> Result<(), String> {
+    let result = match operation {
+        WatcherOperation::Destroy => {
+            (host.destroy)(watcher.watcher);
+            Ok(())
+        }
+        WatcherOperation::RequestClose => (host.invoke)(watcher.watcher, true, runtime),
+        WatcherOperation::Close => (host.invoke)(watcher.watcher, false, runtime),
+    };
+    bindings.Trace(watcher.clone());
+    result
+}
+
+/// The receiver of one generated CloseWatcher member (idl/close_watcher.idl):
+/// wrapper `receiver` of the Window's store (0 for the constructor), the
+/// document's CloseWatcher stack door (`None` in a detached Window) and the
+/// current runtime (cancel / close listeners run inside requestClose and
+/// close).
+pub struct CloseWatcherBinding<'a, 'r> {
+    pub bindings: &'a dyn CloseWatcherBindings,
+    pub host: Option<CloseWatcherHost>,
+    pub receiver: u64,
+    pub runtime: &'a mut (dyn JavaScriptHostRuntime + 'r),
+}
+
+fn InvalidState(message: String) -> IDLException {
+    IDLException::DOMException {
+        name: "InvalidStateError".into(),
+        message,
+    }
+}
+
+impl CloseWatcherBinding<'_, '_> {
+    fn Host(&self) -> IDLResult<CloseWatcherHost> {
+        self.host
+            .clone()
+            .ok_or_else(|| InvalidState("CloseWatchers cannot be created in detached Windows".into()))
+    }
+    fn Run(&mut self, operation: WatcherOperation) -> IDLResult<()> {
+        let host = self.Host()?;
+        let watcher = self
+            .bindings
+            .CloseWatcher(self.receiver)
+            .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))?;
+        RunOperation(self.bindings, &host, &watcher, operation, &mut *self.runtime)
+            .map_err(InvalidState)
+    }
+}
+
+// cpp: third_party/blink/renderer/core/html/closewatcher/close_watcher.cc
+impl crate::idl::CloseWatcherImpl for CloseWatcherBinding<'_, '_> {
+    /// close_watcher.cc:28-40: InvalidStateError in a detached Window; the
+    /// options' signal is the AbortSignal its wrapper names.
+    fn Constructor(&mut self, options: crate::idl::CloseWatcherOptions) -> IDLResult<HostObjectRef> {
+        let host = self.Host()?;
+        if self.bindings.IsContextDestroyed() {
+            return Err(InvalidState("CloseWatchers cannot be created in detached Windows".into()));
+        }
+        let signal = match options.signal {
+            None => None,
+            Some(object) => Some(
+                self.bindings
+                    .SignalFromValue(&HostValue::Object(object))
+                    .ok_or_else(|| IDLException::TypeError("signal is not an AbortSignal".into()))?,
+            ),
+        };
+        CreateWatcher(self.bindings, &host, signal)
+            .map(|id| HostObjectRef { id })
+            .map_err(InvalidState)
+    }
+    fn requestCloseForBinding(&mut self) -> IDLResult<()> {
+        self.Run(WatcherOperation::RequestClose)
+    }
+    fn close(&mut self) -> IDLResult<()> {
+        self.Run(WatcherOperation::Close)
+    }
+    fn destroy(&mut self) -> IDLResult<()> {
+        self.Run(WatcherOperation::Destroy)
+    }
+}
+
+/// Dispatch one generated CloseWatcher member. `None` when CloseWatcher
+/// binds no such member for `operation`.
+pub fn DispatchCloseWatcher(
+    binding: &mut CloseWatcherBinding<'_, '_>,
+    operation: webapi_bindings::idl::IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    crate::idl::DispatchCloseWatcher(binding, operation, member, arguments)
 }
 
 /// The unroot half of [`CloseWatcherBindings::UnrootOnDestroy`]: the trace
