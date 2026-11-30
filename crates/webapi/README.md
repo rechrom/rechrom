@@ -705,6 +705,33 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   for TextEncoder.encode). Behaviour changes (Blink-correct): every
   WHATWG encoding label and the utf-16 / legacy decoders, fatal and
   ignoreBOM, streaming across decode() calls.
+  Prepared, not routed (window_webidl.js still answers script; the
+  generated interface objects install and the bootstrap classes replace
+  them, except PerformanceEntry / PerformanceMark / PerformanceMeasure /
+  IdleDeadline / ResizeObserverSize, which become new globals):
+  - Window area: `performance` (Blink's Performance entry owner as
+    `PerformanceTimeline`: User Timing maps, resource and 150-entry Event
+    Timing buffers, first-input, dropped counts, PerformanceObserver
+    registration and a delivery-task request; PerformanceEntry / Mark /
+    Measure / EventTiming, PerformanceObserver(EntryList) and the
+    generated `Performance*Impl` traits over a `PerformanceWrapperStore`);
+    `scripted_idle_task_controller` (requestIdleCallback /
+    cancelIdleCallback as generated Window members, IdleDeadline; the
+    facade passes `idle: None` until it owns a controller); `storage`
+    (in-memory localStorage / sessionStorage areas with Blink's quota;
+    window_local_storage / window_session_storage .idl copied, unbound).
+    Observer delivery follows Blink: a zero-delay kPerformanceTimeline
+    task, not the bootstrap's microtask.
+  - Fetch area: `messaging` (same-realm MessageChannel / MessagePort over
+    the Window store, accept tasks the facade posts per queued message;
+    MessageEvent over interaction's new `core::events::message_event`).
+  - Dom area: `observers` (IntersectionObserver / ResizeObserver and
+    their entries over the value roots, behind an `ObserverHost` the
+    facade implements; the DOMRectReadOnly attributes are host members)
+    and `dom_exception` (kDOMExceptionEntryTable, legacy codes,
+    DOMException::Create; dom_exception.idl is deliberately unbound).
+  - Html area: `custom_element_registry` (DefineInternal over dom's
+    definitions, the realm half behind `CustomElementScriptRegistry`).
 - The facade routes the canvas and WebGL generated bindings (routed in
   phase B): `lib.rs` `DOMBootstrapSource` installs
   `webapi_canvas::bindings::BOOTSTRAP_SOURCE` at dom_webidl.js's
