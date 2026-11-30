@@ -657,6 +657,22 @@ pub fn WireDictionary(slots: &[HostValue], names: &[&str]) -> HostValue {
     )
 }
 
+/// A dictionary whose structured member `name` (RequestInit's HeadersInit
+/// `headers`) crossed after its slots: its slot holds `true` when present,
+/// and `tail` holds its tagged form ([`WireStructured`]), which replaces
+/// the slot's value.
+pub fn WireDictionaryTail(record: HostValue, name: &str, tail: &[HostValue]) -> HostValue {
+    match record {
+        HostValue::Record(mut fields) => {
+            if let Some((_, value)) = fields.iter_mut().find(|(key, _)| key == name) {
+                *value = WireStructured(tail);
+            }
+            HostValue::Record(fields)
+        }
+        other => other,
+    }
+}
+
 /// A union with a dictionary member as the generated bootstrap passes it:
 /// `[is_dictionary, value, member slots...]`. The dictionary branch becomes
 /// its Record; any other branch is its converted value.

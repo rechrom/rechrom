@@ -428,11 +428,75 @@ impl Emitter<'_> {
     /// The wire of argument `index` of `arguments`: a sequence crosses
     /// spread only as the last argument; an earlier one crosses as one
     /// value (which the dispatch rejects until the wire carries it).
+    ///
+    /// A dynamic-width argument (a sequence, a structured value, or a
+    /// dictionary with a structured member) that is not the last one
+    /// crosses at the end of the wire when it is the operation's only
+    /// dynamic-width argument ([`Self::WireOrder`]; Blob's `optional
+    /// sequence<BlobPart> blobParts` before its options dictionary, File's
+    /// fileBits before its name): the wrapper still converts the arguments
+    /// in order. With another dynamic-width argument it crosses as one
+    /// value, as before.
     pub(crate) fn WireAt(&self, arguments: &[Argument], index: usize) -> Wire {
-        match self.WireOf(&arguments[index]) {
-            Wire::Sequence | Wire::Structured if index + 1 != arguments.len() => Wire::Plain,
+        let wire = self.WireOf(&arguments[index]);
+        if index + 1 == arguments.len() || !self.IsDynamic(&wire) {
+            return wire;
+        }
+        let other = (0..arguments.len())
+            .filter(|&i| i != index)
+            .any(|i| self.IsDynamic(&self.WireOf(&arguments[i])));
+        match wire {
+            Wire::Sequence | Wire::Structured if other => Wire::Plain,
+            Wire::Dictionary(name, _) if other => panic!(
+                "webidl_codegen: dictionary {name} has a structured member and is not the only dynamic-width argument"
+            ),
             wire => wire,
         }
+    }
+
+    /// Whether `wire` takes a variable number of values: the remaining
+    /// ones of the wire.
+    pub(crate) fn IsDynamic(&self, wire: &Wire) -> bool {
+        match wire {
+            Wire::Sequence | Wire::Structured | Wire::Variadic => true,
+            Wire::Dictionary(name, _) => self.DictionaryTail(name).is_some(),
+            _ => false,
+        }
+    }
+
+    /// The order in which the arguments cross: the fixed-width ones in
+    /// argument order, then the dynamic-width one (at most one; see
+    /// [`Self::WireAt`]).
+    pub(crate) fn WireOrder(&self, arguments: &[Argument]) -> Vec<usize> {
+        let dynamic: Vec<bool> = (0..arguments.len())
+            .map(|i| self.IsDynamic(&self.WireAt(arguments, i)))
+            .collect();
+        (0..arguments.len())
+            .filter(|&i| !dynamic[i])
+            .chain((0..arguments.len()).filter(|&i| dynamic[i]))
+            .collect()
+    }
+
+    /// The member of dictionary `name` (or of a dictionary it inherits)
+    /// whose type takes the structured wire (RequestInit / ResponseInit's
+    /// HeadersInit `headers`): it crosses after the dictionary's slots, in
+    /// the tagged form of [`Wire::Structured`], and its slot carries
+    /// `true` when it is present. At most one such member.
+    pub(crate) fn DictionaryTail(&self, name: &str) -> Option<String> {
+        let Kind::Dictionary(d) = self.model.Lookup(name) else {
+            return None;
+        };
+        let structured: Vec<String> = self
+            .DictionaryMembers(d)
+            .iter()
+            .filter(|m| self.IsStructured(&m.ty.ty))
+            .map(|m| m.name.clone())
+            .collect();
+        assert!(
+            structured.len() <= 1,
+            "webidl_codegen: dictionary {name} has more than one structured member"
+        );
+        structured.into_iter().next()
     }
 
     /// Whether `ty` needs the structured wire: a record, a sequence whose
@@ -466,10 +530,10 @@ impl Emitter<'_> {
             return Wire::Structured;
         }
         let mut ext = argument.ty.ext.clone();
-        if !argument.optional
-            && matches!(self.Resolve(&argument.ty.ty, &mut ext.clone()), Res::Seq(_))
-        {
-            return Wire::Sequence;
+        if matches!(self.Resolve(&argument.ty.ty, &mut ext.clone()), Res::Seq(_)) {
+            // An optional sequence takes the structured wire, which tells a
+            // missing argument (nothing crosses) from an empty sequence.
+            return if argument.optional { Wire::Structured } else { Wire::Sequence };
         }
         if let Res::Dict(name) = self.Resolve(&argument.ty.ty, &mut ext) {
             let names = self.DictionaryMemberNames(&name);
@@ -730,13 +794,19 @@ impl Emitter<'_> {
         }
     }
 
-    /// Operations (grouped by name, first-seen order) and constructors.
+    /// Operations (grouped by name and static-ness, first-seen order) and
+    /// constructors. A static and a regular operation may share an
+    /// identifier (Response.json and the Body mixin's json()); they are
+    /// separate members, not overloads.
     pub(crate) fn Groups<'i>(interface: &'i Interface) -> (Vec<(String, Vec<&'i Operation>)>, Vec<&'i Operation>) {
         let mut operations: Vec<(String, Vec<&Operation>)> = Vec::new();
         let mut constructors: Vec<&Operation> = Vec::new();
         for member in &interface.members {
             match member {
-                Member::Operation(o) => match operations.iter_mut().find(|(n, _)| *n == o.name) {
+                Member::Operation(o) => match operations
+                    .iter_mut()
+                    .find(|(n, group)| *n == o.name && group[0].is_static == o.is_static)
+                {
                     Some((_, group)) => group.push(o),
                     None => operations.push((o.name.clone(), vec![o])),
                 },
@@ -745,6 +815,20 @@ impl Emitter<'_> {
             }
         }
         (operations, constructors)
+    }
+
+    /// The member name a static operation group dispatches under: its
+    /// identifier, or `static <identifier>` when a regular operation shares
+    /// it (the wrapper's `__idlStatic` call names the same key).
+    pub(crate) fn DispatchKey(operations: &[(String, Vec<&Operation>)], name: &str, is_static: bool) -> String {
+        let shared = operations
+            .iter()
+            .any(|(n, group)| n == name && group[0].is_static != is_static);
+        if is_static && shared {
+            format!("static {name}")
+        } else {
+            name.to_owned()
+        }
     }
 
     fn Interface(&mut self, interface: &Interface) {
@@ -890,9 +974,14 @@ impl Emitter<'_> {
             let installed = self.Installed(group);
             if native(self, op_name) {
                 let base = IdentValue(&installed[0].ext, "ImplementedAs").unwrap_or_else(|| op_name.clone());
-                let helper = format!("{name}_call_{}", op_name.replace('-', "_"));
+                let key = Self::DispatchKey(&operations, op_name, installed[0].is_static);
+                let helper = format!(
+                    "{name}_{}_{}",
+                    if key == *op_name { "call" } else { "static" },
+                    op_name.replace('-', "_")
+                );
                 self.Overloads(&name, op_name, &base, &installed, &helper, false, &mut trait_methods, &mut helpers, &mut claim);
-                let _ = writeln!(arms, "        (R::IDLOperation::Call, \"{op_name}\") => {helper}(imp, arguments),");
+                let _ = writeln!(arms, "        (R::IDLOperation::Call, \"{key}\") => {helper}(imp, arguments),");
             }
             let first = group[0];
             let special = first.special.map(|special| {
@@ -1066,10 +1155,18 @@ impl Emitter<'_> {
         let mut parameters = Vec::new();
         let mut body = String::new();
         let mut call = Vec::new();
-        let mut offset = 0;
         let mut required_wire = 0;
         let required = Required(&o.args);
+        // Each argument's first wire value: in `WireOrder` (the dynamic-width
+        // argument last).
+        let mut offsets = vec![0; o.args.len()];
+        let mut next = 0;
+        for index in self.WireOrder(&o.args) {
+            offsets[index] = next;
+            next += self.WireAt(&o.args, index).Width();
+        }
         for (index, argument) in o.args.iter().enumerate() {
+            let offset = offsets[index];
             let (res, ext) = self.TypeOf(&argument.ty.ty, &argument.ty.ext);
             let ident = format!("a{index}");
             let context = format!(
@@ -1083,9 +1180,8 @@ impl Emitter<'_> {
             parameters.push(format!("{}: {ty}", RustIdent(&argument.name)));
             body.push_str(&code);
             call.push(ident);
-            offset += wire.Width();
             if index < required {
-                required_wire = offset;
+                required_wire = required_wire.max(offset + wire.Width());
             }
         }
         let (ret, raises) = if constructor {
@@ -1161,8 +1257,16 @@ fn ArgumentCode(
             );
         }
         Wire::Dictionary(dictionary, members) => {
+            // A structured member crosses after the slots (`DictionaryTail`).
+            let tail = emitter.DictionaryTail(dictionary).map_or(String::new(), |member| {
+                format!(
+                    " let record = R::WireDictionaryTail(record, \"{}\", arguments.get({}..).unwrap_or(&[]));",
+                    Escape(&member),
+                    offset + members.len()
+                )
+            });
             let read = format!(
-                "{{ let record = R::WireDictionary(arguments.get({offset}..).unwrap_or(&[]), &[{}]); <{dictionary} as R::FromIDLValue>::FromIDLValue(&record, &ctx)? }}",
+                "{{ let record = R::WireDictionary(arguments.get({offset}..).unwrap_or(&[]), &[{}]);{tail} <{dictionary} as R::FromIDLValue>::FromIDLValue(&record, &ctx)? }}",
                 names(members)
             );
             return match (&argument.default, argument.optional) {
