@@ -62,11 +62,14 @@ impl<H: EventBindingHost + ?Sized> ScriptEventBinding<'_, H> {
     /// The receiver's translated Event as Blink subclass `T` (the
     /// generated receiver check already selected the interface, so a miss
     /// declines).
-    fn Typed<T: 'static, R>(&self, read: impl FnOnce(&T) -> R) -> IDLResult<R> {
+    fn Typed<T: interaction::dispatch::core::dom::events::event::EventInterface + 'static, R>(
+        &self,
+        read: impl FnOnce(&T) -> R,
+    ) -> IDLResult<R> {
         let native = self.Native()?;
         let typed = native.Typed::<T>().ok_or(IDLException::NotImplemented)?;
         let owner = typed.borrow();
-        Ok(read(&owner))
+        Ok(read(&*owner))
     }
 
     /// Binds a script-constructed Event subclass (no view, no

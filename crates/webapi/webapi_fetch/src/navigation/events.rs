@@ -99,7 +99,9 @@ pub struct NavigationEventBinding<'a> {
 impl NavigationEventBinding<'_> {
     /// The receiver's translated Event as `T` (the generated receiver
     /// check selected the interface, so a miss is an illegal invocation).
-    fn Typed<T: 'static>(&self) -> IDLResult<Rc<RefCell<T>>> {
+    fn Typed<T: interaction::dispatch::core::dom::events::event::EventInterface + 'static>(
+        &self,
+    ) -> IDLResult<Rc<RefCell<T>>> {
         self.store
             .BoundEvent(self.receiver)
             .and_then(|event| event.Typed::<T>())
