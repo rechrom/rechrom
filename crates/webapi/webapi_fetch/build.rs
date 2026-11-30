@@ -225,5 +225,19 @@ fn main() {
             native: &["constructor", "message", "filename", "lineno", "colno", "error"],
             host: &[],
         },
+        // Wave B2, prepared, not routed (`encoding`, modules/encoding over
+        // encoding_rs): the window_webidl.js classes still replace these.
+        // encodeInto writes into the caller's view (the buffer wire copies
+        // it), so it stays a bootstrap method over `encoding::EncodeInto`.
+        Binding {
+            interface: "TextEncoder",
+            native: &["constructor", "encoding", "encode"],
+            host: &[],
+        },
+        Binding {
+            interface: "TextDecoder",
+            native: &["constructor", "encoding", "fatal", "ignoreBOM", "decode"],
+            host: &[],
+        },
     ]);
 }

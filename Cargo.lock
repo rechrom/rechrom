@@ -5408,6 +5408,7 @@ name = "webapi_fetch"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "encoding_rs",
  "foundation",
  "interaction",
  "javascript",
