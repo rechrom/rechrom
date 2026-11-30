@@ -1,8 +1,15 @@
 //! Chromium 6c1d401f event_handler.cc153-165,2226-2382. Placement and the
 //! generated MouseEvent belong to EventHandler; native owners only supply
 //! existing caret, outline, viewport, focus and screen-coordinate values.
-use super::{EventHandler, EventHandlerTurn, NodeRef};
+use super::{EventHandler, EventHandlerTurn, LocalFrameEventDispatch, NodeRef};
+use crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates;
 use foundation::gfx;
+use interaction_editing::core::editing::editing_position_context::{
+    CompositionTextQuery as Q, CompositionTextResult as V, MouseSelectionGeometryQuery as MQ,
+    MouseSelectionGeometryResult as MV, NonLocatedGeometryQuery as NQ,
+    NonLocatedGeometryResult as NV,
+};
+use std::{cell::Cell, rc::Rc};
 use interaction_event_dispatch::{
     core::events::pointer_event_factory::PointerEventFactory,
     public::platform::web_input_event_result::WebInputEventResult,
@@ -91,18 +98,242 @@ fn FocusedElementRect<N: Clone>(
     ctx.ViewportToRootFrame(clipped)
 }
 impl<'scope> EventHandler {
+    // Source: event_handler.cc:2226-2382. The placement reads the frame's
+    // FrameSelection, focused element, LocalFrameView and VisualViewport
+    // through the frame's dispatcher for this input; a missing owner fails
+    // the input (`LocalFrameEventDispatch::MissingSourceLeaf`).
     pub fn ShowNonLocatedContextMenu(
         &self, turn: &dyn EventHandlerTurn<'scope>,
         override_target: Option<NodeRef>,
         source_type: MenuSourceType,
-        ctx: &dyn NonLocatedContextMenuSource,
     ) -> WebInputEventResult {
+        let source = FrameNonLocatedContextMenuSource {
+            dispatcher: self.Dispatcher(turn),
+            selection: Cell::new(None),
+        };
         ShowNonLocatedContextMenu(
             &NonLocatedHandler { handler: self, turn },
             override_target,
             source_type,
-            ctx,
+            &source,
         )
+    }
+}
+
+/// The frame's selection, focus and frame-view facts the non-located
+/// placement reads (event_handler.cc:2226-2382: frame_->Selection(),
+/// doc->FocusedElement(), view->ConvertFromRootFrame / ConvertToRootFrame,
+/// the Page's VisualViewport and ChromeClient screen conversion, Settings),
+/// over the frame's dispatcher for one call.
+struct FrameNonLocatedContextMenuSource<'scope> {
+    dispatcher: Rc<dyn LocalFrameEventDispatch<'scope> + 'scope>,
+    /// FrameSelection's selection facts, read once per placement.
+    selection: Cell<
+        Option<(
+            NonLocatedSelectionFlags,
+            Option<NonLocatedCaret>,
+            Option<NonLocatedCaret>,
+            Option<u64>,
+        )>,
+    >,
+}
+impl FrameNonLocatedContextMenuSource<'_> {
+    fn Native(&self, query: NQ) -> Option<NV> {
+        match self
+            .dispatcher
+            .Selection()
+            .CompositionText(Q::NonLocatedGeometry(query))
+        {
+            Some(V::NonLocatedGeometry(value)) => Some(value),
+            _ => {
+                self.dispatcher
+                    .MissingSourceLeaf("EventHandler native context-menu geometry");
+                None
+            }
+        }
+    }
+    fn Coordinates(&self) -> Option<NativeContextMenuFrameCoordinates> {
+        let value = self.dispatcher.GetPage().ContextMenuCoordinates();
+        if value.is_none() {
+            self.dispatcher
+                .MissingSourceLeaf("ChromeClient context-menu frame coordinates");
+        }
+        value
+    }
+    fn Node(&self, id: u64) -> Option<NodeRef> {
+        let target = self.dispatcher.GetDocument().ResolveTarget(id)?;
+        self.dispatcher.NodeForEventTarget(&target)
+    }
+    /// The DOM node id of `element`, a node of this frame's Document.
+    fn NodeId(&self, element: &NodeRef) -> Option<u64> {
+        self.dispatcher.EventTargetForNode(element)?;
+        element.DOMNodeId()
+    }
+    fn FocusedNodeId(&self) -> Option<u64> {
+        self.dispatcher
+            .GetDocumentFocus()
+            .InteractionState()
+            .borrow()
+            .focused_node_id
+    }
+    fn MenuSelection(
+        &self,
+    ) -> (
+        NonLocatedSelectionFlags,
+        Option<NonLocatedCaret>,
+        Option<NonLocatedCaret>,
+        Option<u64>,
+    ) {
+        if let Some(value) = self.selection.get() {
+            return value;
+        }
+        let current = self.dispatcher.Selection().Current();
+        let value = match self.Native(NQ::Selection(current)) {
+            Some(NV::Selection {
+                flags,
+                start,
+                end,
+                anchor,
+            }) => (flags, start, end, anchor),
+            _ => (
+                NonLocatedSelectionFlags {
+                    is_range: false,
+                    has_editable_root: false,
+                    is_caret: false,
+                },
+                None,
+                None,
+                None,
+            ),
+        };
+        self.selection.set(Some(value));
+        value
+    }
+}
+impl NonLocatedContextMenuSource for FrameNonLocatedContextMenuSource<'_> {
+    fn HasDocument(&self) -> bool {
+        self.dispatcher.Selection().IsAvailable()
+    }
+    fn FocusedElement(&self) -> Option<NodeRef> {
+        self.Node(self.FocusedNodeId()?)
+    }
+    fn SelectionFlags(&self) -> NonLocatedSelectionFlags {
+        self.MenuSelection().0
+    }
+    // frame_->Selection().SelectionHasFocus() (event_handler.cc:2247).
+    fn SelectionHasFocus(&self) -> bool {
+        let Some(settings) = self.dispatcher.GetPage().GetTextSettings() else {
+            self.dispatcher.MissingSourceLeaf("Selection Settings");
+            return false;
+        };
+        let frame = self.dispatcher.Selection();
+        frame.PrepareEditing();
+        matches!(
+            frame.CompositionText(Q::MouseSelectionGeometry {
+                query: MQ::SelectionFocus {
+                    selection: frame.Current(),
+                    focused: self.FocusedNodeId(),
+                },
+                ui_locale: settings.ui_locale,
+            }),
+            Some(V::MouseSelectionGeometry(MV::Boolean(true)))
+        )
+    }
+    fn SelectionStartCaret(&self) -> Option<NonLocatedCaret> {
+        self.MenuSelection().1
+    }
+    fn SelectionEndCaret(&self) -> Option<NonLocatedCaret> {
+        self.MenuSelection().2
+    }
+    fn EnclosingAnchorAtSelectionStart(&self) -> Option<NodeRef> {
+        self.Node(self.MenuSelection().3?)
+    }
+    fn ElementVisibleBoundsInLocalRoot(&self, element: &NodeRef) -> gfx::Rect {
+        let Some(id) = self.NodeId(element) else {
+            return Default::default();
+        };
+        match self.Native(NQ::ElementVisibleBounds(id)) {
+            Some(NV::Rect(rect)) => rect,
+            _ => Default::default(),
+        }
+    }
+    // Element::OutlineRectsInWidget (element.cc): the frame view's
+    // ConvertToRootFrame, then LocalFrameView::FrameToViewport.
+    fn ElementOutlineRectsInWidget(&self, element: &NodeRef) -> Vec<gfx::Rect> {
+        let Some(id) = self.NodeId(element) else {
+            return vec![];
+        };
+        let Some(NV::Rects(rects)) = self.Native(NQ::ElementOutlineRectsInRootFrame(id)) else {
+            return vec![];
+        };
+        let Some(coordinates) = self.Coordinates() else {
+            return vec![];
+        };
+        let view = self.dispatcher.View();
+        rects
+            .into_iter()
+            .filter_map(|rect| {
+                match view.as_ref().and_then(|view| view.ConvertToRootFrame(rect)) {
+                    Some(rect) => Some(coordinates.FrameRectToWidget(rect)),
+                    None => {
+                        self.dispatcher
+                            .MissingSourceLeaf("FrameView outline ConvertToRootFrame");
+                        None
+                    }
+                }
+            })
+            .collect()
+    }
+    fn ConvertRectFromRootFrame(&self, rect: gfx::Rect) -> gfx::Rect {
+        self.dispatcher
+            .View()
+            .and_then(|view| view.ConvertRectFromRootFrame(rect))
+            .unwrap_or_else(|| {
+                self.dispatcher
+                    .MissingSourceLeaf("FrameView ConvertFromRootFrame");
+                Default::default()
+            })
+    }
+    fn ConvertPointToRootFrame(&self, point: gfx::Point) -> gfx::Point {
+        self.dispatcher
+            .View()
+            .and_then(|view| view.ConvertPointToRootFrame(point))
+            .unwrap_or_else(|| {
+                self.dispatcher.MissingSourceLeaf("FrameView ConvertToRootFrame");
+                Default::default()
+            })
+    }
+    fn RootFrameToViewport(&self, rect: gfx::Rect) -> gfx::Rect {
+        self.Coordinates()
+            .map_or_else(Default::default, |c| c.RootFrameToViewport(rect))
+    }
+    fn ViewportToRootFrame(&self, rect: gfx::Rect) -> gfx::Rect {
+        self.Coordinates()
+            .map_or_else(Default::default, |c| c.ViewportToRootFrame(rect))
+    }
+    fn VisualViewportSize(&self) -> gfx::Size {
+        self.Coordinates()
+            .map_or_else(Default::default, |c| c.VisualViewportSize())
+    }
+    fn VisualViewportScrollOffset(&self) -> gfx::PointF {
+        self.Coordinates()
+            .map_or_else(Default::default, |c| c.VisualViewportScrollOffset())
+    }
+    fn SetPointerCursor(&self) {
+        self.dispatcher.Selection().SetPointerCursor();
+    }
+    fn RootFramePointToScreenDIPs(&self, point: gfx::Point) -> gfx::Point {
+        self.Coordinates()
+            .map_or_else(Default::default, |c| c.RootFramePointToScreenDIPs(point))
+    }
+    fn ShowContextMenuOnMouseUp(&self) -> bool {
+        self.dispatcher
+            .GetPage()
+            .GetSettings()
+            .is_some_and(|settings| settings.show_context_menu_on_mouse_up)
+    }
+    fn Now(&self) -> TimeTicks {
+        self.dispatcher.Clock().Now()
     }
 }
 /// EventHandler with the current input, as the non-located placement's handler.

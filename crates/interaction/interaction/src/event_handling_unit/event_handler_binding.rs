@@ -191,15 +191,16 @@ impl<'scope> WidgetKeyboardContext for WidgetKeyboardBinding<'scope> {
         let Some(frame) = self.FocusedCoreFrame()? else {
             return Ok(());
         };
-        frame
-            .completion
-            .operations
-            .frame
-            .ShowKeyboardContextMenu(
-                &frame.handler,
-                &*self.registry.upgrade().ok_or(InteractionError::DetachedFrame)?,
-            )
-            .map_err(|error| InteractionError::SourceInput(error.to_string()))
+        // frame->GetEventHandler().ShowNonLocatedContextMenu(nullptr,
+        // kKeyboard) (event_handler.cc:2226-2382); its leaf failures fail
+        // the input at its end.
+        let turn = self.registry.upgrade().ok_or(InteractionError::DetachedFrame)?;
+        frame.handler.ShowNonLocatedContextMenu(
+            &*turn,
+            None,
+            interaction_input::ui::base::mojom::menu_source_type::MenuSourceType::kKeyboard,
+        );
+        Ok(())
     }
 }
 

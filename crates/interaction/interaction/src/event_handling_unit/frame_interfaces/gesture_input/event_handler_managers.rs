@@ -14,7 +14,6 @@
 //! retained. Infallible source interfaces record their first failure, which
 //! the turn drains through [`EventHandlerManagersFinish`] before returning an
 //! input result.
-mod context_menu;
 use super::super::*;
 use super::{Context, PageGestureHitFrame, PointerBorrow};
 use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
@@ -240,8 +239,6 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
         self.Run(rejected, || {
             let services = mouse_selection_services::PageMouseSelectionServicesOwner::new(
                 &self.dispatcher,
-                self.owners,
-                self.geometry.clone(),
                 self.controls.clone(),
             );
             let selection = mouse_selection_services::PageMouseSelection(

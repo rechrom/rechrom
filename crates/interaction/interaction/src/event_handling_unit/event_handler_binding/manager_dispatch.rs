@@ -242,6 +242,18 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
     fn ConvertToRootFrame(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect> {
         self.frame.NonLocatedRectToRootFrame(rect)
     }
+    fn ConvertRectFromRootFrame(
+        &self,
+        rect: foundation::gfx::Rect,
+    ) -> Option<foundation::gfx::Rect> {
+        self.frame.NonLocatedRectFromRootFrame(rect)
+    }
+    fn ConvertPointToRootFrame(
+        &self,
+        point: foundation::gfx::Point,
+    ) -> Option<foundation::gfx::Point> {
+        self.frame.NonLocatedPointToRootFrame(point)
+    }
 }
 
 /// The frame's Page for one call: its Settings, the input's FocusController
@@ -267,6 +279,24 @@ impl PageLocalFramePage<'_, '_> {
 impl LocalFramePage for PageLocalFramePage<'_, '_> {
     fn GetSettings(&self) -> Option<GestureSettings> {
         Some(self.bound.FrameViewOwners().settings.get())
+    }
+    fn GetTextSettings(
+        &self,
+    ) -> Option<interaction_editing::core::editing::editing_behavior::InteractionTextSettings> {
+        self.bound
+            .dispatcher
+            .units
+            .event_handling
+            .pointer_binding
+            .borrow()
+            .as_ref()?
+            .geometry
+            .InteractionTextSettings()
+    }
+    fn ContextMenuCoordinates(
+        &self,
+    ) -> Option<crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates> {
+        self.Frame()?.NonLocatedContextMenuCoordinates()
     }
     fn IsPageActive(&self) -> bool {
         PageEventHandlerFrameRegistry::PageActive(&*self.bound.registry, self.Identity())

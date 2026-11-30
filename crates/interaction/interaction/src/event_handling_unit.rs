@@ -26,7 +26,9 @@ pub mod event_handler_frame;
 pub mod event_handler_services;
 pub mod keyboard_event_manager;
 pub mod mouse_autoscroll;
-pub mod nonlocated_context_menu_coordinates;
+/// The embedding's VisualViewport / widget coordinate values for the
+/// non-located context menu (core `context_menu_coordinates`).
+pub use crate::core::frame::context_menu_coordinates as nonlocated_context_menu_coordinates;
 pub(crate) mod page_chrome_client;
 pub mod frame_interfaces;
 pub mod source_input_managers;

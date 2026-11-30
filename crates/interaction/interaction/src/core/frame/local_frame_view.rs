@@ -38,6 +38,18 @@ pub trait LocalFrameView {
     /// LocalFrameView::ConvertToRootFrame(gfx::Rect) (local_frame_view.cc);
     /// None when the view's coordinate owner is unavailable.
     fn ConvertToRootFrame(&self, rect: foundation::gfx::Rect) -> Option<foundation::gfx::Rect>;
+    /// LocalFrameView::ConvertFromRootFrame(gfx::Rect) (local_frame_view.cc);
+    /// None when the view's coordinate owner is unavailable.
+    fn ConvertRectFromRootFrame(
+        &self,
+        rect: foundation::gfx::Rect,
+    ) -> Option<foundation::gfx::Rect>;
+    /// LocalFrameView::ConvertToRootFrame(gfx::Point) (local_frame_view.cc);
+    /// None when the view's coordinate owner is unavailable.
+    fn ConvertPointToRootFrame(
+        &self,
+        point: foundation::gfx::Point,
+    ) -> Option<foundation::gfx::Point>;
 }
 
 /// TapFriendlinessChecker::RegisterTapEvent (tap_friendliness_checker.cc).
@@ -50,6 +62,19 @@ pub trait LocalFramePage {
     /// Page::GetSettings() (settings.h), the fields GestureManager and
     /// SelectionController read; None without Settings.
     fn GetSettings(&self) -> Option<GestureSettings>;
+    /// Page::GetSettings()'s editing and text fields FrameSelection's
+    /// geometry reads (smart insert/delete, EditingBehavior, the UI locale);
+    /// None without Settings.
+    fn GetTextSettings(
+        &self,
+    ) -> Option<interaction_editing::core::editing::editing_behavior::InteractionTextSettings>;
+    /// The Page's VisualViewport offset/scale/size and the ChromeClient's
+    /// widget screen origin and scale (visual_viewport.cc:1062-1087,
+    /// chrome_client_impl.cc:609-636) the non-located context menu places
+    /// itself with; None when the embedding has not supplied them.
+    fn ContextMenuCoordinates(
+        &self,
+    ) -> Option<super::context_menu_coordinates::NativeContextMenuFrameCoordinates>;
     /// Page::GetFocusController().IsActive() (focus_controller.cc).
     fn IsPageActive(&self) -> bool;
     /// ChromeClient::IsCursorVisible() (chrome_client.h); None without a

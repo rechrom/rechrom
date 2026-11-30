@@ -44,9 +44,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
             owners,
             geometry: geometry.clone(),
             error: RefCell::new(None),
-            selection_services: PageMouseSelectionServicesOwner::new(
-                dispatcher, owners, geometry, controls,
-            ),
+            selection_services: PageMouseSelectionServicesOwner::new(dispatcher, controls),
         }
     }
     pub(crate) fn UpdateDragAutoscroll(
