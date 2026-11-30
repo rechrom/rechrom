@@ -754,7 +754,14 @@ fn AttributedTypeRef(ty: &AttributedType<'_>, file: &str, owner: &str) -> TypeRe
 fn ReturnTypeOf(ty: &ReturnType<'_>, file: &str, owner: &str) -> IdlType {
     match ty {
         ReturnType::Undefined(_) => IdlType::Undefined,
-        ReturnType::Type(ty) => TypeOf(ty, file, owner),
+        // Blink's .idl files still spell many return types `void`, which
+        // its parser treats as `undefined`
+        // (bindings/scripts/web_idl/idl_type.py); weedle2 parses it as an
+        // identifier.
+        ReturnType::Type(ty) => match TypeOf(ty, file, owner) {
+            IdlType::Named(name) if name == "void" => IdlType::Undefined,
+            ty => ty,
+        },
     }
 }
 
