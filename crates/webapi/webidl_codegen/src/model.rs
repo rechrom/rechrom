@@ -224,6 +224,9 @@ pub struct Dictionary {
     pub file: String,
     pub inherits: Option<String>,
     pub members: Vec<DictionaryMember>,
+    /// [PermissiveDictionaryConversion]: a non-object value converts as an
+    /// empty dictionary instead of throwing a TypeError.
+    pub permissive: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -350,12 +353,13 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
                     ));
                 }
                 Definition::Dictionary(d) => {
-                    Ext(&d.attributes, Position::Dictionary, file, d.identifier.0);
+                    let ext = Ext(&d.attributes, Position::Dictionary, file, d.identifier.0);
                     model.dictionaries.push(Dictionary {
                         name: d.identifier.0.into(),
                         file: file.into(),
                         inherits: d.inheritance.map(|i| i.identifier.0.into()),
                         members: DictionaryMembers(&d.members.body, file, d.identifier.0),
+                        permissive: Has(&ext, "PermissiveDictionaryConversion"),
                     });
                 }
                 Definition::PartialDictionary(d) => {

@@ -468,6 +468,43 @@ impl IntoIDLValue for HostValue {
     }
 }
 
+// ------------------------------------------------------------- buffer sources
+
+/// An ArrayBuffer / ArrayBufferView / BufferSource / typed-array value: the
+/// bytes the bootstrap's `idlBufferSource` copied out of it (Blink
+/// NativeValueTraits<DOMArrayBuffer / [AllowShared] DOMArrayBufferView>;
+/// the copy stands in for the shared backing store a V8 handle lends).
+pub type IDLBufferSource = std::sync::Arc<[u8]>;
+
+pub fn ConvertBufferSource(value: &HostValue, context: &IDLContext) -> IDLResult<IDLBufferSource> {
+    match value {
+        HostValue::Bytes(bytes) => Ok(bytes.clone()),
+        _ => Err(context.NotOfType()),
+    }
+}
+
+impl IntoIDLValue for IDLBufferSource {
+    fn IntoIDLValue(self) -> HostValue {
+        HostValue::Bytes(self)
+    }
+}
+
+/// A [PassAsSpan] union of a typed array and a sequence of its element type
+/// (WebGL's Float32List / Int32List / Uint32List): the bootstrap's `idlSpan`
+/// converts either branch to that typed array's bytes, and the
+/// implementation receives the elements (Blink's `base::span<const T>`).
+pub fn ConvertSpan<T: crate::typed_array::TypedArrayElement>(
+    value: &HostValue,
+    context: &IDLContext,
+) -> IDLResult<Vec<T>> {
+    match value {
+        HostValue::Bytes(bytes) => {
+            crate::typed_array::TypedArrayValues(bytes).ok_or_else(|| context.NotOfType())
+        }
+        _ => Err(context.NotOfType()),
+    }
+}
+
 /// `undefined`.
 impl IntoIDLValue for () {
     fn IntoIDLValue(self) -> HostValue {

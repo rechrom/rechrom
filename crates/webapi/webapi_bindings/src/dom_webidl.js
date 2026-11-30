@@ -677,6 +677,57 @@ function idlObject(value, message) {
   return value;
 }
 function idlThrow(message) { throw new attributeTypeError(message); }
+// Buffer source conversions (Blink NativeValueTraits<DOMArrayBuffer>,
+// <[AllowShared] DOMArrayBufferView> and the typed arrays; Web IDL 3.2.26).
+// Brands are the internal slots, read through the intrinsic accessors
+// captured here, never through author-reachable prototypes. The bytes cross
+// as a copied ArrayBuffer (HostValue::Bytes).
+const bufferByteLength = Object.getOwnPropertyDescriptor(ArrayBuffer.prototype, 'byteLength').get;
+const sharedBufferByteLength = typeof SharedArrayBuffer === 'function'
+  ? Object.getOwnPropertyDescriptor(SharedArrayBuffer.prototype, 'byteLength').get : null;
+const typedArrayName = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
+const dataViewByteLength = Object.getOwnPropertyDescriptor(DataView.prototype, 'byteLength').get;
+const isArrayBufferView = ArrayBuffer.isView;
+const ByteView = Uint8Array;
+const typedArrayConstructors = {Int8Array, Uint8Array, Uint8ClampedArray, Int16Array,
+  Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array};
+function idlHasSlot(getter, value) {
+  if (getter === null || value === null || typeof value !== 'object') return false;
+  try { getter.call(value); return true; } catch { return false; }
+}
+function idlIsBufferSource(value, type) {
+  const buffer = idlHasSlot(bufferByteLength, value) || idlHasSlot(sharedBufferByteLength, value);
+  if (type === 'ArrayBuffer') return buffer;
+  if (type === 'BufferSource') return buffer || isArrayBufferView(value);
+  if (type === 'ArrayBufferView') return isArrayBufferView(value);
+  if (type === 'DataView') return idlHasSlot(dataViewByteLength, value);
+  return isArrayBufferView(value) && typedArrayName.call(value) === type;
+}
+function idlBufferSource(value, type, message) {
+  if (!idlIsBufferSource(value, type)) throw new attributeTypeError(message);
+  if (!isArrayBufferView(value)) return new ByteView(value).slice().buffer;
+  return new ByteView(value.buffer, value.byteOffset, value.byteLength).slice().buffer;
+}
+// A [PassAsSpan] (TypedArray or sequence<T>) union (WebGL Float32List):
+// the typed array itself, or the sequence (an object with @@iterator,
+// Web IDL 3.2.20) converted element by element into that typed array.
+function idlSpan(value, type, message) {
+  if (isArrayBufferView(value) && typedArrayName.call(value) === type)
+    return new ByteView(value.buffer, value.byteOffset, value.byteLength).slice().buffer;
+  if ((typeof value !== 'object' || value === null) && typeof value !== 'function')
+    throw new attributeTypeError(message);
+  const method = value[Symbol.iterator];
+  if (typeof method !== 'function') throw new attributeTypeError(message);
+  const iterator = Reflect.apply(method, value, []);
+  const elements = [];
+  for (;;) {
+    const step = iterator.next();
+    if (step.done) break;
+    elements.push(+step.value);
+  }
+  return new typedArrayConstructors[type](elements).buffer;
+}
 Object.defineProperty(ProcessingInstruction.prototype, 'sheet', {configurable:true, enumerable:true,
   get() { requireInterface(this, 'ProcessingInstruction'); return null; }});
 nativeAttribute(ShadowRoot, 'innerHTML', nullToEmptyString, {reactions:true});
