@@ -84,7 +84,8 @@ pub mod scroll {
     pub use layout_base::internal::scrollbar::Scrollbar;
     pub use layout_base::layout_engine::SuppressScrollAnchorScope;
     pub use layout_base::engine::scroll::autoscroll_source::{
-        NativeAutoscrollLayout, NativeAutoscrollSearch, NativeAutoscrollSource,
+        LayoutAutoscrollController, NativeAutoscrollLayout, NativeAutoscrollSearch,
+        NativeAutoscrollSource,
         NativeLogicalScrollArea, NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts,
         NativeLogicalScrollingArea,
     };

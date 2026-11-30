@@ -11,6 +11,16 @@ use crate::{
 };
 use foundation::{gfx, DynamicTo, LayoutUnit, Persistent, PhysicalOffset};
 
+/// Page::GetAutoscrollController() as LayoutObject::WillBeDestroyed calls it
+/// (layout_object.cc:4086-4091): `page->GetAutoscrollController()
+/// .StopAutoscrollIfNeeded(this)` for each LayoutObject being destroyed,
+/// named by the identity its `NativeAutoscrollLayout` reports. Runs
+/// synchronously inside the destroying Layout mutation, so implementations
+/// must not enter this Layout engine.
+pub trait LayoutAutoscrollController {
+    fn StopAutoscrollIfNeeded(&self, layout_object: usize);
+}
+
 pub struct NativeAutoscrollLayout {
     object: Persistent<LayoutObject>,
 }

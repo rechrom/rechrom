@@ -127,6 +127,13 @@ pub(super) fn LayoutObjectWillBeDestroyed(object: &mut LayoutObject) {
         unsafe { &mut *children }.DestroyLeftoverChildren();
     }
     let view = object.View();
+    // layout_object.cc:4086-4091: if this LayoutObject is being autoscrolled,
+    // stop the autoscrolling (page->GetAutoscrollController()
+    // .StopAutoscrollIfNeeded(this)).
+    if let Some(controller) = unsafe { view.as_ref() }.and_then(|view| view.AutoscrollController())
+    {
+        controller.StopAutoscrollIfNeeded(object as *mut LayoutObject as usize);
+    }
     object.Remove();
     // LayoutObject.cc:4260-4264: FrameView retains these original members;
     // remove both before this native object can be destroyed.

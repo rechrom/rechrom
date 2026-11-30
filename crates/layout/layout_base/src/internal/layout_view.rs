@@ -131,6 +131,11 @@ pub struct LayoutView {
     // Alias of the Page's canonical FrameSelection/LayoutSelection owner.
     // Replaces source GetFrame()->Selection(); no endpoints are copied.
     editing_selection_: std::rc::Weak<crate::editing_state::LayoutEditingState>,
+    // LocalFrame::GetPage()->GetAutoscrollController(), reached by
+    // LayoutObject::WillBeDestroyed (layout_object.cc:4086-4091).
+    autoscroll_controller_: Option<
+        std::rc::Rc<dyn crate::engine::scroll::autoscroll_source::LayoutAutoscrollController>,
+    >,
     initial_containing_block_resize_handled_list_: Member<GCedHeapHashSet<Member<LayoutObject>>>,
     initial_containing_block_size_for_printing_: PhysicalSize,
     pagination_scale_factor_: f32,
@@ -234,6 +239,7 @@ impl LayoutView {
             base_: LayoutBlockFlow::new(input_root),
             frame_view_pending_property_updates_: Default::default(),
             editing_selection_: Default::default(),
+            autoscroll_controller_: None,
             initial_containing_block_resize_handled_list_: Member::default(),
             initial_containing_block_size_for_printing_: PhysicalSize::default(),
             pagination_scale_factor_: 1.0,
@@ -282,6 +288,21 @@ impl LayoutView {
         owner: &std::rc::Rc<crate::editing_state::LayoutEditingState>,
     ) {
         self.editing_selection_ = std::rc::Rc::downgrade(owner);
+    }
+    pub(crate) fn BindAutoscrollController(
+        &mut self,
+        controller: Option<
+            std::rc::Rc<dyn crate::engine::scroll::autoscroll_source::LayoutAutoscrollController>,
+        >,
+    ) {
+        self.autoscroll_controller_ = controller;
+    }
+    /// LocalFrame::GetPage()->GetAutoscrollController(), when the embedding
+    /// installed one.
+    pub fn AutoscrollController(
+        &self,
+    ) -> Option<&dyn crate::engine::scroll::autoscroll_source::LayoutAutoscrollController> {
+        self.autoscroll_controller_.as_deref()
     }
     pub fn EditingSelection(&self) -> std::rc::Rc<crate::editing_state::LayoutEditingState> {
         self.editing_selection_

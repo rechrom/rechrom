@@ -137,6 +137,11 @@ pub struct LayoutObjectTreeStorage {
     reattach: std::collections::HashSet<u64>,
     stats: LayoutTreeUpdateStats,
     editing: std::rc::Rc<crate::editing_state::LayoutEditingState>,
+    // Page::GetAutoscrollController() for LayoutObject::WillBeDestroyed
+    // (layout_object.cc:4086-4091), bound on the root LayoutView.
+    pub(crate) autoscroll_controller: Option<
+        std::rc::Rc<dyn crate::engine::scroll::autoscroll_source::LayoutAutoscrollController>,
+    >,
 }
 
 impl LayoutObjectTreeStorage {
@@ -163,6 +168,7 @@ impl LayoutObjectTreeStorage {
             reattach: Default::default(),
             stats: LayoutTreeUpdateStats::default(),
             editing: std::rc::Rc::new(Default::default()),
+            autoscroll_controller: None,
         }
     }
 
@@ -558,6 +564,23 @@ impl LayoutObjectTree {
                 .as_mut()
         } {
             view.BindEditingSelection(&storage.editing);
+        }
+    }
+    /// Page::GetAutoscrollController() for this tree's LayoutObjects
+    /// (layout_object.cc:4086-4091), bound on its LayoutView.
+    pub fn SetAutoscrollController(
+        &mut self,
+        controller: &std::rc::Rc<
+            dyn crate::engine::scroll::autoscroll_source::LayoutAutoscrollController,
+        >,
+    ) {
+        let storage = unsafe { &mut *self.storage_ };
+        storage.autoscroll_controller = Some(controller.clone());
+        if let Some(view) = unsafe {
+            foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(storage.root.Get())
+                .as_mut()
+        } {
+            view.BindAutoscrollController(storage.autoscroll_controller.clone());
         }
     }
     pub fn EditingState(&self) -> std::rc::Rc<crate::editing_state::LayoutEditingState> {

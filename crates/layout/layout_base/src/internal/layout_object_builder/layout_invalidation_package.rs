@@ -32,6 +32,7 @@ pub(super) fn place(
             foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(object).as_mut()
         } {
             view.BindEditingSelection(&storage.editing);
+            view.BindAutoscrollController(storage.autoscroll_controller.clone());
         }
         return;
     }

@@ -104,6 +104,13 @@ impl EngineMutation for LayoutEngine {
             }) => {
                 return self.UpdateScrollbarsHiddenIfOverlay(node_id, hidden);
             }
+            LayoutMutation::Scroll(ScrollMutation::SetAutoscrollController(controller)) => {
+                if let Some(tree) = &mut self.tree_ {
+                    tree.SetAutoscrollController(&controller);
+                }
+                self.autoscroll_controller_ = Some(controller);
+                return false;
+            }
             LayoutMutation::Selection(mutation) => {
                 return apply_selection_mutation(self, mutation);
             }
@@ -250,11 +257,16 @@ impl EngineMutation for LayoutEngine {
                 // resolver. Layout's boundary installs the current resources;
                 // do not build a duplicate font catalog while creating inputs.
                 let device_scale_factor = self.constraints_.device_pixel_ratio;
+                let autoscroll_controller = &self.autoscroll_controller_;
                 let tree = self.tree_.get_or_insert_with(|| {
-                    LayoutObjectTree::new_with_factories(
+                    let mut tree = LayoutObjectTree::new_with_factories(
                         &ConstraintSpace::default(),
                         &self.objects_,
-                    )
+                    );
+                    if let Some(controller) = autoscroll_controller {
+                        tree.SetAutoscrollController(controller);
+                    }
+                    tree
                 });
                 tree.Update(|tree| {
                     let mut attachment =
@@ -510,7 +522,10 @@ impl EngineMutation for LayoutEngine {
                     false
                 }
             }
-            LayoutMutation::ReplaceTree(tree) => {
+            LayoutMutation::ReplaceTree(mut tree) => {
+                if let Some(controller) = &self.autoscroll_controller_ {
+                    tree.SetAutoscrollController(controller);
+                }
                 self.boundary_cache_.Clear();
                 self.tree_facts_ = None;
                 self.fragments = None;

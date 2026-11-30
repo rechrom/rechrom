@@ -206,6 +206,13 @@ pub enum ScrollMutation {
     /// ScrollableArea::SetScrollbarsHiddenIfOverlay on the resident scrollable
     /// area of `node_id`; `ApplyMutation` returns whether the state changed.
     UpdateScrollbarsHiddenIfOverlay { node_id: u64, hidden: bool },
+    /// Page::GetAutoscrollController() for LayoutObject::WillBeDestroyed
+    /// (layout_object.cc:4086-4091): each LayoutObject this engine destroys
+    /// runs its StopAutoscrollIfNeeded. The embedding installs it once per
+    /// engine; it holds no Layout owner.
+    SetAutoscrollController(
+        Rc<dyn crate::engine::scroll::autoscroll_source::LayoutAutoscrollController>,
+    ),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -361,6 +368,11 @@ pub struct LayoutEngine {
     document_image_container_dirty_: bool,
     targeted_font_objects_: Option<Vec<*mut LayoutObject>>,
     next_password_echo_timer_serial_: u64,
+    // LocalFrame::GetPage()->GetAutoscrollController() as
+    // LayoutObject::WillBeDestroyed reaches it (layout_object.cc:4086-4091);
+    // installed by the embedding and bound on every tree this engine owns.
+    autoscroll_controller_:
+        Option<Rc<dyn crate::engine::scroll::autoscroll_source::LayoutAutoscrollController>>,
 }
 
 impl LayoutEngine {
@@ -415,6 +427,7 @@ impl LayoutEngine {
             document_image_container_dirty_: true,
             targeted_font_objects_: None,
             next_password_echo_timer_serial_: 0,
+            autoscroll_controller_: None,
         }
     }
 

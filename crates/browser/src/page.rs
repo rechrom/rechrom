@@ -1522,22 +1522,9 @@ impl PageState {
         if self.style_engine.borrow().IsDetached() {
             return;
         }
-        // LayoutObject::WillBeDestroyed (layout_object.cc:4086-4091): the
-        // root Document's LayoutObjects the Page's AutoscrollController holds
-        // stop it (StopAutoscrollIfNeeded) before the tree detaches. The root
-        // frame's identity is this PageState, as its autoscroll layouts
-        // report it.
-        if let Some(root) = self.RootInteraction() {
-            let service = root
-                .PageInputControllers()
-                .autoscroll_services
-                .borrow()
-                .as_ref()
-                .cloned();
-            if let Some(service) = service {
-                service.LayoutTreeOfFrameWillBeDestroyed(self as *const Self as usize);
-            }
-        }
+        // Each destroyed LayoutObject stops the Page's AutoscrollController
+        // if it holds it (LayoutObject::WillBeDestroyed, layout_object.cc:
+        // 4086-4091), through the controller installed on the engine.
         {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
@@ -5122,6 +5109,13 @@ impl Page {
             })
             .clone()
         };
+        // Page::GetAutoscrollController() for LayoutObject::WillBeDestroyed
+        // (layout_object.cc:4086-4091) on this frame's LayoutObjects.
+        self.state.layout_engine.borrow_mut().ApplyMutation(
+            layout::mutation::LayoutMutation::Scroll(
+                layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll.clone()),
+            ),
+        );
         *self.state.mouse_autoscroll.borrow_mut() = Rc::downgrade(&autoscroll);
         local_frame_scroll::InteractionScrollOwner::Root(Rc::downgrade(&self.state))
             .Assemble(&self.interaction);

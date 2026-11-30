@@ -132,11 +132,20 @@ impl AutoscrollLayout for PageAutoscrollLayout {
     fn Identity(&self) -> usize {
         self.native.Identity()
     }
+    // LayoutObject::GetFrame(): the frame of the object's Document, read
+    // from the owner without entering Layout, because StopAutoscrollIfNeeded
+    // asks it from inside the destroying Layout mutation
+    // (layout_object.cc:4086-4091).
     fn FrameIdentity(&self) -> Option<usize> {
-        self.Query(|_| match &self.owner {
-            InteractionScrollOwner::Root(page) => page.as_ptr() as usize,
-            InteractionScrollOwner::Child { frame, .. } => frame.as_ptr() as usize,
-        })
+        match &self.owner {
+            InteractionScrollOwner::Root(page) => {
+                (page.strong_count() != 0).then(|| page.as_ptr() as usize)
+            }
+            InteractionScrollOwner::Child { .. } => self
+                .owner
+                .ChildOwners()
+                .map(|(frame, _)| Rc::as_ptr(&frame) as usize),
+        }
     }
     fn HasPage(&self) -> bool {
         self.Document()
@@ -151,8 +160,13 @@ impl AutoscrollLayout for PageAutoscrollLayout {
     fn NodeId(&self) -> Option<u64> {
         self.Query(|s| s.NodeId()).flatten()
     }
+    // GetFrame()->IsAttached() && IsOutermostMainFrame()
+    // (autoscroll_controller.cc:523-535): the root frame stays attached
+    // while its Page lives, through its Document's Shutdown (frame.cc
+    // Detach advances to kDetached last), so this reads no Document or
+    // Layout owner.
     fn IsAttachedOutermostMainFrame(&self) -> bool {
-        matches!(self.owner, InteractionScrollOwner::Root(_)) && self.HasPage()
+        matches!(&self.owner, InteractionScrollOwner::Root(page) if page.strong_count() != 0)
     }
     fn FindAutoscrollable(&self, middle: bool) -> Option<Rc<dyn AutoscrollLayout>> {
         use layout::scroll::NativeAutoscrollSearch;

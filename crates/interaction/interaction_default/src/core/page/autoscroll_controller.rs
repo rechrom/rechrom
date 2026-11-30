@@ -216,16 +216,20 @@ impl AutoscrollControllerState {
         self.layout.borrow_mut().take();
         self.autoscroll_type.set(AutoscrollType::None);
     }
-    // Source: autoscroll_controller.cc:152-173 (StopAutoscrollIfNeeded).
+    // Source: autoscroll_controller.cc:152-173 (StopAutoscrollIfNeeded), run
+    // by LayoutObject::WillBeDestroyed (layout_object.cc:4086-4091) for the
+    // LayoutObject named `layout_object`: its pointer identity, as Blink
+    // compares the LayoutObject pointers. Runs inside the destroying Layout
+    // mutation, so the held layouts are only compared and dropped here.
     pub fn StopAutoscrollIfNeeded(
         &self,
-        layout: &dyn AutoscrollLayout,
+        layout_object: usize,
         services: &dyn AutoscrollStopServices,
     ) {
         let same = |slot: &RefCell<Option<Rc<dyn AutoscrollLayout>>>| {
             slot.borrow()
                 .as_ref()
-                .is_some_and(|owner| owner.Identity() == layout.Identity())
+                .is_some_and(|owner| owner.Identity() == layout_object)
         };
         if same(&self.pressed) {
             self.pressed.borrow_mut().take();
@@ -257,26 +261,6 @@ impl AutoscrollControllerState {
         }
         self.layout.borrow_mut().take();
         self.autoscroll_type.set(AutoscrollType::None);
-    }
-    /// LayoutObject::WillBeDestroyed (layout_object.cc:4086-4091) for the
-    /// layout tree of the frame named `frame_identity` (its Document's
-    /// layout detach): each LayoutObject this controller holds in that frame
-    /// runs `page->GetAutoscrollController().StopAutoscrollIfNeeded(this)`.
-    /// Objects of other frames keep their autoscroll, as in Blink, where
-    /// EventHandler::Clear (event_handler.cc:327-347) never stops it.
-    pub fn LayoutTreeOfFrameWillBeDestroyed(
-        &self,
-        frame_identity: usize,
-        services: &dyn AutoscrollStopServices,
-    ) {
-        let held = [&self.pressed, &self.horizontal, &self.vertical, &self.layout]
-            .into_iter()
-            .filter_map(|slot| slot.borrow().clone())
-            .filter(|layout| layout.FrameIdentity() == Some(frame_identity))
-            .collect::<Vec<_>>();
-        for layout in held {
-            self.StopAutoscrollIfNeeded(layout.as_ref(), services);
-        }
     }
     // Source: autoscroll_controller.cc:357-372.
     pub fn StopMiddleClickAutoscroll(&self, services: &dyn AutoscrollStopServices) {
@@ -363,7 +347,7 @@ impl<F: SelectionAutoscrollFrame + ?Sized> AutoscrollController<'_, F> {
         self.state.StopAutoscroll(self);
     }
     pub fn StopAutoscrollIfNeeded(&self, layout: &dyn AutoscrollLayout) {
-        self.state.StopAutoscrollIfNeeded(layout, self);
+        self.state.StopAutoscrollIfNeeded(layout.Identity(), self);
     }
     pub fn UpdateDragAndDrop(
         &self,

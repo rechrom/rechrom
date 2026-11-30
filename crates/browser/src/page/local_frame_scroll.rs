@@ -478,7 +478,7 @@ impl LocalFrameRuntime {
         };
         if let Some(page) = owner.Page() {
             let input = engine.PageInputControllers();
-            input
+            let autoscroll = input
                 .autoscroll_services
                 .borrow_mut()
                 .get_or_insert_with(|| {
@@ -488,7 +488,14 @@ impl LocalFrameRuntime {
                             &page,
                         ))),
                     )
-                });
+                })
+                .clone();
+            // Page::GetAutoscrollController() for LayoutObject::
+            // WillBeDestroyed (layout_object.cc:4086-4091) on this frame's
+            // LayoutObjects.
+            self.layout.borrow_mut().ApplyMutation(layout::mutation::LayoutMutation::Scroll(
+                layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll),
+            ));
         }
         let owners = owner.Assemble(engine);
         *self.interaction_scroll.borrow_mut() = Some(ChildInteractionScroll {

@@ -1294,9 +1294,6 @@ impl LocalFrame {
                 .remove(&self.state.Identity());
         }
 
-        if let Some(domain) = self.domain.upgrade() {
-            domain.LayoutTreeOfFrameWillBeDestroyed(self.state.Identity());
-        }
         let old = self.runtime.borrow_mut().take();
         if let Some(old) = old {
             if let Some(domain) = self.domain.upgrade() {
@@ -1367,7 +1364,6 @@ impl ContentFrameSource for LocalFrame {
                 .borrow_mut()
                 .remove(&self.state.Identity());
         }
-        domain.LayoutTreeOfFrameWillBeDestroyed(self.state.Identity());
         self.state
             .Lifecycle()
             .AdvanceTo(FrameLifecycleState::Detaching);

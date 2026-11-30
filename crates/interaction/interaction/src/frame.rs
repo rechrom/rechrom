@@ -595,8 +595,8 @@ impl<'a> Interaction<'a> {
         // EventHandler::Clear leaves the Page's AutoscrollController alone:
         // it stops only when one of its LayoutObjects is destroyed
         // (LayoutObject::WillBeDestroyed, layout_object.cc:4086-4091), which
-        // the embedding runs where it detaches the previous Document's
-        // layout tree (`PageMouseAutoscroll::LayoutTreeOfFrameWillBeDestroyed`).
+        // Layout runs for each LayoutObject it destroys through the Page's
+        // controller (`PageMouseAutoscroll` as `LayoutAutoscrollController`).
         self.units.event_handling.source_input.EventHandlerState().ClearRetainedState();
         self.units.event_handling.source_input.pointer.Clear();
         self.units.event_handling.source_input.gesture.Clear();
