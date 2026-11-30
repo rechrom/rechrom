@@ -79,191 +79,35 @@ for (const member of ['contentWindow', 'contentDocument']) {
   const descriptor = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, member);
   Object.defineProperty(HTMLIFrameElement.prototype, member, {...descriptor, enumerable:true});
 }
-function canvasUnsignedLong(value) {
-  // WebIDL unsigned long conversion: ToNumber (which rejects Symbol/BigInt),
-  // truncate, then modulo 2^32.
-  return (+value) >>> 0;
-}
-class HTMLCanvasElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLCanvasElement, 'canvas'); }
-  get width() { return invoke(this, '__canvasDimension', 'width'); }
-  set width(value) { invoke(this, '__canvasSetDimension', 'width', canvasUnsignedLong(value)); }
-  get height() { return invoke(this, '__canvasDimension', 'height'); }
-  set height(value) { invoke(this, '__canvasSetDimension', 'height', canvasUnsignedLong(value)); }
-  getContext(contextId, options = undefined) {
-    // Conversion is observable even when no provider supports the requested
-    // context. The host owns context-family arbitration and object identity.
-    const id = attributeDOMString(contextId);
-    let desynchronized = false;
-    if (id === 'webgl' || id === 'experimental-webgl' || id === 'webgl2') {
-      if (options !== undefined && options !== null) {
-        if (typeof options !== 'object' && typeof options !== 'function')
-          throw new TypeError('Canvas context attributes must be a dictionary');
-        desynchronized = Boolean(options.desynchronized);
-      }
-    }
-    // The requested attribute crosses as a WebIDL-converted scalar. Provider
-    // admission computes the effective attribute on the retained context.
-    return invoke(this, 'getContext', id, desynchronized);
-  }
-}
-for (const member of ['width', 'height', 'getContext']) {
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, member);
-  Object.defineProperty(HTMLCanvasElement.prototype, member, {...descriptor, enumerable:true});
-}
-const webglObjectKey = Symbol('WebGLObject');
-class WebGLShader {
-  constructor(id, key) { if (key !== webglObjectKey) throw new TypeError('Illegal constructor'); this._id=id; }
-}
-class WebGLProgram {
-  constructor(id, key) { if (key !== webglObjectKey) throw new TypeError('Illegal constructor'); this._id=id; }
-}
-class WebGLBuffer {
-  constructor(id, key) { if (key !== webglObjectKey) throw new TypeError('Illegal constructor'); this._id=id; }
-}
-class WebGLTexture {
-  constructor(id, key) { if (key !== webglObjectKey) throw new TypeError('Illegal constructor'); this._id=id; }
-}
-class WebGLUniformLocation {
-  constructor(id, key) { if (key !== webglObjectKey) throw new TypeError('Illegal constructor'); this._id=id; }
-}
-class WebGLVertexArrayObject {
-  constructor(id, key) { if (key !== webglObjectKey) throw new TypeError('Illegal constructor'); this._id=id; }
-}
-function webglId(value, type) {
-  if (!(value instanceof type)) throw new TypeError('WebGL object has the wrong type');
-  return value._id;
-}
-function webglBytes(value) {
-  if (!ArrayBuffer.isView(value)) throw new TypeError('WebGL uniform data requires an ArrayBufferView');
-  return new Uint8Array(value.buffer,value.byteOffset,value.byteLength).slice().buffer;
-}
-class WebGLRenderingContext extends EventTarget {
-  constructor() { throw new TypeError('Illegal constructor'); }
-  createShader(type) { const id=invoke(this,'createShader',type>>>0);return id==null?null:new WebGLShader(id,webglObjectKey); }
-  shaderSource(shader, source) { invoke(this,'shaderSource',webglId(shader,WebGLShader),String(source)); }
-  compileShader(shader) { invoke(this,'compileShader',webglId(shader,WebGLShader)); }
-  getShaderParameter(shader,pname) { return invoke(this,'getShaderParameter',webglId(shader,WebGLShader),pname>>>0); }
-  getShaderInfoLog(shader) { return invoke(this,'getShaderInfoLog',webglId(shader,WebGLShader)); }
-  createProgram() { return new WebGLProgram(invoke(this,'createProgram'),webglObjectKey); }
-  attachShader(program,shader) { invoke(this,'attachShader',webglId(program,WebGLProgram),webglId(shader,WebGLShader)); }
-  linkProgram(program) { invoke(this,'linkProgram',webglId(program,WebGLProgram)); }
-  getProgramParameter(program,pname) { return invoke(this,'getProgramParameter',webglId(program,WebGLProgram),pname>>>0); }
-  getProgramInfoLog(program) { return invoke(this,'getProgramInfoLog',webglId(program,WebGLProgram)); }
-  useProgram(program) { invoke(this,'useProgram',webglId(program,WebGLProgram)); }
-  getAttribLocation(program,name) { return invoke(this,'getAttribLocation',webglId(program,WebGLProgram),String(name)); }
-  getActiveUniform(program,index) { return invoke(this,'getActiveUniform',webglId(program,WebGLProgram),index>>>0); }
-  getActiveAttrib(program,index) { return invoke(this,'getActiveAttrib',webglId(program,WebGLProgram),index>>>0); }
-  getUniformLocation(program,name) { const id=invoke(this,'getUniformLocation',webglId(program,WebGLProgram),String(name));return id==null?null:new WebGLUniformLocation(id,webglObjectKey); }
-  deleteShader(shader) { invoke(this,'deleteShader',webglId(shader,WebGLShader)); }
-  createBuffer() { return new WebGLBuffer(invoke(this,'createBuffer'),webglObjectKey); }
-  bindBuffer(target,buffer) { invoke(this,'bindBuffer',target>>>0,buffer===null?null:webglId(buffer,WebGLBuffer)); }
-  bufferData(target,data,usage) {
-    if (!ArrayBuffer.isView(data)) throw new TypeError('bufferData requires an ArrayBufferView');
-    const bytes=new Uint8Array(data.buffer,data.byteOffset,data.byteLength);
-    invoke(this,'bufferData',target>>>0,bytes.slice().buffer,usage>>>0);
-  }
-  enableVertexAttribArray(index) { invoke(this,'enableVertexAttribArray',index>>>0); }
-  vertexAttribPointer(index,size,type,normalized,stride,offset) { invoke(this,'vertexAttribPointer',index>>>0,Number(size),type>>>0,!!normalized,Number(stride),Number(offset)); }
-  vertexAttrib2fv(index,values) { invoke(this,'vertexAttrib2fv',index>>>0,Number(values[0]),Number(values[1])); }
-  createVertexArray() { return new WebGLVertexArrayObject(invoke(this,'createVertexArray'),webglObjectKey); }
-  bindVertexArray(array) { invoke(this,'bindVertexArray',array===null?null:webglId(array,WebGLVertexArrayObject)); }
-  createTexture() { return new WebGLTexture(invoke(this,'createTexture'),webglObjectKey); }
-  bindTexture(target,texture) { invoke(this,'bindTexture',target>>>0,texture===null?null:webglId(texture,WebGLTexture)); }
-  texParameteri(target,pname,param) { invoke(this,'texParameteri',target>>>0,pname>>>0,Number(param)); }
-  texImage2D(target,level,internalFormat,width,height,border,format,type,pixels) {
-    let bytes=null;
-    if (pixels!==null) {
-      if (!ArrayBuffer.isView(pixels)) throw new TypeError('texImage2D requires an ArrayBufferView or null');
-      bytes=new Uint8Array(pixels.buffer,pixels.byteOffset,pixels.byteLength).slice().buffer;
-    }
-    invoke(this,'texImage2D',target>>>0,Number(level),Number(internalFormat),Number(width),Number(height),Number(border),format>>>0,type>>>0,bytes);
-  }
-  getShaderPrecisionFormat(shaderType,precisionType) { return invoke(this,'getShaderPrecisionFormat',shaderType>>>0,precisionType>>>0); }
-  getParameter(pname) {
+/*@webidl-generated:canvas@*/
+// WebGLObject (webgl_object.idl is not copied): the WebGL object interfaces
+// extend it, but Rechrom gives it no interface object yet.
+class WebGLObject { constructor() { throw new TypeError('Illegal constructor'); } }
+/*@webidl-generated:webgl@*/
+// Not bound by the generated WebGL interfaces: getParameter (its VIEWPORT /
+// SCISSOR_BOX and ALIASED_*_RANGE results are Int32Array / Float32Array,
+// which no host value carries), drawBuffers (a sequence argument) and the
+// non-standard __snapshot. The facade answers them through
+// webapi_webgl::bindings::CallHostMember.
+for (const C of [WebGLRenderingContext, WebGL2RenderingContext]) {
+  const name = C.name;
+  Object.defineProperty(C.prototype, 'getParameter', {configurable:true, enumerable:true, writable:true, value:function getParameter(pname) {
+    requireInterface(this, name);
     pname=pname>>>0;
     const value=invoke(this,'getParameter',pname);
     if (pname===0x0BA2 || pname===0x0C10) return new Int32Array(value);
     if (pname===0x846D || pname===0x846E) return new Float32Array(value);
     return value;
-  }
-  getExtension(name) { return invoke(this,'getExtension',String(name)); }
-  getContextAttributes() { return invoke(this,'getContextAttributes'); }
-  viewport(x,y,width,height) { invoke(this,'viewport',Number(x),Number(y),Number(width),Number(height)); }
-  clearColor(r,g,b,a) { invoke(this,'clearColor',Number(r),Number(g),Number(b),Number(a)); }
-  clearDepth(depth) { invoke(this,'clearDepth',Number(depth)); }
-  clearStencil(stencil) { invoke(this,'clearStencil',Number(stencil)); }
-  enable(capability) { invoke(this,'enable',capability>>>0); }
-  disable(capability) { invoke(this,'disable',capability>>>0); }
-  depthFunc(func) { invoke(this,'depthFunc',func>>>0); }
-  frontFace(mode) { invoke(this,'frontFace',mode>>>0); }
-  cullFace(mode) { invoke(this,'cullFace',mode>>>0); }
-  scissor(x,y,width,height) { invoke(this,'scissor',Number(x),Number(y),Number(width),Number(height)); }
-  depthMask(flag) { invoke(this,'depthMask',!!flag); }
-  colorMask(r,g,b,a) { invoke(this,'colorMask',!!r,!!g,!!b,!!a); }
-  blendEquation(mode) { invoke(this,'blendEquation',mode>>>0); }
-  blendFuncSeparate(srcRGB,dstRGB,srcAlpha,dstAlpha) { invoke(this,'blendFuncSeparate',srcRGB>>>0,dstRGB>>>0,srcAlpha>>>0,dstAlpha>>>0); }
-  bindFramebuffer(target,framebuffer) { if (framebuffer!==null) throw new TypeError('WebGLFramebuffer is not supported yet');invoke(this,'bindFramebuffer',target>>>0,null); }
-  drawBuffers(buffers) { invoke(this,'drawBuffers',Number(buffers[0])); }
-  clear(mask) { invoke(this,'clear',mask>>>0); }
-  drawArrays(mode,first,count) { invoke(this,'drawArrays',mode>>>0,Number(first),Number(count)); }
-  drawElements(mode,count,type,offset) { invoke(this,'drawElements',mode>>>0,Number(count),type>>>0,Number(offset)); }
-  uniformMatrix2fv(location,transpose,value) { invoke(this,'uniformMatrix2fv',webglId(location,WebGLUniformLocation),!!transpose,webglBytes(value)); }
-  uniformMatrix3fv(location,transpose,value) { invoke(this,'uniformMatrix3fv',webglId(location,WebGLUniformLocation),!!transpose,webglBytes(value)); }
-  uniformMatrix4fv(location,transpose,value) { invoke(this,'uniformMatrix4fv',webglId(location,WebGLUniformLocation),!!transpose,webglBytes(value)); }
-  uniform1fv(location,value) { invoke(this,'uniform1fv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform2fv(location,value) { invoke(this,'uniform2fv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform3fv(location,value) { invoke(this,'uniform3fv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform4fv(location,value) { invoke(this,'uniform4fv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform2f(location,x,y) { invoke(this,'uniform2f',webglId(location,WebGLUniformLocation),Number(x),Number(y)); }
-  uniform3f(location,x,y,z) { invoke(this,'uniform3f',webglId(location,WebGLUniformLocation),Number(x),Number(y),Number(z)); }
-  uniform4f(location,x,y,z,w) { invoke(this,'uniform4f',webglId(location,WebGLUniformLocation),Number(x),Number(y),Number(z),Number(w)); }
-  uniform1f(location,value) { invoke(this,'uniform1f',webglId(location,WebGLUniformLocation),Number(value)); }
-  uniform1iv(location,value) { invoke(this,'uniform1iv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform2iv(location,value) { invoke(this,'uniform2iv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform3iv(location,value) { invoke(this,'uniform3iv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform4iv(location,value) { invoke(this,'uniform4iv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform1i(location,value) { invoke(this,'uniform1i',webglId(location,WebGLUniformLocation),Number(value)); }
-  uniform2i(location,x,y) { invoke(this,'uniform2i',webglId(location,WebGLUniformLocation),Number(x),Number(y)); }
-  uniform3i(location,x,y,z) { invoke(this,'uniform3i',webglId(location,WebGLUniformLocation),Number(x),Number(y),Number(z)); }
-  uniform4i(location,x,y,z,w) { invoke(this,'uniform4i',webglId(location,WebGLUniformLocation),Number(x),Number(y),Number(z),Number(w)); }
-  uniform1uiv(location,value) { invoke(this,'uniform1uiv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform2uiv(location,value) { invoke(this,'uniform2uiv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform3uiv(location,value) { invoke(this,'uniform3uiv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform4uiv(location,value) { invoke(this,'uniform4uiv',webglId(location,WebGLUniformLocation),webglBytes(value)); }
-  uniform1ui(location,value) { invoke(this,'uniform1ui',webglId(location,WebGLUniformLocation),value>>>0); }
-  uniform2ui(location,x,y) { invoke(this,'uniform2ui',webglId(location,WebGLUniformLocation),x>>>0,y>>>0); }
-  uniform3ui(location,x,y,z) { invoke(this,'uniform3ui',webglId(location,WebGLUniformLocation),x>>>0,y>>>0,z>>>0); }
-  uniform4ui(location,x,y,z,w) { invoke(this,'uniform4ui',webglId(location,WebGLUniformLocation),x>>>0,y>>>0,z>>>0,w>>>0); }
-  getError() { return invoke(this,'getError'); }
-  __snapshot() { return new Uint8Array(invoke(this,'__snapshot')); }
+  }});
+  Object.defineProperty(C.prototype, '__snapshot', {configurable:true, writable:true, value:function __snapshot() {
+    requireInterface(this, name);
+    return new Uint8Array(invoke(this,'__snapshot'));
+  }});
 }
-class WebGL2RenderingContext extends WebGLRenderingContext {}
-for (const [name,value] of Object.entries({VERTEX_SHADER:0x8B31,FRAGMENT_SHADER:0x8B30,
-    COMPILE_STATUS:0x8B81,LINK_STATUS:0x8B82,ACTIVE_UNIFORMS:0x8B86,ACTIVE_ATTRIBUTES:0x8B89,
-    ARRAY_BUFFER:0x8892,ELEMENT_ARRAY_BUFFER:0x8893,STREAM_DRAW:0x88E0,STATIC_DRAW:0x88E4,DYNAMIC_DRAW:0x88E8,
-    TEXTURE_2D:0x0DE1,TEXTURE_CUBE_MAP:0x8513,TEXTURE_CUBE_MAP_POSITIVE_X:0x8515,
-    TEXTURE_CUBE_MAP_NEGATIVE_X:0x8516,TEXTURE_CUBE_MAP_POSITIVE_Y:0x8517,TEXTURE_CUBE_MAP_NEGATIVE_Y:0x8518,
-    TEXTURE_CUBE_MAP_POSITIVE_Z:0x8519,TEXTURE_CUBE_MAP_NEGATIVE_Z:0x851A,TEXTURE_MIN_FILTER:0x2801,TEXTURE_MAG_FILTER:0x2800,NEAREST:0x2600,
-    FLOAT:0x1406,INT:0x1404,BOOL:0x8B56,FLOAT_VEC2:0x8B50,FLOAT_VEC3:0x8B51,FLOAT_VEC4:0x8B52,
-    INT_VEC2:0x8B53,INT_VEC3:0x8B54,INT_VEC4:0x8B55,BOOL_VEC2:0x8B57,BOOL_VEC3:0x8B58,BOOL_VEC4:0x8B59,
-    FLOAT_MAT2:0x8B5A,FLOAT_MAT3:0x8B5B,FLOAT_MAT4:0x8B5C,SAMPLER_2D:0x8B5E,SAMPLER_CUBE:0x8B60,
-    COLOR_BUFFER_BIT:0x4000,DEPTH_BUFFER_BIT:0x0100,STENCIL_BUFFER_BIT:0x0400,TRIANGLES:4,
-    UNSIGNED_SHORT:0x1403,RGBA:0x1908,UNSIGNED_BYTE:0x1401,FRAMEBUFFER:0x8D40,BACK:0x0405,
-    DEPTH_TEST:0x0B71,CULL_FACE:0x0B44,BLEND:0x0BE2,SCISSOR_TEST:0x0C11,POLYGON_OFFSET_FILL:0x8037,STENCIL_TEST:0x0B90,SAMPLE_ALPHA_TO_COVERAGE:0x809E,
-    LEQUAL:0x0203,CW:0x0900,CCW:0x0901,FUNC_ADD:0x8006,ONE:1,SRC_ALPHA:0x0302,ONE_MINUS_SRC_ALPHA:0x0303,
-    MAX_TEXTURE_SIZE:0x0D33,MAX_CUBE_MAP_TEXTURE_SIZE:0x851C,MAX_VERTEX_ATTRIBS:0x8869,
-    MAX_TEXTURE_IMAGE_UNITS:0x8872,MAX_VERTEX_TEXTURE_IMAGE_UNITS:0x8B4C,MAX_VERTEX_UNIFORM_VECTORS:0x8DFB,
-    MAX_VARYING_VECTORS:0x8DFC,MAX_FRAGMENT_UNIFORM_VECTORS:0x8DFD,
-    VENDOR:0x1F00,RENDERER:0x1F01,VERSION:0x1F02,SHADING_LANGUAGE_VERSION:0x8B8C,
-    VIEWPORT:0x0BA2,SCISSOR_BOX:0x0C10,ALIASED_POINT_SIZE_RANGE:0x846D,ALIASED_LINE_WIDTH_RANGE:0x846E,
-    HIGH_FLOAT:0x8DF2,MEDIUM_FLOAT:0x8DF1,
-    NO_ERROR:0,INVALID_ENUM:0x0500,INVALID_VALUE:0x0501,INVALID_OPERATION:0x0502})) {
-  Object.defineProperty(WebGLRenderingContext.prototype,name,{value,enumerable:true});
-  Object.defineProperty(WebGLRenderingContext,name,{value,enumerable:true});
-  Object.defineProperty(WebGL2RenderingContext,name,{value,enumerable:true});
-}
-Object.assign(globalThis,{WebGLRenderingContext,WebGL2RenderingContext,WebGLShader,WebGLProgram,WebGLBuffer,WebGLTexture,WebGLUniformLocation,WebGLVertexArrayObject});
+Object.defineProperty(WebGL2RenderingContext.prototype, 'drawBuffers', {configurable:true, enumerable:true, writable:true, value:function drawBuffers(buffers) {
+  requireInterface(this, 'WebGL2RenderingContext');
+  invoke(this,'drawBuffers',Number(buffers[0]));
+}});
 class HTMLTemplateElement extends HTMLElement {
   constructor() { return constructHTMLElement(new.target, HTMLTemplateElement, 'template'); }}
 // Blink HTMLSlotElement IDL: identity and assignment remain native DOM state.
@@ -548,7 +392,7 @@ for (const [name, cls] of Object.entries({HTMLElement, SVGElement,
     HTMLTextAreaElement, HTMLButtonElement, HTMLFormElement,
     HTMLLabelElement, HTMLPreElement,
     HTMLScriptElement, HTMLStyleElement, HTMLLinkElement,
-    HTMLMetaElement, HTMLIFrameElement, HTMLCanvasElement, WebGLRenderingContext, WebGL2RenderingContext, HTMLTemplateElement, HTMLSlotElement,
+    HTMLMetaElement, HTMLIFrameElement, HTMLTemplateElement, HTMLSlotElement,
     HTMLHeadingElement, HTMLDivElement, HTMLLIElement, HTMLAnchorElement, HTMLMediaElement, HTMLVideoElement, HTMLAudioElement,
     ShadowRoot, ElementInternals, DOMTokenList, NodeList, HTMLCollection, HTMLOptionsCollection})) {
   Object.defineProperty(globalThis, name, {value:cls, writable:true, configurable:true});

@@ -1137,11 +1137,23 @@ impl DOMJavaScriptBindings {
             };
             return Self::value(self.CreateNativeDOMException(name, message));
         }
-        if let Some(context) = self.webgl_contexts.Context(receiver) {
-            // WebGLRenderingContextBase members (modules/webgl); draw calls
-            // mark the canvas dirty through the Page handler.
-            return webapi_webgl::rendering_context::CallWebGLContext(
-                &context,
+        if self.webgl_contexts.Contains(receiver) {
+            // The generated WebGLRenderingContextBase members
+            // (modules/webgl), then the host-answered ones; draw calls mark
+            // the canvas dirty through the Page handler.
+            if let Some(result) = webapi_webgl::bindings::Dispatch(
+                &self.webgl_contexts,
+                receiver,
+                IDLOperation::Call,
+                member,
+                arguments,
+                &mut || self.NotifyCanvasDirty(receiver),
+            ) {
+                return result;
+            }
+            return webapi_webgl::bindings::CallHostMember(
+                &self.webgl_contexts,
+                receiver,
                 member,
                 arguments,
                 &mut || self.NotifyCanvasDirty(receiver),
@@ -1530,52 +1542,24 @@ impl DOMJavaScriptBindings {
                     }
                 }
             }
-            "__canvasDimension" | "__canvasSetDimension" | "getContext"
-                if node.IsHTMLElement("canvas") =>
-            {
-                if member == "getContext" {
-                    // html_canvas_element.cc GetCanvasRenderingContext: the
-                    // canvas area converts the arguments; the WebGL context
-                    // factory (modules/webgl) is the webgl area's.
-                    let request = match webapi_canvas::html_canvas_element::ParseGetContext(
-                        arguments,
-                    ) {
+            // HTMLCanvasElement.getContext, a host member of the generated
+            // interface (width / height are generated natives).
+            "getContext" if node.IsHTMLElement("canvas") => {
+                // html_canvas_element.cc GetCanvasRenderingContext: the
+                // canvas area converts the arguments; the WebGL context
+                // factory (modules/webgl) is the webgl area's.
+                let request =
+                    match webapi_canvas::html_canvas_element::ParseGetContext(arguments) {
                         Ok(request) => request,
                         Err(result) => return result,
                     };
-                    return self.webgl_contexts.GetContext(
-                        receiver,
-                        || document.CanvasElementState(index),
-                        request.context_id,
-                        request.context_type,
-                        request.attributes,
-                    );
-                }
-                let (dimension, default) =
-                    match webapi_canvas::html_canvas_element::CanvasDimension(arguments) {
-                        Ok(dimension) => dimension,
-                        Err(result) => return result,
-                    };
-                if member == "__canvasDimension" {
-                    return webapi_canvas::html_canvas_element::GetCanvasDimension(
-                        node.FindAttribute(dimension)
-                            .map(|attribute| attribute.value.as_str()),
-                        default,
-                    );
-                }
-                let value = match webapi_canvas::html_canvas_element::CanvasSetDimensionValue(
-                    arguments, default,
-                ) {
-                    Ok(value) => value,
-                    Err(result) => return result,
-                };
-                drop(owner);
-                (self.emit_mutation.borrow_mut())(
-                    &webapi_canvas::html_canvas_element::CanvasSetDimensionMutation(
-                        receiver, dimension, value,
-                    ),
+                return self.webgl_contexts.GetContext(
+                    receiver,
+                    || document.CanvasElementState(index),
+                    request.context_id,
+                    request.context_type,
+                    request.attributes,
                 );
-                Self::value(HostValue::Number(f64::from(value)))
             }
             "__htmlConstructionBrand" => {
                 let Some(HostValue::String(tag)) = arguments.first() else {
@@ -2466,7 +2450,6 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     | "setAttributeNS"
                     | "removeAttribute"
                     | "__setSlotName"
-                    | "__canvasSetDimension"
                     | "assign"
                     | "showModal"
                     | "close"
@@ -2702,7 +2685,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         // require host property interception.
         (self.native_record_classes.borrow().contains_key(&id)
             && !self.native_abort.IsInputIndexedObject(id))
-            || self.webgl_contexts.Contains(id)
+            || self.webgl_contexts.WrapperInterfaceName(id).is_some()
             || self.UsesOrdinaryNodeProperties(id)
             || self.css_wrappers.borrow().UsesOrdinaryProperties(id)
     }
@@ -2743,7 +2726,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     Self::value(HostValue::JavaScriptValue(value))
                 });
         }
-        if let Some(prototype) = self.webgl_contexts.InterfaceName(id) {
+        if let Some(prototype) = self.webgl_contexts.WrapperInterfaceName(id) {
             return self
                 .prototypes
                 .get(prototype)
@@ -2848,6 +2831,11 @@ pub(crate) enum IDLArea {
     Css,
     /// AbortController / AbortSignal and Trusted Types (`fetch_bindings`).
     Fetch,
+    /// HTMLCanvasElement (`webapi_canvas`), a node area.
+    Canvas,
+    /// The WebGL contexts and objects (`webapi_webgl`), wrappers of the
+    /// realm's WebGL context table; never a node area.
+    WebGL,
 }
 
 impl IDLArea {
@@ -2859,8 +2847,8 @@ impl IDLArea {
     fn Rank(self) -> u8 {
         match self {
             IDLArea::Dom => 1,
-            IDLArea::Html => 2,
-            IDLArea::Css | IDLArea::Events | IDLArea::Fetch => 0,
+            IDLArea::Html | IDLArea::Canvas => 2,
+            IDLArea::Css | IDLArea::Events | IDLArea::Fetch | IDLArea::WebGL => 0,
         }
     }
 }
@@ -2889,6 +2877,8 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
             (IDLArea::Html, webapi_html::bindings::INTERFACES),
             (IDLArea::Css, webapi_css::bindings::INTERFACES),
             (IDLArea::Fetch, webapi_fetch::bindings::INTERFACES),
+            (IDLArea::Canvas, webapi_canvas::bindings::INTERFACES),
+            (IDLArea::WebGL, webapi_webgl::bindings::INTERFACES),
         ] {
             table.registry.Register(entries);
             for entry in entries {
@@ -2907,7 +2897,12 @@ pub(crate) fn NodeImplements(interface: &str, document: &dom::Document, index: u
         Some(IDLArea::Html) => webapi_html::bindings::Implements(interface, document, index),
         // Event-family members of a node (EventTarget) are the events
         // area's (`DispatchEventsMember`), not a node area's.
-        Some(IDLArea::Css) | Some(IDLArea::Events) | Some(IDLArea::Fetch) | None => false,
+        Some(IDLArea::Canvas) => webapi_canvas::bindings::Implements(interface, document, index),
+        Some(IDLArea::Css)
+        | Some(IDLArea::Events)
+        | Some(IDLArea::Fetch)
+        | Some(IDLArea::WebGL)
+        | None => false,
     }
 }
 
@@ -2917,6 +2912,7 @@ pub(crate) fn NodeImplements(interface: &str, document: &dom::Document, index: u
 pub(crate) enum GeneratedOperation {
     Dom(webapi_dom::operations::DOMOperation),
     Html(webapi_html::bindings::HTMLOperation),
+    Canvas(webapi_canvas::bindings::CanvasOperation),
 }
 
 /// Dispatch `member` of node `index` through the most derived generated
@@ -2956,7 +2952,11 @@ fn DispatchGeneratedMember(
             selected, document, index, receiver, operation, member, arguments,
         )
         .map(GeneratedOperation::Html),
-        IDLArea::Css | IDLArea::Events | IDLArea::Fetch => None,
+        IDLArea::Canvas => webapi_canvas::bindings::Dispatch(
+            selected, document, index, receiver, operation, member, arguments,
+        )
+        .map(GeneratedOperation::Canvas),
+        IDLArea::Css | IDLArea::Events | IDLArea::Fetch | IDLArea::WebGL => None,
     }
 }
 
@@ -2971,6 +2971,18 @@ impl DOMJavaScriptBindings {
                 webapi_dom::operations::Run(&self.emit_mutation, operation)
             }
             GeneratedOperation::Html(HTMLOperation::Done(result)) => result,
+            GeneratedOperation::Canvas(webapi_canvas::bindings::CanvasOperation::Done(result)) => {
+                result
+            }
+            // HTMLCanvasElement::setWidth / setHeight: the content
+            // attribute mutation.
+            GeneratedOperation::Canvas(webapi_canvas::bindings::CanvasOperation::Mutate {
+                mutation,
+                result,
+            }) => {
+                (self.emit_mutation.borrow_mut())(&mutation);
+                result
+            }
             // A dialog / popover algorithm's DOMException becomes the
             // script exception (`popup_error`).
             GeneratedOperation::Html(HTMLOperation::Mutate {

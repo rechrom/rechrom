@@ -88,6 +88,13 @@ impl DOMJavaScriptBindings {
         if webapi_dom::bindings::IsRangeInterface(interface) {
             return self.IsNativeRange(receiver);
         }
+        // WebGL context receivers and WebGL object arguments
+        // (`webapi_webgl::bindings`).
+        if let Some(implements) =
+            webapi_webgl::bindings::Implements(&self.webgl_contexts, receiver, interface)
+        {
+            return implements;
+        }
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         let Some(index) = document.FindNodeById(receiver) else {
