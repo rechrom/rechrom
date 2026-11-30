@@ -115,7 +115,9 @@ collapse them into one opaque timer.
 **Loader**: `document_loader` (navigation, commit) → `fetch_policy`
 (CSP/CORS/mixed content) → `url_loader` / `http_transport` (bytes) →
 `resource` (identity, cache) → `decode` / `image_decoder` / `document_image`
-(subresource decode) → `loader` (`LoaderEngine`: parser feeding, scripts) → `html` parser → DOM.
+(subresource decode) → `loader` (`LoaderEngine`: parser feeding; scripts run through
+the injected `ScriptHost`, implemented on the assembly side by `script_loading`)
+→ `html` parser → DOM.
 These packages own fetching, resource identity, decode dispatch, cancellation
 and parser feeding, and live under `crates/loader/` (see its README for the
 ownership and data-flow diagram). They never mutate Layout, Paint, tiles, Renderer or native
