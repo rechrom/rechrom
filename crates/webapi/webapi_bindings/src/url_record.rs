@@ -1,24 +1,25 @@
-//! WHATWG URL records shared by location, URL and history host bindings.
+//! WHATWG URL records shared by the Location/History (webapi_window) and URL
+//! (facade) host bindings (moved from crates/webapi/webapi/src/url_record.rs).
 use url::Url;
 
-pub(crate) const URL: u8 = 0;
-pub(crate) const SCHEME: u8 = 1;
-pub(crate) const USER: u8 = 2;
-pub(crate) const PASSWORD: u8 = 3;
-pub(crate) const HOST: u8 = 5;
-pub(crate) const PORT: u8 = 6;
-pub(crate) const PATH: u8 = 7;
-pub(crate) const QUERY: u8 = 8;
-pub(crate) const FRAGMENT: u8 = 9;
+pub const URL: u8 = 0;
+pub const SCHEME: u8 = 1;
+pub const USER: u8 = 2;
+pub const PASSWORD: u8 = 3;
+pub const HOST: u8 = 5;
+pub const PORT: u8 = 6;
+pub const PATH: u8 = 7;
+pub const QUERY: u8 = 8;
+pub const FRAGMENT: u8 = 9;
 
-pub(crate) struct URLRecord(Option<Url>);
+pub struct URLRecord(Option<Url>);
 
 impl URLRecord {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         Self(None)
     }
 
-    pub(crate) fn set(&mut self, value: &str) -> bool {
+    pub fn set(&mut self, value: &str) -> bool {
         // Retain the source adapter's NUL-terminated input behavior.
         let value = value.split('\0').next().unwrap_or_default();
         match Url::options().base_url(self.0.as_ref()).parse(value) {
@@ -30,13 +31,13 @@ impl URLRecord {
         }
     }
 
-    pub(crate) fn origin(&self) -> String {
+    pub fn origin(&self) -> String {
         self.0
             .as_ref()
             .map_or_else(|| "null".into(), |url| url.origin().ascii_serialization())
     }
 
-    pub(crate) fn part(&self, part: u8) -> String {
+    pub fn part(&self, part: u8) -> String {
         let Some(url) = &self.0 else {
             return String::new();
         };

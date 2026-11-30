@@ -276,12 +276,12 @@ const ENGINES: &[Engine] = &[
         //
         // crates/webapi/README.md. `webapi_bindings` (Blink bindings/core/v8
         // helpers) names no engine besides `javascript`
-        // (`webapi_bindings_names_no_engine`). Area packages (`webapi_events`:
-        // Blink core/dom/events + core/events bindings) name
-        // `webapi_bindings`, their upstream engine facades from `uses` and
-        // value roots, never the `webapi` facade or another area
-        // (`webapi_areas_name_no_area`).
-        internals: &["webapi_bindings", "webapi_events"],
+        // (`webapi_bindings_names_no_engine`). Area packages (Blink module
+        // slices: `webapi_window` is core/frame, `webapi_events` core/dom/events
+        // + core/events) name the bindings runtime,
+        // roots and the upstream engines below, never the facade or another
+        // area (`webapi_areas_never_name_areas`).
+        internals: &["webapi_bindings", "webapi_window", "webapi_events"],
         uses: &[
             "dom",
             "cssom",
@@ -680,22 +680,25 @@ fn webapi_bindings_names_no_engine() {
     assert!(engines.is_empty(), "webapi_bindings names engine crates: {engines:?}");
 }
 
-/// WebAPI area packages (`webapi_events`, `webapi_dom`, ...) are vertical
-/// slices by Blink module: each names `webapi_bindings`, never another area
-/// (cross-area wiring happens in the `webapi` facade; crates/webapi/README.md).
+/// WebAPI area packages (`webapi_<area>` other than `webapi_bindings`) are
+/// vertical slices by Blink module: each names `webapi_bindings`, roots and
+/// its upstream engines, never the `webapi` facade or another area. Shared
+/// needs move to `webapi_bindings` or a value root; cross-area wiring
+/// happens in the facade (crates/webapi/README.md).
 #[test]
-fn webapi_areas_name_no_area() {
+fn webapi_areas_never_name_areas() {
     let graph = graph();
+    let is_area = |name: &str| name.starts_with("webapi_") && name != "webapi_bindings";
     let mut violations = Vec::new();
-    for (name, deps) in &graph {
-        if !name.starts_with("webapi_") || name == "webapi_bindings" {
+    for (from, deps) in &graph {
+        if !is_area(from) {
             continue;
         }
-        for dep in deps {
-            if dep.starts_with("webapi_") && dep != "webapi_bindings" {
-                violations.push(format!("{name} -> {dep}"));
+        for to in deps {
+            if to == "webapi" || is_area(to) {
+                violations.push(format!("{from} -> {to}"));
             }
         }
     }
-    assert!(violations.is_empty(), "WebAPI areas name other areas: {violations:?}");
+    assert!(violations.is_empty(), "WebAPI areas naming the facade or another area:\n{}", violations.join("\n"));
 }

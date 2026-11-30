@@ -187,11 +187,12 @@ pub struct DOMBindingsHost {
     /// None means this used metric is not applicable (for example CSS width
     /// on a non-replaced inline); CSSOM then serializes the computed value.
     pub read_metric: Option<Box<dyn FnMut(HostObjectId, &str) -> Option<f64>>>,
-    pub read_viewport_scroll: Option<Box<dyn FnMut() -> Option<ViewportScrollState>>>,
+    /// Window area doors (`webapi_window::doors`): CSSOM View's Window
+    /// branch reads the layout viewport and writes programmatic scrolls.
+    pub read_viewport_scroll: Option<webapi_window::doors::ReadViewportScroll>,
     /// Programmatic viewport scrolls retain their behavior so Page can route
     /// smooth requests through the translated Chromium animation curve.
-    pub write_viewport_scroll:
-        Option<Box<dyn FnMut(HostObjectId, foundation::LayoutOffset, ViewportScrollBehavior)>>,
+    pub write_viewport_scroll: Option<webapi_window::doors::WriteViewportScroll>,
     pub read_geometry:
         Option<Box<dyn FnMut(HostObjectId) -> Vec<foundation::paint_rect::PaintRect>>>,
     pub write_scroll: Option<Box<dyn FnMut(HostObjectId, foundation::LayoutOffset)>>,
