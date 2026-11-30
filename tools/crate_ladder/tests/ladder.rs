@@ -235,7 +235,11 @@ const ENGINES: &[Engine] = &[
             "interaction_scrolling",
             "interaction_output",
         ],
-        // Hit testing walks the live fragments and PaintLayers.
+        // Hit testing walks the live fragments and PaintLayers (Layout), and
+        // reads PrePaint's committed FragmentData / ObjectPaintProperties
+        // through PaintLayerQueries, ClipPathClipper::HitTest and the
+        // PaintLayer classification: core/paint/paint_layer.cc HitTestLayer,
+        // core/paint/clip_path_clipper.cc. Paint values come from paint_model.
         uses: &["dom", "cssom", "html", "layout", "paint"],
     },
     Engine {

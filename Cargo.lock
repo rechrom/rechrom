@@ -2166,6 +2166,7 @@ dependencies = [
  "layout_style",
  "navigation_history",
  "paint",
+ "paint_model",
  "url",
 ]
 
@@ -2247,6 +2248,7 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "paint",
+ "paint_model",
 ]
 
 [[package]]

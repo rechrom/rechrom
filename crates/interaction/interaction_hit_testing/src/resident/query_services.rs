@@ -47,7 +47,7 @@ impl<'a> ResidentQueryServices<'a> {
         root: PaintFragmentCursor<'a>,
         nodes: &'a ResidentDOMNodes<'a>,
         viewport: &'a dyn ResidentQueryViewport,
-        paths: &'a dyn paint::path_hit_test::PaintPathHitTestFactory,
+        paths: &'a dyn paint_model::path_hit_test::PaintPathHitTestFactory,
     ) -> Self {
         Self {
             paint,
@@ -111,7 +111,7 @@ impl PathHitTest for RejectedPath {
         false
     }
 }
-struct ResidentInlineRegion(Box<dyn paint::path_hit_test::PaintHitTestRegion>);
+struct ResidentInlineRegion(Box<dyn paint_model::path_hit_test::PaintHitTestRegion>);
 impl crate::core::layout::hit_test_result::HitTestRegion for ResidentInlineRegion {
     fn Contains(&self, rect: &gfx::Rect) -> bool {
         self.0.contains(rect)

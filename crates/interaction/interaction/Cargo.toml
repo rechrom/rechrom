@@ -5,7 +5,11 @@ edition = "2021"
 publish = false
 
 [dependencies]
+# PrePaint's committed FragmentData and PaintLayer order through
+# PaintLayerQueries, and the PaintArtifact's wheel hit-test regions.
 paint = { path = "../../paint" }
+# Property nodes, GeometryMapper, contoured rects and path hit-test values.
+paint_model = { path = "../../paint/paint_model" }
 # The resident editing adapters call the translated InlineCursor,
 # OffsetMapping, and PhysicalBoxFragment editing queries through the Layout
 # facade, which compiles the same production assembly as Browser.

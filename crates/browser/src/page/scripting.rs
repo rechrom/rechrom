@@ -1,9 +1,11 @@
 //! Optional JavaScript/Web API runtime used by LoaderEngine's loading scheduler.
 use super::*;
-use interaction::event::{EventListenerInvocation, EventType};
+use interaction::event::EventListenerInvocation;
 use javascript::script_engine::ScriptExecutor;
 use loader::{
-    dynamic_scripts::DynamicScriptTasks, script_scheduler::ScriptScheduler, LoaderScriptServices,
+    dynamic_scripts::DynamicScriptTasks,
+    script_scheduler::{LifecycleEventType, ScriptScheduler},
+    LoaderScriptServices,
 };
 
 mod owners;
@@ -242,7 +244,7 @@ impl PageScripts {
         let scheduler = scheduler.expect("script loading requires its lifecycle scheduler");
         executor.WithRuntimeAndRealm(&mut |runtime, realm| {
             scheduler.DispatchLifecycleEvent(
-                EventType::kReadyStateChange,
+                LifecycleEventType::kReadyStateChange,
                 runtime,
                 realm,
                 &mut *self.script_client.borrow_mut(),
@@ -261,7 +263,7 @@ impl PageScripts {
             );
         executor.WithRuntimeAndRealm(&mut |runtime, realm| {
             scheduler.DispatchLifecycleEvent(
-                EventType::kLoad,
+                LifecycleEventType::kLoad,
                 runtime,
                 realm,
                 &mut *self.script_client.borrow_mut(),
