@@ -110,10 +110,17 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   host value per member and unions with a dictionary as `[is_dictionary,
   value, members...]` (`WireDictionary`, `WireUnionDictionary`); sequences
   and records do not cross yet. `webapi_bindings::bootstrap::
-  ComposeDOMBootstrap` splices the areas' sources into `dom_webidl.js` at
-  its `/*@webidl-generated@*/` marker (`webapi::DOMBootstrapSource`).
-  `GenerateForCrate` (every member native, no JavaScript) remains for the
-  css / html / events areas until their routing lands.
+  ComposeDOMBootstrap` splices each area's source into `dom_webidl.js` at
+  that area's `/*@webidl-generated:<area>@*/` marker (events, dom, css
+  after EventTarget; html after HTMLElement; `webapi::DOMBootstrapSource`).
+  [HTMLConstructor] constructors are generated as constructHTMLElement
+  calls with the interface's local name. `GenerateForCrate` (every member
+  native, no JavaScript) remains for the events area until its routing
+  lands. The facade's registry (`dom_bindings::GeneratedBindings`) records
+  each registered interface's area; a node member goes to the most derived
+  declaring interface the node implements (html interfaces derive from the
+  dom ones through the unregistered HTMLElement) and that area's
+  `Implements` / `Dispatch`, ahead of the hand-written intercepts.
   Moved in B1 (`webapi_dom` idl/: node, element, document,
   document_fragment, character_data, text, comment, cdata_section,
   processing_instruction, the ParentNode / ChildNode /
@@ -294,8 +301,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   wrapper store with its File wrappers and FormData / FormDataEvent
   construction, ElementInternals, the DOMException mapping of dialog /
   popover failures and the InputEvent DataTransfer projection (Blink
-  core/clipboard, not core/html). Wave B1 (prepared, not yet routed by the
-  facade): `idl/` holds Chromium's html_input_element, html_option_element,
+  core/clipboard, not core/html). Wave B1 (routed): `idl/` holds Chromium's html_input_element, html_option_element,
   html_select_element, html_dialog_element, html_details_element and
   html_image_element `.idl` files (each header names its webidl_codegen
   adaptations); `bindings::HTMLElementBinding` implements their generated
@@ -306,7 +312,15 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   reportValidity door continuation), `None` for members still on the
   hand-written path. HTMLSelectElement.selectedIndex's setter is the DOM
   owner's `kSelectOption` mutation (SelectOption with the deselect-others
-  and make-dirty flags).
+  and make-dirty flags). build.rs binds the implemented members
+  (`GenerateBindings`; select's `options` is a host member answered by the
+  facade's collection); the facade runs the `HTMLOperation` after its
+  document borrow is released (`RunGenerated`: dialog / popover mutations
+  map their DOMException, validity reads run `CallFormValidation`,
+  checkValidity / reportValidity stay the `PrepareInvocation` door
+  continuation). Still hand-written: ValidityState, text-control
+  selection, formAction / formMethod / formEnctype, the form-owner getter of
+  textarea / button, Image(), and the other HTML interfaces.
 - `webapi_css` (wave R2): Blink core/css native implementations, on the
   existing glue. It holds CSSComputedStyleDeclaration's property
   serialization for getComputedStyle (`computed_style`), the inline
@@ -331,7 +345,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   CSSStyleDeclaration wrapper creation (`__cssStyleDeclarationCreate`) and
   the CSSOM world value, and the DOM mutation emitter. matchMedia /
   MediaQueryList stays in `webapi_window::viewport`.
-  Wave B1 (prepared, not yet routed): `idl/` holds Chromium's
+  Wave B1 (routed): `idl/` holds Chromium's
   css_style_declaration, css_style_sheet (+ css_style_sheet_init),
   style_sheet, css_rule, css_rule_list and font_face_set .idl files
   (unnamed CSSStyleDeclaration specials, FontFaceSet's setlike and
@@ -343,7 +357,21 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `CSSDoors`. The inline cssText getter/setter are
   AbstractPropertySetCSSStyleDeclaration's (`style::GetInlineCSSText` /
   `SetInlineCSSText`), so the style attribute reads back as
-  StylePropertySerializer::AsText ("height: 5px;").
+  StylePropertySerializer::AsText ("height: 5px;"). The facade's
+  `dom_bindings/css_wrappers` gives each exposed CSSOM object one wrapper
+  id (inline / computed declaration per element, sheet, rule list, rule,
+  the Document's FontFaceSet, which is a generic EventTarget bound by
+  `__cssFontFaceSetBind`) and implements `CSSWrappers`; CSSRuleList keeps
+  the host property path for its indexed getter. A declaration is a
+  named-property platform object that becomes its id's wrapper
+  (`HostNamedPropertiesBinding::wrapper`), so the generated members and the
+  V8CSSStyleDeclaration interceptor share it; the computed declaration's
+  named setter throws NoModificationAllowedError. element.style's setter is
+  [PutForwards=cssText]. Still script: CSSStyleSheet.replace and FontFaceSet
+  ready / check / load (promises), CSSStyleRule.selectorText (no
+  css_style_rule.idl yet), document.styleSheets (StyleSheetList); StyleSheet
+  href / media / disabled are not exposed; the computed declaration
+  enumerates as empty (length 0).
 
 ### What the facade still holds
 
