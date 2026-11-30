@@ -139,6 +139,17 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   the add/removeEventListener and event-handler attribute glue, the
   listener-target table, DataTransfer.setDragImage and the AbortSignal /
   DataTransfer / InputDeviceCapabilities native objects (`abort_signals`).
+  Wave B1 (prepared, not routed yet): `idl/` holds Chromium's Event,
+  CustomEvent, UIEvent, MouseEvent, KeyboardEvent (subset: no constructor
+  or initKeyboardEvent), InputEvent and EventTarget `.idl` files with their
+  `*Init` / listener-options dictionaries; `script_event_binding` and
+  `event_target_binding` implement the generated traits over the same
+  natives (constructors read the generated dictionary readers), and
+  `bindings` exposes `INTERFACES`, `Implements` and `Dispatch` plus the two
+  ports the facade still has to implement: `EventBindingHost` (Event
+  wrapper table, CustomEvent detail, StaticRange boundaries) and
+  `EventTargetBindingHost` (listener records). The hand-written `__event*`
+  services stay until the facade routes the generated members.
 - `webapi_fetch` (wave R2): Blink core/fetch, core/xmlhttprequest,
   core/dom/abort_{controller,signal}, the Navigation API and History
   bindings (core/navigation_api, core/frame/history) and Trusted Types.

@@ -62,6 +62,7 @@ pub const KNOWN: &[(&str, &[Position], Use)] = &[
     ("DeprecateAs", &[P::Member], Use::Metadata),
     ("LogActivity", &[P::Member], Use::Metadata),
     ("LogAllWorlds", &[P::Member], Use::Metadata),
+    ("RuntimeCallStatsCounter", &[P::Member], Use::Metadata),
     ("RuntimeEnabled", &[P::Interface, P::Member, P::DictionaryMember, P::Includes], Use::Metadata),
     ("ContextEnabled", &[P::Interface, P::Member], Use::Metadata),
     ("SecureContext", &[P::Interface, P::Member, P::Includes], Use::Metadata),

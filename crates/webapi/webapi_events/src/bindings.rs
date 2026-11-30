@@ -1,0 +1,142 @@
+//! The generated interfaces of this area (`idl`): their registration
+//! entries, the receiver checks (Blink's WrapperTypeInfo check of the
+//! generated callbacks) and the selection of each interface's native
+//! implementation. The facade registers `INTERFACES` and, for a member a
+//! registered interface declares, calls `Dispatch` with the most derived
+//! declaring interface the receiver implements (as it does for
+//! `webapi_dom::bindings`).
+//!
+//! What the generated members need from the facade arrives through two
+//! ports beside `script_event::ScriptEventHost`: `EventBindingHost` (the
+//! realm's Event wrapper table, CustomEvent's traced detail and StaticRange
+//! boundaries) and `EventTargetBindingHost` (the listener records, which
+//! the facade owns with its listener-target table and AbortSignal).
+
+use std::cell::RefCell;
+
+use javascript::javascript_runtime::{
+    HostObjectId, HostObjectRef, HostResult, HostValue, JavaScriptFunction,
+};
+use webapi_bindings::idl::{IDLOperation, IDLResult};
+
+use crate::bound_events::BoundEvents;
+use crate::event_target_binding::EventTargetBinding;
+use crate::script_event::ScriptEventHost;
+use crate::script_event_binding::ScriptEventBinding;
+
+pub use crate::idl::INTERFACES;
+
+/// What the generated Event-family interfaces need beyond
+/// `ScriptEventHost`. The facade implements it.
+pub trait EventBindingHost: ScriptEventHost {
+    /// The realm's Event wrapper table (the facade's `DOMServices::events`).
+    fn BoundEvents(&self) -> &RefCell<BoundEvents>;
+    /// CustomEvent::detail_ of Event wrapper `event` (custom_event.cc:
+    /// 67-72): null when empty. `None` when `event` is not a CustomEvent.
+    fn CustomEventDetail(&self, event: HostObjectId) -> Option<HostValue>;
+    /// Makes `event` a CustomEvent and retains `detail` as its traced
+    /// detail_ (custom_event.cc:43-51, 63-64).
+    fn SetCustomEventDetail(&mut self, event: HostObjectId, detail: HostValue);
+    /// The boundaries of a StaticRange wrapper
+    /// (input_event_init.idl `targetRanges`); `None` when `range` is not a
+    /// StaticRange.
+    fn StaticRangeBoundaries(&self, range: HostObjectRef) -> Option<dom::DOMStaticRange>;
+}
+
+/// The resolved listener options of addEventListener
+/// (AddEventListenerOptionsResolved, event_target.cc:533-564): `once`,
+/// `passive` and `signal` are set only when the dictionary has them.
+#[derive(Clone, Default)]
+pub struct ListenerOptions {
+    pub capture: bool,
+    pub once: Option<bool>,
+    pub passive: Option<bool>,
+    /// The `signal` value; the facade checks the AbortSignal brand.
+    pub signal: Option<HostObjectRef>,
+}
+
+/// The EventTarget listener records the generated EventTarget members
+/// reach. The facade implements it over its listener-target table
+/// (`DOMJavaScriptBindings::call`'s add/removeEventListener glue).
+pub trait EventTargetBindingHost {
+    /// Whether wrapper `receiver` is an EventTarget (a Node, the Window or
+    /// a generic / AbortSignal target).
+    fn IsEventTarget(&self, receiver: HostObjectId) -> bool;
+    /// `new EventTarget()` (the facade's `__eventTargetCreate`).
+    fn CreateEventTarget(&mut self) -> IDLResult<HostObjectRef>;
+    /// EventTarget::addEventListener with resolved options
+    /// (event_target.cc:575-600).
+    fn AddEventListener(
+        &mut self,
+        receiver: HostObjectId,
+        event_type: &str,
+        listener: JavaScriptFunction,
+        options: ListenerOptions,
+    ) -> IDLResult<()>;
+    /// EventTarget::removeEventListener (event_target.cc:760-772).
+    fn RemoveEventListener(
+        &mut self,
+        receiver: HostObjectId,
+        event_type: &str,
+        listener: JavaScriptFunction,
+        capture: bool,
+    ) -> IDLResult<()>;
+}
+
+/// Whether wrapper `receiver` implements the generated interface
+/// `interface` (the most derived Event interface is the translated
+/// Event's own: event.h IsUIEvent / IsMouseEvent / IsKeyboardEvent /
+/// IsInputEvent).
+pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
+    interface: &str,
+    host: &H,
+    receiver: HostObjectId,
+) -> bool {
+    if interface == "EventTarget" {
+        return host.IsEventTarget(receiver);
+    }
+    if interface == "CustomEvent" {
+        return host.CustomEventDetail(receiver).is_some();
+    }
+    let Some(native) = host.NativeEvent(receiver) else {
+        return false;
+    };
+    let owner = native.borrow();
+    match interface {
+        "Event" => true,
+        "UIEvent" => owner.IsUIEvent(),
+        "MouseEvent" => owner.IsMouseEvent(),
+        "KeyboardEvent" => owner.IsKeyboardEvent(),
+        "InputEvent" => owner.IsInputEvent(),
+        _ => false,
+    }
+}
+
+/// Dispatch `member` of the generated interface `interface` on wrapper
+/// `receiver` (0 for a constructor), which implements it. `None` when the
+/// interface declares no such member for `operation`; an
+/// `IDLException::NotImplemented` member answers "unhandled".
+pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
+    interface: &str,
+    host: &mut H,
+    receiver: HostObjectId,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    use crate::idl;
+    if interface == "EventTarget" {
+        let mut binding = EventTargetBinding::new(host, receiver);
+        return idl::DispatchEventTarget(&mut binding, operation, member, arguments);
+    }
+    let mut binding = ScriptEventBinding::new(host, receiver);
+    match interface {
+        "Event" => idl::DispatchEvent(&mut binding, operation, member, arguments),
+        "CustomEvent" => idl::DispatchCustomEvent(&mut binding, operation, member, arguments),
+        "UIEvent" => idl::DispatchUIEvent(&mut binding, operation, member, arguments),
+        "MouseEvent" => idl::DispatchMouseEvent(&mut binding, operation, member, arguments),
+        "KeyboardEvent" => idl::DispatchKeyboardEvent(&mut binding, operation, member, arguments),
+        "InputEvent" => idl::DispatchInputEvent(&mut binding, operation, member, arguments),
+        _ => None,
+    }
+}

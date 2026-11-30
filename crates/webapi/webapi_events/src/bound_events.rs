@@ -84,9 +84,9 @@ impl BoundEvent {
     }
 }
 
-/// Event.composedPath() projected to binding identities.
-pub fn EventPathValue(native: &EventRef, current_target: HostObjectId) -> HostValue {
-    let nodes = native
+/// Event::composedPath (event.cc:326-374) as binding identities.
+pub fn EventPathTargets(native: &EventRef, current_target: HostObjectId) -> Vec<HostObjectId> {
+    native
         .borrow()
         .BaseEvent()
         .composedPath(true)
@@ -98,7 +98,12 @@ pub fn EventPathValue(native: &EventRef, current_target: HostObjectId) -> HostVa
             // node identity; its binding identity is currentTarget.
             EventTargetKind::Other => Some(current_target),
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// Event.composedPath() projected to binding identities.
+pub fn EventPathValue(native: &EventRef, current_target: HostObjectId) -> HostValue {
+    let nodes = EventPathTargets(native, current_target);
     let mut values = Vec::with_capacity(nodes.len() + 1);
     values.push(("length".into(), HostValue::Number(nodes.len() as f64)));
     values.extend(

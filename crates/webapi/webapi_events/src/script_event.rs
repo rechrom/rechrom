@@ -81,7 +81,7 @@ pub(crate) fn Number(value: Option<&HostValue>) -> f64 {
 }
 
 /// The native EventTarget a script value names (a Node or the Window).
-fn ScriptEventTarget<H: ScriptEventHost + ?Sized>(
+pub(crate) fn ScriptEventTarget<H: ScriptEventHost + ?Sized>(
     host: &H,
     value: Option<&HostValue>,
 ) -> Option<EventTargetRef> {
@@ -89,6 +89,43 @@ fn ScriptEventTarget<H: ScriptEventHost + ?Sized>(
         return None;
     };
     host.ResolveEventTarget(object.id)
+}
+
+/// Runs `create` with the embedding's Event clock, or a standalone clock
+/// when the realm has none.
+pub(crate) fn WithEventClock<H: ScriptEventHost + ?Sized, R>(
+    host: &H,
+    create: impl FnOnce(&dyn EventClock) -> R,
+) -> R {
+    let fallback = StandaloneEventClock::new();
+    let clock = host.EventClock().unwrap_or(&fallback);
+    create(clock)
+}
+
+/// The Window of a nullable `Window?` value (native_value_traits_impl.h:
+/// 1417-1437). `Err` when the value is not a Window.
+pub(crate) fn ScriptView<H: ScriptEventHost + ?Sized>(
+    host: &H,
+    value: Option<&HostValue>,
+) -> Result<Option<AbstractViewRef>, ()> {
+    match value {
+        None | Some(HostValue::Null(_)) | Some(HostValue::Undefined(_)) => Ok(None),
+        Some(value) => host.ViewFromValue(value).map(Some).ok_or(()),
+    }
+}
+
+/// Binds a script-constructed Event to its wrapper and retains its view's
+/// canonical Window binding.
+pub(crate) fn BindScriptEvent<H: ScriptEventHost + ?Sized>(
+    host: &mut H,
+    event: EventRef,
+    view: Option<&AbstractViewRef>,
+) -> HostObjectRef {
+    let id = host.BindEvent(event);
+    if let Some(view) = view {
+        host.EventViewValue(id, view);
+    }
+    HostObjectRef { id }
 }
 
 /// `__eventCreate(interface, type, bubbles, cancelable, composed, ...)`.
@@ -104,19 +141,9 @@ pub fn CreateScriptEvent<H: ScriptEventHost + ?Sized>(
         cancelable: Bool(rest.get(1)),
         composed: Bool(rest.get(2)),
     };
-    let fallback = StandaloneEventClock::new();
-    let now = {
-        let clock = host.EventClock().unwrap_or(&fallback);
-        clock.Now()
-    };
+    let now = WithEventClock(&*host, |clock| clock.Now());
     let ui_init = |host: &H, view: Option<&HostValue>, detail: Option<&HostValue>| {
-        let view = match view {
-            None | Some(HostValue::Null(_)) | Some(HostValue::Undefined(_)) => Ok(None),
-            Some(value) => host
-                .ViewFromValue(value)
-                .map(Some)
-                .ok_or("UIEvent view requires a nullable Window"),
-        }?;
+        let view = ScriptView(host, view).map_err(|()| "UIEvent view requires a nullable Window")?;
         Ok::<_, &str>(UIEventInit {
             event_init: event_init.clone(),
             view,
@@ -189,11 +216,7 @@ pub fn CreateScriptEvent<H: ScriptEventHost + ?Sized>(
         }
         _ => return type_error("Unknown Event interface"),
     };
-    let id = host.BindEvent(event);
-    if let Some(view) = view {
-        host.EventViewValue(id, &view);
-    }
-    value(HostValue::Object(HostObjectRef { id }))
+    value(HostValue::Object(BindScriptEvent(host, event, view.as_ref())))
 }
 
 /// UIEvent.initUIEvent (ui_event.cc:68-84) on any UIEvent subclass.
@@ -207,35 +230,50 @@ pub fn InitScriptUIEvent<H: ScriptEventHost + ?Sized>(
     else {
         return type_error("Invalid UIEvent initializer");
     };
-    let view = match view {
-        HostValue::Null(_) | HostValue::Undefined(_) => None,
-        value => match host.ViewFromValue(value) {
-            Some(view) => Some(view),
-            None => return type_error("UIEvent view requires a nullable Window"),
-        },
+    let Ok(view) = ScriptView(&*host, Some(view)) else {
+        return type_error("UIEvent view requires a nullable Window");
     };
-    let Some(native) = host.NativeEvent(receiver) else {
-        return type_error("Illegal UIEvent invocation");
-    };
-    let mut owner = native.borrow_mut();
-    let Some(ui) = owner.AsUIEventMut() else {
-        return type_error("Illegal UIEvent invocation");
-    };
-    if ui.IsBeingDispatched() {
-        return HostResult::default();
-    }
-    ui.initUIEvent(
+    match InitUIEventOn(
+        host,
+        receiver,
         kind.clone(),
         *bubbles,
         *cancelable,
-        view.clone(),
+        view,
         Number(Some(detail)) as i32,
-    );
+    ) {
+        Ok(()) => HostResult::default(),
+        Err(message) => type_error(message),
+    }
+}
+
+/// UIEvent::initUIEvent (ui_event.cc:68-84) on the UIEvent of wrapper
+/// `receiver`, with the arguments already converted.
+pub(crate) fn InitUIEventOn<H: ScriptEventHost + ?Sized>(
+    host: &mut H,
+    receiver: HostObjectId,
+    kind: String,
+    bubbles: bool,
+    cancelable: bool,
+    view: Option<AbstractViewRef>,
+    detail: i32,
+) -> Result<(), &'static str> {
+    let Some(native) = host.NativeEvent(receiver) else {
+        return Err("Illegal UIEvent invocation");
+    };
+    let mut owner = native.borrow_mut();
+    let Some(ui) = owner.AsUIEventMut() else {
+        return Err("Illegal UIEvent invocation");
+    };
+    if ui.IsBeingDispatched() {
+        return Ok(());
+    }
+    ui.initUIEvent(kind, bubbles, cancelable, view.clone(), detail);
     drop(owner);
     if let Some(view) = view {
         host.EventViewValue(receiver, &view);
     }
-    HostResult::default()
+    Ok(())
 }
 
 /// MouseEvent.initMouseEvent (mouse_event.cc:218-247).
@@ -247,45 +285,92 @@ pub fn InitScriptMouseEvent<H: ScriptEventHost + ?Sized>(
     let [HostValue::String(kind), rest @ ..] = arguments else {
         return type_error("Invalid MouseEvent initializer");
     };
-    let view = match rest.get(2) {
-        None | Some(HostValue::Null(_)) | Some(HostValue::Undefined(_)) => None,
-        Some(value) => match host.ViewFromValue(value) {
-            Some(view) => Some(view),
-            None => return type_error("MouseEvent view requires a nullable Window"),
-        },
+    let Ok(view) = ScriptView(&*host, rest.get(2)) else {
+        return type_error("MouseEvent view requires a nullable Window");
     };
     let related = ScriptEventTarget(&*host, rest.get(13));
+    let arguments = MouseEventInitArguments {
+        kind: kind.clone(),
+        bubbles: Bool(rest.first()),
+        cancelable: Bool(rest.get(1)),
+        view,
+        detail: Number(rest.get(3)) as i32,
+        screen_x: Number(rest.get(4)) as i32,
+        screen_y: Number(rest.get(5)) as i32,
+        client_x: Number(rest.get(6)) as i32,
+        client_y: Number(rest.get(7)) as i32,
+        ctrl_key: Bool(rest.get(8)),
+        alt_key: Bool(rest.get(9)),
+        shift_key: Bool(rest.get(10)),
+        meta_key: Bool(rest.get(11)),
+        button: Number(rest.get(12)) as i16,
+        related_target: related,
+    };
+    match InitMouseEventOn(host, receiver, arguments) {
+        Ok(()) => HostResult::default(),
+        Err(message) => type_error(message),
+    }
+}
+
+/// The converted arguments of MouseEvent.initMouseEvent
+/// (mouse_event.idl:44-58).
+pub(crate) struct MouseEventInitArguments {
+    pub kind: String,
+    pub bubbles: bool,
+    pub cancelable: bool,
+    pub view: Option<AbstractViewRef>,
+    pub detail: i32,
+    pub screen_x: i32,
+    pub screen_y: i32,
+    pub client_x: i32,
+    pub client_y: i32,
+    pub ctrl_key: bool,
+    pub alt_key: bool,
+    pub shift_key: bool,
+    pub meta_key: bool,
+    pub button: i16,
+    pub related_target: Option<EventTargetRef>,
+}
+
+/// MouseEvent::initMouseEvent (mouse_event.cc:218-247) on the MouseEvent of
+/// wrapper `receiver`.
+pub(crate) fn InitMouseEventOn<H: ScriptEventHost + ?Sized>(
+    host: &mut H,
+    receiver: HostObjectId,
+    arguments: MouseEventInitArguments,
+) -> Result<(), &'static str> {
     let Some(native) = host.NativeEvent(receiver) else {
-        return type_error("Illegal MouseEvent invocation");
+        return Err("Illegal MouseEvent invocation");
     };
     let mut owner = native.borrow_mut();
     let Some(mouse) = owner.AsMouseEventMut() else {
-        return type_error("Illegal MouseEvent invocation");
+        return Err("Illegal MouseEvent invocation");
     };
+    let view = arguments.view;
     mouse.initMouseEvent(
         None,
-        kind.clone(),
-        Bool(rest.first()),
-        Bool(rest.get(1)),
+        arguments.kind,
+        arguments.bubbles,
+        arguments.cancelable,
         view.clone(),
-        Number(rest.get(3)) as i32,
-        Number(rest.get(4)) as i32,
-        Number(rest.get(5)) as i32,
-        Number(rest.get(6)) as i32,
-        Number(rest.get(7)) as i32,
-        Bool(rest.get(8)),
-        Bool(rest.get(9)),
-        Bool(rest.get(10)),
-        Bool(rest.get(11)),
-        Number(rest.get(12)) as i16,
-        related,
+        arguments.detail,
+        arguments.screen_x,
+        arguments.screen_y,
+        arguments.client_x,
+        arguments.client_y,
+        arguments.ctrl_key,
+        arguments.alt_key,
+        arguments.shift_key,
+        arguments.meta_key,
+        arguments.button,
+        arguments.related_target,
         0,
     );
     drop(owner);
     if let Some(view) = view {
         host.EventViewValue(receiver, &view);
     }
-    HostResult::default()
+    Ok(())
 }
 
 /// UIEvent.view (ui_event.idl:26): the canonical Window binding of the
@@ -297,11 +382,24 @@ pub fn ProjectEventView<H: ScriptEventHost + ?Sized>(
     receiver: HostObjectId,
     view: Option<AbstractViewRef>,
 ) -> HostResult {
+    match EventViewValue(host, receiver, view) {
+        Ok(script) => value(script),
+        Err(message) => type_error(message),
+    }
+}
+
+/// The script value of UIEvent.view (ProjectEventView): null, or the
+/// retained canonical Window binding of `view`.
+pub(crate) fn EventViewValue<H: ScriptEventHost + ?Sized>(
+    host: &H,
+    receiver: HostObjectId,
+    view: Option<AbstractViewRef>,
+) -> Result<HostValue, &'static str> {
     let Some(view) = view else {
-        return value(HostValue::Null(JavaScriptNull));
+        return Ok(HostValue::Null(JavaScriptNull));
     };
     if let Some(script) = host.EventViewValue(receiver, &view) {
-        return value(script);
+        return Ok(script);
     }
     let current = host
         .ResolveEventTarget(0)
@@ -315,13 +413,12 @@ pub fn ProjectEventView<H: ScriptEventHost + ?Sized>(
         host.ProjectWindowView(&view)
     };
     let Some(script) = script else {
-        return type_error("UIEvent Window wrapper is unavailable");
+        return Err("UIEvent Window wrapper is unavailable");
     };
     host.BindView(view.clone(), script);
-    value(
-        host.EventViewValue(receiver, &view)
-            .expect("retained native Window binding"),
-    )
+    Ok(host
+        .EventViewValue(receiver, &view)
+        .expect("retained native Window binding"))
 }
 
 /// UIEvent and MouseEvent members of a bound Event, read from the
