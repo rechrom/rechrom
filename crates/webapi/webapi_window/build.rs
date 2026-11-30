@@ -40,8 +40,7 @@ fn main() {
                 "scrollX", "scrollY", "pageXOffset", "pageYOffset", "requestAnimationFrame",
                 "cancelAnimationFrame", "setTimeout", "setInterval", "clearTimeout",
                 "clearInterval", "queueMicrotask",
-                // Wave B2, prepared (`base64`): window_webidl.js still
-                // assigns its own btoa / atob over these.
+                // UniversalGlobalScope btoa / atob (`base64`).
                 "btoa", "atob",
             ],
             // fetch() (window_or_worker_global_scope_fetch.idl): the facade
@@ -95,12 +94,11 @@ fn main() {
             native: &["media", "matches"],
             host: &["addListener", "removeListener"],
         },
-        // Wave B2, prepared (`crypto`): the interface object only gains
-        // randomUUID; getRandomValues (in-place view fill) and the
-        // Window's `crypto` attribute (window_or_worker_global_scope_
-        // crypto.idl, not copied: binding it would install a getter the
-        // bootstrap's `globalThis.crypto = ...` cannot assign over) wait
-        // for the facade. subtle (SubtleCrypto) is not exposed.
+        // The Window's Crypto (`crypto`, the Window-owned CRYPTO object, the
+        // realm global host's same-object `crypto` attribute):
+        // randomUUID is native; getRandomValues (an in-place view fill the
+        // copying buffer-source wire cannot carry) is window_webidl.js
+        // script on the generated prototype. subtle is not exposed.
         Binding {
             interface: "Crypto",
             native: &["randomUUID"],

@@ -343,21 +343,6 @@ for(const name of ['type','bubbles','cancelable','composed','isTrusted','default
 for(const name of ['preventDefault','stopPropagation','stopImmediatePropagation'])Object.defineProperty(FormDataEvent.prototype,name,{value:function(){scrollInvoke(this,name);},writable:true,enumerable:true,configurable:true});
 __domInstall('FormDataEvent',FormDataEvent.prototype);Object.defineProperty(FormDataEvent.prototype,Symbol.toStringTag,{value:'FormDataEvent',configurable:true});globalThis.FormDataEvent=FormDataEvent;
 
-const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-globalThis.btoa = value => {
-  const text = String(value); let bits=0, count=0, result='';
-  for (let i=0;i<text.length;i++) { const byte=text.charCodeAt(i); if (byte>255) throw new DOMException('Invalid character', 'InvalidCharacterError');
-    bits = bits << 8 | byte; count += 8; while (count >= 6) { count -= 6; result += alphabet[bits >> count & 63]; } }
-  if (count) result += alphabet[bits << (6-count) & 63];
-  while (result.length % 4) result += '='; return result;
-};
-globalThis.atob = value => {
-  let text = String(value).replace(/[\t\n\f\r ]/g,'');
-  if (text.length % 4 === 0) text = text.replace(/={1,2}$/,'');
-  if (text.length % 4 === 1 || /[^A-Za-z0-9+/]/.test(text)) throw new DOMException('Invalid character','InvalidCharacterError');
-  let bits=0,count=0,result=''; for (const char of text) {bits=bits<<6|alphabet.indexOf(char);count+=6;
-    if (count>=8) {count-=8;result+=String.fromCharCode(bits>>count&255);} } return result;
-};
 class DOMException extends Error {
   constructor(message = '', name = 'Error') {
     const value = scrollInvoke(globalThis, '__createDOMException', String(message), String(name));
@@ -376,23 +361,32 @@ for (const [index, name] of ['INDEX_SIZE_ERR', 'DOMSTRING_SIZE_ERR', 'HIERARCHY_
 Object.defineProperty(DOMException.prototype, Symbol.toStringTag, {value:'DOMException', configurable:true});
 __domInstall('DOMException',DOMException.prototype);
 globalThis.DOMException = DOMException;
-globalThis.crypto = {
-  getRandomValues(array) {
-    if (!ArrayBuffer.isView(array) || array instanceof DataView ||
-        /^Float/.test(array.constructor.name) || array.byteLength > 65536)
-      throw new DOMException('Invalid random value buffer','QuotaExceededError');
-    const hex=randomHex(array.byteLength);
-    const bytes=new Uint8Array(array.buffer,array.byteOffset,array.byteLength);
-    for(let index=0;index<bytes.length;++index)bytes[index]=parseInt(hex.slice(index*2,index*2+2),16);
-    return array;
-  },
-  randomUUID() {
-    const bytes=this.getRandomValues(new Uint8Array(16));
-    bytes[6]=bytes[6]&15|64; bytes[8]=bytes[8]&63|128;
-    const hex=[...bytes].map(value=>value.toString(16).padStart(2,'0')).join('');
-    return hex.slice(0,8)+'-'+hex.slice(8,12)+'-'+hex.slice(12,16)+'-'+hex.slice(16,20)+'-'+hex.slice(20);
-  }
-};
+// The Window's Crypto (window_or_worker_global_scope_crypto.idl) is a
+// Window-owned platform object of the generated Crypto (randomUUID is
+// native, webapi_window::crypto). getRandomValues fills the caller's view
+// in place, which the generated buffer-source wire (a copy) cannot carry:
+// crypto.cc:50-74's checks and fill stay here over the Window's entropy.
+Object.setPrototypeOf(crypto, Crypto.prototype);
+{
+  const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
+  const integerArrays = ['Int8Array','Uint8Array','Uint8ClampedArray','Int16Array','Uint16Array','Int32Array','Uint32Array','BigInt64Array','BigUint64Array'];
+  Object.defineProperty(Crypto.prototype, 'getRandomValues', {configurable:true, enumerable:true, writable:true,
+    value: function getRandomValues(array) {
+      if (!scrollInvoke(globalThis, '__domHasInterface', this, 'Crypto')) throw new TypeError('Illegal invocation');
+      if (!arguments.length) throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': 1 argument required, but only 0 present.");
+      if (!ArrayBuffer.isView(array)) throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.");
+      const type = typedArrayTag.call(array);
+      if (!integerArrays.includes(type))
+        throw new DOMException("The provided ArrayBufferView is of type '" + (type || 'DataView') + "', which is not an integer array type.", 'TypeMismatchError');
+      if (array.byteLength > 65536)
+        throw new DOMException("The ArrayBufferView's byte length (" + array.byteLength + ") exceeds the number of bytes of entropy available via this API (65536).", 'QuotaExceededError');
+      const hex = randomHex(array.byteLength);
+      const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
+      for (let index = 0; index < bytes.length; ++index) bytes[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
+      return array;
+    }});
+  Object.defineProperty(Crypto.prototype.getRandomValues, 'length', {value: 1});
+}
 // Abort state, composition, algorithms and timeout ownership are native.
 // AbortController / AbortSignal are generated (webapi_fetch, the DOM
 // bootstrap's `fetch` marker). AbortSignal's onabort EventHandler stays an

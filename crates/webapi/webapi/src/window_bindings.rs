@@ -23,7 +23,7 @@ use webapi_window::task_queue::{
 use webapi_window::timers::{Timer, WindowTimers};
 use webapi_window::viewport::WindowViewport;
 use webapi_window::window_objects::{
-    LOCATION, NAVIGATOR, PERFORMANCE, PERFORMANCE_TIMING, SCREEN,
+    CRYPTO, LOCATION, NAVIGATOR, PERFORMANCE, PERFORMANCE_TIMING, SCREEN,
 };
 use xhr_transport::*;
 
@@ -39,6 +39,7 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "location",
     "navigator",
     "screen",
+    "crypto",
     "structuredClone",
     "reportError",
     "__queueTask",
@@ -778,6 +779,7 @@ impl WindowJavaScriptBindings {
                 match name {
                     "navigator" => return object(NAVIGATOR),
                     "screen" => return object(SCREEN),
+                    "crypto" => return object(CRYPTO),
                     "performance" => return object(PERFORMANCE),
                     // Native operations of the ordinary Performance wrapper,
                     // read once by the Window bootstrap (performance.idl).
@@ -979,7 +981,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     // (navigator_, screen_, DOMWindowPerformance::performance_), answered
     // by invoke() as the fixed NAVIGATOR/SCREEN/PERFORMANCE objects.
     fn IsGlobalSameObjectAttribute(&self, name: &str) -> bool {
-        matches!(name, "performance" | "navigator" | "screen")
+        matches!(name, "performance" | "navigator" | "screen" | "crypto")
     }
     // Performance.prototype.now (window_webidl.js) is this native function:
     // V8Performance::NowOperationCallback -> Performance::now()

@@ -29,10 +29,10 @@
 //! - `performance`: the Window clock, Performance time origin and Event
 //!   Timing records.
 //! - `base64`: UniversalGlobalScope btoa / atob (the generated Window
-//!   members; prepared, window_webidl.js still replaces them).
-//! - `crypto`: the Window's Crypto (randomUUID is the generated
-//!   `CryptoImpl` member; getRandomValues' native checks for the facade's
-//!   in-place host member). Prepared, not routed.
+//!   members).
+//! - `crypto`: the Window's Crypto, the Window-owned CRYPTO object
+//!   (randomUUID is the generated `CryptoImpl` member; getRandomValues is
+//!   window_webidl.js script, see `CheckRandomValuesView`).
 //! - `doors`: the backward edges to Page (navigation, animation ticks, task
 //!   registration, viewport scrolling).
 //!
@@ -66,8 +66,11 @@ pub mod window_objects {
     pub const MIME_TYPES: u64 = PERFORMANCE - 4;
     pub const PLUGINS: u64 = PERFORMANCE - 5;
     pub const SCREEN: u64 = PERFORMANCE - 6;
+    /// GlobalCrypto::crypto (window_or_worker_global_scope_crypto.idl).
+    pub const CRYPTO: u64 = PERFORMANCE - 7;
     /// Every id above, for ownership and unhandled-member checks.
-    pub const ALL: [u64; 7] = [
+    pub const ALL: [u64; 8] = [
+        CRYPTO,
         LOCATION,
         PERFORMANCE,
         PERFORMANCE_TIMING,

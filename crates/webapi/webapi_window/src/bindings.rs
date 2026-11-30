@@ -22,12 +22,13 @@ use crate::location::{Location, LocationBinding};
 use interaction::default::core::frame::history::History;
 use interaction::dispatch::bindings::script_invocation::ScriptInvocation;
 use crate::navigator::{EmptyPluginArray, NavigatorBinding, ScreenBinding};
-use crate::window_objects::{LOCATION, MIME_TYPES, NAVIGATOR, PLUGINS, SCREEN};
+use crate::window_objects::{CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, PLUGINS, SCREEN};
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
 /// The Window-owned objects that are receivers of generated interfaces.
-pub const GENERATED_RECEIVERS: [HostObjectId; 5] = [LOCATION, NAVIGATOR, SCREEN, PLUGINS, MIME_TYPES];
+pub const GENERATED_RECEIVERS: [HostObjectId; 6] =
+    [LOCATION, NAVIGATOR, SCREEN, PLUGINS, MIME_TYPES, CRYPTO];
 
 /// The interface of Window-owned object `receiver` (its prototype's).
 pub fn InterfaceOf(receiver: HostObjectId) -> Option<&'static str> {
@@ -37,6 +38,7 @@ pub fn InterfaceOf(receiver: HostObjectId) -> Option<&'static str> {
         SCREEN => "Screen",
         PLUGINS => "PluginArray",
         MIME_TYPES => "MimeTypeArray",
+        CRYPTO => "Crypto",
         _ => return None,
     })
 }
@@ -117,6 +119,13 @@ pub fn Dispatch(
         )),
         MIME_TYPES => done(idl::DispatchMimeTypeArray(
             &mut EmptyPluginArray,
+            operation,
+            member,
+            arguments,
+        )),
+        // The Window's Crypto holds no state of its own (crypto.cc).
+        CRYPTO => done(crate::crypto::DispatchCrypto(
+            &mut crate::crypto::Crypto,
             operation,
             member,
             arguments,

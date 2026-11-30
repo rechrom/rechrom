@@ -678,10 +678,16 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   PopStateEvent, ErrorEvent and NavigationCurrentEntryChangeEvent
   (`navigation::NavigationEventBinding`, `DispatchNavigationEvent`),
   NavigateEvent.deferPageSwap and NavigationDeferPageSwapController
-  (`NavigationBinding`), TextEncoder / TextDecoder (`encoding`). Window
-  area: btoa / atob (`base64`, generated Window members) and Crypto
-  randomUUID (`crypto`). Html area: CloseWatcher
-  (`close_watcher::CloseWatcherBinding`).
+  (`NavigationBinding`), TextEncoder / TextDecoder (`encoding`). Html
+  area: CloseWatcher (`close_watcher::CloseWatcherBinding`).
+  Routed: btoa / atob are generated Window members answered by
+  `WindowGlobalBinding` (`base64`, universal_global_scope.cc); the
+  Window's Crypto is the Window-owned CRYPTO object (the realm global
+  host's same-object `crypto` attribute) of the generated Crypto, whose
+  randomUUID is native (`crypto`); getRandomValues stays window_webidl.js
+  script on Crypto.prototype (the in-place view fill), with crypto.cc's
+  TypeMismatchError / QuotaExceededError checks. The bootstrap btoa /
+  atob and the plain `crypto` object are gone.
 - The facade routes the canvas and WebGL generated bindings (routed in
   phase B): `lib.rs` `DOMBootstrapSource` installs
   `webapi_canvas::bindings::BOOTSTRAP_SOURCE` at dom_webidl.js's
