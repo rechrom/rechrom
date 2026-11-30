@@ -153,9 +153,37 @@ pub trait EditingEventDispatch {
 
     // --- Frame services the editing classes call -------------------------
 
-    /// CreateFragmentFromText over the current selection (clipboard,
-    /// transpose, TypingCommand fragment insertion).
-    fn CreatePasteTextFragment(&self, text: &[u16]) -> Result<RetainedFragment, &'static str>;
+    /// CreateFragmentFromText(frame.GetEditor().SelectedRange(), text)
+    /// (clipboard_commands.cc:547-553; also transpose and TypingCommand
+    /// fragment insertion) over the frame's FrameSelection, Editor and
+    /// Document.
+    fn CreatePasteTextFragment(&self, text: &[u16]) -> Result<RetainedFragment, &'static str> {
+        use crate::core::editing::editing_position_context::{
+            CompositionTextQuery as Q, CompositionTextResult as V,
+        };
+        let frame = self.FrameSelection();
+        frame.PrepareEditing();
+        let Some(selection) = frame.Current() else {
+            return Err("ClipboardCommands selected range");
+        };
+        let Some(V::FragmentFromTextContext(mut context)) =
+            frame.CompositionText(Q::FragmentFromTextContext(selection))
+        else {
+            return Err("CreateFragmentFromText context");
+        };
+        context.default_paragraph_separator = self
+            .EditingOwners()
+            .ime_typing
+            .editor
+            .DefaultParagraphSeparator();
+        crate::core::editing::serializers::selection_markup::CreateFragmentFromText(
+            self.Document(),
+            &self.EditorCommandMutationEmitter(),
+            &context,
+            text,
+        )
+        .map_err(|_| "CreateFragmentFromText")
+    }
     /// HTMLSelectElement::SelectAll for the focused <select>
     /// (FrameSelection::SelectAll, frame_selection.cc).
     fn SelectAllSelectControl(&self, node: u64) -> bool;

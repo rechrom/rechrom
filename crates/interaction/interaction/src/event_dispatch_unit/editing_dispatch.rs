@@ -14,7 +14,6 @@ use interaction_editing::core::editing::{
     editing_owners::{InteractionDOMMutationEmitter, InteractionDocument, PageEditingOwners},
     ime::input_method_controller::{InputMethodControllerState, ScopedCompositionEvents},
     local_frame_selection::PageFrameSelection,
-    serializers::selection_markup::RetainedFragment,
 };
 use interaction_event_dispatch::core::{
     clipboard::data_transfer::DataTransfer,
@@ -154,9 +153,6 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
         EventDispatcher::CompositionEventsAreScoped(self)
     }
 
-    fn CreatePasteTextFragment(&self, text: &[u16]) -> Result<RetainedFragment, &'static str> {
-        EventDispatcher::CreatePasteTextFragment(self, text)
-    }
     fn SelectAllSelectControl(&self, node: u64) -> bool {
         crate::default_actions_unit::input_type::SelectAllSelectControl(&self.Context(), node)
     }

@@ -223,29 +223,3 @@ impl SelectionControllerServices for PageMouseSelectionServicesOwner<'_, '_, '_>
         self.Frame().IsFocusedOrMainFrame()
     }
 }
-impl EventDispatcher<'_, '_> {
-    pub(crate) fn CreatePasteTextFragment(
-        &self,
-        text: &[u16],
-    ) -> Result<interaction_editing::core::editing::serializers::selection_markup::RetainedFragment, &'static str> {
-        let frame = &self.frame_selection;
-        frame.PrepareEditing();
-        let Some(selection) = frame.Current() else {
-            return Err("ClipboardCommands selected range");
-        };
-        let Some(V::FragmentFromTextContext(mut context)) =
-            frame.CompositionText(Q::FragmentFromTextContext(selection))
-        else {
-            return Err("CreateFragmentFromText context");
-        };
-        context.default_paragraph_separator =
-            self.units.editing.editor.ime_typing.editor.DefaultParagraphSeparator();
-        interaction_editing::core::editing::serializers::selection_markup::CreateFragmentFromText(
-            &self.document,
-            &self.emit,
-            &context,
-            text,
-        )
-        .map_err(|_| "CreateFragmentFromText")
-    }
-}
