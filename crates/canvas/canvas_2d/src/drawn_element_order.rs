@@ -2,9 +2,8 @@
 //! set. Re-drawing moves the SAME element to the end in constant time.
 use std::collections::HashMap;
 
-/// Opaque canonical element identity, including its owning document arena.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct CanvasElementIdentity(pub u128);
+// The identity value lives in `canvas_record` beside the child records.
+pub use canvas_record::CanvasElementIdentity;
 struct Links {
     previous: Option<CanvasElementIdentity>,
     next: Option<CanvasElementIdentity>,

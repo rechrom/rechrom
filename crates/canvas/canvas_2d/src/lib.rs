@@ -1,0 +1,21 @@
+//! HTMLCanvasElement context ownership (Blink core/html/canvas) and the
+//! Canvas2D context and drawElementImage recorder (modules/canvas/canvas2d).
+#![allow(non_snake_case)]
+
+pub mod canvas_2d;
+pub mod canvas_context_creation_attributes_core;
+pub mod canvas_rendering_context;
+pub mod draw_element_image;
+pub mod drawn_element_order;
+pub mod html_canvas_element;
+pub use canvas_record::{CanvasRecord, PublishedCanvasChildRecord};
+pub use drawn_element_order::{CanvasDrawnElementOrder, CanvasElementIdentity};
+
+pub use canvas_context_creation_attributes_core::{
+    CanvasContextCreationAttributesCore, CanvasPowerPreference,
+};
+pub use canvas_rendering_context::{
+    CanvasContextFactory, CanvasContextType, CanvasPaintResource, CanvasPixelSnapshot,
+    CanvasRenderingContext,
+};
+pub use html_canvas_element::{HTMLCanvasElementState, ParseCanvasDimension};

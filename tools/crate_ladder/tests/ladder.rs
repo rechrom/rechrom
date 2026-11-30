@@ -22,7 +22,7 @@ enum Root {
     /// tracing, Skia, executors).
     Base,
     /// Blink platform / Chromium components services below the document
-    /// engines (fonts, image decode, canvas values).
+    /// engines (fonts, image decode).
     Platform,
     /// cc, viz and document value roots: values and pure algorithms named
     /// by more than one engine.
@@ -43,7 +43,6 @@ const ROOTS: &[(&str, Root)] = &[
     ("font_engine", Root::Platform),
     ("image_decoder", Root::Platform),
     ("image_resource", Root::Platform),
-    ("canvas", Root::Platform),
     ("web_font", Root::Platform),
     // Document value roots.
     ("layout_geometry", Root::Value),
@@ -92,7 +91,8 @@ const ENGINES: &[Engine] = &[
         pipeline: true,
         facades: &["dom", "cssom"],
         internals: &[],
-        uses: &[],
+        // HTMLCanvasElement owns its rendering context (core/html/canvas).
+        uses: &["canvas"],
     },
     Engine {
         name: "Style",
@@ -151,14 +151,17 @@ const ENGINES: &[Engine] = &[
             "paint_chunk",
             "paint_commit",
         ],
-        uses: &["layout", "animation"],
+        // HTMLCanvasPainter paints the canvas frame (core/paint/html_canvas_painter.cc).
+        uses: &["layout", "animation", "canvas"],
     },
     Engine {
         name: "Layerize",
         pipeline: true,
         facades: &["layerize"],
         internals: &["compositor_layerize"],
-        uses: &["paint"],
+        // PaintArtifactCompositor publishes canvas child records
+        // (platform/graphics/compositing/paint_artifact_compositor.cc).
+        uses: &["paint", "canvas"],
     },
     Engine {
         name: "Compositor",
@@ -174,8 +177,9 @@ const ENGINES: &[Engine] = &[
             "compositor_scheduler",
             "compositor_input",
         ],
-        // Only `layerize::commit` (guard: layerize_boundary.rs).
-        uses: &["layerize"],
+        // Only `layerize::commit` (guard: layerize_boundary.rs). The `canvas`
+        // manifest edge has no `canvas::` use in crates/compositor/src.
+        uses: &["layerize", "canvas"],
     },
     Engine {
         name: "Viz",
@@ -274,6 +278,7 @@ const ENGINES: &[Engine] = &[
             "interaction",
             "javascript",
             "xhr_transport",
+            "canvas",
         ],
     },
     Engine {
@@ -289,7 +294,9 @@ const ENGINES: &[Engine] = &[
         pipeline: false,
         facades: &["raster"],
         internals: &[],
-        uses: &[],
+        // Canvas2D playback and canvas snapshot images replay the canvas
+        // engine's records and frames.
+        uses: &["canvas"],
     },
     Engine {
         name: "animation",
@@ -297,6 +304,16 @@ const ENGINES: &[Engine] = &[
         facades: &["animation"],
         internals: &[],
         uses: &["cssom"],
+    },
+    // Canvas: core/html/canvas, modules/canvas/canvas2d and the canvas
+    // frame/record publication (crates/canvas/README.md). It names no
+    // other engine; in particular never `webapi` or `javascript`.
+    Engine {
+        name: "canvas",
+        pipeline: false,
+        facades: &["canvas"],
+        internals: &["canvas_2d", "canvas_record", "canvas_resource"],
+        uses: &[],
     },
 ];
 
@@ -342,6 +359,22 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     // WebAPI name css_parser directly), canvas values come through
     // paint_input_types and Skia path geometry through paint_skia.
     ("layout_base", "cssom", "third_party/blink/renderer/core/css/out_of_flow_data.h"),
+    // Temporary: these value roots name canvas values (CanvasPaintResource,
+    // CanvasPixelSnapshot, CanvasRecordReadLease, the context traits) that
+    // were a Platform root until canvas became a side engine. They go away
+    // when the roots name `canvas_resource` / `canvas_record` directly or
+    // those values move to a root.
+    // LayoutHTMLCanvas paints the element's current frame:
+    // core/paint/html_canvas_painter.cc HTMLCanvasPainter::PaintReplaced.
+    ("paint_input_types", "canvas", "third_party/blink/renderer/core/paint/html_canvas_painter.cc"),
+    // The canvas frame is drawn as a cc::PaintImage
+    // (platform/graphics/static_bitmap_image.h PaintImageForCurrentFrame)
+    // and the child record is replayed as a cc record.
+    ("cc_paint", "canvas", "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"),
+    // WebGLRenderingContextBase is a CanvasRenderingContext:
+    // modules/webgl/webgl_rendering_context_base.h.
+    ("webgl", "canvas", "third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h"),
+    ("gpu_webgl", "canvas", "third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

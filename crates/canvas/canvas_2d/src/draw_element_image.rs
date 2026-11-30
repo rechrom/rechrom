@@ -5,7 +5,9 @@
 //! passes its actual immutable child record; no bitmap or DOM rendering is made
 //! by the geometry host. A Canvas2D recorder is still required to expose this API.
 use crate::CanvasElementIdentity;
-use foundation::{canvas_child_paint_state::CanvasChildPaintState, gfx};
+// The child record value lives in `canvas_record`, below this recorder.
+pub use canvas_record::CanvasChildPaintRecord;
+use foundation::gfx;
 use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,13 +19,6 @@ pub enum DrawElementImageError {
     NoCachedPaintRecord,
     ClosedElementImage,
     DifferentCanvas,
-}
-#[derive(Clone)]
-pub struct CanvasChildPaintRecord<R: Clone> {
-    pub paint_state: CanvasChildPaintState,
-    pub record: R,
-    pub canvas: CanvasElementIdentity,
-    pub element: CanvasElementIdentity,
 }
 pub struct ElementImage<R: Clone> {
     record: Option<CanvasChildPaintRecord<R>>,
