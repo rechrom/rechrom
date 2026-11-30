@@ -72,34 +72,8 @@ const randomHex = __randomHex;
 // MessageChannel, MessagePort and MessageEvent are generated (webapi_fetch
 // `messaging`, the DOM bootstrap's `fetch` marker).
 
-let nextIdleCallback = 1;
-const idleCallbacks = new Map();
-globalThis.requestIdleCallback = function(callback, options = {}) {
-  if (typeof callback !== 'function')
-    throw new TypeError('requestIdleCallback requires a function');
-  const id = nextIdleCallback++;
-  const began = performance.now();
-  const timeout = options && Number.isFinite(Number(options.timeout))
-      ? Math.max(0, Number(options.timeout)) : 1;
-  const timer = setTimeout(() => {
-    if (!idleCallbacks.delete(id)) return;
-    const deadline = {
-      didTimeout: timeout === 0,
-      timeRemaining() {
-        return Math.max(0, 50 - (performance.now() - began));
-      }
-    };
-    callback(deadline);
-  }, Math.min(timeout, 1));
-  idleCallbacks.set(id, timer);
-  return id;
-};
-globalThis.cancelIdleCallback = function(id) {
-  const timer = idleCallbacks.get(Number(id));
-  if (timer === undefined) return;
-  idleCallbacks.delete(Number(id));
-  clearTimeout(timer);
-};
+// requestIdleCallback / cancelIdleCallback and IdleDeadline are generated
+// (webapi_window `scripted_idle_task_controller`).
 const timeline = [];
 const eventTimingBuffer = [];
 const performanceObservers = new Set();

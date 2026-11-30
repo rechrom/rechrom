@@ -246,6 +246,7 @@ impl AbortBindings {
                 | "MessagePort"
                 | "MessageEvent"
                 | "Storage"
+                | "IdleDeadline"
         ) {
             self.classes
                 .borrow_mut()
@@ -427,6 +428,11 @@ impl AbortBindings {
         let object = self.objects.borrow().get(&id)?.clone();
         let object: Rc<dyn Any> = object;
         object.downcast().ok()
+    }
+    /// The wrapper value of `object`, stored first when new.
+    pub(super) fn WrapNative(&self, object: Rc<dyn ScriptNativeObject>) -> HostValue {
+        let id = self.EnsureObject(object);
+        self.NativeValue(id)
     }
     pub(super) fn NativeObject(&self, id: u64) -> Option<Rc<dyn Any>> {
         let object = self.objects.borrow().get(&id)?.clone();

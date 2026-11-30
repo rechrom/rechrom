@@ -42,10 +42,9 @@ fn main() {
                 "clearInterval", "queueMicrotask",
                 // UniversalGlobalScope btoa / atob (`base64`).
                 "btoa", "atob",
-                // Wave B2, prepared (window_idle_tasks.idl,
-                // `scripted_idle_task_controller`): window_webidl.js still
-                // assigns its own requestIdleCallback / cancelIdleCallback
-                // over these data properties.
+                // window_idle_tasks.idl (`scripted_idle_task_controller`):
+                // the Window's ScriptedIdleTaskController; the facade's
+                // Window task turn runs its idle and timeout tasks.
                 "requestIdleCallback", "cancelIdleCallback",
             ],
             // fetch() (window_or_worker_global_scope_fetch.idl): the facade
@@ -160,7 +159,8 @@ fn main() {
             native: &["getEntries", "getEntriesByType", "getEntriesByName"],
             host: &[],
         },
-        // Wave B2, prepared (`scripted_idle_task_controller`).
+        // `scripted_idle_task_controller`: deadlines are wrappers of the
+        // Window's store.
         Binding {
             interface: "IdleDeadline",
             native: &["timeRemaining", "didTimeout"],

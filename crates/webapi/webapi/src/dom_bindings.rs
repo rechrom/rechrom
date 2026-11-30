@@ -693,6 +693,50 @@ impl DOMJavaScriptBindings {
             owner.DispatchStorageGenerated(receiver, operation, &member, &arguments)
         }))
     }
+    /// The generated IdleDeadline members (timeRemaining, didTimeout) on an
+    /// IdleDeadline wrapper of the Window's store.
+    fn PrepareIdleDeadlineMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        use webapi_window::scripted_idle_task_controller::{DispatchIdleDeadline, IdleDeadline};
+        if call.receiver != 0 || call.operation != HostOperation::kCall {
+            return None;
+        }
+        let store = &self.window_native_bindings;
+        let deadline = |value: &HostValue| -> Option<Rc<IdleDeadline>> {
+            let id = self.LocalHostObject(value)?;
+            store.NativeObject(id)?.downcast().ok()
+        };
+        let (deadline, operation, member): (Rc<IdleDeadline>, IDLOperation, &str) =
+            match (call.member, call.arguments) {
+                ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..])
+                    if interface == "IdleDeadline" =>
+                {
+                    (deadline(value)?, IDLOperation::Get, member)
+                }
+                ("__domInvoke", [value, HostValue::String(member), ..]) if member == "timeRemaining" => {
+                    (deadline(value)?, IDLOperation::Call, member)
+                }
+                _ => return None,
+            };
+        let member = member.to_owned();
+        Some(Box::new(move |_| {
+            DispatchIdleDeadline(&deadline, operation, &member, &[])
+                .unwrap_or_else(|| Self::type_error("Illegal invocation"))
+        }))
+    }
+    /// Whether wrapper `receiver` is an IdleDeadline of the Window's store.
+    pub(super) fn IdleDeadlineImplements(&self, receiver: HostObjectId) -> bool {
+        self.window_native_bindings
+            .NativeObject(receiver)
+            .is_some_and(|object| object.is::<webapi_window::scripted_idle_task_controller::IdleDeadline>())
+    }
+    /// An IdleDeadline wrapper of the Window's store, for a
+    /// requestIdleCallback invocation.
+    pub fn WrapIdleDeadline(
+        &self,
+        deadline: webapi_window::scripted_idle_task_controller::IdleDeadline,
+    ) -> HostValue {
+        self.window_native_bindings.WrapNative(Rc::new(deadline))
+    }
     /// Whether wrapper `receiver` is one of the Window's Storage areas.
     pub(super) fn StorageImplements(&self, receiver: HostObjectId) -> bool {
         self.window_native_bindings.StorageOf(receiver).is_some()
@@ -2309,6 +2353,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         }
         // The generated Storage members on a Storage wrapper.
         if let Some(continuation) = self.PrepareStorageMember(call) {
+            return Some(continuation);
+        }
+        // The generated IdleDeadline members.
+        if let Some(continuation) = self.PrepareIdleDeadlineMember(call) {
             return Some(continuation);
         }
         // The generated Window's fetch() host member.

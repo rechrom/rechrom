@@ -201,6 +201,17 @@ impl WebApiEngine {
         dom: &Rc<RefCell<DOMJavaScriptBindings>>,
         window: &Rc<RefCell<WindowJavaScriptBindings>>,
     ) {
+        // requestIdleCallback's IdleDeadline wrappers live in the Window's
+        // wrapper store.
+        let wrap_dom = Rc::downgrade(dom);
+        window.borrow_mut().SetIdleDeadlineWrapper(Rc::new(move |deadline| {
+            wrap_dom.upgrade().map_or(
+                javascript::javascript_runtime::HostValue::Null(
+                    javascript::javascript_runtime::JavaScriptNull,
+                ),
+                |dom| dom.borrow().WrapIdleDeadline(deadline),
+            )
+        }));
         let posted = Rc::downgrade(window);
         // MessagePort's accept tasks (TaskType::kPostedMessage): the
         // Window's host task source, like the former `__queueTask`.

@@ -2,9 +2,8 @@
 //! core/scheduler/scripted_idle_task_controller.cc, idle_deadline.cc and
 //! window_idle_tasks.idl at 6c1d401f).
 //!
-//! Prepared, not routed: window_webidl.js still answers both members with
-//! setTimeout. The controller is the Window's ScriptedIdleTaskController
-//! supplement. Its two task kinds are posted by the facade's Window task
+//! Routed: the controller is the Window's ScriptedIdleTaskController
+//! supplement (the facade's `WindowJavaScriptBindings::idle`). Its two task kinds are posted by the facade's Window task
 //! turn, not here:
 //!
 //! - the "scheduler idle task" (ThreadScheduler::PostIdleTask): when the

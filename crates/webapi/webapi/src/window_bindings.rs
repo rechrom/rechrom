@@ -20,6 +20,9 @@ use webapi_window::task_queue::{
     HostTaskCallback, HostTaskReadiness, HostTaskReady, RuntimeTask, RuntimeTaskReady,
     WindowTaskQueue,
 };
+use webapi_window::scripted_idle_task_controller::{
+    IdleDeadline, IdleTaskInvocation, ScriptedIdleTaskController,
+};
 use webapi_window::timers::{Timer, WindowTimers};
 use webapi_window::viewport::WindowViewport;
 use webapi_window::window_objects::{
@@ -95,7 +98,14 @@ pub struct WindowJavaScriptBindings {
     // Releases the Window host borrow before registering Page's deferred Rust
     // ownership adapters. Source EnqueueTask itself remains synchronous.
     task_registration_flusher: Option<TaskRegistrationFlusher>,
+    // The Window's ScriptedIdleTaskController (requestIdleCallback) and the
+    // wrapper store's IdleDeadline wrapping (bound by WebApiEngine).
+    idle: ScriptedIdleTaskController,
+    idle_deadline_wrapper: Option<IdleDeadlineWrapper>,
 }
+
+/// Wraps an IdleDeadline in the Window's wrapper store.
+pub type IdleDeadlineWrapper = Rc<dyn Fn(IdleDeadline) -> HostValue>;
 
 // HostResult builders and argument readers live in the bindings runtime
 // package (`webapi_bindings`).
@@ -167,7 +177,12 @@ impl WindowJavaScriptBindings {
             animation_tick: animation_tick.map(|f| Rc::new(RefCell::new(f))),
             bound_realm: None,
             task_registration_flusher: None,
+            idle: ScriptedIdleTaskController::default(),
+            idle_deadline_wrapper: None,
         }
+    }
+    pub fn SetIdleDeadlineWrapper(&mut self, wrapper: IdleDeadlineWrapper) {
+        self.idle_deadline_wrapper = Some(wrapper);
     }
 
     // Rust lifetime adapter: during InvokeWithRuntime the engine reborrows its
@@ -284,6 +299,7 @@ impl WindowJavaScriptBindings {
         self.location_navigator = None;
         self.animation_tick = None;
         self.event_timing_callback = None;
+        self.idle.ContextDestroyed();
     }
     pub fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
         self.animation.SetBeginFrameSource(source);
@@ -310,6 +326,15 @@ impl WindowJavaScriptBindings {
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
         if let Some(due) = self.host_tasks.NextDeadline(now) {
+            wake = Some(wake.map_or(due, |current| current.min(due)));
+        }
+        // requestIdleCallback: the delayed kIdleTask timeout task, and an
+        // idle period as soon as the loop is idle.
+        if let Some(due) = self.idle.NextTimeoutDue() {
+            wake = Some(wake.map_or(due, |current| current.min(due)));
+        }
+        if self.idle.HasPendingSchedulerIdleTask() {
+            let due = now + Duration::from_millis(1);
             wake = Some(wake.map_or(due, |current| current.min(due)));
         }
         wake
@@ -559,8 +584,7 @@ impl WindowJavaScriptBindings {
             next_id: &mut self.next_timer,
             scroll_offset: &mut scroll_offset,
             runtime,
-            // requestIdleCallback is prepared, not routed (window_webidl.js).
-            idle: None,
+            idle: Some(&mut self.idle),
         };
         webapi_window::bindings::DispatchWindow(&mut binding, operation, member, arguments)
     }
@@ -1029,6 +1053,8 @@ enum Task {
     Host(HostTaskCallback),
     Timer(Timer),
     AnimationFrame(Instant),
+    /// A requestIdleCallback callback (idle period or timeout).
+    Idle(IdleTaskInvocation),
 }
 impl WindowJavaScriptBindings {
     fn take_network(&mut self) -> Option<Task> {
@@ -1039,6 +1065,29 @@ impl WindowJavaScriptBindings {
     }
     fn next_timer(&self) -> Option<(u64, Instant)> {
         self.timers.Next()
+    }
+    /// requestIdleCallback's tasks: a due timeout task
+    /// (ScriptedIdleTaskController::SchedulerTimeoutTask, TaskType::kIdleTask)
+    /// or, when `idle` (no other task is runnable: an idle period), the next
+    /// scheduler idle task with the period's deadline: the next timer or
+    /// animation frame, at most 50 ms away (the idle period length of
+    /// Blink's IdleHelper, kMaximumIdlePeriodMillis).
+    fn take_idle(&mut self, idle: bool) -> Option<Task> {
+        let now = Instant::now();
+        if let Some(task) = self.idle.TakeTimedOutTask(now) {
+            return Some(Task::Idle(task));
+        }
+        if !idle {
+            return None;
+        }
+        let mut deadline = now + Duration::from_millis(50);
+        if let Some((_, due)) = self.next_timer() {
+            deadline = deadline.min(due);
+        }
+        if let Some(due) = self.animation.FallbackDue() {
+            deadline = deadline.min(due);
+        }
+        self.idle.TakeSchedulerIdleTask(deadline.max(now)).map(Task::Idle)
     }
     fn take_timer(&mut self) -> Option<Task> {
         let now = Instant::now();
@@ -1187,6 +1236,11 @@ impl WindowJavaScriptBindings {
                     break;
                 }
             }
+            if selected.is_none() {
+                // Nothing else is runnable: an idle period (or a due
+                // idle timeout task).
+                selected = window.borrow_mut().take_idle(true);
+            }
             if let Some(task) = selected {
                 // Profile the one selected macrotask, without interrupting its
                 // callback or splitting the mandatory microtask checkpoint.
@@ -1198,6 +1252,7 @@ impl WindowJavaScriptBindings {
                     Task::Host(HostTaskCallback::Plain(_)) => "host-plain",
                     Task::Host(HostTaskCallback::WithRuntime(_)) => "host-runtime",
                     Task::AnimationFrame(_) => "animation-frame",
+                    Task::Idle(_) => "idle",
                     Task::Timer(timer) => match &timer.callback {
                         HostValue::String(_) => "timer-source",
                         _ => "timer-function",
@@ -1272,6 +1327,24 @@ impl WindowJavaScriptBindings {
                         }
                         continue;
                     }
+                    Task::Idle(invocation) => {
+                        // ScriptedIdleTaskController::RunIdleTask: invoke the
+                        // callback with its IdleDeadline, then remove the
+                        // task (cancelling its timeout task).
+                        let wrapper = window.borrow().idle_deadline_wrapper.clone();
+                        let IdleTaskInvocation { id, callback, deadline } = invocation;
+                        let result = match wrapper {
+                            Some(wrap) => runtime.Call(
+                                realm,
+                                &callback,
+                                &HostValue::Object(HostObjectRef { id: 0 }),
+                                &[wrap(deadline)],
+                            ),
+                            None => JavaScriptResult::default(),
+                        };
+                        window.borrow_mut().idle.RemoveIdleTask(id);
+                        result
+                    }
                     Task::Timer(timer) => {
                         // Timer callbacks install descendants at this timer's
                         // inherited level. Reset after the callback's required
@@ -1328,7 +1401,8 @@ impl WindowJavaScriptBindings {
                 || (w.timers.IsEmpty()
                     && w.animation.FallbackDue().is_none()
                     && !w.xhr.borrow().HasPending()
-                    && w.host_tasks.IsEmpty())
+                    && w.host_tasks.IsEmpty()
+                    && w.idle.NextTimeoutDue().is_none())
             {
                 break;
             }
@@ -1340,6 +1414,9 @@ impl WindowJavaScriptBindings {
             }
             if w.xhr.borrow().HasPending() || !w.host_tasks.IsEmpty() {
                 wake = wake.min(now + Duration::from_millis(1));
+            }
+            if let Some(due) = w.idle.NextTimeoutDue() {
+                wake = wake.min(due);
             }
             drop(w);
             std::thread::sleep(wake.saturating_duration_since(Instant::now()));

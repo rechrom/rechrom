@@ -104,6 +104,10 @@ impl DOMJavaScriptBindings {
         if interface == "History" {
             return self.HistoryImplements(receiver);
         }
+        // requestIdleCallback's IdleDeadlines (webapi_window idle_deadline.idl).
+        if interface == "IdleDeadline" {
+            return self.IdleDeadlineImplements(receiver);
+        }
         // The Window's Storage areas (webapi_window storage.idl).
         if interface == "Storage" {
             return self.StorageImplements(receiver);

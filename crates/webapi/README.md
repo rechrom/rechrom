@@ -870,6 +870,21 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     DataCloneError for transfer lists ("contains the source port" first),
     trusted message events with MessageEvent's own attributes,
     MessagePort is not constructible, initMessageEvent exists.
+  - requestIdleCallback (routed, group 2d): requestIdleCallback /
+    cancelIdleCallback are the generated Window members over the
+    Window's `ScriptedIdleTaskController` (`WindowJavaScriptBindings::
+    idle`). The Window task turn runs a due timeout task (kIdleTask) as a
+    task and, when no other task source has a runnable task (an idle
+    period), the next scheduler idle task with a deadline of the next
+    timer / fallback frame, at most 50 ms away; `NextTaskDeadline` wakes
+    for both. The IdleDeadline argument is a wrapper of the Window's store
+    (`SetIdleDeadlineWrapper`, the DOM bindings' `WrapIdleDeadline`) whose
+    generated members the facade dispatches. The window_webidl.js
+    setTimeout shim is gone. Behaviour changes (Blink-correct): callbacks
+    run in idle periods after other ready tasks instead of as 1 ms timers,
+    `timeout` schedules a real timeout task (didTimeout true only then),
+    timeRemaining() is the period's remaining time clamped to 100 us,
+    IdleDeadline is a branded platform object, ids are Blink's.
   - Html area: `custom_element_registry` (DefineInternal over dom's
     definitions, the realm half behind `CustomElementScriptRegistry`).
 - The facade routes the canvas and WebGL generated bindings (routed in
