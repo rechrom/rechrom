@@ -249,12 +249,20 @@ impl Emitter<'_> {
             } else {
                 format!("this, {op_q}")
             };
+            // A typed-array return value (TextEncoder.encode's Uint8Array)
+            // crosses as its bytes (`HostValue::Bytes`, an ArrayBuffer);
+            // the wrapper returns the declared view over that buffer, as
+            // Blink's ToV8 of a NotShared<DOMUint8Array> does.
+            let view = match &installed[0].ret {
+                IdlType::Buffer(name) if crate::emit::SpanElement(name).is_some() => Some(*name),
+                _ => None,
+            };
             let call = |wire: &str| {
                 let call = format!("invoke({callee}{wire})");
-                if raises {
-                    format!("return idlRaise({call});")
-                } else {
-                    format!("return {call};")
+                let call = if raises { format!("idlRaise({call})") } else { call };
+                match view {
+                    Some(view) => format!("return new {view}({call});"),
+                    None => format!("return {call};"),
                 }
             };
             let mut body = String::new();

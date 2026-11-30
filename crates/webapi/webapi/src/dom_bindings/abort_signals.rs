@@ -210,6 +210,8 @@ impl AbortBindings {
                 | "TrustedTypePolicy"
                 | "TrustedTypePolicyFactory"
                 | "Headers"
+                | "TextEncoder"
+                | "TextDecoder"
                 | "XMLHttpRequest"
                 | "XMLHttpRequestUpload"
                 | "Range"
@@ -514,6 +516,9 @@ impl AbortBindings {
     ) -> HostResult {
         let result = if interface == "Headers" {
             webapi_fetch::bindings::DispatchHeaders(self, receiver, operation, member, args)
+        } else if matches!(interface, "TextEncoder" | "TextDecoder") {
+            // modules/encoding: wrappers of this store, no script invocation.
+            webapi_fetch::encoding::DispatchEncoding(self, interface, receiver, operation, member, args)
         } else if webapi_fetch::body_bindings::IsBody(interface) {
             self.DispatchBodyGenerated(interface, receiver, operation, member, args, runtime)
         } else if webapi_fetch::bindings::IsXMLHttpRequest(interface) {

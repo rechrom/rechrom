@@ -696,7 +696,15 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   MediaQueryListEvents (`CreateMediaQueryListEvent`), and the trusted
   hashchange event's oldURL / newURL are the generated getters (the
   window_webidl.js HashChangeEvent class and the `__navigationHashChange*`
-  arms are gone).
+  arms are gone). TextEncoder / TextDecoder are routed: wrappers of the
+  document store dispatched by `AbortBindings::DispatchGenerated` through
+  `encoding::DispatchEncoding` (no script invocation); encodeInto stays a
+  window_webidl.js method over the native encode (it writes into the
+  caller's view). The generator now returns a typed-array result as the
+  declared view over the returned buffer (`emit_js`: `new Uint8Array(...)`
+  for TextEncoder.encode). Behaviour changes (Blink-correct): every
+  WHATWG encoding label and the utf-16 / legacy decoders, fatal and
+  ignoreBOM, streaming across decode() calls.
 - The facade routes the canvas and WebGL generated bindings (routed in
   phase B): `lib.rs` `DOMBootstrapSource` installs
   `webapi_canvas::bindings::BOOTSTRAP_SOURCE` at dom_webidl.js's

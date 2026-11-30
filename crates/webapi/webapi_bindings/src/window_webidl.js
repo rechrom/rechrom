@@ -278,53 +278,28 @@ Object.defineProperty(MediaQueryList.prototype, 'onchange', {configurable:true, 
 // History is generated (webapi_window history.idl, the DOM bootstrap's
 // `window` marker); window.history stays the Window's getter.
 Object.defineProperty(globalThis,'history',{get(){return scrollInvoke(globalThis,'__navigationHistoryWindow');},enumerable:true,configurable:true});
-class TextEncoder {
-  get encoding() { return 'utf-8'; }
-  encode(value = '') {
-    const bytes = [];
-    for (const char of String(value)) {
-      let cp = char.codePointAt(0); if (cp >= 0xd800 && cp <= 0xdfff) cp = 0xfffd;
-      if (cp <= 0x7f) bytes.push(cp);
-      else if (cp <= 0x7ff) bytes.push(0xc0 | cp >> 6, 0x80 | cp & 63);
-      else if (cp <= 0xffff) bytes.push(0xe0 | cp >> 12, 0x80 | cp >> 6 & 63, 0x80 | cp & 63);
-      else bytes.push(0xf0 | cp >> 18, 0x80 | cp >> 12 & 63, 0x80 | cp >> 6 & 63, 0x80 | cp & 63);
-    } return new Uint8Array(bytes);
-  }
-  encodeInto(value, destination) {
-    let read = 0, written = 0;
-    for (const char of String(value)) { const bytes = this.encode(char); if (written + bytes.length > destination.length) break;
-      destination.set(bytes,written); written += bytes.length; read += char.length; }
-    return {read, written};
-  }
-}
-class TextDecoder {
-  constructor(label = 'utf-8', options = {}) {
-    if (!['utf-8','utf8','unicode-1-1-utf-8'].includes(String(label).trim().toLowerCase())) throw new RangeError('Unsupported encoding');
-    this.encoding = 'utf-8'; this.fatal = !!options.fatal; this.ignoreBOM = !!options.ignoreBOM;
-    this._pending = []; this._bomSeen = false;
-  }
-  decode(input = new Uint8Array(), options = {}) {
-    const bytes = [...this._pending, ...new Uint8Array(input.buffer || input, input.byteOffset || 0, input.byteLength)];
-    this._pending = []; let result = '', i = 0;
-    while (i < bytes.length) {
-      const first = bytes[i]; let count = first <= 127 ? 1 : first >= 194 && first <= 223 ? 2 : first >= 224 && first <= 239 ? 3 : first >= 240 && first <= 244 ? 4 : 0;
-      let cp = count === 1 ? first : first & (0x7f >> count), used = 1, valid = count > 0;
-      for (let n=1;valid && n<count;n++) {
-        if (i+n >= bytes.length) { if (options.stream) { this._pending = bytes.slice(i); return result; } valid=false; break; }
-        const b = bytes[i+n];
-        if (b < 128 || b > 191 || (n===1 && ((first===224 && b<160) || (first===237 && b>159) || (first===240 && b<144) || (first===244 && b>143)))) {valid=false;break;}
-        cp = cp << 6 | b & 63; ++used;
+// TextEncoder / TextDecoder are generated (webapi_fetch `encoding`, the DOM
+// bootstrap's `fetch` marker). encodeInto writes into the caller's
+// Uint8Array, which the copying buffer-source wire cannot carry: it stays
+// script over the native encode (text_encoder.cc EncodeInto: whole code
+// points that fit).
+{
+  const encode = TextEncoder.prototype.encode, isUint8Array = value => value instanceof Uint8Array;
+  Object.defineProperty(TextEncoder.prototype, 'encodeInto', {configurable:true, enumerable:true, writable:true,
+    value: function encodeInto(source, destination) {
+      if (arguments.length < 2) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': 2 arguments required, but only " + arguments.length + " present.");
+      source = String(source);
+      if (!isUint8Array(destination)) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
+      let read = 0, written = 0;
+      for (const char of source) {
+        const bytes = encode.call(this, char);
+        if (written + bytes.length > destination.length) break;
+        destination.set(bytes, written); written += bytes.length; read += char.length;
       }
-      if (!valid) { if (this.fatal) throw new TypeError('Invalid UTF-8 sequence'); cp = 0xfffd; }
-      i += used;
-      if (!this._bomSeen) { this._bomSeen = true; if (cp === 0xfeff && !this.ignoreBOM) continue; }
-      result += String.fromCodePoint(cp);
-    }
-    if (!options.stream) this._bomSeen = false;
-    return result;
-  }
+      if (!source.length) encode.call(this, '');
+      return {read, written};
+    }});
 }
-globalThis.TextEncoder = TextEncoder; globalThis.TextDecoder = TextDecoder;
 
 // FormData, Blob and File are generated (webapi_fetch, the DOM bootstrap's
 // `fetch` marker). FormDataEvent stays script over the native FormData.
