@@ -770,11 +770,20 @@ impl DOMJavaScriptBindings {
         if let Some(result) = self.GetBoundEvent(receiver, member) {
             return result;
         }
+        if self.document.borrow().GetDocument().FindNodeById(receiver).is_none() {
+            // Attributes of the generated Range interfaces.
+            if let Some(result) =
+                self.DispatchGeneratedRange(receiver, IDLOperation::Get, member, &[])
+            {
+                return result;
+            }
+            return Self::type_error("host object no longer exists");
+        }
         let document = self.document.borrow();
         let document = document.GetDocument();
-        let Some(index) = document.FindNodeById(receiver) else {
-            return Self::type_error("host object no longer exists");
-        };
+        let index = document
+            .FindNodeById(receiver)
+            .expect("checked above");
         let node = document.Node(index);
         // cpp: webapi/dom_bindings.cc:384-385
         if matches!(member, "childNodes" | "children") {
@@ -1381,6 +1390,7 @@ impl DOMJavaScriptBindings {
                 | "assignedNodes"
                 | "assignedElements"
                 | "assign" => Self::type_error("Illegal invocation"),
+                "__idlConstruct" => self.IDLConstruct(arguments),
                 "__domInstall" => {
                     if let [HostValue::String(name), HostValue::JavaScriptValue(value), ..] =
                         arguments
@@ -1481,6 +1491,13 @@ impl DOMJavaScriptBindings {
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         let Some(index) = document.FindNodeById(receiver) else {
+            drop(owner);
+            // Operations of the generated Range interfaces.
+            if let Some(result) =
+                self.DispatchGeneratedRange(receiver, IDLOperation::Call, member, arguments)
+            {
+                return result;
+            }
             return Self::type_error("host object no longer exists");
         };
         // Operations of the generated WebIDL interfaces (webidl_codegen).
@@ -1489,6 +1506,12 @@ impl DOMJavaScriptBindings {
         {
             drop(owner);
             return webapi_dom::operations::Run(&self.emit_mutation, operation);
+        }
+        // Document::createRange (bound by the generated Document with the
+        // Range wrapper kept here).
+        if member == "createRange" && document.Node(index).Type() == DOMNodeType::kDocument {
+            drop(owner);
+            return self.CreateRange(receiver);
         }
         // Node / Element / Document / ShadowRoot setters and methods live in
         // the DOM area; the mutation (if any) goes through the same emitter
@@ -2363,6 +2386,14 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     | "appendChild"
                     | "insertBefore"
                     | "removeChild"
+                    | "replaceChild"
+                    | "remove"
+                    | "toggleAttribute"
+                    | "removeAttributeNS"
+                    | "appendData"
+                    | "insertData"
+                    | "deleteData"
+                    | "replaceData"
                     | "setStyle"
                     | "__cssStyleNamedSet"
                     | "setAttribute"
@@ -2402,6 +2433,8 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 | "appendChild"
                 | "insertBefore"
                 | "removeChild"
+                | "replaceChild"
+                | "remove"
                 | "requestFullscreen"
                 | "exitFullscreen"
                 | "showModal"
@@ -2674,6 +2707,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 DOMNamespace::kMathML => "MathMLElement",
                 DOMNamespace::kNone => "Element",
             },
+            DOMNodeType::kText if node.IsCDATASection() => "CDATASection",
             DOMNodeType::kText => "Text",
             DOMNodeType::kComment => "Comment",
             DOMNodeType::kProcessingInstruction => "ProcessingInstruction",
@@ -2732,6 +2766,33 @@ fn DispatchGeneratedMember(
         member,
         arguments,
     )
+}
+
+impl DOMJavaScriptBindings {
+    /// The constructor of a generated interface (`new Text(data)`), called
+    /// by its generated interface object with the converted arguments.
+    /// [CallWith=Document]: the window's document creates the object.
+    fn IDLConstruct(&mut self, arguments: &[HostValue]) -> HostResult {
+        let [HostValue::String(interface), rest @ ..] = arguments else {
+            return Self::type_error("Illegal constructor");
+        };
+        let root = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            document.Node(document.Root()).Id()
+        };
+        if interface == "Range" {
+            return self.CreateRange(root);
+        }
+        let operation = {
+            let owner = self.document.borrow();
+            webapi_dom::bindings::Construct(interface, owner.GetDocument(), rest)
+        };
+        match operation {
+            Some(operation) => webapi_dom::operations::Run(&self.emit_mutation, operation),
+            None => Self::type_error("Illegal constructor"),
+        }
+    }
 }
 
 fn is_method(node_type: DOMNodeType, member: &str) -> bool {

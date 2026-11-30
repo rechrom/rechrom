@@ -148,14 +148,10 @@ function constructHTMLElement(newTarget, activeInterface, tag) {
   Object.setPrototypeOf(element, prototype);
   return element;
 }
-class Node extends EventTarget {
-  constructor() { super(); throw new TypeError('Illegal constructor'); }
-}
-class Element extends Node {
-  get parentElement() { const p = this.parentNode; return p?.nodeType === 1 ? p : null; }
-  hasAttributes() { return invoke(this, 'hasAttributes'); }
-  getAttributeNames() { return Array.from(invoke(this, 'getAttributeNames')); }
-}
+// The interfaces of the areas on generated bindings (webidl_codegen): their
+// interface objects, members and prototype registration. They extend the
+// interfaces above; the script below extends and completes them.
+/*@webidl-generated@*/
 class HTMLElement extends Element {
   constructor() { return constructHTMLElement(new.target, HTMLElement, ''); }
 }
@@ -457,7 +453,6 @@ class HTMLVideoElement extends HTMLMediaElement {
   constructor() { return constructHTMLElement(new.target, HTMLVideoElement, 'video'); }}
 class HTMLAudioElement extends HTMLMediaElement {
   constructor() { return constructHTMLElement(new.target, HTMLAudioElement, 'audio'); }}
-class Document extends Node {}
 Document.prototype.createEvent = function(type) {
   String(type);
   const event = invoke(globalThis, '__eventCreate', 'Uninitialized', '');
@@ -513,7 +508,6 @@ Object.defineProperty(Document.prototype, 'fonts', {configurable:true, enumerabl
   if (!fonts) { fonts = new FontFaceSet(fontFaceSetToken, this); documentFontSets.set(this, fonts); }
   return fonts;
 }});
-class DocumentFragment extends Node {}
 class ShadowRoot extends DocumentFragment {
   get referenceTarget() { return invoke(this,'__shadowReferenceTargetGet'); }
   set referenceTarget(value) { invoke(this,'__shadowReferenceTargetSet',value == null ? null : String(value)); }
@@ -589,15 +583,6 @@ class CustomStateSet {
 }
 Object.defineProperty(CustomStateSet.prototype,Symbol.toStringTag,{value:'CustomStateSet',configurable:true});
 Object.defineProperty(globalThis,'CustomStateSet',{value:CustomStateSet,writable:true,configurable:true});
-class CharacterData extends Node {}
-class Text extends CharacterData {}
-class Comment extends CharacterData {}
-// Chromium: core/dom/cdata_section.idl and processing_instruction.idl.
-// These interfaces are exposed on Window even in HTML documents.  XML-only
-// construction does not make their constructors optional: libraries use the
-// prototype objects while installing DOM polyfills.
-class CDATASection extends Text {}
-class ProcessingInstruction extends CharacterData {}
 const domTokenListState = new WeakMap(), domTokenLists = new WeakMap();
 class DOMTokenList {
   constructor() { throw new TypeError('Illegal constructor'); }
@@ -679,24 +664,14 @@ function domTokenList(element, attribute) {
 class NodeList { constructor() { throw new TypeError('Illegal constructor'); } }
 class HTMLCollection { constructor() { throw new TypeError('Illegal constructor'); } }
 class HTMLOptionsCollection extends HTMLCollection {}
-for (const [name, value] of Object.entries({ELEMENT_NODE:1, ATTRIBUTE_NODE:2, TEXT_NODE:3,
-  CDATA_SECTION_NODE:4, PROCESSING_INSTRUCTION_NODE:7, COMMENT_NODE:8, DOCUMENT_NODE:9,
-  DOCUMENT_TYPE_NODE:10, DOCUMENT_FRAGMENT_NODE:11, DOCUMENT_POSITION_DISCONNECTED:1,
-  DOCUMENT_POSITION_PRECEDING:2, DOCUMENT_POSITION_FOLLOWING:4,
-  DOCUMENT_POSITION_CONTAINS:8, DOCUMENT_POSITION_CONTAINED_BY:16,
-  DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC:32})) {
-  Object.defineProperty(Node, name, {value, enumerable:true});
-  Object.defineProperty(Node.prototype, name, {value, enumerable:true});
-}
-for (const [name, cls] of Object.entries({EventTarget, Node, Element, HTMLElement, SVGElement,
+for (const [name, cls] of Object.entries({EventTarget, HTMLElement, SVGElement,
     SVGGeometryElement, SVGPathElement, MathMLElement,
     HTMLInputElement, HTMLTextAreaElement, HTMLButtonElement, HTMLFormElement,
     HTMLSelectElement, HTMLOptionElement, HTMLLabelElement, HTMLDetailsElement, HTMLPreElement,
     HTMLDialogElement, HTMLScriptElement, HTMLStyleElement, HTMLLinkElement,
     HTMLMetaElement, HTMLIFrameElement, HTMLImageElement, HTMLCanvasElement, WebGLRenderingContext, WebGL2RenderingContext, HTMLTemplateElement, HTMLSlotElement,
     HTMLHeadingElement, HTMLDivElement, HTMLLIElement, HTMLAnchorElement, HTMLMediaElement, HTMLVideoElement, HTMLAudioElement,
-    Document, DocumentFragment, ShadowRoot, ElementInternals, CharacterData, Text, Comment,
-    CDATASection, ProcessingInstruction, DOMTokenList, NodeList, HTMLCollection, HTMLOptionsCollection})) {
+    ShadowRoot, ElementInternals, DOMTokenList, NodeList, HTMLCollection, HTMLOptionsCollection})) {
   Object.defineProperty(globalThis, name, {value:cls, writable:true, configurable:true});
   Object.defineProperty(cls.prototype, Symbol.toStringTag, {value:name, configurable:true});
   install(name, cls.prototype);
@@ -743,39 +718,71 @@ function nativeAttribute(cls, member, convert, options = {}) {
   if (descriptor.set) Object.defineProperty(descriptor.set, 'name', {value:'set ' + member, configurable:true});
   Object.defineProperty(cls.prototype, member, descriptor);
 }
-for (const member of ['nodeType','nodeName','ownerDocument','parentNode','childNodes','firstChild','lastChild'])
-  nativeAttribute(Node, member);
-for (const member of ['nodeValue','textContent']) nativeAttribute(Node, member, nullableString, {reactions:true});
-nativeAttribute(CharacterData, 'data', nullToEmptyString);
-// Chromium: core/dom/character_data.idl. The host side is the generated
-// CharacterData dispatch (webapi_dom idl/character_data.idl); the wrapper
-// runs the ECMAScript ToNumber of each argument, the dispatch checks the
-// argument count and applies the unsigned long conversion.
-nativeAttribute(CharacterData, 'length');
-Object.defineProperty(CharacterData.prototype, 'substringData', {configurable:true, enumerable:true, writable:true,
-  value: function substringData(offset, count) {
-    requireInterface(this, 'CharacterData');
-    // Too few arguments: the dispatch's count check throws before any
-    // conversion runs.
-    const result = arguments.length < 2 ? invoke(this, 'substringData', ...arguments)
-                                        : invoke(this, 'substringData', +offset, +count);
-    if (result && result.exceptionName) throw new DOMException(result.message, result.exceptionName);
-    return result;
-  }});
-nativeAttribute(ProcessingInstruction, 'target');
+// WebIDL runtime of the generated bindings (crates/webapi/webidl_codegen
+// emit_js; Blink platform/bindings/idl_member_installer.cc and the
+// conversion helpers of bindings/core/v8). Called while the generated
+// installation above runs and from its members.
+function idlInterface(cls, name, length, global) {
+  Object.defineProperty(cls, 'length', {value:length, configurable:true});
+  if (global) Object.defineProperty(globalThis, name, {value:cls, writable:true, configurable:true});
+  Object.defineProperty(cls.prototype, Symbol.toStringTag, {value:name, configurable:true});
+  install(name, cls.prototype);
+}
+function idlConstants(cls, entries) {
+  for (const [name, value] of entries) {
+    Object.defineProperty(cls, name, {value, enumerable:true});
+    Object.defineProperty(cls.prototype, name, {value, enumerable:true});
+  }
+}
+// [LegacyUnforgeable] members are non-configurable. Host wrappers are
+// created natively without a script hook, so they stay on the prototype.
+function idlAttribute(prototype, interfaceName, member, lenient, setter, unforgeable) {
+  const descriptor = {configurable:!unforgeable, enumerable:true,
+    get: invoke(globalThis, '__domCreateGetter', interfaceName, member, lenient)};
+  if (setter) {
+    Object.defineProperty(setter, 'name', {value:'set ' + member, configurable:true});
+    descriptor.set = setter;
+  }
+  Object.defineProperty(prototype, member, descriptor);
+}
+function idlOperation(target, member, length, method, unforgeable) {
+  Object.defineProperties(method, {name:{value:member, configurable:true}, length:{value:length, configurable:true}});
+  Object.defineProperty(target, member, {configurable:!unforgeable, enumerable:true, writable:!unforgeable, value:method});
+}
+function idlArity(count, required, prefix) {
+  if (count < required)
+    throw new attributeTypeError(prefix + required + ' argument' + (required === 1 ? '' : 's') +
+                                 ' required, but only ' + count + ' present.');
+}
+// ExceptionState::ThrowDOMException crosses as an {exceptionName, message}
+// record (webapi_bindings::dom_exception).
+function idlRaise(result) {
+  if (result !== null && typeof result === 'object' && typeof result.exceptionName === 'string')
+    throw new DOMException(result.message, result.exceptionName);
+  return result;
+}
+function idlDOMString(value) {
+  if (typeof value === 'symbol') throw new attributeTypeError('Cannot convert a Symbol value to a string');
+  return attributeString(value);
+}
+function idlInterfaceValue(value, name, message) {
+  if (!hasInterface(value, name)) throw new attributeTypeError(message);
+  return value;
+}
+function idlCallback(value, message) {
+  if (typeof value !== 'function') throw new attributeTypeError(message);
+  return value;
+}
+function idlObject(value, message) {
+  if ((typeof value !== 'object' || value === null) && typeof value !== 'function') throw new attributeTypeError(message);
+  return value;
+}
+function idlThrow(message) { throw new attributeTypeError(message); }
 Object.defineProperty(ProcessingInstruction.prototype, 'sheet', {configurable:true, enumerable:true,
   get() { requireInterface(this, 'ProcessingInstruction'); return null; }});
-for (const member of ['tagName','localName','namespaceURI']) nativeAttribute(Element, member);
-for (const member of ['id','className']) nativeAttribute(Element, member, attributeDOMString, {reactions:true});
-for (const cls of [Element, ShadowRoot]) nativeAttribute(cls, 'innerHTML', nullToEmptyString, {reactions:true});
-// The native backend still explicitly rejects unsupported outerHTML/body writes;
-// retain their writable IDL descriptor shape rather than disguising them as readonly.
-nativeAttribute(Element, 'outerHTML', nullToEmptyString, {reactions:true});
-for (const cls of [Element, Document, DocumentFragment]) nativeAttribute(cls, 'children');
-for (const member of ['activeElement','readyState','currentScript','defaultView','fullscreenEnabled',
-                      'fullscreen','fullscreenElement','documentElement','scrollingElement','head'])
+nativeAttribute(ShadowRoot, 'innerHTML', nullToEmptyString, {reactions:true});
+for (const member of ['activeElement','fullscreenEnabled','fullscreen','fullscreenElement'])
   nativeAttribute(Document, member);
-nativeAttribute(Document, 'body', value => value, {reactions:true});
 nativeAttribute(HTMLTemplateElement, 'content');
 for (const member of ['complete','naturalWidth','naturalHeight','currentSrc'])
   nativeAttribute(HTMLImageElement, member);
@@ -851,64 +858,6 @@ for (const cls of [HTMLElement, SVGElement, MathMLElement, Document])
 nativeAttribute(Document, 'onreadystatechange', value => value, {lenient:true});
 for (const cls of [Element, Document])
   for (const member of ['onfullscreenchange','onfullscreenerror']) nativeAttribute(cls, member, value => value);
-function nativeStringMethod(cls, name, arity = 1) {
-  const interfaceName = cls.name;
-  // Generated Web IDL bindings convert only their declared arguments, in
-  // order. These methods have one or two DOMString arguments; avoid creating
-  // rest/slice/map/spread arrays on every call into the native DOM owner.
-  const method = arity === 2 ? function(first, second) {
-    requireInterface(this, interfaceName);
-    if (arguments.length < 2) throw new attributeTypeError(name + ' requires 2 arguments');
-    return invoke(this, name, attributeDOMString(first), attributeDOMString(second));
-  } : function(first) {
-    requireInterface(this, interfaceName);
-    if (arguments.length < 1) throw new attributeTypeError(name + ' requires 1 arguments');
-    return invoke(this, name, attributeDOMString(first));
-  };
-  Object.defineProperties(method, {name:{value:name, configurable:true}, length:{value:arity, configurable:true}});
-  Object.defineProperty(cls.prototype, name, {configurable:true, enumerable:true, writable:true, value:method});
-}
-for (const cls of [Element, Document, DocumentFragment])
-  for (const name of ['querySelector','querySelectorAll']) nativeStringMethod(cls, name);
-for (const cls of [Element, Document])
-  for (const name of ['getElementsByTagName','getElementsByClassName']) nativeStringMethod(cls, name);
-for (const cls of [Document, DocumentFragment]) nativeStringMethod(cls, 'getElementById');
-for (const name of ['matches','closest','getAttribute','hasAttribute','removeAttribute'])
-  nativeStringMethod(Element, name);
-nativeStringMethod(Element, 'setAttribute', 2);
-function pointerCaptureResult(result) {
-  if (result && result.exceptionName) throw new DOMException(result.message, result.exceptionName);
-  return result;
-}
-for (const name of ['setPointerCapture','releasePointerCapture','hasPointerCapture']) {
-  const method = function(pointerId) {
-    requireInterface(this, 'Element');
-    if (!arguments.length) throw new TypeError(name + ' requires 1 argument');
-    const result = pointerCaptureResult(invoke(this, name, Number(pointerId) | 0));
-    return name === 'hasPointerCapture' ? !!result : undefined;
-  };
-  Object.defineProperties(method, {name:{value:name, configurable:true}, length:{value:1, configurable:true}});
-  Object.defineProperty(Element.prototype, name, {configurable:true, enumerable:true, writable:true, value:method});
-}
-// cpp: third_party/blink/renderer/core/dom/element.idl setAttributeNS;
-//      element.cc Element::ParseAttributeName / setAttributeNS.
-Object.defineProperty(Element.prototype, 'setAttributeNS', {
-  configurable: true,
-  enumerable: true,
-  writable: true,
-  value: function setAttributeNS(namespaceURI, qualifiedName, value) {
-    requireInterface(this, 'Element');
-    if (arguments.length < 3) throw new attributeTypeError('setAttributeNS requires 3 arguments');
-    return invoke(this, 'setAttributeNS', namespaceURI === null ? null : attributeDOMString(namespaceURI),
-                  attributeDOMString(qualifiedName), attributeDOMString(value));
-  }
-});
-Node.prototype.isEqualNode = function(other) {
-  requireInterface(this, 'Node');
-  if (!arguments.length) throw new TypeError('isEqualNode requires 1 argument');
-  if (other != null) requireInterface(other, 'Node');
-  return invoke(this, 'isEqualNode', other == null ? null : other);
-};
 SVGGeometryElement.prototype.getTotalLength=function(){return invoke(this,'getTotalLength');};
 globalThis.__domUpgradeCustomElement=function(element,constructor){
   customElementConstructionStack.push({element, constructor});
@@ -974,53 +923,8 @@ function Image(width,height) {
 Image.prototype=HTMLImageElement.prototype;
 Object.defineProperty(Image.prototype,'constructor',{value:Image,writable:true,configurable:true});
 globalThis.Image=Image;
-for (const name of ['appendChild', 'insertBefore', 'removeChild', 'cloneNode'])
-  Node.prototype[name] = function(...args) {
-    try {
-      return invoke(this, name, ...args);
-    } catch (error) {
-      // ContainerNode::RemoveChild reports NotFoundError when oldChild is no
-      // longer a direct child. The native mutation boundary carries the DOM
-      // validation result without panicking the page thread; restore the Web
-      // IDL exception class at this wrapper boundary.
-      if (name === 'removeChild' && error instanceof TypeError && error.message === 'child is not in parent')
-        throw new DOMException('The node to be removed is not a child of this node.', 'NotFoundError');
-      throw error;
-    }
-  };
-for (const name of ['createTextNode','createComment','createDocumentFragment'])
-  Document.prototype[name] = function(...args) { return invoke(this, name, ...args.map(x => x == null ? x : String(x))); };
-Document.prototype.createElement = function(name, options) {
-  const is = options != null && typeof options === 'object' ? options.is : undefined;
-  return invoke(this,'createElement',String(name),is === undefined ? undefined : String(is));
-};
-Document.prototype.createElementNS = function(ns,name,options) {
-  const is = options != null && typeof options === 'object' ? options.is : undefined;
-  return invoke(this,'createElementNS',ns == null ? null : String(ns),String(name),is === undefined ? undefined : String(is));
-};
-// Blink Document::importNode: Web IDL conversion belongs here; the native DOM
-// owns cloning and destination-document identity through one typed mutation.
-Document.prototype.importNode = function(node, options = false) {
-  // Native identities, not JavaScript prototype chains, implement Web IDL
-  // brands. A valid Node remains valid after Object.setPrototypeOf.
-  const supported = invoke(this, '__validateImportNode', node);
-  let deep;
-  if (options === null || typeof options === 'object' || typeof options === 'function') {
-    if (options?.customElementRegistry !== undefined) throw new DOMException('Explicit custom element registries are not supported', 'NotSupportedError');
-    deep = !options?.selfOnly;
-  } else deep = !!options;
-  if (!supported)
-    throw new DOMException('Document and ShadowRoot nodes cannot be imported', 'NotSupportedError');
-  return invoke(this, 'importNode', node, deep);
-};
 Document.prototype.write = function(...text) { popupMethodResult(invoke(this, 'write', text.map(String).join(''))); };
 Document.prototype.writeln = function(...text) { popupMethodResult(invoke(this, 'write', text.map(String).join('') + '\n')); };
-// Blink implements Node::contains against the native DOM tree. Keep the
-// ancestry walk on the host side as well: MutationObserver subtree matching
-// calls this for every mutation, and walking through parentNode here would
-// cross the JavaScript/host boundary once per ancestor.
-Node.prototype.contains = function(other) { return invoke(this, 'contains', other); };
-Node.prototype.hasChildNodes = function() { return this.firstChild !== null; };
 // cpp: third_party/blink/renderer/core/dom/node.cc:1379-1394
 // Normalize every descendant container, then merge adjacent Text siblings and
 // remove empty Text nodes. Use the ordinary mutation surface so custom-element
@@ -1047,24 +951,6 @@ Node.prototype.normalize = function() {
     }
   }
 };
-Node.prototype.getRootNode = function(options = {}) {
-  if (options !== null && typeof options !== 'object' && typeof options !== 'function')
-    throw new TypeError('GetRootNodeOptions must be an object');
-  let n = this;
-  while (n.parentNode) n = n.parentNode;
-  if (options?.composed && n instanceof ShadowRoot)
-    return n.host.getRootNode(options);
-  return n;
-};
-Object.defineProperty(Node.prototype, 'isConnected', {get() { return this.getRootNode({composed:true}).nodeType === 9; }});
-for (const [name, reverse, elements] of [['nextSibling',false,false],['previousSibling',true,false],
-    ['nextElementSibling',false,true],['previousElementSibling',true,true]])
-  Object.defineProperty(Node.prototype, name, {get() {
-    return invoke(this, '__sibling', reverse, elements);
-  }});
-Object.defineProperty(Node.prototype, 'firstElementChild', {get() { return this.children?.[0] || null; }});
-Object.defineProperty(Node.prototype, 'lastElementChild', {get() { return this.children?.[this.children.length-1] || null; }});
-Object.defineProperty(Node.prototype, 'childElementCount', {get() { return this.children?.length || 0; }});
 Element.prototype.append = function(...nodes) { for (let node of nodes) this.appendChild(node instanceof Node ? node : document.createTextNode(String(node))); };
 Element.prototype.prepend = function(...nodes) { const first = this.firstChild; for (let node of nodes) this.insertBefore(node instanceof Node ? node : document.createTextNode(String(node)), first); };
 Element.prototype.replaceChildren = function(...nodes) { while (this.firstChild) this.removeChild(this.firstChild); this.append(...nodes); };
@@ -1093,19 +979,11 @@ function childReplaceWith(...nodes) {
   childBefore.apply(this,nodes);
   if(this.parentNode===parent)parent.removeChild(this);
 }
-function childRemove() { if(this.parentNode)this.parentNode.removeChild(this); }
 for(const prototype of [Element.prototype,Text.prototype,Comment.prototype]) {
   prototype.before=childBefore;
   prototype.after=childAfter;
   prototype.replaceWith=childReplaceWith;
-  prototype.remove=childRemove;
 }
-Element.prototype.toggleAttribute = function(name, force) {
-  name=String(name); const present=this.hasAttribute(name);
-  const enabled=force===undefined?!present:!!force;
-  if(enabled&&!present)this.setAttribute(name,''); else if(!enabled&&present)this.removeAttribute(name);
-  return enabled;
-};
 HTMLElement.prototype.focus = function() { invoke(this, 'focus'); };
 HTMLElement.prototype.blur = function() { invoke(this, 'blur'); };
 const validityControls = new WeakMap(), controlValidities = new WeakMap();
@@ -1151,7 +1029,6 @@ HTMLFormElement.prototype.requestSubmit=function(submitter=null){
   invoke(this,'requestSubmit',submitter);
 };
 HTMLFormElement.prototype.submit=function(){invoke(this,'submit');};
-Document.prototype.hasFocus = function() { return invoke(this, 'hasFocus'); };
 // The native Window factory owns policy callbacks and immutable TrustedHTML.
 // Prototype inheritance alone never supplies a Trusted Types brand.
 function trustedTypesString(value) {
@@ -1247,41 +1124,24 @@ Document.prototype.getElementsByName = function(name) {
   const escaped=String(name).replace(/([\\"])/g,'\\$1');
   return this.querySelectorAll('[name="'+escaped+'"]');
 };
-class Range {
-  constructor(document = globalThis.document) {
-    const range=invoke(document,'__rangeCreate');
-    if(new.target!==Range)Object.setPrototypeOf(range,new.target.prototype);
-    return range;
-  }
-  get startContainer(){return invoke(this,'__rangeSnapshot').startContainer;}
-  get startOffset(){return invoke(this,'__rangeSnapshot').startOffset;}
-  get endContainer(){return invoke(this,'__rangeSnapshot').endContainer;}
-  get endOffset(){return invoke(this,'__rangeSnapshot').endOffset;}
-  get collapsed(){return invoke(this,'__rangeSnapshot').collapsed;}
-  get commonAncestorContainer(){
-    let node=this.startContainer,end=this.endContainer;
-    const ancestors=new Set();for(let current=node;current;current=current.parentNode)ancestors.add(current);
-    while(end&&!ancestors.has(end))end=end.parentNode;return end;
-  }
-  setStart(node,offset){if(!(node instanceof Node))throw new TypeError('Range node required');invoke(this,'__rangeSetStart',node,Number(offset));}
-  setEnd(node,offset){if(!(node instanceof Node))throw new TypeError('Range node required');invoke(this,'__rangeSetEnd',node,Number(offset));}
-  selectNode(node) { if(!(node instanceof Node))throw new TypeError('Range node required');invoke(this,'__rangeSelectNode',node); }
-  selectNodeContents(node) { if(!(node instanceof Node))throw new TypeError('Range node required');invoke(this,'__rangeSelectNodeContents',node); }
-  collapse(toStart=false) { invoke(this,'__rangeCollapse',!!toStart); }
-  deleteContents(){invoke(this,'__rangeDeleteContents');}
-  detach(){}
-  cloneRange(){const clone=new Range(this.startContainer.ownerDocument||document);clone.setStart(this.startContainer,this.startOffset);clone.setEnd(this.endContainer,this.endOffset);return clone;}
-  createContextualFragment(markup) {
-    const start=this.startContainer;
-    const document=start?.ownerDocument||globalThis.document;
-    const context=start?.nodeType===1?start:(start?.parentElement||document.body||document.documentElement);
-    const container=document.createElement(context?.tagName?.toLowerCase()||'body');
-    container.innerHTML=String(markup);
-    const fragment=document.createDocumentFragment();
-    while(container.firstChild)fragment.appendChild(container.firstChild);
-    return fragment;
-  }
-}
+// Range is generated (webapi_dom idl/range.idl); cloneRange and
+// createContextualFragment are still script over its members.
+Range.prototype.cloneRange = function cloneRange() {
+  requireInterface(this, 'Range');
+  const clone=(this.startContainer.ownerDocument||document).createRange();
+  clone.setStart(this.startContainer,this.startOffset);clone.setEnd(this.endContainer,this.endOffset);return clone;
+};
+Range.prototype.createContextualFragment = function createContextualFragment(markup) {
+  requireInterface(this, 'Range');
+  const start=this.startContainer;
+  const document=start?.ownerDocument||globalThis.document;
+  const context=start?.nodeType===1?start:(start?.parentElement||document.body||document.documentElement);
+  const container=document.createElement(context?.tagName?.toLowerCase()||'body');
+  container.innerHTML=String(markup);
+  const fragment=document.createDocumentFragment();
+  while(container.firstChild)fragment.appendChild(container.firstChild);
+  return fragment;
+};
 // InputEvent snapshots retain their actual DOM node wrappers in this realm.
 // Each getTargetRanges call creates new StaticRanges from the native live
 // Range owners; an already returned StaticRange never follows later mutation.
@@ -1434,10 +1294,6 @@ class InputEvent extends UIEvent {
 Object.defineProperty(InputEvent.prototype, Symbol.toStringTag, {value:'InputEvent', configurable:true});
 globalThis.InputEvent=InputEvent;
 install('InputEvent',InputEvent.prototype);
-Object.defineProperty(Range.prototype,Symbol.toStringTag,{value:'Range',configurable:true});
-install('Range',Range.prototype);
-globalThis.Range=Range;
-Document.prototype.createRange=function(){return new Range(this);};
 const NodeFilter=Object.freeze({
   FILTER_ACCEPT:1,FILTER_REJECT:2,FILTER_SKIP:3,
   SHOW_ALL:0xffffffff,SHOW_ELEMENT:1,SHOW_ATTRIBUTE:2,SHOW_TEXT:4,
@@ -1790,22 +1646,6 @@ Object.defineProperty(Document.prototype,'implementation',{get(){
     createHTMLDocument(title) {return arguments.length ? invoke(document,'createHTMLDocument',String(title)) : invoke(document,'createHTMLDocument');}
   });}return implementations.get(this);
 }});
-const disconnectedOrder = new WeakMap(); let nextDisconnectedOrder = 1;
-Node.prototype.compareDocumentPosition = function(other) {
-  if (!(other instanceof Node)) throw new TypeError('compareDocumentPosition requires a Node');
-  if (this === other) return 0;
-  const path = node => {const result=[];for(;node;node=node.parentNode)result.unshift(node);return result;};
-  const a=path(this), b=path(other);
-  if(a[0]!==b[0]) {
-    for(const root of [a[0],b[0]])if(!disconnectedOrder.has(root))disconnectedOrder.set(root,nextDisconnectedOrder++);
-    return 1|32|(disconnectedOrder.get(a[0])<disconnectedOrder.get(b[0])?4:2);
-  }
-  let i=0;while(i<a.length && i<b.length && a[i]===b[i])++i;
-  if(i===a.length)return 4|16;
-  if(i===b.length)return 2|8;
-  const siblings=Array.from(a[i-1].childNodes);
-  return siblings.indexOf(a[i])<siblings.indexOf(b[i])?4:2;
-};
 const computedStyles = new WeakMap();
 globalThis.getComputedStyle = function(node) {
   if (!(node instanceof Element)) throw new TypeError('getComputedStyle requires an Element');

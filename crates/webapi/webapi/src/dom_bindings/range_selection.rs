@@ -91,6 +91,40 @@ impl DOMJavaScriptBindings {
         webapi_dom::range::CallRange(owner.GetDocumentMut(), &range.0, member, arguments)
     }
 
+    pub(super) fn IsNativeRange(&self, id: HostObjectId) -> bool {
+        self.NativeRange(id).is_some()
+    }
+
+    /// A member of the generated Range / NodeRange / AbstractRange
+    /// interfaces (webapi_dom `range_binding`) on Range wrapper `receiver`.
+    /// `None` when `receiver` is not a Range or the member is not bound.
+    pub(super) fn DispatchGeneratedRange(
+        &self,
+        receiver: HostObjectId,
+        operation: IDLOperation,
+        member: &str,
+        arguments: &[HostValue],
+    ) -> Option<HostResult> {
+        let range = self.NativeRange(receiver)?;
+        let ranges = |id: u64| self.NativeRange(id).map(|range| range.0.clone());
+        let mut owner = self.document.borrow_mut();
+        webapi_dom::bindings::DispatchRange(
+            owner.GetDocumentMut(),
+            &range.0,
+            &ranges,
+            operation,
+            member,
+            arguments,
+        )
+    }
+
+    /// Document::createRange and the Range constructor ([CallWith=Document]):
+    /// a new live range collapsed at (document, 0).
+    pub(super) fn CreateRange(&self, document_id: HostObjectId) -> HostResult {
+        self.RangeCall(document_id, "__rangeCreate", &[])
+            .unwrap_or_else(|| Self::type_error("Illegal Document invocation"))
+    }
+
     fn SelectionCall(&self, member: &str, arguments: &[HostValue]) -> Option<HostResult> {
         if !member.starts_with("__selection") {
             return None;

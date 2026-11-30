@@ -8,9 +8,18 @@ pub mod window_bindings;
 // (`webapi_bindings::bootstrap`); their public paths stay here for Page, the
 // loader and tests.
 pub use webapi_bindings::bootstrap::{
-    DOMBootstrapSource, WindowBootstrapSource, ANIMATION_WEBIDL_SOURCE, DOM_WEBIDL_SOURCE,
-    WINDOW_WEBIDL_SOURCE,
+    WindowBootstrapSource, ANIMATION_WEBIDL_SOURCE, DOM_WEBIDL_SOURCE, WINDOW_WEBIDL_SOURCE,
 };
+
+/// The realm's DOM bootstrap: the hand-written WebIDL script with the
+/// generated interface installation of the areas on generated bindings
+/// (`webapi_bindings::bootstrap::ComposeDOMBootstrap`).
+pub fn DOMBootstrapSource() -> &'static str {
+    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(|| {
+        webapi_bindings::bootstrap::ComposeDOMBootstrap(&[webapi_dom::bindings::BOOTSTRAP_SOURCE])
+    })
+}
 
 #[cfg(test)]
 mod tests {

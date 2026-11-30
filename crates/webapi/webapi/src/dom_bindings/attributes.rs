@@ -61,11 +61,17 @@ impl DOMJavaScriptBindings {
     }
 
     fn ImplementsDOMInterface(&self, receiver: HostObjectId, interface: &str) -> bool {
+        if webapi_dom::bindings::IsRangeInterface(interface) {
+            return self.IsNativeRange(receiver);
+        }
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         let Some(index) = document.FindNodeById(receiver) else {
             return false;
         };
+        if GeneratedInterfaces().Interface(interface).is_some() {
+            return webapi_dom::bindings::Implements(interface, document, index);
+        }
         let node = document.Node(index);
         match interface {
             "Node" => true,

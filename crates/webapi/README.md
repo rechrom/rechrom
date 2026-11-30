@@ -88,13 +88,58 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   arguments) -> Option<HostResult>` and a `<Name>_INTERFACE` registration
   entry; per dictionary a struct with reader and writer; per enum a Rust
   enum. The runtime half is `webapi_bindings::idl` (IDL value conversion,
-  `IDLException`, `IDLRegistry`). The bootstrap wrapper still runs the
-  ECMAScript conversions and brand checks; the dispatch converts the
-  resulting primitives. First interface: `webapi_dom`'s CharacterData
-  (`data`, `length`, `substringData`; the facade's `get` / `set` / `call`
-  route registered members through `DispatchGeneratedMember`). The partial
-  mutators (appendData / insertData / deleteData / replaceData) answer
-  NotImplemented until the DOM has a partial-replace mutation.
+  `IDLException`, `IDLRegistry`, the wire helpers).
+  Wave B1: an area that installs its interfaces through generated
+  bindings calls `webidl_codegen::GenerateBindings(&[Binding { interface,
+  native, host }])` instead: only the named members are bound (`native`:
+  `<Name>Impl` method + dispatch arm; `host`: installed, still answered by
+  the facade's dispatch), and the generator also writes `$OUT_DIR/webidl.js`
+  (`emit_js`), exposed as the area's `BOOTSTRAP_SOURCE`: per interface the
+  interface object (a class extending its parent, `Illegal constructor` or
+  the bound constructor through `__idlConstruct`), constants, attributes
+  (native getters from `__domCreateGetter`, `__domAttributeSet` setters,
+  [LegacyLenientThis], [PutForwards], [Replaceable], [LegacyUnforgeable]
+  as non-configurable prototype members since host wrappers have no
+  creation hook), operations with `name` / `length`, receiver brand checks,
+  argument-count TypeErrors, the ECMAScript conversions that may call
+  author code (ToString, ToNumber with the full 8/16/32-bit integer
+  conversion, interface brands, callbacks, dictionaries read in member
+  order, unions), Web IDL overload resolution (count, then the
+  distinguishing argument's type; the selected index crosses first) and
+  DOMException rethrow for [RaisesException]. Dictionaries cross as one
+  host value per member and unions with a dictionary as `[is_dictionary,
+  value, members...]` (`WireDictionary`, `WireUnionDictionary`); sequences
+  and records do not cross yet. `webapi_bindings::bootstrap::
+  ComposeDOMBootstrap` splices the areas' sources into `dom_webidl.js` at
+  its `/*@webidl-generated@*/` marker (`webapi::DOMBootstrapSource`).
+  `GenerateForCrate` (every member native, no JavaScript) remains for the
+  css / html / events areas until their routing lands.
+  Moved in B1 (`webapi_dom` idl/: node, element, document,
+  document_fragment, character_data, text, comment, cdata_section,
+  processing_instruction, the ParentNode / ChildNode /
+  NonDocumentTypeChildNode / NonElementParentNode mixins, range,
+  node_range, abstract_range and the GetRootNodeOptions /
+  ImportNodeOptions / ElementCreationOptions dictionaries): Node, Element,
+  CharacterData, Text, Comment, CDATASection, ProcessingInstruction,
+  DocumentFragment, Document, Range / NodeRange / AbstractRange are
+  generated interface objects; their natives are `node_binding` and
+  `range_binding` (`bindings::Dispatch`, `Construct`, `DispatchRange`).
+  New in B1: Node.replaceChild (DOM `kReplaceChild`), Element.outerHTML's
+  setter (`kSetOuterHTML` through the Page fragment parser), the
+  CharacterData partial mutators (`kReplaceCharacterData`),
+  Element.toggleAttribute / getAttributeNS / hasAttributeNS /
+  removeAttributeNS, Node.compareDocumentPosition / getRootNode /
+  isConnected / isSameNode natively, `new Text()` / `new Comment()` /
+  `new DocumentFragment()`, Range.cloneContents
+  (`Document::CloneRangeContents`), Range's stringifier
+  (`Document::RangeText`), compareBoundaryPoints, isPointInRange,
+  comparePoint, intersectsNode and the setStart/EndBefore/After family.
+  Still hand-written over them: Node.normalize, ParentNode
+  append/prepend/replaceChildren, ChildNode before/after/replaceWith,
+  Element.attachShadow / shadowRoot / classList / attributes / geometry /
+  scrolling / style, the Document collections, write, execCommand,
+  createEvent, createTreeWalker, Range.cloneRange /
+  createContextualFragment, and every interface outside core/dom.
 - `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on
   the existing host-call glue. `location` (Location attributes,
   Location::SetLocation, History's same-origin URL update), `navigator`

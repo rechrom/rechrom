@@ -1,6 +1,116 @@
 // Generate the WebIDL bindings of idl/*.idl (copied verbatim from Chromium
 // third_party/blink/renderer/core/dom at the pinned revision
-// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15) into $OUT_DIR/webidl.rs.
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15) into $OUT_DIR/webidl.rs and
+// the bootstrap installation of the bound interfaces into
+// $OUT_DIR/webidl.js.
+//
+// `native` members are implemented by this area (`<Name>Impl` in
+// `bindings`); `host` members are installed by the generated bootstrap but
+// still answered by the facade's dispatch (collections, selector queries,
+// pointer capture, focus, the Range wrapper). Members in neither list keep
+// their hand-written bootstrap script or are not exposed yet.
+use webidl_codegen::Binding;
+
+const PARENT_NODE_HOST: &[&str] = &["children", "querySelector", "querySelectorAll"];
+
 fn main() {
-    webidl_codegen::GenerateForCrate();
+    webidl_codegen::GenerateBindings(&[
+        Binding {
+            interface: "Node",
+            native: &[
+                "nodeType", "nodeName", "isConnected", "ownerDocument", "parentNode",
+                "parentElement", "hasChildNodes", "firstChild", "lastChild", "previousSibling",
+                "nextSibling", "getRootNode", "nodeValue", "textContent", "cloneNode",
+                "isEqualNode", "isSameNode", "compareDocumentPosition", "contains",
+                "insertBefore", "appendChild", "replaceChild", "removeChild",
+            ],
+            host: &["childNodes"],
+        },
+        Binding {
+            interface: "Element",
+            native: &[
+                "namespaceURI", "prefix", "localName", "tagName", "id", "className",
+                "hasAttributes", "getAttributeNames", "getAttribute", "getAttributeNS",
+                "setAttribute", "setAttributeNS", "removeAttribute", "removeAttributeNS",
+                "toggleAttribute", "hasAttribute", "hasAttributeNS", "innerHTML", "outerHTML",
+                "firstElementChild", "lastElementChild", "childElementCount", "remove",
+                "previousElementSibling", "nextElementSibling",
+            ],
+            host: &[
+                "children", "querySelector", "querySelectorAll", "closest", "matches",
+                "getElementsByTagName", "getElementsByClassName", "setPointerCapture",
+                "releasePointerCapture", "hasPointerCapture",
+            ],
+        },
+        Binding {
+            interface: "CharacterData",
+            native: &[
+                "data", "length", "substringData", "appendData", "insertData", "deleteData",
+                "replaceData", "remove", "previousElementSibling", "nextElementSibling",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "Text",
+            native: &["constructor", "wholeText"],
+            host: &[],
+        },
+        Binding {
+            interface: "CDATASection",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "Comment",
+            native: &["constructor"],
+            host: &[],
+        },
+        Binding {
+            interface: "ProcessingInstruction",
+            native: &["target"],
+            host: &[],
+        },
+        Binding {
+            interface: "DocumentFragment",
+            native: &[
+                "constructor", "getElementById", "firstElementChild", "lastElementChild",
+                "childElementCount",
+            ],
+            host: PARENT_NODE_HOST,
+        },
+        Binding {
+            interface: "Document",
+            native: &[
+                "readyState", "defaultView", "documentElement", "scrollingElement", "head",
+                "body", "createElement", "createElementNS", "createDocumentFragment",
+                "createTextNode", "createComment", "importNode", "getElementById",
+                "firstElementChild", "lastElementChild", "childElementCount",
+            ],
+            host: &[
+                "children", "querySelector", "querySelectorAll", "getElementsByTagName",
+                "getElementsByClassName", "hasFocus", "currentScript", "createRange",
+            ],
+        },
+        Binding {
+            interface: "AbstractRange",
+            native: &["startOffset", "endOffset", "collapsed"],
+            host: &[],
+        },
+        Binding {
+            interface: "NodeRange",
+            native: &["startContainer", "endContainer"],
+            host: &[],
+        },
+        Binding {
+            interface: "Range",
+            native: &[
+                "commonAncestorContainer", "setStart", "setEnd", "setStartBefore",
+                "setStartAfter", "setEndBefore", "setEndAfter", "collapse", "selectNode",
+                "selectNodeContents", "compareBoundaryPoints", "deleteContents",
+                "cloneContents", "insertNode", "detach", "isPointInRange", "comparePoint",
+                "intersectsNode", "toString",
+            ],
+            host: &["constructor"],
+        },
+    ]);
 }

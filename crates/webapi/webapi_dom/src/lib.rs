@@ -8,7 +8,7 @@
 //!
 //! Interfaces whose Chromium `.idl` is in `idl/` are generated (`idl`, by
 //! build.rs through `webidl_codegen`); their native implementations
-//! (`character_data`) implement the generated `<Name>Impl` traits and
+//! (`node_binding`, `range_binding`) implement the generated `<Name>Impl` traits and
 //! `bindings` routes the facade's host calls to them.
 //!
 //! Dependencies: `webapi_bindings`, `javascript`, `dom` and value roots
@@ -17,7 +17,7 @@
 #![allow(non_snake_case)]
 
 pub mod bindings;
-pub mod character_data;
+pub mod node_binding;
 pub mod collections;
 pub mod document;
 pub mod dom_exception;
@@ -29,4 +29,5 @@ pub mod mutation_observers;
 pub mod node;
 pub mod operations;
 pub mod range;
+pub mod range_binding;
 pub mod serialization;

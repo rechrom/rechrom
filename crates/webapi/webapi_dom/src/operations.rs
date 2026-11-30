@@ -76,7 +76,7 @@ pub fn Run(emit: &RefCell<DOMMutationEmitter>, operation: DOMOperation) -> HostR
                     (emit.borrow_mut())(&mutation)
                 })) {
                     if let Some(error) = payload.downcast_ref::<dom::error::DOMException>() {
-                        return type_error(error.message);
+                        return crate::dom_exception::ThrowDOMException(error);
                     }
                     std::panic::resume_unwind(payload);
                 }

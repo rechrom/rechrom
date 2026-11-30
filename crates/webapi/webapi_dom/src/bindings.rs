@@ -1,30 +1,72 @@
 //! The generated interfaces of this area (`idl`): their registration
-//! entries, the receiver brand checks (Blink's WrapperTypeInfo check of the
-//! generated callbacks) and the selection of each interface's native
-//! implementation. The facade registers `INTERFACES` and, for a member a
-//! registered interface declares, calls `Dispatch` with the declaring
-//! interface the receiver implements.
+//! entries and bootstrap installation, the receiver brand checks (Blink's
+//! WrapperTypeInfo check of the generated callbacks) and the selection of
+//! each interface's native implementation. The facade registers
+//! `INTERFACES`, splices `BOOTSTRAP_SOURCE` into the realm's DOM bootstrap
+//! and, for a member a registered interface declares, calls `Dispatch` with
+//! the declaring interface the receiver implements.
 
-use dom::Document;
-use javascript::javascript_runtime::HostValue;
+use dom::persistent_document::DOMNodeType;
+use dom::{DOMRangeHandle, Document};
+use javascript::javascript_runtime::{HostResult, HostValue};
 use webapi_bindings::idl::IDLOperation;
 
-use crate::character_data::CharacterDataBinding;
+use crate::node_binding::NodeBinding;
 use crate::operations::DOMOperation;
+use crate::range_binding::RangeBinding;
 
-pub use crate::idl::INTERFACES;
+pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
+
+/// The interfaces whose receivers are live ranges, not nodes.
+pub fn IsRangeInterface(interface: &str) -> bool {
+    matches!(interface, "Range" | "NodeRange" | "AbstractRange")
+}
 
 /// Whether node `index` implements the generated interface `interface`.
 pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
+    let node = document.Node(index);
     match interface {
-        "CharacterData" => crate::node::IsCharacterData(document.Node(index).Type()),
+        "Node" => true,
+        "Element" => node.Type() == DOMNodeType::kElement,
+        "CharacterData" => crate::node::IsCharacterData(node.Type()),
+        "Text" => node.Type() == DOMNodeType::kText,
+        "CDATASection" => node.IsCDATASection(),
+        "Comment" => node.Type() == DOMNodeType::kComment,
+        "ProcessingInstruction" => node.Type() == DOMNodeType::kProcessingInstruction,
+        "DocumentFragment" => node.Type() == DOMNodeType::kDocumentFragment,
+        "Document" => node.Type() == DOMNodeType::kDocument,
         _ => false,
     }
 }
 
+fn Finish(binding: NodeBinding<'_>, result: Option<HostResult>) -> Option<DOMOperation> {
+    let result = result?;
+    // NotImplemented: the member stays with the facade's own dispatch.
+    if !result.handled {
+        return None;
+    }
+    Some(match binding.mutation {
+        // A member that raised after recording its mutation applies nothing.
+        Some(mutation) if result.exception.is_none() && !IsException(&result.value) => {
+            DOMOperation::Mutate {
+                mutation,
+                result,
+                trace: true,
+                catch_dom_exception: binding.catch_dom_exception,
+            }
+        }
+        _ => DOMOperation::Done(result),
+    })
+}
+
+/// A DOMException record (`webapi_bindings::dom_exception`).
+fn IsException(value: &HostValue) -> bool {
+    matches!(value, HostValue::Record(fields) if fields.iter().any(|(key, _)| key == "exceptionName"))
+}
+
 /// Dispatch `member` of the generated interface `interface` on node `index`
 /// (wrapper id `receiver`), which implements it. `None` when the interface
-/// declares no such member for `operation`.
+/// binds no such member natively.
 pub fn Dispatch(
     interface: &str,
     document: &Document,
@@ -34,24 +76,68 @@ pub fn Dispatch(
     member: &str,
     arguments: &[HostValue],
 ) -> Option<DOMOperation> {
-    match interface {
-        "CharacterData" => {
-            let mut binding = CharacterDataBinding::new(document, index, receiver);
-            let result =
-                crate::idl::DispatchCharacterData(&mut binding, operation, member, arguments)?;
-            Some(match binding.mutation.take() {
-                // An exception raised after the mutation was recorded never
-                // happens for these members; apply the mutation only on
-                // success.
-                Some(mutation) if result.exception.is_none() => DOMOperation::Mutate {
-                    mutation,
-                    result,
-                    trace: true,
-                    catch_dom_exception: false,
-                },
-                _ => DOMOperation::Done(result),
-            })
+    use crate::idl::*;
+    let mut binding = NodeBinding::new(document, index, receiver);
+    let result = match interface {
+        "Node" => DispatchNode(&mut binding, operation, member, arguments),
+        "Element" => DispatchElement(&mut binding, operation, member, arguments),
+        "CharacterData" => DispatchCharacterData(&mut binding, operation, member, arguments),
+        "Text" => DispatchText(&mut binding, operation, member, arguments),
+        "CDATASection" => DispatchCDATASection(&mut binding, operation, member, arguments),
+        "Comment" => DispatchComment(&mut binding, operation, member, arguments),
+        "ProcessingInstruction" => {
+            DispatchProcessingInstruction(&mut binding, operation, member, arguments)
         }
+        "DocumentFragment" => DispatchDocumentFragment(&mut binding, operation, member, arguments),
+        "Document" => DispatchDocument(&mut binding, operation, member, arguments),
         _ => None,
-    }
+    };
+    Finish(binding, result)
+}
+
+/// The generated constructor of node interface `interface`
+/// ([CallWith=Document]: the window's document creates the node).
+pub fn Construct(interface: &str, document: &Document, arguments: &[HostValue]) -> Option<DOMOperation> {
+    let root = document.Root();
+    Dispatch(
+        interface,
+        document,
+        root,
+        document.Node(root).Id(),
+        IDLOperation::Construct,
+        "constructor",
+        arguments,
+    )
+}
+
+/// Dispatch `member` of the generated Range interfaces on the live range.
+/// `ranges` resolves another Range wrapper id to its live range.
+pub fn DispatchRange(
+    document: &mut Document,
+    range: &DOMRangeHandle,
+    ranges: &dyn Fn(u64) -> Option<DOMRangeHandle>,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    use crate::idl::*;
+    let mut binding = RangeBinding {
+        document,
+        range,
+        ranges,
+    };
+    let result = DispatchRange_(&mut binding, operation, member, arguments)
+        .or_else(|| DispatchNodeRange(&mut binding, operation, member, arguments))
+        .or_else(|| DispatchAbstractRange(&mut binding, operation, member, arguments))?;
+    result.handled.then_some(result)
+}
+
+#[allow(non_snake_case)]
+fn DispatchRange_(
+    binding: &mut RangeBinding<'_>,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    crate::idl::DispatchRange(binding, operation, member, arguments)
 }
