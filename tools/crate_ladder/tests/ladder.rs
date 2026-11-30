@@ -720,3 +720,77 @@ fn webapi_areas_never_name_areas() {
     }
     assert!(violations.is_empty(), "WebAPI areas naming the facade or another area:\n{}", violations.join("\n"));
 }
+
+fn engine_packages(name: &str) -> Vec<&'static str> {
+    let engine = ENGINES.iter().find(|engine| engine.name == name).unwrap_or_else(|| panic!("no engine {name}"));
+    engine.facades.iter().chain(engine.internals).copied().collect()
+}
+
+fn is_webapi_crate(name: &str) -> bool {
+    name.starts_with("webapi") || engine_packages("webapi").contains(&name)
+}
+
+/// The runtime never names WebAPI. `javascript` defines the host traits
+/// (`JavaScriptHostBindings`, `JavaScriptHostRuntime`) and `webapi`
+/// implements them. `webapi_bindings` and the area packages name
+/// `javascript` for its HostValue / HostResult types; the edge never points
+/// back (crates/webapi/README.md, "`javascript` names no `webapi`").
+#[test]
+fn javascript_names_no_webapi() {
+    let graph = graph();
+    let mut violations = Vec::new();
+    for from in engine_packages("javascript") {
+        let deps = graph.get(from).unwrap_or_else(|| panic!("{from} is not a workspace crate"));
+        violations.extend(deps.iter().filter(|to| is_webapi_crate(to)).map(|to| format!("{from} -> {to}")));
+    }
+    assert!(violations.is_empty(), "JavaScript runtime naming WebAPI:\n{}", violations.join("\n"));
+}
+
+/// Canvas and the GPU engines own context state and validation over plain
+/// typed arguments; script values, dictionaries and exceptions are WebAPI's
+/// (crates/canvas/README.md, crates/gpu/README.md). Their packages name no
+/// `webapi*` crate and no `javascript` package.
+#[test]
+fn canvas_and_gpu_name_no_script() {
+    let graph = graph();
+    let script = engine_packages("javascript");
+    let mut violations = Vec::new();
+    for engine in ["canvas", "gpu"] {
+        for from in engine_packages(engine) {
+            let deps = graph.get(from).unwrap_or_else(|| panic!("{from} is not a workspace crate"));
+            violations.extend(
+                deps.iter()
+                    .filter(|to| is_webapi_crate(to) || script.contains(&to.as_str()))
+                    .map(|to| format!("{from} -> {to}")),
+            );
+        }
+    }
+    assert!(violations.is_empty(), "canvas / gpu packages naming script crates:\n{}", violations.join("\n"));
+}
+
+/// WebAPI area packages bind script to document engines through their
+/// public facades, as Blink bindings call core objects. They never name a
+/// Paint package (facade or internal), `skia`, or a Layout internal package:
+/// geometry and used values reach an area through its `doors` as foundation
+/// values, or through the `layout` facade if an area ever needs it
+/// (AGENTS.md 1.3 Layout: the facade is the only Layout package other
+/// engines name).
+#[test]
+fn webapi_areas_name_no_paint_or_layout_internals() {
+    let graph = graph();
+    let paint = engine_packages("Paint");
+    let layout_internals = ENGINES.iter().find(|engine| engine.name == "Layout").unwrap().internals;
+    let is_area = |name: &str| name.starts_with("webapi_") && name != "webapi_bindings";
+    let mut violations = Vec::new();
+    for (from, deps) in &graph {
+        if !is_area(from) {
+            continue;
+        }
+        for to in deps {
+            if to == "skia" || paint.contains(&to.as_str()) || layout_internals.contains(&to.as_str()) {
+                violations.push(format!("{from} -> {to}"));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "WebAPI areas naming Paint, Skia or Layout internals:\n{}", violations.join("\n"));
+}
