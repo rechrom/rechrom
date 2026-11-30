@@ -937,7 +937,8 @@ impl CanvasContextFactory for WebGLContextFactory {
     fn Create(
         &mut self,
         context_type: CanvasContextType,
-        attributes: CanvasContextCreationAttributesCore,
+        // Only the macOS branch adjusts the attributes (desynchronized).
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))] mut attributes: CanvasContextCreationAttributesCore,
         width: u32,
         height: u32,
     ) -> Option<Box<dyn CanvasRenderingContext>> {
