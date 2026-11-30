@@ -27,6 +27,7 @@ mod close_watcher;
 mod fetch;
 mod form_data;
 mod input_event_data_transfer;
+mod media_query_list;
 mod navigation;
 mod trusted_types;
 mod xml_http_request;
@@ -79,6 +80,13 @@ pub(super) struct AbortBindings {
     fetch_request: RefCell<Option<JavaScriptFunction>>,
     fetches: RefCell<HashMap<u64, fetch::PendingFetch>>,
     fetch_aborts: RefCell<Vec<(u64, HostValue)>>,
+    // The Window's MediaQueryMatcher, the media values it evaluates, the
+    // lists whose change event the next animation frame dispatches and
+    // EventTarget's initial add / removeEventListener (`media_query_list`).
+    media_viewport: RefCell<webapi_window::viewport::WindowViewport>,
+    media_matcher: webapi_window::media_query_list::MediaQueryMatcher,
+    media_changes: RefCell<Vec<Rc<webapi_window::media_query_list::MediaQueryList>>>,
+    event_target_operations: RefCell<(Option<JavaScriptFunction>, Option<JavaScriptFunction>)>,
     trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
     close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
 }
@@ -127,6 +135,10 @@ impl AbortBindings {
             fetch_request: Default::default(),
             fetches: Default::default(),
             fetch_aborts: Default::default(),
+            media_viewport: Default::default(),
+            media_matcher: Default::default(),
+            media_changes: Default::default(),
+            event_target_operations: Default::default(),
             trusted_types: Default::default(),
             close_watcher_host: Default::default(),
         });
@@ -186,6 +198,7 @@ impl AbortBindings {
                 | "URLSearchParams"
                 | "Request"
                 | "Response"
+                | "MediaQueryList"
                 | "DataTransfer"
                 | "DataTransferItemList"
                 | "DataTransferItem"
@@ -684,6 +697,7 @@ impl AbortBindings {
         self.navigation.ContextDestroyed(self);
         self.XMLHttpRequestContextDestroyed();
         self.FetchContextDestroyed();
+        self.media_changes.borrow_mut().clear();
         if self.destroyed.replace(true) {
             return;
         }

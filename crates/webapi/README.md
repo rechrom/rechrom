@@ -271,15 +271,25 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   realm global host or the Window bootstrap: window / self / document /
   location / navigator / screen / performance / history / navigation,
   reportError / structuredClone, scroll / scrollTo / scrollBy,
-  getComputedStyle, and matchMedia with its bootstrap MediaQueryList
-  class. Prepared, not routed: `idl/media_query_list.idl`
-  (`media_query_list`): MediaQueryList is a native EventTarget of the
-  Window's wrapper store (its EventTarget comes from the facade's
-  `MediaQueryListStore::CreateEventTarget`), media / matches are native,
-  addListener / removeListener are host members, and the Window's
-  `MediaQueryMatcher` returns the lists whose `change` event to queue
-  after a media value change (`MediaFeaturesChanged`). History and
-  Performance keep their bootstrap classes.
+  and getComputedStyle. MediaQueryList (routed):
+  `idl/media_query_list.idl` (`media_query_list`): MediaQueryList is a
+  native EventTarget of the Window's wrapper store (the facade's
+  `AbortBindings` implements `MediaQueryListStore`), media / matches are
+  native, addListener / removeListener are host members the facade
+  answers through EventTarget's initial add / removeEventListener
+  (captured by the DOM bootstrap), and matchMedia is a host member of the
+  generated Window answered by the store's `MediaQueryMatcher`
+  (`dom_bindings/abort_signals/media_query_list.rs`). WebApiEngine hands
+  the Window's media values to the store after every viewport /
+  preference mutation (`MediaFeaturesChanged`); the lists whose result
+  changed and that have `change` listeners are queued once each and
+  dispatched as trusted `change` events (a plain Event: no native
+  MediaQueryListEvent yet) before the next frame's requestAnimationFrame
+  callbacks, and a queued change keeps the frame pending. The onchange
+  EventHandler stays a window_webidl.js accessor on the generated
+  prototype; the bootstrap MediaQueryList class, matchMedia and the realm
+  global's `__mediaQueryMatches` are gone. History and Performance keep
+  their bootstrap classes.
   History (routed): `idl/history.idl` is bound in full;
   `history::HistoryBinding` implements `HistoryImpl` over interaction's
   History (whose `HistoryEnvironment`, re-exported from `doors`, the Page
@@ -700,7 +710,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   querySelectorAll, the selector-query snapshot collection kind, the
   CSSStyleDeclaration wrapper creation (`__cssStyleDeclarationCreate`) and
   the CSSOM world value, and the DOM mutation emitter. matchMedia /
-  MediaQueryList stays in `webapi_window::viewport`.
+  MediaQueryList live in `webapi_window` (`viewport`, `media_query_list`).
   Wave B1 (routed): `idl/` holds Chromium's
   css_style_declaration, css_style_sheet (+ css_style_sheet_init),
   style_sheet, css_rule, css_rule_list and font_face_set .idl files

@@ -583,6 +583,58 @@ impl DOMJavaScriptBindings {
         let arguments = arguments.to_vec();
         Box::new(move |runtime| owner.Fetch(&arguments, runtime))
     }
+    /// Page changed a media value: the Window's MediaQueryMatcher
+    /// re-evaluates its lists and queues their change events.
+    pub fn MediaFeaturesChanged(&self, viewport: webapi_window::viewport::WindowViewport) {
+        self.window_native_bindings.MediaFeaturesChanged(viewport);
+    }
+    pub fn HasPendingMediaQueryChanges(&self) -> bool {
+        self.window_native_bindings.HasPendingMediaQueryChanges()
+    }
+    /// The queued MediaQueryList change events' dispatch, run before the
+    /// next animation frame's callbacks without this bindings borrow.
+    pub fn MediaQueryChangeDispatch(&self) -> Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)> {
+        let owner = self.window_native_bindings.clone();
+        Box::new(move |runtime| owner.DispatchMediaQueryChanges(runtime))
+    }
+    /// The generated MediaQueryList members (media / matches getters,
+    /// addListener / removeListener) on a MediaQueryList wrapper of the
+    /// Window's store, prepared as a continuation with the script
+    /// invocation (the deprecated listener operations call EventTarget's).
+    fn PrepareMediaQueryListMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        if call.receiver != 0 || call.operation != HostOperation::kCall {
+            return None;
+        }
+        let store = &self.window_native_bindings;
+        let list = |value: &HostValue| -> Option<HostObjectId> {
+            let id = self.LocalHostObject(value)?;
+            store.MediaQueryListOf(id).map(|_| id)
+        };
+        let (receiver, operation, member, arguments): (HostObjectId, IDLOperation, &str, &[HostValue]) =
+            match (call.member, call.arguments) {
+                ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..])
+                    if interface == "MediaQueryList" =>
+                {
+                    (list(value)?, IDLOperation::Get, member, &[])
+                }
+                ("__domInvoke", [value, HostValue::String(member), rest @ ..])
+                    if matches!(member.as_str(), "addListener" | "removeListener") =>
+                {
+                    (list(value)?, IDLOperation::Call, member, rest)
+                }
+                _ => return None,
+            };
+        let owner = store.clone();
+        let member = member.to_owned();
+        let arguments = arguments.to_vec();
+        Some(Box::new(move |runtime| {
+            owner.DispatchMediaQueryListGenerated(receiver, operation, &member, &arguments, runtime)
+        }))
+    }
+    /// Whether wrapper `receiver` is one of the Window's MediaQueryLists.
+    pub(super) fn MediaQueryListImplements(&self, receiver: HostObjectId) -> bool {
+        self.window_native_bindings.MediaQueryListOf(receiver).is_some()
+    }
     /// Reusing an existing Context keeps its installed, original IDL objects;
     /// it does not evaluate bootstrap or consult replaceable author globals.
     pub fn CopyWindowIDLBindingsForReuse(&mut self, previous: &Self) {
@@ -1402,6 +1454,12 @@ impl DOMJavaScriptBindings {
                         if name == "__fetchRequest" {
                             self.window_native_bindings.BindFetchRequestConstructor(value);
                         }
+                        if name == "__eventTargetAddListener"
+                            || name == "__eventTargetRemoveListener"
+                        {
+                            self.window_native_bindings
+                                .BindEventTargetListenerOperation(name, value);
+                        }
                         if name.starts_with("__xmlHttpRequest") {
                             self.window_native_bindings.BindXMLHttpRequestScript(name, value);
                         }
@@ -2053,6 +2111,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 if member == "fetch" {
                     return Some(self.PrepareWindowFetch(arguments));
                 }
+                if member == "matchMedia" {
+                    let owner = self.window_native_bindings.clone();
+                    let arguments = arguments.to_vec();
+                    return Some(Box::new(move |_| owner.MatchMedia(&arguments)));
+                }
             }
         }
         // The fetch area's generated members (AbortController, AbortSignal,
@@ -2062,6 +2125,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         }
         // The Window's generated History (webapi_window history.idl).
         if let Some(continuation) = self.PrepareHistoryMember(call) {
+            return Some(continuation);
+        }
+        // The Window's MediaQueryLists (webapi_window media_query_list.idl).
+        if let Some(continuation) = self.PrepareMediaQueryListMember(call) {
             return Some(continuation);
         }
         // Ordinary properties are resolved by the JavaScript engine. Do not

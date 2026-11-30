@@ -82,6 +82,10 @@ impl DOMJavaScriptBindings {
         if interface == "History" {
             return self.HistoryImplements(receiver);
         }
+        // The Window's MediaQueryLists (webapi_window media_query_list.idl).
+        if interface == "MediaQueryList" {
+            return self.MediaQueryListImplements(receiver);
+        }
         if let Some(implements) = self.CSSImplements(receiver, interface) {
             return implements;
         }

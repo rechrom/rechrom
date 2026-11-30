@@ -16,9 +16,11 @@
 //! animation-frame event (Document::EnqueueUniqueAnimationFrameEvent),
 //! dispatched before the next frame's requestAnimationFrame callbacks.
 //!
-//! Prepared, not routed: the Window bootstrap's script MediaQueryList class
-//! and `matchMedia` still answer script, and no change event is
-//! dispatched yet.
+//! Routed: the facade's Window store implements [`MediaQueryListStore`],
+//! answers matchMedia (a host member of the generated Window) and queues
+//! the change events of [`MediaQueryMatcher::MediaFeaturesChanged`] after
+//! Page's viewport / preference mutations, dispatching them before the next
+//! animation frame's callbacks.
 
 use crate::idl::MediaQueryListImpl;
 use crate::viewport::{MediaQuerySet, WindowViewport};

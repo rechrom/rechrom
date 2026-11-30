@@ -269,18 +269,12 @@ globalThis.CSS = {
     } return result;
   }
 };
-class MediaQueryList extends EventTarget {
-  constructor(media) { super(); this.media=String(media); this.onchange=null; }
-  get matches() {
-    return __mediaQueryMatches(this.media);
-  }
-  addListener(callback) { this.addEventListener('change',callback); }
-  removeListener(callback) { this.removeEventListener('change',callback); }
-  get onchange() { return __domInvoke(this, '__eventTargetHandlerGet', 'change'); }
-  set onchange(value) { __domInvoke(this, '__eventTargetHandlerSet', 'change', value); }
-}
-globalThis.MediaQueryList=MediaQueryList;
-globalThis.matchMedia=query=>new MediaQueryList(query);
+// MediaQueryList and matchMedia are generated (webapi_window
+// media_query_list.idl, window.idl); the onchange EventHandler is not bound
+// there and stays an accessor over the native attribute listener.
+Object.defineProperty(MediaQueryList.prototype, 'onchange', {configurable:true, enumerable:true,
+  get() { return __domInvoke(this, '__eventTargetHandlerGet', 'change'); },
+  set(value) { __domInvoke(this, '__eventTargetHandlerSet', 'change', value); }});
 // History is generated (webapi_window history.idl, the DOM bootstrap's
 // `window` marker); window.history stays the Window's getter.
 Object.defineProperty(globalThis,'history',{get(){return scrollInvoke(globalThis,'__navigationHistoryWindow');},enumerable:true,configurable:true});

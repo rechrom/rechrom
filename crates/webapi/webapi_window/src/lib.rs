@@ -19,8 +19,8 @@
 //! - `viewport`: inner/outer size, devicePixelRatio, media preferences and
 //!   matchMedia.
 //! - `media_query_list`: MediaQueryList (the generated
-//!   `MediaQueryListImpl`) and the Window's MediaQueryMatcher (prepared,
-//!   not routed: the bootstrap MediaQueryList class still answers script).
+//!   `MediaQueryListImpl`) and the Window's MediaQueryMatcher (routed by the
+//!   facade's Window store).
 //! - `viewport_scroll`: CSSOM View's Window scroll conversion.
 //! - `timers`: DOMTimer (setTimeout / setInterval).
 //! - `scripted_animation`: ScriptedAnimationController and its

@@ -29,6 +29,10 @@ function constructHTMLElement(newTarget, activeInterface, tag) {
 // interface objects, members and prototype registration. They extend the
 // interfaces above; the script below extends and completes them.
 /*@webidl-generated:events@*/
+// MediaQueryList.addListener / removeListener (addDeprecatedListener)
+// add and remove a `change` listener through EventTarget's initial members.
+wrap('__eventTargetAddListener',EventTarget.prototype.addEventListener);
+wrap('__eventTargetRemoveListener',EventTarget.prototype.removeEventListener);
 // MouseEvent.fromElement / toElement (mouse_event.cc): not bound, their
 // IDL type is a non-nullable Node although Blink returns null outside a
 // mouse transition.

@@ -277,15 +277,21 @@ impl WebApiEngine {
                 width,
                 height,
                 scale,
-            } => self.window.borrow_mut().SetViewport(width, height, scale),
+            } => {
+                self.window.borrow_mut().SetViewport(width, height, scale);
+                self.MediaFeaturesChanged();
+            }
             WebApiMutation::SetPreferredColorScheme(preference) => {
-                self.window.borrow_mut().SetPreferredColorScheme(preference)
+                self.window.borrow_mut().SetPreferredColorScheme(preference);
+                self.MediaFeaturesChanged();
             }
             WebApiMutation::SetPrefersReducedMotion(preference) => {
-                self.window.borrow_mut().SetPrefersReducedMotion(preference)
+                self.window.borrow_mut().SetPrefersReducedMotion(preference);
+                self.MediaFeaturesChanged();
             }
             WebApiMutation::SetForcedColors(forced_colors) => {
-                self.window.borrow_mut().SetForcedColors(forced_colors)
+                self.window.borrow_mut().SetForcedColors(forced_colors);
+                self.MediaFeaturesChanged();
             }
             WebApiMutation::SetBeginFrameSource(source) => {
                 self.window.borrow_mut().SetBeginFrameSource(source)
@@ -296,8 +302,18 @@ impl WebApiEngine {
         }
     }
 
+    /// MediaQueryMatcher::MediaFeaturesChanged over the Window's current
+    /// media values.
+    fn MediaFeaturesChanged(&self) {
+        let viewport = self.window.borrow().Viewport().clone();
+        self.dom.borrow().MediaFeaturesChanged(viewport);
+    }
+
+    /// Animation frame callbacks, or MediaQueryList change events
+    /// (unique animation-frame events), wait for the next frame.
     pub fn HasPendingAnimationFrames(&self) -> bool {
         self.window.borrow().HasPendingAnimationFrames()
+            || self.dom.borrow().HasPendingMediaQueryChanges()
     }
 
     pub fn NextTaskDeadline(&self, now: Instant) -> Option<Instant> {
@@ -315,6 +331,21 @@ impl WebApiEngine {
         frame_time: Instant,
         report_error: &mut dyn FnMut(&JavaScriptException),
     ) {
+        // ScriptedAnimationController::ServiceScriptedAnimations dispatches
+        // the queued animation-frame events (MediaQueryList change) before
+        // the requestAnimationFrame callbacks.
+        if self.dom.borrow().HasPendingMediaQueryChanges() && realm.IsValid() {
+            let dispatch = self.dom.borrow().MediaQueryChangeDispatch();
+            let mut dispatch = Some(dispatch);
+            if let Err(error) = runtime.WithHostRuntime(realm, &mut |runtime| {
+                if let Some(dispatch) = dispatch.take() {
+                    dispatch(runtime);
+                }
+            }) {
+                report_error(&error);
+            }
+            runtime.PerformMicrotaskCheckpoint();
+        }
         WindowJavaScriptBindings::RunAnimationFrameCallbacks(
             &self.window,
             runtime,

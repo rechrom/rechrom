@@ -45,7 +45,6 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "__queueScrollCompletion",
     "__bindEventTiming",
     "__randomHex",
-    "__mediaQueryMatches",
     "__performanceNow",
     "__performanceTimeOrigin",
     "__performanceTiming",
@@ -317,6 +316,10 @@ impl WindowJavaScriptBindings {
     /// run by this Window's networking task.
     pub fn BindXMLHttpRequestCompletion(&mut self, completion: XMLHttpRequestCompletion) {
         self.xhr_completion = Some(completion);
+    }
+    /// The Window's media values (viewport and injected preferences).
+    pub fn Viewport(&self) -> &WindowViewport {
+        &self.viewport
     }
     pub fn SetViewport(&mut self, width: f64, height: f64, scale: f64) {
         self.viewport.SetViewport(width, height, scale);
@@ -643,16 +646,6 @@ impl WindowJavaScriptBindings {
         let receiver = call.receiver;
         let name = call.member;
         let args = call.arguments;
-        if receiver == 0 && name == "__mediaQueryMatches" {
-            return match call.operation {
-                HostOperation::kGet => method(0, name),
-                HostOperation::kCall => value(HostValue::Boolean(
-                    self.viewport
-                        .MediaQueryMatches(text_arg(args, 0).unwrap_or("")),
-                )),
-                _ => unhandled(),
-            };
-        }
         if receiver == 0 && name == "__bindEventTiming" {
             if call.operation == HostOperation::kGet {
                 return method(0, name);
@@ -956,7 +949,9 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         // of the generated Window): GlobalFetch over the Window's wrapper
         // store (the DOM bindings' `PrepareInvocation`); constructing the
         // Request runs script.
-        if let Some((_, "fetch", _)) = Self::WindowGlobalCall(call) {
+        // matchMedia (window.idl, a host member): the Window store's
+        // MediaQueryMatcher, likewise.
+        if let Some((_, "fetch" | "matchMedia", _)) = Self::WindowGlobalCall(call) {
             return self.InvocationDOM(call).borrow_mut().PrepareInvocation(call);
         }
         if call.symbol == HostSymbol::kNone

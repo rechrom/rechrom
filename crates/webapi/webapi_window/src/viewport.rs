@@ -14,6 +14,7 @@ pub type MediaQuerySet = style::media_queries::media_query_set::MediaQuerySet<
     style::css_numeric_literal_value::CSSNumericLiteralValue,
 >;
 
+#[derive(Clone)]
 pub struct WindowViewport {
     pub width: f64,
     pub height: f64,

@@ -43,7 +43,9 @@ fn main() {
             ],
             // fetch() (window_or_worker_global_scope_fetch.idl): the facade
             // runs the fetch area's GlobalFetch over the Window's loader.
-            host: &["fetch"],
+            // matchMedia (window.idl): the facade's MediaQueryMatcher in the
+            // Window's wrapper store.
+            host: &["fetch", "matchMedia"],
         },
         Binding {
             interface: "Location",
@@ -81,10 +83,10 @@ fn main() {
             ],
             host: &[],
         },
-        // Prepared, not routed (`media_query_list`): the window_webidl.js
-        // MediaQueryList class still replaces the interface object.
-        // addListener / removeListener are answered by the facade's
-        // EventTarget listener records; onchange is not bound.
+        // Routed (`media_query_list`): the lists live in the Window's
+        // wrapper store; addListener / removeListener are answered by the
+        // facade's EventTarget listener records; onchange (EventHandler)
+        // is not bound and stays a window_webidl.js accessor.
         Binding {
             interface: "MediaQueryList",
             native: &["media", "matches"],
