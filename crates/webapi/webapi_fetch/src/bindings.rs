@@ -53,7 +53,8 @@ pub fn ReceiverInterface(store: &dyn FetchBindingsHost, receiver: HostObjectId) 
     let event = store.BoundEvent(receiver)?;
     let event = event.borrow();
     let name = event.InterfaceName();
-    if !IsNavigationEvent(&name) {
+    // A trusted MessageEvent (MessagePort's accept task) likewise.
+    if !IsNavigationEvent(&name) && name != "MessageEvent" {
         return None;
     }
     Interface(&name).map(|entry| entry.name)

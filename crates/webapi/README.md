@@ -852,6 +852,24 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     members brand-check their receiver, a 10 MiB per-area quota throws
     QuotaExceededError. Not yet: `delete storage.key` and own-key
     enumeration (the interceptor has no deleter / enumerator).
+  - MessageChannel / MessagePort / MessageEvent (routed, group 2c): the
+    fetch area's `messaging` behind `AbortBindings::
+    DispatchMessagingGenerated` (`abort_signals/messaging.rs`) in the
+    Window's script invocation; `new MessageChannel()` / `new
+    MessageEvent()` are Window supplement constructors in the Window's
+    store; a trusted MessageEvent is a fetch-area receiver by its
+    InterfaceName. postMessage / start / close return `MessagingTasks`
+    that the facade posts on the Window's posted-message task source
+    (`BindPostedMessageTaskRunner`, the Window host task queue): one
+    accept task per message dispatches the trusted event at the port,
+    and a closed peer's OnConnectionError. Setting onmessage (a generated
+    EventHandler attribute) starts the port; a started, entangled port
+    roots its wrapper (HasPendingActivity). The window_webidl.js classes
+    and the realm global's `__queueTask` are gone. Behaviour changes
+    (Blink-correct): structured clone through SerializedScriptValue,
+    DataCloneError for transfer lists ("contains the source port" first),
+    trusted message events with MessageEvent's own attributes,
+    MessagePort is not constructible, initMessageEvent exists.
   - Html area: `custom_element_registry` (DefineInternal over dom's
     definitions, the realm half behind `CustomElementScriptRegistry`).
 - The facade routes the canvas and WebGL generated bindings (routed in

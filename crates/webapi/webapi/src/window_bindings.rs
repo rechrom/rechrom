@@ -42,7 +42,6 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "crypto",
     "structuredClone",
     "reportError",
-    "__queueTask",
     "__queueScrollCompletion",
     "__bindEventTiming",
     "__randomHex",
@@ -253,7 +252,7 @@ impl WindowJavaScriptBindings {
             // CloseWatcher and PopStateEvent / ErrorEvent /
             // NavigationCurrentEntryChangeEvent were Window supplement members.
             "__idlConstruct" => {
-                matches!(arguments.first(), Some(HostValue::String(interface)) if matches!(interface.as_str(), "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "NavigationCurrentEntryChangeEvent"))
+                matches!(arguments.first(), Some(HostValue::String(interface)) if matches!(interface.as_str(), "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent"))
             }
             "__idlStatic" => true,
             "__domHasInterface" => arguments
@@ -754,33 +753,6 @@ impl WindowJavaScriptBindings {
                     return error("reportError requires an active script context");
                 };
                 return runtime.ReportException(reported);
-            }
-        }
-        if receiver == 0 && name == "__queueTask" {
-            if call.operation == HostOperation::kGet {
-                return method(0, name);
-            }
-            if call.operation == HostOperation::kCall {
-                let Some(callback) = function_arg(args, 0) else {
-                    return error("Task queue requires a function");
-                };
-                let callback = callback.clone();
-                let errors = self.posted_message_errors.clone();
-                // MessagePort dispatch belongs to the posted-message task
-                // source. It is a macrotask, but unlike a nested DOM timer it
-                // does not acquire timer nesting or the 4 ms timer clamp.
-                self.EnqueueTaskWithRuntime(
-                    Box::new(move |runtime, realm| {
-                        if let Some(error) = runtime
-                            .Call(realm, &callback, &HostValue::default(), &[])
-                            .exception
-                        {
-                            errors.borrow_mut().push(error);
-                        }
-                    }),
-                    None,
-                );
-                return HostResult::default();
             }
         }
         if call.operation == HostOperation::kGet {

@@ -201,6 +201,25 @@ impl WebApiEngine {
         dom: &Rc<RefCell<DOMJavaScriptBindings>>,
         window: &Rc<RefCell<WindowJavaScriptBindings>>,
     ) {
+        let posted = Rc::downgrade(window);
+        // MessagePort's accept tasks (TaskType::kPostedMessage): the
+        // Window's host task source, like the former `__queueTask`.
+        dom.borrow().BindPostedMessageTaskRunner(Rc::new(move |callback| {
+            let Some(window) = posted.upgrade() else {
+                return;
+            };
+            let mut callback = Some(callback);
+            window.borrow_mut().EnqueueTaskWithRuntime(
+                Box::new(move |runtime, realm| {
+                    let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
+                        if let Some(callback) = callback.take() {
+                            callback(runtime);
+                        }
+                    });
+                }),
+                None,
+            );
+        }));
         let window = Rc::downgrade(window);
         dom.borrow().BindAbortTaskScheduler(Rc::new(
             move |milliseconds, high_nesting, callback| {

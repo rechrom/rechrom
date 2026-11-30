@@ -238,12 +238,12 @@ fn main() {
             native: &["constructor", "encoding", "fatal", "ignoreBOM", "decode"],
             host: &[],
         },
-        // Wave B2, prepared (`messaging`, core/messaging and
-        // core/events/message_event): same-realm MessageChannel /
-        // MessagePort over the Window store and MessageEvent over
-        // interaction's MessageEvent. window_webidl.js still replaces all
-        // three classes; the EventHandler attributes (onmessage starts the
-        // port) and MessageEvent.userActivation are not bound.
+        // Routed (`messaging`, core/messaging and core/events/message_event):
+        // same-realm MessageChannel / MessagePort over the Window store and
+        // MessageEvent over interaction's MessageEvent. onmessage /
+        // onmessageerror are generated EventHandler attributes (the facade
+        // starts the port when onmessage is set); MessageEvent.
+        // userActivation is not bound.
         Binding {
             interface: "MessageChannel",
             native: &["constructor", "port1", "port2"],

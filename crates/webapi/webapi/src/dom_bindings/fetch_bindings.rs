@@ -190,7 +190,9 @@ impl DOMJavaScriptBindings {
         // Navigation) and the XMLHttpRequests (over the Window's loader)
         // belong to the Window's store.
         let owner = if receiver == 0
-            && (fetch::IsNavigation(interface) || fetch::IsXMLHttpRequest(interface))
+            && (fetch::IsNavigation(interface)
+                || fetch::IsXMLHttpRequest(interface)
+                || webapi_fetch::messaging::IsMessaging(interface))
         {
             self.window_native_bindings.clone()
         } else {

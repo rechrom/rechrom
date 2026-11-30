@@ -205,6 +205,11 @@ impl DOMJavaScriptBindings {
     pub(crate) fn BindAbortTaskScheduler(&self, scheduler: abort_signals::AbortTaskScheduler) {
         self.native_abort.BindScheduler(scheduler);
     }
+    /// The Window's posted-message task source (MessagePort's accept
+    /// tasks).
+    pub(crate) fn BindPostedMessageTaskRunner(&self, runner: abort_signals::PostedMessageTaskRunner) {
+        self.window_native_bindings.BindPostedMessageTaskRunner(runner);
+    }
     pub fn EventListenerInterest(&self) -> DOMEventListenerInterest {
         DOMEventListenerInterest::new(
             self.document.borrow().GetDocument().RootHandle(),
@@ -1432,6 +1437,13 @@ impl DOMJavaScriptBindings {
             };
             if member == "__eventTargetHandlerSet" {
                 self.SetEventHandler(receiver, kind, &arguments[1..]);
+                // MessagePort::setOnmessage (message_port.h): setting the
+                // handler starts the port.
+                if kind == "message"
+                    && matches!(arguments.get(1), Some(HostValue::JavaScriptFunction(_)))
+                {
+                    self.window_native_bindings.StartMessagePortForHandler(receiver);
+                }
                 return HostResult::default();
             }
             return self

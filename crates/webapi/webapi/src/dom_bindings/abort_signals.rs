@@ -28,12 +28,14 @@ mod fetch;
 mod form_data;
 mod input_event_data_transfer;
 mod media_query_list;
+mod messaging;
 mod navigation;
 mod storage;
 mod trusted_types;
 mod xml_http_request;
 pub(super) use xml_http_request::XMLHttpRequestCompletion;
 pub(super) use storage::STORAGE_NAMED_MEMBERS;
+pub(super) use messaging::PostedMessageTaskRunner;
 
 // Native script values and the Page timeout task door belong to the fetch
 // area (`webapi_fetch`); the wrapper store below stays in the facade.
@@ -95,6 +97,9 @@ pub(super) struct AbortBindings {
     // named-property wrapper exists (`storage`).
     storage: webapi_window::storage::WindowStorage,
     storage_wrappers: RefCell<HashSet<u64>>,
+    // The Window's posted-message task source (`messaging`).
+    posted_message: std::cell::OnceCell<messaging::PostedMessageTaskRunner>,
+    message_ports_pending: RefCell<HashSet<u64>>,
 }
 impl AbortBindings {
     pub(super) fn new(
@@ -149,6 +154,8 @@ impl AbortBindings {
             close_watcher_host: Default::default(),
             storage: Default::default(),
             storage_wrappers: Default::default(),
+            posted_message: Default::default(),
+            message_ports_pending: Default::default(),
         });
         let observer: Rc<dyn AbortSignalRegistryObserver> = owner.clone();
         assert!(owner
@@ -235,6 +242,10 @@ impl AbortBindings {
                 | "DOMImplementation"
                 | "StaticRange"
                 | "Selection"
+                | "MessageChannel"
+                | "MessagePort"
+                | "MessageEvent"
+                | "Storage"
         ) {
             self.classes
                 .borrow_mut()
@@ -536,6 +547,10 @@ impl AbortBindings {
         } else if matches!(interface, "TextEncoder" | "TextDecoder") {
             // modules/encoding: wrappers of this store, no script invocation.
             webapi_fetch::encoding::DispatchEncoding(self, interface, receiver, operation, member, args)
+        } else if webapi_fetch::messaging::IsMessaging(interface) {
+            // core/messaging: postMessage serializes and a MessageEvent's
+            // data deserializes in the Window's script invocation.
+            self.DispatchMessagingGenerated(interface, receiver, operation, member, args, runtime)
         } else if webapi_fetch::body_bindings::IsBody(interface) {
             self.DispatchBodyGenerated(interface, receiver, operation, member, args, runtime)
         } else if webapi_fetch::bindings::IsXMLHttpRequest(interface) {
