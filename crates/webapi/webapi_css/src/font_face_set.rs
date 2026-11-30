@@ -11,7 +11,11 @@ use dom::DOM;
 use javascript::javascript_runtime::{HostObjectId, HostResult, HostValue};
 use webapi_bindings::host_result::{type_error, value};
 
+use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
+
+use crate::bindings::CSSBindingServices;
 use crate::doors::ReadFontLoading;
+use crate::idl::{FontFaceSetImpl, FontFaceSetLoadStatus};
 
 /// FontFaceSet::status on the receiver Document: "loading" while the
 /// loader still has selected-face work, otherwise "loaded".
@@ -31,8 +35,45 @@ pub fn Status(
     if !is_document || !arguments.is_empty() {
         return type_error("Illegal invocation");
     }
-    let loading = read_font_loading.is_some_and(|read| read());
     value(HostValue::String(
-        if loading { "loading" } else { "loaded" }.into(),
+        if IsLoading(read_font_loading) { "loading" } else { "loaded" }.into(),
     ))
+}
+
+/// FontFaceSet::status's question: does the connected loader still have
+/// selected-face transport or decode work?
+pub fn IsLoading(read_font_loading: Option<&mut ReadFontLoading>) -> bool {
+    read_font_loading.is_some_and(|read| read())
+}
+
+/// FontFaceSet (font_face_set.cc, font_face_set_document.cc) of the
+/// Document node `document` behind the generated `FontFaceSetImpl`
+/// (idl/font_face_set.idl subset).
+pub struct FontFaceSetBinding<'s, 'a> {
+    pub services: &'s CSSBindingServices<'a>,
+    pub document: usize,
+}
+
+impl FontFaceSetImpl for FontFaceSetBinding<'_, '_> {
+    // FontFaceSet::load / ready resolve promises the area cannot create;
+    // FontFaceSet::check needs the FontFaceCache match. The wrapper keeps
+    // its own versions of these for now.
+    fn load(&mut self, _font: DOMString, _text: DOMString) -> IDLResult<HostValue> {
+        Err(IDLException::NotImplemented)
+    }
+    fn check(&mut self, _font: DOMString, _text: DOMString) -> IDLResult<bool> {
+        Err(IDLException::NotImplemented)
+    }
+    fn ready(&self) -> IDLResult<HostValue> {
+        Err(IDLException::NotImplemented)
+    }
+    // FontFaceSet::status: "loading" while the loader has selected-face work.
+    fn status(&self) -> IDLResult<FontFaceSetLoadStatus> {
+        let mut doors = self.services.doors.borrow_mut();
+        Ok(if IsLoading(doors.read_font_loading.as_deref_mut()) {
+            FontFaceSetLoadStatus::Loading
+        } else {
+            FontFaceSetLoadStatus::Loaded
+        })
+    }
 }

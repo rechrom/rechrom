@@ -17,8 +17,12 @@ use std::rc::Rc;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use dom::Document;
-use javascript::javascript_runtime::{HostObjectId, HostResult, HostValue};
+use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostResult, HostValue};
 use webapi_bindings::host_result::{type_error, unhandled, value};
+use webapi_bindings::idl::{DOMString, IDLResult};
+
+use crate::bindings::CSSBindingServices;
+use crate::idl::CSSStyleDeclarationImpl;
 
 /// The Document's CSSOM source and the fetcher's read-only referrer-policy
 /// slot (`DOMBindingsHost::cssom_document`).
@@ -221,6 +225,36 @@ pub fn HasNamedProperty(property: &str) -> bool {
     style::css_property_names::FindProperty(property.to_ascii_lowercase().as_bytes()).is_some()
 }
 
+/// The element's inline declaration and the parser inputs every
+/// AbstractPropertySetCSSStyleDeclaration member uses: the retained
+/// CSSInlineStyle, the inline parser mode and, while the Document has a
+/// CSSOM source, its context (InlineCSSStyleDeclaration::ContextStyleSheet).
+struct InlineDeclaration {
+    style: cssom::CSSInlineStyle,
+    standard_mode: bool,
+    context: Option<style::DocumentCSSOMContext>,
+}
+
+fn InlineDeclarationOf(
+    document: &Document,
+    index: usize,
+    cssom_document: Option<&CSSOMDocument>,
+    cssom_world: &CSSOMWorldSlot,
+) -> InlineDeclaration {
+    let node = document.Node(index);
+    let style = node.InlineStyle();
+    let standard_mode = node.Namespace() == DOMNamespace::kHTML
+        && document.GetCompatibilityMode() != dom::persistent_document::CompatibilityMode::kQuirks;
+    let context = cssom_document.map(|(source, policy)| {
+        source.CSSOMContextForElement(document, index, policy.Get(), cssom_world.borrow().clone())
+    });
+    InlineDeclaration {
+        style,
+        standard_mode,
+        context,
+    }
+}
+
 /// CSSStyleDeclaration::getPropertyValue on the element's inline style.
 // cpp: webapi/dom_bindings.cc:899-921
 pub fn GetPropertyValue(
@@ -230,17 +264,72 @@ pub fn GetPropertyValue(
     cssom_document: Option<&CSSOMDocument>,
     cssom_world: &CSSOMWorldSlot,
 ) -> String {
-    let node = document.Node(index);
-    let inline_style = node.InlineStyle();
-    let standard_mode = node.Namespace() == DOMNamespace::kHTML
-        && document.GetCompatibilityMode() != dom::persistent_document::CompatibilityMode::kQuirks;
-    let cssom_context = cssom_document.map(|(source, policy)| {
-        source.CSSOMContextForElement(document, index, policy.Get(), cssom_world.borrow().clone())
-    });
-    if let Some(context) = &cssom_context {
-        return style::GetInlineCSSDeclarationWithContext(&inline_style, property, context);
+    let declaration = InlineDeclarationOf(document, index, cssom_document, cssom_world);
+    if let Some(context) = &declaration.context {
+        return style::GetInlineCSSDeclarationWithContext(&declaration.style, property, context);
     }
-    style::GetInlineCSSDeclaration(&inline_style, property, standard_mode)
+    style::GetInlineCSSDeclaration(&declaration.style, property, declaration.standard_mode)
+}
+
+/// AbstractPropertySetCSSStyleDeclaration::getPropertyPriority on the
+/// element's inline style: "important" or "".
+pub fn GetPropertyPriority(
+    document: &Document,
+    index: usize,
+    property: &str,
+    cssom_document: Option<&CSSOMDocument>,
+    cssom_world: &CSSOMWorldSlot,
+) -> &'static str {
+    let declaration = InlineDeclarationOf(document, index, cssom_document, cssom_world);
+    style::GetInlineCSSPropertyPriority(
+        &declaration.style,
+        property,
+        declaration.standard_mode,
+        declaration.context.as_ref(),
+    )
+}
+
+/// AbstractPropertySetCSSStyleDeclaration::cssText on the element's inline
+/// style: StylePropertySerializer::AsText of the retained declaration
+/// (abstract_property_set_css_style_declaration.cc), so every declaration
+/// ends with ';' whatever the authored attribute text was.
+pub fn CSSText(
+    document: &Document,
+    index: usize,
+    cssom_document: Option<&CSSOMDocument>,
+    cssom_world: &CSSOMWorldSlot,
+) -> String {
+    let declaration = InlineDeclarationOf(document, index, cssom_document, cssom_world);
+    style::GetInlineCSSText(
+        &declaration.style,
+        declaration.standard_mode,
+        declaration.context.as_ref(),
+    )
+}
+
+/// AbstractPropertySetCSSStyleDeclaration::setCSSText on the element's
+/// InlineCSSStyleDeclaration (also `element.style = text`, which
+/// element_css_inline_style.idl forwards to cssText with
+/// [PutForwards=cssText]): ParseDeclarationList replaces the retained
+/// declaration and DidMutate(kPropertyChanged) reports InlineStyleChanged.
+/// The style attribute is only marked dirty; its text is
+/// StylePropertySerializer::AsText ("height: 5px;") when it is read
+/// (Element::SynchronizeStyleAttributeInternal), never the raw `text`.
+pub fn SetCSSText(
+    document: &Document,
+    receiver: HostObjectId,
+    index: usize,
+    text: &str,
+    cssom_document: Option<&CSSOMDocument>,
+    cssom_world: &CSSOMWorldSlot,
+) -> Option<DOMMutation> {
+    let declaration = InlineDeclarationOf(document, index, cssom_document, cssom_world);
+    let result = style::SetInlineCSSText(
+        text,
+        declaration.standard_mode,
+        declaration.context.as_ref(),
+    );
+    InlineStyleChanged(document, receiver, index, result)
 }
 
 /// AbstractPropertySetCSSStyleDeclaration::SetPropertyInternal on the
@@ -258,13 +347,11 @@ pub fn SetPropertyInternal(
     cssom_document: Option<&CSSOMDocument>,
     cssom_world: &CSSOMWorldSlot,
 ) -> Option<DOMMutation> {
-    let node = document.Node(index);
-    let inline_style = node.InlineStyle();
-    let standard_mode = node.Namespace() == DOMNamespace::kHTML
-        && document.GetCompatibilityMode() != dom::persistent_document::CompatibilityMode::kQuirks;
-    let cssom_context = cssom_document.map(|(source, policy)| {
-        source.CSSOMContextForElement(document, index, policy.Get(), cssom_world.borrow().clone())
-    });
+    let InlineDeclaration {
+        style: inline_style,
+        standard_mode,
+        context: cssom_context,
+    } = InlineDeclarationOf(document, index, cssom_document, cssom_world);
     let result = match property {
         InlineStyleProperty::Resolved(CSSNamedProperty { id: Some(id), .. })
             if priority.is_empty() =>
@@ -306,7 +393,18 @@ pub fn SetPropertyInternal(
             }
         }
     };
-    let result = result?;
+    InlineStyleChanged(document, receiver, index, result?)
+}
+
+/// InlineCSSStyleDeclaration::DidMutate -> Element::InlineStyleChanged
+/// (inline_css_style_declaration.cc): the one DOM mutation a CSSOM write
+/// reports, or `None` when there is nothing to report.
+fn InlineStyleChanged(
+    document: &Document,
+    receiver: HostObjectId,
+    index: usize,
+    result: style::CSSInlineDeclarationMutation,
+) -> Option<DOMMutation> {
     let (mutation_type, inline_style_independent, inline_style) = match result {
         // DOM retains the declaration itself and serializes the style
         // attribute lazily (Element::SynchronizeStyleAttribute on read);
@@ -333,4 +431,157 @@ pub fn SetPropertyInternal(
         inline_style,
         ..Default::default()
     })
+}
+
+/// The element's InlineCSSStyleDeclaration
+/// (core/css/inline_css_style_declaration.cc over
+/// abstract_property_set_css_style_declaration.cc) behind the generated
+/// `CSSStyleDeclarationImpl` (idl/css_style_declaration.idl).
+///
+/// Each member borrows the live document itself. A writer records the one
+/// `DOMMutation` InlineStyleChanged reports; `bindings::Dispatch` returns it
+/// for the facade to emit after the call, as `SetInlineStyleDeclaration`
+/// does for the interceptor path.
+pub struct InlineStyleDeclarationBinding<'s, 'a> {
+    services: &'s CSSBindingServices<'a>,
+    element: usize,
+    receiver: HostObjectId,
+    /// The mutation a setter or method asked for.
+    pub(crate) mutation: Option<DOMMutation>,
+}
+
+impl<'s, 'a> InlineStyleDeclarationBinding<'s, 'a> {
+    /// `element` is the arena index of the element whose wrapper id is
+    /// `receiver`.
+    pub fn new(services: &'s CSSBindingServices<'a>, element: usize, receiver: HostObjectId) -> Self {
+        Self {
+            services,
+            element,
+            receiver,
+            mutation: None,
+        }
+    }
+
+    fn Value(&self, property: &str) -> String {
+        let owner = self.services.document_owner.borrow();
+        GetPropertyValue(
+            owner.GetDocument(),
+            self.element,
+            property,
+            self.services.cssom_document,
+            self.services.cssom_world,
+        )
+    }
+
+    fn Write(&mut self, property: &str, value: &str, priority: &str) {
+        let owner = self.services.document_owner.borrow();
+        self.mutation = SetPropertyInternal(
+            owner.GetDocument(),
+            self.receiver,
+            self.element,
+            InlineStyleProperty::Name(property),
+            value,
+            priority,
+            self.services.cssom_document,
+            self.services.cssom_world,
+        );
+    }
+
+    /// CSSPropertyValueSet::PropertyAt names, one per declared longhand.
+    fn PropertyNames(&self) -> Vec<String> {
+        let owner = self.services.document_owner.borrow();
+        let inline_style = owner.GetDocument().Node(self.element).InlineStyle();
+        style::ParseCSSDeclarationList(inline_style.SourceText())
+            .into_iter()
+            .map(|declaration| declaration.property)
+            .collect()
+    }
+}
+
+impl CSSStyleDeclarationImpl for InlineStyleDeclarationBinding<'_, '_> {
+    // AbstractPropertySetCSSStyleDeclaration::cssText: PropertySet().AsText().
+    fn cssText(&self) -> IDLResult<DOMString> {
+        let owner = self.services.document_owner.borrow();
+        Ok(DOMString::Text(CSSText(
+            owner.GetDocument(),
+            self.element,
+            self.services.cssom_document,
+            self.services.cssom_world,
+        )))
+    }
+    // AbstractPropertySetCSSStyleDeclaration::setCSSText; the attribute
+    // then reads back as the serializer's text ("height: 5px;").
+    fn setCssText(&mut self, value: DOMString) -> IDLResult<()> {
+        let owner = self.services.document_owner.borrow();
+        self.mutation = SetCSSText(
+            owner.GetDocument(),
+            self.receiver,
+            self.element,
+            &value.ToText(),
+            self.services.cssom_document,
+            self.services.cssom_world,
+        );
+        Ok(())
+    }
+    // AbstractPropertySetCSSStyleDeclaration::length: PropertyCount().
+    fn length(&self) -> IDLResult<u32> {
+        Ok(self.PropertyNames().len() as u32)
+    }
+    // AbstractPropertySetCSSStyleDeclaration::item: "" past the end.
+    fn item(&mut self, index: u32) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(
+            self.PropertyNames()
+                .into_iter()
+                .nth(index as usize)
+                .unwrap_or_default(),
+        ))
+    }
+    fn getPropertyValue(&mut self, property: DOMString) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Value(&property.ToText())))
+    }
+    fn getPropertyPriority(&mut self, property: DOMString) -> IDLResult<DOMString> {
+        let owner = self.services.document_owner.borrow();
+        Ok(DOMString::Text(
+            GetPropertyPriority(
+                owner.GetDocument(),
+                self.element,
+                &property.ToText(),
+                self.services.cssom_document,
+                self.services.cssom_world,
+            )
+            .into(),
+        ))
+    }
+    // AbstractPropertySetCSSStyleDeclaration::setProperty: an unknown
+    // property or a priority other than "" / "important" is ignored
+    // (SetInlineCSSDeclaration answers None for both).
+    fn setProperty(
+        &mut self,
+        property: DOMString,
+        value: DOMString,
+        priority: DOMString,
+    ) -> IDLResult<()> {
+        self.Write(&property.ToText(), &value.ToText(), &priority.ToText());
+        Ok(())
+    }
+    // AbstractPropertySetCSSStyleDeclaration::removeProperty: the old value,
+    // then the declaration is removed (an empty value removes it).
+    fn removeProperty(&mut self, property: DOMString) -> IDLResult<DOMString> {
+        let property = property.ToText();
+        let old = self.Value(&property);
+        self.Write(&property, "", "");
+        Ok(DOMString::Text(old))
+    }
+    // InlineCSSStyleDeclaration::parentRule() is null.
+    fn parentRule(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(None)
+    }
+    // cssFloat: the 'float' property under a non-keyword name.
+    fn cssFloat(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Value("float")))
+    }
+    fn setCssFloat(&mut self, value: DOMString) -> IDLResult<()> {
+        self.Write("float", &value.ToText(), "");
+        Ok(())
+    }
 }

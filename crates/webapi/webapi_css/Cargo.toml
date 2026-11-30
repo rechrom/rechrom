@@ -21,3 +21,9 @@ style = { path = "../../style/style" }
 css_parser = { path = "../../css_parser", features = ["tokenizer", "color_parser"] }
 foundation = { path = "../../foundation" }
 browser_tracing = { path = "../../tracing" }
+
+# idl/ holds Chromium's pinned .idl files (third_party/blink/renderer/core/css
+# at 6c1d401f); build.rs generates their Impl traits, dispatch functions and
+# registration entries into OUT_DIR.
+[build-dependencies]
+webidl_codegen = { path = "../webidl_codegen" }

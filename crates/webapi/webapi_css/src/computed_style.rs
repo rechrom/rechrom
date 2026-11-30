@@ -9,9 +9,13 @@
 use std::cell::RefCell;
 
 use dom::DOM;
-use javascript::javascript_runtime::{HostObjectId, HostResult, HostValue};
+use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostResult, HostValue};
 use webapi_bindings::host_result::value as host_value;
+use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 use webapi_bindings::idl_conversion::dom_number_string;
+
+use crate::bindings::CSSBindingServices;
+use crate::idl::CSSStyleDeclarationImpl;
 
 use crate::doors::{ReadUsedMetric, UpdateStyleForNode};
 
@@ -359,4 +363,98 @@ pub fn GetPropertyValue(
         _ => String::new(),
     };
     Some(host_value(HostValue::String(value)))
+}
+
+/// CSSComputedStyleDeclaration (core/css/css_computed_style_declaration.cc)
+/// behind the generated `CSSStyleDeclarationImpl`: reads run the lifecycle
+/// doors through [`GetPropertyValue`]; every writer throws
+/// NoModificationAllowedError.
+pub struct ComputedStyleDeclarationBinding<'s, 'a> {
+    services: &'s CSSBindingServices<'a>,
+    element: usize,
+    receiver: HostObjectId,
+}
+
+impl<'s, 'a> ComputedStyleDeclarationBinding<'s, 'a> {
+    pub fn new(services: &'s CSSBindingServices<'a>, element: usize, receiver: HostObjectId) -> Self {
+        Self {
+            services,
+            element,
+            receiver,
+        }
+    }
+
+    fn Value(&self, property: &str) -> String {
+        let mut doors = self.services.doors.borrow_mut();
+        let doors = &mut *doors;
+        match GetPropertyValue(
+            self.services.document_owner,
+            self.receiver,
+            self.element,
+            property,
+            doors.update_style.as_deref_mut(),
+            doors.read_metric.as_deref_mut(),
+        )
+        .map(|result| result.value)
+        {
+            Some(HostValue::String(value)) => value,
+            _ => String::new(),
+        }
+    }
+}
+
+// css_computed_style_declaration.cc: the read-only CSSOM errors.
+fn ReadOnly(property: &str) -> IDLException {
+    IDLException::DOM(
+        "NoModificationAllowedError",
+        format!("These styles are computed, and therefore the '{property}' property is read-only."),
+    )
+}
+
+impl CSSStyleDeclarationImpl for ComputedStyleDeclarationBinding<'_, '_> {
+    // CSSComputedStyleDeclaration::cssText(): the empty string.
+    fn cssText(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(String::new()))
+    }
+    fn setCssText(&mut self, _value: DOMString) -> IDLResult<()> {
+        Err(IDLException::DOM(
+            "NoModificationAllowedError",
+            "These styles are computed, and therefore read-only.",
+        ))
+    }
+    // CSSComputedStyleDeclaration::length() / item() enumerate the
+    // computable properties; that table is not projected here yet.
+    fn length(&self) -> IDLResult<u32> {
+        Err(IDLException::NotImplemented)
+    }
+    fn item(&mut self, _index: u32) -> IDLResult<DOMString> {
+        Err(IDLException::NotImplemented)
+    }
+    fn getPropertyValue(&mut self, property: DOMString) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Value(&property.ToText())))
+    }
+    // CSSComputedStyleDeclaration::getPropertyPriority(): always "".
+    fn getPropertyPriority(&mut self, _property: DOMString) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(String::new()))
+    }
+    fn setProperty(
+        &mut self,
+        property: DOMString,
+        _value: DOMString,
+        _priority: DOMString,
+    ) -> IDLResult<()> {
+        Err(ReadOnly(&property.ToText()))
+    }
+    fn removeProperty(&mut self, property: DOMString) -> IDLResult<DOMString> {
+        Err(ReadOnly(&property.ToText()))
+    }
+    fn parentRule(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(None)
+    }
+    fn cssFloat(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Value("float")))
+    }
+    fn setCssFloat(&mut self, _value: DOMString) -> IDLResult<()> {
+        Err(ReadOnly("float"))
+    }
 }

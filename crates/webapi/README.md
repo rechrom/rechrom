@@ -263,6 +263,19 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   CSSStyleDeclaration wrapper creation (`__cssStyleDeclarationCreate`) and
   the CSSOM world value, and the DOM mutation emitter. matchMedia /
   MediaQueryList stays in `webapi_window::viewport`.
+  Wave B1 (prepared, not yet routed): `idl/` holds Chromium's
+  css_style_declaration, css_style_sheet (+ css_style_sheet_init),
+  style_sheet, css_rule, css_rule_list and font_face_set .idl files
+  (unnamed CSSStyleDeclaration specials, FontFaceSet's setlike and
+  EventHandler attributes commented out; css.idl waits for namespace
+  support in the generator). `bindings` maps a `CSSReceiver` (inline or
+  computed declaration, sheet, rule list, rule, FontFaceSet, the
+  CSSStyleSheet constructor) to the generated dispatch, with the facade's
+  `CSSWrappers` for returned CSSOM objects and the doors lent as
+  `CSSDoors`. The inline cssText getter/setter are
+  AbstractPropertySetCSSStyleDeclaration's (`style::GetInlineCSSText` /
+  `SetInlineCSSText`), so the style attribute reads back as
+  StylePropertySerializer::AsText ("height: 5px;").
 
 ### What the facade still holds
 
