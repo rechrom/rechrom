@@ -555,15 +555,10 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
     > {
         self.CreateDropFragment(data, caret, move_selection)
     }
-    fn BeginDragAndDropCommandGroup(&self) {
-        self.BeginDragAndDropCommandGroup()
-    }
-    fn DeleteSelectionAfterDraggingWithEvents(
+    fn EditingDispatch(
         &self,
-        caret: &interaction_default::core::page::drag_controller::DragCaret,
-        smart: bool,
-    ) -> Result<bool, &'static str> {
-        self.DeleteSelectionAfterDraggingWithEvents(caret, smart)
+    ) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch {
+        self.source.pointer.dispatcher
     }
     fn Selection(
         &self,
@@ -571,16 +566,6 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
         crate::core::input::event_handler::LocalFrameDOMDispatch::Selection(
             self.source.pointer.dispatcher,
         )
-    }
-    fn ReplaceSelectionAfterDraggingWithEvents(
-        &self,
-        target: &EventTargetRef,
-        data: &interaction_default::core::page::drag_data::DragData,
-        fragment: &dyn interaction_default::core::page::drag_controller::DragFragment,
-        smart: bool,
-        plain: bool,
-    ) -> Result<bool, &'static str> {
-        self.ReplaceSelectionAfterDraggingWithEvents(target, data, fragment, smart, plain)
     }
     fn RootEditableElement(&self) -> Option<EventTargetRef> {
         self.RootEditableElement()

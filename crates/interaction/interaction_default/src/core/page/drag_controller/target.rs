@@ -73,29 +73,115 @@ pub trait DragTargetContext {
         caret: &DragCaret,
         move_selection: bool,
     ) -> Result<Option<(Rc<dyn DragFragment>, bool)>, &'static str>;
-    fn BeginDragAndDropCommandGroup(&self);
-    fn DeleteSelectionAfterDraggingWithEvents(
-        &self,
-        caret: &DragCaret,
-        smart: bool,
-    ) -> Result<bool, &'static str>;
+    /// The drop frame's editing owners (inner_frame->GetEditor(),
+    /// GetInputMethodController() and its event dispatch), which run the
+    /// drop's DeleteSelectionCommand / ReplaceSelectionCommand.
+    fn EditingDispatch(&self) -> &dyn EditingEventDispatch;
     /// inner_frame->Selection(): the drop frame's FrameSelection.
     fn Selection(
         &self,
     ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection>;
-    fn ReplaceSelectionAfterDraggingWithEvents(
-        &self,
-        target: &EventTargetRef,
-        data: &DragData,
-        fragment: &dyn DragFragment,
-        smart: bool,
-        plain_text: bool,
-    ) -> Result<bool, &'static str>;
     fn RootEditableElement(&self) -> Option<EventTargetRef>;
     fn UpdateDragStateAfterEdit(&self, root: Option<&EventTargetRef>);
     fn AcceptsLoadDrops(&self) -> bool;
     fn LoadDroppedURL(&self, url: &str, foreground: bool);
 }
+use interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch;
+use interaction_editing::core::editing::ime::local_input_method_controller;
+use interaction_event_dispatch::core::dom::events::event::{EventInterface, EventRef};
+use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
+use interaction_event_dispatch::core::events::input_event::{
+    EventIsComposing, InputEvent, InputType,
+};
+
+/// The drop frame's IME has an active EditContext, which takes the drop's
+/// insertion (drag_controller.cc, both AfterDraggingWithEvents helpers).
+fn HasActiveEditContext(editing: &dyn EditingEventDispatch) -> bool {
+    editing
+        .InputMethodState()
+        .as_ref()
+        .is_some_and(|state| state.GetActiveEditContext().is_some())
+}
+
+// Source: drag_controller.cc DeleteSelectionAfterDraggingWithEvents:
+// beforeinput (deleteByDrag) at the selection's editable target, then the
+// drag's DeleteSelectionCommand unless the drop frame went away or an
+// EditContext is active.
+fn DeleteSelectionAfterDraggingWithEvents(
+    editing: &dyn EditingEventDispatch,
+    smart: bool,
+) -> Result<bool, &'static str> {
+    let Some(target) = local_input_method_controller::PasteEventTarget(editing, false) else {
+        return Ok(true);
+    };
+    let allowed = editing.DispatchBeforeInputEvent(&target, InputType::kDeleteByDrag, &[], false)
+        == DispatchEventResult::kNotCanceled;
+    // `DispatchBeforeInputEditorCommand` may have destroyed the frame.
+    if !editing.FrameSelection().IsAvailable() {
+        return Ok(false);
+    }
+    if HasActiveEditContext(editing) {
+        return Ok(true);
+    }
+    if allowed {
+        local_input_method_controller::DeleteDraggedSelection(editing, smart)?;
+    }
+    Ok(true)
+}
+
+// Source: drag_controller.cc ReplaceSelectionAfterDraggingWithEvents:
+// beforeinput (insertFromDrop, with the drop's DataTransfer) at the drop
+// target, then ReplaceSelectionCommand (kSelectReplacement,
+// kPreventNesting, smart replace, match style for plain text).
+fn ReplaceSelectionAfterDraggingWithEvents(
+    editing: &dyn EditingEventDispatch,
+    target: &EventTargetRef,
+    data: &DragData,
+    fragment: &dyn DragFragment,
+    smart: bool,
+    plain: bool,
+) -> Result<bool, &'static str> {
+    let connected = editing
+        .KeyboardTargets()
+        .ReadNode(target, |d, index| d.IsConnectedToDocument(index))
+        .unwrap_or(false);
+    if !connected {
+        return Ok(true);
+    }
+    let transfer = DataTransfer::CreateDragTarget(
+        data.data.clone(),
+        DataTransferAccessPolicy::Readable,
+        data.source_operations,
+    );
+    let mut event = InputEvent::CreateBeforeInputWithDataTransfer(
+        InputType::kInsertFromDrop,
+        Some(transfer.clone()),
+        EventIsComposing::kNotComposing,
+        None,
+        editing.EventClock(),
+    );
+    event.BaseEventMut().SetTrusted(true);
+    let insert =
+        editing.DispatchEvent(target, EventRef::new(event)) == DispatchEventResult::kNotCanceled;
+    // `DispatchBeforeInputEditorCommand` may have destroyed the frame.
+    if !editing.FrameSelection().IsAvailable() {
+        return Ok(false);
+    }
+    if HasActiveEditContext(editing) {
+        return Ok(true);
+    }
+    if insert {
+        let fragment = fragment
+            .AsAny()
+            .downcast_ref::<interaction_editing::core::editing::serializers::selection_markup::RetainedFragment>()
+            .ok_or("DragData fragment owner mismatch")?;
+        local_input_method_controller::ApplyDragReplacement(
+            editing, fragment, smart, plain, transfer,
+        )?;
+    }
+    Ok(true)
+}
+
 struct TargetTransfer(Rc<DataTransfer>);
 impl Drop for TargetTransfer {
     fn drop(&mut self) {
@@ -202,20 +288,22 @@ impl DragController {
             return Ok(false);
         };
         let root = context.RootEditableElement();
-        context.BeginDragAndDropCommandGroup();
+        let editing = context.EditingDispatch();
+        // inner_frame->GetEditor().SetLastEditCommand(DragAndDropCommand)
+        // (drag_controller.cc ConcludeEditDrag).
+        local_input_method_controller::BeginDragCommandGroup(editing);
         let smart_delete = context.SmartInsertDeleteEnabled();
         let smart_insert = if move_selection {
             smart_delete && context.SelectionFacts().word_granularity && data.CanSmartReplace()
         } else {
             !plain && data.CanSmartReplace()
         };
-        if move_selection
-            && !context.DeleteSelectionAfterDraggingWithEvents(caret.as_ref(), smart_delete)?
-        {
+        if move_selection && !DeleteSelectionAfterDraggingWithEvents(editing, smart_delete)? {
             return Ok(false);
         }
         if caret.SetFrameSelection(&context.Selection()) {
-            if !context.ReplaceSelectionAfterDraggingWithEvents(
+            if !ReplaceSelectionAfterDraggingWithEvents(
+                editing,
                 &element,
                 data,
                 fragment.as_ref(),

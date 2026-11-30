@@ -11,10 +11,7 @@ use interaction_default::core::page::{
 };
 use interaction_event_dispatch::core::{
     dom::events::event::EventInterface,
-    events::{
-        input_event::{EventIsComposing, InputEvent as NativeInputEvent, InputType},
-        text_event::{TextEvent, TextEventInputType},
-    },
+    events::text_event::{TextEvent, TextEventInputType},
 };
 use layout::editing::DOMSelection;
 impl PageDragTarget<'_, '_, '_, '_> {
@@ -280,100 +277,6 @@ impl PageDragTarget<'_, '_, '_, '_> {
         )
         .map_err(|_| "DragData text fragment")?;
         Ok(Some((Rc::new(fragment), true)))
-    }
-    pub(crate) fn BeginDragAndDropCommandGroup(&self) {
-        crate::editing_unit::input_method_controller::BeginDragCommandGroup(
-            self.source.pointer.dispatcher,
-        );
-    }
-    pub(crate) fn DeleteSelectionAfterDraggingWithEvents(
-        &self,
-        _caret: &DragCaret,
-        smart: bool,
-    ) -> Result<bool, &'static str> {
-        let p = self.source.pointer;
-        let frame = &p.dispatcher.frame_selection;
-        let Some(target) =
-            crate::editing_unit::input_method_controller::PasteEventTarget(p.dispatcher, false)
-        else {
-            return Ok(true);
-        };
-        let allowed =
-            p.dispatcher
-                .CompositionBeforeInput(&target, InputType::kDeleteByDrag, &[], false)
-                == NativeDispatchEventResult::kNotCanceled;
-        if !frame.IsAvailable() {
-            return Ok(false);
-        }
-        if p.dispatcher
-            .InputMethodState()
-            .as_ref()
-            .is_some_and(|s| s.GetActiveEditContext().is_some())
-        {
-            return Ok(true);
-        }
-        if allowed {
-            crate::editing_unit::input_method_controller::DeleteDraggedSelection(
-                p.dispatcher,
-                smart,
-            )?;
-        }
-        Ok(true)
-    }
-    pub(crate) fn ReplaceSelectionAfterDraggingWithEvents(
-        &self,
-        target: &EventTargetRef,
-        data: &DragData,
-        fragment: &dyn DragFragment,
-        smart: bool,
-        plain: bool,
-    ) -> Result<bool, &'static str> {
-        let p = self.source.pointer;
-        let frame = &p.dispatcher.frame_selection;
-        let connected = p.dispatcher.targets.NodeId(target).is_some_and(|id| {
-            let owner = p.dispatcher.document.borrow();
-            let d = owner.GetDocument();
-            d.FindNodeById(id)
-                .is_some_and(|node| d.IsConnectedToDocument(node))
-        });
-        if !connected {
-            return Ok(true);
-        }
-        let transfer=DataTransfer::CreateDragTarget(data.data.clone(),interaction_event_dispatch::core::clipboard::data_transfer::DataTransferAccessPolicy::Readable,data.source_operations);
-        let mut event = NativeInputEvent::CreateBeforeInputWithDataTransfer(
-            InputType::kInsertFromDrop,
-            Some(transfer.clone()),
-            EventIsComposing::kNotComposing,
-            None,
-            p.dispatcher.units.event_dispatch.clock.as_ref(),
-        );
-        event.BaseEventMut().SetTrusted(true);
-        let insert = p.DispatchCanonical(target, EventRef::new(event))
-            == NativeDispatchEventResult::kNotCanceled;
-        if !frame.IsAvailable() {
-            return Ok(false);
-        }
-        if p.dispatcher
-            .InputMethodState()
-            .as_ref()
-            .is_some_and(|s| s.GetActiveEditContext().is_some())
-        {
-            return Ok(true);
-        }
-        if insert {
-            let fragment = fragment
-                .AsAny()
-                .downcast_ref::<interaction_editing::core::editing::serializers::selection_markup::RetainedFragment>()
-                .ok_or("DragData fragment owner mismatch")?;
-            crate::editing_unit::input_method_controller::ApplyDragReplacement(
-                p.dispatcher,
-                fragment,
-                smart,
-                plain,
-                transfer,
-            )?;
-        }
-        Ok(true)
     }
     pub(crate) fn RootEditableElement(&self) -> Option<EventTargetRef> {
         self.source
