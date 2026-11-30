@@ -6,17 +6,25 @@
 //! keeps the host-call dispatch entry points and calls into this package;
 //! the Page callbacks it needs are the typed doors in `doors`.
 //!
+//! Interfaces whose Chromium `.idl` is in `idl/` are generated (`idl`, by
+//! build.rs through `webidl_codegen`); their native implementations
+//! (`character_data`) implement the generated `<Name>Impl` traits and
+//! `bindings` routes the facade's host calls to them.
+//!
 //! Dependencies: `webapi_bindings`, `javascript`, `dom` and value roots
 //! only; never `webapi` or another `webapi_*` area (crates/webapi/README.md,
 //! `tools/crate_ladder`).
 #![allow(non_snake_case)]
 
+pub mod bindings;
+pub mod character_data;
 pub mod collections;
 pub mod document;
 pub mod dom_exception;
 pub mod doors;
 pub mod element;
 pub mod geometry;
+pub mod idl;
 pub mod mutation_observers;
 pub mod node;
 pub mod operations;

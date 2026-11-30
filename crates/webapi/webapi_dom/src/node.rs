@@ -127,7 +127,6 @@ pub fn GetNodeAttribute(
             value(HostValue::Null(JavaScriptNull))
         }
         "textContent" => value(HostValue::String(TextContent(document, index))),
-        "data" if IsCharacterData(node.Type()) => value(HostValue::String(node.Data().into())),
         "target" if node.Type() == DOMNodeType::kProcessingInstruction => {
             value(HostValue::String(node.Name().into()))
         }

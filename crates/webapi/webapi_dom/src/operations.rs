@@ -142,7 +142,8 @@ pub fn CallNodeOperation(
 }
 
 /// The Node / CharacterData / Element string setters this area owns
-/// (textContent, data, nodeValue, innerHTML, id, className). `None` leaves
+/// (textContent, nodeValue, innerHTML, id, className; CharacterData.data is
+/// the generated `character_data` binding). `None` leaves
 /// `member` to the facade (HTML control and option setters).
 // cpp: webapi/dom_bindings.cc:499-555
 pub fn SetNodeAttribute(
@@ -154,7 +155,7 @@ pub fn SetNodeAttribute(
 ) -> Option<DOMOperation> {
     if !matches!(
         member,
-        "textContent" | "data" | "nodeValue" | "innerHTML" | "id" | "className"
+        "textContent" | "nodeValue" | "innerHTML" | "id" | "className"
     ) {
         return None;
     }
@@ -163,7 +164,7 @@ pub fn SetNodeAttribute(
         return Some(type_error(&format!("{member} requires a string-convertible value")).into());
     };
     let mutation_type = match member {
-        "textContent" | "data" | "nodeValue" => {
+        "textContent" | "nodeValue" => {
             if matches!(
                 node.Type(),
                 DOMNodeType::kDocument | DOMNodeType::kDocumentType

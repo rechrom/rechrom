@@ -13,6 +13,7 @@ use javascript::javascript_runtime::{
     JavaScriptHostBindings, JavaScriptHostObjectNamespace, JavaScriptHostRuntime, JavaScriptNull,
     JavaScriptRealm, JavaScriptValue, WeakJavaScriptHostObjectNamespace, WeakJavaScriptRealm,
 };
+use webapi_bindings::idl::{IDLInterfaceEntry, IDLOperation, IDLRegistry};
 use webapi_bindings::idl_conversion::dom_string_argument;
 
 mod attributes;
@@ -785,6 +786,17 @@ impl DOMJavaScriptBindings {
         if is_method(node.Type(), member) {
             return self.method(receiver, member);
         }
+        // Attributes of the generated WebIDL interfaces (webidl_codegen).
+        if let Some(operation) =
+            DispatchGeneratedMember(document, index, receiver, IDLOperation::Get, member, &[])
+        {
+            match operation {
+                webapi_dom::operations::DOMOperation::Done(result) => return result,
+                webapi_dom::operations::DOMOperation::Mutate { .. } => {
+                    unreachable!("a generated getter mutated the document")
+                }
+            }
+        }
         // cpp: webapi/dom_bindings.cc:360-388
         // activeElement and currentScript read frame/binding state; the
         // other Document attributes live in `webapi_dom::document`.
@@ -920,13 +932,25 @@ impl DOMJavaScriptBindings {
                 Err(error) => error,
             };
         }
+        // Setters of the generated WebIDL interfaces (webidl_codegen).
+        if let Some(operation) = DispatchGeneratedMember(
+            owner.GetDocument(),
+            index,
+            receiver,
+            IDLOperation::Set,
+            member,
+            arguments,
+        ) {
+            drop(owner);
+            return webapi_dom::operations::Run(&self.emit_mutation, operation);
+        }
         if !matches!(
             member,
-            "textContent" | "data" | "nodeValue" | "innerHTML" | "value" | "id" | "className"
+            "textContent" | "nodeValue" | "innerHTML" | "value" | "id" | "className"
         ) {
             return Self::unhandled();
         }
-        // textContent / data / nodeValue / innerHTML / id / className: the
+        // textContent / nodeValue / innerHTML / id / className: the
         // DOM area's setters.
         if let Some(operation) = webapi_dom::operations::SetNodeAttribute(
             owner.GetDocument(),
@@ -1459,6 +1483,13 @@ impl DOMJavaScriptBindings {
         let Some(index) = document.FindNodeById(receiver) else {
             return Self::type_error("host object no longer exists");
         };
+        // Operations of the generated WebIDL interfaces (webidl_codegen).
+        if let Some(operation) =
+            DispatchGeneratedMember(document, index, receiver, IDLOperation::Call, member, arguments)
+        {
+            drop(owner);
+            return webapi_dom::operations::Run(&self.emit_mutation, operation);
+        }
         // Node / Element / Document / ShadowRoot setters and methods live in
         // the DOM area; the mutation (if any) goes through the same emitter
         // after the read borrow is released.
@@ -2657,6 +2688,50 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 Self::value(HostValue::JavaScriptValue(value))
             })
     }
+}
+
+/// The realm's WebIDL registry: every area's generated interface entries
+/// (crates/webapi/webidl_codegen; Blink's WrapperTypeInfo table).
+fn GeneratedInterfaces() -> &'static IDLRegistry {
+    static REGISTRY: std::sync::OnceLock<IDLRegistry> = std::sync::OnceLock::new();
+    REGISTRY.get_or_init(|| {
+        let mut registry = IDLRegistry::default();
+        registry.Register(webapi_dom::bindings::INTERFACES);
+        registry
+    })
+}
+
+/// Dispatch `member` of node `index` through the most derived generated
+/// interface that declares it and that the node implements (Blink installs
+/// a member once, on its declaring interface's prototype). `None` leaves
+/// the member to the hand-written dispatch.
+fn DispatchGeneratedMember(
+    document: &dom::Document,
+    index: usize,
+    receiver: HostObjectId,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<webapi_dom::operations::DOMOperation> {
+    let registry = GeneratedInterfaces();
+    let mut selected: Option<&IDLInterfaceEntry> = None;
+    for &entry in registry.Declaring(member) {
+        if !webapi_dom::bindings::Implements(entry.name, document, index) {
+            continue;
+        }
+        if selected.map_or(true, |current| registry.Inherits(entry.name, current.name)) {
+            selected = Some(entry);
+        }
+    }
+    webapi_dom::bindings::Dispatch(
+        selected?.name,
+        document,
+        index,
+        receiver,
+        operation,
+        member,
+        arguments,
+    )
 }
 
 fn is_method(node_type: DOMNodeType, member: &str) -> bool {

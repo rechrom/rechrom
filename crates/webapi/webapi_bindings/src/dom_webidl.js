@@ -747,6 +747,21 @@ for (const member of ['nodeType','nodeName','ownerDocument','parentNode','childN
   nativeAttribute(Node, member);
 for (const member of ['nodeValue','textContent']) nativeAttribute(Node, member, nullableString, {reactions:true});
 nativeAttribute(CharacterData, 'data', nullToEmptyString);
+// Chromium: core/dom/character_data.idl. The host side is the generated
+// CharacterData dispatch (webapi_dom idl/character_data.idl); the wrapper
+// runs the ECMAScript ToNumber of each argument, the dispatch checks the
+// argument count and applies the unsigned long conversion.
+nativeAttribute(CharacterData, 'length');
+Object.defineProperty(CharacterData.prototype, 'substringData', {configurable:true, enumerable:true, writable:true,
+  value: function substringData(offset, count) {
+    requireInterface(this, 'CharacterData');
+    // Too few arguments: the dispatch's count check throws before any
+    // conversion runs.
+    const result = arguments.length < 2 ? invoke(this, 'substringData', ...arguments)
+                                        : invoke(this, 'substringData', +offset, +count);
+    if (result && result.exceptionName) throw new DOMException(result.message, result.exceptionName);
+    return result;
+  }});
 nativeAttribute(ProcessingInstruction, 'target');
 Object.defineProperty(ProcessingInstruction.prototype, 'sheet', {configurable:true, enumerable:true,
   get() { requireInterface(this, 'ProcessingInstruction'); return null; }});
