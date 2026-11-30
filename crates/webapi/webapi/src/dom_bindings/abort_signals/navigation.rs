@@ -339,7 +339,7 @@ impl ScopedEventListenerInvoker for NavigationInvocation<'_, '_> {
         let binding = if selected.target == 0 {
             self.0.owner.current_document_bindings.borrow().upgrade()
         } else {
-            selected.bindings.upgrade()
+            selected.Bindings::<AbortBindings>()
         };
         if let Some(binding) =
             binding.filter(|binding| !std::ptr::eq(binding.as_ref(), self.0.owner))

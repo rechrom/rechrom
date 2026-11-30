@@ -5322,6 +5322,7 @@ dependencies = [
  "style",
  "url",
  "webapi_bindings",
+ "webapi_events",
  "webgl",
  "xhr_transport",
 ]
@@ -5331,6 +5332,16 @@ name = "webapi_bindings"
 version = "0.0.1"
 dependencies = [
  "javascript",
+]
+
+[[package]]
+name = "webapi_events"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction",
+ "javascript",
+ "webapi_bindings",
 ]
 
 [[package]]

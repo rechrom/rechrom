@@ -276,8 +276,12 @@ const ENGINES: &[Engine] = &[
         //
         // crates/webapi/README.md. `webapi_bindings` (Blink bindings/core/v8
         // helpers) names no engine besides `javascript`
-        // (`webapi_bindings_names_no_engine`).
-        internals: &["webapi_bindings"],
+        // (`webapi_bindings_names_no_engine`). Area packages (`webapi_events`:
+        // Blink core/dom/events + core/events bindings) name
+        // `webapi_bindings`, their upstream engine facades from `uses` and
+        // value roots, never the `webapi` facade or another area
+        // (`webapi_areas_name_no_area`).
+        internals: &["webapi_bindings", "webapi_events"],
         uses: &[
             "dom",
             "cssom",
@@ -674,4 +678,24 @@ fn webapi_bindings_names_no_engine() {
         .cloned()
         .collect();
     assert!(engines.is_empty(), "webapi_bindings names engine crates: {engines:?}");
+}
+
+/// WebAPI area packages (`webapi_events`, `webapi_dom`, ...) are vertical
+/// slices by Blink module: each names `webapi_bindings`, never another area
+/// (cross-area wiring happens in the `webapi` facade; crates/webapi/README.md).
+#[test]
+fn webapi_areas_name_no_area() {
+    let graph = graph();
+    let mut violations = Vec::new();
+    for (name, deps) in &graph {
+        if !name.starts_with("webapi_") || name == "webapi_bindings" {
+            continue;
+        }
+        for dep in deps {
+            if dep.starts_with("webapi_") && dep != "webapi_bindings" {
+                violations.push(format!("{name} -> {dep}"));
+            }
+        }
+    }
+    assert!(violations.is_empty(), "WebAPI areas name other areas: {violations:?}");
 }
