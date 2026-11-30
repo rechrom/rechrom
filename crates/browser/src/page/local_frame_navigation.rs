@@ -1121,13 +1121,13 @@ impl ScriptHost for FrameLoaderHost {
             .ApplyMutation(WebApiMutation::SetDocumentReadyState("complete".into()));
         executor.WithRuntimeAndRealm(&mut |runtime, realm| {
             scheduler.DispatchLifecycleEvent(
-                interaction::event::EventType::kReadyStateChange,
+                loader::script_scheduler::LifecycleEventType::kReadyStateChange,
                 runtime,
                 realm,
                 &mut *self.0.client.borrow_mut(),
             );
             scheduler.DispatchLifecycleEvent(
-                interaction::event::EventType::kLoad,
+                loader::script_scheduler::LifecycleEventType::kLoad,
                 runtime,
                 realm,
                 &mut *self.0.client.borrow_mut(),

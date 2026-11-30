@@ -11,7 +11,6 @@ use html::document_parser::DocumentParser;
 use html::html_parser::{HTMLParserStatus, ParserScript};
 use html::html_parser_host::ParserElementPhase;
 use html::{HTMLParserHost, ParserElementEvent};
-use interaction::event::{EventListenerInvocation, EventPhase, EventType};
 use javascript::javascript_runtime::{JavaScriptException, JavaScriptRealm, JavaScriptRuntime};
 use resource::ResourceFetcher;
 use std::cell::RefCell;
@@ -20,7 +19,32 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 use url_loader::{RequestDestination, URLLoader, URLRequest};
-use webapi::dom_bindings::DOMJavaScriptBindings;
+use webapi::dom_bindings::{DOMJavaScriptBindings, EventListenerInvocation, EventPhase};
+
+/// The document lifecycle events the scheduler dispatches, named by Blink's
+/// event_type_names (core/events/event_type_names.json5):
+/// Document::SetReadyState fires readystatechange, Document::FinishedParsing
+/// fires Event::CreateBubble(DOMContentLoaded) (core/dom/document.cc) and
+/// LocalDOMWindow::DispatchLoadEvent fires load
+/// (core/frame/local_dom_window.cc).
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LifecycleEventType {
+    kReadyStateChange,
+    kDOMContentLoaded,
+    kLoad,
+}
+
+impl LifecycleEventType {
+    /// The event_type_names string the bindings' CreateLifecycleEvent takes.
+    pub fn EventTypeName(self) -> &'static str {
+        match self {
+            LifecycleEventType::kReadyStateChange => "readystatechange",
+            LifecycleEventType::kDOMContentLoaded => "DOMContentLoaded",
+            LifecycleEventType::kLoad => "load",
+        }
+    }
+}
 
 pub trait ScriptLoadClient {
     // cpp: browser/browser.cc:1687-1691
@@ -1386,7 +1410,7 @@ impl ScriptScheduler {
     // cpp: browser/browser.cc:1501-1532
     pub fn DispatchLifecycleEvent(
         &mut self,
-        kind: EventType,
+        kind: LifecycleEventType,
         runtime: &mut dyn JavaScriptRuntime,
         realm: &JavaScriptRealm,
         client: &mut dyn ScriptLoadClient,
@@ -1400,7 +1424,7 @@ impl ScriptScheduler {
         let event = self
             .bindings
             .borrow()
-            .CreateLifecycleEvent(interaction::event::EventTypeName(kind));
+            .CreateLifecycleEvent(kind.EventTypeName());
         let bubbles = event.borrow().BaseEvent().bubbles();
         let mut propagation_stopped = false;
         let mut immediate_propagation_stopped = false;
@@ -1434,7 +1458,7 @@ impl ScriptScheduler {
             immediate_propagation_stopped |= result.stop_immediate_propagation;
             (propagation_stopped, immediate_propagation_stopped)
         };
-        if kind == EventType::kLoad {
+        if kind == LifecycleEventType::kLoad {
             let (_, immediate) = dispatch(0, EventPhase::kAtTarget, true, runtime, client);
             if !immediate {
                 dispatch(0, EventPhase::kAtTarget, false, runtime, client);
@@ -1459,7 +1483,7 @@ impl ScriptScheduler {
             client.DidReportScriptError(&error);
         }
         self.ReportHostErrors(client);
-        client.DidDispatchLifecycleEvent(interaction::event::EventTypeName(kind));
+        client.DidDispatchLifecycleEvent(kind.EventTypeName());
     }
     pub fn BeginDocumentLoader(
         &mut self,
@@ -1645,7 +1669,7 @@ impl ScriptScheduler {
             self.bindings
                 .borrow_mut()
                 .SetReadyState("interactive".into());
-            self.DispatchLifecycleEvent(EventType::kReadyStateChange, runtime, realm, client);
+            self.DispatchLifecycleEvent(LifecycleEventType::kReadyStateChange, runtime, realm, client);
             if self.remaining_script_tasks.is_some() {
                 self.ConsumeTaskBudget();
                 self.resources.borrow().resources.RequestWake();
@@ -1743,7 +1767,7 @@ impl ScriptScheduler {
             self.bindings
                 .borrow_mut()
                 .SetReadyState("interactive".into());
-            self.DispatchLifecycleEvent(EventType::kReadyStateChange, runtime, realm, client);
+            self.DispatchLifecycleEvent(LifecycleEventType::kReadyStateChange, runtime, realm, client);
         }
         if !PollParserStyleSheets(&self.resources, &self.document, None, client)? {
             return Ok(false);
@@ -1787,7 +1811,7 @@ impl ScriptScheduler {
         self.document.borrow().GetDocument().SetParsingState(
             dom::document_parser_lifecycle::DocumentParsingState::InDOMContentLoaded,
         );
-        self.DispatchLifecycleEvent(EventType::kDOMContentLoaded, runtime, realm, client);
+        self.DispatchLifecycleEvent(LifecycleEventType::kDOMContentLoaded, runtime, realm, client);
         self.document
             .borrow()
             .GetDocument()
@@ -2482,7 +2506,7 @@ mod tests {
         assert!(client.errors[0].message.contains("listener error"));
         let result=runtime.Evaluate(&realm,"check(JSON.stringify(log)===JSON.stringify(['state-window-capture','interactive','window-capture','document-capture','document-bubble','window-bubble','microtask']),'parse lifecycle order');check(seen.currentTarget===null && seen.eventPhase===0,'end of dispatch')","verify");
         assert!(result.Succeeded(), "{:?}", result.exception);
-        scheduler.DispatchLifecycleEvent(EventType::kLoad, &mut runtime, &realm, &mut client);
+        scheduler.DispatchLifecycleEvent(LifecycleEventType::kLoad, &mut runtime, &realm, &mut client);
         let result = runtime.Evaluate(
             &realm,
             "check(log.slice(-2).join(',')==='load-capture,load-handler','load routing')",

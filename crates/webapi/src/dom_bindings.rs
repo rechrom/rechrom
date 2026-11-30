@@ -32,6 +32,13 @@ mod event_listener_invocation;
 mod event_listeners;
 use event_listeners::{Listener, ListenerTargets};
 use interaction::scroll::core::frame::event_handler_registry::EventHandlerRegistryTargets;
+/// The listener-invocation vocabulary `DOMJavaScriptBindings::DispatchEventListeners`
+/// takes. Script loading runs a document lifecycle step's listeners through
+/// these bindings (Blink: ScriptLoader::DispatchLoadEvent,
+/// Document::FinishedParsing and Document::SetReadyState call
+/// `DispatchEvent(*Event::Create(...))`, core/script/script_loader.cc,
+/// core/dom/document.cc) and names it here, not through the Interaction facade.
+pub use interaction::event::{EventListenerInvocation, EventListenerResult, EventPhase};
 pub use services::{
     CloseWatcherHost, DOMBindingsHost, DOMSelectionHost, DOMWindowViewConverter,
     DOMWindowViewProjector, DocumentFocusState, FrameProperty, FramePropertyGetter,

@@ -4,7 +4,6 @@ use crate::script_scheduler::ScriptLoadClient;
 use document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceLoader};
 use dom::{Document, DOM};
 use html::html_parser::ParserScript;
-use interaction::event::{EventListenerInvocation, EventPhase};
 use javascript::javascript_runtime::{JavaScriptRealm, JavaScriptRuntime};
 use resource::ResourceFetcher;
 use std::{
@@ -14,7 +13,8 @@ use std::{
     rc::Rc,
 };
 use url_loader::{RequestDestination, URLLoader, URLRequest};
-use webapi::{dom_bindings::DOMJavaScriptBindings, window_bindings::WindowJavaScriptBindings};
+use webapi::dom_bindings::{DOMJavaScriptBindings, EventListenerInvocation, EventPhase};
+use webapi::window_bindings::WindowJavaScriptBindings;
 
 // Preparation reserves a script while its resource is still loading. Execution
 // is claimed separately, shared by parser and dynamic queues, before entering

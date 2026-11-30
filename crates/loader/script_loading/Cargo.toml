@@ -10,7 +10,6 @@ cssom = { path = "../../cssom" }
 document_loader = { path = "../document_loader" }
 dom = { path = "../../dom" }
 html = { path = "../../document/html" }
-interaction = { path = "../../interaction/interaction" }
 javascript = { path = "../../javascript" }
 resource = { path = "../resource" }
 style = { path = "../../style/style" }
@@ -19,4 +18,6 @@ url = "2"
 webapi = { path = "../../webapi" }
 
 [dev-dependencies]
+# The focus listener test builds a Blink focus Event directly.
+interaction = { path = "../../interaction/interaction" }
 xhr_transport = { path = "../xhr_transport" }
