@@ -549,6 +549,32 @@ pub fn DictionaryMember<'a>(value: &'a HostValue, name: &str) -> Option<&'a Host
     }
 }
 
+/// A dictionary argument as the generated bootstrap passes it: one host
+/// value per member, in `names` order (Web IDL dictionary member order),
+/// each already converted by the wrapper; `undefined` means "not present".
+/// The values form the Record the generated dictionary reader takes.
+pub fn WireDictionary(slots: &[HostValue], names: &[&str]) -> HostValue {
+    HostValue::Record(
+        names
+            .iter()
+            .zip(slots)
+            .filter(|(_, value)| !matches!(value, HostValue::Undefined(_)))
+            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+            .collect(),
+    )
+}
+
+/// A union with a dictionary member as the generated bootstrap passes it:
+/// `[is_dictionary, value, member slots...]`. The dictionary branch becomes
+/// its Record; any other branch is its converted value.
+pub fn WireUnionDictionary(slots: &[HostValue], names: &[&str]) -> HostValue {
+    match slots.first() {
+        Some(HostValue::Boolean(true)) => WireDictionary(slots.get(2..).unwrap_or(&[]), names),
+        Some(HostValue::Boolean(false)) => slots.get(1).cloned().unwrap_or_default(),
+        _ => HostValue::Undefined(JavaScriptUndefined),
+    }
+}
+
 /// A dictionary value must be undefined, null or an object (Record).
 pub fn CheckDictionary(value: &HostValue, context: &IDLContext) -> IDLResult<()> {
     match value {

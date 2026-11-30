@@ -78,6 +78,37 @@ impl IDLException {
 
 pub type IDLResult<T> = Result<T, IDLException>;
 
+/// An implementation that forwards to a native helper still answering with
+/// a host result: its value, or its TypeError / RangeError / DOMException
+/// record as the IDL exception.
+pub fn FromHostResult(result: HostResult) -> IDLResult<HostValue> {
+    use javascript::javascript_runtime::JavaScriptExceptionKind;
+    if !result.handled {
+        return Err(IDLException::NotImplemented);
+    }
+    if let Some(exception) = result.exception {
+        return Err(match exception.kind {
+            JavaScriptExceptionKind::kRangeError => IDLException::RangeError(exception.message),
+            _ => IDLException::TypeError(exception.message),
+        });
+    }
+    if let HostValue::Record(fields) = &result.value {
+        let field = |name: &str| {
+            fields.iter().find(|(key, _)| key == name).and_then(|(_, value)| match value {
+                HostValue::String(text) => Some(text.clone()),
+                _ => None,
+            })
+        };
+        if let Some(name) = field("exceptionName") {
+            return Err(IDLException::DOMException {
+                name,
+                message: field("message").unwrap_or_default(),
+            });
+        }
+    }
+    Ok(result.value)
+}
+
 /// Turn an implementation's result into the host result. `raises` is the
 /// member's [RaisesException]: a member without it may only decline with
 /// `NotImplemented` (Blink's non-throwing members take no ExceptionState).
@@ -85,8 +116,12 @@ pub fn Finish<T: IntoIDLValue>(result: IDLResult<T>, raises: bool) -> HostResult
     match result {
         Ok(value) => crate::host_result::value(value.IntoIDLValue()),
         Err(error) => {
+            // Conversion failures inside an implementation (an argument of
+            // another area's interface type, a nested dictionary) are the
+            // bindings layer's TypeErrors, which Blink throws for every
+            // member; only DOMExceptions need [RaisesException].
             debug_assert!(
-                raises || matches!(error, IDLException::NotImplemented),
+                raises || !matches!(error, IDLException::DOMException { .. }),
                 "a member without [RaisesException] threw {error:?}"
             );
             error.IntoHostResult()

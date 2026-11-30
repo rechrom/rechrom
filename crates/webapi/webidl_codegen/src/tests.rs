@@ -141,7 +141,7 @@ fn emits_enums_dictionaries_and_containers() {
         "None => ScrollBehavior::Auto",
         "required member top is undefined.",
         "fn scrollTo(&mut self, options: ScrollToOptions) -> R::IDLResult<()>;",
-        "<ScrollToOptions as R::FromIDLValue>::FromIDLValue(&undefined, &ctx)?",
+        "R::WireDictionary(arguments.get(0..).unwrap_or(&[]), &[\"behavior\", \"left\", \"top\"]); <ScrollToOptions as R::FromIDLValue>::FromIDLValue(&record, &ctx)?",
         "fn request(&mut self, callback: R::JavaScriptFunction) -> R::IDLResult<i32>;",
         "fn add(&mut self, tokens: Vec<R::DOMString>) -> R::IDLResult<()>;",
         "for index in 0..arguments.len()",
@@ -172,9 +172,8 @@ fn merges_partials_and_mixins_and_selects_overloads_by_count() {
         "fn ready(&self) -> R::IDLResult<bool>;",
         "fn go(&mut self) -> R::IDLResult<()>;",
         "fn go_1(&mut self, a: i32, b: Option<i32>) -> R::IDLResult<()>;",
-        "let count = arguments.len().min(2);",
-        "if (0..=0).contains(&count) { return Thing_call_go_0(imp, arguments); }",
-        "if (1..=2).contains(&count) { return Thing_call_go_1(imp, arguments); }",
+        "Some(R::HostValue::Number(n)) if *n == 0.0 => Thing_call_go_0(imp, &arguments[1..]),",
+        "Some(R::HostValue::Number(n)) if *n == 1.0 => Thing_call_go_1(imp, &arguments[1..]),",
         "includes: &[\"ChildNode\"],",
         "unresolved_includes: &[],",
         "name: \"remove\", kind: R::IDLMemberKind::Operation { length: 0 }, is_static: false, ce_reactions: true, raises_exception: true",
@@ -196,12 +195,43 @@ fn misplaced_extended_attribute_fails() {
 }
 
 #[test]
-#[should_panic(expected = "type-based overload resolution is not supported yet")]
-fn same_count_overloads_fail() {
-    generate(&[(
-        "bad.idl",
-        "interface A { undefined f(long a); undefined f(DOMString a); };",
-    )]);
+fn resolves_same_count_overloads_by_type_in_javascript() {
+    let sources = [Source {
+        file: "a.idl",
+        text: "interface Node {}; interface A { undefined f(Node a); undefined f(DOMString a); };",
+    }];
+    let js = crate::GenerateJS(&sources, &Options::default());
+    for expected in [
+        "if (count === 1) { if (hasInterface(arguments[0], 'Node')) index = 0; else if (true) index = 1; }",
+        "case 1: {",
+        "invoke(this, 'f', 1, c0)",
+    ] {
+        assert!(js.contains(expected), "missing `{expected}` in:\n{js}");
+    }
+}
+
+#[test]
+fn emits_bootstrap_for_dom_idl() {
+    // The DOM area's copied Chromium files, every member bound: exercises
+    // the parser, the attribute table and both emitters on real IDL.
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../webapi_dom/idl");
+    let mut texts = Vec::new();
+    for entry in std::fs::read_dir(&directory).unwrap() {
+        let path = entry.unwrap().path();
+        texts.push((
+            path.file_name().unwrap().to_string_lossy().into_owned(),
+            std::fs::read_to_string(&path).unwrap(),
+        ));
+    }
+    texts.sort();
+    let sources: Vec<Source<'_>> = texts.iter().map(|(file, text)| Source { file, text }).collect();
+    let rust = Generate(&sources, &Options::default());
+    let js = crate::GenerateJS(&sources, &Options::default());
+    if let Ok(dump) = std::env::var("WEBIDL_DUMP") {
+        std::fs::write(format!("{dump}/webidl.rs"), &rust).unwrap();
+        std::fs::write(format!("{dump}/webidl.js"), &js).unwrap();
+    }
+    assert!(js.contains("class Node extends EventTarget"));
 }
 
 #[test]

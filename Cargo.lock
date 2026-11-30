@@ -5377,6 +5377,7 @@ dependencies = [
  "javascript",
  "style",
  "webapi_bindings",
+ "webidl_codegen",
 ]
 
 [[package]]
@@ -5399,6 +5400,7 @@ dependencies = [
  "interaction",
  "javascript",
  "webapi_bindings",
+ "webidl_codegen",
 ]
 
 [[package]]

@@ -73,6 +73,9 @@ pub enum IdlType {
     Nullable(Box<IdlType>),
     /// An interface, enum, dictionary, callback or typedef name.
     Named(String),
+    /// A union member type with extended attributes written on it
+    /// (`(TrustedHTML or [LegacyNullToEmptyString] DOMString)`).
+    Annotated(Box<IdlType>, Vec<ExtAttr>),
 }
 
 impl IdlType {
@@ -107,6 +110,7 @@ impl IdlType {
             ),
             Self::Nullable(inner) => format!("{}?", inner.Display()),
             Self::Named(name) => name.clone(),
+            Self::Annotated(inner, _) => inner.Display(),
         }
     }
 }
@@ -283,7 +287,11 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
     let mut partial_dictionaries = Vec::new();
     let mut includes = Vec::new();
     for source in sources {
-        let definitions = match weedle::parse(source.text) {
+        // Blink's IDL still spells some return types `void`, which its
+        // parser reads as `undefined` (web_idl/idl_type.py); weedle2 accepts
+        // only `undefined`.
+        let text = NormalizeVoid(source.text);
+        let definitions = match weedle::parse(&text) {
             Ok(definitions) => definitions,
             Err(error) => panic!("webidl_codegen: {}: WebIDL parse error: {error:?}", source.file),
         };
@@ -429,6 +437,27 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
         CheckDuplicateMembers(interface);
     }
     model
+}
+
+/// Replace the identifier `void` with `undefined`.
+fn NormalizeVoid(text: &str) -> String {
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    let mut i = 0;
+    while let Some(found) = text[i..].find("void") {
+        let at = i + found;
+        let end = at + 4;
+        if (at == 0 || !word(bytes[at - 1])) && bytes.get(end).is_none_or(|&b| !word(b)) {
+            out.push_str(&text[last..at]);
+            out.push_str("undefined");
+            last = end;
+        }
+        i = end;
+    }
+    out.push_str(&text[last..]);
+    out
 }
 
 fn CheckDuplicateMembers(interface: &Interface) {
@@ -813,8 +842,13 @@ fn UnionMembers(members: &[UnionMemberType<'_>], file: &str, owner: &str) -> Vec
         .iter()
         .map(|member| match member {
             UnionMemberType::Single(single) => {
-                Ext(&single.attributes, Position::Type, file, owner);
-                NonAnyOf(&single.type_, file, owner)
+                let ext = Ext(&single.attributes, Position::Type, file, owner);
+                let ty = NonAnyOf(&single.type_, file, owner);
+                if ext.is_empty() {
+                    ty
+                } else {
+                    IdlType::Annotated(Box::new(ty), ext)
+                }
             }
             UnionMemberType::Union(inner) => Nullable(
                 IdlType::Union(UnionMembers(&inner.type_.body.list, file, owner)),
