@@ -778,11 +778,12 @@ impl DOMJavaScriptBindings {
                 || (member == "namedItem"
                     && collection.kind != "snapshot"
                     && collection.kind != "childNodes"
-                    && collection.kind != "labels")
+                    && collection.kind != "labels"
+                    && collection.kind != "getElementsByName")
             {
                 let class = if matches!(
                     collection.kind.as_str(),
-                    "snapshot" | "childNodes" | "labels"
+                    "snapshot" | "childNodes" | "labels" | "getElementsByName"
                 ) {
                     "NodeList"
                 } else {
@@ -869,6 +870,18 @@ impl DOMJavaScriptBindings {
         // cpp: webapi/dom_bindings.cc:384-385
         if matches!(member, "childNodes" | "children") {
             return Self::value(HostValue::Object(self.collection(receiver, member, "")));
+        }
+        // The generated Document's HTMLCollection attributes (document.idl,
+        // [SameObject]: one live collection per kind; plugins is
+        // ImplementedAs=embeds).
+        if node.Type() == DOMNodeType::kDocument
+            && matches!(
+                member,
+                "images" | "embeds" | "plugins" | "links" | "forms" | "scripts" | "anchors"
+            )
+        {
+            let kind = if member == "plugins" { "embeds" } else { member };
+            return Self::value(HostValue::Object(self.collection(receiver, kind, "")));
         }
         if member == "options" && node.IsHTMLElement("select") {
             return Self::value(HostValue::Object(self.collection(receiver, "options", "")));
@@ -1284,7 +1297,7 @@ impl DOMJavaScriptBindings {
                             "HTMLOptionsCollection"
                         } else if matches!(
                             collection.kind.as_str(),
-                            "snapshot" | "childNodes" | "labels"
+                            "snapshot" | "childNodes" | "labels" | "getElementsByName"
                         ) {
                             "NodeList"
                         } else {
@@ -1487,7 +1500,10 @@ impl DOMJavaScriptBindings {
             };
         }
         // cpp: webapi/dom_bindings.cc:816-823
-        if member == "write" {
+        // The generated Document's write / writeln (document.idl, DOMString...
+        // text): Document::write(isolate, text) concatenates the arguments;
+        // writeln appends a newline (document.cc).
+        if matches!(member, "write" | "writeln") {
             let is_document = self.node(receiver).is_some_and(|index| {
                 self.document.borrow().GetDocument().Node(index).Type() == DOMNodeType::kDocument
             });
@@ -1505,9 +1521,20 @@ impl DOMJavaScriptBindings {
                         message: "Only HTML documents support write().",
                     });
                 }
-                let Some(HostValue::String(markup)) = arguments.first() else {
-                    return Self::type_error("document.write requires a string");
-                };
+                let mut markup = String::new();
+                for argument in arguments {
+                    match argument {
+                        HostValue::String(text) => markup.push_str(text),
+                        HostValue::String16(units) => {
+                            markup.push_str(&String::from_utf16_lossy(units))
+                        }
+                        _ => return Self::type_error("document.write requires strings"),
+                    }
+                }
+                if member == "writeln" {
+                    markup.push('\n');
+                }
+                let markup = &markup;
                 if self
                     .document
                     .borrow()
@@ -1543,6 +1570,12 @@ impl DOMJavaScriptBindings {
         let document = owner.GetDocument();
         let Some(index) = document.FindNodeById(receiver) else {
             drop(owner);
+            // Range::cloneRange (range.cc): a new live Range wrapper.
+            if member == "cloneRange" {
+                if let Some(result) = self.CloneRange(receiver) {
+                    return result;
+                }
+            }
             // Operations of the generated Range interfaces.
             if let Some(result) =
                 self.DispatchGeneratedRange(receiver, IDLOperation::Call, member, arguments)
@@ -1954,6 +1987,15 @@ impl DOMJavaScriptBindings {
                     },
                     query,
                 )))
+            }
+            // Document::getElementsByName: the document's live NameNodeList.
+            "getElementsByName" if node.Type() == DOMNodeType::kDocument => {
+                let name = match arguments.first() {
+                    Some(HostValue::String(name)) => name.clone(),
+                    Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
+                    _ => return Self::type_error("getElementsByName requires a string"),
+                };
+                Self::value(HostValue::Object(self.collection(receiver, member, &name)))
             }
             "querySelector" | "matches" | "closest" => webapi_css::selector_query::QueryOne(
                 &self.selector_service,
@@ -2845,7 +2887,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 "HTMLOptionsCollection"
             } else if matches!(
                 collection.kind.as_str(),
-                "snapshot" | "childNodes" | "labels"
+                "snapshot" | "childNodes" | "labels" | "getElementsByName"
             ) {
                 "NodeList"
             } else {

@@ -139,6 +139,25 @@ pub fn CollectionMembers<'a>(
                                 && node.Name() == collection.query.to_ascii_lowercase()))
                 }
                 "getElementsByClassName" => element && HasClasses(node, &collection.query),
+                // html_collection.cc IsMatchingHTMLElement: the Document
+                // collections (kDocImages, kDocEmbeds, kDocForms,
+                // kDocScripts, kDocLinks, kDocAnchors).
+                "images" => node.IsHTMLElement("img"),
+                "embeds" => node.IsHTMLElement("embed"),
+                "forms" => node.IsHTMLElement("form"),
+                "scripts" => node.IsHTMLElement("script"),
+                "links" => {
+                    (node.IsHTMLElement("a") || node.IsHTMLElement("area"))
+                        && node.FindAttribute("href").is_some()
+                }
+                "anchors" => node.IsHTMLElement("a") && node.FindAttribute("name").is_some(),
+                // name_node_list.cc NameNodeList::ElementMatches.
+                "getElementsByName" => {
+                    element
+                        && node
+                            .FindAttribute("name")
+                            .is_some_and(|name| name.value == collection.query)
+                }
                 _ => false,
             };
             if matched {

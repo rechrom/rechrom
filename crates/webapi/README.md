@@ -216,11 +216,22 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   before anything moves, normalize walks the subtree in post order.
   Fragment insertion still records one childList MutationRecord per
   inserted child (the DOM engine's existing fragment insertion).
+  Document's images / embeds / plugins (ImplementedAs=embeds) / links /
+  forms / scripts / anchors, getElementsByName, write / writeln and
+  Range.cloneRange are host members of the generated interfaces: the
+  facade answers the collections with live `webapi_dom::collections`
+  kinds (html_collection.cc's kDoc* matching, name_node_list.cc's
+  NameNodeList, a NodeList), write / writeln concatenate their DOMString...
+  arguments into the existing parser-insertion arm, and cloneRange creates
+  a new native Range over the same boundary points. document.idl's
+  TrustedHTML write / writeln overloads are commented out (a TrustedHTML
+  converts through its stringifier). Behaviour changes (Blink-correct):
+  the collections are [SameObject], links / anchors exist,
+  getElementsByName is live, plugins is embeds.
   Still hand-written over them:
   Element.attachShadow / shadowRoot / classList / attributes / geometry /
-  scrolling / style, the Document collections, write, execCommand,
-  createEvent, createTreeWalker, Range.cloneRange /
-  createContextualFragment, and every interface outside core/dom.
+  scrolling / style, execCommand, createEvent, createTreeWalker,
+  Range.createContextualFragment, and every interface outside core/dom.
 - `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on
   the existing host-call glue. `location` (Location attributes,
   Location::SetLocation, History's same-origin URL update), `navigator`

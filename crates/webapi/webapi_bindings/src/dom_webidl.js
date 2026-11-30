@@ -837,8 +837,6 @@ function Image(width,height) {
 Image.prototype=HTMLImageElement.prototype;
 Object.defineProperty(Image.prototype,'constructor',{value:Image,writable:true,configurable:true});
 globalThis.Image=Image;
-Document.prototype.write = function(...text) { popupMethodResult(invoke(this, 'write', text.map(String).join(''))); };
-Document.prototype.writeln = function(...text) { popupMethodResult(invoke(this, 'write', text.map(String).join('') + '\n')); };
 HTMLElement.prototype.focus = function() { invoke(this, 'focus'); };
 HTMLElement.prototype.blur = function() { invoke(this, 'blur'); };
 const validityControls = new WeakMap(), controlValidities = new WeakMap();
@@ -912,19 +910,8 @@ for (const member of ['queryCommandSupported','queryCommandEnabled','queryComman
     return documentEditorCommand(this, member, attributeString(command), '');
   };
 }
-for (const [property,tag] of [['scripts','script'],['images','img'],['forms','form'],['embeds','embed'],['plugins','embed']])
-  Object.defineProperty(Document.prototype,property,{configurable:true,enumerable:true,get(){return this.getElementsByTagName(tag);}});
-Document.prototype.getElementsByName = function(name) {
-  const escaped=String(name).replace(/([\\"])/g,'\\$1');
-  return this.querySelectorAll('[name="'+escaped+'"]');
-};
-// Range is generated (webapi_dom idl/range.idl); cloneRange and
-// createContextualFragment are still script over its members.
-Range.prototype.cloneRange = function cloneRange() {
-  requireInterface(this, 'Range');
-  const clone=(this.startContainer.ownerDocument||document).createRange();
-  clone.setStart(this.startContainer,this.startOffset);clone.setEnd(this.endContainer,this.endOffset);return clone;
-};
+// Range is generated (webapi_dom idl/range.idl); createContextualFragment is
+// still script over its members (it needs the fragment parser).
 Range.prototype.createContextualFragment = function createContextualFragment(markup) {
   requireInterface(this, 'Range');
   const start=this.startContainer;

@@ -91,6 +91,20 @@ impl DOMJavaScriptBindings {
         webapi_dom::range::CallRange(owner.GetDocumentMut(), &range.0, member, arguments)
     }
 
+    /// Range::cloneRange (range.cc): a new live range with this range's
+    /// boundary points. `None` when `receiver` is not a Range.
+    pub(super) fn CloneRange(&self, receiver: HostObjectId) -> Option<HostResult> {
+        let range = self.NativeRange(receiver)?;
+        let boundaries = self.document.borrow().GetDocument().Range(&range.0);
+        let Some(boundaries) = boundaries else {
+            return Some(Self::RangeError(dom::DOMRangeError::WrongDocument));
+        };
+        Some(match self.NewNativeRangeValue(boundaries.start, boundaries.end) {
+            Ok(value) => Self::value(value),
+            Err(error) => Self::RangeError(error),
+        })
+    }
+
     pub(super) fn IsNativeRange(&self, id: HostObjectId) -> bool {
         self.NativeRange(id).is_some()
     }

@@ -92,6 +92,8 @@ fn main() {
             host: &[
                 "children", "querySelector", "querySelectorAll", "getElementsByTagName",
                 "getElementsByClassName", "hasFocus", "currentScript", "createRange",
+                "images", "embeds", "plugins", "links", "forms", "scripts", "anchors",
+                "getElementsByName", "write", "writeln",
             ],
         },
         Binding {
@@ -113,7 +115,7 @@ fn main() {
                 "cloneContents", "insertNode", "detach", "isPointInRange", "comparePoint",
                 "intersectsNode", "toString",
             ],
-            host: &["constructor"],
+            host: &["constructor", "cloneRange"],
         },
     ]);
 }
