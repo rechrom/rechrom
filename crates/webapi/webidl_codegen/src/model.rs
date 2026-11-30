@@ -754,6 +754,14 @@ fn AttributedTypeRef(ty: &AttributedType<'_>, file: &str, owner: &str) -> TypeRe
 fn ReturnTypeOf(ty: &ReturnType<'_>, file: &str, owner: &str) -> IdlType {
     match ty {
         ReturnType::Undefined(_) => IdlType::Undefined,
+        // Blink's IDL files still spell some return types `void` (the
+        // pre-2021 name of `undefined`), which weedle reads as an
+        // identifier; Blink's parser treats both alike.
+        ReturnType::Type(Type::Single(SingleType::NonAny(NonAnyType::Identifier(t))))
+            if t.type_.0 == "void" && t.q_mark.is_none() =>
+        {
+            IdlType::Undefined
+        }
         ReturnType::Type(ty) => TypeOf(ty, file, owner),
     }
 }
