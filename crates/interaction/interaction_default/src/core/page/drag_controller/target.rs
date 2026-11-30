@@ -51,14 +51,23 @@ pub trait DragTargetContext {
     fn UpdateDragAndDrop(&self, event: &WebMouseEvent, data: &Rc<DataTransfer>) -> bool;
     fn CancelDragAndDrop(&self, event: &WebMouseEvent, data: &Rc<DataTransfer>);
     fn PerformDragAndDrop(&self, event: &WebMouseEvent, data: &Rc<DataTransfer>) -> bool;
-    fn EditTarget(
+    /// LocalFrameView::UpdateAllLifecyclePhasesExceptPaint for the drop
+    /// frame before the edit target's hit test.
+    fn UpdateAllLifecyclePhasesExceptPaint(&self) -> Result<(), &'static str>;
+    /// The drop frame's read-only hit test at a root-frame point
+    /// (EventHandler::HitTestResultAtLocation): the DOM ids of the result's
+    /// inner node and inner element, None when nothing was hit.
+    fn HitTestInnerNodeAt(&self, point: PointF) -> Option<(u64, Option<u64>)>;
+    /// FrameSelection::Contains(point) on the drop frame
+    /// (drag_controller.cc:888-893, DragController::DragIsMove's
+    /// IsCopyKeyDown / selection containment).
+    fn SelectionContains(&self, point: PointF) -> bool;
+    /// The drop frame's editing Settings (the UI locale its selection-focus
+    /// query reads); None without Settings.
+    fn GetTextSettings(
         &self,
-        event: &WebMouseEvent,
-        data: &DragData,
-        did_initiate: bool,
-    ) -> Result<Option<DragEditTarget>, &'static str>;
+    ) -> Option<interaction_editing::core::editing::editing_behavior::InteractionTextSettings>;
     fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool);
-    fn SelectionFacts(&self) -> DragSelectionFacts;
     fn SmartInsertDeleteEnabled(&self) -> bool;
     fn ReceiveDroppedFiles(
         &self,
@@ -348,7 +357,7 @@ impl DragController {
     }
 
     fn DragIsMove(&self, context: &dyn DragTargetContext, event: &WebMouseEvent) -> bool {
-        let f = context.SelectionFacts();
+        let f = self.SelectionFacts(context);
         #[cfg(target_os = "macos")]
         let copy =
             interaction_input::public::common::input::web_input_event::WebInputEvent::kAltKey;
@@ -382,7 +391,7 @@ impl DragController {
         if !context.HasDocumentAt(event) {
             return Ok(false);
         }
-        let mut target = context.EditTarget(event, data, self.DidInitiateDrag())?;
+        let mut target = self.EditTarget(context, event, data)?;
         let caret = self.drag_caret.borrow().clone();
         if let Some(caret) = &caret {
             if DispatchTextInputEventFor(context.EditingDispatch(), caret.as_ref(), data)
@@ -391,7 +400,7 @@ impl DragController {
             }
         }
         if caret.is_some() {
-            target = context.EditTarget(event, data, self.DidInitiateDrag())?;
+            target = self.EditTarget(context, event, data)?;
         }
         if data.ContainsFiles() {
             if let Some(file) = file {
@@ -430,7 +439,7 @@ impl DragController {
         local_input_method_controller::BeginDragCommandGroup(editing);
         let smart_delete = context.SmartInsertDeleteEnabled();
         let smart_insert = if move_selection {
-            smart_delete && context.SelectionFacts().word_granularity && data.CanSmartReplace()
+            smart_delete && self.SelectionFacts(context).word_granularity && data.CanSmartReplace()
         } else {
             !plain && data.CanSmartReplace()
         };
@@ -466,6 +475,123 @@ impl DragController {
             }
         }
         Ok(true)
+    }
+    /// The drop frame's selection facts DragIsMove and ConcludeEditDrag
+    /// read (drag_controller.cc:603-765,888-900): whether the drag source is
+    /// in the drop frame's Document, FrameSelection::SelectionHasFocus,
+    /// its root editable element, IsRange and the word granularity of the
+    /// frame's SelectionController.
+    fn SelectionFacts(&self, context: &dyn DragTargetContext) -> DragSelectionFacts {
+        use interaction_editing::core::editing::editing_position_context::{
+            CompositionTextQuery as Q, CompositionTextResult as V,
+            MouseSelectionGeometryQuery as MQ, MouseSelectionGeometryResult as MV,
+        };
+        let editing = context.EditingDispatch();
+        let frame = editing.FrameSelection();
+        frame.PrepareEditing();
+        let selection = frame.Current();
+        let editable = frame.VisibleSelectionRootEditableElement().is_some();
+        let has_focus = context.GetTextSettings().is_some_and(|settings| {
+            matches!(
+                frame.CompositionText(Q::MouseSelectionGeometry {
+                    query: MQ::SelectionFocus {
+                        selection,
+                        focused: editing.KeyboardState().borrow().focused_node_id,
+                    },
+                    ui_locale: settings.ui_locale,
+                }),
+                Some(V::MouseSelectionGeometry(MV::Boolean(true)))
+            )
+        });
+        let source = self.GetDragState().drag_src.borrow().clone();
+        let same_document = source.as_ref().is_some_and(|source| {
+            editing.KeyboardTargets().OwnerDocumentHandle(source)
+                == Some(editing.Document().borrow().GetDocument().RootHandle())
+        });
+        DragSelectionFacts {
+            same_document,
+            has_focus,
+            editable,
+            range: selection.is_some_and(|s| s.anchor != s.focus),
+            word_granularity: frame.SelectionControllerFlags().0
+                == interaction_editing::core::editing::text_granularity::TextGranularity::kWord,
+        }
+    }
+    /// The drop target under the event (drag_controller.cc:603-660,
+    /// 785-805: the element under the mouse, its enclosing file input
+    /// through UA shadow hosts, IsEditable and the drag caret at the point),
+    /// None when the drop is not an edit.
+    fn EditTarget(
+        &self,
+        context: &dyn DragTargetContext,
+        event: &WebMouseEvent,
+        data: &DragData,
+    ) -> Result<Option<DragEditTarget>, &'static str> {
+        if !data.ContainsCompatibleContent() {
+            return Ok(None);
+        }
+        context.UpdateAllLifecyclePhasesExceptPaint()?;
+        let point = event.PositionInRootFrame();
+        let Some((id, inner_element)) = context.HitTestInnerNodeAt(point) else {
+            return Ok(None);
+        };
+        let editing = context.EditingDispatch();
+        let targets = editing.KeyboardTargets();
+        let file = {
+            let owner = editing.Document().borrow();
+            let d = owner.GetDocument();
+            let mut node = d.FindNodeById(id);
+            let mut file = None;
+            while let Some(i) = node {
+                if d.InputType(i) == Some(dom::persistent_document::DOMInputType::kFile) {
+                    file = Some((
+                        d.Node(i).Id(),
+                        d.IsDisabledFormControl(i),
+                        d.Node(i).FindAttribute("multiple").is_some(),
+                    ));
+                    break;
+                }
+                node = d.OwnerShadowHost(i);
+            }
+            file
+        };
+        if data.ContainsFiles() {
+            if let Some((file, disabled, multiple)) = file {
+                if let Some(element) = targets.ResolveTarget(file) {
+                    return Ok(Some(DragEditTarget::FileInput {
+                        element,
+                        disabled,
+                        multiple,
+                    }));
+                }
+            }
+        }
+        let editable = {
+            let owner = editing.Document().borrow();
+            let d = owner.GetDocument();
+            d.FindNodeById(id)
+                .is_some_and(|node| d.IsEditableForEditing(node))
+        };
+        if !editable {
+            return Ok(None);
+        }
+        if self.DidInitiateDrag()
+            && self.SelectionFacts(context).same_document
+            && context.SelectionContains(point)
+        {
+            return Ok(None);
+        }
+        let Some(caret) = DragCaret::ForViewportPoint(
+            editing.FrameSelection(),
+            (point.x().round() as i32, point.y().round() as i32),
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(element) = targets.ResolveTarget(inner_element.unwrap_or(id)) else {
+            return Ok(None);
+        };
+        Ok(Some(DragEditTarget::Editable { element, caret }))
     }
     pub fn HandleTargetDrag(
         &self,
@@ -528,7 +654,7 @@ impl DragController {
                         operation = DragOperation::None;
                     }
                 } else {
-                    match context.EditTarget(event, &data, self.DidInitiateDrag())? {
+                    match self.EditTarget(context, event, &data)? {
                         Some(DragEditTarget::FileInput {
                             element,
                             disabled,

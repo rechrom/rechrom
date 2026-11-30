@@ -460,24 +460,28 @@ impl interaction_default::core::page::drag_controller::DragTargetContext
         );
         self.source.pointer.dispatcher.PopupLifecycle().SetHadUserInteraction(true);
     }
-    fn EditTarget(
+    fn UpdateAllLifecyclePhasesExceptPaint(&self) -> Result<(), &'static str> {
+        self.source
+            .pointer
+            .geometry
+            .PrepareLifecycleExceptPaint()
+            .map_err(|_| "DragController target lifecycle")
+    }
+    fn HitTestInnerNodeAt(&self, point: PointF) -> Option<(u64, Option<u64>)> {
+        let hit = self.source.Hit(point)?;
+        let node = hit.InnerNode()?.DOMNodeId()?;
+        Some((node, hit.InnerElement().and_then(|element| element.DOMNodeId())))
+    }
+    fn SelectionContains(&self, point: PointF) -> bool {
+        DraggableNodeContext::SelectionContains(&self.source, point)
+    }
+    fn GetTextSettings(
         &self,
-        event: &WebMouseEvent,
-        data: &interaction_default::core::page::drag_data::DragData,
-        did_initiate: bool,
-    ) -> Result<
-        Option<interaction_default::core::page::drag_controller::DragEditTarget>,
-        &'static str,
-    > {
-        self.EditTarget(event, data, did_initiate)
+    ) -> Option<interaction_editing::core::editing::editing_behavior::InteractionTextSettings> {
+        self.source.pointer.geometry.InteractionTextSettings()
     }
     fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool) {
         self.SetCanReceiveDroppedFiles(target, value)
-    }
-    fn SelectionFacts(
-        &self,
-    ) -> interaction_default::core::page::drag_controller::DragSelectionFacts {
-        self.SelectionFacts()
     }
     fn SmartInsertDeleteEnabled(&self) -> bool {
         false
