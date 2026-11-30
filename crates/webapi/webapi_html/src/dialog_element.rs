@@ -7,9 +7,9 @@
 //! showModal / close build the mutation of `dialog` (the top-layer
 //! algorithms run on the DOM owner when the facade emits it).
 
-use webapi_bindings::idl::{DOMString, HostObjectRef, HostValue, IDLException, IDLResult};
+use webapi_bindings::idl::{DOMString, HostValue, IDLException, IDLResult};
 
-use crate::bindings::{declined_getters, declined_operations, declined_setters, reflect_boolean, HTMLElementBinding};
+use crate::bindings::{reflect_boolean, HTMLElementBinding};
 use crate::idl::HTMLDialogElementImpl;
 
 impl HTMLElementBinding<'_> {
@@ -26,11 +26,6 @@ impl HTMLElementBinding<'_> {
 }
 
 impl HTMLDialogElementImpl for HTMLElementBinding<'_> {
-    // [HTMLConstructor]: the bootstrap's constructHTMLElement.
-    fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
-        Err(IDLException::NotImplemented)
-    }
-
     reflect_boolean! {
         open / setOpen = "open",
     }
@@ -50,22 +45,5 @@ impl HTMLDialogElementImpl for HTMLElementBinding<'_> {
             })
             .collect();
         self.DialogMutation("close", &arguments)
-    }
-
-    // returnValue lives on the DOM owner's DialogData without a public
-    // accessor; closedBy is an enumerated attribute with its own
-    // ParseAttribute state; show() and requestClose() have no DOM
-    // transaction yet.
-    declined_getters! {
-        returnValue -> DOMString,
-        closedBy -> DOMString,
-    }
-    declined_setters! {
-        setReturnValue(DOMString),
-        setClosedBy(DOMString),
-    }
-    declined_operations! {
-        show() -> (),
-        requestClose(return_value: Option<DOMString>) -> (),
     }
 }

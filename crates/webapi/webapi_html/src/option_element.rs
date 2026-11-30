@@ -3,17 +3,12 @@
 //! the option and select state on the `dom` owner.
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use webapi_bindings::idl::{DOMString, HostObjectRef, IDLException, IDLResult};
+use webapi_bindings::idl::{DOMString, HostObjectRef, IDLResult};
 
-use crate::bindings::{declined_setters, reflect_boolean, HTMLElementBinding};
+use crate::bindings::{reflect_boolean, HTMLElementBinding};
 use crate::idl::HTMLOptionElementImpl;
 
 impl HTMLOptionElementImpl for HTMLElementBinding<'_> {
-    // [HTMLConstructor]: the bootstrap's constructHTMLElement.
-    fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
-        Err(IDLException::NotImplemented)
-    }
-
     reflect_boolean! {
         disabled / setDisabled = "disabled",
         defaultSelected / setDefaultSelected = "selected",
@@ -65,6 +60,17 @@ impl HTMLOptionElementImpl for HTMLElementBinding<'_> {
     fn text(&self) -> IDLResult<DOMString> {
         Ok(DOMString::Units(self.document.OptionInnerTextUTF16(self.index)))
     }
+    // cpp: html_option_element.cc setText: the option's children become
+    // one Text node with `text` (Node::setTextContent's replace-all).
+    fn setText(&mut self, value: DOMString) -> IDLResult<()> {
+        self.Mutate(DOMMutation {
+            mutation_type: DOMMutationType::kSetTextContent,
+            target_node_id: self.receiver,
+            value: value.ToText(),
+            utf16_value: value.Units(),
+            ..Default::default()
+        })
+    }
 
     // cpp: html_option_element.cc:286-302 index: the position in the owner
     // select's option list, 0 without a select.
@@ -84,7 +90,4 @@ impl HTMLOptionElementImpl for HTMLElementBinding<'_> {
     // html_option_element.cc:266-284 setText preserves the owner select's
     // selected index across the text replacement; the DOM owner has no
     // such transaction yet.
-    declined_setters! {
-        setText(DOMString),
-    }
 }

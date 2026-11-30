@@ -5,25 +5,18 @@
 //! (the control state on the `dom` owner, written through the same
 //! `DOMMutation`s as `forms`), form, and the ListedElement validity members
 //! (deferred to `form_validation` / the FormValidationHandler door).
-//! Everything else answers NotImplemented and keeps its hand-written path.
+//! The other members are not bound (build.rs) and keep their hand-written
+//! bootstrap script.
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::DOMInputType;
-use webapi_bindings::idl::{DOMString, HostObjectRef, HostValue, IDLException, IDLResult};
+use webapi_bindings::idl::{DOMString, HostObjectRef, IDLException, IDLResult};
 
-use crate::bindings::{
-    declined_getters, declined_operations, declined_setters, reflect_boolean, reflect_string,
-    HTMLElementBinding, Pending,
-};
-use crate::idl::{HTMLInputElementImpl, SelectionMode};
+use crate::bindings::{reflect_boolean, reflect_string, HTMLElementBinding, Pending};
+use crate::idl::HTMLInputElementImpl;
 
 #[allow(unused_variables)]
 impl HTMLInputElementImpl for HTMLElementBinding<'_> {
-    // [HTMLConstructor]: the bootstrap's constructHTMLElement.
-    fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
-        Err(IDLException::NotImplemented)
-    }
-
     // [Reflect] attributes (bind_gen reflects the lowercase IDL name, or
     // the [Reflect=name] value).
     reflect_string! {
@@ -40,17 +33,14 @@ impl HTMLInputElementImpl for HTMLElementBinding<'_> {
         defaultValue / setDefaultValue = "value",
         align / setAlign = "align",
         useMap / setUseMap = "usemap",
-        capture / setCapture = "capture",
     }
     reflect_boolean! {
-        alpha / setAlpha = "alpha",
         defaultChecked / setDefaultChecked = "checked",
         disabled / setDisabled = "disabled",
         formNoValidate / setFormNoValidate = "formnovalidate",
         multiple / setMultiple = "multiple",
         readOnly / setReadOnly = "readonly",
         required / setRequired = "required",
-        switch / setSwitch = "switch",
         webkitdirectory / setWebkitdirectory = "webkitdirectory",
         incremental / setIncremental = "incremental",
     }
@@ -131,58 +121,5 @@ impl HTMLInputElementImpl for HTMLElementBinding<'_> {
     }
     fn setCustomValidity(&mut self, error: DOMString) -> IDLResult<()> {
         self.DeferSetCustomValidity(error)
-    }
-
-    declined_getters! {
-        colorSpace -> DOMString,
-        IDLExposedAutofillValue -> DOMString,
-        files -> Option<HostObjectRef>,
-        formAction -> DOMString,
-        formEnctype -> DOMString,
-        formMethod -> DOMString,
-        height -> u32,
-        listForBinding -> Option<HostObjectRef>,
-        maxLength -> i32,
-        minLength -> i32,
-        size -> u32,
-        src -> DOMString,
-        r#type -> DOMString,
-        valueAsDate -> HostValue,
-        valueAsNumber -> f64,
-        width -> u32,
-        validity -> HostObjectRef,
-        labels -> HostObjectRef,
-        selectionStartForBinding -> Option<u32>,
-        selectionEndForBinding -> Option<u32>,
-        selectionDirectionForBinding -> Option<DOMString>,
-    }
-    declined_setters! {
-        setColorSpace(DOMString),
-        setIDLExposedAutofillValue(DOMString),
-        setFiles(Option<HostObjectRef>),
-        setFormAction(DOMString),
-        setFormEnctype(DOMString),
-        setFormMethod(DOMString),
-        setHeight(u32),
-        setMaxLength(i32),
-        setMinLength(i32),
-        setSize(u32),
-        setSrc(DOMString),
-        setType(DOMString),
-        setValueAsDate(HostValue),
-        setValueAsNumber(f64),
-        setWidth(u32),
-        setSelectionStartForBinding(Option<u32>),
-        setSelectionEndForBinding(Option<u32>),
-        setSelectionDirectionForBinding(Option<DOMString>),
-    }
-    declined_operations! {
-        stepUp(n: i32) -> (),
-        stepDown(n: i32) -> (),
-        select() -> (),
-        setRangeText(replacement: DOMString) -> (),
-        setRangeText_1(replacement: DOMString, start: u32, end: u32, selectionMode: SelectionMode) -> (),
-        setSelectionRangeForBinding(start: u32, end: u32, direction: Option<DOMString>) -> (),
-        showPicker() -> (),
     }
 }

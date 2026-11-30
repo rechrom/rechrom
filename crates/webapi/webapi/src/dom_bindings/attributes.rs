@@ -70,7 +70,7 @@ impl DOMJavaScriptBindings {
             return false;
         };
         if GeneratedInterfaces().Interface(interface).is_some() {
-            return webapi_dom::bindings::Implements(interface, document, index);
+            return NodeImplements(interface, document, index);
         }
         let node = document.Node(index);
         match interface {

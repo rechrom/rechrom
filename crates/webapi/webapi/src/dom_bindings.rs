@@ -779,8 +779,8 @@ impl DOMJavaScriptBindings {
             }
             return Self::type_error("host object no longer exists");
         }
-        let document = self.document.borrow();
-        let document = document.GetDocument();
+        let owner = self.document.borrow();
+        let document = owner.GetDocument();
         let index = document
             .FindNodeById(receiver)
             .expect("checked above");
@@ -799,12 +799,8 @@ impl DOMJavaScriptBindings {
         if let Some(operation) =
             DispatchGeneratedMember(document, index, receiver, IDLOperation::Get, member, &[])
         {
-            match operation {
-                webapi_dom::operations::DOMOperation::Done(result) => return result,
-                webapi_dom::operations::DOMOperation::Mutate { .. } => {
-                    unreachable!("a generated getter mutated the document")
-                }
-            }
+            drop(owner);
+            return self.RunGenerated(receiver, operation);
         }
         // cpp: webapi/dom_bindings.cc:360-388
         // activeElement and currentScript read frame/binding state; the
@@ -895,6 +891,28 @@ impl DOMJavaScriptBindings {
         if self.services.IsEvent(receiver) {
             return Self::unhandled();
         }
+        // Setters of the generated WebIDL interfaces (webidl_codegen), ahead
+        // of the hand-written setters below, which keep the members the
+        // generated bindings do not bind.
+        if receiver != 0 {
+            let operation = {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                document.FindNodeById(receiver).and_then(|index| {
+                    DispatchGeneratedMember(
+                        document,
+                        index,
+                        receiver,
+                        IDLOperation::Set,
+                        member,
+                        arguments,
+                    )
+                })
+            };
+            if let Some(operation) = operation {
+                return self.RunGenerated(receiver, operation);
+            }
+        }
         // HTMLOptionElement.selected (Blink core/html/forms).
         if member == "selected" {
             let index = self.node(receiver);
@@ -940,18 +958,6 @@ impl DOMJavaScriptBindings {
                 }
                 Err(error) => error,
             };
-        }
-        // Setters of the generated WebIDL interfaces (webidl_codegen).
-        if let Some(operation) = DispatchGeneratedMember(
-            owner.GetDocument(),
-            index,
-            receiver,
-            IDLOperation::Set,
-            member,
-            arguments,
-        ) {
-            drop(owner);
-            return webapi_dom::operations::Run(&self.emit_mutation, operation);
         }
         if !matches!(
             member,
@@ -1505,7 +1511,7 @@ impl DOMJavaScriptBindings {
             DispatchGeneratedMember(document, index, receiver, IDLOperation::Call, member, arguments)
         {
             drop(owner);
-            return webapi_dom::operations::Run(&self.emit_mutation, operation);
+            return self.RunGenerated(receiver, operation);
         }
         // Document::createRange (bound by the generated Document with the
         // Range wrapper kept here).
@@ -2727,18 +2733,84 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
 /// The realm's WebIDL registry: every area's generated interface entries
 /// (crates/webapi/webidl_codegen; Blink's WrapperTypeInfo table).
 fn GeneratedInterfaces() -> &'static IDLRegistry {
-    static REGISTRY: std::sync::OnceLock<IDLRegistry> = std::sync::OnceLock::new();
-    REGISTRY.get_or_init(|| {
-        let mut registry = IDLRegistry::default();
-        registry.Register(webapi_dom::bindings::INTERFACES);
-        registry
+    &GeneratedBindings().registry
+}
+
+/// The area whose bindings implement a registered interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum IDLArea {
+    Dom,
+    Html,
+    Css,
+}
+
+impl IDLArea {
+    /// Inheritance between areas for node receivers: every html interface
+    /// extends HTMLElement (hand-written, unregistered), which extends the
+    /// dom area's Element.
+    fn Rank(self) -> u8 {
+        match self {
+            IDLArea::Dom => 1,
+            IDLArea::Html => 2,
+            IDLArea::Css => 0,
+        }
+    }
+}
+
+pub(crate) struct GeneratedBindingTable {
+    pub(crate) registry: IDLRegistry,
+    areas: HashMap<&'static str, IDLArea>,
+}
+
+impl GeneratedBindingTable {
+    pub(crate) fn Area(&self, interface: &str) -> Option<IDLArea> {
+        self.areas.get(interface).copied()
+    }
+}
+
+pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
+    static TABLE: std::sync::OnceLock<GeneratedBindingTable> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut table = GeneratedBindingTable {
+            registry: IDLRegistry::default(),
+            areas: HashMap::new(),
+        };
+        for (area, entries) in [
+            (IDLArea::Dom, webapi_dom::bindings::INTERFACES),
+            (IDLArea::Html, webapi_html::bindings::INTERFACES),
+            (IDLArea::Css, webapi_css::bindings::INTERFACES),
+        ] {
+            table.registry.Register(entries);
+            for entry in entries {
+                table.areas.insert(entry.name, area);
+            }
+        }
+        table
     })
+}
+
+/// Whether node `index` implements the registered interface `interface`
+/// (the area's own receiver check).
+pub(crate) fn NodeImplements(interface: &str, document: &dom::Document, index: usize) -> bool {
+    match GeneratedBindings().Area(interface) {
+        Some(IDLArea::Dom) => webapi_dom::bindings::Implements(interface, document, index),
+        Some(IDLArea::Html) => webapi_html::bindings::Implements(interface, document, index),
+        Some(IDLArea::Css) | None => false,
+    }
+}
+
+/// A generated member's answer for a node receiver, run by
+/// `DOMJavaScriptBindings::RunGenerated` once the document borrow is
+/// released.
+pub(crate) enum GeneratedOperation {
+    Dom(webapi_dom::operations::DOMOperation),
+    Html(webapi_html::bindings::HTMLOperation),
 }
 
 /// Dispatch `member` of node `index` through the most derived generated
 /// interface that declares it and that the node implements (Blink installs
-/// a member once, on its declaring interface's prototype). `None` leaves
-/// the member to the hand-written dispatch.
+/// a member once, on its declaring interface's prototype), with that
+/// interface's area. `None` leaves the member to the hand-written dispatch.
 fn DispatchGeneratedMember(
     document: &dom::Document,
     index: usize,
@@ -2746,26 +2818,81 @@ fn DispatchGeneratedMember(
     operation: IDLOperation,
     member: &str,
     arguments: &[HostValue],
-) -> Option<webapi_dom::operations::DOMOperation> {
-    let registry = GeneratedInterfaces();
+) -> Option<GeneratedOperation> {
+    let table = GeneratedBindings();
+    let registry = &table.registry;
+    let rank = |name: &str| table.Area(name).map_or(0, IDLArea::Rank);
     let mut selected: Option<&IDLInterfaceEntry> = None;
     for &entry in registry.Declaring(member) {
-        if !webapi_dom::bindings::Implements(entry.name, document, index) {
+        if !NodeImplements(entry.name, document, index) {
             continue;
         }
-        if selected.map_or(true, |current| registry.Inherits(entry.name, current.name)) {
+        let derived = |current: &IDLInterfaceEntry| {
+            registry.Inherits(entry.name, current.name) || rank(entry.name) > rank(current.name)
+        };
+        if selected.map_or(true, derived) {
             selected = Some(entry);
         }
     }
-    webapi_dom::bindings::Dispatch(
-        selected?.name,
-        document,
-        index,
-        receiver,
-        operation,
-        member,
-        arguments,
-    )
+    let selected = selected?.name;
+    match table.Area(selected)? {
+        IDLArea::Dom => webapi_dom::bindings::Dispatch(
+            selected, document, index, receiver, operation, member, arguments,
+        )
+        .map(GeneratedOperation::Dom),
+        IDLArea::Html => webapi_html::bindings::Dispatch(
+            selected, document, index, receiver, operation, member, arguments,
+        )
+        .map(GeneratedOperation::Html),
+        IDLArea::Css => None,
+    }
+}
+
+impl DOMJavaScriptBindings {
+    /// Finish a generated member of a node receiver after the document
+    /// borrow is released: emit its mutation, run its deferred validity
+    /// work, return its result.
+    fn RunGenerated(&self, receiver: HostObjectId, operation: GeneratedOperation) -> HostResult {
+        use webapi_html::bindings::HTMLOperation;
+        match operation {
+            GeneratedOperation::Dom(operation) => {
+                webapi_dom::operations::Run(&self.emit_mutation, operation)
+            }
+            GeneratedOperation::Html(HTMLOperation::Done(result)) => result,
+            // A dialog / popover algorithm's DOMException becomes the
+            // script exception (`popup_error`).
+            GeneratedOperation::Html(HTMLOperation::Mutate {
+                mutation,
+                result,
+                popup_exceptions,
+            }) => webapi_dom::operations::Run(
+                &self.emit_mutation,
+                webapi_dom::operations::DOMOperation::Mutate {
+                    mutation,
+                    result,
+                    trace: true,
+                    catch_dom_exception: popup_exceptions,
+                },
+            ),
+            GeneratedOperation::Html(HTMLOperation::FormValidation { member, arguments }) => {
+                let emit = self.emit_mutation.clone();
+                webapi_html::form_validation::CallFormValidation(
+                    &self.document,
+                    &self.form_validation_state,
+                    &mut |mutation| (emit.borrow_mut())(mutation),
+                    receiver,
+                    member,
+                    &arguments,
+                )
+            }
+            // checkValidity / reportValidity run the FormValidationHandler
+            // door from `PrepareInvocation`, which needs the runtime; a
+            // direct host call has none.
+            GeneratedOperation::Html(HTMLOperation::CheckValidity { .. }) => {
+                Self::type_error("Native validation dispatcher required")
+            }
+        }
+    }
 }
 
 impl DOMJavaScriptBindings {

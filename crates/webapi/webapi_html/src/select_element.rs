@@ -4,12 +4,9 @@
 //! SelectOptionNodeIds) and option state on the `dom` owner.
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use webapi_bindings::idl::{DOMString, HostObjectRef, HostValue, IDLException, IDLResult};
+use webapi_bindings::idl::{DOMString, HostObjectRef, IDLResult};
 
-use crate::bindings::{
-    declined_getters, declined_operations, declined_setters, reflect_boolean, reflect_string,
-    HTMLElementBinding, Pending,
-};
+use crate::bindings::{reflect_boolean, reflect_string, HTMLElementBinding, Pending};
 use crate::idl::HTMLSelectElementImpl;
 
 impl HTMLElementBinding<'_> {
@@ -33,11 +30,6 @@ impl HTMLElementBinding<'_> {
 
 #[allow(unused_variables)]
 impl HTMLSelectElementImpl for HTMLElementBinding<'_> {
-    // [HTMLConstructor]: the bootstrap's constructHTMLElement.
-    fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
-        Err(IDLException::NotImplemented)
-    }
-
     reflect_boolean! {
         disabled / setDisabled = "disabled",
         multiple / setMultiple = "multiple",
@@ -66,10 +58,6 @@ impl HTMLSelectElementImpl for HTMLElementBinding<'_> {
         .into())
     }
 
-    // cpp: html_select_element.cc:1543-1545 length.
-    fn length(&self) -> IDLResult<u32> {
-        Ok(self.OptionList().len() as u32)
-    }
 
     // cpp: html_select_element.cc:561-563 item: options()->item(index).
     fn item(&mut self, index: u32) -> IDLResult<Option<HostObjectRef>> {
@@ -164,27 +152,5 @@ impl HTMLSelectElementImpl for HTMLElementBinding<'_> {
     }
     fn setCustomValidity(&mut self, error: DOMString) -> IDLResult<()> {
         self.DeferSetCustomValidity(error)
-    }
-
-    declined_getters! {
-        IDLExposedAutofillValue -> DOMString,
-        size -> u32,
-        options -> HostObjectRef,
-        selectedOptions -> HostObjectRef,
-        validity -> HostObjectRef,
-        labels -> HostObjectRef,
-        selectedContentElement -> Option<HostObjectRef>,
-    }
-    declined_setters! {
-        setIDLExposedAutofillValue(DOMString),
-        setSize(u32),
-        setLength(u32),
-        setSelectedContentElement(Option<HostObjectRef>),
-    }
-    declined_operations! {
-        add(element: HostValue, before: HostValue) -> (),
-        remove() -> (),
-        remove_1(index: i32) -> (),
-        showPicker() -> (),
     }
 }

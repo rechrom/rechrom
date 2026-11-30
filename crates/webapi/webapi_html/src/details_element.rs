@@ -7,17 +7,12 @@
 //! owner) runs the toggle event and the name-group exclusivity when `open`
 //! changes.
 
-use webapi_bindings::idl::{HostObjectRef, IDLException, IDLResult};
+use webapi_bindings::idl::IDLResult;
 
 use crate::bindings::{reflect_boolean, reflect_string, HTMLElementBinding};
 use crate::idl::HTMLDetailsElementImpl;
 
 impl HTMLDetailsElementImpl for HTMLElementBinding<'_> {
-    // [HTMLConstructor]: the bootstrap's constructHTMLElement.
-    fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
-        Err(IDLException::NotImplemented)
-    }
-
     reflect_boolean! {
         open / setOpen = "open",
     }

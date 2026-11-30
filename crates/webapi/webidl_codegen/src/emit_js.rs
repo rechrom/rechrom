@@ -109,6 +109,18 @@ impl Emitter<'_> {
             };
             self.OperationBodyJS(&installed, &site, &call, out);
             let _ = writeln!(out, "  }}\n}}");
+        } else if constructors.iter().any(|c| Has(&c.ext, "HTMLConstructor")) {
+            // [HTMLConstructor] (html.spec "HTML element constructors";
+            // Blink V8HTMLConstructor::HtmlConstructor): the bootstrap's
+            // constructHTMLElement upgrades the element the custom element
+            // construction stack names, checked against this interface's
+            // local name.
+            length = 0;
+            let _ = writeln!(
+                out,
+                "class {name}{extends} {{\n  constructor() {{ return constructHTMLElement(new.target, {name}, {}); }}\n}}",
+                Quote(&HTMLConstructorLocalName(name))
+            );
         } else {
             length = 0;
             let _ = writeln!(
@@ -656,6 +668,34 @@ fn ConstantJS(value: &crate::model::Literal) -> String {
         Literal::Float(f) => format!("{f:?}"),
         Literal::Boolean(b) => b.to_string(),
         _ => "null".into(),
+    }
+}
+
+/// The local name an [HTMLConstructor] interface constructs (Blink
+/// html_tag_names.json5 `interfaceName`; the rest are
+/// HTML<Name>Element -> <name>).
+fn HTMLConstructorLocalName(interface: &str) -> String {
+    match interface {
+        "HTMLElement" => String::new(),
+        "HTMLImageElement" => "img".into(),
+        "HTMLAnchorElement" => "a".into(),
+        "HTMLParagraphElement" => "p".into(),
+        "HTMLOListElement" => "ol".into(),
+        "HTMLUListElement" => "ul".into(),
+        "HTMLDListElement" => "dl".into(),
+        "HTMLTableRowElement" => "tr".into(),
+        "HTMLTableCaptionElement" => "caption".into(),
+        "HTMLOptGroupElement" => "optgroup".into(),
+        "HTMLTextAreaElement" => "textarea".into(),
+        "HTMLIFrameElement" => "iframe".into(),
+        "HTMLLIElement" => "li".into(),
+        "HTMLBRElement" => "br".into(),
+        "HTMLHRElement" => "hr".into(),
+        other => other
+            .strip_prefix("HTML")
+            .and_then(|rest| rest.strip_suffix("Element"))
+            .unwrap_or_else(|| panic!("webidl_codegen: [HTMLConstructor] on {other}"))
+            .to_ascii_lowercase(),
     }
 }
 

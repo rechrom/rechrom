@@ -31,7 +31,7 @@ use dom::Document;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue};
 use webapi_bindings::idl::{DOMString, IDLOperation, IDLResult};
 
-pub use crate::idl::INTERFACES;
+pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
 /// What the facade does with a dispatched member once it has released the
 /// document borrow.
@@ -236,31 +236,6 @@ impl<'a> HTMLElementBinding<'a> {
     }
 }
 
-/// Members whose native implementation is not in this area yet (or whose
-/// Blink algorithm the DOM owner does not expose): the dispatch answers
-/// "unhandled" and the caller keeps its existing path.
-macro_rules! declined_getters {
-    ($($name:ident -> $ret:ty),* $(,)?) => {
-        $(fn $name(&self) -> ::webapi_bindings::idl::IDLResult<$ret> {
-            Err(::webapi_bindings::idl::IDLException::NotImplemented)
-        })*
-    };
-}
-macro_rules! declined_setters {
-    ($($name:ident($ty:ty)),* $(,)?) => {
-        $(fn $name(&mut self, _value: $ty) -> ::webapi_bindings::idl::IDLResult<()> {
-            Err(::webapi_bindings::idl::IDLException::NotImplemented)
-        })*
-    };
-}
-macro_rules! declined_operations {
-    ($($name:ident($($arg:ident: $ty:ty),*) -> $ret:ty),* $(,)?) => {
-        $(fn $name(&mut self, $($arg: $ty),*) -> ::webapi_bindings::idl::IDLResult<$ret> {
-            $(let _ = $arg;)*
-            Err(::webapi_bindings::idl::IDLException::NotImplemented)
-        })*
-    };
-}
 /// `[Reflect]` boolean attributes: `getter / setter = "content attribute"`.
 macro_rules! reflect_boolean {
     ($($get:ident / $set:ident = $attribute:literal),* $(,)?) => {
@@ -283,9 +258,6 @@ macro_rules! reflect_string {
         })*
     };
 }
-pub(crate) use declined_getters;
-pub(crate) use declined_operations;
-pub(crate) use declined_setters;
 pub(crate) use reflect_boolean;
 pub(crate) use reflect_string;
 

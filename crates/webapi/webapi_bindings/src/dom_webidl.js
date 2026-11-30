@@ -151,34 +151,27 @@ function constructHTMLElement(newTarget, activeInterface, tag) {
 // The interfaces of the areas on generated bindings (webidl_codegen): their
 // interface objects, members and prototype registration. They extend the
 // interfaces above; the script below extends and completes them.
-/*@webidl-generated@*/
+/*@webidl-generated:events@*/
+/*@webidl-generated:dom@*/
 class HTMLElement extends Element {
   constructor() { return constructHTMLElement(new.target, HTMLElement, ''); }
 }
+// The generated HTMLElement subclasses of the html area.
+/*@webidl-generated:html@*/
 class SVGElement extends Element {}
 class SVGGeometryElement extends SVGElement {}
 class SVGPathElement extends SVGGeometryElement {}
 class MathMLElement extends Element {}
-class HTMLInputElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLInputElement, 'input'); }}
 class HTMLTextAreaElement extends HTMLElement {
   constructor() { return constructHTMLElement(new.target, HTMLTextAreaElement, 'textarea'); }}
 class HTMLButtonElement extends HTMLElement {
   constructor() { return constructHTMLElement(new.target, HTMLButtonElement, 'button'); }}
 class HTMLFormElement extends HTMLElement {
   constructor() { return constructHTMLElement(new.target, HTMLFormElement, 'form'); }}
-class HTMLSelectElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLSelectElement, 'select'); }}
-class HTMLOptionElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLOptionElement, 'option'); }}
 class HTMLLabelElement extends HTMLElement {
   constructor() { return constructHTMLElement(new.target, HTMLLabelElement, 'label'); }}
-class HTMLDetailsElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLDetailsElement, 'details'); }}
 class HTMLPreElement extends HTMLElement {
   constructor() { return constructHTMLElement(new.target, HTMLPreElement, 'pre'); }}
-class HTMLDialogElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLDialogElement, 'dialog'); }}
 class HTMLScriptElement extends HTMLElement {
   constructor() { return constructHTMLElement(new.target, HTMLScriptElement, 'script'); }}
 class HTMLStyleElement extends HTMLElement {
@@ -196,8 +189,6 @@ for (const member of ['contentWindow', 'contentDocument']) {
   const descriptor = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, member);
   Object.defineProperty(HTMLIFrameElement.prototype, member, {...descriptor, enumerable:true});
 }
-class HTMLImageElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLImageElement, 'img'); }}
 function canvasUnsignedLong(value) {
   // WebIDL unsigned long conversion: ToNumber (which rejects Symbol/BigInt),
   // truncate, then modulo 2^32.
@@ -666,10 +657,10 @@ class HTMLCollection { constructor() { throw new TypeError('Illegal constructor'
 class HTMLOptionsCollection extends HTMLCollection {}
 for (const [name, cls] of Object.entries({EventTarget, HTMLElement, SVGElement,
     SVGGeometryElement, SVGPathElement, MathMLElement,
-    HTMLInputElement, HTMLTextAreaElement, HTMLButtonElement, HTMLFormElement,
-    HTMLSelectElement, HTMLOptionElement, HTMLLabelElement, HTMLDetailsElement, HTMLPreElement,
-    HTMLDialogElement, HTMLScriptElement, HTMLStyleElement, HTMLLinkElement,
-    HTMLMetaElement, HTMLIFrameElement, HTMLImageElement, HTMLCanvasElement, WebGLRenderingContext, WebGL2RenderingContext, HTMLTemplateElement, HTMLSlotElement,
+    HTMLTextAreaElement, HTMLButtonElement, HTMLFormElement,
+    HTMLLabelElement, HTMLPreElement,
+    HTMLScriptElement, HTMLStyleElement, HTMLLinkElement,
+    HTMLMetaElement, HTMLIFrameElement, HTMLCanvasElement, WebGLRenderingContext, WebGL2RenderingContext, HTMLTemplateElement, HTMLSlotElement,
     HTMLHeadingElement, HTMLDivElement, HTMLLIElement, HTMLAnchorElement, HTMLMediaElement, HTMLVideoElement, HTMLAudioElement,
     ShadowRoot, ElementInternals, DOMTokenList, NodeList, HTMLCollection, HTMLOptionsCollection})) {
   Object.defineProperty(globalThis, name, {value:cls, writable:true, configurable:true});
@@ -784,10 +775,6 @@ nativeAttribute(ShadowRoot, 'innerHTML', nullToEmptyString, {reactions:true});
 for (const member of ['activeElement','fullscreenEnabled','fullscreen','fullscreenElement'])
   nativeAttribute(Document, member);
 nativeAttribute(HTMLTemplateElement, 'content');
-for (const member of ['complete','naturalWidth','naturalHeight','currentSrc'])
-  nativeAttribute(HTMLImageElement, member);
-for (const member of ['checked','indeterminate']) nativeAttribute(HTMLInputElement, member, value => !!value);
-nativeAttribute(HTMLInputElement, 'value', nullToEmptyString, {reactions:true});
 nativeAttribute(HTMLTextAreaElement, 'value', nullToEmptyString, {reactions:true});
 function textControlUnsignedLong(value) {
   let number = Number(value);
@@ -840,17 +827,6 @@ for (const cls of [HTMLInputElement, HTMLTextAreaElement]) {
     invoke(this, '__textControlSetSelectionRange', 0, 4294967295, 'none');
   };
 }
-nativeAttribute(HTMLSelectElement, 'value', attributeDOMString);
-nativeAttribute(HTMLSelectElement, 'options');
-nativeAttribute(HTMLOptionElement, 'value', attributeDOMString, {reactions:true});
-nativeAttribute(HTMLOptionElement, 'selected', value => !!value);
-for (const [cls, member, attribute] of [
-  [HTMLOptionElement, 'defaultSelected', 'selected'], [HTMLOptionElement, 'disabled', 'disabled'],
-  [HTMLSelectElement, 'multiple', 'multiple'], [HTMLSelectElement, 'disabled', 'disabled']
-]) Object.defineProperty(cls.prototype, member, {configurable:true, enumerable:true,
-  get() {requireInterface(this, cls.name); return this.hasAttribute(attribute)},
-  set(value) {requireInterface(this, cls.name); if (value) this.setAttribute(attribute, ''); else this.removeAttribute(attribute)}
-});
 for (const cls of [HTMLElement, SVGElement, MathMLElement, Document])
   for (const member of ['onload','onerror','onabort','oninput','onchange','onclick','onkeydown','onkeyup',
                         'onkeypress','onfocus','onblur','onsubmit','onreset','onmousedown','onmouseup','onmousemove'])
@@ -882,8 +858,6 @@ Element.prototype.attachShadow=function(init={}) {
   shadowRoots.set(this,root); return root;
 };
 function popupMethodResult(result){if(result&&result.exceptionName)throw new DOMException(result.message,result.exceptionName);}
-HTMLDialogElement.prototype.showModal=function(){popupMethodResult(invoke(this,'showModal'));};
-HTMLDialogElement.prototype.close=function(value){popupMethodResult(arguments.length?invoke(this,'close',attributeDOMString(value)):invoke(this,'close'));};
 HTMLElement.prototype.showPopover=function(options={}){const source=options?.source??null;if(source!==null&&!hasInterface(source,'Element'))throw new TypeError('source requires an Element');popupMethodResult(invoke(this,'showPopover',source));};
 HTMLElement.prototype.hidePopover=function(){popupMethodResult(invoke(this,'hidePopover'));};
 Element.prototype.requestFullscreen=function(options={}) {
@@ -1006,6 +980,8 @@ for (const [prototype, expected] of [[HTMLInputElement.prototype,'input'], [HTML
     if(!validity){validity=Object.create(ValidityState.prototype);validityControls.set(validity,this);controlValidities.set(this,validity);}
     return validity;
   }});
+  // HTMLInputElement / HTMLSelectElement bind the rest (generated).
+  if (expected === 'input' || expected === 'select') continue;
   for(const property of ['willValidate','validationMessage'])
     Object.defineProperty(prototype,property,{enumerable:true,configurable:true,get(){invoke(this,'__validityBrand',expected);return invoke(this,'__controlValidity',property);}});
   prototype.checkValidity=function(){invoke(this,'__validityBrand',expected);return invoke(this,'checkValidity');};
@@ -1017,8 +993,7 @@ for (const [prototype, expected] of [[HTMLInputElement.prototype,'input'], [HTML
     invoke(this,'setCustomValidity',attributeString(message));
   };
 }
-for (const prototype of [HTMLInputElement.prototype, HTMLTextAreaElement.prototype,
-                         HTMLButtonElement.prototype, HTMLSelectElement.prototype])
+for (const prototype of [HTMLTextAreaElement.prototype, HTMLButtonElement.prototype])
   Object.defineProperty(prototype,'form',{get(){const owner=this.getAttribute('form');return owner!==null?(this.ownerDocument.getElementById(owner) instanceof HTMLFormElement?this.ownerDocument.getElementById(owner):null):this.closest('form');}});
 Object.defineProperty(HTMLFormElement.prototype,'elements',{get(){return invoke(this,'__formElements');}});
 HTMLFormElement.prototype.checkValidity=function(){invoke(this,'__validityBrand','form');return invoke(this,'checkValidity');};
@@ -1572,8 +1547,8 @@ for (const [property,allowed,fallback] of [['method',['get','post','dialog'],'ge
   Object.defineProperty(HTMLFormElement.prototype,property,{get(){const value=(this.getAttribute(property)||'').toLowerCase();return allowed.includes(value)?value:fallback;},set(value){this.setAttribute(property,String(value));}});
 for (const prototype of [HTMLInputElement.prototype,HTMLButtonElement.prototype])
   for (const [property,attribute] of [['formAction','formaction'],['formMethod','formmethod'],['formTarget','formtarget'],['formEnctype','formenctype']])
-    Object.defineProperty(prototype,property,{get(){return this.getAttribute(attribute)||'';},set(value){this.setAttribute(attribute,String(value));}});
-for (const [prototype,property,attribute] of [[HTMLFormElement.prototype,'noValidate','novalidate'],[HTMLInputElement.prototype,'formNoValidate','formnovalidate'],[HTMLButtonElement.prototype,'formNoValidate','formnovalidate']])
+    if (prototype !== HTMLInputElement.prototype || property !== 'formTarget') Object.defineProperty(prototype,property,{get(){return this.getAttribute(attribute)||'';},set(value){this.setAttribute(attribute,String(value));}});
+for (const [prototype,property,attribute] of [[HTMLFormElement.prototype,'noValidate','novalidate'],[HTMLButtonElement.prototype,'formNoValidate','formnovalidate']])
   Object.defineProperty(prototype,property,{get(){return this.hasAttribute(attribute);},set(value){if(value)this.setAttribute(attribute,'');else this.removeAttribute(attribute);}});
 for (const property of ['hidden','disabled','multiple','required','autofocus'])
   Object.defineProperty(HTMLElement.prototype, property, {get() { return this.hasAttribute(property); }, set(value) { if (value) this.setAttribute(property, ''); else this.removeAttribute(property); }});
