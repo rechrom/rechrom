@@ -443,10 +443,7 @@ impl NavigationState {
                 });
             }
             if member.starts_with("__navigationError") {
-                let native = self
-                    .events
-                    .borrow()
-                    .NativeEvent(receiver)
+                let native = store.BoundEvent(receiver)
                     .expect("native ErrorEvent");
                 let typed = native
                     .Typed::<interaction::dispatch::core::events::error_event::ErrorEvent>()
@@ -522,10 +519,7 @@ impl NavigationState {
                 });
             }
             if member == "__navigationEntryChangeFrom" || member == "__navigationEntryChangeType" {
-                let native = self
-                    .events
-                    .borrow()
-                    .NativeEvent(receiver)
+                let native = store.BoundEvent(receiver)
                     .expect("native currententrychange event");
                 let typed = native.Typed::<interaction::default::core::navigation_api::navigation_current_entry_change_event::NavigationCurrentEntryChangeEvent>().expect("NavigationCurrentEntryChangeEvent");
                 let event = typed.borrow();
