@@ -347,6 +347,10 @@ impl Emitter<'_> {
                 // An interface of another area (or a union typedef of one):
                 // its brand is not visible here.
                 Kind::External => (0, "false".into()),
+                Kind::Callback if self.model.CallbackInterfaceOperation(name).is_some() => (
+                    1,
+                    format!("(typeof {value} === 'function' || ({value} !== null && typeof {value} === 'object'))"),
+                ),
                 Kind::Callback => (1, format!("typeof {value} === 'function'")),
                 Kind::Dictionary(_) => (
                     2,
@@ -586,7 +590,11 @@ impl Emitter<'_> {
                             checks.push(format!("hasInterface({value}, {})", Quote(n)));
                         }
                         IdlType::Named(n) if matches!(self.model.Lookup(n), Kind::Callback) => {
-                            checks.push(format!("typeof {value} === 'function'"));
+                            checks.push(if self.model.CallbackInterfaceOperation(n).is_some() {
+                                format!("(typeof {value} === 'function' || ({value} !== null && typeof {value} === 'object'))")
+                            } else {
+                                format!("typeof {value} === 'function'")
+                            });
                         }
                         IdlType::Object | IdlType::Any => {
                             checks.push(format!("({value} !== null && typeof {value} === 'object')"));
@@ -609,10 +617,22 @@ impl Emitter<'_> {
                     Quote(name),
                     Quote(&format!("{prefix} is not of type '{name}'."))
                 ),
-                Kind::Callback => format!(
-                    "idlCallback({value}, {})",
-                    Quote(&format!("{prefix} is not a function."))
-                ),
+                // A callback interface (Blink V8 callback interfaces,
+                // callback_interface_base.cc): a function, or an object whose
+                // operation is looked up each time it is called. The host
+                // holds one function per object and operation, so removal
+                // finds the registration.
+                Kind::Callback => match self.model.CallbackInterfaceOperation(name) {
+                    Some(operation) => format!(
+                        "idlCallbackInterface({value}, {}, {})",
+                        Quote(operation),
+                        Quote(&format!("{prefix} is not an object."))
+                    ),
+                    None => format!(
+                        "idlCallback({value}, {})",
+                        Quote(&format!("{prefix} is not a function."))
+                    ),
+                },
                 Kind::Enum(_) => format!("idlDOMString({value})"),
                 Kind::Typedef(typedef) => {
                     let mut ext = ext.clone();

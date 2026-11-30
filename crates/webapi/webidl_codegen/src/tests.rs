@@ -235,6 +235,29 @@ fn emits_bootstrap_for_dom_idl() {
 }
 
 #[test]
+fn converts_callback_interfaces_and_returns_sequences() {
+    // event_listener.idl / event_target.idl / event.idl shapes.
+    let sources = [Source {
+        file: "a.idl",
+        text: "callback interface EventListener { undefined handleEvent(Event event); };
+               interface Event { sequence<Event> composedPath(); };
+               interface EventTarget { undefined addEventListener(DOMString type, EventListener? listener); };",
+    }];
+    let js = crate::GenerateJS(&sources, &Options::default());
+    assert!(
+        js.contains("(a1 == null ? null : idlCallbackInterface(a1, 'handleEvent', "),
+        "callback interface conversion in:\n{js}"
+    );
+    let rust = Generate(&sources, &Options::default());
+    for expected in [
+        "fn composedPath(&mut self) -> R::IDLResult<Vec<R::HostObjectRef>>;",
+        "listener: Option<R::JavaScriptFunction>",
+    ] {
+        assert!(rust.contains(expected), "missing `{expected}` in:\n{rust}");
+    }
+}
+
+#[test]
 #[should_panic(expected = "maplike on A is not supported yet")]
 fn maplike_fails() {
     generate(&[("bad.idl", "interface A { maplike<DOMString, long>; };")]);

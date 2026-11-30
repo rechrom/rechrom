@@ -415,11 +415,16 @@ impl IntoIDLValue for String {
 // ------------------------------------------------------ objects and misc
 
 /// An interface-typed value: the wrapper's host object. The receiving
-/// implementation checks the brand against its own owner.
+/// implementation checks the brand against its own owner. A wrapper whose
+/// native owner is lent with it (`HostValue::Retained`: a platform object
+/// of another host namespace, or one the runtime did not localize) is
+/// accepted as its wrapper; an implementation that needs the native owner
+/// (AbortSignal, Event) reads the raw argument value instead.
 impl FromIDLValue for HostObjectRef {
     fn FromIDLValue(value: &HostValue, context: &IDLContext) -> IDLResult<Self> {
         match value {
             HostValue::Object(object) => Ok(*object),
+            HostValue::Retained(_, inner) => Self::FromIDLValue(inner, context),
             _ => Err(context.NotOfType()),
         }
     }

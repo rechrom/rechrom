@@ -240,6 +240,10 @@ pub struct Model {
     pub enums: Vec<Enum>,
     /// Callback functions and callback interfaces: JavaScriptFunction.
     pub callbacks: Vec<String>,
+    /// Callback interfaces (a subset of `callbacks`) and the name of their
+    /// single operation (Blink V8 callback interfaces: a function, or an
+    /// object whose operation is looked up when it is called).
+    pub callback_interfaces: Vec<(String, String)>,
     pub typedefs: Vec<(String, TypeRef)>,
 }
 
@@ -271,6 +275,15 @@ impl Model {
             return Kind::Typedef(ty);
         }
         Kind::External
+    }
+
+    /// The operation of callback interface `name` (`None`: not a callback
+    /// interface).
+    pub fn CallbackInterfaceOperation(&self, name: &str) -> Option<&str> {
+        self.callback_interfaces
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, operation)| operation.as_str())
     }
 }
 
@@ -366,6 +379,26 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
                 Definition::CallbackInterface(d) => {
                     Ext(&d.attributes, Position::Callback, file, d.identifier.0);
                     model.callbacks.push(d.identifier.0.into());
+                    // Web IDL 2.4: a callback interface has exactly one
+                    // regular operation (its constants are not bound).
+                    let operations: Vec<&str> = d
+                        .members
+                        .body
+                        .iter()
+                        .filter_map(|member| match member {
+                            InterfaceMember::Operation(o) => o.identifier.map(|i| i.0),
+                            _ => None,
+                        })
+                        .collect();
+                    let [operation] = operations.as_slice() else {
+                        panic!(
+                            "webidl_codegen: {file}: callback interface {} must declare one operation",
+                            d.identifier.0
+                        );
+                    };
+                    model
+                        .callback_interfaces
+                        .push((d.identifier.0.into(), (*operation).into()));
                 }
                 Definition::Typedef(d) => {
                     Ext(&d.attributes, Position::Typedef, file, d.identifier.0);
