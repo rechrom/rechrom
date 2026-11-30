@@ -20,22 +20,42 @@ pub fn CanvasDimension(arguments: &[HostValue]) -> Result<(&str, u32), HostResul
         return Err(type_error("canvas dimension name is required"));
     };
     let default = match dimension.as_str() {
-        "width" => 300_u32,
-        "height" => 150_u32,
+        "width" => DEFAULT_CANVAS_WIDTH,
+        "height" => DEFAULT_CANVAS_HEIGHT,
         _ => return Err(type_error("invalid canvas dimension")),
     };
     Ok((dimension.as_str(), default))
 }
 
-/// The width/height IDL getter over the content attribute's value.
-pub fn GetCanvasDimension(attribute: Option<&str>, default: u32) -> HostResult {
-    let value = attribute
+/// html_canvas_element.h kDefaultCanvasWidth / kDefaultCanvasHeight.
+pub const DEFAULT_CANVAS_WIDTH: u32 = 300;
+pub const DEFAULT_CANVAS_HEIGHT: u32 = 150;
+
+/// The width/height IDL getter's value over the content attribute's value.
+pub fn CanvasDimensionValue(attribute: Option<&str>, default: u32) -> u32 {
+    attribute
         .and_then(ParseCanvasDimension)
         // html_canvas_element.cc:842-859. The content
         // attribute remains untouched, but dimensions above
         // signed 31-bit range expose the element default.
         .filter(|value| *value <= i32::MAX as u32)
-        .unwrap_or(default);
+        .unwrap_or(default)
+}
+
+/// The value the width/height IDL setter stores in the content attribute
+/// (Element::SetUnsignedIntegralAttribute): the dimension default for an
+/// unsigned value outside Blink's 31-bit canvas range.
+pub fn CanvasStoredDimension(value: u32, default: u32) -> u32 {
+    if value > i32::MAX as u32 {
+        default
+    } else {
+        value
+    }
+}
+
+/// The width/height IDL getter over the content attribute's value.
+pub fn GetCanvasDimension(attribute: Option<&str>, default: u32) -> HostResult {
+    let value = CanvasDimensionValue(attribute, default);
     webapi_bindings::host_result::value(HostValue::Number(f64::from(value)))
 }
 
@@ -48,16 +68,11 @@ pub fn CanvasSetDimensionValue(arguments: &[HostValue], default: u32) -> Result<
     if !value.is_finite() || *value < 0.0 || *value > u32::MAX as f64 {
         return Err(type_error("canvas dimension is outside unsigned long range"));
     }
-    let value = *value as u32;
     // The IDL setter stores the dimension default for an unsigned
     // value outside Blink's 31-bit canvas range. Direct
     // setAttribute still preserves its original oversized text;
     // the getter branch above exposes the default in either case.
-    Ok(if value > i32::MAX as u32 {
-        default
-    } else {
-        value
-    })
+    Ok(CanvasStoredDimension(*value as u32, default))
 }
 
 /// The content-attribute mutation the width/height setter emits.
