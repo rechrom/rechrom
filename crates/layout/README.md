@@ -921,12 +921,14 @@ old `layoutng_*` source-package names at the repository boundary.
   Table column geometry and collapsed-border geometry retained by physical
   fragments are owned by `table_fragment_data.rs`, rather than being
   grouped with the table algorithm merely because their names are table-specific.
-  CSS motion-path contour measurement, point sampling, rounded-polygon
-  construction, and normalized command traversal are owned by
-  `motion_path_geometry_helpers.rs`. Basic-shape resolution, circle/ellipse/
-  inset construction, zoom handling, and final distance sampling are colocated
-  in `motion_path_shape_projection.rs`; the core path is now re-export-only,
-  so author-sized geometry appears as fragment time.
+  CSS motion-path geometry over the platform Path (Blink
+  core/style/computed_style.cc CalculatePointAndTangentOnBasicShape / OnPath)
+  is the Skia path value service `paint_skia::motion_path`: contour
+  measurement, point sampling, rounded-polygon construction and normalized
+  command traversal in `motion_path/motion_path_geometry_helpers.rs`,
+  basic-shape resolution, circle/ellipse/inset construction, zoom handling
+  and final distance sampling in `motion_path.rs`. Layout passes the style's
+  shape and receives a `PointAndTangent`; it names no Skia type.
   Transform reference-box selection, child-fragment transform construction,
   motion-path box projection, and transform-state accumulation live in
   `transform_utils.rs`. The two fragment-dependent projection entries

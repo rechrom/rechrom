@@ -1,6 +1,6 @@
 //! Chromium CSS motion-path geometry with fragment-qualified sampling frames.
 //!
-//! Included by `motion_path_geometry` at the reciprocal assembly boundary.
+//! Included by `paint_skia::motion_path`.
 //! Author-sized contour, polygon, and command walks stay out of the LayoutNG
 //! core facade so CPU samples identify fragment geometry directly.
 

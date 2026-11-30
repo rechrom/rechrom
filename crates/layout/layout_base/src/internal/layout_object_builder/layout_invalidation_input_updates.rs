@@ -164,7 +164,7 @@ pub(super) fn invalidate_document_image_clients(
 pub(crate) struct PaintResourceFacts<'a> {
     pub fonts: &'a font_engine::FontFaceCatalog,
     pub images: &'a [crate::internal::layout_input::PaintImage],
-    pub canvases: &'a [canvas::CanvasPaintResource],
+    pub canvases: &'a [paint_input_types::paint_resources::CanvasPaintResource],
     pub device_pixel_ratio: f64,
     pub preferred_color_scheme: u8,
     pub layout_zoom_factor: f64,
@@ -241,8 +241,8 @@ fn changed_image_ids(
 
 /// Canvas element node ids whose published front buffer changed.
 fn changed_canvas_nodes(
-    before: &[canvas::CanvasPaintResource],
-    after: &[canvas::CanvasPaintResource],
+    before: &[paint_input_types::paint_resources::CanvasPaintResource],
+    after: &[paint_input_types::paint_resources::CanvasPaintResource],
 ) -> std::collections::HashSet<u64> {
     let mut changed = std::collections::HashSet::new();
     if before.len() == after.len() && before.iter().zip(after).all(|(a, b)| a == b) {

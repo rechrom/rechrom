@@ -7,6 +7,14 @@ use foundation::{
 };
 use std::sync::Arc;
 
+/// The canvas front-buffer value carried by `PaintResources::canvases`.
+/// Layout names it only through this catalog: a changed front buffer reaches
+/// LayoutHTMLCanvas as a full paint invalidation
+/// (core/layout/layout_html_canvas.cc:99-112 LayoutHTMLCanvas::InvalidatePaint,
+/// Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15); Layout never depends on
+/// the canvas rendering-context package that draws it.
+pub use canvas::CanvasPaintResource;
+
 /// Immutable resources and host geometry retained with a fragment result.
 // cpp: layoutng_fragment_tree/fragment_tree.h:12-17
 #[derive(Clone, PartialEq)]

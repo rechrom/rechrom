@@ -312,8 +312,13 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ("dom", "style_parser", "third_party/blink/renderer/core/css/font_face.cc"),
     // OutOfFlowData (position-try fallback state) is Element rare data in
     // core/css/out_of_flow_data.h holding the last successful try set
-    // (`Member<const CSSPropertyValueSet>`); Layout writes it during
-    // out-of-flow layout.
+    // (`Member<const CSSPropertyValueSet>`, out_of_flow_data.h:97,121); Layout
+    // writes it during out-of-flow layout
+    // (core/layout/out_of_flow_layout_part.cc:214-229 passes the try set).
+    // This is layout_base's only cssom edge, and Layout's only remaining
+    // CSS-side dependency: the colour parser moved to its callers (DOM /
+    // WebAPI name css_parser directly), canvas values come through
+    // paint_input_types and Skia path geometry through paint_skia.
     ("layout_base", "cssom", "third_party/blink/renderer/core/css/out_of_flow_data.h"),
 ];
 

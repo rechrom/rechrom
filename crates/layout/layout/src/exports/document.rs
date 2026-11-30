@@ -23,7 +23,6 @@ pub mod mutation {
 }
 
 pub mod input {
-    pub use layout_base::css_color_parser::ParseCSSColor;
     pub use layout_base::internal::form_control_types::FormControlType;
     pub use layout_base::internal::layout_input::{
         CompatibilityMode, ComputedStyle, ConstraintSpace, ContentLockState, Display,

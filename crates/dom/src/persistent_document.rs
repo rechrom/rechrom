@@ -3817,7 +3817,7 @@ impl PersistentDocument {
         if value.trim().eq_ignore_ascii_case("currentcolor") {
             return "#000000".into();
         }
-        let Some(color) = layout::input::ParseCSSColor(value) else {
+        let Some(color) = css_parser::color_parser::ParseCSSColor(value) else {
             return "#000000".into();
         };
         let channel = |value: f32| -> u8 { (value.clamp(0.0, 1.0) * 255.0).round() as u8 };

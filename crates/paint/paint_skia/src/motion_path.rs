@@ -1,9 +1,18 @@
-//! Fragment-owned vector geometry for CSS motion paths.
+//! Platform-Path geometry for CSS motion paths.
 //!
-//! `layout_style` owns typed shapes but has no concrete graphics `Path`.
-//! This module is the narrow geometry owner used by `MotionPathBox`. It keeps
-//! Chromium's two zoom contracts separate: computed basic-shape lengths are
-//! already zoomed, while SVG `path()` data is scaled after path measurement.
+//! Source: third_party/blink/renderer/core/style/computed_style.cc:1553-1625
+//! (Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15).
+//! `ComputedStyle::CalculatePointAndTangentOnBasicShape` and
+//! `CalculatePointAndTangentOnPath` build a platform `Path` (an SkPath,
+//! platform/graphics/path.h) from the style's BasicShape / StylePath and
+//! sample it with `Path::PointAndNormalAtLength`. `layout_style` owns typed
+//! shapes but has no concrete graphics `Path`; Layout's `MotionPathBox`
+//! reaches this Skia path value service and receives only `PointAndTangent`
+//! values, never a Skia type.
+//!
+//! It keeps Chromium's two zoom contracts separate: computed basic-shape
+//! lengths are already zoomed, while SVG `path()` data is scaled after path
+//! measurement.
 
 #![allow(non_snake_case)]
 
@@ -23,13 +32,12 @@ use skia::{
     },
 };
 
-use super::super::{
-    boundary::paint_style_export::clip_path_export::NormalizePath,
-    layout_input::{Offset, PaintPathCommand, PaintPathVerb},
-};
+use foundation::LayoutOffset as Offset;
+use layout_style_paint::paint_style_export::clip_path_export::NormalizePath;
+use paint_input_types::layout_input::{PaintPathCommand, PaintPathVerb};
 
-mod layout_fragment_motion_path_geometry_helpers;
-use layout_fragment_motion_path_geometry_helpers::{
+mod motion_path_geometry_helpers;
+use motion_path_geometry_helpers::{
     MotionPathCommands, MotionPathLength, MotionPathPointAndTangentAtLength, MotionPathPolygon,
 };
 
@@ -301,7 +309,7 @@ fn resolved_sample(
 }
 
 #[inline(never)]
-pub(crate) fn PointAndTangentForShape(
+pub fn PointAndTangentForShape(
     shape: &dyn BasicShape,
     starting_point: &gfx::PointF,
     reference_size: &gfx::SizeF,

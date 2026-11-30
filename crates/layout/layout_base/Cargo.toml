@@ -8,7 +8,6 @@ intersection_observer = { path = "../../webapi/intersection_observer" }
 resize_observer = { path = "../../webapi/resize_observer" }
 scroll_snap = { path = "../../compositor/scroll_snap" }
 browser_tracing = { path = "../../tracing" }
-canvas = { path = "../../canvas" }
 foundation = { path = "../../foundation" }
 font_engine = { path = "../../font_engine" }
 layout_geometry = { path = "../layout_geometry" }
@@ -22,11 +21,11 @@ layout_commit = { path = "../layout_commit" }
 layout_algo_mathml = { path = "../layout_algo_mathml" }
 icu_bidi = { path = "../../icu_bidi" }
 cssom = { path = "../../cssom" }
-# Sole compile unit of color_parser.rs, re-exported as `css_color_parser`.
-css_parser = { path = "../../css_parser", features = ["color_parser"] }
 layout_algo_custom = { path = "../layout_algo_custom" }
 image_resource = { path = "../../image_resource" }
-skia = { path = "../../skia" }
+# Skia path value service for motion-path sampling (paint_skia::motion_path;
+# Blink core/style/computed_style.cc CalculatePointAndTangentOnBasicShape).
+paint_skia = { path = "../../paint/paint_skia" }
 
 [lib]
 path = "src/lib.rs"

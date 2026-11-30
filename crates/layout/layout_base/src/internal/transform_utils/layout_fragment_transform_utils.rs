@@ -73,7 +73,7 @@ impl MotionPathBox for LayoutBox {
         distance: &foundation::Length,
         effective_zoom: f32,
     ) -> Option<foundation::PointAndTangent> {
-        super::super::motion_path_geometry::PointAndTangentForShape(
+        paint_skia::motion_path::PointAndTangentForShape(
             shape,
             starting_point,
             reference_size,
@@ -97,7 +97,7 @@ impl MotionPathBox for LayoutBox {
         inset.SetTopRightRadius(style.BorderTopRightRadius());
         inset.SetBottomRightRadius(style.BorderBottomRightRadius());
         inset.SetBottomLeftRadius(style.BorderBottomLeftRadius());
-        super::super::motion_path_geometry::PointAndTangentForShape(
+        paint_skia::motion_path::PointAndTangentForShape(
             &inset,
             &gfx::PointF::default(),
             reference_size,
