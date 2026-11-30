@@ -3,7 +3,7 @@
 //! construction cc164-245,956-1033. Font selection descriptors retain the
 //! original CSSValue owners; transport and OTS decode are never duplicated.
 use super::*;
-use crate::font_resource::{FontResource, PendingLinkPreload};
+use document_loader::font_resource::{FontResource, PendingLinkPreload};
 use dom::font_loading::{
     FontFace as DOMFontFace, FontFaceError, FontFaceLoadSource, FontFaceLoadStatus,
     FontLoadingDocument,

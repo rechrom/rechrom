@@ -20,8 +20,9 @@ pub use script_loading::{
 };
 
 use document_loader::{
-    DocumentLoadBudget, DocumentLoadProgress, DocumentLoader, DocumentLoaderStatus, DocumentResourceFetcher,
+    DocumentLoadBudget, DocumentLoadProgress, DocumentLoader, DocumentLoaderStatus,
 };
+use document_resources::DocumentResourceFetcher;
 use document::DocumentEngine;
 use dom::DOM;
 use javascript::javascript_runtime::JavaScriptException;

@@ -209,6 +209,10 @@ const ENGINES: &[Engine] = &[
         pipeline: false,
         facades: &[
             "html",
+            // core/loader/document_loader.cc: navigation lifecycle, commit
+            // decisions and parser feeding. Its document-side resource
+            // clients are the assembly crate `document_resources`.
+            "document_loader",
             "resource",
             "url_loader",
             "http_transport",
@@ -296,7 +300,11 @@ const ASSEMBLY: &[&str] = &[
     "rechrom_app",
     "devtools",
     "document",
-    "document_loader",
+    // Document-side ResourceClients (LinkStyle, ImageLoader, FontFace,
+    // ModuleScriptLoader): they parse CSS, admit fonts and images into the
+    // Layout resource catalog and compile modules, over the Loader's
+    // request side.
+    "document_resources",
     "loader",
     "script_loading",
     "open",

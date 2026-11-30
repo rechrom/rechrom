@@ -295,7 +295,7 @@ pub(crate) fn SelectResponsiveImage(
             .map(|attribute| attribute.value.clone())
     };
     let allows_auto_sizes = document.AllowsResponsiveImageAutoSizes(index);
-    let mut input = document_loader::ResponsiveImageInput {
+    let mut input = document_resources::ResponsiveImageInput {
         src: attribute("src"),
         srcset: attribute("srcset"),
         sizes: attribute("sizes"),
@@ -325,7 +325,7 @@ pub(crate) fn SelectResponsiveImage(
             };
             input
                 .picture_sources
-                .push(document_loader::ResponsiveImageSourceInput {
+                .push(document_resources::ResponsiveImageSourceInput {
                     srcset: attribute("srcset"),
                     sizes: attribute("sizes"),
                     media: attribute("media"),
@@ -346,7 +346,7 @@ pub(crate) fn SelectResponsiveImage(
 /// preload scanner, so speculation does not pick a different density/source.
 /// Loading policy is handled by the request owner; this entry only selects.
 pub(crate) fn SelectResponsiveImageFromAttributes(
-    input: &document_loader::ResponsiveImageInput,
+    input: &document_resources::ResponsiveImageInput,
     constraints: &ConstraintSpace,
     preferred_color_scheme: style::PreferredColorScheme,
     forced_colors: style::media_queries::forced_colors::ForcedColors,
@@ -748,21 +748,21 @@ mod tests {
         let image = (0..document.NodeCount())
             .find(|&node| document.Node(node).IsHTMLElement("img"))
             .unwrap();
-        let input = document_loader::ResponsiveImageInput {
+        let input = document_resources::ResponsiveImageInput {
             src: Some("fallback.png".into()),
             srcset: Some("fallback-2.png 2x".into()),
             picture_sources: vec![
-                document_loader::ResponsiveImageSourceInput {
+                document_resources::ResponsiveImageSourceInput {
                     image_type: Some("image/unsupported".into()),
                     srcset: Some("unsupported.png 2x".into()),
                     ..Default::default()
                 },
-                document_loader::ResponsiveImageSourceInput {
+                document_resources::ResponsiveImageSourceInput {
                     media: Some("(max-width:600px)".into()),
                     srcset: Some("small.png 2x".into()),
                     ..Default::default()
                 },
-                document_loader::ResponsiveImageSourceInput {
+                document_resources::ResponsiveImageSourceInput {
                     image_type: Some("image/png; codecs=example".into()),
                     sizes: Some("50vw".into()),
                     srcset: Some("one.png 400w, two.png 800w, cached.png 1600w".into()),

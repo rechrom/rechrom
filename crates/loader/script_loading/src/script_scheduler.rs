@@ -3,7 +3,8 @@
 //! Source script scheduling over the persistent parser arena.
 
 use crate::{dynamic_scripts::DynamicScriptTasks, script_execution::ParserScriptTasks};
-use document_loader::{DecodeText, DocumentLoader, ResolveCSSStyleSheetURLs, ResolveUrl};
+use document_loader::{DecodeText, DocumentLoader, ResolveUrl};
+use document_resources::ResolveCSSStyleSheetURLs;
 use document_loader::{RequireResponse, ResourceLoader};
 use dom::persistent_document::DOMNodeType;
 use dom::{Document, DOM};
@@ -90,7 +91,7 @@ enum PendingStyle {
     Parsed {
         sheet: cssom::CSSStyleSheet,
         base: String,
-        imports: document_loader::StyleSheetImportLoad,
+        imports: document_resources::StyleSheetImportLoad,
         render_blocking: bool,
         registration: Option<RenderBlockingSheet>,
     },
@@ -149,9 +150,9 @@ struct ParserResources {
     // by that transfer identity so distinct <link> owners share contents while
     // keeping their owner/media metadata independent.
     parsed_styles: HashMap<u64, (Rc<cssom::CSSStyleSheet>, String)>,
-    page: Option<Rc<document_loader::DocumentResourceFetcher>>,
+    page: Option<Rc<document_resources::DocumentResourceFetcher>>,
     dynamic: Option<std::rc::Weak<DynamicScriptTasks>>,
-    modules: Rc<document_loader::ModuleResources>,
+    modules: Rc<document_resources::ModuleResources>,
     supports_modules: bool,
     scripting: bool,
     preloads: crate::preload::Preloads,
@@ -762,7 +763,7 @@ impl ScriptScheduler {
             tasks.SetPendingHostErrors(source);
         }
         let current_url = resources.DocumentURL();
-        let modules = Rc::new(document_loader::ModuleResources::WithResourceEngine(
+        let modules = Rc::new(document_resources::ModuleResources::WithResourceEngine(
             resources.clone(),
         ));
         Self {
@@ -811,7 +812,7 @@ impl ScriptScheduler {
 
     pub fn InstallResourceFetcher(
         &mut self,
-        page: Rc<document_loader::DocumentResourceFetcher>,
+        page: Rc<document_resources::DocumentResourceFetcher>,
     ) -> io::Result<()> {
         if self.document_started {
             return Err(io::Error::other(
@@ -1306,11 +1307,11 @@ impl ScriptScheduler {
         let module_source = if Self::module(&descriptor, runtime) {
             match self.resources.borrow().modules.ScriptModule(script.node_id) {
                 Ok(module) => Some(module),
-                Err(document_loader::ModuleLoadError::Compilation(error)) => {
+                Err(document_resources::ModuleLoadError::Compilation(error)) => {
                     client.DidReportScriptError(&error);
                     return Ok(());
                 }
-                Err(document_loader::ModuleLoadError::Resource { url, message }) => {
+                Err(document_resources::ModuleLoadError::Resource { url, message }) => {
                     client.DidFailResource(&url, &message);
                     return Ok(());
                 }
@@ -1903,7 +1904,7 @@ impl ParserResourceDiscovery {
     pub fn new(
         document: Rc<RefCell<DOM>>,
         loader: Rc<RefCell<dyn URLLoader>>,
-        page: Rc<document_loader::DocumentResourceFetcher>,
+        page: Rc<document_resources::DocumentResourceFetcher>,
     ) -> Self {
         let resources = Rc::new(ResourceFetcher::new(loader, String::new()));
         Self::WithResourceEngine(document, resources, page)
@@ -1912,9 +1913,9 @@ impl ParserResourceDiscovery {
     pub fn WithResourceEngine(
         document: Rc<RefCell<DOM>>,
         resources: Rc<ResourceFetcher>,
-        page: Rc<document_loader::DocumentResourceFetcher>,
+        page: Rc<document_resources::DocumentResourceFetcher>,
     ) -> Self {
-        let modules = Rc::new(document_loader::ModuleResources::WithResourceEngine(
+        let modules = Rc::new(document_resources::ModuleResources::WithResourceEngine(
             resources.clone(),
         ));
         let current_url = resources.DocumentURL();

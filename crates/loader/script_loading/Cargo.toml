@@ -8,6 +8,7 @@ foundation = { path = "../../foundation" }
 browser_tracing = { path = "../../tracing" }
 cssom = { path = "../../cssom" }
 document_loader = { path = "../document_loader" }
+document_resources = { path = "../../document/document_resources" }
 dom = { path = "../../dom" }
 html = { path = "../../document/html" }
 javascript = { path = "../../javascript" }

@@ -22,7 +22,8 @@ use scroll_animation::{TimeDelta as CompositorTimeDelta, TimeTicks as Compositor
 use document::{
     DocumentEffects, DocumentEngine, LayoutMutation as DocumentLayoutMutation, ResourceRequest,
 };
-use document_loader::{DocumentLoadBudget, DocumentResourceFetcher, DocumentResourceFetcherClient};
+use document_loader::DocumentLoadBudget;
+use document_resources::{DocumentResourceFetcher, DocumentResourceFetcherClient};
 use dom::{
     dom_mutation::DOMMutationType, persistent_document::DOMNodeType, Document,
     UserInteractionState, DOM,

@@ -1,9 +1,8 @@
 //! ResourcePreloader admission projected across HTML's package boundary.
 //! Speculative requests have no DOM, decoder, events or load-blocker lifetime.
 #![allow(non_snake_case)]
-use document_loader::{
-    ResolveUrl, DocumentResourceFetcher, ResourceLoader, ResponsiveImageInput, ResponsiveImageSourceInput,
-};
+use document_loader::{ResolveUrl, ResourceLoader};
+use document_resources::{DocumentResourceFetcher, ResponsiveImageInput, ResponsiveImageSourceInput};
 use html::preload_scanner::{PreloadCandidate, PreloadKind};
 use resource::ResourceFetcher;
 use url_loader::{ReferrerPolicy, RequestDestination, URLRequest};

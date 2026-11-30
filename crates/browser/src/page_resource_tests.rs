@@ -1,7 +1,7 @@
 //! Frozen independent source Browser::Open evidence. The URL loader is a
 //! deterministic test transport; parser, CSS, decoding, fonts, layout and paint
 //! are the production Rust implementations.
-use document_loader::{DocumentResourceFetcher, DocumentResourceFetcherClient};
+use document_resources::{DocumentResourceFetcher, DocumentResourceFetcherClient};
 use dom::DOM;
 use image_decoder::skia_image_decoder::SkiaImageDecoder;
 use javascript::{
