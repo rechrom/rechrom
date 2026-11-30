@@ -12,7 +12,7 @@ use std::rc::{Rc, Weak};
 use interaction_event_dispatch::core::dom::events::add_event_listener_options_resolved::AddEventListenerOptions;
 use interaction_event_dispatch::core::dom::events::event::{EventTargetKind, EventTargetRef};
 
-pub use crate::cc::input::event_listener_properties::{
+pub use interaction_scrolling::cc::input::event_listener_properties::{
     EventListenerClass, EventListenerProperties,
 };
 

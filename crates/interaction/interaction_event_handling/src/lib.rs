@@ -2,8 +2,8 @@
 //! "Units", step C8b): core/input (EventHandler, MouseEventManager,
 //! PointerEventManager, KeyboardEventManager, TouchEventManager,
 //! GestureManager, the drag and selection frames), core/frame
-//! (WebFrameWidgetImpl, the LocalFrameView / LocalFramePage interfaces,
-//! context-menu coordinates) and core/events' WebInputEvent conversion.
+//! (WebFrameWidgetImpl, EventHandlerRegistry, the LocalFrameView /
+//! LocalFramePage interfaces, context-menu coordinates) and core/events' WebInputEvent conversion.
 //!
 //! The facade (`interaction`) keeps the unit's frame binding and the
 //! dispatcher leaves that still name facade types, and implements the

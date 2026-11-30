@@ -31,7 +31,7 @@ mod abort_signals;
 mod event_listener_invocation;
 mod event_listeners;
 use event_listeners::{Listener, ListenerTargets};
-use interaction::scroll::core::frame::event_handler_registry::EventHandlerRegistryTargets;
+use interaction::core::frame::event_handler_registry::EventHandlerRegistryTargets;
 /// The listener-invocation vocabulary `DOMJavaScriptBindings::DispatchEventListeners`
 /// takes. Script loading runs a document lifecycle step's listeners through
 /// these bindings (Blink: ScriptLoader::DispatchLoadEvent,

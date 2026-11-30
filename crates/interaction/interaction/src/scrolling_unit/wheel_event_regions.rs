@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use interaction_scrolling::core::frame::event_handler_registry::{
+use interaction_event_handling::core::frame::event_handler_registry::{
     EventHandlerClass, EventHandlerRegistry, EventListenerProperties, GetEventListenerProperties,
 };
 
