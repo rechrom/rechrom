@@ -140,7 +140,19 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   object itself (an undefined / null receiver selects the global,
   `idlGlobalReceiver`; [Replaceable] redefines the global's own property;
   [LegacyUnforgeable] members are non-configurable own properties of the
-  global). `Function` is the Web IDL built-in callback. A static operation crosses as `__idlStatic` with its
+  global). `Function` is the Web IDL built-in callback. Wave B3: an
+  optional sequence argument takes the structured wire (missing vs
+  empty); the operation's one dynamic-width argument (sequence,
+  structured value, or a dictionary with a structured member) crosses at
+  the end of the wire whatever its position (`Emitter::WireOrder`; Blob's
+  blobParts before its options, File's fileBits), the wrapper still
+  converting in argument order; a dictionary argument's structured member
+  (RequestInit / ResponseInit `headers`) crosses after the dictionary's
+  slots, its slot carrying `true` (`R::WireDictionaryTail`); a union
+  converts a buffer-source member (`idlBufferSource`, after its interface
+  members) as an argument of a buffer type does; a static and a regular
+  operation sharing an identifier (Response.json / Body.json()) are
+  separate members, the static one dispatching as `static <name>`. A static operation crosses as `__idlStatic` with its
   interface and name. `IDLException::Script` carries an exception script
   already threw (a callback's, or a value thrown as is). Buffer sources (ArrayBuffer, ArrayBufferView, BufferSource,
   typed arrays) are brand-checked by their internal slots
@@ -260,9 +272,13 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   location / navigator / screen / performance / history / navigation,
   reportError / structuredClone, scroll / scrollTo / scrollBy,
   getComputedStyle, and matchMedia with its bootstrap MediaQueryList
-  class (a generated MediaQueryList needs a native EventTarget subclass in
-  the Window's wrapper store with its prototype selection and the
-  media-change dispatch, which are not routed yet). History and
+  class. Prepared, not routed: `idl/media_query_list.idl`
+  (`media_query_list`): MediaQueryList is a native EventTarget of the
+  Window's wrapper store (its EventTarget comes from the facade's
+  `MediaQueryListStore::CreateEventTarget`), media / matches are native,
+  addListener / removeListener are host members, and the Window's
+  `MediaQueryMatcher` returns the lists whose `change` event to queue
+  after a media value change (`MediaFeaturesChanged`). History and
   Performance keep their bootstrap classes.
   History (routed): `idl/history.idl` is bound in full;
   `history::HistoryBinding` implements `HistoryImpl` over interaction's
@@ -403,6 +419,33 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `bindings::DispatchNavigation` / `DispatchXMLHttpRequest` select them;
   `Implements` follows inheritance within the area. The bootstrap classes
   still replace the generated interface objects.
+  Wave B3, prepared, not routed (`body_bindings::DispatchBody`): `idl/`
+  adds Chromium's blob, blob_property_bag, file, file_property_bag
+  (core/fileapi), url, url_file_api, url_search_params (core/url),
+  form_data (core/html/forms), body, request, request_init, response and
+  response_init (core/fetch). Blob, File, URL, URLSearchParams and
+  FormData live in this area, not one per Blink directory, because the
+  BodyInit / XMLHttpRequestBodyInit unions brand-test them in this model
+  and request / XMLHttpRequest body extraction reads their natives (an
+  area names no other area). `blob::Blob` wraps the File API root's
+  canonical `fileapi::File` (a plain Blob's data is an unnamed File) and
+  takes its identity, so one File value has one wrapper; `form_data`
+  binds interaction's `FormDataObject` (constructor: host member, the
+  facade's form construction door); `dom_url` maps KURL to the `url`
+  crate (URL setters are `url::quirks`) and createObjectURL /
+  revokeObjectURL to the Document's `PublicURLManager`; `request` /
+  `response` own their header list through `headers::Headers` (guard
+  "none") and a `body::Body` (bytes or EncodedFormData, complete when
+  created), and `body::ExtractBody` is request.cc's ExtractBody.
+  Promise results (`Promise<T>` crosses as the returned host value)
+  are created and settled in the call with the realm runtime
+  (`promise`: PromiseResolve, NewPromiseCapability + reject); an
+  exception of a promise member rejects. JSON parse / stringify are the
+  facade's `promise::ScriptJSON`. RequestInit / ResponseInit `body` is
+  spelled `BodyInit?` (the fetch union without ReadableStream) instead
+  of Blink's `any`. Not bound: Blob.stream / textStream / bytes,
+  File.lastModifiedDate, Body.formData / bytes / textStream and the
+  stream `body` attributes.
 - `webapi_dom` (wave R2): Blink core/dom native implementations, on the
   existing glue (no codegen yet). It holds the Node / CharacterData /
   ProcessingInstruction attribute reads (`node`), the Element (`element`)

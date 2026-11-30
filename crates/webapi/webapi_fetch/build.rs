@@ -14,6 +14,11 @@
 // Headers (core/fetch headers.idl) is bound natively (`headers`), with its
 // pair iterable and the HeadersInit sequence-or-record union.
 //
+// Prepared, not routed (wave B3, `body_bindings`): Blob / File
+// (core/fileapi), URL with url_file_api and URLSearchParams (core/url),
+// FormData (core/html/forms; its constructor is a host member) and
+// Request / Response with the Body mixin (core/fetch).
+//
 // Still hand-written in the Window bootstrap: Request / Response / fetch()
 // (their Body mixin and BodyInit read the bootstrap's script Blob, FormData
 // and URLSearchParams values, and fetch() resolves a script Response over a
@@ -38,6 +43,61 @@ fn main() {
             native: &[
                 "constructor", "append", "delete", "get", "getSetCookie", "has", "set",
                 "iterable",
+            ],
+            host: &[],
+        },
+        // Wave B3, prepared, not routed (`body_bindings`): the
+        // window_webidl.js script classes still replace these interface
+        // objects. Not bound: Blob.stream / textStream / bytes, File.
+        // lastModifiedDate, Body.formData / bytes / textStream and the
+        // stream body attributes (commented out in the copied idl/ files).
+        Binding {
+            interface: "Blob",
+            native: &["constructor", "size", "type", "slice", "text", "arrayBuffer"],
+            host: &[],
+        },
+        Binding {
+            interface: "File",
+            native: &["constructor", "name", "lastModified", "webkitRelativePath"],
+            host: &[],
+        },
+        Binding {
+            interface: "FormData",
+            native: &["append", "delete", "get", "getAll", "has", "set", "iterable"],
+            host: &["constructor"],
+        },
+        Binding {
+            interface: "URL",
+            native: &[
+                "constructor", "parse", "canParse", "href", "toString", "origin", "protocol",
+                "username", "password", "host", "hostname", "port", "pathname", "search",
+                "searchParams", "hash", "toJSON", "createObjectURL", "revokeObjectURL",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "URLSearchParams",
+            native: &[
+                "constructor", "size", "append", "delete", "get", "getAll", "has", "set", "sort",
+                "iterable", "toString",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "Request",
+            native: &[
+                "constructor", "method", "url", "headers", "destination", "referrer",
+                "referrerPolicy", "mode", "credentials", "cache", "redirect", "integrity",
+                "keepalive", "signal", "duplex", "isHistoryNavigation", "clone", "bodyUsed",
+                "arrayBuffer", "blob", "json", "text",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "Response",
+            native: &[
+                "constructor", "error", "redirect", "json", "type", "url", "redirected", "status",
+                "ok", "statusText", "headers", "clone", "bodyUsed", "arrayBuffer", "blob", "text",
             ],
             host: &[],
         },

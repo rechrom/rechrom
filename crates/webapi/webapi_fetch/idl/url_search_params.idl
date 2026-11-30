@@ -1,0 +1,29 @@
+// Copyright 2015 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/url/url_search_params.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: every member is bound natively by
+// webapi_fetch::url (prepared, not routed); the init union takes the
+// structured wire.
+
+// https://url.spec.whatwg.org/#interface-urlsearchparams
+
+[
+    Exposed=(Window,Worker,ShadowRealm) // TODO(crbug.com/41480387): This should be Exposed=*
+] interface URLSearchParams {
+    [RaisesException] constructor(optional (sequence<sequence<USVString>> or record<USVString, USVString> or USVString) init = "");
+    readonly attribute unsigned long size;
+    void append(USVString name, USVString value);
+    [ImplementedAs=deleteAllWithNameOrTuple, CallWith=ExecutionContext] void delete(USVString name, optional USVString value);
+    USVString? get(USVString name);
+    sequence<USVString> getAll(USVString name);
+    [CallWith=ExecutionContext] boolean has(USVString name, optional USVString value);
+    void set(USVString name, USVString value);
+
+    void sort();
+
+    iterable<USVString, USVString>;
+    stringifier;
+};
