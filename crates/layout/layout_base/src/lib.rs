@@ -205,7 +205,6 @@ pub mod internal {
         mod layout_algo_block_line_clamp_data;
         pub use layout_algo_block_line_clamp_data::*;
     }
-    pub mod motion_path_geometry;
     pub mod paint_client_commit;
     pub mod paint_layer;
     pub mod scrollbar;
@@ -428,11 +427,6 @@ pub mod decorating_box;
 pub mod inline_paint_context;
 pub mod line_relative_rect;
 pub mod text_decoration_info;
-
-// The CSS colour parser is owned and compiled by `css_parser` (feature
-// `color_parser`). It names only `paint_input_types` values, so Layout
-// re-exports that compile unit instead of compiling the file a second time.
-pub use css_parser::color_parser as css_color_parser;
 
 mod block_virtual_dispatch;
 mod untranslated_symbols;

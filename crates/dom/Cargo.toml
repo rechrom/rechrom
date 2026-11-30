@@ -18,7 +18,7 @@ browser_tracing = { path = "../tracing" }
 cssom = { path = "../cssom" }
 layout = { path = "../layout/layout" }
 
-css_parser = { path = "../css_parser", features = ["tokenizer"] }
+css_parser = { path = "../css_parser", features = ["tokenizer", "color_parser"] }
 font_engine = { path = "../font_engine" }
 foundation = { path = "../foundation" }
 image_resource = { path = "../image_resource" }

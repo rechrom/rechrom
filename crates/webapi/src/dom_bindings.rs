@@ -2358,7 +2358,8 @@ impl DOMJavaScriptBindings {
             let supported = !value.is_empty()
                 && match property.as_str() {
                     "color" | "background-color" | "border-color" => {
-                        value == "currentcolor" || layout::input::ParseCSSColor(value).is_some()
+                        value == "currentcolor"
+                            || css_parser::color_parser::ParseCSSColor(value).is_some()
                     }
                     "width" | "height" | "font-size" | "margin-left" | "padding-left" => {
                         value == "auto"

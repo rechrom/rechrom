@@ -537,7 +537,7 @@ fn flood_color(element: FilterElement<'_>, style: Option<&ComputedStyle>) -> Res
     if raw.eq_ignore_ascii_case("currentcolor") {
         return Err("feFlood currentColor requires computed SVG style".into());
     }
-    let mut color = layout::input::ParseCSSColor(raw)
+    let mut color = css_parser::color_parser::ParseCSSColor(raw)
         .ok_or_else(|| "invalid feFlood flood-color".to_owned())?;
     color.alpha *= number(style_value(element, "flood-opacity"), 1.0).clamp(0.0, 1.0) as f32;
     Ok(color)
@@ -576,7 +576,7 @@ fn lighting_color(
     if raw.eq_ignore_ascii_case("currentcolor") {
         return Err("SVG lighting-color currentColor requires computed primitive style".into());
     }
-    layout::input::ParseCSSColor(raw)
+    css_parser::color_parser::ParseCSSColor(raw)
         .ok_or_else(|| "invalid SVG lighting-color".to_owned())
 }
 fn linear_rgb(element: FilterElement<'_>, style: Option<&ComputedStyle>, inherited: bool) -> bool {

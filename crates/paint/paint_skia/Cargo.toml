@@ -8,6 +8,8 @@ publish = false
 layout_geometry = { path = "../../layout/layout_geometry" }
 paint_input_types = { path = "../../layout/paint_input_types" }
 layout_style = { path = "../../layout/layout_style" }
+# NormalizePath for motion-path `path()` byte streams (src/motion_path.rs).
+layout_style_paint = { path = "../../layout/layout_style_paint" }
 paint_model = { path = "../paint_model" }
 foundation = { path = "../../foundation" }
 skia = { path = "../../skia" }

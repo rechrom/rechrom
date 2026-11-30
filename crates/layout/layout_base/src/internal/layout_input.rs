@@ -2291,7 +2291,7 @@ pub struct ConstraintSpace {
     pub images: std::sync::Arc<[PaintImage]>,
     /// Immutable front-buffer snapshots supplied by the Canvas package for
     /// this lifecycle. Layout carries identity/geometry; Paint consumes bytes.
-    pub canvases: std::sync::Arc<[canvas::CanvasPaintResource]>,
+    pub canvases: std::sync::Arc<[paint_input_types::paint_resources::CanvasPaintResource]>,
 }
 impl Default for ConstraintSpace {
     fn default() -> Self {

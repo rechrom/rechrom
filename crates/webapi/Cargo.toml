@@ -19,7 +19,7 @@ fileapi = { path = "fileapi" }
 javascript = { path = "../javascript" }
 dom = { path = "../dom" }
 cssom = { path = "../cssom" }
-css_parser = { path = "../css_parser", features = ["tokenizer"] }
+css_parser = { path = "../css_parser", features = ["tokenizer", "color_parser"] }
 layout = { path = "../layout/layout" }
 xhr_transport = { path = "../loader/xhr_transport" }
 url = "2.5.8"
