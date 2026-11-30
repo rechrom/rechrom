@@ -38,9 +38,7 @@ pub trait HistoryScriptValues {
 /// The Window's History owner slot (LocalDOMWindow::history()). The Page
 /// creates the interaction History over its HistoryEnvironment and installs
 /// it once per Window; the facade roots its wrapper and releases the root
-/// on ExecutionContext teardown. Moved here from
-/// `webapi_fetch::navigation::NavigationState::{InstallHistory,
-/// ContextDestroyed}` once routed.
+/// on ExecutionContext teardown (the Window wrapper store's `history`).
 #[derive(Default)]
 pub struct HistoryOwner {
     history: RefCell<Option<Rc<History>>>,

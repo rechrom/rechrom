@@ -243,9 +243,10 @@ impl WindowJavaScriptBindings {
         match member {
             // The Window's generic EventTarget and AbortController, and the
             // static operations (AbortSignal.abort / timeout / any), belong
-            // to the Window's own wrapper store like its `__abort*` members.
+            // to the Window's own wrapper store like its `__abort*` members;
+            // a constructed NavigateEvent reads the Window's Navigation.
             "__idlConstruct" => {
-                matches!(arguments.first(), Some(HostValue::String(interface)) if interface == "EventTarget" || interface == "AbortController")
+                matches!(arguments.first(), Some(HostValue::String(interface)) if matches!(interface.as_str(), "EventTarget" | "AbortController" | "NavigateEvent"))
             }
             "__idlStatic" => true,
             "__domHasInterface" => arguments

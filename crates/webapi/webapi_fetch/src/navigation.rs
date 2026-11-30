@@ -9,15 +9,8 @@ use crate::script_value::{host, value};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 use interaction::default::core::frame::history::History;
 use interaction::default::core::navigation_api::{
-    navigate_event::{
-        NavigateEventOwner, NavigationController, NavigationFocusReset, NavigationHandler,
-        NavigationHistoryBehavior, NavigationInterceptOptions, NavigationNavigateOptions,
-        NavigationScrollBehavior,
-    },
-    navigation_api::{
-        NavigationApi, NavigationOptions, NavigationReloadOptions, NavigationRestoreCallback,
-        NavigationType,
-    },
+    navigate_event::{NavigateEventOwner, NavigationController, NavigationHandler},
+    navigation_api::{NavigationApi, NavigationRestoreCallback, NavigationType},
 };
 use interaction::dispatch::bindings::script_invocation::{
     ScriptInvocation, ScriptNativeObject, ScriptPromise, Value,
@@ -101,13 +94,6 @@ impl NavigationRestoreCallback for Restore {
         let _ = api;
     }
 }
-fn history(v: Option<&HostValue>) -> NavigationHistoryBehavior {
-    match v {
-        Some(HostValue::String(s)) if s == "push" => NavigationHistoryBehavior::Push,
-        Some(HostValue::String(s)) if s == "replace" => NavigationHistoryBehavior::Replace,
-        _ => NavigationHistoryBehavior::Auto,
-    }
-}
 fn kind(v: NavigationType) -> HostValue {
     HostValue::String(
         match v {
@@ -119,29 +105,12 @@ fn kind(v: NavigationType) -> HostValue {
         .into(),
     )
 }
-fn optional(v: Option<&HostValue>) -> Option<Value> {
-    v.filter(|v| !matches!(v, HostValue::Undefined(_)))
-        .cloned()
-        .map(value)
-}
-fn nav_options(args: &[HostValue], start: usize) -> NavigationNavigateOptions {
-    NavigationNavigateOptions {
-        history: history(args.get(start)),
-        state: args
-            .get(start + 1)
-            .cloned()
-            .map(value)
-            .filter(|_| matches!(args.get(start + 2), Some(HostValue::Boolean(true)))),
-        info: optional(args.get(start + 3)),
-    }
-}
-/// The Window's Navigation and History owners
-/// (LocalDOMWindow::navigation(), LocalDOMWindow::history()) and the
+/// The Window's Navigation owner
+/// (LocalDOMWindow::navigation()) and the
 /// time-stamp context of the events they dispatch.
 #[derive(Default)]
 pub struct NavigationState {
     navigation: RefCell<Option<Rc<NavigationApi>>>,
-    history: RefCell<Option<Rc<History>>>,
     time_stamp: RefCell<Option<Rc<dyn EventTimeStampContext>>>,
 }
 impl NavigationState {
@@ -165,30 +134,8 @@ impl NavigationState {
         });
         store.Trace(api);
     }
-    pub fn InstallHistory(&self, store: &dyn FetchBindingsHost, history: Rc<History>) {
-        let id = store.EnsureObject(history.clone());
-        assert!(
-            self.history.borrow_mut().replace(history.clone()).is_none(),
-            "one History owner per Window"
-        );
-        store.PublishChange(C::Root {
-            id,
-            reason: 9,
-            rooted: true,
-        });
-        store.Trace(history);
-    }
-    /// ExecutionContext teardown releases the History and Navigation roots.
+    /// ExecutionContext teardown releases the Navigation root.
     pub fn ContextDestroyed(&self, store: &dyn FetchBindingsHost) {
-        if let Some(history) = self.history.borrow_mut().take() {
-            if let Some(id) = store.WrapperId(history.ScriptIdentity()) {
-                store.PublishChange(C::Root {
-                    id,
-                    reason: 9,
-                    rooted: false,
-                });
-            }
-        }
         if let Some(navigation) = self.navigation.borrow_mut().take() {
             if let Some(id) = store.WrapperId(navigation.ScriptIdentity()) {
                 store.PublishChange(C::Root {
@@ -200,7 +147,8 @@ impl NavigationState {
         }
     }
     /// Run one `__navigation*` host operation in the facade's current
-    /// script invocation `i`.
+    /// script invocation `i`; `history` is the Window's History
+    /// (`webapi_window::history::HistoryOwner`), read by PopStateEvent.state.
     pub fn Invoke(
         &self,
         store: &dyn FetchBindingsHost,
@@ -208,6 +156,7 @@ impl NavigationState {
         receiver: u64,
         member: &str,
         args: &[HostValue],
+        history: Option<&Rc<History>>,
     ) -> HostResult {
         // Identity policy preserves state/info/callback identity. Project only
         // Web IDL's already-converted primitive metadata after borrowing the VM.
@@ -226,16 +175,6 @@ impl NavigationState {
                 }
             })
             .collect::<Vec<_>>();
-        let presence = match member {
-            "__navigationNavigate" | "__navigationControllerRedirect" => Some(3),
-            "__navigationReload" => Some(1),
-            _ => None,
-        };
-        if let Some(index) = presence {
-            if let Some(arg) = args.get_mut(index) {
-                *arg = HostValue::Boolean(i.ToInt32(&value(arg.clone())).is_ok_and(|n| n != 0));
-            }
-        }
         let metadata: &[usize] = match member {
             "__navigationCreateNavigateEvent" => &[4, 5, 6, 10, 12, 13, 14],
             "__navigationCreateEntryChangeEvent" => &[3, 4, 5],
@@ -248,16 +187,6 @@ impl NavigationState {
         }
         let args = args.as_slice();
         let result: Result<HostValue, Value> = (|| {
-            if member == "__navigationHistoryWindow" && receiver == 0 {
-                return Ok(self
-                    .history
-                    .borrow()
-                    .as_ref()
-                    .map(|history| host(&i.NativeObjectValue(history.clone())))
-                    .unwrap_or_default());
-            }
-            // History's members are generated (webapi_window history.idl,
-            // the facade's DispatchHistoryGenerated).
             if member == "__navigationCreateNavigateEvent" && receiver == 0 {
                 use interaction::default::core::navigation_api::navigate_event::{
                     NavigateEventConstructorInit, NavigateEventData,
@@ -426,7 +355,7 @@ impl NavigationState {
                 let event = typed.borrow();
                 return Ok(match member {
                     "__navigationPopStateState" => {
-                        let history = self.history.borrow().clone().filter(|history| {
+                        let history = history.cloned().filter(|history| {
                             history.IsSameAsCurrentState(&event.SerializedState())
                         });
                         if let Some(history) = history {
@@ -479,6 +408,10 @@ impl NavigationState {
                         .unwrap_or(HostValue::Null(JavaScriptNull))
                 });
             }
+            // The generated Navigation API members run in `binding`; what is
+            // left here is the members the pinned .idl files do not bind
+            // (deferPageSwap, NavigationDeferPageSwapController) and the
+            // NavigateEvent host members (`InvokeHost`).
             let object = store
                 .ScriptObject(receiver)
                 .ok_or_else(|| {
@@ -488,160 +421,19 @@ impl NavigationState {
                             .collect::<Vec<_>>(),
                     )
                 })?;
-            if let Some(api) = object.AsAny().downcast_ref::<NavigationApi>() {
-                let entry = |e: Option<Rc<dyn interaction::default::core::navigation_api::navigation_api::NavigationHistoryEntry>>| e.map(|e| host(&i.NativeObjectValue(e))).unwrap_or(HostValue::Null(JavaScriptNull));
-                let navigation_result = match member {
-                    "__navigationNavigate" => {
-                        Some(api.Navigate(i, &string_arg(args.first()), nav_options(args, 1))?)
-                    }
-                    "__navigationReload" => Some(api.Reload(
-                        i,
-                        NavigationReloadOptions {
-                            state:
-                                args.first().cloned().map(value).filter(|_| {
-                                    matches!(args.get(1), Some(HostValue::Boolean(true)))
-                                }),
-                            info: optional(args.get(2)),
-                        },
-                    )?),
-                    "__navigationTraverse" => Some(api.TraverseTo(
-                        i,
-                        &string_arg(args.first()),
-                        NavigationOptions {
-                            info: optional(args.get(1)),
-                        },
-                    )?),
-                    "__navigationBack" => Some(api.Back(
-                        i,
-                        NavigationOptions {
-                            info: optional(args.first()),
-                        },
-                    )?),
-                    "__navigationForward" => Some(api.Forward(
-                        i,
-                        NavigationOptions {
-                            info: optional(args.first()),
-                        },
-                    )?),
-                    _ => None,
-                };
-                if let Some(r) = navigation_result {
-                    return Ok(HostValue::Record(vec![
-                        ("committed".into(), host(&r.committed.0)),
-                        ("finished".into(), host(&r.finished.0)),
-                    ]));
-                }
-                return Ok(match member {
-                    "__navigationCurrentEntry" => entry(api.CurrentEntry()),
-                    "__navigationEntries" => {
-                        let entries = api.Entries();
-                        let mut result =
-                            vec![("length".into(), HostValue::Number(entries.len() as f64))];
-                        result.extend(
-                            entries
-                                .into_iter()
-                                .enumerate()
-                                .map(|(n, e)| (n.to_string(), entry(Some(e)))),
-                        );
-                        HostValue::Record(result)
-                    }
-                    "__navigationCanGoBack" => HostValue::Boolean(api.CanGoBack()),
-                    "__navigationCanGoForward" => HostValue::Boolean(api.CanGoForward()),
-                    "__navigationActivation" => api
-                        .Activation()
-                        .map(|v| host(&i.NativeObjectValue(v)))
-                        .unwrap_or(HostValue::Null(JavaScriptNull)),
-                    "__navigationTransition" => api
-                        .Transition()
-                        .map(|v| host(&i.NativeObjectValue(v)))
-                        .unwrap_or(HostValue::Null(JavaScriptNull)),
-                    "__navigationUpdateCurrentEntry" => {
-                        api.UpdateCurrentEntry(
-                            i,
-                            value(args.first().cloned().unwrap_or_default()),
-                        )?;
-                        HostValue::default()
-                    }
-                    _ => {
-                        return Err(i.TypeError(
-                            &"Unknown Navigation member"
-                                .encode_utf16()
-                                .collect::<Vec<_>>(),
-                        ))
-                    }
-                });
-            }
             if let Some(event) = object.AsAny().downcast_ref::<NavigateEventOwner>() {
                 return Ok(match member {
-                    "__navigationEventType" => kind(event.NavigationType()),
-                    "__navigationEventDestination" => {
-                        host(&i.NativeObjectValue(event.destination.clone()))
-                    }
-                    "__navigationEventSignal" => host(&i.NativeObjectValue(event.Signal())),
-                    "__navigationEventInfo" => host(&event.Info()),
-                    "__navigationEventCanIntercept" => HostValue::Boolean(event.data.can_intercept),
-                    "__navigationEventUserInitiated" => {
-                        HostValue::Boolean(event.data.user_initiated)
-                    }
-                    "__navigationEventHashChange" => HostValue::Boolean(event.data.hash_change),
-                    "__navigationEventHasUAVisualTransition" => {
-                        HostValue::Boolean(event.data.has_ua_visual_transition)
-                    }
                     "__navigationEventFormData" => event
                         .data
                         .form_data
                         .as_ref()
                         .map(host)
                         .unwrap_or(HostValue::Null(JavaScriptNull)),
-                    "__navigationEventDownloadRequest" => event
-                        .data
-                        .download_request
-                        .clone()
-                        .map(HostValue::String)
-                        .unwrap_or(HostValue::Null(JavaScriptNull)),
                     "__navigationEventSourceElement" => match event.data.source_element.as_ref() {
                         Some(interaction::default::core::navigation_api::navigate_event::NavigateEventSourceElement::Script(element)) => host(element),
                         Some(interaction::default::core::navigation_api::navigate_event::NavigateEventSourceElement::Native(target)) => store.FindEventTarget(&mut |owner| { let candidate = owner.AsEventTargetRef(); Rc::ptr_eq(&candidate, target) }).map(|id| HostValue::Object(HostObjectRef { id })).unwrap_or(HostValue::Null(JavaScriptNull)),
                         None => HostValue::Null(JavaScriptNull),
                     },
-                    "__navigationEventIntercept" => {
-                        let handler = |v: Option<&HostValue>| {
-                            optional(v).map(|v| {
-                                Rc::new(Handler {
-                                    callback: v,
-                                    task_state: Default::default(),
-                                }) as Rc<dyn NavigationHandler>
-                            })
-                        };
-                        event.Intercept(
-                            i,
-                            NavigationInterceptOptions {
-                                handler: handler(args.first()),
-                                precommit_handler: handler(args.get(1)),
-                                focus_reset: match args.get(2) {
-                                    Some(HostValue::String(v)) => Some(if v == "manual" {
-                                        NavigationFocusReset::Manual
-                                    } else {
-                                        NavigationFocusReset::AfterTransition
-                                    }),
-                                    _ => None,
-                                },
-                                scroll: match args.get(3) {
-                                    Some(HostValue::String(v)) => Some(if v == "manual" {
-                                        NavigationScrollBehavior::Manual
-                                    } else {
-                                        NavigationScrollBehavior::AfterTransition
-                                    }),
-                                    _ => None,
-                                },
-                            },
-                        )?;
-                        HostValue::default()
-                    }
-                    "__navigationEventScroll" => {
-                        event.Scroll(i)?;
-                        HostValue::default()
-                    }
                     "__navigationEventDeferPageSwap" => {
                         event.DeferPageSwap(
                             i,
@@ -662,64 +454,26 @@ impl NavigationState {
                 });
             }
             if let Some(controller) = object.AsAny().downcast_ref::<NavigationController>() {
-                match member {
-                    "__navigationControllerRedirect" => {
-                        controller.Redirect(i, &string_arg(args.first()), nav_options(args, 1))?
-                    }
-                    "__navigationControllerAddHandler" => controller.AddHandler(
-                        i,
-                        Rc::new(Handler {
-                            callback: value(args.first().cloned().unwrap_or_default()),
-                            task_state: Default::default(),
-                        }),
-                    )?,
-                    "__navigationControllerRestore" => controller.AddRestoreCallback(
-                        i,
-                        Rc::new(Restore {
-                            callback: value(args.first().cloned().unwrap_or_default()),
-                            navigation: self
-                                .navigation
-                                .borrow()
-                                .as_ref()
-                                .map(Rc::downgrade)
-                                .unwrap_or_default(),
-                        }),
-                    )?,
-                    _ => {
-                        return Err(i.TypeError(
-                            &"Unknown navigation controller member"
-                                .encode_utf16()
-                                .collect::<Vec<_>>(),
-                        ))
-                    }
+                if member != "__navigationControllerRestore" {
+                    return Err(i.TypeError(
+                        &"Unknown navigation controller member"
+                            .encode_utf16()
+                            .collect::<Vec<_>>(),
+                    ));
                 }
+                controller.AddRestoreCallback(
+                    i,
+                    Rc::new(Restore {
+                        callback: value(args.first().cloned().unwrap_or_default()),
+                        navigation: self
+                            .navigation
+                            .borrow()
+                            .as_ref()
+                            .map(Rc::downgrade)
+                            .unwrap_or_default(),
+                    }),
+                )?;
                 return Ok(HostValue::default());
-            }
-            if let Some(entry) = object.AsAny().downcast_ref::<interaction::default::core::navigation_api::navigation_history_entry::NavigationHistoryEntryOwner>() {
-                use interaction::default::core::navigation_api::navigation_api::NavigationHistoryEntry;
-                return Ok(match member {
-                    "__navigationEntryKey" => HostValue::String(entry.Key()), "__navigationEntryId" => HostValue::String(entry.Id()), "__navigationEntryURL" => entry.Url().map(HostValue::String).unwrap_or(HostValue::Null(JavaScriptNull)), "__navigationEntryIndex" => HostValue::Number(entry.Index() as f64), "__navigationEntrySameDocument" => HostValue::Boolean(entry.SameDocument()), "__navigationEntryGetState" => match entry.SerializedState() { Some(state) => host(&i.Deserialize(&state)?), None => HostValue::default() },
-                    _ => return Err(i.TypeError(&"Unknown NavigationHistoryEntry member".encode_utf16().collect::<Vec<_>>())),
-                });
-            }
-            if let Some(destination) = object.AsAny().downcast_ref::<interaction::default::core::navigation_api::navigation_destination::NavigationDestination>() {
-                return Ok(match member {
-                    "__navigationDestinationKey" => HostValue::String(destination.Key()), "__navigationDestinationId" => HostValue::String(destination.Id()), "__navigationDestinationURL" => HostValue::String(destination.URL()), "__navigationDestinationIndex" => HostValue::Number(destination.Index() as f64), "__navigationDestinationSameDocument" => HostValue::Boolean(destination.SameDocument()), "__navigationDestinationGetState" => destination.GetState(i)?.as_ref().map(host).unwrap_or_default(),
-                    _ => return Err(i.TypeError(&"Unknown NavigationDestination member".encode_utf16().collect::<Vec<_>>())),
-                });
-            }
-            if let Some(activation) = object.AsAny().downcast_ref::<interaction::default::core::navigation_api::navigation_activation::NavigationActivation>() {
-                return Ok(match member {
-                    "__navigationActivationType" => kind(activation.NavigationType()), "__navigationActivationEntry" => activation.Entry().map(|v| host(&i.NativeObjectValue(v))).unwrap_or(HostValue::Null(JavaScriptNull)), "__navigationActivationFrom" => activation.From().map(|v| host(&i.NativeObjectValue(v))).unwrap_or(HostValue::Null(JavaScriptNull)),
-                    _ => return Err(i.TypeError(&"Unknown NavigationActivation member".encode_utf16().collect::<Vec<_>>())),
-                });
-            }
-            if let Some(transition) = object.AsAny().downcast_ref::<interaction::default::core::navigation_api::navigation_transition::NavigationTransitionOwner>() {
-                use interaction::default::core::navigation_api::navigation_api::NavigationTransition;
-                return Ok(match member {
-                    "__navigationTransitionType" => kind(transition.NavigationType()), "__navigationTransitionFrom" => transition.From().map(|v| host(&i.NativeObjectValue(v))).unwrap_or(HostValue::Null(JavaScriptNull)), "__navigationTransitionDestination" => host(&i.NativeObjectValue(transition.Destination())), "__navigationTransitionCommitted" => host(&transition.Committed(i)?.0), "__navigationTransitionFinished" => host(&transition.Finished(i)?.0),
-                    _ => return Err(i.TypeError(&"Unknown NavigationTransition member".encode_utf16().collect::<Vec<_>>())),
-                });
             }
             Err(i.TypeError(
                 &"Illegal Navigation invocation"

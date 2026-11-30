@@ -57,9 +57,11 @@ pub(super) struct AbortBindings {
     destroyed: Cell<bool>,
     form_files: RefCell<HashMap<usize, Weak<form_data::NativeFormFile>>>,
     form_data_constructor: RefCell<Option<super::services::FormDataConstructor>>,
-    // The Window's Navigation / History owners and Trusted Types factories
+    // The Window's Navigation owner and Trusted Types factories
     // (fetch area, `webapi_fetch`).
     navigation: webapi_fetch::navigation::NavigationState,
+    // The Window's History (LocalDOMWindow::history(), `webapi_window`).
+    history: webapi_window::history::HistoryOwner,
     trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
     close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
 }
@@ -102,6 +104,7 @@ impl AbortBindings {
             form_files: Default::default(),
             form_data_constructor: Default::default(),
             navigation: Default::default(),
+            history: Default::default(),
             trusted_types: Default::default(),
             close_watcher_host: Default::default(),
         });
@@ -450,6 +453,21 @@ impl AbortBindings {
     ) -> HostResult {
         let result = if interface == "Headers" {
             webapi_fetch::bindings::DispatchHeaders(self, receiver, operation, member, args)
+        } else if webapi_fetch::bindings::IsNavigation(interface) {
+            // The Navigation API runs in the Window's navigation script
+            // invocation ([CallWith=ScriptState]: promises, serialization,
+            // intercept handlers).
+            let i = self.NavigationInvocation(runtime);
+            webapi_fetch::bindings::DispatchNavigation(
+                &self.navigation,
+                self,
+                &i,
+                interface,
+                receiver,
+                operation,
+                member,
+                args,
+            )
         } else if webapi_fetch::bindings::IsTrustedTypes(interface) {
             webapi_fetch::bindings::DispatchTrustedTypes(
                 &self.trusted_types,
@@ -598,6 +616,17 @@ impl AbortBindings {
     }
     pub(super) fn ContextDestroyed(&self) {
         self.trusted_types.ContextDestroyed(self);
+        // ExecutionContext teardown releases the History and Navigation
+        // roots.
+        if let Some(history) = self.history.ContextDestroyed() {
+            if let Some(&id) = self.identities.borrow().get(&history.ScriptIdentity()) {
+                self.Publish([C::Root {
+                    id,
+                    reason: 9,
+                    rooted: false,
+                }]);
+            }
+        }
         self.navigation.ContextDestroyed(self);
         if self.destroyed.replace(true) {
             return;

@@ -1301,117 +1301,18 @@ Object.defineProperty(globalThis,'__browserUpdateResizeObservations',{
   value(){computeResizeObservations(resizeObservers);},
   configurable:true
 });
-// Native Navigation API. Web IDL conversions happen here; entry/event identity,
-// interception, commit and promise settlement remain with their native owners.
-function navigationOptions(options = {}) {
-  options = options == null ? {} : Object(options);
-  const history = options.history === undefined ? 'auto' : String(options.history);
-  if (!['auto','push','replace'].includes(history)) throw new TypeError('Invalid NavigationHistoryBehavior');
-  return [history, options.state, 'state' in options, options.info];
-}
-class Navigation extends EventTarget {
-  constructor() { throw new TypeError('Illegal constructor'); }
-  get currentEntry() { return scrollInvoke(this,'__navigationCurrentEntry'); }
-  get transition() { return scrollInvoke(this,'__navigationTransition'); }
-  get activation() { return scrollInvoke(this,'__navigationActivation'); }
-  get canGoBack() { return scrollInvoke(this,'__navigationCanGoBack'); }
-  get canGoForward() { return scrollInvoke(this,'__navigationCanGoForward'); }
-  entries() { return Array.from(scrollInvoke(this,'__navigationEntries')); }
-  navigate(url,options) { return scrollInvoke(this,'__navigationNavigate',String(url),...navigationOptions(options)); }
-  reload(options = {}) { options=options==null?{}:Object(options);return scrollInvoke(this,'__navigationReload',options.state,'state' in options,options.info); }
-  traverseTo(key,options = {}) { return scrollInvoke(this,'__navigationTraverse',String(key),options?.info); }
-  back(options = {}) { return scrollInvoke(this,'__navigationBack',options?.info); }
-  forward(options = {}) { return scrollInvoke(this,'__navigationForward',options?.info); }
-  updateCurrentEntry(options) {
-    if(options==null || !('state' in Object(options)))throw new TypeError('state is required');
-    scrollInvoke(this,'__navigationUpdateCurrentEntry',options.state);
-  }
-}
+// The Navigation API interfaces are generated (webapi_fetch navigation_api
+// .idl files, installed at the DOM bootstrap's fetch marker). Not bound
+// there and kept here: their EventHandler attributes, NavigateEvent's
+// deferPageSwap and NavigationDeferPageSwapController (not in the pinned
+// .idl files).
 for(const type of ['navigate','navigatesuccess','navigateerror','currententrychange'])Object.defineProperty(Navigation.prototype,'on'+type,{
   get(){return scrollInvoke(this,'__eventTargetHandlerGet',type);},set(value){scrollInvoke(this,'__eventTargetHandlerSet',type,value);},enumerable:true,configurable:true
 });
-class NavigationHistoryEntry extends EventTarget {
-  constructor(){throw new TypeError('Illegal constructor');}
-  get key(){return scrollInvoke(this,'__navigationEntryKey');}
-  get id(){return scrollInvoke(this,'__navigationEntryId');}
-  get url(){return scrollInvoke(this,'__navigationEntryURL');}
-  get index(){return scrollInvoke(this,'__navigationEntryIndex');}
-  get sameDocument(){return scrollInvoke(this,'__navigationEntrySameDocument');}
-  getState(){return scrollInvoke(this,'__navigationEntryGetState');}
-  get ondispose(){return scrollInvoke(this,'__eventTargetHandlerGet','dispose');}
-  set ondispose(value){scrollInvoke(this,'__eventTargetHandlerSet','dispose',value);}
-}
-class NavigationDestination {
-  constructor(){throw new TypeError('Illegal constructor');}
-  get key(){return scrollInvoke(this,'__navigationDestinationKey');}
-  get id(){return scrollInvoke(this,'__navigationDestinationId');}
-  get url(){return scrollInvoke(this,'__navigationDestinationURL');}
-  get index(){return scrollInvoke(this,'__navigationDestinationIndex');}
-  get sameDocument(){return scrollInvoke(this,'__navigationDestinationSameDocument');}
-  getState(){return scrollInvoke(this,'__navigationDestinationGetState');}
-}
-class NavigationActivation {
-  constructor(){throw new TypeError('Illegal constructor');}
-  get navigationType(){return scrollInvoke(this,'__navigationActivationType');}
-  get entry(){return scrollInvoke(this,'__navigationActivationEntry');}
-  get from(){return scrollInvoke(this,'__navigationActivationFrom');}
-}
-class NavigationTransition {
-  constructor(){throw new TypeError('Illegal constructor');}
-  get navigationType(){return scrollInvoke(this,'__navigationTransitionType');}
-  get from(){return scrollInvoke(this,'__navigationTransitionFrom');}
-  get destination(){return scrollInvoke(this,'__navigationTransitionDestination');}
-  get committed(){return scrollInvoke(this,'__navigationTransitionCommitted');}
-  get finished(){return scrollInvoke(this,'__navigationTransitionFinished');}
-}
-class NavigateEvent extends Event {
-  constructor(type,init) {
-    if(arguments.length<2)throw new TypeError('NavigateEvent requires type and eventInit');
-    type=String(type);init=init==null?{}:Object(init);
-    const bubbles=!!init.bubbles,cancelable=!!init.cancelable,composed=!!init.composed;
-    const canIntercept=!!init.canIntercept,destination=init.destination;
-    if(destination===undefined)throw new TypeError('destination is required');
-    const download=init.downloadRequest,downloadRequest=download==null?null:String(download);
-    const formData=init.formData??null;
-    if(formData!==null&&(typeof globalThis.FormData!=='function'||!(formData instanceof globalThis.FormData)))throw new TypeError('formData must be FormData');
-    const hashChange=!!init.hashChange,hasUAVisualTransition=!!init.hasUAVisualTransition,info=init.info;
-    const navigationType=init.navigationType===undefined?'push':String(init.navigationType);
-    if(!['push','replace','reload','traverse'].includes(navigationType))throw new TypeError('Invalid NavigationType');
-    const signal=init.signal;if(signal===undefined)throw new TypeError('signal is required');
-    const sourceElement=init.sourceElement??null;
-    if(sourceElement!==null&&!(sourceElement instanceof Element))throw new TypeError('sourceElement must be Element');
-    const userInitiated=!!init.userInitiated;
-    const event=scrollInvoke(globalThis,'__navigationCreateNavigateEvent',type,navigationType,destination,signal,canIntercept,userInitiated,hashChange,formData,downloadRequest,info,hasUAVisualTransition,sourceElement,bubbles,cancelable,composed);
-    if(new.target!==NavigateEvent)Object.setPrototypeOf(event,new.target.prototype);
-    return event;
-  }
-  get navigationType(){return scrollInvoke(this,'__navigationEventType');}
-  get destination(){return scrollInvoke(this,'__navigationEventDestination');}
-  get signal(){return scrollInvoke(this,'__navigationEventSignal');}
-  get info(){return scrollInvoke(this,'__navigationEventInfo');}
-  get canIntercept(){return scrollInvoke(this,'__navigationEventCanIntercept');}
-  get userInitiated(){return scrollInvoke(this,'__navigationEventUserInitiated');}
-  get hashChange(){return scrollInvoke(this,'__navigationEventHashChange');}
-  get hasUAVisualTransition(){return scrollInvoke(this,'__navigationEventHasUAVisualTransition');}
-  get formData(){return scrollInvoke(this,'__navigationEventFormData');}
-  get downloadRequest(){return scrollInvoke(this,'__navigationEventDownloadRequest');}
-  get sourceElement(){return scrollInvoke(this,'__navigationEventSourceElement');}
-  intercept(options = {}) {
-    options=options==null?{}:Object(options);
-    const handler=options.handler,precommitHandler=options.precommitHandler;
-    for(const callback of [handler,precommitHandler])if(callback!==undefined&&typeof callback!=='function')throw new TypeError('handler must be callable');
-    const focusReset=options.focusReset===undefined?undefined:String(options.focusReset),scroll=options.scroll===undefined?undefined:String(options.scroll);
-    for(const mode of [focusReset,scroll])if(mode!==undefined&&!['after-transition','manual'].includes(mode))throw new TypeError('Invalid navigation behavior');
-    scrollInvoke(this,'__navigationEventIntercept',handler,precommitHandler,focusReset,scroll);
-  }
-  scroll(){scrollInvoke(this,'__navigationEventScroll');}
-  deferPageSwap(options){if(typeof options?.handler!=='function')throw new TypeError('handler is required');scrollInvoke(this,'__navigationEventDeferPageSwap',options.handler);}
-}
-class NavigationPrecommitController {
-  constructor(){throw new TypeError('Illegal constructor');}
-  redirect(url,options){scrollInvoke(this,'__navigationControllerRedirect',String(url),...navigationOptions(options));}
-  addHandler(handler){if(typeof handler!=='function')throw new TypeError('handler must be callable');scrollInvoke(this,'__navigationControllerAddHandler',handler);}
-}
+Object.defineProperty(NavigationHistoryEntry.prototype,'ondispose',{
+  get(){return scrollInvoke(this,'__eventTargetHandlerGet','dispose');},set(value){scrollInvoke(this,'__eventTargetHandlerSet','dispose',value);},enumerable:true,configurable:true
+});
+Object.defineProperty(NavigateEvent.prototype,'deferPageSwap',{value:function deferPageSwap(options){if(typeof options?.handler!=='function')throw new TypeError('handler is required');scrollInvoke(this,'__navigationEventDeferPageSwap',options.handler);},writable:true,enumerable:true,configurable:true});
 class NavigationDeferPageSwapController {
   constructor(){throw new TypeError('Illegal constructor');}
   addRestoreCallback(callback){if(typeof callback!=='function')throw new TypeError('callback must be callable');scrollInvoke(this,'__navigationControllerRestore',callback);}
@@ -1473,7 +1374,7 @@ for(const EventClass of [NavigateEvent,NavigationCurrentEntryChangeEvent]){
   for(const name of ['type','bubbles','cancelable','composed','isTrusted','defaultPrevented','timeStamp'])Object.defineProperty(EventClass.prototype,name,{get(){return scrollInvoke(this,'__navigationEventBase',name);},enumerable:true,configurable:true});
   for(const name of ['preventDefault','stopPropagation','stopImmediatePropagation'])Object.defineProperty(EventClass.prototype,name,{value:function(){scrollInvoke(this,name);},writable:true,enumerable:true,configurable:true});
 }
-for(const C of [Navigation,NavigationHistoryEntry,NavigationDestination,NavigationActivation,NavigationTransition,NavigateEvent,NavigationPrecommitController,NavigationDeferPageSwapController,NavigationCurrentEntryChangeEvent,ErrorEvent,PopStateEvent,HashChangeEvent]){
+for(const C of [NavigationDeferPageSwapController,NavigationCurrentEntryChangeEvent,ErrorEvent,PopStateEvent,HashChangeEvent]){
   __domInstall(C.name,C.prototype);Object.defineProperty(C.prototype,Symbol.toStringTag,{value:C.name,configurable:true});globalThis[C.name]=C;
 }
 Object.defineProperty(globalThis,'navigation',{get(){return scrollInvoke(globalThis,'__navigationWindow');},enumerable:true,configurable:true});

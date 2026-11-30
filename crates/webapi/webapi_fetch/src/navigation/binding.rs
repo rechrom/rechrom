@@ -10,9 +10,9 @@
 //! retained state stays in `interaction`'s owners (NavigationApi,
 //! NavigateEventOwner, NavigationController, the entries, destinations,
 //! transitions and activation); this module converts IDL values and binds
-//! wrappers, as the `__navigation*` projection (`NavigationState::Invoke`)
-//! does for the bootstrap classes. Members run in the facade's current
-//! script invocation (Blink's [CallWith=ScriptState]).
+//! wrappers. The facade dispatches them (`AbortBindings::DispatchGenerated`)
+//! in the Window's navigation script invocation
+//! (Blink's [CallWith=ScriptState]).
 //!
 //! Host members (navigate_event.idl header): the NavigateEvent constructor,
 //! `formData` and `sourceElement` keep their raw values (a script FormData,
@@ -473,11 +473,11 @@ impl NavigationState {
                     present(2),
                     present(3),
                 ];
-                self.Invoke(store, i, 0, "__navigationCreateNavigateEvent", &legacy)
+                self.Invoke(store, i, 0, "__navigationCreateNavigateEvent", &legacy, None)
             }
-            "formData" => self.Invoke(store, i, receiver, "__navigationEventFormData", &[]),
+            "formData" => self.Invoke(store, i, receiver, "__navigationEventFormData", &[], None),
             "sourceElement" => {
-                self.Invoke(store, i, receiver, "__navigationEventSourceElement", &[])
+                self.Invoke(store, i, receiver, "__navigationEventSourceElement", &[], None)
             }
             _ => return None,
         })

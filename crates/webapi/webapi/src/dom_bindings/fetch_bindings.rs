@@ -66,18 +66,31 @@ impl DOMJavaScriptBindings {
 
     /// Whether wrapper `receiver` implements the fetch area's `interface`.
     pub(super) fn FetchImplements(&self, receiver: HostObjectId, interface: &str) -> bool {
-        fetch::Implements(&*self.native_abort, interface, receiver)
+        fetch::Implements(&*self.FetchStore(receiver), interface, receiver)
+    }
+
+    /// The wrapper store holding fetch-area wrapper `receiver`: this
+    /// bindings' own store, or the Window's (its Navigation owners, which
+    /// survive Window reuse) when only that one knows the receiver.
+    fn FetchStore(&self, receiver: HostObjectId) -> Rc<abort_signals::AbortBindings> {
+        use webapi_fetch::wrapper_store::NativeWrapperStore;
+        if self.native_abort.ScriptObject(receiver).is_none()
+            && self.window_native_bindings.ScriptObject(receiver).is_some()
+        {
+            self.window_native_bindings.clone()
+        } else {
+            self.native_abort.clone()
+        }
     }
 
     pub(super) fn PrepareFetchMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
         if call.receiver != 0 || call.operation != HostOperation::kCall {
             return None;
         }
-        let store = &*self.native_abort;
         let receiver_interface =
             |value: &HostValue| -> Option<(HostObjectId, &'static str)> {
                 let id = self.LocalHostObject(value)?;
-                Some((id, fetch::ReceiverInterface(store, id)?))
+                Some((id, fetch::ReceiverInterface(&*self.FetchStore(id), id)?))
             };
         let declares = |interface: &str, member: &str| {
             // An anonymous `stringifier;` is installed as toString.
@@ -133,7 +146,13 @@ impl DOMJavaScriptBindings {
             }
             _ => return None,
         };
-        let owner = self.native_abort.clone();
+        // The Navigation API's owners (and the NavigateEvent constructor's
+        // Navigation) belong to the Window's store.
+        let owner = if receiver == 0 && fetch::IsNavigation(interface) {
+            self.window_native_bindings.clone()
+        } else {
+            self.FetchStore(receiver)
+        };
         let member = member.to_owned();
         let arguments = arguments.to_vec();
         Some(Box::new(move |runtime| {

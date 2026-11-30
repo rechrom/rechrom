@@ -432,7 +432,18 @@ impl AbortBindings {
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult {
         let i = self.NavigationInvocation(runtime);
-        self.navigation.Invoke(self, &i, receiver, member, args)
+        let history = self.history.Current();
+        if member == "__navigationHistoryWindow" && receiver == 0 {
+            // LocalDOMWindow::history().
+            return HostResult {
+                value: history
+                    .map(|history| host(&i.NativeObjectValue(history)))
+                    .unwrap_or_default(),
+                ..Default::default()
+            };
+        }
+        self.navigation
+            .Invoke(self, &i, receiver, member, args, history.as_ref())
     }
     /// The History bound to wrapper `receiver` of this Window's store.
     pub(in crate::dom_bindings) fn HistoryOf(
@@ -510,8 +521,16 @@ impl DOMJavaScriptBindings {
         &mut self,
         history: Rc<interaction::default::core::frame::history::History>,
     ) {
+        // The Window's History wrapper is rooted for the context's lifetime.
         let owner = &*self.window_native_bindings;
-        owner.navigation.InstallHistory(owner, history);
+        let id = owner.EnsureObject(history.clone());
+        owner.history.Install(history.clone());
+        owner.Publish([C::Root {
+            id,
+            reason: 9,
+            rooted: true,
+        }]);
+        owner.Trace(history);
     }
     pub fn RunNavigationInvocation(
         bindings: &Rc<RefCell<Self>>,
