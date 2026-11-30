@@ -14,10 +14,14 @@
 //! `event_listeners::ListenerBindingGraph`.
 #![allow(non_snake_case)]
 
+pub mod bindings;
 pub mod bound_events;
 pub mod event_clock;
 pub mod event_listener_invocation;
 pub mod event_listeners;
+pub mod event_target_binding;
+pub mod idl;
 pub mod input_event;
 pub mod lifecycle_event;
 pub mod script_event;
+pub mod script_event_binding;
