@@ -264,15 +264,21 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   the Window's wrapper store with its prototype selection and the
   media-change dispatch, which are not routed yet). History and
   Performance keep their bootstrap classes.
-  Prepared, not routed: `idl/history.idl` is bound in full;
+  History (routed): `idl/history.idl` is bound in full;
   `history::HistoryBinding` implements `HistoryImpl` over interaction's
   History (whose `HistoryEnvironment`, re-exported from `doors`, the Page
   implements) in the facade's script invocation, converting script values
-  through `history::HistoryScriptValues`; `history::HistoryOwner` is the
-  Window's History slot; `bindings::DispatchHistory` takes the History the
-  facade resolved from its wrapper. The bootstrap History class still
-  replaces the generated interface object and `__navigationHistory*` still
-  answers script.
+  through `history::HistoryScriptValues`; `bindings::DispatchHistory` takes
+  the History the facade resolved from its wrapper. The facade's
+  `PrepareHistoryMember` (dom_bindings/fetch_bindings.rs) recognises the
+  generated getter, setter and operations on the Window's History wrapper
+  and runs them as `AbortBindings::DispatchHistoryGenerated` in the
+  Window's navigation script invocation, tracing the History afterwards;
+  brand checks read the wrapper's native owner. `window.history` stays the
+  bootstrap getter over `__navigationHistoryWindow`; the bootstrap History
+  class and the other `__navigationHistory*` members are gone.
+  `history::HistoryOwner` is prepared but unused: the Window's History
+  still lives in `webapi_fetch::navigation::NavigationState`.
 - `webapi_events` (wave R2): the Web IDL side of Blink core/dom/events and
   core/events over the translated Events and EventTargets of
   `interaction::dispatch`. It holds the Event wrapper table and its trace
