@@ -20,16 +20,21 @@ javascript = { path = "../../javascript" }
 dom = { path = "../../dom" }
 cssom = { path = "../../cssom" }
 css_parser = { path = "../../css_parser", features = ["tokenizer", "color_parser"] }
-layout = { path = "../../layout/layout" }
 xhr_transport = { path = "../../loader/xhr_transport" }
 url = "2.5.8"
 percent-encoding = "2.3.2"
 getrandom = "0.4"
-paint = { path = "../../paint" }
-skia = { path = "../../skia" }
+# Platform Path value services (Blink platform/geometry/path.cc
+# Path::length for SVGGeometryElement.getTotalLength).
+paint_skia = { path = "../../paint/paint_skia" }
 canvas = { path = "../../canvas" }
 webgl = { path = "../../gpu/webgl" }
 
 [dev-dependencies]
 html = { path = "../../document/html" }
 http_transport = { path = "../../loader/http_transport" }
+# Unit tests build Layout input values and ComputedStyle owners directly;
+# tests/svg_path_skia_reference.rs compares the DOM path parser with Skia.
+layout = { path = "../../layout/layout" }
+layout_style = { path = "../../layout/layout_style" }
+skia = { path = "../../skia" }

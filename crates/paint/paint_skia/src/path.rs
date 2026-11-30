@@ -87,3 +87,58 @@ pub fn FromPaintPath(path: &PaintPath) -> SkPath {
         result.detach(None)
     }
 }
+
+/// Blink `Path::length()` (platform/geometry/path.cc): sum every contour's
+/// length with Skia contour measurement (forceClosed false, resScale 1).
+/// `SVGGeometryElement::getTotalLength` (core/svg/svg_geometry_element.cc)
+/// reaches it through the WebAPI bindings, which hand over the parsed SVG
+/// path data commands. `None` when the commands hold a conic, which SVG path
+/// data never produces (the bindings report a TypeError for it).
+pub fn PathLength(commands: &[paint_input_types::layout_input::PaintPathCommand]) -> Option<f32> {
+    use paint_input_types::layout_input::PaintPathVerb;
+    use skia::src::core::{SkContourMeasure::SkContourMeasureIter, SkPathBuilder::SkPathBuilder};
+    let mut path = SkPathBuilder::default();
+    for command in commands {
+        match command.verb {
+            PaintPathVerb::kMoveTo => {
+                path.moveToXY(command.point.x as f32, command.point.y as f32);
+            }
+            PaintPathVerb::kLineTo => {
+                path.lineToXY(command.point.x as f32, command.point.y as f32);
+            }
+            PaintPathVerb::kQuadraticTo => {
+                path.quadToXY(
+                    command.control1.x as f32,
+                    command.control1.y as f32,
+                    command.point.x as f32,
+                    command.point.y as f32,
+                );
+            }
+            PaintPathVerb::kCubicTo => {
+                path.cubicToXY(
+                    command.control1.x as f32,
+                    command.control1.y as f32,
+                    command.control2.x as f32,
+                    command.control2.y as f32,
+                    command.point.x as f32,
+                    command.point.y as f32,
+                );
+            }
+            PaintPathVerb::kClose => {
+                path.close();
+            }
+            PaintPathVerb::kConicTo => return None,
+        }
+    }
+    let path = path.detach(None);
+    let mut contours = SkContourMeasureIter::new(&path, false, 1.0);
+    let mut length = 0.0_f32;
+    loop {
+        let contour = contours.next();
+        if !contour.is_some() {
+            break;
+        }
+        length += contour.length();
+    }
+    Some(length)
+}

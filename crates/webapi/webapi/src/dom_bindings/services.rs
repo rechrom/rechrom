@@ -191,9 +191,10 @@ pub struct DOMBindingsHost {
     /// Programmatic viewport scrolls retain their behavior so Page can route
     /// smooth requests through the translated Chromium animation curve.
     pub write_viewport_scroll:
-        Option<Box<dyn FnMut(HostObjectId, layout::input::Offset, ViewportScrollBehavior)>>,
-    pub read_geometry: Option<Box<dyn FnMut(HostObjectId) -> Vec<paint::PaintRect>>>,
-    pub write_scroll: Option<Box<dyn FnMut(HostObjectId, layout::input::Offset)>>,
+        Option<Box<dyn FnMut(HostObjectId, foundation::LayoutOffset, ViewportScrollBehavior)>>,
+    pub read_geometry:
+        Option<Box<dyn FnMut(HostObjectId) -> Vec<foundation::paint_rect::PaintRect>>>,
+    pub write_scroll: Option<Box<dyn FnMut(HostObjectId, foundation::LayoutOffset)>>,
     /// Document.fonts reflects the connected resource loader instead of a
     /// JavaScript-only readiness guess. True means at least one selected face
     /// still has transport or decode work.
@@ -2227,13 +2228,13 @@ mod geometry_snapshot_tests {
                     return vec![];
                 }
                 vec![
-                    paint::PaintRect {
+                    foundation::paint_rect::PaintRect {
                         x: index as f64 + 0.125,
                         y: -2.5,
                         width: -4.25,
                         height: 5.5,
                     },
-                    paint::PaintRect {
+                    foundation::paint_rect::PaintRect {
                         x: 7.0,
                         y: 8.0,
                         width: 0.0,

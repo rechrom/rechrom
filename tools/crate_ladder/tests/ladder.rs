@@ -271,12 +271,13 @@ const ENGINES: &[Engine] = &[
         pipeline: false,
         facades: &["webapi"],
         internals: &[],
+        // No `layout` or `paint`: geometry and scroll requests cross the
+        // Page's DOMBindingsHost door as foundation values, and platform
+        // Path services come from the paint_skia value root.
         uses: &[
             "dom",
             "cssom",
             "style",
-            "layout",
-            "paint",
             "interaction",
             "javascript",
             "xhr_transport",

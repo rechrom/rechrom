@@ -13,7 +13,6 @@ use javascript::javascript_runtime::{
     JavaScriptHostBindings, JavaScriptHostObjectNamespace, JavaScriptHostRuntime, JavaScriptNull,
     JavaScriptRealm, JavaScriptValue, WeakJavaScriptHostObjectNamespace, WeakJavaScriptRealm,
 };
-use layout::input::PaintPathVerb;
 
 mod attributes;
 mod custom_elements;
@@ -2766,54 +2765,13 @@ impl DOMJavaScriptBindings {
                 let Some(parsed) = dom::svg_path_parser::ParseSVGPathDefault(data) else {
                     return Self::value(HostValue::Number(0.0));
                 };
-                use skia::src::core::{
-                    SkContourMeasure::SkContourMeasureIter, SkPathBuilder::SkPathBuilder,
+                // Blink SVGGeometryElement::getTotalLength
+                // (core/svg/svg_geometry_element.cc) -> Path::length()
+                // (platform/geometry/path.cc): the platform path value
+                // service lives in the paint_skia value root.
+                let Some(length) = paint_skia::path::PathLength(&parsed.commands) else {
+                    return Self::type_error("invalid SVG path geometry");
                 };
-                let mut path = SkPathBuilder::default();
-                for command in parsed.commands {
-                    match command.verb {
-                        PaintPathVerb::kMoveTo => {
-                            path.moveToXY(command.point.x as f32, command.point.y as f32);
-                        }
-                        PaintPathVerb::kLineTo => {
-                            path.lineToXY(command.point.x as f32, command.point.y as f32);
-                        }
-                        PaintPathVerb::kQuadraticTo => {
-                            path.quadToXY(
-                                command.control1.x as f32,
-                                command.control1.y as f32,
-                                command.point.x as f32,
-                                command.point.y as f32,
-                            );
-                        }
-                        PaintPathVerb::kCubicTo => {
-                            path.cubicToXY(
-                                command.control1.x as f32,
-                                command.control1.y as f32,
-                                command.control2.x as f32,
-                                command.control2.y as f32,
-                                command.point.x as f32,
-                                command.point.y as f32,
-                            );
-                        }
-                        PaintPathVerb::kClose => {
-                            path.close();
-                        }
-                        PaintPathVerb::kConicTo => {
-                            return Self::type_error("invalid SVG path geometry");
-                        }
-                    }
-                }
-                let path = path.detach(None);
-                let mut contours = SkContourMeasureIter::new(&path, false, 1.0);
-                let mut length = 0.0_f32;
-                loop {
-                    let contour = contours.next();
-                    if !contour.is_some() {
-                        break;
-                    }
-                    length += contour.length();
-                }
                 Self::value(HostValue::Number(f64::from(length)))
             }
             "contains" => {
