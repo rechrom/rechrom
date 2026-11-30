@@ -1,0 +1,211 @@
+use crate::model::{IdlType, Lower, Member};
+use crate::{Generate, Options, Source};
+
+// third_party/blink/renderer/core/dom/character_data.idl at the pinned
+// Chromium revision (license header elided).
+const CHARACTER_DATA: &str = r#"
+// https://dom.spec.whatwg.org/#interface-characterdata
+[
+  Exposed=Window
+] interface CharacterData : Node {
+    attribute [LegacyNullToEmptyString] DOMString data;
+    readonly attribute unsigned long length;
+    [RaisesException] DOMString substringData(unsigned long offset, unsigned long count);
+    undefined appendData(DOMString data);
+    [RaisesException] undefined insertData(unsigned long offset, DOMString data);
+    [RaisesException] undefined deleteData(unsigned long offset, unsigned long count);
+    [RaisesException] undefined replaceData(unsigned long offset, unsigned long count, DOMString data);
+};
+
+CharacterData includes ChildNode;
+CharacterData includes NonDocumentTypeChildNode;
+"#;
+
+// third_party/blink/renderer/core/dom/text.idl.
+const TEXT: &str = r#"
+[
+    Exposed=Window
+] interface Text : CharacterData {
+    [CallWith=Document] constructor(optional DOMString data = "");
+    [NewObject, RaisesException] Text splitText(unsigned long offset);
+    [MeasureAs=TextWholeText] readonly attribute DOMString wholeText;
+    [ImplementedAs=assignedSlotForBinding] readonly attribute HTMLSlotElement? assignedSlot;
+};
+"#;
+
+fn generate(sources: &[(&str, &str)]) -> String {
+    let sources: Vec<Source<'_>> = sources
+        .iter()
+        .map(|(file, text)| Source { file, text })
+        .collect();
+    Generate(&sources, &Options::default())
+}
+
+#[test]
+fn lowers_character_data() {
+    let model = Lower(&[Source {
+        file: "character_data.idl",
+        text: CHARACTER_DATA,
+    }]);
+    let interface = &model.interfaces[0];
+    assert_eq!(interface.name, "CharacterData");
+    assert_eq!(interface.inherits.as_deref(), Some("Node"));
+    assert_eq!(interface.members.len(), 7);
+    assert_eq!(
+        interface.unresolved_includes,
+        ["ChildNode", "NonDocumentTypeChildNode"]
+    );
+    let Member::Attribute(data) = &interface.members[0] else {
+        panic!("data is an attribute");
+    };
+    assert_eq!(data.ty.ty, IdlType::DOMString);
+    assert_eq!(data.ty.ext[0].name, "LegacyNullToEmptyString");
+    assert!(!data.readonly);
+}
+
+#[test]
+fn emits_character_data_trait_dispatch_and_entry() {
+    let code = generate(&[("character_data.idl", CHARACTER_DATA)]);
+    for expected in [
+        "pub trait CharacterDataImpl {",
+        "fn data(&self) -> R::IDLResult<R::DOMString>;",
+        "fn setData(&mut self, value: R::DOMString) -> R::IDLResult<()>;",
+        "fn length(&self) -> R::IDLResult<u32>;",
+        "fn substringData(&mut self, offset: u32, count: u32) -> R::IDLResult<R::DOMString>;",
+        "fn appendData(&mut self, data: R::DOMString) -> R::IDLResult<()>;",
+        "R::ConvertLegacyNullToEmptyString(v0, &ctx)",
+        "R::CheckArity(arguments, 2,",
+        "Ok(R::Finish(imp.substringData(a0, a1), true))",
+        "Ok(R::Finish(imp.appendData(a0), false))",
+        "pub fn DispatchCharacterData(imp: &mut dyn CharacterDataImpl, operation: R::IDLOperation, member: &str, arguments: &[R::HostValue]) -> Option<R::HostResult>",
+        "(R::IDLOperation::Set, \"data\") => CharacterData_set_data(imp, arguments),",
+        "pub static CharacterData_INTERFACE: R::IDLInterfaceEntry",
+        "inherits: Some(\"Node\"),",
+        "unresolved_includes: &[\"ChildNode\", \"NonDocumentTypeChildNode\"],",
+        "exposed: &[\"Window\"],",
+        "name: \"substringData\", kind: R::IDLMemberKind::Operation { length: 2 }",
+        "pub static INTERFACES: &[&R::IDLInterfaceEntry] = &[&CharacterData_INTERFACE];",
+    ] {
+        assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
+    }
+    // `length` is readonly: no setter.
+    assert!(!code.contains("setLength"));
+}
+
+#[test]
+fn emits_text_constructor_defaults_and_implemented_as() {
+    let code = generate(&[("character_data.idl", CHARACTER_DATA), ("text.idl", TEXT)]);
+    for expected in [
+        "fn Constructor(&mut self, data: R::DOMString) -> R::IDLResult<R::HostObjectRef>;",
+        "if R::IsMissing(arguments, 0) { R::DOMString::Text(\"\".into()) }",
+        "fn splitText(&mut self, offset: u32) -> R::IDLResult<R::HostObjectRef>;",
+        "fn assignedSlotForBinding(&self) -> R::IDLResult<Option<R::HostObjectRef>>;",
+        "(R::IDLOperation::Construct, _) => Text_construct(imp, arguments),",
+        "name: \"constructor\", kind: R::IDLMemberKind::Constructor { length: 0 }",
+    ] {
+        assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
+    }
+}
+
+#[test]
+fn emits_enums_dictionaries_and_containers() {
+    let code = generate(&[(
+        "scroll.idl",
+        r#"
+        enum ScrollBehavior { "auto", "instant", "smooth" };
+        dictionary ScrollOptions { ScrollBehavior behavior = "auto"; };
+        dictionary ScrollToOptions : ScrollOptions {
+            unrestricted double left;
+            required unrestricted double top;
+        };
+        callback FrameRequestCallback = undefined (DOMHighResTimeStamp time);
+        typedef double DOMHighResTimeStamp;
+        [Exposed=(Window,Worker)] interface Scroller {
+            undefined scrollTo(optional ScrollToOptions options = {});
+            long request(FrameRequestCallback callback);
+            undefined add(DOMString... tokens);
+            sequence<DOMString>? names([EnforceRange] unsigned long long count, [Clamp] octet level);
+            attribute ScrollBehavior? mode;
+            const unsigned short KIND = 0x10;
+        };
+        "#,
+    )]);
+    for expected in [
+        "pub enum ScrollBehavior {",
+        "    Instant,",
+        "pub const VALUES: &'static [&'static str] = &[\"auto\", \"instant\", \"smooth\"];",
+        "pub struct ScrollToOptions {",
+        "    pub behavior: ScrollBehavior,",
+        "    pub left: Option<f64>,",
+        "    pub top: f64,",
+        "None => ScrollBehavior::Auto",
+        "required member top is undefined.",
+        "fn scrollTo(&mut self, options: ScrollToOptions) -> R::IDLResult<()>;",
+        "<ScrollToOptions as R::FromIDLValue>::FromIDLValue(&undefined, &ctx)?",
+        "fn request(&mut self, callback: R::JavaScriptFunction) -> R::IDLResult<i32>;",
+        "fn add(&mut self, tokens: Vec<R::DOMString>) -> R::IDLResult<()>;",
+        "for index in 0..arguments.len()",
+        "fn names(&mut self, count: u64, level: u8) -> R::IDLResult<Option<Vec<R::DOMString>>>;",
+        "R::ConvertInteger::<u64>(v0, R::IntegerConversion::EnforceRange, &ctx)",
+        "R::ConvertInteger::<u8>(v0, R::IntegerConversion::Clamp, &ctx)",
+        "fn mode(&self) -> R::IDLResult<Option<ScrollBehavior>>;",
+        "R::IDLMemberKind::Constant(R::IDLConstantValue::Integer(16))",
+        "exposed: &[\"Window\", \"Worker\"],",
+    ] {
+        assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
+    }
+}
+
+#[test]
+fn merges_partials_and_mixins_and_selects_overloads_by_count() {
+    let code = generate(&[(
+        "merge.idl",
+        r#"
+        interface mixin ChildNode { [CEReactions, RaisesException] undefined remove(); };
+        interface Thing { undefined go(); undefined go(long a, optional long b); };
+        partial interface Thing { readonly attribute boolean ready; };
+        Thing includes ChildNode;
+        "#,
+    )]);
+    for expected in [
+        "fn remove(&mut self) -> R::IDLResult<()>;",
+        "fn ready(&self) -> R::IDLResult<bool>;",
+        "fn go(&mut self) -> R::IDLResult<()>;",
+        "fn go_1(&mut self, a: i32, b: Option<i32>) -> R::IDLResult<()>;",
+        "let count = arguments.len().min(2);",
+        "if (0..=0).contains(&count) { return Thing_call_go_0(imp, arguments); }",
+        "if (1..=2).contains(&count) { return Thing_call_go_1(imp, arguments); }",
+        "includes: &[\"ChildNode\"],",
+        "unresolved_includes: &[],",
+        "name: \"remove\", kind: R::IDLMemberKind::Operation { length: 0 }, is_static: false, ce_reactions: true, raises_exception: true",
+    ] {
+        assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "unknown extended attribute [Bogus]")]
+fn unknown_extended_attribute_fails() {
+    generate(&[("bad.idl", "interface A { [Bogus] attribute long x; };")]);
+}
+
+#[test]
+#[should_panic(expected = "is not supported on a Interface")]
+fn misplaced_extended_attribute_fails() {
+    generate(&[("bad.idl", "[RaisesException] interface A { };")]);
+}
+
+#[test]
+#[should_panic(expected = "type-based overload resolution is not supported yet")]
+fn same_count_overloads_fail() {
+    generate(&[(
+        "bad.idl",
+        "interface A { undefined f(long a); undefined f(DOMString a); };",
+    )]);
+}
+
+#[test]
+#[should_panic(expected = "maplike on A is not supported yet")]
+fn maplike_fails() {
+    generate(&[("bad.idl", "interface A { maplike<DOMString, long>; };")]);
+}

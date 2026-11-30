@@ -285,8 +285,12 @@ const ENGINES: &[Engine] = &[
         // `webapi_webgpu` reserved for modules/webgpu) name the bindings
         // runtime, roots and the upstream engines below, never the facade or
         // another area (`webapi_areas_never_name_areas`).
+        // `webidl_codegen` (Blink bindings/scripts/bind_gen) is the area
+        // crates' build-dependency: it generates their WebIDL traits,
+        // dispatch and registration entries and names no crate.
         internals: &[
             "webapi_bindings",
+            "webidl_codegen",
             "webapi_window",
             "webapi_events",
             "webapi_fetch",

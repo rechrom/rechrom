@@ -1,0 +1,158 @@
+//! The interface registration table (Blink WrapperTypeInfo +
+//! IDLMemberInstaller tables, platform/bindings/wrapper_type_info.h and
+//! idl_member_installer.h). `webidl_codegen` emits one static
+//! `IDLInterfaceEntry` per interface; the facade registers each area's
+//! entries and looks members up along the inheritance chain.
+
+use std::collections::HashMap;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum IDLConstantValue {
+    Integer(i64),
+    Float(f64),
+    Boolean(bool),
+    Null,
+}
+
+/// Special operation keywords on a named operation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IDLSpecial {
+    IndexedGetter,
+    NamedGetter,
+    IndexedSetter,
+    NamedSetter,
+    NamedDeleter,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum IDLMemberKind {
+    Attribute {
+        readonly: bool,
+        /// [LegacyLenientThis]
+        lenient_this: bool,
+        /// [Replaceable]
+        replaceable: bool,
+        /// [PutForwards=member]
+        put_forwards: Option<&'static str>,
+    },
+    /// `length` is the number of required arguments of the shortest
+    /// overload (Web IDL "length" of the function object).
+    Operation { length: u32 },
+    Constructor { length: u32 },
+    Constant(IDLConstantValue),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IDLMemberEntry {
+    pub name: &'static str,
+    pub kind: IDLMemberKind,
+    pub is_static: bool,
+    /// [CEReactions]
+    pub ce_reactions: bool,
+    /// [RaisesException]
+    pub raises_exception: bool,
+    /// [LegacyUnforgeable]
+    pub unforgeable: bool,
+    pub special: Option<IDLSpecial>,
+    /// `stringifier` on this attribute or operation.
+    pub stringifier: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IDLIterable {
+    Value,
+    Pair,
+}
+
+#[derive(Debug)]
+pub struct IDLInterfaceEntry {
+    pub name: &'static str,
+    pub inherits: Option<&'static str>,
+    /// Mixins named by `includes` statements. Mixins whose IDL is in the
+    /// same idl/ directory are already merged into `members`; the others
+    /// are still bound by bootstrap script.
+    pub includes: &'static [&'static str],
+    /// Mixins of `includes` that were not merged (their IDL is elsewhere).
+    pub unresolved_includes: &'static [&'static str],
+    /// [Exposed=...] global names.
+    pub exposed: &'static [&'static str],
+    pub is_callback_interface: bool,
+    /// [LegacyNoInterfaceObject]
+    pub no_interface_object: bool,
+    pub stringifier: bool,
+    pub iterable: Option<IDLIterable>,
+    pub members: &'static [IDLMemberEntry],
+}
+
+impl IDLInterfaceEntry {
+    pub fn Member(&self, name: &str) -> Option<&'static IDLMemberEntry> {
+        self.members.iter().find(|member| member.name == name)
+    }
+}
+
+/// All registered interfaces of one realm's bindings.
+#[derive(Default)]
+pub struct IDLRegistry {
+    interfaces: HashMap<&'static str, &'static IDLInterfaceEntry>,
+    /// Member name -> the registered interfaces declaring it.
+    declaring: HashMap<&'static str, Vec<&'static IDLInterfaceEntry>>,
+}
+
+impl IDLRegistry {
+    pub fn Register(&mut self, entries: &[&'static IDLInterfaceEntry]) {
+        for entry in entries {
+            let previous = self.interfaces.insert(entry.name, entry);
+            assert!(
+                previous.is_none(),
+                "WebIDL interface {} is registered twice",
+                entry.name
+            );
+            for member in entry.members {
+                let declaring = self.declaring.entry(member.name).or_default();
+                if !declaring.iter().any(|d| d.name == entry.name) {
+                    declaring.push(entry);
+                }
+            }
+        }
+    }
+
+    /// The registered interfaces that declare `member`.
+    pub fn Declaring(&self, member: &str) -> &[&'static IDLInterfaceEntry] {
+        self.declaring.get(member).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn Interface(&self, name: &str) -> Option<&'static IDLInterfaceEntry> {
+        self.interfaces.get(name).copied()
+    }
+
+    /// The interface along `name`'s registered inheritance chain that
+    /// declares `member` (Blink installs each member on its declaring
+    /// interface's prototype).
+    pub fn FindMember(
+        &self,
+        name: &str,
+        member: &str,
+    ) -> Option<(&'static IDLInterfaceEntry, &'static IDLMemberEntry)> {
+        let mut current = self.Interface(name);
+        while let Some(entry) = current {
+            if let Some(found) = entry.Member(member) {
+                return Some((entry, found));
+            }
+            current = entry.inherits.and_then(|parent| self.Interface(parent));
+        }
+        None
+    }
+
+    /// True when `name` is `ancestor` or inherits from it through
+    /// registered interfaces.
+    pub fn Inherits(&self, name: &str, ancestor: &str) -> bool {
+        let mut current = Some(name);
+        while let Some(interface) = current {
+            if interface == ancestor {
+                return true;
+            }
+            current = self.Interface(interface).and_then(|entry| entry.inherits);
+        }
+        false
+    }
+}

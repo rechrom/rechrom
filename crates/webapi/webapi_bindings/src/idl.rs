@@ -1,0 +1,173 @@
+//! Runtime support for the WebIDL code that `webidl_codegen` generates into
+//! each area crate's OUT_DIR (Blink bindings/core/v8 native_value_traits.h,
+//! idl_types.h, exception_state.h, and platform/bindings/
+//! v8_interface_bridge / wrapper_type_info for the registration table).
+//!
+//! The bootstrap wrapper on the JavaScript side runs the ECMAScript half of
+//! each Web IDL conversion (ToString / ToNumber with author hooks, receiver
+//! brand checks) before it crosses the host boundary; the generated dispatch
+//! converts the resulting primitive `HostValue`s into IDL Rust values with
+//! the integer, floating-point, string, nullable, sequence, enum and
+//! dictionary rules below, calls the area's `<Interface>Impl`, and returns
+//! the IDL result (or exception) as a `HostResult`.
+
+pub mod convert;
+pub mod registry;
+
+pub use convert::*;
+pub use registry::*;
+
+// The generated code names one runtime path; re-export the host vocabulary
+// it converts to and from.
+pub use javascript::javascript_runtime::{
+    HostObjectRef, HostResult, HostValue, JavaScriptFunction, JavaScriptNull,
+    JavaScriptUndefined,
+};
+
+/// Which host protocol entry reached the dispatch (Blink's generated
+/// AttributeGetCallback / AttributeSetCallback / OperationCallback /
+/// ConstructorCallback).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IDLOperation {
+    Get,
+    Set,
+    Call,
+    Construct,
+}
+
+/// An exception an implementation or a conversion raises (Blink
+/// ExceptionState::ThrowTypeError / ThrowRangeError / ThrowDOMException).
+#[derive(Clone, Debug, PartialEq)]
+pub enum IDLException {
+    TypeError(String),
+    RangeError(String),
+    /// DOMException `name` (e.g. "IndexSizeError") and message.
+    DOMException { name: String, message: String },
+    /// The member is declared by the copied IDL but has no native
+    /// implementation yet; the dispatch answers "unhandled" so the caller's
+    /// existing fallback (or its "not implemented" TypeError) stays in place.
+    NotImplemented,
+}
+
+impl IDLException {
+    pub fn DOM(name: &str, message: impl Into<String>) -> Self {
+        Self::DOMException {
+            name: name.into(),
+            message: message.into(),
+        }
+    }
+
+    pub fn IntoHostResult(self) -> HostResult {
+        use javascript::javascript_runtime::JavaScriptExceptionKind;
+        match self {
+            Self::TypeError(message) => {
+                HostResult::Failure(JavaScriptExceptionKind::kTypeError, message)
+            }
+            Self::RangeError(message) => {
+                HostResult::Failure(JavaScriptExceptionKind::kRangeError, message)
+            }
+            // The bootstrap wrapper rethrows `{exceptionName, message}` as a
+            // DOMException (dom_exception::DOMExceptionRecord).
+            Self::DOMException { name, message } => {
+                crate::dom_exception::DOMExceptionRecord(&name, &message)
+            }
+            Self::NotImplemented => crate::host_result::unhandled(),
+        }
+    }
+}
+
+pub type IDLResult<T> = Result<T, IDLException>;
+
+/// Turn an implementation's result into the host result. `raises` is the
+/// member's [RaisesException]: a member without it may only decline with
+/// `NotImplemented` (Blink's non-throwing members take no ExceptionState).
+pub fn Finish<T: IntoIDLValue>(result: IDLResult<T>, raises: bool) -> HostResult {
+    match result {
+        Ok(value) => crate::host_result::value(value.IntoIDLValue()),
+        Err(error) => {
+            debug_assert!(
+                raises || matches!(error, IDLException::NotImplemented),
+                "a member without [RaisesException] threw {error:?}"
+            );
+            error.IntoHostResult()
+        }
+    }
+}
+
+/// Where a conversion runs, for Blink's exception messages
+/// ("Failed to execute 'substringData' on 'CharacterData': ...").
+#[derive(Clone, Copy, Debug)]
+pub struct IDLContext {
+    pub interface: &'static str,
+    pub member: &'static str,
+    pub operation: IDLOperation,
+    /// 1-based argument index for operations; 0 for attribute values.
+    pub argument: usize,
+    /// The IDL type name, for "is not of type 'X'".
+    pub type_name: &'static str,
+}
+
+impl IDLContext {
+    pub fn Prefix(&self) -> String {
+        match self.operation {
+            IDLOperation::Get => format!(
+                "Failed to read the '{}' property from '{}'",
+                self.member, self.interface
+            ),
+            IDLOperation::Set => format!(
+                "Failed to set the '{}' property on '{}'",
+                self.member, self.interface
+            ),
+            IDLOperation::Call => format!(
+                "Failed to execute '{}' on '{}'",
+                self.member, self.interface
+            ),
+            IDLOperation::Construct => {
+                format!("Failed to construct '{}'", self.interface)
+            }
+        }
+    }
+
+    pub fn TypeError(&self, detail: &str) -> IDLException {
+        IDLException::TypeError(format!("{}: {detail}", self.Prefix()))
+    }
+
+    pub fn NotOfType(&self) -> IDLException {
+        if self.argument == 0 {
+            self.TypeError(&format!(
+                "The provided value is not of type '{}'.",
+                self.type_name
+            ))
+        } else {
+            self.TypeError(&format!(
+                "parameter {} is not of type '{}'.",
+                self.argument, self.type_name
+            ))
+        }
+    }
+}
+
+/// Blink's "N argument(s) required, but only M present." check.
+pub fn CheckArity(
+    arguments: &[HostValue],
+    required: usize,
+    context: &IDLContext,
+) -> IDLResult<()> {
+    if arguments.len() >= required {
+        return Ok(());
+    }
+    Err(context.TypeError(&format!(
+        "{required} argument{} required, but only {} present.",
+        if required == 1 { "" } else { "s" },
+        arguments.len()
+    )))
+}
+
+/// An optional argument is "not passed" when missing or undefined.
+pub fn IsMissing(arguments: &[HostValue], index: usize) -> bool {
+    matches!(arguments.get(index), None | Some(HostValue::Undefined(_)))
+}
+
+pub fn IsNullish(value: &HostValue) -> bool {
+    matches!(value, HostValue::Null(_) | HostValue::Undefined(_))
+}
