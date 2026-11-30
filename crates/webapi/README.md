@@ -809,10 +809,22 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   TreeWalker / NodeIterator `filter` attribute returns the callback
   function the generated conversion made (a callback interface object
   reads back as its acceptNode wrapper).
-  Prepared, not routed (window_webidl.js still answers script; the
-  generated interface objects install and the bootstrap classes replace
-  them, except PerformanceEntry / PerformanceMark / PerformanceMeasure /
-  IdleDeadline / ResizeObserverSize, which become new globals):
+  Wave B2 group 2 (the prepared window remainder below). Routed: the
+  DOMException codes, Storage, messaging and requestIdleCallback (the
+  group 2a-2d entries at the end of this list). Still prepared, not
+  routed (window_webidl.js answers script; the generated interface
+  objects install and the bootstrap classes replace them, except
+  PerformanceEntry / PerformanceMark / PerformanceMeasure /
+  ResizeObserverSize, which are extra globals nothing returns yet):
+  Performance + PerformanceObserver (the timeline must move into the
+  Window store and replace the Window-owned PERFORMANCE object and its
+  `__performanceNow` fast path, the Event Timing and XMLHttpRequest
+  resource timing feeds and a kPerformanceTimeline delivery task),
+  Intersection / ResizeObserver (`ObserverHost` needs the Page's
+  layout-backed targets and the Document's controllers driven from the
+  rendering steps) and CustomElementRegistry (the realm half,
+  `CustomElementScriptRegistry`, needs property reads that run author
+  getters through the runtime).
   - Window area: `performance` (Blink's Performance entry owner as
     `PerformanceTimeline`: User Timing maps, resource and 150-entry Event
     Timing buffers, first-input, dropped counts, PerformanceObserver
@@ -820,10 +832,9 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     Measure / EventTiming, PerformanceObserver(EntryList) and the
     generated `Performance*Impl` traits over a `PerformanceWrapperStore`);
     `scripted_idle_task_controller` (requestIdleCallback /
-    cancelIdleCallback as generated Window members, IdleDeadline; the
-    facade passes `idle: None` until it owns a controller); `storage`
-    (in-memory localStorage / sessionStorage areas with Blink's quota;
-    window_local_storage / window_session_storage .idl copied, unbound).
+    cancelIdleCallback as generated Window members, IdleDeadline; routed
+    in group 2d); `storage` (in-memory localStorage / sessionStorage areas
+    with Blink's quota; routed in group 2b).
     Observer delivery follows Blink: a zero-delay kPerformanceTimeline
     task, not the bootstrap's microtask.
   - Fetch area: `messaging` (same-realm MessageChannel / MessagePort over
