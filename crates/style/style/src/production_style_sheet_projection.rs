@@ -506,6 +506,98 @@ pub fn GetInlineCSSDeclarationWithContext(
         .map_or_else(String::new, |property| property.Value().CssText().Utf8())
 }
 
+fn ResolveInlineStyleFor(
+    style: &cssom::CSSInlineStyle,
+    standard_mode: bool,
+    context: Option<&crate::DocumentCSSOMContext>,
+) -> Rc<ParsedInlineStyle> {
+    match context {
+        Some(context) => ResolveInlineStyleWithContext(style, context),
+        None => ResolveInlineStyle(style, InlineParserMode(standard_mode)),
+    }
+}
+
+/// AbstractPropertySetCSSStyleDeclaration::cssText
+/// (core/css/abstract_property_set_css_style_declaration.cc at
+/// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15): `PropertySet().AsText()`,
+/// StylePropertySerializer::AsText of the element's retained declaration
+/// (every declaration ends with ';'), not the authored attribute text.
+/// `context` is the current Document's CSSOM context when there is one
+/// (InlineCSSStyleDeclaration::ContextStyleSheet), as for the setters.
+pub fn GetInlineCSSText(
+    style: &cssom::CSSInlineStyle,
+    standard_mode: bool,
+    context: Option<&crate::DocumentCSSOMContext>,
+) -> String {
+    let parsed = ResolveInlineStyleFor(style, standard_mode, context);
+    crate::production_style_sheet::SerializeProperties(&parsed.properties)
+}
+
+/// AbstractPropertySetCSSStyleDeclaration::getPropertyPriority
+/// (abstract_property_set_css_style_declaration.cc): "important" when
+/// `PropertySet().PropertyIsImportant(id)` (a shorthand when all its
+/// longhands are), "" otherwise or for an unknown property.
+pub fn GetInlineCSSPropertyPriority(
+    style: &cssom::CSSInlineStyle,
+    name: &str,
+    standard_mode: bool,
+    context: Option<&crate::DocumentCSSOMContext>,
+) -> &'static str {
+    let Some(id) = CSSOMPropertyID(name) else {
+        return "";
+    };
+    let parsed = ResolveInlineStyleFor(style, standard_mode, context);
+    let important = if id == foundation::CSSPropertyID::kVariable {
+        let custom = foundation::AtomicString::from_str(name);
+        parsed.properties.PropertyIsImportant(&custom)
+    } else {
+        parsed
+            .properties
+            .PropertyIsImportant(crate::css_property_names::ResolveCSSPropertyID(id))
+    };
+    if important {
+        "important"
+    } else {
+        ""
+    }
+}
+
+/// AbstractPropertySetCSSStyleDeclaration::setCSSText
+/// (abstract_property_set_css_style_declaration.cc):
+/// `PropertySet().ParseDeclarationList(text, ..., ContextStyleSheet())`
+/// replaces every declaration, then `DidMutate(kPropertyChanged)`, which for
+/// an InlineCSSStyleDeclaration is Element::InlineStyleChanged: the style
+/// attribute only becomes dirty and is serialized by
+/// StylePropertySerializer::AsText when it is next read
+/// (Element::SynchronizeStyleAttributeInternal), so
+/// `el.style.cssText = "height: 5px"` reads back as "height: 5px;". The
+/// mutation is always reported (Blink notifies even an identical list).
+pub fn SetInlineCSSText(
+    text: &str,
+    standard_mode: bool,
+    context: Option<&crate::DocumentCSSOMContext>,
+) -> CSSInlineDeclarationMutation {
+    let mut trace = browser_tracing::span("style", "CSSOM.SetInlineCSSText");
+    trace.set("source_bytes", text.len() as f64);
+    let mode = context.map_or_else(|| InlineParserMode(standard_mode), |c| c.InlineMode());
+    let source = foundation::String::FromUtf8(text.as_bytes());
+    // MutableCSSPropertyValueSet::ParseDeclarationList clears the set and
+    // parses the whole list with the declaration's parser mode.
+    let properties = if text.is_empty() {
+        crate::css_property_value_set::ImmutableCSSPropertyValueSet::Create(&[], mode, false)
+    } else if let Some(context) = context {
+        context.ParseInline(&source)
+    } else {
+        crate::parser::css_parser_impl::CSSParserImpl::<Backend>::ParseInlineStyleDeclaration(
+            &source,
+            mode,
+            crate::parser::css_parser_context::SecureContextMode::kInsecureContext,
+            None,
+        )
+    };
+    CSSInlineDeclarationMutation::Changed(RetainLazyInlineProperties(properties, mode))
+}
+
 /// Keep the computed style declaration owner across CSSOM -> DOM -> Style. Parsing
 /// an edited value must not reparse the current declaration or discard its
 /// typed result at the attribute boundary.

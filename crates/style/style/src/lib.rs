@@ -174,7 +174,10 @@ pub use production_style_sheet_projection::{
     CSSOMPropertyID, SetInlineCSSDeclarationWithContext, SetInlineCSSPropertyWithContext,
 };
 
-pub use production_style_sheet_projection::GetInlineCSSDeclarationWithContext;
+pub use production_style_sheet_projection::{
+    GetInlineCSSDeclarationWithContext, GetInlineCSSPropertyPriority, GetInlineCSSText,
+    SetInlineCSSText,
+};
 
 mod style_detach_scope;
 pub use style_detach_scope::{StyleDetachCompletion, StyleDetachScope};
