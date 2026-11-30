@@ -736,7 +736,7 @@ impl Emitter<'_> {
                     Quote(&format!("{prefix} cannot be converted to a record."))
                 )
             }
-            IdlType::Nullable(inner) if self.IsStructured(inner) => format!(
+            IdlType::Nullable(inner) if self.IsStructured(inner) || self.IsSequence(inner) => format!(
                 "(v, out) => {{ if (v == null) out.push(0, null); else ({})(v, out); }}",
                 self.StructuredJS(inner, &[], prefix, site)
             ),

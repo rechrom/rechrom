@@ -514,7 +514,11 @@ impl Emitter<'_> {
     /// whose type takes the structured wire (RequestInit / ResponseInit's
     /// HeadersInit `headers`): it crosses after the dictionary's slots, in
     /// the tagged form of [`Wire::Structured`], and its slot carries
-    /// `true` when it is present. At most one such member.
+    /// `true` when it is present. At most one such member. A plain
+    /// (nullable) sequence member (MutationObserverInit.attributeFilter)
+    /// takes it too: a single value slot cannot carry the converted
+    /// elements, which `R::WireStructured` rebuilds as the Array the
+    /// sequence conversion reads.
     pub(crate) fn DictionaryTail(&self, name: &str) -> Option<String> {
         let Kind::Dictionary(d) = self.model.Lookup(name) else {
             return None;
@@ -522,7 +526,7 @@ impl Emitter<'_> {
         let structured: Vec<String> = self
             .DictionaryMembers(d)
             .iter()
-            .filter(|m| self.IsStructured(&m.ty.ty))
+            .filter(|m| self.IsStructured(&m.ty.ty) || self.IsSequence(&m.ty.ty))
             .map(|m| m.name.clone())
             .collect();
         assert!(
@@ -530,6 +534,16 @@ impl Emitter<'_> {
             "webidl_codegen: dictionary {name} has more than one structured member"
         );
         structured.into_iter().next()
+    }
+
+    /// Whether `ty` (through typedefs and a nullable) is a sequence or
+    /// frozen array.
+    pub(crate) fn IsSequence(&self, ty: &IdlType) -> bool {
+        match self.Unalias(ty) {
+            IdlType::Nullable(inner) => self.IsSequence(inner),
+            IdlType::Sequence(_) | IdlType::FrozenArray(_) => true,
+            _ => false,
+        }
     }
 
     /// Whether `ty` needs the structured wire: a record, a sequence whose
