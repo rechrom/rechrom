@@ -669,7 +669,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   GPURequestAdapterOptions, GPUTextureFormat and WGSLLanguageFeatures
   .idl files and a cross-area include (Navigator lives in webapi_window),
   so the facade wires `navigator.gpu` to the webgpu area's GPU.
-- Wave B2 part 2 (prepared, not routed): the window_webidl.js remainder.
+- Wave B2 part 2 (partly routed, see below): the window_webidl.js remainder.
   Events area (`script_event_binding::event_init_events`): ProgressEvent,
   MediaQueryListEvent (interaction's new translated events),
   PageTransitionEvent and HashChangeEvent with their *Init constructors,
