@@ -8,7 +8,13 @@
 //! compiled CSP, the `xhr_transport` loader). This package projects them to
 //! Web IDL over the Window's native wrapper store, which the facade lends
 //! through [`wrapper_store::FetchBindingsHost`]. Page callbacks cross
-//! [`doors`]. It never names the `webapi` facade or another `webapi_*`
+//! [`doors`].
+//!
+//! Generated bindings (`bindings`): AbortController / AbortSignal and
+//! Trusted Types are routed; XMLHttpRequest (`xml_http_request::
+//! XMLHttpRequestBinding` over the native request state machine) and the
+//! Navigation API (`navigation::NavigationBinding`) are prepared, not yet
+//! routed by the facade. It never names the `webapi` facade or another `webapi_*`
 //! area (crates/webapi/README.md).
 #![allow(non_snake_case)]
 

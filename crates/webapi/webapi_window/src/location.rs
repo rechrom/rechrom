@@ -108,24 +108,6 @@ impl Location {
         &self.document_domain
     }
 
-    /// History::pushState / replaceState URL update: resolve `input` against
-    /// `base` (default: the current URL), require the same origin, then make
-    /// it the document URL.
-    pub fn UpdateHistoryURL(&mut self, input: &str, base: Option<&str>) -> HostResult {
-        let base = base.unwrap_or(&self.attributes["href"]);
-        let mut url = URLRecord::new();
-        url.set(base);
-        if !url.set(input) {
-            return error("Invalid URL");
-        }
-        let href = url.part(URL);
-        if url.origin() != self.attributes["origin"] {
-            return error("History URL must have the same origin");
-        }
-        self.SetURL(href);
-        HostResult::default()
-    }
-
     /// Location::SetLocation for `assign`, `replace` and the `href` setter.
     /// Blink completes the URL against the entered document, then requests
     /// kStandard or kReplaceCurrentItem navigation. Do not mutate current

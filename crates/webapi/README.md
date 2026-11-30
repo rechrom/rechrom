@@ -264,6 +264,15 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   the Window's wrapper store with its prototype selection and the
   media-change dispatch, which are not routed yet). History and
   Performance keep their bootstrap classes.
+  Prepared, not routed: `idl/history.idl` is bound in full;
+  `history::HistoryBinding` implements `HistoryImpl` over interaction's
+  History (whose `HistoryEnvironment`, re-exported from `doors`, the Page
+  implements) in the facade's script invocation, converting script values
+  through `history::HistoryScriptValues`; `history::HistoryOwner` is the
+  Window's History slot; `bindings::DispatchHistory` takes the History the
+  facade resolved from its wrapper. The bootstrap History class still
+  replaces the generated interface object and `__navigationHistory*` still
+  answers script.
 - `webapi_events` (wave R2): the Web IDL side of Blink core/dom/events and
   core/events over the translated Events and EventTargets of
   `interaction::dispatch`. It holds the Event wrapper table and its trace
@@ -369,6 +378,25 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   over a script Blob of the `__request` transport's bytes, so the area has
   no native Request / Response / fetch to bind; they construct the
   generated Headers.
+  Prepared, not routed: `idl/` also holds Chromium's xml_http_request,
+  xml_http_request_event_target, xml_http_request_upload and the
+  navigation_api files (navigation, navigation_history_entry,
+  navigation_destination, navigation_transition (`from` spelled
+  nullable), navigation_activation, navigation_precommit_controller,
+  navigate_event and its dictionaries; event_init is copied for
+  NavigateEventInit; [SupportsTaskAttribution] is dropped from the
+  intercept callbacks). `xml_http_request::XMLHttpRequestBinding`
+  implements `XMLHttpRequestImpl` over a native XMLHttpRequest
+  (xml_http_request.cc's state machine) whose loads go through the
+  `doors::XMLHttpRequestLoaderHost` door (the Window loader's native jobs)
+  and whose events go through `doors::XMLHttpRequestEventDispatcher`;
+  `response` is a host member (`XMLHttpRequest::ResponseValue`).
+  `navigation::NavigationBinding` implements the Navigation API traits
+  over interaction's owners; the NavigateEvent constructor, formData and
+  sourceElement are host members (`NavigationState::InvokeHost`).
+  `bindings::DispatchNavigation` / `DispatchXMLHttpRequest` select them;
+  `Implements` follows inheritance within the area. The bootstrap classes
+  still replace the generated interface objects.
 - `webapi_dom` (wave R2): Blink core/dom native implementations, on the
   existing glue (no codegen yet). It holds the Node / CharacterData /
   ProcessingInstruction attribute reads (`node`), the Element (`element`)

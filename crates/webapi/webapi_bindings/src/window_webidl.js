@@ -284,33 +284,8 @@ class MediaQueryList extends EventTarget {
 }
 globalThis.MediaQueryList=MediaQueryList;
 globalThis.matchMedia=query=>new MediaQueryList(query);
-class History {
-  constructor() { throw new TypeError('Illegal constructor'); }
-  get state() { return scrollInvoke(this,'__navigationHistoryState'); }
-  get length() { return scrollInvoke(this,'__navigationHistoryLength'); }
-  get scrollRestoration() { return scrollInvoke(this,'__navigationHistoryScrollRestoration'); }
-  set scrollRestoration(value) {
-    value=String(value);
-    if(value!=='auto'&&value!=='manual')throw new TypeError('Invalid ScrollRestoration');
-    scrollInvoke(this,'__navigationHistorySetScrollRestoration',value);
-  }
-  replaceState(state, unused, url) {
-    if(arguments.length<2)throw new TypeError('replaceState requires two arguments');
-    String(unused);
-    scrollInvoke(this,'__navigationHistoryReplaceState',state,url==null?null:String(url));
-  }
-  pushState(state, unused, url) {
-    if(arguments.length<2)throw new TypeError('pushState requires two arguments');
-    String(unused);
-    scrollInvoke(this,'__navigationHistoryPushState',state,url==null?null:String(url));
-  }
-  go(delta=0) {scrollInvoke(this,'__navigationHistoryGo',delta);}
-  back() {scrollInvoke(this,'__navigationHistoryGo',-1);}
-  forward() {scrollInvoke(this,'__navigationHistoryGo',1);}
-}
-globalThis.History=History;
-__domInstall('History',History.prototype);
-Object.defineProperty(History.prototype,Symbol.toStringTag,{value:'History',configurable:true});
+// History is generated (webapi_window history.idl, the DOM bootstrap's
+// `window` marker); window.history stays the Window's getter.
 Object.defineProperty(globalThis,'history',{get(){return scrollInvoke(globalThis,'__navigationHistoryWindow');},enumerable:true,configurable:true});
 class TextEncoder {
   get encoding() { return 'utf-8'; }

@@ -74,7 +74,6 @@ mod tests {
                 "__queueScrollCompletion".into(),
                 "__randomHex".into(),
                 "__urlParts".into(),
-                "__historyUpdate".into(),
                 "performance".into(),
                 "location".into(),
             ]

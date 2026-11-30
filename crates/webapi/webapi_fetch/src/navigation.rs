@@ -33,6 +33,9 @@ use std::{
     rc::{Rc, Weak},
 };
 
+mod binding;
+pub use binding::NavigationBinding;
+
 struct Handler {
     callback: Value,
     task_state: RefCell<Option<Rc<dyn Any>>>,
@@ -253,73 +256,8 @@ impl NavigationState {
                     .map(|history| host(&i.NativeObjectValue(history.clone())))
                     .unwrap_or_default());
             }
-            if member.starts_with("__navigationHistory") {
-                let history = store
-                    .ScriptObject(receiver)
-                    .and_then(|owner| {
-                        (owner as Rc<dyn Any>)
-                            .downcast::<interaction::default::core::frame::history::History>()
-                            .ok()
-                    })
-                    .ok_or_else(|| {
-                        i.TypeError(
-                            &"Illegal History invocation"
-                                .encode_utf16()
-                                .collect::<Vec<_>>(),
-                        )
-                    })?;
-                let result = match member {
-                    "__navigationHistoryState" => Ok(host(&history.StateHelper(i)?)),
-                    "__navigationHistoryLength" => {
-                        Ok(HostValue::Number(history.Length(i)? as f64))
-                    }
-                    "__navigationHistoryScrollRestoration" => Ok(HostValue::String(
-                        if history.ScrollRestoration(i)?
-                            == navigation_history::ScrollRestorationType::Manual
-                        {
-                            "manual"
-                        } else {
-                            "auto"
-                        }
-                        .into(),
-                    )),
-                    "__navigationHistorySetScrollRestoration" => history
-                        .SetScrollRestoration(
-                            i,
-                            if string_arg(args.first()) == "manual" {
-                                navigation_history::ScrollRestorationType::Manual
-                            } else {
-                                navigation_history::ScrollRestorationType::Auto
-                            },
-                        )
-                        .map(|_| HostValue::default()),
-                    "__navigationHistoryGo" => history
-                        .Go(
-                            i,
-                            i.ToInt32(&value(args.first().cloned().unwrap_or_default()))?,
-                        )
-                        .map(|_| HostValue::default()),
-                    "__navigationHistoryPushState" | "__navigationHistoryReplaceState" => {
-                        let url = args
-                            .get(1)
-                            .filter(|arg| !i.IsNull(&value((*arg).clone())))
-                            .map(|arg| string_arg(Some(arg)));
-                        history
-                            .StateObjectAdded(
-                                i,
-                                &value(args.first().cloned().unwrap_or_default()),
-                                url.as_deref(),
-                                member == "__navigationHistoryReplaceState",
-                            )
-                            .map(|_| HostValue::default())
-                    }
-                    _ => Err(
-                        i.TypeError(&"Unknown History member".encode_utf16().collect::<Vec<_>>())
-                    ),
-                };
-                store.Trace(history);
-                return result;
-            }
+            // History's members are generated (webapi_window history.idl,
+            // the facade's DispatchHistoryGenerated).
             if member == "__navigationCreateNavigateEvent" && receiver == 0 {
                 use interaction::default::core::navigation_api::navigate_event::{
                     NavigateEventConstructorInit, NavigateEventData,

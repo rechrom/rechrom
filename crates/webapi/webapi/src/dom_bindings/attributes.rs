@@ -78,6 +78,10 @@ impl DOMJavaScriptBindings {
         if GeneratedBindings().Area(interface) == Some(IDLArea::Fetch) {
             return self.FetchImplements(receiver, interface);
         }
+        // The Window's History (webapi_window history.idl).
+        if interface == "History" {
+            return self.HistoryImplements(receiver);
+        }
         if let Some(implements) = self.CSSImplements(receiver, interface) {
             return implements;
         }

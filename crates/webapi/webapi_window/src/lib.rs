@@ -11,6 +11,9 @@
 //!   members here.
 //! - `location`: Location attributes, Location::SetLocation (the generated
 //!   `LocationImpl`) and History's same-origin URL update.
+//! - `history`: History (the generated `HistoryImpl`) over interaction's
+//!   History and the Window's History owner slot (prepared; the bootstrap
+//!   History class still answers script).
 //! - `navigator`: Navigator, its empty plugin arrays, Screen (the generated
 //!   `NavigatorImpl`, `PluginArrayImpl`, `MimeTypeArrayImpl`, `ScreenImpl`).
 //! - `viewport`: inner/outer size, devicePixelRatio, media preferences and
@@ -31,6 +34,7 @@
 
 pub mod bindings;
 pub mod doors;
+pub mod history;
 mod idl;
 pub mod location;
 pub mod navigator;

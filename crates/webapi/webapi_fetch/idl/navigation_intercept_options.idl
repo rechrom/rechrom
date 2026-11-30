@@ -1,0 +1,32 @@
+// Copyright 2021 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/navigation_api/navigation_intercept_options.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// Rechrom: [SupportsTaskAttribution] is dropped from the two callbacks: the
+// generator does not know it (extended_attributes.rs fails the build). The
+// native NavigationHandler (navigation.rs) keeps the task attribution
+// (SetTaskState / SetCurrentTaskStateIfTopLevel).
+
+// https://wicg.github.io/navigation-api/
+callback NavigationInterceptHandler = Promise<undefined>();
+
+callback NavigationInterceptPrecommitHandler = Promise<undefined>(NavigationPrecommitController controller);
+
+dictionary NavigationInterceptOptions {
+  NavigationInterceptHandler handler;
+  NavigationInterceptPrecommitHandler precommitHandler;
+  NavigationFocusReset focusReset;
+  NavigationScrollBehavior scroll;
+};
+
+enum NavigationFocusReset {
+  "after-transition",
+  "manual"
+};
+
+enum NavigationScrollBehavior {
+  "after-transition",
+  "manual"
+};

@@ -1,0 +1,11 @@
+// Copyright 2021 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/navigation_api/navigation_reload_options.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+
+// https://wicg.github.io/navigation-api/
+dictionary NavigationReloadOptions : NavigationOptions {
+  any state;
+};

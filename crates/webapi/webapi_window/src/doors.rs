@@ -16,6 +16,14 @@
 //!   `DOMBindingsHost`. Its fallback, the Element scroll door
 //!   `DOMBindingsHost::write_scroll`, stays with the DOM side.
 //!
+//! - History: History's frame edge (`HistoryEnvironment`: fully active,
+//!   the current HistoryItem, back/forward length, traversal, the document
+//!   URL, CanChangeToUrlForHistoryApi, the navigate event and the URL and
+//!   history update steps) is implemented by the Page
+//!   (browser/src/page/navigation_api.rs) and held by interaction's
+//!   History, which `history::HistoryBinding` borrows. The binding itself
+//!   names no Page state.
+//!
 //! Document focus (`DocumentFocusState`, Document.hasFocus/activeElement)
 //! stays on the DOM side's `DOMBindingsHost`: Blink answers it from
 //! Document/FocusController, not LocalDOMWindow.
@@ -23,6 +31,10 @@
 use foundation::LayoutOffset as Offset;
 use javascript::javascript_runtime::HostObjectId;
 use std::{cell::RefCell, rc::Rc};
+
+/// History's LocalFrame / DocumentLoader edge (core/frame/history.cc's
+/// DomWindow()->GetFrame() calls), implemented by the Page.
+pub use interaction::default::core::frame::history::HistoryEnvironment;
 
 /// Navigation is handed to the embedder; it must start after active script returns.
 #[derive(Clone, Debug)]

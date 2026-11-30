@@ -18,6 +18,12 @@
 // ScriptedAnimationController; the facade's realm global host routes the
 // generated calls (receiver: the global). Unbound Window members stay
 // answered by the realm global host or the Window bootstrap.
+// History (history.idl) is bound in full (`history::HistoryBinding` over
+// interaction's History, whose HistoryEnvironment the Page implements). Its
+// receiver is the Window's History wrapper in the native wrapper store, not
+// a Window-owned object id, so the facade selects it by the wrapper's
+// native owner (`bindings::DispatchHistory`). Not routed yet: the bootstrap
+// History class (window_webidl.js) still replaces the generated one.
 use webidl_codegen::Binding;
 
 fn main() {
@@ -63,6 +69,14 @@ fn main() {
         Binding {
             interface: "MimeTypeArray",
             native: &["length", "item", "namedItem"],
+            host: &[],
+        },
+        Binding {
+            interface: "History",
+            native: &[
+                "length", "scrollRestoration", "state", "go", "back", "forward", "pushState",
+                "replaceState",
+            ],
             host: &[],
         },
         Binding {

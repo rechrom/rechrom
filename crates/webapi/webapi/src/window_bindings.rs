@@ -708,18 +708,6 @@ impl WindowJavaScriptBindings {
                 ));
             }
         }
-        // History::pushState / replaceState URL update (webapi_window).
-        if receiver == 0 && name == "__historyUpdate" {
-            if call.operation == HostOperation::kGet {
-                return method(0, name);
-            }
-            if call.operation == HostOperation::kCall {
-                let Some(input) = text_arg(args, 0) else {
-                    return error("URL requires a string");
-                };
-                return self.location.UpdateHistoryURL(input, text_arg(args, 1));
-            }
-        }
         if receiver == 0 && name == "__urlParts" {
             if call.operation == HostOperation::kGet {
                 return method(0, name);
@@ -1845,10 +1833,6 @@ mod tests {
             globalThis.TextEncoder=globalThis.TextDecoder=function(){throw Error('author codec called')};
             try{if(new URLSearchParams('q=plain+%E4%B8%AD').get('q')!=='plain 中')throw Error('native form decoder')}
             finally{globalThis.TextEncoder=encoder;globalThis.TextDecoder=decoder;}
-            __historyUpdate('/same?q=3');
-            if(location.pathname !== '/same') throw Error('history update');
-            rejected=false; try {__historyUpdate('https://other.test/')} catch(e) {rejected=e instanceof TypeError}
-            if(!rejected) throw Error('cross-origin history');
             if(__randomHex(16).length !== 32 || !/^[0-9a-f]*$/.test(__randomHex(4))) throw Error('random');
             rejected=false; try {__randomHex(0.5)} catch(e) {rejected=e instanceof TypeError}
             if(!rejected) throw Error('random count');

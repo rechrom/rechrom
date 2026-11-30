@@ -13,6 +13,57 @@ use super::*;
 use webapi_fetch::bindings as fetch;
 
 impl DOMJavaScriptBindings {
+    /// The generated History members (`webapi_window` history.idl) on the
+    /// Window's History wrapper: getter (`__domAttributeGetter`), setter
+    /// (`__domAttributeSet`) and operations, prepared as a continuation in
+    /// the current script invocation (state deserialization, pushState
+    /// serialization and the navigate event run script).
+    pub(super) fn PrepareHistoryMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        use webapi_bindings::idl::IDLOperation;
+        if call.receiver != 0 || call.operation != HostOperation::kCall {
+            return None;
+        }
+        let store = &*self.window_native_bindings;
+        let history = |value: &HostValue| -> Option<HostObjectId> {
+            let id = self.LocalHostObject(value)?;
+            store.HistoryOf(id).map(|_| id)
+        };
+        let (receiver, operation, member, arguments): (HostObjectId, IDLOperation, &str, &[HostValue]) =
+            match (call.member, call.arguments) {
+                ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..])
+                    if interface == "History" =>
+                {
+                    (history(value)?, IDLOperation::Get, member, &[])
+                }
+                ("__domInvoke", [value, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), argument, ..])
+                    if kind == "__domAttributeSet" && interface == "History" =>
+                {
+                    (history(value)?, IDLOperation::Set, member, std::slice::from_ref(argument))
+                }
+                ("__domInvoke", [value, HostValue::String(member), rest @ ..])
+                    if !member.starts_with("__")
+                        && matches!(
+                            member.as_str(),
+                            "go" | "back" | "forward" | "pushState" | "replaceState"
+                        ) =>
+                {
+                    (history(value)?, IDLOperation::Call, member, rest)
+                }
+                _ => return None,
+            };
+        let owner = self.window_native_bindings.clone();
+        let member = member.to_owned();
+        let arguments = arguments.to_vec();
+        Some(Box::new(move |runtime| {
+            owner.DispatchHistoryGenerated(receiver, operation, &member, &arguments, runtime)
+        }))
+    }
+
+    /// Whether wrapper `receiver` is the Window's History (history.idl).
+    pub(super) fn HistoryImplements(&self, receiver: HostObjectId) -> bool {
+        self.window_native_bindings.HistoryOf(receiver).is_some()
+    }
+
     /// Whether wrapper `receiver` implements the fetch area's `interface`.
     pub(super) fn FetchImplements(&self, receiver: HostObjectId, interface: &str) -> bool {
         fetch::Implements(&*self.native_abort, interface, receiver)

@@ -2037,6 +2037,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         if let Some(continuation) = self.PrepareFetchMember(call) {
             return Some(continuation);
         }
+        // The Window's generated History (webapi_window history.idl).
+        if let Some(continuation) = self.PrepareHistoryMember(call) {
+            return Some(continuation);
+        }
         // Ordinary properties are resolved by the JavaScript engine. Do not
         // prepare a native mutation until an installed IDL setter is selected.
         if call.operation == HostOperation::kSet && self.UsesOrdinaryNodeProperties(call.receiver) {

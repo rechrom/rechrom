@@ -434,6 +434,46 @@ impl AbortBindings {
         let i = self.NavigationInvocation(runtime);
         self.navigation.Invoke(self, &i, receiver, member, args)
     }
+    /// The History bound to wrapper `receiver` of this Window's store.
+    pub(in crate::dom_bindings) fn HistoryOf(
+        &self,
+        receiver: u64,
+    ) -> Option<Rc<interaction::default::core::frame::history::History>> {
+        self.NativeObject(receiver)?.downcast().ok()
+    }
+    /// One generated History member (`webapi_window::bindings::
+    /// DispatchHistory`, history.idl) on wrapper `receiver`, in this
+    /// Window's current script invocation ([CallWith=ScriptState]). The
+    /// History is traced after the call (its per-world state cache).
+    pub(in crate::dom_bindings) fn DispatchHistoryGenerated(
+        &self,
+        receiver: u64,
+        operation: webapi_bindings::idl::IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        struct Values;
+        impl webapi_window::history::HistoryScriptValues for Values {
+            fn Value(&self, argument: HostValue) -> Value {
+                value(argument)
+            }
+            fn Host(&self, script: &Value) -> HostValue {
+                host(script)
+            }
+        }
+        let Some(history) = self.HistoryOf(receiver) else {
+            return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
+        };
+        let i = self.NavigationInvocation(runtime);
+        let result = webapi_window::bindings::DispatchHistory(
+            &history, &i, &Values, operation, member, args,
+        );
+        self.Trace(history);
+        result.filter(|result| result.handled).unwrap_or_else(|| {
+            HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation")
+        })
+    }
 }
 
 impl DOMJavaScriptBindings {
