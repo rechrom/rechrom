@@ -9,6 +9,7 @@ pub enum DOMExceptionKind {
     NotSupportedError,
     NotFoundError,
     InvalidStateError,
+    HierarchyRequestError,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

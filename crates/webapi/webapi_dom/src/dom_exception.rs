@@ -16,6 +16,7 @@ pub fn DOMExceptionName(kind: dom::error::DOMExceptionKind) -> Option<&'static s
         dom::error::DOMExceptionKind::IndexSizeError => "IndexSizeError",
         dom::error::DOMExceptionKind::NotFoundError => "NotFoundError",
         dom::error::DOMExceptionKind::InvalidStateError => "InvalidStateError",
+        dom::error::DOMExceptionKind::HierarchyRequestError => "HierarchyRequestError",
         _ => return None,
     })
 }

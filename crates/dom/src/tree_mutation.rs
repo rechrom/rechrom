@@ -227,6 +227,34 @@ pub fn ApplyMutation(
             // insertion performs no connected removal lifecycle.
             tree.Write(|d| d.TakeAllChildren(fragment, target));
         }
+        DOMMutationType::kReplaceChild => ReplaceChild(&mut tree, target, mutation)?,
+        DOMMutationType::kSetOuterHTML => {
+            // Element::setOuterHTML (element.cc): parse with the parent as
+            // context, then ReplaceChild(fragment, this).
+            let Some(parent) = tree.Read(|d| d.Node(target).Parent()) else {
+                return Ok(());
+            };
+            let parse = DOMMutation {
+                mutation_type: DOMMutationType::kSetInnerHTML,
+                target_node_id: tree.Read(|d| d.Node(parent).Id()),
+                value: mutation.value.clone(),
+                utf16_value: mutation.utf16_value.clone(),
+                ..Default::default()
+            };
+            let (_, fragment) = tree.Write(|d| parse_fragment(d, &parse))?;
+            let nodes = tree.Read(|d| d.Node(fragment).Children().to_vec());
+            // The parser fragment is disconnected: moving its children out
+            // runs no connected removal lifecycle.
+            tree.Write(|d| {
+                for node in nodes {
+                    d.Remove(node);
+                    d.InsertBefore(parent, node, target);
+                }
+            });
+            if !tree.RemoveNode(target) {
+                return Err(MovedByFocusListener());
+            }
+        }
         DOMMutationType::kDeleteRangeContents => {
             crate::range::DeleteContents(&mut tree, mutation.range.as_ref().unwrap())?;
         }
@@ -243,6 +271,56 @@ pub fn ApplyMutation(
     }
     Ok(())
 }
+/// ContainerNode::ReplaceChild (container_node.cc, DOM "replace a child"):
+/// the reference child is the old child's next sibling (skipping the new
+/// node), the old child is removed, then the new node (or a fragment's
+/// children) is inserted before the reference.
+pub(crate) fn ReplaceChild<T: TreeMutation>(
+    tree: &mut T,
+    target: usize,
+    mutation: &DOMMutation,
+) -> Result<(), DOMMutationError> {
+    let (node, old) = tree.Read(|d| {
+        (
+            d.FindNodeById(mutation.child_node_id).unwrap(),
+            d.FindNodeById(mutation.before_node_id).unwrap(),
+        )
+    });
+    if node == old {
+        return Ok(());
+    }
+    let sibling = |d: &PersistentDocument, n: usize| {
+        let parent = d.Node(n).Parent()?;
+        let children = d.Node(parent).Children();
+        let index = children.iter().position(|&c| c == n)?;
+        children.get(index + 1).copied()
+    };
+    let mut reference = tree.Read(|d| sibling(d, old));
+    if reference == Some(node) {
+        reference = tree.Read(|d| sibling(d, node));
+    }
+    let nodes = tree.Read(|d| {
+        if d.Node(node).Type() == DOMNodeType::kDocumentFragment {
+            d.Node(node).Children().to_vec()
+        } else {
+            vec![node]
+        }
+    });
+    if !tree.RemoveNode(old) {
+        return Err(MovedByFocusListener());
+    }
+    for child in nodes {
+        if !tree.RemoveNode(child) {
+            return Err(MovedByFocusListener());
+        }
+        tree.Write(|d| match reference.filter(|&r| d.Node(r).Parent() == Some(target)) {
+            Some(reference) => d.InsertBefore(target, child, reference),
+            None => d.AppendChild(target, child),
+        });
+    }
+    Ok(())
+}
+
 /// ContainerNode::RemoveChild's NotFoundError after the focus step
 /// (container_node.cc:984-993).
 fn MovedByFocusListener() -> DOMMutationError {

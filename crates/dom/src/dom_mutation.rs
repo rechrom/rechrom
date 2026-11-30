@@ -74,6 +74,14 @@ pub enum DOMMutationType {
     /// kMakeOptionDirtyFlag), the IDL setSelectedIndex: `child_node_id` is
     /// the option, 0 for none (html_select_element.cc:887-889).
     kSelectOption,
+    /// ContainerNode::ReplaceChild (container_node.cc): `target_node_id` is
+    /// the parent, `child_node_id` the new node, `before_node_id` the child
+    /// it replaces.
+    kReplaceChild,
+    /// Element::setOuterHTML (element.cc): `target_node_id` is the element,
+    /// `value` the markup parsed with its parent as context; the parsed nodes
+    /// replace the element. Needs the Page HTML fragment parser.
+    kSetOuterHTML,
 }
 
 #[derive(Clone)]
@@ -351,6 +359,48 @@ pub(crate) fn ValidateDOMMutation(
                 return Err(DOMException {
                     kind: DOMExceptionKind::InvalidArgument,
                     message: "DOM text mutation target cannot contain text",
+                });
+            }
+        }
+        DOMMutationType::kReplaceChild => {
+            let (Some(child), Some(old)) = (
+                document.FindNodeById(mutation.child_node_id),
+                document.FindNodeById(mutation.before_node_id),
+            ) else {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::InvalidArgument,
+                    message: "missing child",
+                });
+            };
+            if !matches!(
+                document.Node(target).Type(),
+                DOMNodeType::kElement | DOMNodeType::kDocument | DOMNodeType::kDocumentFragment
+            ) || document.Node(child).Type() == DOMNodeType::kDocument
+                || document.IsShadowIncludingInclusiveAncestor(child, target)
+            {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::HierarchyRequestError,
+                    message: "The new child element contains the parent.",
+                });
+            }
+            if document.Node(old).Parent() != Some(target) {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::NotFoundError,
+                    message: "The node to be replaced is not a child of this node.",
+                });
+            }
+        }
+        DOMMutationType::kSetOuterHTML => {
+            if document.Node(target).Type() != DOMNodeType::kElement {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::InvalidArgument,
+                    message: "outerHTML mutation target is not an element",
+                });
+            }
+            if !allow_fragment_parser {
+                return Err(DOMException {
+                    kind: DOMExceptionKind::LogicError,
+                    message: "outerHTML mutation requires the Page HTML parser service",
                 });
             }
         }
@@ -799,7 +849,10 @@ pub fn TryApplyDOMMutations(
                     document.SetTextContent(target, mutation.value.clone());
                 }
             }
-            DOMMutationType::kSetInnerHTML => {}
+            DOMMutationType::kSetInnerHTML | DOMMutationType::kSetOuterHTML => {}
+            DOMMutationType::kReplaceChild => {
+                crate::tree_mutation::ReplaceChild(document, target, mutation)?;
+            }
             DOMMutationType::kSetControlChecked => {
                 document.SetControlChecked(target, mutation.bool_value);
             }
@@ -975,6 +1028,8 @@ pub fn DOMMutationTypeName(mutation_type: DOMMutationType) -> &'static str {
         DOMMutationType::kSetSelectLastOnChangeOption => "set-select-last-on-change-option",
         DOMMutationType::kUpdateSelectSelectedcontents => "update-select-selectedcontents",
         DOMMutationType::kSelectOption => "select-option",
+        DOMMutationType::kReplaceChild => "replace-child",
+        DOMMutationType::kSetOuterHTML => "set-outer-html",
         DOMMutationType::kSetDialogModal => "set-dialog-modal",
         DOMMutationType::kSetPopoverOpen => "set-popover-open",
         DOMMutationType::kRequestFullscreen => "request-fullscreen",
@@ -1032,6 +1087,8 @@ pub fn DOMMutationTypeNameRaw(value: u8) -> &'static str {
         DOMMutationType::kSetSelectLastOnChangeOption,
         DOMMutationType::kUpdateSelectSelectedcontents,
         DOMMutationType::kSelectOption,
+        DOMMutationType::kReplaceChild,
+        DOMMutationType::kSetOuterHTML,
     ]
     .into_iter()
     .find(|kind| *kind as u8 == value)

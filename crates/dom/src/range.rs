@@ -561,6 +561,172 @@ impl PersistentDocument {
         }
     }
 
+    /// The UTF-16 data of a CharacterData node.
+    fn RangeDataUnits(&self, node: usize) -> Vec<u16> {
+        let units = self.CharacterDataUTF16Slice(node);
+        if units.is_empty() {
+            self.Node(node).Data().encode_utf16().collect()
+        } else {
+            units.to_vec()
+        }
+    }
+
+    fn RangeIsCharacterData(&self, node: usize) -> bool {
+        matches!(
+            self.Node(node).Type(),
+            DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
+        )
+    }
+
+    fn RangeCloneCharacterData(&mut self, node: usize, from: usize, to: usize) -> usize {
+        let units = self.RangeDataUnits(node);
+        let to = to.min(units.len());
+        let from = from.min(to);
+        let clone = self.CloneNode(node, false);
+        let length = self.RangeDataUnits(clone).len();
+        self.ReplaceDataUTF16(clone, 0, length, &units[from..to])
+            .expect("a cloned CharacterData node accepts its own data");
+        clone
+    }
+
+    /// Range::cloneContents (range.cc:529-823, ProcessContents with
+    /// kCloneContents): a new DocumentFragment of this document holding
+    /// clones of the contained nodes and the partially contained nodes'
+    /// selected parts. Cloning reads the tree and builds a disconnected
+    /// fragment; the live tree is not mutated.
+    pub fn CloneRangeContents(&mut self, range: &DOMRangeHandle) -> Result<usize, DOMRangeError> {
+        let snapshot = self.Range(range).ok_or(DOMRangeError::WrongDocument)?;
+        let start = self
+            .FindNodeById(snapshot.start.node_id)
+            .ok_or(DOMRangeError::MissingNode)?;
+        let end = self
+            .FindNodeById(snapshot.end.node_id)
+            .ok_or(DOMRangeError::MissingNode)?;
+        let fragment = self.CreateDocumentFragment();
+        if !snapshot.Collapsed() {
+            self.RangeCloneContentsInto(fragment, start, snapshot.start.offset, end, snapshot.end.offset);
+        }
+        Ok(fragment)
+    }
+
+    fn RangeCloneContentsInto(
+        &mut self,
+        parent: usize,
+        start: usize,
+        start_offset: usize,
+        end: usize,
+        end_offset: usize,
+    ) {
+        if start == end && self.RangeIsCharacterData(start) {
+            let clone = self.RangeCloneCharacterData(start, start_offset, end_offset);
+            self.AppendChild(parent, clone);
+            return;
+        }
+        let mut common = start;
+        while !self.RangeContainsNode(common, end) {
+            common = self.Node(common).Parent().expect("range boundaries share a root");
+        }
+        let highest = |document: &Self, mut node: usize| {
+            while document.Node(node).Parent() != Some(common) {
+                node = document.Node(node).Parent().expect("descendant of the common ancestor");
+            }
+            node
+        };
+        let first_partial = (!self.RangeContainsNode(start, end)).then(|| highest(self, start));
+        let last_partial = (!self.RangeContainsNode(end, start)).then(|| highest(self, end));
+        let children = self.Node(common).Children().to_vec();
+        let from = first_partial.map_or(start_offset, |node| self.RangeNodeIndex(node) + 1);
+        let to = last_partial.map_or(end_offset, |node| self.RangeNodeIndex(node));
+        if let Some(partial) = first_partial {
+            if self.RangeIsCharacterData(partial) {
+                let length = self.RangeContentsLength(partial);
+                let clone = self.RangeCloneCharacterData(partial, start_offset, length);
+                self.AppendChild(parent, clone);
+            } else {
+                let clone = self.CloneNode(partial, false);
+                self.AppendChild(parent, clone);
+                let length = self.RangeContentsLength(partial);
+                self.RangeCloneContentsInto(clone, start, start_offset, partial, length);
+            }
+        }
+        for &child in children.get(from..to.max(from)).unwrap_or(&[]) {
+            let clone = self.CloneNode(child, true);
+            self.AppendChild(parent, clone);
+        }
+        if let Some(partial) = last_partial {
+            if self.RangeIsCharacterData(partial) {
+                let clone = self.RangeCloneCharacterData(partial, 0, end_offset);
+                self.AppendChild(parent, clone);
+            } else {
+                let clone = self.CloneNode(partial, false);
+                self.AppendChild(parent, clone);
+                self.RangeCloneContentsInto(clone, partial, 0, end, end_offset);
+            }
+        }
+    }
+
+    /// Range::toString (range.cc:1027-1055): the data of the Text nodes in
+    /// the range, the boundary Text nodes cut at their offsets.
+    pub fn RangeText(&self, range: &DOMRangeHandle) -> Result<Vec<u16>, DOMRangeError> {
+        let snapshot = self.Range(range).ok_or(DOMRangeError::WrongDocument)?;
+        let start = self
+            .FindNodeById(snapshot.start.node_id)
+            .ok_or(DOMRangeError::MissingNode)?;
+        let end = self
+            .FindNodeById(snapshot.end.node_id)
+            .ok_or(DOMRangeError::MissingNode)?;
+        let is_text = |node: usize| self.Node(node).Type() == DOMNodeType::kText;
+        let mut out = Vec::new();
+        if start == end && is_text(start) {
+            let units = self.RangeDataUnits(start);
+            let to = snapshot.end.offset.min(units.len());
+            out.extend_from_slice(&units[snapshot.start.offset.min(to)..to]);
+            return Ok(out);
+        }
+        if is_text(start) {
+            let units = self.RangeDataUnits(start);
+            out.extend_from_slice(&units[snapshot.start.offset.min(units.len())..]);
+        }
+        let first = if self.RangeIsCharacterData(start) {
+            self.RangeNextSkippingChildren(start)
+        } else {
+            self.Node(start)
+                .Children()
+                .get(snapshot.start.offset)
+                .copied()
+                .or_else(|| self.RangeNextSkippingChildren(start))
+        };
+        let stop = if self.RangeIsCharacterData(end) {
+            Some(end)
+        } else {
+            self.Node(end)
+                .Children()
+                .get(snapshot.end.offset)
+                .copied()
+                .or_else(|| self.RangeNextSkippingChildren(end))
+        };
+        let mut node = first;
+        while let Some(current) = node {
+            if Some(current) == stop {
+                break;
+            }
+            if is_text(current) {
+                out.extend(self.RangeDataUnits(current));
+            }
+            node = self
+                .Node(current)
+                .Children()
+                .first()
+                .copied()
+                .or_else(|| self.RangeNextSkippingChildren(current));
+        }
+        if is_text(end) && end != start {
+            let units = self.RangeDataUnits(end);
+            out.extend_from_slice(&units[..snapshot.end.offset.min(units.len())]);
+        }
+        Ok(out)
+    }
+
     // Range::DidSplitTextNode. Parent boundaries after the old text move after
     // the new sibling; text boundaries past the split move to that sibling.
     pub(crate) fn RangeTextNodeSplit(&self, old: usize, next: usize, offset: usize) {

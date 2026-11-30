@@ -199,9 +199,20 @@ pub fn ApplyDOMMutationInTurn(
         connected(mutation.target_node_id)
             || (matches!(
                 mutation.mutation_type,
-                DOMMutationType::kAppendChild | DOMMutationType::kInsertBefore
+                DOMMutationType::kAppendChild
+                    | DOMMutationType::kInsertBefore
+                    | DOMMutationType::kReplaceChild
             ) && connected(mutation.child_node_id))
     };
+    // Element::setOuterHTML inserts the parsed nodes into the parent.
+    let outer_html_parent = (mutation.mutation_type == DOMMutationType::kSetOuterHTML)
+        .then(|| {
+            let owner = owner.borrow();
+            let tree = owner.GetDocument();
+            let index = tree.FindNodeById(mutation.target_node_id)?;
+            Some(tree.Node(tree.Node(index).Parent()?).Id())
+        })
+        .flatten();
     let attribute_mutation = matches!(
         mutation.mutation_type,
         DOMMutationType::kSetAttribute | DOMMutationType::kRemoveAttribute
@@ -214,6 +225,8 @@ pub fn ApplyDOMMutationInTurn(
             | DOMMutationType::kRemoveChild
             | DOMMutationType::kSetTextContent
             | DOMMutationType::kSetInnerHTML
+            | DOMMutationType::kSetOuterHTML
+            | DOMMutationType::kReplaceChild
             | DOMMutationType::kSetControlValue
     );
     let changed_image_request = ChangedImageRequest(owner, mutation);
@@ -229,7 +242,16 @@ pub fn ApplyDOMMutationInTurn(
         // element ParseAttribute hook (script, image or style sheet
         // preparation) observes a CSSOM declaration write.
         DOMMutationType::kSetAttribute if mutation.inline_style.is_some() => None,
-        DOMMutationType::kAppendChild | DOMMutationType::kInsertBefore => {
+        DOMMutationType::kSetOuterHTML => {
+            outer_html_parent.map(|root_node_id| ConnectedSubtreeRequest {
+                root_node_id,
+                prepare_scripts: false,
+                image_request: true,
+            })
+        }
+        DOMMutationType::kAppendChild
+        | DOMMutationType::kInsertBefore
+        | DOMMutationType::kReplaceChild => {
             Some(ConnectedSubtreeRequest {
                 root_node_id: mutation.child_node_id,
                 prepare_scripts: true,
