@@ -151,9 +151,9 @@ impl AbortBindings {
                 let native: Rc<dyn Any> = self.objects.borrow().get(&v.id)?.clone();
                 native.downcast().ok()
             }
-            HostValue::Retained(owner, _) => owner
-                .downcast_ref::<javascript::javascript_runtime::JavaScriptNativeObjectReference>()?
-                .NativeOwner::<T>(),
+            HostValue::Retained(..) => {
+                webapi_bindings::native_reference::RetainedNativeOwner::<T>(v)
+            }
             _ => None,
         }
     }
@@ -251,8 +251,8 @@ impl AbortBindings {
                             .borrow_mut() = StoredValue::Traced(weak);
                     }
                 }
-                HostValue::Retained(reference, _) => {
-                    if let Some(reference) = reference.downcast_ref::<javascript::javascript_runtime::JavaScriptNativeObjectReference>() {
+                HostValue::Retained(..) => {
+                    if let Some(reference) = webapi_bindings::native_reference::RetainedNativeReference(&current) {
                         let current = reference.BindingCell().clone();
                         self.Publish([C::ValueReference { owner: id, slot, value: Some(current.clone()) }]);
                         if let Some(weak) = current.Downgrade() {
@@ -378,11 +378,7 @@ impl AbortBindings {
         if let HostValue::Object(value) = value {
             return self.Signal(value.id);
         }
-        let HostValue::Retained(owner, _) = value else {
-            return None;
-        };
-        let reference = owner
-            .downcast_ref::<javascript::javascript_runtime::JavaScriptNativeObjectReference>()?;
+        let reference = webapi_bindings::native_reference::RetainedNativeReference(value)?;
         reference.Namespace().Upgrade()?;
         let signal = reference.NativeOwner::<AbortSignal>()?;
         self.foreign_bindings

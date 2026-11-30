@@ -170,53 +170,12 @@ pub struct WindowJavaScriptBindings {
     task_registration_flusher: Option<Rc<dyn Fn()>>,
 }
 
-fn value(value: HostValue) -> HostResult {
-    HostResult {
-        value,
-        ..Default::default()
-    }
-}
-fn object(id: u64) -> HostResult {
-    value(HostValue::Object(HostObjectRef { id }))
-}
-fn string(text: impl Into<String>) -> HostResult {
-    value(HostValue::String(text.into()))
-}
-fn number(n: f64) -> HostResult {
-    value(HostValue::Number(n))
-}
-fn method(receiver: u64, name: &str) -> HostResult {
-    value(HostValue::Method(HostMethodRef {
-        receiver,
-        name: name.into(),
-    }))
-}
-fn unhandled() -> HostResult {
-    HostResult {
-        handled: false,
-        ..Default::default()
-    }
-}
-fn error(text: &str) -> HostResult {
-    HostResult::Failure(JavaScriptExceptionKind::kTypeError, text)
-}
-fn text_arg(args: &[HostValue], i: usize) -> Option<&str> {
-    if let Some(HostValue::String(s)) = args.get(i) {
-        Some(s)
-    } else {
-        None
-    }
-}
-fn function_arg(args: &[HostValue], i: usize) -> Option<JavaScriptFunction> {
-    if let Some(HostValue::JavaScriptFunction(f)) = args.get(i) {
-        Some(f.clone())
-    } else {
-        None
-    }
-}
-fn milliseconds(n: f64) -> Duration {
-    Duration::from_millis(n.max(0.0) as u64)
-}
+// HostResult builders and argument readers live in the bindings runtime
+// package (`webapi_bindings`).
+use webapi_bindings::arguments::{function_arg, milliseconds, text_arg};
+use webapi_bindings::host_result::{
+    method, number, object, string, type_error as error, unhandled, value,
+};
 
 impl WindowJavaScriptBindings {
     // cpp: webapi/window_bindings.cc:35-64

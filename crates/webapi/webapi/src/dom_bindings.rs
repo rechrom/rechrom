@@ -13,6 +13,8 @@ use javascript::javascript_runtime::{
     JavaScriptHostBindings, JavaScriptHostObjectNamespace, JavaScriptHostRuntime, JavaScriptNull,
     JavaScriptRealm, JavaScriptValue, WeakJavaScriptHostObjectNamespace, WeakJavaScriptRealm,
 };
+use webapi_bindings::idl_conversion::{dom_number_string, dom_string_argument};
+use webapi_bindings::typed_array::{webgl_f32_values, webgl_i32_values, webgl_u32_values};
 
 mod attributes;
 mod custom_elements;
@@ -813,17 +815,11 @@ impl DOMJavaScriptBindings {
     }
 
     fn value(value: HostValue) -> HostResult {
-        HostResult {
-            value,
-            ..Default::default()
-        }
+        webapi_bindings::host_result::value(value)
     }
 
     fn unhandled() -> HostResult {
-        HostResult {
-            handled: false,
-            ..Default::default()
-        }
+        webapi_bindings::host_result::unhandled()
     }
 
     fn popup_error(error: &dom::error::DOMException) -> HostResult {
@@ -835,13 +831,10 @@ impl DOMJavaScriptBindings {
             dom::error::DOMExceptionKind::InvalidStateError => "InvalidStateError",
             _ => return Self::type_error(error.message),
         };
-        Self::value(HostValue::Record(vec![
-            ("exceptionName".into(), HostValue::String(name.into())),
-            ("message".into(), HostValue::String(error.message.into())),
-        ]))
+        webapi_bindings::dom_exception::DOMExceptionRecord(name, error.message)
     }
     fn type_error(message: &str) -> HostResult {
-        HostResult::Failure(JavaScriptExceptionKind::kTypeError, message)
+        webapi_bindings::host_result::type_error(message)
     }
 
     fn node(&self, id: HostObjectId) -> Option<usize> {
@@ -4828,42 +4821,6 @@ fn parse_canvas_dimension(input: &str) -> Option<u32> {
     canvas::ParseCanvasDimension(input)
 }
 
-fn webgl_f32_values(bytes: &[u8]) -> Option<Vec<f32>> {
-    if bytes.len() % std::mem::size_of::<f32>() != 0 {
-        return None;
-    }
-    Some(
-        bytes
-            .chunks_exact(4)
-            .map(|chunk| f32::from_ne_bytes(chunk.try_into().unwrap()))
-            .collect(),
-    )
-}
-
-fn webgl_i32_values(bytes: &[u8]) -> Option<Vec<i32>> {
-    if bytes.len() % std::mem::size_of::<i32>() != 0 {
-        return None;
-    }
-    Some(
-        bytes
-            .chunks_exact(4)
-            .map(|chunk| i32::from_ne_bytes(chunk.try_into().unwrap()))
-            .collect(),
-    )
-}
-
-fn webgl_u32_values(bytes: &[u8]) -> Option<Vec<u32>> {
-    if bytes.len() % std::mem::size_of::<u32>() != 0 {
-        return None;
-    }
-    Some(
-        bytes
-            .chunks_exact(4)
-            .map(|chunk| u32::from_ne_bytes(chunk.try_into().unwrap()))
-            .collect(),
-    )
-}
-
 impl DOMJavaScriptBindings {
     fn StoreCollection(&self, id: HostObjectId, collection: NodeCollection) {
         self.host_graph.Collection(id, &collection);
@@ -5491,49 +5448,6 @@ fn node_name(node_type: DOMNodeType, name: &str, namespace: DOMNamespace) -> Str
         DOMNodeType::kDocumentFragment => "#document-fragment".into(),
         DOMNodeType::kElement if namespace == DOMNamespace::kHTML => name.to_ascii_uppercase(),
         _ => name.into(),
-    }
-}
-
-// cpp: webapi/dom_bindings.cc:35-53
-fn dom_string_argument(argument: Option<&HostValue>) -> Option<String> {
-    match argument? {
-        HostValue::String(value) => Some(value.clone()),
-        HostValue::String16(value) => Some(String::from_utf16_lossy(value)),
-        HostValue::Boolean(value) => Some(value.to_string()),
-        HostValue::Number(value) => Some(dom_number_string(*value)),
-        HostValue::Null(_) => Some("null".into()),
-        HostValue::Undefined(_) => Some("undefined".into()),
-        _ => None,
-    }
-}
-
-// std::ostringstream uses defaultfloat with six significant decimal digits.
-// Round before selecting fixed/scientific notation, including exponent carry.
-fn dom_number_string(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".into();
-    }
-    if value.is_infinite() {
-        return if value.is_sign_negative() {
-            "-Infinity"
-        } else {
-            "Infinity"
-        }
-        .into();
-    }
-    let rounded = format!("{value:.5e}");
-    let (mantissa, exponent) = rounded.split_once('e').unwrap();
-    let exponent: i32 = exponent.parse().unwrap();
-    if (-4..6).contains(&exponent) {
-        let fixed = format!("{value:.precision$}", precision = (5 - exponent) as usize);
-        if fixed.contains('.') {
-            fixed.trim_end_matches('0').trim_end_matches('.').into()
-        } else {
-            fixed
-        }
-    } else {
-        let mantissa = mantissa.trim_end_matches('0').trim_end_matches('.');
-        format!("{mantissa}e{exponent:+03}")
     }
 }
 

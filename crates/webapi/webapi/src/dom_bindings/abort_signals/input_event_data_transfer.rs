@@ -120,10 +120,8 @@ impl AbortBindings {
         self.NativeValue(id)
     }
     fn RememberInputForeign(&self, v: &HostValue, identity: usize) -> Option<()> {
-        if let HostValue::Retained(owner, _) = v {
-            let reference = owner
-                .downcast_ref::<javascript::javascript_runtime::JavaScriptNativeObjectReference>(
-                )?;
+        if let HostValue::Retained(..) = v {
+            let reference = webapi_bindings::native_reference::RetainedNativeReference(v)?;
             self.foreign_bindings
                 .borrow_mut()
                 .insert(identity, reference.BindingCell().Downgrade()?);

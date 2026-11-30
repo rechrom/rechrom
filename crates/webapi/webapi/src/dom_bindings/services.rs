@@ -913,13 +913,10 @@ impl DOMJavaScriptBindings {
         // that was never initialized throws InvalidStateError.
         let handle_native = match handle {
             HostValue::Object(object) => self.services.events.borrow().NativeEvent(object.id),
-            HostValue::Retained(owner, _) => owner
-                .downcast_ref::<javascript::javascript_runtime::JavaScriptNativeObjectReference>()
-                .and_then(|reference| {
-                    reference
-                        .NativeOwner::<interaction::dispatch::core::dom::events::event::EventRef>()
-                        .map(|event| event.as_ref().clone())
-                }),
+            HostValue::Retained(..) => webapi_bindings::native_reference::RetainedNativeOwner::<
+                interaction::dispatch::core::dom::events::event::EventRef,
+            >(handle)
+            .map(|event| event.as_ref().clone()),
             _ => None,
         };
         let uninitialized = handle_native
@@ -946,7 +943,7 @@ impl DOMJavaScriptBindings {
                 })
                 .and_then(|value| match value {
                     HostValue::Object(value) => self.services.events.borrow().NativeEvent(value.id),
-                    HostValue::Retained(owner, _) => owner.downcast_ref::<javascript::javascript_runtime::JavaScriptNativeObjectReference>()?.NativeOwner::<interaction::dispatch::core::dom::events::event::EventRef>().map(|event| event.as_ref().clone()),
+                    HostValue::Retained(..) => webapi_bindings::native_reference::RetainedNativeOwner::<interaction::dispatch::core::dom::events::event::EventRef>(value).map(|event| event.as_ref().clone()),
                     _ => None,
                 });
             return self.native_abort.PrepareNativeDispatch(

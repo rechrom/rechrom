@@ -30,7 +30,7 @@ layout. Packages not listed as existing are targets.
 crates/webapi/
   webapi/                 facade: WebApiEngine, WebApiMutation/WebApiEffect  (exists)
   webapi_bindings/        WebIDL plumbing: host-call dispatch, wrappers,
-                          bootstrap sources, value conversion
+                          bootstrap sources, value conversion  (exists)
   webapi_dom/             Node, Element, Document, ranges, mutation observers
   webapi_events/          Event, EventTarget, listener records
   webapi_html/            HTML element interfaces, forms, form validation
@@ -44,7 +44,25 @@ crates/webapi/
                           (exist; WebGL/WebGPU API state lives in crates/gpu)
 ```
 
+### Status
+
+- `webapi_bindings` (wave R1): the JS <-> IDL runtime layer with no engine
+  access (Blink bindings/core/v8 helpers). It holds the bootstrap WebIDL
+  sources (`bootstrap`; `webapi::DOMBootstrapSource` and
+  `webapi::WindowBootstrapSource` re-export them), HostResult builders
+  (`host_result`), argument readers (`arguments`), DOMString conversion
+  (`idl_conversion`), typed-array element readers (`typed_array`),
+  DOMException throw records (`dom_exception`) and cross-namespace
+  native-object reference access (`native_reference`). It depends only on
+  `javascript`. Helpers that read DOM, host-graph or event state (the
+  DOMException native record, the DOM exception-kind mapping, collections,
+  serialization) stay in the facade until their area package exists.
+
 ## Rules
+
+- **`webapi_bindings` names no engine.** It depends only on `javascript`
+  and value roots; anything needing `dom`, `style`, `layout`, `paint` or
+  `interaction` belongs in an area package or the facade.
 
 - **Areas never call areas.** An area package (`webapi_dom`, `_events`,
   `_html`, `_css`, `_window`, `_fetch`, `_canvas`, `_webgl`, `_webgpu`)

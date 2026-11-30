@@ -5321,8 +5321,16 @@ dependencies = [
  "skia",
  "style",
  "url",
+ "webapi_bindings",
  "webgl",
  "xhr_transport",
+]
+
+[[package]]
+name = "webapi_bindings"
+version = "0.0.1"
+dependencies = [
+ "javascript",
 ]
 
 [[package]]

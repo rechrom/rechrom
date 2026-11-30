@@ -270,10 +270,14 @@ const ENGINES: &[Engine] = &[
         name: "webapi",
         pipeline: false,
         facades: &["webapi"],
-        internals: &[],
         // No `layout` or `paint`: geometry and scroll requests cross the
         // Page's DOMBindingsHost door as foundation values, and platform
         // Path services come from the paint_skia value root.
+        //
+        // crates/webapi/README.md. `webapi_bindings` (Blink bindings/core/v8
+        // helpers) names no engine besides `javascript`
+        // (`webapi_bindings_names_no_engine`).
+        internals: &["webapi_bindings"],
         uses: &[
             "dom",
             "cssom",
@@ -651,4 +655,23 @@ fn page_document_side_names_no_compositor() {
         }
     }
     assert!(violations.is_empty(), "Page document-side files naming compositor::\n{}", violations.join("\n"));
+}
+
+/// `webapi_bindings` is the WebAPI engine's shared JS <-> IDL runtime layer
+/// (Blink bindings/core/v8 helpers). Every WebAPI area builds on it, so it
+/// names only roots and the `javascript` embedding API, never a document
+/// engine (`dom`, `style`, `layout`, `paint`, `interaction`, ...)
+/// (crates/webapi/README.md).
+#[test]
+fn webapi_bindings_names_no_engine() {
+    let tiers = tiers();
+    let graph = graph();
+    let deps = graph.get("webapi_bindings").expect("webapi_bindings is a workspace crate");
+    let engines: Vec<_> = deps
+        .iter()
+        .filter(|dep| dep.as_str() != "javascript")
+        .filter(|dep| !matches!(tiers.get(dep.as_str()), Some(Tier::Root(_))))
+        .cloned()
+        .collect();
+    assert!(engines.is_empty(), "webapi_bindings names engine crates: {engines:?}");
 }
