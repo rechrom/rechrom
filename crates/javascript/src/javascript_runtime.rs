@@ -324,6 +324,11 @@ pub enum HostNamedSetterConversion {
 pub struct HostNamedPropertiesBinding {
     /// The host wrapper the callbacks receive and the new object retains.
     pub holder: HostValue,
+    /// The new object becomes the holder id's wrapper (a platform object
+    /// whose own instance template carries the interceptor, as V8's
+    /// V8CSSStyleDeclaration wrappers do): host values of that id convert
+    /// to it and it converts back to that id.
+    pub wrapper: bool,
     /// The interface prototype object (or null).
     pub prototype: HostValue,
     pub getter: String,

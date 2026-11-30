@@ -531,11 +531,6 @@ impl StyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
     fn r#type(&self) -> IDLResult<DOMString> {
         Ok(DOMString::Text("text/css".into()))
     }
-    // CSSStyleSheet::href(): the contents' original URL; the CSSOM
-    // projection does not retain it yet.
-    fn href(&self) -> IDLResult<Option<DOMString>> {
-        Err(IDLException::NotImplemented)
-    }
     // CSSStyleSheet::ownerNode(): the owning <style>/<link>, null for a
     // constructed sheet.
     fn ownerNode(&self) -> IDLResult<Option<HostObjectRef>> {
@@ -557,17 +552,6 @@ impl StyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
         Ok(self.ReadOr(None, |sheet| {
             (!sheet.title.is_empty()).then(|| DOMString::Text(sheet.title.clone()))
         }))
-    }
-    // MediaList has no CSSOM object yet.
-    fn media(&self) -> IDLResult<HostObjectRef> {
-        Err(IDLException::NotImplemented)
-    }
-    fn disabled(&self) -> IDLResult<bool> {
-        Ok(self.ReadOr(false, |sheet| sheet.disabled))
-    }
-    // CSSStyleSheet::setDisabled has no Page door yet.
-    fn setDisabled(&mut self, _value: bool) -> IDLResult<()> {
-        Err(IDLException::NotImplemented)
     }
 }
 
@@ -613,11 +597,6 @@ impl CSSStyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
         let sheet = self.Sheet()?;
         let mut doors = self.services.doors.borrow_mut();
         DeleteRule(self.services.document_owner, sheet, index, &mut doors)
-    }
-    // CSSStyleSheet::replace returns a promise the area cannot create; the
-    // wrapper resolves it around replaceSync for now.
-    fn replace(&mut self, _text: DOMString) -> IDLResult<HostValue> {
-        Err(IDLException::NotImplemented)
     }
     fn replaceSync(&mut self, text: DOMString) -> IDLResult<()> {
         let sheet = self.Sheet()?;

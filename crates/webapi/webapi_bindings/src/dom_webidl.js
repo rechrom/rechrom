@@ -153,6 +153,7 @@ function constructHTMLElement(newTarget, activeInterface, tag) {
 // interfaces above; the script below extends and completes them.
 /*@webidl-generated:events@*/
 /*@webidl-generated:dom@*/
+/*@webidl-generated:css@*/
 class HTMLElement extends Element {
   constructor() { return constructHTMLElement(new.target, HTMLElement, ''); }
 }
@@ -452,18 +453,13 @@ Document.prototype.createEvent = function(type) {
   event.initCustomEvent = function(name,bubbles,cancelable,detail) { this.initEvent(name,bubbles,cancelable); this.detail=detail; };
   return event;
 };
-const fontFaceSetToken = {};
-class FontFaceSet extends EventTarget {
-  constructor(token, ownerDocument) {
-    if (token !== fontFaceSetToken) throw new TypeError('Illegal constructor');
-    super();
-    fontFaceSetDocuments.set(this, ownerDocument);
-  }
-  get status() {
-    const owner = fontFaceSetDocuments.get(this);
-    return owner ? invoke(owner, '__fontStatus') : 'loaded';
-  }
-  get ready() {
+// FontFaceSet (font_face_set.idl) is generated: document.fonts is a native
+// EventTarget bound to the Document's FontFaceSet (FontFaceSetDocument::From).
+// ready / check / load stay script until the area creates promises and
+// matches faces.
+Object.defineProperties(FontFaceSet.prototype, {
+  ready: {configurable:true, enumerable:true, get() {
+    requireInterface(this, 'FontFaceSet');
     const current = fontFaceSetReady.get(this);
     if (current?.loading && this.status === 'loading') return current.promise;
     if (this.status === 'loaded') {
@@ -480,23 +476,27 @@ class FontFaceSet extends EventTarget {
     });
     fontFaceSetReady.set(this, {promise:ready, loading:true});
     return ready;
-  }
-  check(font, text = ' ') { String(font); String(text); return true; }
-  load(font, text = ' ') { String(font); String(text); return Promise.resolve([]); }
-}
+  }},
+  check: {configurable:true, enumerable:true, writable:true,
+    value: function check(font, text = ' ') { requireInterface(this, 'FontFaceSet'); idlDOMString(font); idlDOMString(text); return true; }},
+  load: {configurable:true, enumerable:true, writable:true,
+    value: function load(font, text = ' ') { requireInterface(this, 'FontFaceSet'); idlDOMString(font); idlDOMString(text); return Promise.resolve([]); }},
+});
 for (const type of ['loading','loadingdone','loadingerror']) Object.defineProperty(FontFaceSet.prototype, 'on'+type, {
   configurable:true, enumerable:true,
   get() { return invoke(this, '__eventTargetHandlerGet', type); },
   set(value) { invoke(this, '__eventTargetHandlerSet', type, value); }
 });
-Object.defineProperty(FontFaceSet.prototype, Symbol.toStringTag,
-  {value:'FontFaceSet', configurable:true});
-Object.defineProperty(globalThis, 'FontFaceSet',
-  {value:FontFaceSet, writable:true, configurable:true});
 const documentFontSets = new WeakMap();
 Object.defineProperty(Document.prototype, 'fonts', {configurable:true, enumerable:true, get() {
+  requireInterface(this, 'Document');
   let fonts = documentFontSets.get(this);
-  if (!fonts) { fonts = new FontFaceSet(fontFaceSetToken, this); documentFontSets.set(this, fonts); }
+  if (!fonts) {
+    fonts = invoke(globalThis, '__eventTargetCreate');
+    invoke(this, '__cssFontFaceSetBind', fonts);
+    Object.setPrototypeOf(fonts, FontFaceSet.prototype);
+    documentFontSets.set(this, fonts);
+  }
   return fonts;
 }});
 class ShadowRoot extends DocumentFragment {
@@ -1363,75 +1363,37 @@ Object.defineProperty(Element.prototype,'attributes',{get(){
   });
   return result;
 }});
-class CSSStyleRule { constructor(text) { this.cssText = text; this.type = 1; this.selectorText = text.slice(0,text.indexOf('{')).trim(); } }
-const cssStyleSheetToken = {}, cssStyleSheetState = new WeakMap(), constructedStyleSheets = new Map();
-class CSSStyleSheet {
-  constructor(options, internalState) {
-    if (options === cssStyleSheetToken) {
-      cssStyleSheetState.set(this, internalState);
-      return;
-    }
-    if (options !== undefined && options !== null && typeof options !== 'object')
-      throw new TypeError('CSSStyleSheet options must be a dictionary');
-    const identity = invoke(document, 'stylesheetConstruct');
-    cssStyleSheetState.set(this, {document, identity, constructed:true});
-    constructedStyleSheets.set(identity, this);
+// CSSStyleSheet, StyleSheet, CSSRuleList and CSSRule are generated
+// (webapi_css); their objects are native wrappers. css_style_rule.idl is not
+// bound yet: a sheet's rules are CSSRule wrappers with this prototype.
+class CSSStyleRule extends CSSRule {
+  get selectorText() {
+    requireInterface(this, 'CSSRule');
+    const text = this.cssText;
+    return text.slice(0, text.indexOf('{')).trim();
   }
-  get ownerNode() {
-    const state=cssStyleSheetState.get(this);
-    return state.constructed ? null : invoke(state.document, 'stylesheetOwner', state.index);
-  }
-  get cssRules() {
-    const state=cssStyleSheetState.get(this), rules=[];
-    const prefix=state.constructed?'constructedStylesheet':'stylesheet';
-    const key=state.constructed?state.identity:state.index;
-    for (let i=0; i<invoke(state.document,prefix+'RuleCount',key); ++i)
-      rules.push(new CSSStyleRule(invoke(state.document,prefix+'RuleText',key,i)));
-    return rules;
-  }
-  get rules() { return this.cssRules; }
-  insertRule(rule,index=0) {
-    const state=cssStyleSheetState.get(this), prefix=state.constructed?'constructedStylesheet':'stylesheet';
-    return invoke(state.document,prefix+'InsertRule',state.constructed?state.identity:state.index,Number(index),String(rule));
-  }
-  deleteRule(index) {
-    const state=cssStyleSheetState.get(this), prefix=state.constructed?'constructedStylesheet':'stylesheet';
-    invoke(state.document,prefix+'DeleteRule',state.constructed?state.identity:state.index,Number(index));
-  }
-  replaceSync(text) {
-    const state=cssStyleSheetState.get(this);
-    if (!state.constructed) throw new DOMException("Can't call replaceSync on non-constructed CSSStyleSheets.",'NotAllowedError');
-    invoke(state.document,'stylesheetReplaceSync',state.identity,String(text));
-  }
-  replace(text) {
+}
+idlInterface(CSSStyleRule, 'CSSStyleRule', 0, true);
+// CSSStyleSheet::replace resolves around replaceSync until the area creates
+// promises.
+Object.defineProperty(CSSStyleSheet.prototype, 'replace', {configurable:true, enumerable:true, writable:true,
+  value: function replace(text) {
+    requireInterface(this, 'CSSStyleSheet');
     try { this.replaceSync(text); return Promise.resolve(this); }
     catch (error) { return Promise.reject(error); }
-  }
-}
-globalThis.CSSStyleRule = CSSStyleRule; globalThis.CSSStyleSheet = CSSStyleSheet;
-function constructedStyleSheetObject(ownerDocument, identity) {
-  let sheet=constructedStyleSheets.get(identity);
-  if (!sheet) {
-    sheet=new CSSStyleSheet(cssStyleSheetToken,{document:ownerDocument,identity,constructed:true});
-    constructedStyleSheets.set(identity,sheet);
-  }
-  return sheet;
-}
+  }});
 function adoptedStyleSheetsFor(scope) {
-  const ownerDocument=scope instanceof Document ? scope : scope.ownerDocument;
   const result=[], count=invoke(scope,'adoptedStyleSheetCount');
-  for(let i=0;i<count;i++) result.push(constructedStyleSheetObject(ownerDocument,invoke(scope,'adoptedStyleSheetIdentity',i)));
+  for(let i=0;i<count;i++) result.push(invoke(scope,'__adoptedStyleSheet',i));
   return result;
 }
+// FrozenArray<CSSStyleSheet> conversion; the host checks that each sheet is
+// constructed for this document.
 function setAdoptedStyleSheets(scope, value) {
-  const sheets=Array.from(value), ownerDocument=scope instanceof Document ? scope : scope.ownerDocument, identities=[];
-  for(const sheet of sheets) {
-    const state=cssStyleSheetState.get(sheet);
-    if (!state?.constructed || state.document!==ownerDocument)
-      throw new DOMException('Sharing constructed stylesheets in multiple documents is not allowed','NotAllowedError');
-    identities.push(state.identity);
-  }
-  invoke(scope,'setAdoptedStyleSheets',...identities);
+  const sheets=Array.from(value);
+  for(const sheet of sheets)
+    idlInterfaceValue(sheet, 'CSSStyleSheet', "Failed to set the 'adoptedStyleSheets' property: Failed to convert value to 'CSSStyleSheet'.");
+  idlRaise(invoke(scope,'setAdoptedStyleSheets',...sheets));
 }
 for(const prototype of [Document.prototype,ShadowRoot.prototype]) Object.defineProperty(prototype,'adoptedStyleSheets',{
   configurable:true,enumerable:true,get(){return adoptedStyleSheetsFor(this)},set(value){setAdoptedStyleSheets(this,value)}
@@ -1439,13 +1401,13 @@ for(const prototype of [Document.prototype,ShadowRoot.prototype]) Object.defineP
 const sheetLists = new WeakMap();
 Object.defineProperty(Document.prototype, 'styleSheets', {get() {
   if(!sheetLists.has(this)) {
-    const document=this, objects=[];
+    const document=this;
     const list=new Proxy({}, {get(_, key) {
       const count=invoke(document,'stylesheetCount');
       if(key==='length')return count;
       if(key===Symbol.iterator)return function*(){for(let i=0;i<count;i++)yield list[i];};
       if(key==='item')return index=>list[index]||null;
-      if(/^\d+$/.test(String(key)) && Number(key)<count)return objects[key] ||= new CSSStyleSheet(cssStyleSheetToken,{index:Number(key),document,constructed:false});
+      if(/^\d+$/.test(String(key)) && Number(key)<count)return invoke(document,'__styleSheet',Number(key));
     }});sheetLists.set(this,list);
   }return sheetLists.get(this);
 }});
@@ -1466,44 +1428,6 @@ const datasetDescriptor = {get() {
 // HTMLOrSVGElement supplies dataset to both element families in Chromium.
 Object.defineProperty(HTMLElement.prototype, 'dataset', datasetDescriptor);
 Object.defineProperty(SVGElement.prototype, 'dataset', datasetDescriptor);
-const cssName = key => key === 'cssFloat' ? 'float' : key.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
-// css_style_declaration.idl CSSStyleDeclaration. Regular members live on
-// CSSStyleDeclaration.prototype; named and indexed properties are the native
-// V8CSSStyleDeclaration interceptor (NamedPropertyGetter/Setter/Query ->
-// CSSStyleDeclaration::AnonymousNamedGetter/AnonymousNamedSetter,
-// css_style_declaration.cc:173-243; CssPropertyInfo resolves the name), so
-// `el.style.left = v` is one native host call with no JavaScript trap.
-const styleOwners = new WeakMap();
-function styleOwner(declaration) {
-  const node = styleOwners.get(declaration);
-  if (node === undefined) throw new TypeError('Illegal invocation');
-  return node;
-}
-function CSSStyleDeclaration() { throw new TypeError('Illegal constructor'); }
-Object.defineProperties(CSSStyleDeclaration.prototype, {
-  cssText: {get() { return styleOwner(this).getAttribute('style') || ''; },
-    set(value) { styleOwner(this).setAttribute('style', String(value)); }, enumerable: true, configurable: true},
-  length: {get() { return invoke(styleOwner(this), '__cssStyleLength'); }, enumerable: true, configurable: true},
-  item: {value(index) { return invoke(styleOwner(this), '__cssStyleItem', Number(index) >>> 0); },
-    writable: true, enumerable: true, configurable: true},
-  getPropertyValue: {value(name) { return invoke(styleOwner(this), 'getStyle', String(name)); },
-    writable: true, enumerable: true, configurable: true},
-  setProperty: {value(name, value, priority = '') {
-    invoke(styleOwner(this), 'setStyle', String(name), String(value ?? ''), String(priority));
-  }, writable: true, enumerable: true, configurable: true},
-  removeProperty: {value(name) {
-    const node = styleOwner(this), property = String(name), old = invoke(node, 'getStyle', property);
-    invoke(node, 'setStyle', property, '');
-    return old;
-  }, writable: true, enumerable: true, configurable: true},
-  // css_style_declaration.idl `attribute [LegacyNullToEmptyString] DOMString
-  // cssFloat`: the 'float' property under a non-keyword name.
-  cssFloat: {get() { return invoke(styleOwner(this), 'getStyle', 'float'); },
-    set(value) { invoke(styleOwner(this), 'setStyle', 'float', value === null ? '' : String(value)); },
-    enumerable: true, configurable: true},
-  [Symbol.toStringTag]: {value: 'CSSStyleDeclaration', configurable: true},
-});
-Object.defineProperty(globalThis, 'CSSStyleDeclaration', {value: CSSStyleDeclaration, writable: true, configurable: true});
 const styleDeclarationPrototype = CSSStyleDeclaration.prototype;
 // ElementCSSInlineStyle::style returns the element's one retained
 // InlineCSSStyleDeclaration (element.cc EnsureElementRareData().
@@ -1523,7 +1447,6 @@ class InlineStyleSlot extends sameObjectHolder {
     const existing = styles.get(this);
     if (existing !== undefined) return existing;
     const declaration = invoke(this, '__cssStyleDeclarationCreate', styleDeclarationPrototype);
-    styleOwners.set(declaration, this);
     try { new InlineStyleSlot(this, declaration); } catch {}
     if (!(#style in this)) styles.set(this, declaration);
     return declaration;
@@ -1531,8 +1454,14 @@ class InlineStyleSlot extends sameObjectHolder {
 }
 const inlineStyleGetter = InlineStyleSlot.style;
 Object.defineProperty(inlineStyleGetter, 'name', {value: 'get style', configurable: true});
+// [PutForwards=cssText]: assigning element.style sets style.cssText.
 Object.defineProperty(Element.prototype, 'style', {get: inlineStyleGetter,
-  set(value) { this.setAttribute('style', String(value)); }});
+  set(value) {
+    requireInterface(this, 'Element');
+    const style = this.style;
+    if (style === null || (typeof style !== 'object' && typeof style !== 'function')) throw new TypeError('Illegal invocation');
+    Reflect.set(style, 'cssText', value);
+  }});
 for (const property of ['name','type','src','href','rel','as','title','alt','nonce','dir','lang','action','method','target','enctype','placeholder','autocomplete'])
   Object.defineProperty(HTMLElement.prototype, property, {get() { return this.getAttribute(property) || ''; }, set(value) { this.setAttribute(property, String(value)); }});
 for (const [property,attribute] of [['acceptCharset','accept-charset']])
@@ -1621,16 +1550,19 @@ Object.defineProperty(Document.prototype,'implementation',{get(){
     createHTMLDocument(title) {return arguments.length ? invoke(document,'createHTMLDocument',String(title)) : invoke(document,'createHTMLDocument');}
   });}return implementations.get(this);
 }});
+// Window::getComputedStyle (local_dom_window.cc): the element's
+// CSSComputedStyleDeclaration, a native wrapper with the named-property
+// interceptor.
 const computedStyles = new WeakMap();
-globalThis.getComputedStyle = function(node) {
-  if (!(node instanceof Element)) throw new TypeError('getComputedStyle requires an Element');
-  if (!computedStyles.has(node)) {
-    const get = name => invoke(node,'computedStyle',String(name));
-    computedStyles.set(node,new Proxy({getPropertyValue:get}, {
-      get(target,key) { if(key in target || typeof key !== 'string') return target[key];return get(cssName(key)); },
-      set() { throw new DOMException('Computed styles are read-only','NoModificationAllowedError'); }
-    }));
-  } return computedStyles.get(node);
+globalThis.getComputedStyle = function getComputedStyle(element, pseudoElement) {
+  idlArity(arguments.length, 1, "Failed to execute 'getComputedStyle' on 'Window': ");
+  idlInterfaceValue(element, 'Element', "Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
+  let declaration = computedStyles.get(element);
+  if (declaration === undefined) {
+    declaration = invoke(element, '__cssComputedStyleCreate', styleDeclarationPrototype);
+    computedStyles.set(element, declaration);
+  }
+  return declaration;
 };
 for (const property of ['offsetWidth','offsetHeight','offsetLeft','offsetTop'])
   Object.defineProperty(HTMLElement.prototype,property,{get(){return invoke(this,'metric',property);}});

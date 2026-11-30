@@ -2899,7 +2899,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                         .type_error("Named properties prototype must be an object or null"))
                 }
             };
-            self.context.new_named_properties_object(
+            let object = self.context.new_named_properties_object(
                 prototype.as_ref(),
                 &holder,
                 Rc::new(HostNamedProperties {
@@ -2910,7 +2910,33 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                     query: binding.query.clone(),
                     setter_conversion: binding.setter_conversion,
                 }),
-            )
+            )?;
+            if binding.wrapper {
+                // The interceptor object replaces the holder's wrapper: the
+                // id converts to it and it converts back to the id. The
+                // former wrapper stays reachable only through the new
+                // object's traced holder field.
+                {
+                    let mut origin_state = origin.borrow_mut();
+                    if let Some(old) = origin_state.wrappers.remove(&id) {
+                        origin_state
+                            .namespaces
+                            .RemoveWrapperIdentity(old.object.identity());
+                        origin_state.wrapper_ids.remove(&old.object.identity());
+                    }
+                    origin_state.wrapper_ids.insert(object.identity(), id);
+                    origin_state.wrappers.insert(
+                        id,
+                        Wrapper {
+                            target: WrapperSlot::Strong(object.clone()),
+                            object: WrapperSlot::Strong(object.clone()),
+                            prototype_installed: true,
+                        },
+                    );
+                }
+                host_namespaces::RegisterWrapper(&origin, &object, id);
+            }
+            Ok(object)
         })();
         match created {
             Ok(object) => HostResult {

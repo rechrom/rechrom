@@ -11,7 +11,7 @@ use dom::DOM;
 use javascript::javascript_runtime::{HostObjectId, HostResult, HostValue};
 use webapi_bindings::host_result::{type_error, value};
 
-use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
+use webapi_bindings::idl::IDLResult;
 
 use crate::bindings::CSSBindingServices;
 use crate::doors::ReadFontLoading;
@@ -55,18 +55,6 @@ pub struct FontFaceSetBinding<'s, 'a> {
 }
 
 impl FontFaceSetImpl for FontFaceSetBinding<'_, '_> {
-    // FontFaceSet::load / ready resolve promises the area cannot create;
-    // FontFaceSet::check needs the FontFaceCache match. The wrapper keeps
-    // its own versions of these for now.
-    fn load(&mut self, _font: DOMString, _text: DOMString) -> IDLResult<HostValue> {
-        Err(IDLException::NotImplemented)
-    }
-    fn check(&mut self, _font: DOMString, _text: DOMString) -> IDLResult<bool> {
-        Err(IDLException::NotImplemented)
-    }
-    fn ready(&self) -> IDLResult<HostValue> {
-        Err(IDLException::NotImplemented)
-    }
     // FontFaceSet::status: "loading" while the loader has selected-face work.
     fn status(&self) -> IDLResult<FontFaceSetLoadStatus> {
         let mut doors = self.services.doors.borrow_mut();

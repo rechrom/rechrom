@@ -7,7 +7,6 @@
 //! owner) runs the toggle event and the name-group exclusivity when `open`
 //! changes.
 
-use webapi_bindings::idl::IDLResult;
 
 use crate::bindings::{reflect_boolean, reflect_string, HTMLElementBinding};
 use crate::idl::HTMLDetailsElementImpl;

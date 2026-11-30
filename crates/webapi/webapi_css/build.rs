@@ -2,7 +2,53 @@
 // third_party/blink/renderer/core/css at the pinned revision
 // 6c1d401fcca5e1b0030563a90c2f2bba168e0c15; css_style_declaration.idl and
 // font_face_set.idl are trimmed where marked "Rechrom") into
-// $OUT_DIR/webidl.rs.
+// $OUT_DIR/webidl.rs and the bootstrap installation of the bound
+// interfaces into $OUT_DIR/webidl.js.
+//
+// `native` members are implemented by this area (`bindings::Dispatch` over
+// a `CSSReceiver`). Members in neither list keep their hand-written
+// bootstrap script (CSSStyleSheet.replace and FontFaceSet ready / check /
+// load, which need promises) or are not exposed yet (StyleSheet href,
+// media and disabled, whose CSSOM state is not projected).
+use webidl_codegen::Binding;
+
 fn main() {
-    webidl_codegen::GenerateForCrate();
+    webidl_codegen::GenerateBindings(&[
+        Binding {
+            interface: "CSSStyleDeclaration",
+            native: &[
+                "cssText", "length", "item", "getPropertyValue", "getPropertyPriority",
+                "setProperty", "removeProperty", "parentRule", "cssFloat",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "StyleSheet",
+            native: &["type", "ownerNode", "parentStyleSheet", "title"],
+            host: &[],
+        },
+        Binding {
+            interface: "CSSStyleSheet",
+            native: &[
+                "constructor", "ownerRule", "cssRules", "insertRule", "deleteRule",
+                "replaceSync", "rules", "addRule", "removeRule",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "CSSRuleList",
+            native: &["item", "length"],
+            host: &[],
+        },
+        Binding {
+            interface: "CSSRule",
+            native: &["type", "cssText", "parentRule", "parentStyleSheet"],
+            host: &[],
+        },
+        Binding {
+            interface: "FontFaceSet",
+            native: &["status"],
+            host: &[],
+        },
+    ]);
 }

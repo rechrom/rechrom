@@ -24,7 +24,7 @@ use crate::doors::{
 };
 use crate::style_sheet::StyleSheetRef;
 
-pub use crate::idl::INTERFACES;
+pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
 /// The native object behind a CSS wrapper.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

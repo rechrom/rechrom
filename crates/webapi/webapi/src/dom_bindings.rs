@@ -17,7 +17,9 @@ use webapi_bindings::idl::{IDLInterfaceEntry, IDLOperation, IDLRegistry};
 use webapi_bindings::idl_conversion::dom_string_argument;
 
 mod attributes;
+mod css_wrappers;
 mod custom_elements;
+use css_wrappers::{CSSWrapperKey, CSSWrapperTable};
 mod editor_commands;
 mod element_internals;
 mod host_graph;
@@ -123,6 +125,8 @@ pub struct DOMJavaScriptBindings {
     native_document_owner: Option<Rc<dyn NativeDOMDocumentOwner>>,
     object_namespace: WeakJavaScriptHostObjectNamespace,
     services: services::DOMServices,
+    /// The CSSOM wrappers of the generated CSS interfaces (`css_wrappers`).
+    css_wrappers: RefCell<CSSWrapperTable>,
     emit_mutation: Rc<RefCell<DOMMutationEmitter>>,
     scoped_emit_mutation: Option<ScopedDOMMutationEmitter>,
     // PrepareInvocation's capture of the one mutation a scoped host call
@@ -409,6 +413,7 @@ impl DOMJavaScriptBindings {
             current_event,
             callback_context: Default::default(),
             cssom_world: Default::default(),
+            css_wrappers: Default::default(),
             current_script: 0,
             focused_node: None,
             write_document: None,
@@ -888,6 +893,10 @@ impl DOMJavaScriptBindings {
         // An Event has no host-settable members; script fields of Event
         // subclasses (CustomEvent.detail, MessageEvent.data, ...) are
         // ordinary properties of the wrapper.
+        // Setters of the generated CSS interfaces (`css_wrappers`).
+        if let Some(result) = self.DispatchCSS(receiver, IDLOperation::Set, member, arguments) {
+            return result;
+        }
         if self.services.IsEvent(receiver) {
             return Self::unhandled();
         }
@@ -1033,6 +1042,10 @@ impl DOMJavaScriptBindings {
                 | "__cssStyleItem"
         ) {
             return self.CallCSSStyleDeclaration(receiver, member, arguments);
+        }
+        // Operations of the generated CSS interfaces (`css_wrappers`).
+        if let Some(result) = self.DispatchCSS(receiver, IDLOperation::Call, member, arguments) {
+            return result;
         }
         if member == "__formElements" {
             let valid = {
@@ -1660,8 +1673,84 @@ impl DOMJavaScriptBindings {
             // CSSStyleSheet, document.styleSheets and adoptedStyleSheets live
             // in the CSS area (Blink core/css).
             // cpp: webapi/dom_bindings.cc:833-869
+            // document.styleSheets[i] (Document::StyleSheets item): the
+            // generated CSSStyleSheet wrapper of the scope's sheet.
+            "__styleSheet" => {
+                let Some(HostValue::Number(position)) = arguments.first() else {
+                    return Self::type_error("Illegal invocation");
+                };
+                let position = *position as usize;
+                drop(owner);
+                let id = self.CSSWrapperId(CSSWrapperKey::StyleSheet(
+                    webapi_css::style_sheet::StyleSheetRef::TreeScope { scope: index, position },
+                ));
+                Self::value(HostValue::Object(HostObjectRef { id }))
+            }
+            // adoptedStyleSheets[i]: the constructed sheet's wrapper.
+            "__adoptedStyleSheet" => {
+                drop(owner);
+                let identity = webapi_css::style_sheet::Call(
+                    &self.document,
+                    index,
+                    "adoptedStyleSheetIdentity",
+                    arguments,
+                    None,
+                    None,
+                );
+                let HostValue::Number(identity) = identity.value else {
+                    return identity;
+                };
+                let id = self.CSSWrapperId(CSSWrapperKey::StyleSheet(
+                    webapi_css::style_sheet::StyleSheetRef::Constructed(identity as u64),
+                ));
+                Self::value(HostValue::Object(HostObjectRef { id }))
+            }
+            // FontFaceSetDocument::From: the generic EventTarget the
+            // bootstrap created becomes the Document's FontFaceSet.
+            "__cssFontFaceSetBind" => {
+                if node.Type() != DOMNodeType::kDocument {
+                    return Self::type_error("Illegal invocation");
+                }
+                let Some(HostValue::Object(target)) = arguments.first() else {
+                    return Self::type_error("Illegal invocation");
+                };
+                if self.native_abort.NativeTarget(target.id).is_none() {
+                    return Self::type_error("Illegal invocation");
+                }
+                drop(owner);
+                self.BindFontFaceSet(receiver, target.id);
+                HostResult::default()
+            }
             member if webapi_css::style_sheet::IsStyleSheetMember(member) => {
                 drop(owner);
+                // DocumentOrShadowRoot::setAdoptedStyleSheets
+                // (tree_scope.cc): each sheet must be constructed
+                // (NotAllowedError); the area takes their identities.
+                let identities: Vec<HostValue>;
+                let arguments = if member == "setAdoptedStyleSheets" {
+                    let mut converted = Vec::with_capacity(arguments.len());
+                    for sheet in arguments {
+                        let key = match sheet {
+                            HostValue::Object(sheet) => self.css_wrappers.borrow().Key(sheet.id),
+                            _ => None,
+                        };
+                        match key {
+                            Some(CSSWrapperKey::StyleSheet(
+                                webapi_css::style_sheet::StyleSheetRef::Constructed(identity),
+                            )) => converted.push(HostValue::Number(identity as f64)),
+                            _ => {
+                                return webapi_bindings::dom_exception::DOMExceptionRecord(
+                                    "NotAllowedError",
+                                    "Can't adopt non-constructed stylesheets.",
+                                )
+                            }
+                        }
+                    }
+                    identities = converted;
+                    &identities[..]
+                } else {
+                    arguments
+                };
                 webapi_css::style_sheet::Call(
                     &self.document,
                     index,
@@ -2049,7 +2138,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         // CSSStyleDeclaration::AnonymousNamedGetter/Setter,
         // css_style_declaration.cc:173-243). Creating the VM object needs the
         // runtime, so it runs after the bindings borrow is released.
-        if call.operation == HostOperation::kCall && member == "__cssStyleDeclarationCreate" {
+        // Window::getComputedStyle's CSSComputedStyleDeclaration is the same
+        // kind of platform object over the element's computed style.
+        if call.operation == HostOperation::kCall
+            && matches!(member, "__cssStyleDeclarationCreate" | "__cssComputedStyleCreate")
+        {
             let arguments = if call.receiver == 0 && call.member == "__domInvoke" {
                 &call.arguments[2..]
             } else {
@@ -2061,8 +2154,16 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             if !element {
                 return Some(Box::new(|_| Self::type_error("Illegal invocation")));
             }
+            // The declaration is its own wrapper (CSSWrapperKey); the
+            // interceptor object becomes that wrapper.
+            let declaration = self.CSSWrapperId(if member == "__cssStyleDeclarationCreate" {
+                CSSWrapperKey::InlineStyle(id)
+            } else {
+                CSSWrapperKey::ComputedStyle(id)
+            });
             let binding = javascript::javascript_runtime::HostNamedPropertiesBinding {
-                holder: HostValue::Object(HostObjectRef { id }),
+                wrapper: true,
+                holder: HostValue::Object(HostObjectRef { id: declaration }),
                 prototype: arguments.first().cloned().unwrap_or_default(),
                 getter: "__cssStyleNamedGet".into(),
                 setter: "__cssStyleNamedSet".into(),
@@ -2600,6 +2701,17 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             }
             return Self::unhandled();
         }
+        // CSSRuleList's host property path (its indexed getter); a CSS
+        // wrapper takes no host-intercepted writes.
+        if matches!(call.operation, HostOperation::kGet | HostOperation::kSet)
+            && self.css_wrappers.borrow().Key(call.receiver).is_some()
+        {
+            return if call.operation == HostOperation::kGet {
+                self.CSSPropertyGet(call.receiver, call.member)
+            } else {
+                Self::unhandled()
+            };
+        }
         match call.operation {
             HostOperation::kGet => self.get(call.receiver, call.member),
             HostOperation::kSet => self.set(call.receiver, call.member, call.arguments),
@@ -2619,9 +2731,20 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             && !self.native_abort.IsInputIndexedObject(id))
             || self.webgl_contexts.Contains(id)
             || self.UsesOrdinaryNodeProperties(id)
+            || self.css_wrappers.borrow().UsesOrdinaryProperties(id)
     }
 
     fn PrototypeFor(&mut self, id: HostObjectId) -> HostResult {
+        let css_interface = self.css_wrappers.borrow().InterfaceName(id);
+        if let Some(name) = css_interface {
+            return self
+                .prototypes
+                .get(name)
+                .cloned()
+                .map_or_else(Self::unhandled, |value| {
+                    Self::value(HostValue::JavaScriptValue(value))
+                });
+        }
         if let Some(name) = self.services.EventInterfaceName(id) {
             return self
                 .prototypes
@@ -2911,6 +3034,9 @@ impl DOMJavaScriptBindings {
         if interface == "Range" {
             return self.CreateRange(root);
         }
+        if interface == "CSSStyleSheet" {
+            return self.ConstructCSSStyleSheet(rest);
+        }
         let operation = {
             let owner = self.document.borrow();
             webapi_dom::bindings::Construct(interface, owner.GetDocument(), rest)
@@ -3106,10 +3232,20 @@ impl DOMJavaScriptBindings {
     /// SetPropertyInternal / getPropertyValue.
     fn CallCSSStyleDeclaration(
         &mut self,
-        receiver: HostObjectId,
+        declaration: HostObjectId,
         member: &str,
         arguments: &[HostValue],
     ) -> HostResult {
+        // The interceptor's holder is the declaration wrapper; its element
+        // is the inline declaration's owner (`css_wrappers`).
+        let key = self.css_wrappers.borrow().Key(declaration);
+        let receiver = match key {
+            Some(CSSWrapperKey::InlineStyle(element)) => element,
+            Some(CSSWrapperKey::ComputedStyle(element)) => {
+                return self.CallComputedStyleNamedProperty(element, member, arguments);
+            }
+            _ => return Self::type_error("Illegal invocation"),
+        };
         let owner = self.document.borrow();
         let call = webapi_css::css_style_declaration::ResolveNamedPropertyCall(
             owner.GetDocument(),

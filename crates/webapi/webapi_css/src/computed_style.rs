@@ -423,12 +423,13 @@ impl CSSStyleDeclarationImpl for ComputedStyleDeclarationBinding<'_, '_> {
         ))
     }
     // CSSComputedStyleDeclaration::length() / item() enumerate the
-    // computable properties; that table is not projected here yet.
+    // computable properties; that table is not projected here yet, so the
+    // declaration enumerates as empty (item() past the end is "").
     fn length(&self) -> IDLResult<u32> {
-        Err(IDLException::NotImplemented)
+        Ok(0)
     }
     fn item(&mut self, _index: u32) -> IDLResult<DOMString> {
-        Err(IDLException::NotImplemented)
+        Ok(DOMString::Text(String::new()))
     }
     fn getPropertyValue(&mut self, property: DOMString) -> IDLResult<DOMString> {
         Ok(DOMString::Text(self.Value(&property.ToText())))

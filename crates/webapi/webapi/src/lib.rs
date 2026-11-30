@@ -19,6 +19,7 @@ pub fn DOMBootstrapSource() -> &'static str {
     SOURCE.get_or_init(|| {
         webapi_bindings::bootstrap::ComposeDOMBootstrap(&[
             ("dom", webapi_dom::bindings::BOOTSTRAP_SOURCE),
+            ("css", webapi_css::bindings::BOOTSTRAP_SOURCE),
             ("html", webapi_html::bindings::BOOTSTRAP_SOURCE),
         ])
     })

@@ -33,7 +33,7 @@ impl DOMJavaScriptBindings {
         Box::new(move |runtime| runtime.CreateHostFunction(&binding))
     }
 
-    pub(super) fn AttributeGetter(&self, arguments: &[HostValue]) -> HostResult {
+    pub(super) fn AttributeGetter(&mut self, arguments: &[HostValue]) -> HostResult {
         let [receiver, HostValue::String(interface), HostValue::String(member), HostValue::Boolean(lenient), ..] =
             arguments
         else {
@@ -46,7 +46,11 @@ impl DOMJavaScriptBindings {
             _ if *lenient => return HostResult::default(),
             _ => return Self::type_error("Illegal invocation"),
         };
-        let result = self.get(receiver, member);
+        // Attributes of the generated CSS interfaces (`css_wrappers`).
+        let result = match self.DispatchCSS(receiver, IDLOperation::Get, member, &[]) {
+            Some(result) => result,
+            None => self.get(receiver, member),
+        };
         if result.handled {
             result
         } else {
@@ -61,6 +65,9 @@ impl DOMJavaScriptBindings {
     }
 
     fn ImplementsDOMInterface(&self, receiver: HostObjectId, interface: &str) -> bool {
+        if let Some(implements) = self.CSSImplements(receiver, interface) {
+            return implements;
+        }
         if webapi_dom::bindings::IsRangeInterface(interface) {
             return self.IsNativeRange(receiver);
         }
