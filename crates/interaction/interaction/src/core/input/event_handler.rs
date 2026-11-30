@@ -904,6 +904,9 @@ pub struct EventHandler {
     gesture_manager_: Rc<FrameGestureManager>,
     gesture_targeting_: Rc<FrameGestureTargeting>,
     active_interval_timer_: Rc<EventHandlerTimer>,
+    /// drag_target_ and should_only_fire_drag_over_event_
+    /// (event_handler.h:437-440), the drop target's state.
+    drag_state_: Rc<super::event_handler_drag::EventHandlerDragState>,
 }
 
 /// ◆ EventDispatchUnit: the frame's event dispatcher bound to the current
@@ -993,10 +996,6 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// The frame's interfaces GestureManager is constructed over for this
     /// call (gesture_manager.cc:62-77).
     fn GestureFrame(&self) -> Rc<dyn super::event_handler_managers::GestureManagerFrame + '_>;
-    /// The frame's drop-target interfaces DragController runs a drag target
-    /// action over for this call (drag_controller.cc DragEnteredOrUpdated,
-    /// DragExited, PerformDrop with this LocalFrame).
-    fn DragTargetFrame(&self) -> Rc<dyn super::event_handler_managers::DragTargetFrame + '_>;
     /// LocalFrame::View() (local_frame.h): the frame's LocalFrameView, None
     /// while the frame has none.
     fn View(&self) -> Option<Rc<dyn crate::core::frame::local_frame_view::LocalFrameView + '_>>;
@@ -1019,6 +1018,57 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// The frame Document's MenuSafeTriangle recheck (event_handler.cc:
     /// 1007-1009).
     fn RecheckMenuSafeTriangle(&self);
+
+    // The drag source and drop target leaves MouseEventManager and the
+    // Page's DragController read on the frame (core `mouse_drag_frame`).
+    /// LocalFrame::DomWindow() as the ExecutionContext the Page's
+    /// DragController observes while it holds this frame's drag state
+    /// (drag_controller.cc ExecutionContextLifecycleObserver).
+    fn ExecutionContextIdentity(&self) -> usize;
+    /// LocalFrame::Selection().Contains(point) (frame_selection.cc) over the
+    /// frame's selection geometry; `point` is in the frame's contents.
+    fn FrameSelectionContains(
+        &self,
+        point: interaction_input::public::common::input::web_pointer_properties::PointF,
+    ) -> bool;
+    /// Node::CanStartSelection (node.cc) of one of the frame Document's
+    /// Nodes, over the frame's selection positions.
+    fn CanStartSelection(&self, node: &EventTargetRef) -> bool;
+    /// LocalFrame::ContentLayoutObject() is not null.
+    fn HasContentLayoutObject(&self) -> bool;
+    /// LocalFrame::NotifyUserActivation(kInteraction) (local_frame.cc), as
+    /// DragController::PerformDrop notifies it for the drop.
+    fn NotifyUserActivation(&self);
+    /// LocalFrameClient's drop navigation policy (DragController::
+    /// PerformDrop: page_->GetSettings().GetNavigateOnDragDrop()).
+    fn AcceptsLoadDrops(&self) -> bool;
+    /// The drop's navigation (DragController::PerformDrop's FrameLoadRequest
+    /// with the frame's transient user activation).
+    fn LoadDroppedURL(&self, url: &str, foreground: bool);
+    /// HTMLInputElement::SetCanReceiveDroppedFiles (html_input_element.cc)
+    /// of one of the frame Document's file inputs, with the LayoutObject
+    /// update it requests.
+    fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool);
+    /// The FileInputType of one of the frame Document's inputs
+    /// (HTMLInputElement::ReceiveDroppedFiles, html_input_element.cc), over
+    /// the frame's file-input host (EnumerateDroppedDirectory).
+    fn FileInput(
+        &self,
+        target: &EventTargetRef,
+    ) -> Option<
+        Rc<dyn interaction_default::core::html::forms::file_input_type::FileInputDropOperations + '_>,
+    >;
+    /// The frame's editing dispatch (Editor, TextEvent) a drop edits through.
+    fn EditingDispatch(
+        &self,
+    ) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch;
+    /// page->GetAutoscrollController().UpdateDragAndDrop(target's
+    /// LayoutObject, event position, timestamp) (event_handler.cc:
+    /// 1395-1397).
+    fn UpdateDragAndDropAutoscroll(&self, target: Option<&EventTargetRef>, event: &WebMouseEvent);
+    /// Node::StopAutoscroll() of the frame Document's node `node`
+    /// (HTMLSelectElement's listbox autoscroll; Node's own is empty).
+    fn StopNodeAutoscroll(&self, node: u64);
 }
 
 /// One input's borrows (Blink's call stack below WebFrameWidgetImpl::
@@ -1053,7 +1103,15 @@ impl EventHandler {
     fn KeyboardEventManager(&self) -> &FrameKeyboardEventManager {
         &self.keyboard_event_manager_
     }
-    fn PointerEventManager(&self) -> &FramePointerEventManager {
+    /// EventHandler's drop target state (event_handler.h:437-440).
+    pub(crate) fn DragState(&self) -> &Rc<super::event_handler_drag::EventHandlerDragState> {
+        &self.drag_state_
+    }
+    /// EventHandler::GetScrollManager() (scroll_manager_).
+    pub(crate) fn GetScrollManager(&self) -> &Rc<ScrollManager> {
+        &self.scroll_manager_
+    }
+    pub(crate) fn PointerEventManager(&self) -> &FramePointerEventManager {
         &self.pointer_event_manager_
     }
     pub(crate) fn GestureManager(&self) -> &FrameGestureManager {
@@ -1269,6 +1327,7 @@ impl<'scope> EventHandler {
             gesture_manager_: managers.gesture_manager,
             gesture_targeting_: managers.gesture_targeting,
             active_interval_timer_: timers.active_interval.clone(),
+            drag_state_: managers.drag_state,
         }
     }
 

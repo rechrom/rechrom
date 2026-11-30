@@ -31,12 +31,13 @@ use interaction_event_dispatch::core::dom::events::{
 use interaction_event_dispatch::core::events::pointer_event_factory::PointerTargetRef;
 use interaction_event_dispatch::core::events::ui_event::AbstractViewRef;
 use super::mouse_event_manager::DragHandlingResult;
+use super::mouse_drag_frame::{DragHit, FrameMouseDrag};
 use super::keyboard_event_manager::{
     KeyboardEventManager, KeyboardEventManagerState, KeyboardFrame, KeyboardManagerKeycodeConverter,
     KeyboardStringOperations,
 };
 use super::mouse_event_manager::{
-    MouseBoundaryEventDispatchPort, MouseDefaultHitTest, MouseDragPort, MouseDragTransactionPorts,
+    MouseBoundaryEventDispatchPort, MouseDefaultHitTest,
     MouseDraggedDefaultPort, MouseEventManager, MouseEventManagerState, MouseFeatures,
     MouseFocusHitTest, MouseFocusPorts, MouseFrameViewPort, MousePressDefaultPort, MousePressFrame,
     MouseReleaseDefaultPort, PointerTypeName,
@@ -78,6 +79,8 @@ pub struct EventHandlerManagerStates {
     /// PointerEventManager's touch_event_manager_ state.
     pub touch: Rc<TouchEventManagerState>,
     pub gesture: Rc<GestureManagerState>,
+    /// EventHandler's drop target state (event_handler.h:437-440).
+    pub drag_state: Rc<super::event_handler_drag::EventHandlerDragState>,
 }
 
 /// EventHandler's manager members, constructed once per frame
@@ -91,6 +94,8 @@ pub struct EventHandlerManagers {
     pub gesture_manager: Rc<FrameGestureManager>,
     /// EventHandler's own gesture-targeting leaves (event_handler.cc:1826-2182).
     pub gesture_targeting: Rc<FrameGestureTargeting>,
+    /// EventHandler's drop target state (event_handler.h:437-440).
+    pub drag_state: Rc<super::event_handler_drag::EventHandlerDragState>,
 }
 
 impl EventHandlerManagers {
@@ -124,6 +129,7 @@ impl EventHandlerManagers {
                 selection_controller_: selection_controller,
             }),
             gesture_targeting: Rc::new(FrameGestureTargeting { frame_: frame }),
+            drag_state: states.drag_state,
         }
     }
 }
@@ -266,17 +272,12 @@ pub trait MouseDefaultFramePorts<'h>:
 }
 
 /// The frame's interfaces MouseEventManager is constructed over
-/// (mouse_event_manager.cc:120-133: its frame_ and the frame's drag,
-/// focus and selection owners), lent by the input's turn for one member call
+/// (mouse_event_manager.cc:120-133: its frame_ and the frame's focus and
+/// selection owners), lent by the input's turn for one member call
 /// ([`LocalFrameEventDispatch::MouseFrame`]). The member keeps the manager's
-/// retained state.
+/// retained state; its drag transaction is core's
+/// [`FrameMouseDrag`](super::mouse_drag_frame::FrameMouseDrag).
 pub trait MouseEventManagerFrame {
-    /// Runs `run` over the frame's drag transaction (DragController's drag
-    /// state, the drag source and its DataTransfer).
-    fn WithDragPorts(
-        &self,
-        run: &mut dyn FnMut(&MouseDragTransactionPorts<'_, dyn MouseDragPort + '_>),
-    );
     /// Runs `run` over the frame's focus owners and `result`'s scrollbar
     /// (mouse_event_manager.cc:541-639).
     fn WithFocusPorts(
@@ -286,18 +287,6 @@ pub trait MouseEventManagerFrame {
     );
     /// Runs `run` over the frame's press/release/drag default interfaces.
     fn WithDefaultPorts<'h>(&self, run: &mut dyn FnMut(&dyn MouseDefaultFramePorts<'h>));
-}
-
-/// The frame's drop-target interfaces the Page's DragController runs a drag
-/// target action over (drag_controller.cc DragEnteredOrUpdated, DragExited,
-/// PerformDrop: the frame's EventHandler drag state, Document, editing and
-/// file-input owners), lent by the input's turn for one call
-/// ([`LocalFrameEventDispatch::DragTargetFrame`]).
-pub trait DragTargetFrame {
-    fn WithDragTarget(
-        &self,
-        run: &mut dyn FnMut(&dyn interaction_default::core::page::drag_controller::DragTargetContext),
-    );
 }
 
 /// MouseEventManager's frame_->View() and frame_->GetPage() leaves
@@ -482,10 +471,8 @@ pub struct GestureManagerPorts<'a> {
 }
 
 /// The leaves of GestureManager's mouse_event_manager_ that still run over
-/// the frame's pointer stream and drag transaction: the compatibility mouse
-/// event dispatch with its pointer click targets
-/// (SetElementUnderMouseAndDispatchMouseEvent) and
-/// HandleDragDropIfPossible.
+/// the frame's pointer stream: the compatibility mouse event dispatch with
+/// its pointer click targets (SetElementUnderMouseAndDispatchMouseEvent).
 pub trait GestureMouseFrame {
     fn SetElementUnderMouseAndDispatchMouseEvent(
         &self,
@@ -495,11 +482,6 @@ pub trait GestureMouseFrame {
         down: Option<PointerTargetRef>,
         up: Option<PointerTargetRef>,
     ) -> WebInputEventResult;
-    fn HandleDragDropIfPossible(
-        &self,
-        event: &GestureEventWithHitTestResults<FrameGestureHit>,
-        pointer_id: i32,
-    ) -> DragHandlingResult;
 }
 
 /// GestureManager's mouse_event_manager_ for one member call
@@ -594,7 +576,8 @@ impl GestureMouse<FrameGestureHit> for GestureMouseMember<'_, '_, '_> {
         event: &GestureEventWithHitTestResults<FrameGestureHit>,
         pointer_id: i32,
     ) -> DragHandlingResult {
-        self.frame.HandleDragDropIfPossible(event, pointer_id)
+        self.Mouse()
+            .HandleDragDropIfPossible(self.turn, event, pointer_id)
     }
 }
 
@@ -1029,12 +1012,11 @@ impl FrameSelectionController {
 /// 1205-1230) and the Page FocusController's FocusDocumentView.
 struct FrameMousePress<'d, 'scope> {
     dispatcher: &'d dyn LocalFrameEventDispatch<'scope>,
+    drag: FrameMouseDrag<'d, 'scope>,
 }
 impl MousePressFrame for FrameMousePress<'_, '_> {
     fn ResetDragSource(&self) {
-        self.dispatcher
-            .MouseFrame()
-            .WithDragPorts(&mut |ports| MouseEventManager::ResetDragSourceWithDragPorts(ports));
+        MouseEventManager::ResetDragSourceWithDragPorts(&self.drag.Ports());
     }
     // frame_->GetPage()->GetFocusController().FocusDocumentView(frame_,
     // true).
@@ -1075,17 +1057,51 @@ impl FrameMouseEventManager {
     // (web_frame_widget_impl.cc:782-791, `web_frame_widget_impl::DragSourceEndedAt`).
     pub fn DragSourceEndedAt<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, operation: DragOperation) {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        let frame = dispatcher.MouseFrame();
-        let manager = self.Manager();
-        frame.WithDragPorts(&mut |ports| manager.DragSourceEndedAtWithPorts(ports, event, operation));
+        let drag = self.Drag(turn, &*dispatcher);
+        self.Manager()
+            .DragSourceEndedAtWithPorts(&drag.Ports(), event, operation);
     }
     // Source: mouse_event_manager.cc:135-157
     pub fn Clear<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
         let dispatcher = turn.Dispatcher(&self.frame_);
+        let drag = self.Drag(turn, &*dispatcher);
+        self.Manager().ClearWithDragPorts(&drag.Ports());
+    }
+    /// MouseEventManager's frame_ for its drag transaction with the input's
+    /// turn (core `FrameMouseDrag`).
+    fn Drag<'d, 'scope>(
+        &'d self,
+        turn: &'d dyn EventHandlerTurn<'scope>,
+        dispatcher: &'d dyn LocalFrameEventDispatch<'scope>,
+    ) -> FrameMouseDrag<'d, 'scope> {
+        FrameMouseDrag::new(turn, &self.frame_, dispatcher, &self.selection_)
+    }
+    /// The member's retained state (MouseEventManager's fields).
+    pub(crate) fn State(&self) -> &Rc<MouseEventManagerState> {
+        &self.state_
+    }
+    /// The frame EventHandler's SelectionController state.
+    pub(crate) fn SelectionState(&self) -> &SelectionControllerState {
+        &self.selection_
+    }
+    // Source: mouse_event_manager.cc HandleDragDropIfPossible (the gesture
+    // drag of GestureManager::HandleGestureLongPress / LongTap /
+    // ShortPress): the drag over a mouse event made from the gesture.
+    pub fn HandleDragDropIfPossible<'scope>(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        gesture: &GestureEventWithHitTestResults<FrameGestureHit>,
+        pointer_id: i32,
+    ) -> DragHandlingResult {
+        let dispatcher = turn.Dispatcher(&self.frame_);
         let manager = self.Manager();
-        dispatcher
-            .MouseFrame()
-            .WithDragPorts(&mut |ports| manager.ClearWithDragPorts(ports));
+        let event = manager.PrepareDragDropMouseEvent(dispatcher.Clock(), &gesture.event, pointer_id);
+        let drag = self.Drag(turn, &*dispatcher);
+        manager.HandleDragDropIfPossibleWithPorts(
+            &drag.Ports(),
+            &DragHit { event: &event },
+            gesture.event.primary_pointer_type,
+        )
     }
     // Source: mouse_event_manager.cc:541-546 SetElementUnderMouse, over the
     // frame's mouse boundary dispatch.
@@ -1202,7 +1218,10 @@ impl FrameMouseEventManager {
     pub fn HandleMousePressEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let document = dispatcher.GetDocument();
-        let frame = FrameMousePress { dispatcher: &*dispatcher };
+        let frame = FrameMousePress {
+            dispatcher: &*dispatcher,
+            drag: self.Drag(turn, &*dispatcher),
+        };
         self.RunDefault(turn, event, |manager, ports, hit| {
             manager.HandleMousePressEventWithDefaultPorts(&frame, ports, &document, hit)
         })
@@ -1226,8 +1245,15 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:818-939
     pub fn HandleMouseDraggedEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        let drag = self.Drag(turn, &*dispatcher);
         self.RunDefault(turn, event, |manager, ports, hit| {
-            manager.HandleMouseDraggedEventWithDefaultPorts(ports, hit)
+            // MouseEventManager::HandleDrag over the frame's drag
+            // transaction (mouse_event_manager.cc:936-1031).
+            let handle_drag = |hit: &MouseDefaultEvent<'_>, initiator| {
+                manager.HandleDragWithPorts(&drag.Ports(), &DragHit { event: hit.event }, initiator)
+            };
+            manager.HandleMouseDraggedEventWithDefaultPorts(ports, &handle_drag, hit)
         })
     }
     // Source: mouse_event_manager.cc:1274-1276
@@ -1278,18 +1304,15 @@ impl FrameMouseEventManager {
     // Source: mouse_event_manager.cc MouseEventManager::RecomputeMouseHoverStateIfNeeded
     pub fn RecomputeMouseHoverStateIfNeeded<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        let frame = dispatcher.MouseFrame();
-        let manager = self.Manager();
-        frame.WithDragPorts(&mut |ports| {
-            manager.RecomputeMouseHoverStateWithPorts(
-                turn,
-                &self.frame_,
-                &FrameMouseView::new(&*dispatcher),
-                &RuntimeMouseFeatures,
-                ports.drag,
-                dispatcher.Clock(),
-            )
-        });
+        let drag = self.Drag(turn, &*dispatcher);
+        self.Manager().RecomputeMouseHoverStateWithPorts(
+            turn,
+            &self.frame_,
+            &FrameMouseView::new(&*dispatcher),
+            &RuntimeMouseFeatures,
+            &drag,
+            dispatcher.Clock(),
+        );
     }
     // Source: mouse_event_manager.cc:432-435
     pub fn MarkHoverStateDirty<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
@@ -1437,6 +1460,16 @@ impl FramePointerEventManager {
         };
         let manager = self.Manager(&frame, dispatcher.GetDocument());
         run(&manager)
+    }
+    // Source: pointer_event_manager.cc PointerEventManager::
+    // HandlePointerInterruption (a pointercancel for the interrupted
+    // pointers, as a drag start's kPointerCausedUaAction).
+    pub fn HandlePointerInterruption<'scope>(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        event: &WebPointerEvent,
+    ) {
+        self.With(turn, (), |manager| manager.HandlePointerInterruption(event))
     }
     // Source: pointer_event_manager.cc:95-114
     pub fn Clear<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {

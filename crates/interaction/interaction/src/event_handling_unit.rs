@@ -24,6 +24,7 @@
 pub mod event_handler_binding;
 pub mod event_handler_frame;
 pub mod event_handler_services;
+pub(crate) mod file_input_drop;
 pub mod keyboard_event_manager;
 pub mod mouse_autoscroll;
 /// The embedding's VisualViewport / widget coordinate values for the
@@ -224,6 +225,7 @@ impl FrameEventHandling {
                         pointer: self.source_input.pointer.clone(),
                         touch: self.source_input.touch.clone(),
                         gesture: self.source_input.gesture.clone(),
+                        drag_state: self.source_input.drag_target.clone(),
                     },
                 )
             })

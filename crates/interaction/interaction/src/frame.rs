@@ -343,7 +343,7 @@ impl<'a> Interaction<'a> {
                     interaction_hit_testing::core::layout::hit_test_request::RequestType::kReadOnly as u32,
                 ).map_err(|error| crate::native_interaction::InteractionError::SourceInput(format!("parent selection hit: {error:?}")))?;
                 crate::event_handling_unit::frame_interfaces::gesture_mouse_defaults::PageGestureMouseDefaults::new(
-                    &dispatcher, &self.units.event_handling.source_input, binding.geometry, binding.controls,
+                    &dispatcher, &self.units.event_handling.source_input, binding.geometry,
                 ).PassPressToSubframe(&native, &hit.result)
                     .map_err(|error| crate::native_interaction::InteractionError::SourceInput(format!("parent selection press: {error:?}")))?;
             }
@@ -1460,7 +1460,6 @@ impl<'a> Interaction<'a> {
             &self.Dispatcher(document, None),
             &self.units.event_handling.source_input,
             binding.geometry,
-            binding.controls,
         )
         .AnimateSelectionAutoscroll(now)
         .map_err(|e| e.to_string())
@@ -1472,14 +1471,19 @@ impl<'a> Interaction<'a> {
         files: Result<Vec<std::sync::Arc<fileapi::File>>, fileapi::NativeFileError>,
     ) {
         let _emit_state = self.ExitGuard();
-        crate::event_handling_unit::frame_interfaces::mouse_drag::DirectoryFilesChosen(
+        crate::event_handling_unit::file_input_drop::DirectoryFilesChosen(
             &self.Dispatcher(document, None),
             node,
             files,
         );
     }
     pub fn DragCaretSelection(&self) -> Option<layout::editing::DOMSelection> {
-        crate::event_handling_unit::frame_interfaces::mouse_drag::CurrentDragCaret(&self.units.event_handling.DragController())
+        // DragController's drag caret, while it is connected (drag_caret.cc).
+        let caret = self.units.event_handling.DragController().DragCaret()?;
+        if !caret.IsConnected() {
+            return None;
+        }
+        caret.Selection()
     }
     pub fn SetPopoverOpen(
         &self,

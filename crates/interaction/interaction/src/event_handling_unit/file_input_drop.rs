@@ -1,54 +1,16 @@
-//! DragController's remaining drop-target leaves over the frame's resident
-//! hit test and file-input host (the document under the point, the file
-//! input's drop state and its dropped files). The edit target, the
-//! selection facts, the drop TextEvent, the drop fragment, the root
-//! editable element and the drag-state update after the edit are
-//! DragController's own (drag_controller.cc:175-218,577-805), over the
-//! drop frame's EditingEventDispatch.
-use super::*;
-use interaction_default::core::page::drag_data::DragData;
-use layout::editing::DOMSelection;
-impl PageDragTarget<'_, '_, '_, '_> {
-    pub(crate) fn HasDocumentAt(&self, event: &WebMouseEvent) -> bool {
-        self.source
-            .Hit(event.PositionInRootFrame())
-            .and_then(|hit| hit.InnerNode().and_then(|n| n.DOMNodeId()))
-            .is_some()
-    }
-    pub(crate) fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool) {
-        let Some(id) = self.source.SourceId(target) else {
-            return;
-        };
-        let changed = {
-            let mut owner = self.source.pointer.dispatcher.document.borrow_mut();
-            let d = owner.GetDocumentMut();
-            d.FindNodeById(id)
-                .is_some_and(|node| d.SetFileInputCanReceiveDroppedFiles(node, value))
-        };
-        if changed {
-            self.source.pointer.frame.DragTargetStateChanged();
-        }
-    }
-    pub(crate) fn ReceiveDroppedFiles(
-        &self,
-        target: &EventTargetRef,
-        data: &DragData,
-    ) -> Result<bool, &'static str> {
-        let Some(id) = self.source.SourceId(target) else {
-            return Ok(false);
-        };
-        interaction_default::core::html::forms::file_input_type::ReceiveDroppedFiles(
-            &DropFiles {
-                dispatcher: self.source.pointer.dispatcher,
-                node: id,
-            },
-            &data.Files(),
-        )
-    }
-}
-struct DropFiles<'a, 'listener, 'frame> {
-    dispatcher: &'a EventDispatcher<'listener, 'frame>,
-    node: u64,
+//! The frame's FileInputType host for drops and directory choices
+//! (HTMLInputElement::ReceiveDroppedFiles, FileInputType::
+//! SetFilesAndDispatchEvents, file_input_type.cc): the input's attributes
+//! and files on the frame's live Document, its input/change/cancel events
+//! through the frame's dispatcher, and the embedding's directory
+//! enumeration. Lent to core through `LocalFrameEventDispatch::FileInput`.
+use std::rc::Rc;
+
+use crate::event_dispatch_unit::dispatcher::{ports, EventDispatcher};
+
+pub(crate) struct DropFiles<'a, 'listener, 'frame> {
+    pub(crate) dispatcher: &'a EventDispatcher<'listener, 'frame>,
+    pub(crate) node: u64,
 }
 impl interaction_default::core::html::forms::file_input_type::FileInputDropOperations
     for DropFiles<'_, '_, '_>
@@ -83,26 +45,28 @@ impl interaction_default::core::html::forms::file_input_type::FileInputDropOpera
         let mut event = Event::CreateBubble("input", self.dispatcher.EventClock());
         event.SetComposed(true);
         event.SetTrusted(true);
-        super::super::ports::DispatchScoped(self.dispatcher, EventRef::new(event), self.node);
+        ports::DispatchScoped(self.dispatcher, EventRef::new(event), self.node);
     }
     fn DispatchChange(&self) {
         use interaction_event_dispatch::core::dom::events::event::{Event, EventRef};
         let mut event = Event::CreateBubble("change", self.dispatcher.EventClock());
         event.SetTrusted(true);
-        super::super::ports::DispatchScoped(self.dispatcher, EventRef::new(event), self.node);
+        ports::DispatchScoped(self.dispatcher, EventRef::new(event), self.node);
     }
     fn DispatchCancel(&self) {
         use interaction_event_dispatch::core::dom::events::event::{Event, EventRef};
         let mut event = Event::CreateBubble("cancel", self.dispatcher.EventClock());
         event.SetTrusted(true);
-        super::super::ports::DispatchCanonical(self.dispatcher, EventRef::new(event), self.node);
+        ports::DispatchCanonical(self.dispatcher, EventRef::new(event), self.node);
     }
     fn EnumerateDroppedDirectory(
         &self,
         directory: std::sync::Arc<interaction_event_dispatch::core::fileapi::file::File>,
     ) -> Result<(), &'static str> {
         self.dispatcher
-            .units.event_handling.mouse_frame_geometry
+            .units
+            .event_handling
+            .mouse_frame_geometry
             .borrow()
             .clone()
             .as_ref()
@@ -144,14 +108,4 @@ pub(crate) fn DirectoryFilesChosen(
         }
         Err(_) => input.DispatchCancel(),
     }
-}
-
-pub(crate) fn CurrentDragCaret(
-    drag: &interaction_default::core::page::drag_controller::DragController,
-) -> Option<DOMSelection> {
-    let caret = drag.DragCaret()?;
-    if !caret.IsConnected() {
-        return None;
-    }
-    caret.Selection()
 }

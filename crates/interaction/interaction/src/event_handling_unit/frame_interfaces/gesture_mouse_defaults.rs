@@ -11,7 +11,7 @@ use crate::{
     event_handling_unit::source_input_managers::ResidentCursorOwners,
 };
 use crate::core::input::mouse_event_manager::{
-    MouseEventManager, MousePressDefaultPort, MouseReleaseDefaultPort,
+    MousePressDefaultPort, MouseReleaseDefaultPort,
 };
 use crate::core::input::event_handler_managers::{MouseDefaultEvent, MouseDefaultFramePorts};
 use interaction_editing::core::editing::frame_mouse_selection::{FrameMouseSelection, MouseSelectionError};
@@ -19,7 +19,6 @@ use interaction_editing::core::editing::selection_controller::{
     MouseEventWithSelectionHit, SelectionGeometry,
 };
 use interaction_event_dispatch::core::input::event_handling_util::WebInputEventResult;
-use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 use interaction_input::public::common::input::{
     web_mouse_event::WebMouseEvent, web_pointer_properties::PointF,
 };
@@ -37,14 +36,13 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         dispatcher: &'a EventDispatcher<'listener, 'frame>,
         owners: &'a ResidentCursorOwners,
         geometry: Rc<dyn PagePointerGeometry>,
-        controls: Rc<crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners>,
     ) -> Self {
         Self {
             dispatcher,
             owners,
             geometry: geometry.clone(),
             error: RefCell::new(None),
-            selection_services: PageMouseSelectionServicesOwner::new(dispatcher, controls),
+            selection_services: PageMouseSelectionServicesOwner::new(dispatcher),
         }
     }
     pub(crate) fn UpdateDragAutoscroll(
@@ -252,30 +250,6 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
     // Source Settings.json5:354-355; this Page has no overriding mutation.
     fn BarrelButtonForDragEnabled(&self) -> bool {
         false
-    }
-    fn HandleDrag(
-        &self,
-        _: &MouseEventManager,
-        hit: &MouseDefaultHit<'_>,
-        initiator: crate::core::input::mouse_event_manager::DragAndDropToolType,
-    ) -> crate::core::input::mouse_event_manager::DragHandlingResult {
-        let result = super::mouse_drag::HandleDrag(
-            self.parent.dispatcher,
-            self.parent.owners,
-            self.parent.geometry.clone(),
-            self.parent.selection_services.Controls(),
-            hit.event,
-            &HitTestLocation::FromPointF(hit.event.PositionInRootFrame()),
-            hit.result,
-            initiator,
-        );
-        match result {
-            Ok(result) => result,
-            Err(error) => {
-                self.parent.RecordError(error);
-                crate::core::input::mouse_event_manager::DragHandlingResult::kNotHandled
-            }
-        }
     }
     fn FlatTreeParent(&self, n: &EventTargetRef) -> Option<EventTargetRef> {
         let id = self.parent.dispatcher.targets.NodeId(n)?;

@@ -140,22 +140,29 @@ impl WidgetKeyboardState {
 // DragTargetDragOver, DragTargetDragLeave, DragTargetDrop and
 // DragTargetDragEnterOrOver): the widget hands each drag target action to
 // GetPage()->GetDragController() with *local_root_->GetFrame(), whose
-// EventHandler and Document the controller reaches through the frame's
-// drag target interfaces (`LocalFrameEventDispatch::DragTargetFrame`) for
-// this input's turn.
+// EventHandler and Document the controller reaches as the frame's drop
+// target (core `FrameDragTarget`) for this input's turn.
 pub fn DragTarget<'scope>(
     turn: &dyn crate::core::input::event_handler::EventHandlerTurn<'scope>,
     local_root: &std::rc::Rc<()>,
     action: &interaction_default::core::page::drag_controller::DragTargetAction,
     event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
 ) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, &'static str> {
+    use crate::core::input::mouse_drag_frame::{FrameDragTarget, FrameMouseDrag};
     let dispatcher = turn.Dispatcher(local_root);
+    let handler = turn.Frame(local_root).Handler();
     let drag = dispatcher.GetPage().GetDragController();
-    let mut result = Ok(Default::default());
-    dispatcher
-        .DragTargetFrame()
-        .WithDragTarget(&mut |frame| result = drag.HandleTargetDrag(frame, action, event));
-    result
+    // The Page's DragController observes this frame's Document while it runs
+    // the drop target (ExecutionContextLifecycleObserver).
+    drag.SetExecutionContext(dispatcher.ExecutionContextIdentity());
+    let mouse = handler.MouseEventManager();
+    let target = FrameDragTarget {
+        source: FrameMouseDrag::new(turn, local_root, &*dispatcher, mouse.SelectionState()),
+        mouse: mouse.State().clone(),
+        state: handler.DragState().clone(),
+        scroll: handler.GetScrollManager().clone(),
+    };
+    drag.HandleTargetDrag(&target, action, event)
 }
 
 // Source: web_frame_widget_impl.cc:752-791 (DragSourceEndedAt and its

@@ -132,9 +132,6 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn GestureFrame(&self) -> Rc<dyn GestureManagerFrame + '_> {
         Rc::new(self.operations.frame.Call(&*self.registry))
     }
-    fn DragTargetFrame(&self) -> Rc<dyn DragTargetFrame + '_> {
-        Rc::new(self.operations.frame.Call(&*self.registry))
-    }
     fn View(&self) -> Option<Rc<dyn LocalFrameView + '_>> {
         let frame = self
             .dispatcher
@@ -173,6 +170,137 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             std::panic::panic_any(error);
         }
     }
+    fn ExecutionContextIdentity(&self) -> usize {
+        self.dispatcher.units.event_handling.ExecutionContextKey()
+    }
+    fn FrameSelectionContains(&self, point: PointF) -> bool {
+        let Some(geometry) = self.Geometry() else {
+            return false;
+        };
+        let Some(settings) = geometry.InteractionTextSettings() else {
+            self.Fault(PointerInputError::SourceLeaf("Settings drag selection containment"));
+            return false;
+        };
+        match interaction_editing::core::editing::frame_selection_positions::ContainsPoint(
+            self.dispatcher.frame_selection.clone(),
+            self.dispatcher.document.clone(),
+            &*self.dispatcher.SelectionFrameView(geometry),
+            settings,
+            foundation::PhysicalOffset::new(
+                foundation::LayoutUnit::FromFloatRound(point.x()),
+                foundation::LayoutUnit::FromFloatRound(point.y()),
+            ),
+            self.View().is_some(),
+        ) {
+            Ok(contains) => contains,
+            Err(_) => {
+                self.Fault(PointerInputError::SourceLeaf(
+                    "FrameSelection::Contains drag geometry",
+                ));
+                false
+            }
+        }
+    }
+    fn CanStartSelection(&self, node: &EventTargetRef) -> bool {
+        let Some(geometry) = self.Geometry() else {
+            return false;
+        };
+        interaction_editing::core::editing::gesture_selection::GestureSelectionGeometry::CanStartSelection(
+            &self.dispatcher.SelectionPositions(geometry),
+            node,
+        )
+    }
+    fn HasContentLayoutObject(&self) -> bool {
+        self.FrameGeometry().is_some_and(|frame| frame.HasContentLayout())
+    }
+    fn NotifyUserActivation(&self) {
+        let event_handling = &self.dispatcher.units.event_handling;
+        event_handling.source_input.pointer_frame.activation.borrow_mut().Activate(
+            interaction_input::public::common::frame::user_activation_state::UserActivationNotificationType::kInteraction,
+            self.dispatcher.units.event_dispatch.clock.Now(),
+        );
+        self.dispatcher.PopupLifecycle().SetHadUserInteraction(true);
+    }
+    fn AcceptsLoadDrops(&self) -> bool {
+        self.FrameGeometry().is_some_and(|frame| frame.AcceptsLoadDrops())
+    }
+    fn LoadDroppedURL(&self, url: &str, foreground: bool) {
+        let Some(frame) = self.FrameGeometry() else {
+            return;
+        };
+        let active = self
+            .dispatcher
+            .units
+            .event_handling
+            .source_input
+            .pointer_frame
+            .activation
+            .borrow()
+            .IsActive(self.dispatcher.units.event_dispatch.clock.Now());
+        frame.LoadDroppedURL(url, foreground, active);
+    }
+    fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool) {
+        let Some(id) = self.dispatcher.targets.TargetNodeId(target) else {
+            return;
+        };
+        let changed = {
+            let mut owner = self.dispatcher.document.borrow_mut();
+            let d = owner.GetDocumentMut();
+            d.FindNodeById(id)
+                .is_some_and(|node| d.SetFileInputCanReceiveDroppedFiles(node, value))
+        };
+        if changed {
+            if let Some(frame) = self.FrameGeometry() {
+                frame.DragTargetStateChanged();
+            }
+        }
+    }
+    fn FileInput(
+        &self,
+        target: &EventTargetRef,
+    ) -> Option<
+        Rc<dyn interaction_default::core::html::forms::file_input_type::FileInputDropOperations + '_>,
+    > {
+        let node = self.dispatcher.targets.TargetNodeId(target)?;
+        Some(Rc::new(crate::event_handling_unit::file_input_drop::DropFiles {
+            dispatcher: &self.dispatcher,
+            node,
+        }))
+    }
+    fn EditingDispatch(
+        &self,
+    ) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch {
+        &self.dispatcher
+    }
+    fn UpdateDragAndDropAutoscroll(
+        &self,
+        target: Option<&EventTargetRef>,
+        event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
+    ) {
+        let event_handling = &self.dispatcher.units.event_handling;
+        let Some(binding) = event_handling.pointer_binding.borrow().clone() else {
+            self.Fault(PointerInputError::MissingGeometry);
+            return;
+        };
+        let layout = target
+            .and_then(|node| self.dispatcher.targets.TargetNodeId(node))
+            .and_then(|id| self.FrameGeometry()?.AutoscrollLayoutForNode(id));
+        let defaults =
+            crate::event_handling_unit::frame_interfaces::gesture_mouse_defaults::PageGestureMouseDefaults::new(
+                &self.dispatcher,
+                &event_handling.source_input,
+                binding.geometry,
+            );
+        if let Err(error) = defaults.UpdateDragAutoscroll(layout, event) {
+            self.Fault(error);
+        }
+    }
+    fn StopNodeAutoscroll(&self, node: u64) {
+        crate::default_actions_unit::input_type::StopSelectControlAutoscroll(
+            &self.dispatcher.Context(),
+            node,
+        );
+    }
 }
 
 /// The frame's LocalFrameView for one call: the frame's resident geometry
@@ -189,6 +317,30 @@ impl BoundFrameDispatch<'_> {
     }
     fn Fault(&self, error: PointerInputError) {
         self.operations.frame.errors.Fault(error);
+    }
+    /// The frame's resident pointer geometry bound by the input's turn.
+    fn Geometry(&self) -> Option<Rc<dyn crate::hit_testing_unit::pointer_hit_test::PagePointerGeometry>> {
+        let geometry = self
+            .dispatcher
+            .units
+            .event_handling
+            .pointer_binding
+            .borrow()
+            .as_ref()
+            .map(|binding| binding.geometry.clone());
+        if geometry.is_none() {
+            self.Fault(PointerInputError::MissingGeometry);
+        }
+        geometry
+    }
+    /// The embedding's LocalFrame geometry owner.
+    fn FrameGeometry(&self) -> Option<MouseFrameGeometryRef> {
+        self.dispatcher
+            .units
+            .event_handling
+            .mouse_frame_geometry
+            .borrow()
+            .clone()
     }
 }
 impl LocalFrameView for PageLocalFrameView<'_, '_> {
@@ -253,6 +405,9 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
         point: foundation::gfx::Point,
     ) -> Option<foundation::gfx::Point> {
         self.frame.NonLocatedPointToRootFrame(point)
+    }
+    fn FrameToViewport(&self, point: foundation::gfx::Point) -> Option<foundation::gfx::Point> {
+        self.frame.DragFrameToViewport(point)
     }
 }
 

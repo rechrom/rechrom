@@ -11,7 +11,6 @@ use interaction_editing::core::editing::frame_selection_positions::{
     FrameSelectionPositions, SelectionFrameView,
 };
 use super::*;
-use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::hit_testing_unit::pointer_hit_test::{InteractionTextSettings, PagePointerGeometry};
 use interaction_editing::core::editing::selection_controller::SelectionContextMenu;
 use interaction_input::ui::base::mojom::menu_source_type::MenuSourceType;
@@ -104,20 +103,10 @@ pub(crate) fn PageMouseSelection<'a>(
 /// ShowNonLocatedContextMenu).
 pub(crate) struct PageMouseSelectionServicesOwner<'a, 'listener, 'frame> {
     dispatcher: &'a EventDispatcher<'listener, 'frame>,
-    controls: Rc<PagePointerScrollControlOwners>,
 }
 impl<'a, 'listener, 'frame> PageMouseSelectionServicesOwner<'a, 'listener, 'frame> {
-    pub(crate) fn new(
-        dispatcher: &'a EventDispatcher<'listener, 'frame>,
-        controls: Rc<PagePointerScrollControlOwners>,
-    ) -> Self {
-        Self {
-            dispatcher,
-            controls,
-        }
-    }
-    pub(crate) fn Controls(&self) -> Rc<PagePointerScrollControlOwners> {
-        self.controls.clone()
+    pub(crate) fn new(dispatcher: &'a EventDispatcher<'listener, 'frame>) -> Self {
+        Self { dispatcher }
     }
 }
 impl SelectionControllerServices for PageMouseSelectionServicesOwner<'_, '_, '_> {

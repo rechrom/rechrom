@@ -414,12 +414,6 @@ pub trait MouseReleaseDefaultPort<H: MouseDefaultHitTest + ?Sized> {
 // before lifecycle/selection callbacks and looked up again at the source sites.
 pub trait MouseDraggedDefaultPort<H: MouseDefaultHitTest + ?Sized> {
     fn BarrelButtonForDragEnabled(&self) -> bool;
-    fn HandleDrag(
-        &self,
-        manager: &MouseEventManager,
-        event: &H,
-        initiator: DragAndDropToolType,
-    ) -> DragHandlingResult;
     fn FlatTreeParent(&self, node: &EventTargetRef) -> Option<EventTargetRef>;
     fn GetLayoutObject(&self, node: &EventTargetRef) -> Option<MouseDragLayoutRef>;
     fn IsMenuListSelect(&self, node: &EventTargetRef) -> bool;
@@ -1948,12 +1942,15 @@ impl MouseEventManager {
         ports: &MouseManagerPorts<'_, H, D>,
         event: &H,
     ) -> WebInputEventResult {
-        self.HandleMouseDraggedEventWithDefaultPorts(ports, event)
+        let handle_drag = |event: &H, initiator| self.HandleDrag(ports, event, initiator);
+        self.HandleMouseDraggedEventWithDefaultPorts(ports, &handle_drag, event)
     }
-    // Source: mouse_event_manager.cc:818-922.
+    // Source: mouse_event_manager.cc:818-922. `handle_drag` is this
+    // manager's HandleDrag over the frame's drag transaction.
     pub fn HandleMouseDraggedEventWithDefaultPorts<H: MouseDefaultHitTest + ?Sized>(
         &self,
         ports: &dyn MouseDraggedDefaultPort<H>,
+        handle_drag: &dyn Fn(&H, DragAndDropToolType) -> DragHandlingResult,
         event: &H,
     ) -> WebInputEventResult {
         // TODO: TRACE_EVENT instrumentation (cc:820).
@@ -1978,8 +1975,7 @@ impl MouseEventManager {
         }
         let should_handle_drag = !cfg!(target_os = "windows") || !is_pen;
         if should_handle_drag
-            && ports.HandleDrag(
-                self,
+            && handle_drag(
                 event,
                 if is_pen {
                     DragAndDropToolType::kStylusViaButton
@@ -2660,14 +2656,6 @@ impl<H: MouseHitTest + ?Sized, D: MouseDragPort + ?Sized> MouseDraggedDefaultPor
 {
     fn BarrelButtonForDragEnabled(&self) -> bool {
         self.features.BarrelButtonForDragEnabled()
-    }
-    fn HandleDrag(
-        &self,
-        manager: &MouseEventManager,
-        event: &H,
-        initiator: DragAndDropToolType,
-    ) -> DragHandlingResult {
-        manager.HandleDrag(self, event, initiator)
     }
     fn FlatTreeParent(&self, n: &EventTargetRef) -> Option<EventTargetRef> {
         self.nodes.FlatTreeParent(n)

@@ -6,8 +6,7 @@ use super::*;
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::hit_testing_unit::pointer_hit_test::PointerHitResult;
 use crate::core::input::{
-    gesture_manager::{GestureEventWithHitTestResults, GesturePointer},
-    mouse_event_manager::DragHandlingResult,
+    gesture_manager::GesturePointer,
     pointer_event_manager::{PointerEventManager, PointerMouseManager},
 };
 use interaction_event_dispatch::core::{
@@ -16,9 +15,6 @@ use interaction_event_dispatch::core::{
 };
 use interaction_input::public::common::input::web_gesture_event::WebGestureEvent;
 
-/// GestureManager's hit-test result (core `FrameGestureHit`) over this
-/// frame's resolution.
-pub(crate) type PageGestureHit = crate::core::input::event_handler_managers::FrameGestureHit;
 /// The frame's resolution of a gesture HitTestResult: its nodes as the
 /// frame Document's EventTargets and its scrollbar's gesture handling.
 pub(crate) struct PageGestureHitFrame {
@@ -128,25 +124,5 @@ impl crate::core::input::event_handler_managers::GestureMouseFrame for Context<'
             .mouse
             .LastKnownMousePositionInRootFrame();
         PointerMouseManager::DispatchMouseEvent(self.pointer, node, kind, event, &last).1
-    }
-    fn HandleDragDropIfPossible(
-        &self,
-        event: &GestureEventWithHitTestResults<PageGestureHit>,
-        pointer_id: i32,
-    ) -> DragHandlingResult {
-        match super::mouse_drag::HandleTouchDrag(
-            self.pointer.dispatcher,
-            self.pointer.owners,
-            self.pointer.geometry.clone(),
-            self.pointer.controls.clone(),
-            event,
-            pointer_id,
-        ) {
-            Ok(result) => result,
-            Err(error) => {
-                self.pointer.Fault(error);
-                DragHandlingResult::kNotHandled
-            }
-        }
     }
 }

@@ -50,6 +50,10 @@ pub trait LocalFrameView {
         &self,
         point: foundation::gfx::Point,
     ) -> Option<foundation::gfx::Point>;
+    /// LocalFrameView::FrameToViewport(gfx::Point) (local_frame_view.cc),
+    /// as DragController::StartDrag places the drag image; None when the
+    /// view's coordinate owner is unavailable.
+    fn FrameToViewport(&self, point: foundation::gfx::Point) -> Option<foundation::gfx::Point>;
 }
 
 /// TapFriendlinessChecker::RegisterTapEvent (tap_friendliness_checker.cc).

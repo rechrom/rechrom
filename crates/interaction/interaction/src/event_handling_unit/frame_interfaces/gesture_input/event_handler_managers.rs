@@ -29,7 +29,7 @@ use crate::core::input::{
         MouseEventManagerFrame, SelectionControllerFrame,
     },
     mouse_event_manager::{
-        MouseDragPort, MouseDragTransactionPorts, MouseFocusHitTest,
+        MouseFocusHitTest,
         MouseFocusPorts,
     },
     pointer_event_manager::PointerEventManager,
@@ -228,7 +228,6 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
             &self.dispatcher,
             self.owners,
             self.geometry.clone(),
-            self.controls.clone(),
         )
     }
     fn WithSelection<T>(
@@ -237,10 +236,8 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
         run: impl FnOnce(&Rc<interaction_editing::core::editing::frame_mouse_selection::FrameMouseSelection<'_>>) -> T,
     ) -> T {
         self.Run(rejected, || {
-            let services = mouse_selection_services::PageMouseSelectionServicesOwner::new(
-                &self.dispatcher,
-                self.controls.clone(),
-            );
+            let services =
+                mouse_selection_services::PageMouseSelectionServicesOwner::new(&self.dispatcher);
             let selection = mouse_selection_services::PageMouseSelection(
                 &self.dispatcher,
                 self.geometry.clone(),
@@ -289,25 +286,6 @@ impl SelectionControllerFrame for InputCall<'_, '_> {
 }
 
 impl MouseEventManagerFrame for InputCall<'_, '_> {
-    fn WithDragPorts(
-        &self,
-        run: &mut dyn FnMut(&MouseDragTransactionPorts<'_, dyn MouseDragPort + '_>),
-    ) {
-        self.WithPointer((), |_, pointer| {
-            let drag = mouse_drag::PageMouseDrag { pointer };
-            let ports = drag.Ports();
-            run(&MouseDragTransactionPorts {
-                nodes: ports.nodes,
-                dispatch: ports.dispatch,
-                view: ports.view,
-                selection: ports.selection,
-                frame_selection: ports.frame_selection.clone(),
-                drag: ports.drag as &dyn MouseDragPort,
-                suppress_pointer_stream_after_drag: ports.suppress_pointer_stream_after_drag,
-            });
-            Ok(())
-        });
-    }
     fn WithFocusPorts(
         &self,
         result: &Hit,
@@ -356,28 +334,6 @@ impl MouseEventManagerFrame for InputCall<'_, '_> {
     }
     fn WithDefaultPorts<'h>(&self, run: &mut dyn FnMut(&dyn MouseDefaultFramePorts<'h>)) {
         self.Run((), || self.Defaults().WithPorts(run));
-    }
-}
-
-impl crate::core::input::event_handler_managers::DragTargetFrame for InputCall<'_, '_> {
-    fn WithDragTarget(
-        &self,
-        run: &mut dyn FnMut(&dyn interaction_default::core::page::drag_controller::DragTargetContext),
-    ) {
-        self.WithPointer((), |_, pointer| {
-            let context = mouse_drag::PageDragTarget {
-                source: mouse_drag::PageMouseDrag { pointer },
-                scroll: Some(self.scroll.clone()),
-            };
-            // The Page's DragController observes this frame's Document while
-            // it runs the drop target (ExecutionContextLifecycleObserver).
-            let handling = &self.dispatcher.units.event_handling;
-            handling
-                .DragController()
-                .SetExecutionContext(handling.ExecutionContextKey());
-            run(&context);
-            Ok(())
-        });
     }
 }
 
