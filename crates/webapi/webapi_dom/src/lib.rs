@@ -18,4 +18,6 @@ pub mod element;
 pub mod geometry;
 pub mod mutation_observers;
 pub mod node;
+pub mod operations;
+pub mod range;
 pub mod serialization;

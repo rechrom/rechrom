@@ -11,7 +11,7 @@ use interaction::{
         abort_signal_registry::{AbortSignalRegistry, AbortSignalRegistryObserver},
     },
     dispatch::{
-        bindings::script_invocation::{ScriptNativeObject, ScriptValue, Value},
+        bindings::script_invocation::{ScriptNativeObject, Value},
         core::dom::events::{
             event::{EventClock, EventRef},
             event_listener::EventListenerRef,

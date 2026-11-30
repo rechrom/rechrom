@@ -5303,8 +5303,6 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "canvas",
- "css_parser",
- "cssom",
  "dom",
  "fileapi",
  "foundation",
@@ -5322,9 +5320,11 @@ dependencies = [
  "style",
  "webapi_bindings",
  "webapi_canvas",
+ "webapi_css",
  "webapi_dom",
  "webapi_events",
  "webapi_fetch",
+ "webapi_html",
  "webapi_webgl",
  "webapi_webgpu",
  "webapi_window",
@@ -5350,9 +5350,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "webapi_css"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "css_parser",
+ "cssom",
+ "dom",
+ "foundation",
+ "javascript",
+ "style",
+ "webapi_bindings",
+]
+
+[[package]]
 name = "webapi_dom"
 version = "0.0.1"
 dependencies = [
+ "browser_tracing",
  "dom",
  "foundation",
  "javascript",
@@ -5380,6 +5395,17 @@ dependencies = [
  "navigation_history",
  "webapi_bindings",
  "xhr_transport",
+]
+
+[[package]]
+name = "webapi_html"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "interaction",
+ "javascript",
+ "webapi_bindings",
 ]
 
 [[package]]

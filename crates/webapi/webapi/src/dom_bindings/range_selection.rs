@@ -1,6 +1,9 @@
-//! Native Range and DOMSelection projection.
+//! Native Range wrapper and DOMSelection projection.
 //!
 //! Chromium: core/dom/range.{h,cc}; core/editing/dom_selection.{h,cc}.
+//! The Range operations live in `webapi_dom::range`; this facade module
+//! keeps the wrapper (interaction's ScriptNativeObject) and the Selection
+//! host over Interaction's FrameSelection.
 //! DOM retains live Range boundaries and Interaction retains FrameSelection.
 //! JavaScript wrappers carry neither a copied range nor a copied selection.
 
@@ -50,31 +53,15 @@ impl DOMJavaScriptBindings {
         snapshot: interaction::DOMSelectionSnapshot,
     ) -> Result<dom::DOMStaticRange, dom::DOMRangeError> {
         let document = self.document.borrow();
-        let document = document.GetDocument();
-        document.ValidateRangeBoundaryPoints(snapshot.anchor, snapshot.focus)?;
-        let order = document.CompareBoundaryPoints(snapshot.anchor, snapshot.focus)?;
-        let (start, end) = if order == std::cmp::Ordering::Greater {
-            (snapshot.focus, snapshot.anchor)
-        } else {
-            (snapshot.anchor, snapshot.focus)
-        };
-        Ok(dom::DOMStaticRange { start, end })
+        webapi_dom::range::OrderedStaticRange(
+            document.GetDocument(),
+            snapshot.anchor,
+            snapshot.focus,
+        )
     }
 
     fn NodeContentsEnd(document: &dom::Document, node: usize) -> dom::DOMBoundaryPoint {
-        let value = document.Node(node);
-        let offset = if matches!(
-            value.Type(),
-            DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
-        ) {
-            document.CharacterDataUTF16(node).len()
-        } else {
-            value.Children().len()
-        };
-        dom::DOMBoundaryPoint {
-            node_id: value.Id(),
-            offset,
-        }
+        webapi_dom::range::NodeContentsEnd(document, node)
     }
 
     fn RangeCall(
@@ -101,132 +88,7 @@ impl DOMJavaScriptBindings {
         }
         let range = self.NativeRange(receiver)?;
         let mut owner = self.document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        let result = match member {
-            "__rangeSnapshot" => {
-                let Some(range) = document.Range(&range.0) else {
-                    return Some(Self::RangeError(dom::DOMRangeError::WrongDocument));
-                };
-                HostValue::Record(vec![
-                    (
-                        "startContainer".into(),
-                        HostValue::Object(HostObjectRef {
-                            id: range.start.node_id,
-                        }),
-                    ),
-                    (
-                        "startOffset".into(),
-                        HostValue::Number(range.start.offset as f64),
-                    ),
-                    (
-                        "endContainer".into(),
-                        HostValue::Object(HostObjectRef {
-                            id: range.end.node_id,
-                        }),
-                    ),
-                    (
-                        "endOffset".into(),
-                        HostValue::Number(range.end.offset as f64),
-                    ),
-                    ("collapsed".into(), HostValue::Boolean(range.Collapsed())),
-                ])
-            }
-            "__rangeSelectNode" => {
-                let [HostValue::Object(node)] = arguments else {
-                    return Some(Self::type_error("Range node required"));
-                };
-                let Some(node) = document.FindNodeById(node.id) else {
-                    return Some(Self::RangeError(dom::DOMRangeError::MissingNode));
-                };
-                let Some(parent) = document.Node(node).Parent() else {
-                    return Some(Self::RangeError(dom::DOMRangeError::InvalidNodeType));
-                };
-                let index = document
-                    .Node(parent)
-                    .Children()
-                    .iter()
-                    .position(|child| *child == node)
-                    .expect("Range node retains its parent child identity");
-                let parent = document.Node(parent).Id();
-                if let Err(error) = document.SetRange(
-                    &range.0,
-                    dom::DOMBoundaryPoint {
-                        node_id: parent,
-                        offset: index,
-                    },
-                    dom::DOMBoundaryPoint {
-                        node_id: parent,
-                        offset: index + 1,
-                    },
-                ) {
-                    return Some(Self::RangeError(error));
-                }
-                HostValue::default()
-            }
-            "__rangeSelectNodeContents" => {
-                let [HostValue::Object(node)] = arguments else {
-                    return Some(Self::type_error("Range node required"));
-                };
-                let Some(node) = document.FindNodeById(node.id) else {
-                    return Some(Self::RangeError(dom::DOMRangeError::MissingNode));
-                };
-                let start = dom::DOMBoundaryPoint {
-                    node_id: document.Node(node).Id(),
-                    offset: 0,
-                };
-                let end = Self::NodeContentsEnd(document, node);
-                if let Err(error) = document.SetRange(&range.0, start, end) {
-                    return Some(Self::RangeError(error));
-                }
-                HostValue::default()
-            }
-            "__rangeCollapse" => {
-                let [HostValue::Boolean(to_start)] = arguments else {
-                    return Some(Self::type_error("Range collapse requires a boolean"));
-                };
-                let Some(snapshot) = document.Range(&range.0) else {
-                    return Some(Self::RangeError(dom::DOMRangeError::WrongDocument));
-                };
-                let point = if *to_start {
-                    snapshot.start
-                } else {
-                    snapshot.end
-                };
-                if let Err(error) = document.SetRange(&range.0, point, point) {
-                    return Some(Self::RangeError(error));
-                }
-                HostValue::default()
-            }
-            "__rangeSetStart" | "__rangeSetEnd" => {
-                let [HostValue::Object(node), HostValue::Number(offset)] = arguments else {
-                    return Some(Self::type_error("Range boundary required"));
-                };
-                if !offset.is_finite() || *offset < 0.0 {
-                    return Some(Self::RangeError(dom::DOMRangeError::InvalidOffset));
-                }
-                let point = dom::DOMBoundaryPoint {
-                    node_id: node.id,
-                    offset: *offset as usize,
-                };
-                let changed = if member == "__rangeSetStart" {
-                    document.SetRangeStart(&range.0, point)
-                } else {
-                    document.SetRangeEnd(&range.0, point)
-                };
-                if let Err(error) = changed {
-                    return Some(Self::RangeError(error));
-                }
-                HostValue::default()
-            }
-            "__rangeDeleteContents" => {
-                if let Err(error) = document.DeleteRangeContents(&range.0) {
-                    return Some(Self::RangeError(error));
-                }
-                HostValue::default()
-            }
-            _ => return None,
-        };
-        Some(Self::value(result))
+        webapi_dom::range::CallRange(owner.GetDocumentMut(), &range.0, member, arguments)
     }
 
     fn SelectionCall(&self, member: &str, arguments: &[HostValue]) -> Option<HostResult> {

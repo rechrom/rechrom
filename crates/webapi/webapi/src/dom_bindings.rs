@@ -6,14 +6,14 @@ use std::rc::Rc;
 
 use dom::dom_mutation::{DOMMutation, DOMMutationEmitter, DOMMutationType};
 use dom::persistent_document::{DOMNamespace, DOMNodeType};
-use dom::{Document, DOM};
+use dom::DOM;
 use javascript::javascript_runtime::{
     HostCall, HostContinuation, HostFunctionBinding, HostMethodRef, HostObjectId, HostObjectRef,
     HostOperation, HostResult, HostSymbol, HostValue, JavaScriptExceptionKind, JavaScriptFunction,
     JavaScriptHostBindings, JavaScriptHostObjectNamespace, JavaScriptHostRuntime, JavaScriptNull,
     JavaScriptRealm, JavaScriptValue, WeakJavaScriptHostObjectNamespace, WeakJavaScriptRealm,
 };
-use webapi_bindings::idl_conversion::{dom_number_string, dom_string_argument};
+use webapi_bindings::idl_conversion::dom_string_argument;
 
 mod attributes;
 mod custom_elements;
@@ -58,7 +58,6 @@ use webapi_dom::collections::{
     CollectionIterator, CollectionNodes, NodeCollection,
 };
 use webapi_dom::node::IsCharacterData as is_character_data;
-use webapi_dom::serialization::SerializeNode as serialize_node;
 // Native HTML interface implementations (Blink core/html) live in the
 // `webapi_html` area package.
 use webapi_html::forms::IsFormControl as is_control;
@@ -836,10 +835,6 @@ impl DOMJavaScriptBindings {
             .unwrap_or_else(Self::unhandled)
     }
 
-    fn node_reference(document: &Document, node: Option<usize>) -> HostResult {
-        webapi_dom::node::NodeReference(document, node)
-    }
-
     fn IsEventTargetReceiver(&self, receiver: u64) -> bool {
         receiver == 0
             || self.node(receiver).is_some()
@@ -931,60 +926,36 @@ impl DOMJavaScriptBindings {
         ) {
             return Self::unhandled();
         }
-        // The form control value setter for a UTF-16 DOMString
-        // (Blink core/html/forms).
-        if member == "value" {
-            if let Some(write) =
-                webapi_html::forms::SetControlValueUTF16(node, receiver, arguments)
-            {
-                drop(owner);
-                (self.emit_mutation.borrow_mut())(&write.mutation);
-                return write.result;
-            }
+        // textContent / data / nodeValue / innerHTML / id / className: the
+        // DOM area's setters.
+        if let Some(operation) = webapi_dom::operations::SetNodeAttribute(
+            owner.GetDocument(),
+            index,
+            receiver,
+            member,
+            arguments,
+        ) {
+            drop(owner);
+            return webapi_dom::operations::Run(&self.emit_mutation, operation);
+        }
+        // HTMLInputElement / HTMLOptionElement.value. The form control value
+        // setter for a UTF-16 DOMString (Blink core/html/forms).
+        if let Some(write) = webapi_html::forms::SetControlValueUTF16(node, receiver, arguments) {
+            drop(owner);
+            (self.emit_mutation.borrow_mut())(&write.mutation);
+            return write.result;
         }
         let Some(value) = dom_string_argument(arguments.first()) else {
             return Self::type_error(&format!("{member} requires a string-convertible value"));
         };
-        let option_value = member == "value" && node.IsHTMLElement("option");
-        let mutation_type = match member {
-            "textContent" | "data" | "nodeValue" => {
-                if matches!(
-                    node.Type(),
-                    DOMNodeType::kDocument | DOMNodeType::kDocumentType
-                ) || (member != "textContent" && !is_character_data(node.Type()))
-                {
-                    return Self::value(HostValue::String(value));
-                }
-                DOMMutationType::kSetTextContent
+        let option_value = node.IsHTMLElement("option");
+        let mutation_type = if option_value {
+            DOMMutationType::kSetAttribute
+        } else {
+            if !is_control(node) {
+                return Self::type_error("value is only writable on form controls");
             }
-            "innerHTML" => {
-                if !matches!(
-                    node.Type(),
-                    DOMNodeType::kElement | DOMNodeType::kDocumentFragment
-                ) {
-                    return Self::type_error(
-                        "innerHTML is only writable on elements and fragments",
-                    );
-                }
-                DOMMutationType::kSetInnerHTML
-            }
-            "value" => {
-                if option_value {
-                    DOMMutationType::kSetAttribute
-                } else {
-                    if !is_control(node) {
-                        return Self::type_error("value is only writable on form controls");
-                    }
-                    DOMMutationType::kSetControlValue
-                }
-            }
-            "id" | "className" => {
-                if node.Type() != DOMNodeType::kElement {
-                    return Self::type_error("id is only writable on elements");
-                }
-                DOMMutationType::kSetAttribute
-            }
-            _ => return Self::type_error("property is not writable"),
+            DOMMutationType::kSetControlValue
         };
         drop(owner);
         let mut trace = browser_tracing::span("dom", "DOMMutationHost");
@@ -992,13 +963,7 @@ impl DOMJavaScriptBindings {
         (self.emit_mutation.borrow_mut())(&DOMMutation {
             mutation_type,
             target_node_id: receiver,
-            name: match member {
-                "id" => "id",
-                "className" => "class",
-                "value" if option_value => "value",
-                _ => "",
-            }
-            .into(),
+            name: if option_value { "value" } else { "" }.into(),
             value: value.clone(),
             utf16_value: match arguments.first() {
                 Some(HostValue::String16(units)) => Some(units.clone()),
@@ -1494,6 +1459,15 @@ impl DOMJavaScriptBindings {
         let Some(index) = document.FindNodeById(receiver) else {
             return Self::type_error("host object no longer exists");
         };
+        // Node / Element / Document / ShadowRoot setters and methods live in
+        // the DOM area; the mutation (if any) goes through the same emitter
+        // after the read borrow is released.
+        if let Some(operation) =
+            webapi_dom::operations::CallNodeOperation(document, index, receiver, member, arguments)
+        {
+            drop(owner);
+            return webapi_dom::operations::Run(&self.emit_mutation, operation);
+        }
         let node = document.Node(index);
         match member {
             // Source: element.cc:10091-10131
@@ -1584,16 +1558,6 @@ impl DOMJavaScriptBindings {
                 );
                 Self::value(HostValue::Number(f64::from(value)))
             }
-            "isEqualNode" => {
-                let other = match arguments.first() {
-                    Some(HostValue::Object(other)) => document.FindNodeById(other.id),
-                    Some(HostValue::Null(_)) | Some(HostValue::Undefined(_)) => None,
-                    _ => return Self::type_error("isEqualNode requires a Node or null"),
-                };
-                Self::value(HostValue::Boolean(
-                    other.is_some_and(|other| document.IsEqualNode(index, document, other)),
-                ))
-            }
             "__htmlConstructionBrand" => {
                 let Some(HostValue::String(tag)) = arguments.first() else {
                     return Self::type_error("Invalid HTML constructor interface");
@@ -1633,51 +1597,6 @@ impl DOMJavaScriptBindings {
                 };
                 Self::value(HostValue::Number(f64::from(length)))
             }
-            "contains" => {
-                let Some(HostValue::Object(other)) = arguments.first() else {
-                    return Self::value(HostValue::Boolean(false));
-                };
-                let Some(mut other) = document.FindNodeById(other.id) else {
-                    return Self::value(HostValue::Boolean(false));
-                };
-                loop {
-                    if other == index {
-                        return Self::value(HostValue::Boolean(true));
-                    }
-                    let Some(parent) = document.Node(other).Parent() else {
-                        return Self::value(HostValue::Boolean(false));
-                    };
-                    other = parent;
-                }
-            }
-            "__sibling" => {
-                let [HostValue::Boolean(reverse), HostValue::Boolean(elements), ..] = arguments
-                else {
-                    return Self::type_error(
-                        "sibling lookup requires direction and element filter",
-                    );
-                };
-                let Some(parent) = node.Parent() else {
-                    return Self::node_reference(document, None);
-                };
-                // Blink Node::nextSibling/previousSibling read sibling pointers
-                // (core/dom/node.h). This arena stores children in a Vec; scan
-                // IDs directly instead of enumerating a JS NodeList and creating
-                // an iterator result and wrapper lookup for every sibling.
-                let siblings = document.Node(parent).Children();
-                let Some(position) = siblings.iter().position(|&sibling| sibling == index) else {
-                    return Self::node_reference(document, None);
-                };
-                let matches = |sibling: &usize| {
-                    !*elements || document.Node(*sibling).Type() == DOMNodeType::kElement
-                };
-                let sibling = if *reverse {
-                    siblings[..position].iter().rev().copied().find(matches)
-                } else {
-                    siblings[position + 1..].iter().copied().find(matches)
-                };
-                Self::node_reference(document, sibling)
-            }
             // CSSStyleSheet, document.styleSheets and adoptedStyleSheets live
             // in the CSS area (Blink core/css).
             // cpp: webapi/dom_bindings.cc:833-869
@@ -1691,12 +1610,6 @@ impl DOMJavaScriptBindings {
                     self.services.host.invalidate_style.as_mut(),
                     self.services.host.emit_style_sheet.as_mut(),
                 )
-            }
-            // cpp: webapi/dom_bindings.cc:779-804
-            "serializeNode" => {
-                let mut output = String::new();
-                serialize_node(document, index, &mut output);
-                Self::value(HostValue::String(output))
             }
             "__slotBrand" | "__slotName" | "__setSlotName" | "assignedNodes"
             | "assignedElements" | "assign" => {
@@ -1780,79 +1693,20 @@ impl DOMJavaScriptBindings {
                 }));
                 Self::value(HostValue::Record(fields))
             }
-            "hasAttributes" | "getAttributeNames" => {
-                if node.Type() != DOMNodeType::kElement {
-                    return Self::type_error("attribute methods require an element receiver");
-                }
-                // Blink Element::hasAttributes / getAttributeNamesForBindings.
-                // Read canonical attribute order and qualified names directly;
-                // the snapshot crosses the existing immutable value boundary.
-                if member == "hasAttributes" {
-                    return Self::value(HostValue::Boolean(!node.Attributes().is_empty()));
-                }
-                let mut fields = Vec::with_capacity(node.Attributes().len() + 1);
-                fields.push((
-                    "length".into(),
-                    HostValue::Number(node.Attributes().len() as f64),
-                ));
-                fields.extend(
-                    node.Attributes()
-                        .iter()
-                        .enumerate()
-                        .map(|(position, attribute)| {
-                            let name = if attribute.prefix.is_empty() {
-                                attribute.local_name.clone()
-                            } else {
-                                format!("{}:{}", attribute.prefix, attribute.local_name)
-                            };
-                            (position.to_string(), HostValue::String(name))
-                        }),
-                );
-                Self::value(HostValue::Record(fields))
-            }
+            // NamedNodeMap: webapi_dom builds the Attr records; the facade
+            // owns their record wrapper ids.
             "attributeList" => {
-                if node.Type() != DOMNodeType::kElement {
+                let Some(records) = webapi_dom::element::AttrRecords(node) else {
                     return Self::type_error("attributes requires an element receiver");
-                }
+                };
                 let list = self.allocate_collection_id();
                 let mut fields = HashMap::from([(
                     "length".into(),
-                    HostValue::Number(node.Attributes().len() as f64),
+                    HostValue::Number(records.len() as f64),
                 )]);
-                for (position, attribute) in node.Attributes().iter().enumerate() {
+                for (position, record) in records.into_iter().enumerate() {
                     let id = self.allocate_collection_id();
-                    let name = if attribute.prefix.is_empty() {
-                        attribute.local_name.clone()
-                    } else {
-                        format!("{}:{}", attribute.prefix, attribute.local_name)
-                    };
-                    self.StoreRecord(
-                        id,
-                        HashMap::from([
-                            ("name".into(), HostValue::String(name)),
-                            (
-                                "localName".into(),
-                                HostValue::String(attribute.local_name.clone()),
-                            ),
-                            (
-                                "namespaceURI".into(),
-                                if attribute.namespace_uri.is_empty() {
-                                    HostValue::Null(JavaScriptNull)
-                                } else {
-                                    HostValue::String(attribute.namespace_uri.clone())
-                                },
-                            ),
-                            (
-                                "prefix".into(),
-                                if attribute.prefix.is_empty() {
-                                    HostValue::Null(JavaScriptNull)
-                                } else {
-                                    HostValue::String(attribute.prefix.clone())
-                                },
-                            ),
-                            ("value".into(), HostValue::String(attribute.value.clone())),
-                        ]),
-                    );
+                    self.StoreRecord(id, record);
                     fields.insert(
                         position.to_string(),
                         HostValue::Object(HostObjectRef { id }),
@@ -1860,62 +1714,6 @@ impl DOMJavaScriptBindings {
                 }
                 self.StoreRecord(list, fields);
                 Self::value(HostValue::Object(HostObjectRef { id: list }))
-            }
-            "importNode" | "__validateImportNode" => {
-                if node.Type() != DOMNodeType::kDocument {
-                    return Self::type_error("importNode requires a document receiver");
-                }
-                let Some(HostValue::Object(source)) = arguments.first() else {
-                    return Self::type_error("importNode requires a Node");
-                };
-                let Some(source_index) = document.FindNodeById(source.id) else {
-                    return Self::type_error("importNode requires a Node");
-                };
-                let supported = document.Node(source_index).Type() != DOMNodeType::kDocument
-                    && document.ShadowHost(source_index).is_none();
-                if member == "__validateImportNode" {
-                    return Self::value(HostValue::Boolean(supported));
-                }
-                if !supported {
-                    return Self::type_error("Document and ShadowRoot nodes cannot be imported");
-                }
-                let mutation = DOMMutation {
-                    mutation_type: DOMMutationType::kImportNode,
-                    target_node_id: receiver,
-                    source_node_id: source.id,
-                    child_node_id: document.NextNodeId(),
-                    bool_value: matches!(arguments.get(1), Some(HostValue::Boolean(true))),
-                    ..Default::default()
-                };
-                let id = mutation.child_node_id;
-                drop(owner);
-                (self.emit_mutation.borrow_mut())(&mutation);
-                Self::value(HostValue::Object(HostObjectRef { id }))
-            }
-            // cpp: webapi/dom_bindings.cc:805-811,817-827
-            "createHTMLDocument" | "cloneNode" => {
-                let mut mutation = DOMMutation {
-                    mutation_type: if member == "cloneNode" {
-                        DOMMutationType::kCloneNode
-                    } else {
-                        DOMMutationType::kCreateDocument
-                    },
-                    target_node_id: receiver,
-                    child_node_id: document.NextNodeId(),
-                    bool_value: if member == "cloneNode" {
-                        matches!(arguments.first(), Some(HostValue::Boolean(true)))
-                    } else {
-                        !arguments.is_empty()
-                    },
-                    ..Default::default()
-                };
-                if let Some(HostValue::String(title)) = arguments.first() {
-                    mutation.value = title.clone();
-                }
-                let id = mutation.child_node_id;
-                drop(owner);
-                (self.emit_mutation.borrow_mut())(&mutation);
-                Self::value(HostValue::Object(HostObjectRef { id }))
             }
             "hasFocus" => Self::value(HostValue::Boolean(
                 self.services
@@ -1925,177 +1723,6 @@ impl DOMJavaScriptBindings {
                     .and_then(|read| read(document.RootHandle().Identity()))
                     .is_some_and(|focus| focus.has_focus),
             )),
-            // cpp: element.cc:7768-7888. The DOM owner allocates the
-            // ShadowRoot so style/tree-scope identity is not confined to the
-            // JavaScript wrapper's WeakMap.
-            "__shadowReferenceTargetGet" | "__shadowReferenceTargetSet" => {
-                if document.ShadowHost(index).is_none() {
-                    return Self::type_error("referenceTarget requires a ShadowRoot");
-                }
-                if member == "__shadowReferenceTargetGet" {
-                    return Self::value(
-                        document
-                            .ShadowReferenceTarget(index)
-                            .map_or(HostValue::Null(JavaScriptNull), |v| {
-                                HostValue::String(v.into())
-                            }),
-                    );
-                }
-                let reference_target = match arguments.first() {
-                    Some(HostValue::String(value)) => Some(value.clone()),
-                    Some(HostValue::Null(_)) => None,
-                    _ => return Self::type_error("referenceTarget requires a nullable DOMString"),
-                };
-                drop(owner);
-                (self.emit_mutation.borrow_mut())(&DOMMutation {
-                    mutation_type: DOMMutationType::kSetShadowReferenceTarget,
-                    target_node_id: receiver,
-                    reference_target,
-                    ..Default::default()
-                });
-                HostResult::default()
-            }
-            "attachShadow" => {
-                let (Some(HostValue::String(mode)), Some(HostValue::String(slot_assignment))) =
-                    (arguments.first(), arguments.get(1))
-                else {
-                    return Self::type_error("shadow root mode is required");
-                };
-                if !matches!(mode.as_str(), "open" | "closed") {
-                    return Self::type_error("shadow root mode must be open or closed");
-                }
-                if !matches!(slot_assignment.as_str(), "named" | "manual") {
-                    return Self::type_error("shadow root slot assignment must be named or manual");
-                }
-                let mutation = DOMMutation {
-                    mutation_type: DOMMutationType::kAttachShadowRoot,
-                    target_node_id: receiver,
-                    child_node_id: document.NextNodeId(),
-                    name: slot_assignment.clone(),
-                    value: mode.clone(),
-                    bool_value: matches!(arguments.get(2), Some(HostValue::Boolean(true))),
-                    reference_target: match arguments.get(3) {
-                        Some(HostValue::String(value)) => Some(value.clone()),
-                        _ => None,
-                    },
-                    ..Default::default()
-                };
-                let id = mutation.child_node_id;
-                drop(owner);
-                (self.emit_mutation.borrow_mut())(&mutation);
-                Self::value(HostValue::Object(HostObjectRef { id }))
-            }
-            // cpp: webapi/dom_bindings.cc:861-883
-            "createElement"
-            | "createElementNS"
-            | "createTextNode"
-            | "createComment"
-            | "createDocumentFragment" => {
-                let mut mutation = DOMMutation {
-                    mutation_type: DOMMutationType::kCreateElement,
-                    target_node_id: if node.Type() == DOMNodeType::kDocument {
-                        receiver
-                    } else {
-                        node.OwnerDocumentNode().unwrap().Id()
-                    },
-                    child_node_id: document.NextNodeId(),
-                    ..Default::default()
-                };
-                match member {
-                    "createTextNode" | "createComment" => {
-                        mutation.mutation_type = if member == "createTextNode" {
-                            DOMMutationType::kCreateText
-                        } else {
-                            DOMMutationType::kCreateComment
-                        };
-                        match arguments.first() {
-                            Some(HostValue::String(text)) => mutation.value = text.clone(),
-                            Some(HostValue::String16(units)) => {
-                                mutation.value = String::from_utf16_lossy(units);
-                                mutation.utf16_value = Some(units.clone());
-                            }
-                            _ => {}
-                        }
-                    }
-                    "createDocumentFragment" => {
-                        mutation.mutation_type = DOMMutationType::kCreateFragment
-                    }
-                    _ => {
-                        let Some(HostValue::String(name)) =
-                            arguments.get(usize::from(member == "createElementNS"))
-                        else {
-                            return Self::type_error("element name is required");
-                        };
-                        if name.is_empty() {
-                            return Self::type_error("element name is required");
-                        }
-                        mutation.is_value =
-                            match arguments.get(if member == "createElementNS" { 2 } else { 1 }) {
-                                Some(HostValue::String16(value)) => Some(value.clone()),
-                                Some(HostValue::String(value)) => {
-                                    Some(value.encode_utf16().collect::<Vec<_>>().into())
-                                }
-                                _ => None,
-                            };
-                        mutation.name = if member == "createElement" {
-                            name.to_ascii_lowercase()
-                        } else {
-                            name.clone()
-                        };
-                        if member == "createElementNS" {
-                            mutation.bool_value = true;
-                            if let Some(HostValue::String(ns)) = arguments.first() {
-                                mutation.namespace_uri = ns.clone();
-                            }
-                            if let Some((prefix, local_name)) = name.split_once(':') {
-                                mutation.prefix = prefix.into();
-                                mutation.name = local_name.into();
-                            }
-                        }
-                    }
-                }
-                let id = mutation.child_node_id;
-                drop(owner);
-                (self.emit_mutation.borrow_mut())(&mutation);
-                Self::value(HostValue::Object(HostObjectRef { id }))
-            }
-            // cpp: webapi/dom_bindings.cc:884-898
-            "appendChild" | "insertBefore" | "removeChild" => {
-                let Some(HostValue::Object(child)) = arguments.first() else {
-                    return Self::type_error("child must be a Node");
-                };
-                let child = *child;
-                let before_node_id = if member == "insertBefore" {
-                    if let Some(HostValue::Object(before)) = arguments.get(1) {
-                        before.id
-                    } else {
-                        0
-                    }
-                } else {
-                    0
-                };
-                let mutation = DOMMutation {
-                    mutation_type: match member {
-                        "appendChild" => DOMMutationType::kAppendChild,
-                        "insertBefore" => DOMMutationType::kInsertBefore,
-                        _ => DOMMutationType::kRemoveChild,
-                    },
-                    target_node_id: receiver,
-                    child_node_id: child.id,
-                    before_node_id,
-                    ..Default::default()
-                };
-                drop(owner);
-                if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    (self.emit_mutation.borrow_mut())(&mutation)
-                })) {
-                    if let Some(error) = payload.downcast_ref::<dom::error::DOMException>() {
-                        return Self::type_error(error.message);
-                    }
-                    std::panic::resume_unwind(payload);
-                }
-                Self::value(HostValue::Object(child))
-            }
             // cpp: webapi/dom_bindings.cc:899-921
             "getStyle" | "setStyle" | "hasStyle" => {
                 let Some(HostValue::String(property)) = arguments.first() else {
@@ -2234,167 +1861,6 @@ impl DOMJavaScriptBindings {
                     }
                     std::panic::resume_unwind(payload);
                 }
-                HostResult::default()
-            }
-            // cpp: webapi/dom_bindings.cc:950-962
-            "getElementById" => {
-                if !matches!(
-                    node.Type(),
-                    DOMNodeType::kDocument | DOMNodeType::kDocumentFragment
-                ) {
-                    return Self::type_error(
-                        "getElementById requires a document or fragment receiver",
-                    );
-                }
-                let Some(HostValue::String(id)) = arguments.first() else {
-                    return Self::type_error("getElementById requires a string");
-                };
-                let found = document.FindElementByIdInTreeScope(index, id);
-                found.map_or_else(
-                    || Self::value(HostValue::Null(JavaScriptNull)),
-                    |found| {
-                        Self::value(HostValue::Object(HostObjectRef {
-                            id: document.Node(found).Id(),
-                        }))
-                    },
-                )
-            }
-            // cpp: webapi/dom_bindings.cc:963-995
-            "getAttribute" | "hasAttribute" | "removeAttribute" | "setAttribute"
-            | "setAttributeNS" => {
-                if node.Type() != DOMNodeType::kElement {
-                    return Self::type_error("attribute method requires an element receiver");
-                }
-                let namespaced = member == "setAttributeNS";
-                let name_argument = usize::from(namespaced);
-                let name = if matches!(member, "setAttribute" | "setAttributeNS") {
-                    dom_string_argument(arguments.get(name_argument))
-                } else {
-                    match arguments.first() {
-                        Some(HostValue::String(name)) => Some(name.clone()),
-                        _ => None,
-                    }
-                };
-                let Some(name) = name else {
-                    return Self::type_error(
-                        if matches!(member, "setAttribute" | "setAttributeNS") {
-                            "setAttribute requires string-convertible name and value"
-                        } else {
-                            "attribute method requires a name"
-                        },
-                    );
-                };
-                let (prefix, local_name) = if namespaced {
-                    let mut parts = name.split(':');
-                    let first = parts.next().unwrap_or_default();
-                    match (parts.next(), parts.next()) {
-                        (None, _) if !first.is_empty() => (String::new(), first.to_owned()),
-                        (Some(local), None) if !first.is_empty() && !local.is_empty() => {
-                            (first.to_owned(), local.to_owned())
-                        }
-                        _ => {
-                            return Self::type_error(
-                                "setAttributeNS requires a valid qualified name",
-                            );
-                        }
-                    }
-                } else {
-                    (String::new(), name.clone())
-                };
-                let namespace_uri = if namespaced {
-                    match arguments.first() {
-                        Some(HostValue::Null(_)) | None => String::new(),
-                        Some(value) => dom_string_argument(Some(value)).unwrap_or_default(),
-                    }
-                } else {
-                    String::new()
-                };
-                if namespaced
-                    && ((!prefix.is_empty() && namespace_uri.is_empty())
-                        || (prefix == "xml"
-                            && namespace_uri != "http://www.w3.org/XML/1998/namespace")
-                        || ((prefix == "xmlns" || name == "xmlns")
-                            && namespace_uri != "http://www.w3.org/2000/xmlns/")
-                        || (namespace_uri == "http://www.w3.org/2000/xmlns/"
-                            && prefix != "xmlns"
-                            && name != "xmlns"))
-                {
-                    return Self::type_error(
-                        "setAttributeNS namespace does not match qualified name",
-                    );
-                }
-                let attribute = node
-                    .Attributes()
-                    .iter()
-                    .find(|attribute| {
-                        attribute.local_name == local_name
-                            && attribute.namespace_uri == namespace_uri
-                    })
-                    .map(|attribute| attribute.value.clone());
-                if member == "getAttribute" {
-                    let value = node
-                        .Attributes()
-                        .iter()
-                        .position(|attribute| {
-                            attribute.local_name == local_name
-                                && attribute.namespace_uri == namespace_uri
-                        })
-                        .map(|i| node.AttributesUTF16()[i].value.clone());
-                    return Self::value(
-                        value.map_or(HostValue::Null(JavaScriptNull), HostValue::String16),
-                    );
-                }
-                if member == "hasAttribute" {
-                    return Self::value(HostValue::Boolean(attribute.is_some()));
-                }
-                let utf16_value = if matches!(member, "setAttribute" | "setAttributeNS") {
-                    match arguments.get(if namespaced { 2 } else { 1 }) {
-                        Some(HostValue::String16(units)) => Some(units.clone()),
-                        _ => None,
-                    }
-                } else {
-                    None
-                };
-                let value = if let Some(units) = &utf16_value {
-                    String::from_utf16_lossy(units)
-                } else if matches!(member, "setAttribute" | "setAttributeNS") {
-                    let Some(value) =
-                        dom_string_argument(arguments.get(if namespaced { 2 } else { 1 }))
-                    else {
-                        return Self::type_error(
-                            "setAttribute requires string-convertible name and value",
-                        );
-                    };
-                    value
-                } else {
-                    String::new()
-                };
-                // The emitter synchronously applies the mutation to this
-                // arena; release the read borrow before invoking it.
-                drop(owner);
-                let mut trace = browser_tracing::span("dom", "DOMMutationHost");
-                trace.set(
-                    "mutation_type",
-                    if matches!(member, "setAttribute" | "setAttributeNS") {
-                        DOMMutationType::kSetAttribute as u8 as f64
-                    } else {
-                        DOMMutationType::kRemoveAttribute as u8 as f64
-                    },
-                );
-                (self.emit_mutation.borrow_mut())(&DOMMutation {
-                    mutation_type: if matches!(member, "setAttribute" | "setAttributeNS") {
-                        DOMMutationType::kSetAttribute
-                    } else {
-                        DOMMutationType::kRemoveAttribute
-                    },
-                    target_node_id: receiver,
-                    name: local_name,
-                    prefix,
-                    value,
-                    utf16_value,
-                    namespace_uri,
-                    ..Default::default()
-                });
                 HostResult::default()
             }
             _ => Self::type_error("host method is not installed"),

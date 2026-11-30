@@ -6,9 +6,11 @@
 use dom::persistent_document::{DOMNode, DOMNodeType};
 use dom::Document;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue, JavaScriptNull};
-use webapi_bindings::host_result::value;
+use dom::dom_mutation::{DOMMutation, DOMMutationType};
+use webapi_bindings::host_result::{type_error, value};
 
 use crate::node::NodeReference;
+use crate::operations::DOMOperation;
 
 /// Document attribute getters for the Document node `index` (wrapper id
 /// `receiver`). `None` for other nodes and members.
@@ -73,4 +75,137 @@ pub fn GetDocumentAttribute(
         }
         _ => return None,
     })
+}
+
+// Document methods (Blink core/dom/document.cc, tree_scope.cc), moved from
+// the `call` arms of `DOMJavaScriptBindings`; dispatched by
+// `crate::operations`.
+
+/// Document::importNode (and the binding's pre-conversion validity probe).
+pub fn ImportNode(
+    document: &Document,
+    index: usize,
+    receiver: u64,
+    member: &str,
+    arguments: &[HostValue],
+) -> DOMOperation {
+    if document.Node(index).Type() != DOMNodeType::kDocument {
+        return type_error("importNode requires a document receiver").into();
+    }
+    let Some(HostValue::Object(source)) = arguments.first() else {
+        return type_error("importNode requires a Node").into();
+    };
+    let Some(source_index) = document.FindNodeById(source.id) else {
+        return type_error("importNode requires a Node").into();
+    };
+    let supported = document.Node(source_index).Type() != DOMNodeType::kDocument
+        && document.ShadowHost(source_index).is_none();
+    if member == "__validateImportNode" {
+        return value(HostValue::Boolean(supported)).into();
+    }
+    if !supported {
+        return type_error("Document and ShadowRoot nodes cannot be imported").into();
+    }
+    let mutation = DOMMutation {
+        mutation_type: DOMMutationType::kImportNode,
+        target_node_id: receiver,
+        source_node_id: source.id,
+        child_node_id: document.NextNodeId(),
+        bool_value: matches!(arguments.get(1), Some(HostValue::Boolean(true))),
+        ..Default::default()
+    };
+    let id = mutation.child_node_id;
+    DOMOperation::Mutate(mutation, value(HostValue::Object(HostObjectRef { id })))
+}
+
+/// Document::createElement / createElementNS / createTextNode /
+/// createComment / createDocumentFragment. The node's owner document
+/// allocates the new node id the wrapper is returned for.
+// cpp: webapi/dom_bindings.cc:861-883
+pub fn CreateNode(
+    document: &Document,
+    index: usize,
+    receiver: u64,
+    member: &str,
+    arguments: &[HostValue],
+) -> DOMOperation {
+    let node = document.Node(index);
+    let mut mutation = DOMMutation {
+        mutation_type: DOMMutationType::kCreateElement,
+        target_node_id: if node.Type() == DOMNodeType::kDocument {
+            receiver
+        } else {
+            node.OwnerDocumentNode().unwrap().Id()
+        },
+        child_node_id: document.NextNodeId(),
+        ..Default::default()
+    };
+    match member {
+        "createTextNode" | "createComment" => {
+            mutation.mutation_type = if member == "createTextNode" {
+                DOMMutationType::kCreateText
+            } else {
+                DOMMutationType::kCreateComment
+            };
+            match arguments.first() {
+                Some(HostValue::String(text)) => mutation.value = text.clone(),
+                Some(HostValue::String16(units)) => {
+                    mutation.value = String::from_utf16_lossy(units);
+                    mutation.utf16_value = Some(units.clone());
+                }
+                _ => {}
+            }
+        }
+        "createDocumentFragment" => mutation.mutation_type = DOMMutationType::kCreateFragment,
+        _ => {
+            let Some(HostValue::String(name)) =
+                arguments.get(usize::from(member == "createElementNS"))
+            else {
+                return type_error("element name is required").into();
+            };
+            if name.is_empty() {
+                return type_error("element name is required").into();
+            }
+            mutation.is_value =
+                match arguments.get(if member == "createElementNS" { 2 } else { 1 }) {
+                    Some(HostValue::String16(value)) => Some(value.clone()),
+                    Some(HostValue::String(value)) => {
+                        Some(value.encode_utf16().collect::<Vec<_>>().into())
+                    }
+                    _ => None,
+                };
+            mutation.name = if member == "createElement" {
+                name.to_ascii_lowercase()
+            } else {
+                name.clone()
+            };
+            if member == "createElementNS" {
+                mutation.bool_value = true;
+                if let Some(HostValue::String(ns)) = arguments.first() {
+                    mutation.namespace_uri = ns.clone();
+                }
+                if let Some((prefix, local_name)) = name.split_once(':') {
+                    mutation.prefix = prefix.into();
+                    mutation.name = local_name.into();
+                }
+            }
+        }
+    }
+    let id = mutation.child_node_id;
+    DOMOperation::Mutate(mutation, value(HostValue::Object(HostObjectRef { id })))
+}
+
+/// NonElementParentNode::getElementById (TreeScope::getElementById).
+// cpp: webapi/dom_bindings.cc:950-962
+pub fn GetElementById(document: &Document, index: usize, arguments: &[HostValue]) -> DOMOperation {
+    if !matches!(
+        document.Node(index).Type(),
+        DOMNodeType::kDocument | DOMNodeType::kDocumentFragment
+    ) {
+        return type_error("getElementById requires a document or fragment receiver").into();
+    }
+    let Some(HostValue::String(id)) = arguments.first() else {
+        return type_error("getElementById requires a string").into();
+    };
+    NodeReference(document, document.FindElementByIdInTreeScope(index, id)).into()
 }
