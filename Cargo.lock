@@ -5423,6 +5423,7 @@ dependencies = [
  "interaction",
  "javascript",
  "webapi_bindings",
+ "webidl_codegen",
 ]
 
 [[package]]

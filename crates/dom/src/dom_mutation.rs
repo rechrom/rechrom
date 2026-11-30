@@ -70,6 +70,10 @@ pub enum DOMMutationType {
     kUpdateOptionMutationObserver,
     kSetSelectLastOnChangeOption,
     kUpdateSelectSelectedcontents,
+    /// HTMLSelectElement::SelectOption(option, kDeselectOtherOptionsFlag |
+    /// kMakeOptionDirtyFlag), the IDL setSelectedIndex: `child_node_id` is
+    /// the option, 0 for none (html_select_element.cc:887-889).
+    kSelectOption,
 }
 
 #[derive(Clone)]
@@ -418,7 +422,8 @@ pub(crate) fn ValidateDOMMutation(
             }
         }
         DOMMutationType::kSetSelectLastOnChangeOption
-        | DOMMutationType::kUpdateSelectSelectedcontents => {
+        | DOMMutationType::kUpdateSelectSelectedcontents
+        | DOMMutationType::kSelectOption => {
             if !document.Node(target).IsHTMLElement("select")
                 || mutation.child_node_id != 0
                     && document
@@ -829,6 +834,12 @@ pub fn TryApplyDOMMutations(
                     document.SelectUpdateAllSelectedcontentsSingle(target, option);
                 }
             }
+            DOMMutationType::kSelectOption => {
+                let option = (mutation.child_node_id != 0)
+                    .then(|| document.FindNodeById(mutation.child_node_id))
+                    .flatten();
+                document.SelectOptionForBinding(target, option);
+            }
             DOMMutationType::kSetOptionSelectedState => {
                 document.SetOptionSelectedStateWithObserverUpdate(
                     target,
@@ -963,6 +974,7 @@ pub fn DOMMutationTypeName(mutation_type: DOMMutationType) -> &'static str {
         DOMMutationType::kUpdateOptionMutationObserver => "update-option-mutation-observer",
         DOMMutationType::kSetSelectLastOnChangeOption => "set-select-last-on-change-option",
         DOMMutationType::kUpdateSelectSelectedcontents => "update-select-selectedcontents",
+        DOMMutationType::kSelectOption => "select-option",
         DOMMutationType::kSetDialogModal => "set-dialog-modal",
         DOMMutationType::kSetPopoverOpen => "set-popover-open",
         DOMMutationType::kRequestFullscreen => "request-fullscreen",
@@ -1019,6 +1031,7 @@ pub fn DOMMutationTypeNameRaw(value: u8) -> &'static str {
         DOMMutationType::kUpdateOptionMutationObserver,
         DOMMutationType::kSetSelectLastOnChangeOption,
         DOMMutationType::kUpdateSelectSelectedcontents,
+        DOMMutationType::kSelectOption,
     ]
     .into_iter()
     .find(|kind| *kind as u8 == value)

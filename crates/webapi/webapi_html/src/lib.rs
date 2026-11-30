@@ -9,15 +9,32 @@
 //! submission, FormData construction, the CloseWatcher stack) are the typed
 //! doors in `doors`.
 //!
+//! Interfaces whose Chromium `.idl` is in `idl/` are generated (`idl`, by
+//! build.rs through `webidl_codegen`): HTMLInputElement, HTMLOptionElement,
+//! HTMLSelectElement, HTMLDialogElement, HTMLDetailsElement and
+//! HTMLImageElement. Their native implementations (`input_element`,
+//! `option_element`, `select_element`, `dialog_element`, `details_element`,
+//! `image_element`) implement the generated `<Name>Impl` traits on
+//! `bindings::HTMLElementBinding`, and `bindings` routes the facade's host
+//! calls to them.
+//!
 //! Dependencies: `webapi_bindings`, `javascript`, `dom`, `interaction`'s
 //! public core/html values and value roots only; never `webapi` or another
 //! `webapi_*` area (crates/webapi/README.md, `tools/crate_ladder`).
 #![allow(non_snake_case)]
 
+pub mod bindings;
 pub mod close_watcher;
+pub mod details_element;
 pub mod dialog;
+pub mod dialog_element;
 pub mod doors;
 pub mod form_data;
 pub mod form_validation;
 pub mod forms;
+pub mod idl;
 pub mod image;
+pub mod image_element;
+pub mod input_element;
+pub mod option_element;
+pub mod select_element;
