@@ -119,6 +119,18 @@ pub fn CallNodeOperation(
             crate::element::ShadowReferenceTarget(document, index, receiver, member, arguments)
         }
         "attachShadow" => crate::element::AttachShadow(document, receiver, arguments),
+        // cpp: element_internals.cc ElementInternals::shadowRoot: the
+        // target's author shadow root, open or closed (the DOM owner keeps
+        // no declarative flag for IsAvailableToElementInternals).
+        "__shadowRootForInternals" => value(document.ShadowRoot(index).map_or(
+            HostValue::Null(Default::default()),
+            |root| {
+                HostValue::Object(javascript::javascript_runtime::HostObjectRef {
+                    id: document.Node(root).Id(),
+                })
+            },
+        ))
+        .into(),
         // cpp: webapi/dom_bindings.cc:963-995
         "getAttribute" | "hasAttribute" | "removeAttribute" | "setAttribute"
         | "setAttributeNS" => {

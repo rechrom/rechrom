@@ -88,6 +88,14 @@ impl DOMJavaScriptBindings {
         if interface == "DOMTokenList" {
             return self.IsTokenList(receiver);
         }
+        // TreeWalker, NodeIterator, MutationObserver, MutationRecord,
+        // XMLSerializer, DOMImplementation, StaticRange and Selection
+        // (`dom_objects`); a live Range answers the range interfaces below.
+        if Self::IsDOMObjectInterface(interface) {
+            if let Some(implements) = self.DOMObjectImplements(receiver, interface) {
+                return implements;
+            }
+        }
         // CloseWatcher wrappers (webapi_html close_watcher.idl).
         if interface == "CloseWatcher" {
             return self.CloseWatcherImplements(receiver);

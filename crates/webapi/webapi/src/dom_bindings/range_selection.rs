@@ -48,22 +48,6 @@ impl DOMJavaScriptBindings {
         Ok(self.native_abort.NativeValue(id))
     }
 
-    fn SelectionRange(
-        &self,
-        snapshot: interaction::DOMSelectionSnapshot,
-    ) -> Result<dom::DOMStaticRange, dom::DOMRangeError> {
-        let document = self.document.borrow();
-        webapi_dom::range::OrderedStaticRange(
-            document.GetDocument(),
-            snapshot.anchor,
-            snapshot.focus,
-        )
-    }
-
-    fn NodeContentsEnd(document: &dom::Document, node: usize) -> dom::DOMBoundaryPoint {
-        webapi_dom::range::NodeContentsEnd(document, node)
-    }
-
     fn RangeCall(
         &self,
         receiver: HostObjectId,
@@ -139,191 +123,25 @@ impl DOMJavaScriptBindings {
             .unwrap_or_else(|| Self::type_error("Illegal Document invocation"))
     }
 
-    fn SelectionCall(&self, member: &str, arguments: &[HostValue]) -> Option<HostResult> {
-        if !member.starts_with("__selection") {
-            return None;
-        }
-        let Some(host) = self.services.host.selection.clone() else {
-            return Some(Self::type_error("Selection host is unavailable"));
-        };
-        match member {
-            "__selectionSnapshot" => {
-                let Some(snapshot) = (host.read)() else {
-                    return Some(Self::value(HostValue::Null(JavaScriptNull)));
-                };
-                let range = match self.SelectionRange(snapshot) {
-                    Ok(range) => range,
-                    Err(error) => return Some(Self::RangeError(error)),
-                };
-                Some(Self::value(HostValue::Record(vec![
-                    (
-                        "anchorNode".into(),
-                        HostValue::Object(HostObjectRef {
-                            id: snapshot.anchor.node_id,
-                        }),
-                    ),
-                    (
-                        "anchorOffset".into(),
-                        HostValue::Number(snapshot.anchor.offset as f64),
-                    ),
-                    (
-                        "focusNode".into(),
-                        HostValue::Object(HostObjectRef {
-                            id: snapshot.focus.node_id,
-                        }),
-                    ),
-                    (
-                        "focusOffset".into(),
-                        HostValue::Number(snapshot.focus.offset as f64),
-                    ),
-                    (
-                        "collapsed".into(),
-                        HostValue::Boolean(snapshot.anchor == snapshot.focus),
-                    ),
-                    (
-                        "startContainer".into(),
-                        HostValue::Object(HostObjectRef {
-                            id: range.start.node_id,
-                        }),
-                    ),
-                    (
-                        "startOffset".into(),
-                        HostValue::Number(range.start.offset as f64),
-                    ),
-                    (
-                        "endContainer".into(),
-                        HostValue::Object(HostObjectRef {
-                            id: range.end.node_id,
-                        }),
-                    ),
-                    (
-                        "endOffset".into(),
-                        HostValue::Number(range.end.offset as f64),
-                    ),
-                ])))
-            }
-            "__selectionAddRange" => {
-                let [HostValue::Object(value)] = arguments else {
-                    return Some(Self::type_error("Range required"));
-                };
-                let Some(range) = self.NativeRange(value.id) else {
-                    return Some(Self::type_error("Range required"));
-                };
-                // Selection API supports one range.  Like Chromium, adding a
-                // second range leaves the original selection unchanged.
-                if (host.read)().is_none() {
-                    let Some(snapshot) = self.document.borrow().GetDocument().Range(&range.0)
-                    else {
-                        return Some(Self::RangeError(dom::DOMRangeError::WrongDocument));
-                    };
-                    (host.write)(Some(snapshot));
-                }
-                Some(Self::value(HostValue::default()))
-            }
-            "__selectionClear" => {
-                (host.write)(None);
-                Some(Self::value(HostValue::default()))
-            }
-            "__selectionCollapse" => {
-                let [HostValue::Object(node), HostValue::Number(offset)] = arguments else {
-                    return Some(Self::type_error("Selection collapse boundary required"));
-                };
-                if !offset.is_finite() || *offset < 0.0 {
-                    return Some(Self::RangeError(dom::DOMRangeError::InvalidOffset));
-                }
-                let point = dom::DOMBoundaryPoint {
-                    node_id: node.id,
-                    offset: *offset as usize,
-                };
-                if let Err(error) = self
-                    .document
-                    .borrow()
-                    .GetDocument()
-                    .ValidateRangeBoundaryPoints(point, point)
-                {
-                    return Some(Self::RangeError(error));
-                }
-                (host.write)(Some(dom::DOMStaticRange {
-                    start: point,
-                    end: point,
-                }));
-                Some(Self::value(HostValue::default()))
-            }
-            "__selectionSelectAllChildren" => {
-                let [HostValue::Object(node)] = arguments else {
-                    return Some(Self::type_error("Selection node required"));
-                };
-                let owner = self.document.borrow();
-                let document = owner.GetDocument();
-                let Some(node) = document.FindNodeById(node.id) else {
-                    return Some(Self::RangeError(dom::DOMRangeError::MissingNode));
-                };
-                let range = dom::DOMStaticRange {
-                    start: dom::DOMBoundaryPoint {
-                        node_id: document.Node(node).Id(),
-                        offset: 0,
-                    },
-                    end: Self::NodeContentsEnd(document, node),
-                };
-                drop(owner);
-                (host.write)(Some(range));
-                Some(Self::value(HostValue::default()))
-            }
-            "__selectionGetRangeAt" => {
-                let [HostValue::Number(index)] = arguments else {
-                    return Some(Self::type_error("Selection index required"));
-                };
-                if *index != 0.0 {
-                    return Some(Self::popup_error(&dom::error::DOMException {
-                        kind: dom::error::DOMExceptionKind::InvalidArgument,
-                        message: "selection range index is out of bounds",
-                    }));
-                }
-                let Some(snapshot) = (host.read)() else {
-                    return Some(Self::popup_error(&dom::error::DOMException {
-                        kind: dom::error::DOMExceptionKind::InvalidArgument,
-                        message: "selection has no range",
-                    }));
-                };
-                let range = match self.SelectionRange(snapshot) {
-                    Ok(range) => range,
-                    Err(error) => return Some(Self::RangeError(error)),
-                };
-                Some(match self.NewNativeRangeValue(range.start, range.end) {
-                    Ok(value) => Self::value(value),
-                    Err(error) => Self::RangeError(error),
-                })
-            }
-            "__selectionToString" => Some(Self::value(HostValue::String16((host.text)().into()))),
-            "__selectionDeleteFromDocument" => {
-                let Some(snapshot) = (host.read)() else {
-                    return Some(Self::value(HostValue::default()));
-                };
-                let range = match self.SelectionRange(snapshot) {
-                    Ok(range) => range,
-                    Err(error) => return Some(Self::RangeError(error)),
-                };
-                let handle = match self
-                    .document
-                    .borrow_mut()
-                    .GetDocumentMut()
-                    .CreateRange(range.start, range.end)
-                {
-                    Ok(range) => range,
-                    Err(error) => return Some(Self::RangeError(error)),
-                };
-                if let Err(error) = self
-                    .document
-                    .borrow_mut()
-                    .GetDocumentMut()
-                    .DeleteRangeContents(&handle)
-                {
-                    return Some(Self::RangeError(error));
-                }
-                Some(Self::value(HostValue::default()))
-            }
-            _ => None,
-        }
+    /// Window.getSelection's host member: the document's one Selection.
+    fn SelectionCall(&self, member: &str) -> Option<HostResult> {
+        (member == "__selectionObject").then(|| self.DocumentSelection())
+    }
+
+    /// DomSelection::CreateRange: a new live Range wrapper.
+    fn NewNativeRangeRef(
+        &self,
+        range: dom::DOMStaticRange,
+    ) -> Result<HostObjectRef, dom::DOMRangeError> {
+        let range = self
+            .document
+            .borrow_mut()
+            .GetDocumentMut()
+            .CreateRange(range.start, range.end)?;
+        let native: Rc<dyn ScriptNativeObject> = Rc::new(NativeRange(range));
+        Ok(HostObjectRef {
+            id: self.native_abort.EnsureObject(native),
+        })
     }
 
     pub(super) fn PrepareRangeSelection(
@@ -334,7 +152,45 @@ impl DOMJavaScriptBindings {
     ) -> Option<HostContinuation> {
         let result = self
             .RangeCall(receiver, member, arguments)
-            .or_else(|| self.SelectionCall(member, arguments))?;
+            .or_else(|| self.SelectionCall(member))?;
         Some(Box::new(move |_| result))
+    }
+}
+
+/// The frame's selection owner (the Page's DOMSelectionHost) and this
+/// store's Range wrappers, lent to the generated Selection
+/// (`webapi_dom::selection_binding`).
+pub(super) struct SelectionHostAdapter<'a> {
+    pub(super) bindings: &'a DOMJavaScriptBindings,
+    pub(super) host: DOMSelectionHost,
+}
+
+impl webapi_dom::selection_binding::SelectionHost for SelectionHostAdapter<'_> {
+    fn Read(&self) -> Option<webapi_dom::selection_binding::SelectionPoints> {
+        (self.host.read)().map(|selection| webapi_dom::selection_binding::SelectionPoints {
+            anchor: selection.anchor,
+            focus: selection.focus,
+        })
+    }
+    fn Write(&self, selection: Option<webapi_dom::selection_binding::SelectionPoints>) {
+        // The FrameSelection write keeps the anchor / focus order.
+        (self.host.write)(selection.map(|selection| dom::DOMStaticRange {
+            start: selection.anchor,
+            end: selection.focus,
+        }));
+    }
+    fn Text(&self) -> Vec<u16> {
+        (self.host.text)()
+    }
+    fn NewRange(
+        &self,
+        range: dom::DOMStaticRange,
+    ) -> webapi_bindings::idl::IDLResult<HostObjectRef> {
+        self.bindings
+            .NewNativeRangeRef(range)
+            .map_err(webapi_dom::range_binding::Exception)
+    }
+    fn LiveRange(&self, id: u64) -> Option<dom::DOMRangeHandle> {
+        self.bindings.NativeRange(id).map(|range| range.0.clone())
     }
 }

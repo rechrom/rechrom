@@ -33,23 +33,14 @@ pub mod range;
 pub mod range_binding;
 pub mod serialization;
 
-// Wave B2, prepared, not routed (feature `b2-prepared`, which build.rs
-// also reads to bind their interfaces): TreeWalker / NodeIterator /
-// NodeFilter, MutationObserver / MutationRecord, XMLSerializer /
-// DOMParser / DOMImplementation, Selection, StaticRange, ShadowRoot and
-// Element.attachShadow / shadowRoot. The dom_webidl.js classes still
-// answer script until the facade routes them (crates/webapi/README.md).
-#[cfg(feature = "b2-prepared")]
+// Wave B2: TreeWalker / NodeIterator / NodeFilter, MutationObserver /
+// MutationRecord, XMLSerializer / DOMParser / DOMImplementation, Selection,
+// StaticRange, ShadowRoot and Element.attachShadow / shadowRoot; non-node
+// objects live in the facade wrapper store (`wrappers`).
 pub mod dom_parsing;
-#[cfg(feature = "b2-prepared")]
 pub mod mutation_observer_binding;
-#[cfg(feature = "b2-prepared")]
 pub mod selection_binding;
-#[cfg(feature = "b2-prepared")]
 pub mod shadow_root_binding;
-#[cfg(feature = "b2-prepared")]
 pub mod static_range;
-#[cfg(feature = "b2-prepared")]
 pub mod traversal;
-#[cfg(feature = "b2-prepared")]
 pub mod wrappers;

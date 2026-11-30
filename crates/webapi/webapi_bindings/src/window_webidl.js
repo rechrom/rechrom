@@ -375,31 +375,9 @@ class Storage {
 globalThis.Storage = Storage;
 globalThis.localStorage = new Storage();
 globalThis.sessionStorage = new Storage();
-class Selection {
-  constructor(token) { if(token!==selectionToken)throw new TypeError('Illegal constructor'); }
-  _snapshot(){return scrollInvoke(document,'__selectionSnapshot');}
-  get anchorNode() { return this._snapshot()?.anchorNode || null; }
-  get focusNode() { return this._snapshot()?.focusNode || null; }
-  get anchorOffset() { return this._snapshot()?.anchorOffset || 0; }
-  get focusOffset() { return this._snapshot()?.focusOffset || 0; }
-  get isCollapsed() { return this._snapshot()?.collapsed ?? true; }
-  get rangeCount() { return this._snapshot() ? 1 : 0; }
-  get type() { return this.rangeCount === 0 ? 'None' : this.isCollapsed ? 'Caret' : 'Range'; }
-  addRange(range) { if (!(range instanceof Range)) throw new TypeError('Range required'); scrollInvoke(document,'__selectionAddRange',range); }
-  getRangeAt(index) { return scrollInvoke(document,'__selectionGetRangeAt',Number(index)); }
-  removeAllRanges() { scrollInvoke(document,'__selectionClear'); }
-  empty() { this.removeAllRanges(); }
-  collapse(node, offset = 0) { if(node==null){this.removeAllRanges();return;}if(!(node instanceof Node))throw new TypeError('Node required');scrollInvoke(document,'__selectionCollapse',node,Number(offset)); }
-  selectAllChildren(node) { if(!(node instanceof Node))throw new TypeError('Node required');scrollInvoke(document,'__selectionSelectAllChildren',node); }
-  containsNode() { return false; }
-  deleteFromDocument() { scrollInvoke(document,'__selectionDeleteFromDocument'); }
-  toString() { return scrollInvoke(document,'__selectionToString'); }
-}
-const selectionToken = {};
-const documentSelection = new Selection(selectionToken);
-Object.defineProperty(Selection.prototype,Symbol.toStringTag,{value:'Selection',configurable:true});
-globalThis.Selection = Selection;
-globalThis.getSelection = () => documentSelection;
+// Window::getSelection (window.idl, not bound): the document's one
+// generated Selection (webapi_dom selection.idl).
+globalThis.getSelection = function getSelection() { return scrollInvoke(document, '__selectionObject'); };
 
 // Source: Blink CustomElementRegistry / ScriptCustomElementDefinitionBuilder.
 // DOM owns definitions, element states and reaction queues. This realm retains

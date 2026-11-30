@@ -152,10 +152,9 @@ fn main() {
             host: &["constructor", "cloneRange"],
         },
     ];
-    // Wave B2, prepared, not routed (Cargo feature `b2-prepared`; see
-    // Cargo.toml). Without it the idl files are lowered for their
-    // registration entries only and the dom_webidl.js classes answer.
-    if std::env::var_os("CARGO_FEATURE_B2_PREPARED").is_some() {
+    // Wave B2: traversal, mutation observers, DOM parsing, Selection,
+    // StaticRange and ShadowRoot.
+    {
         for binding in &mut bindings {
             match binding.interface {
                 // element.idl attachShadow / shadowRoot (OpenShadowRoot).
@@ -207,11 +206,9 @@ fn main() {
                 native: &["constructor", "serializeToString"],
                 host: &[],
             },
-            Binding {
-                interface: "DOMParser",
-                native: &["constructor", "parseFromString"],
-                host: &[],
-            },
+            // DOMParser stays unbound: parseFromString needs a detached
+            // Document parse (Document::SetContentFromDOMParser) that the
+            // Page's HTML parser does not offer yet.
             Binding {
                 interface: "DOMImplementation",
                 native: &["createDocumentType", "createDocument", "createHTMLDocument", "hasFeature"],

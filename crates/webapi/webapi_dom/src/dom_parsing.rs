@@ -1,13 +1,13 @@
-//! XMLSerializer, DOMParser and DOMImplementation (idl/xml_serializer.idl,
-//! dom_parser.idl, dom_implementation.idl): Blink core/xml
-//! xml_serializer.cc, dom_parser.cc and core/dom dom_implementation.cc at
-//! 6c1d401fcca5.
+//! XMLSerializer and DOMImplementation (idl/xml_serializer.idl,
+//! dom_implementation.idl): Blink core/xml xml_serializer.cc and core/dom
+//! dom_implementation.cc at 6c1d401fcca5. DOMParser (idl/dom_parser.idl)
+//! is registered but not bound: parseFromString needs a detached Document
+//! parse the Page's HTML parser does not offer yet.
 //!
 //! Their native owners live in the facade's wrapper store. Creating a
 //! document or doctype is one `DOMMutation` the facade emits after its
 //! borrow is released (`operations::Run`), as Document's other factories
-//! are; parsing a string into a new document is the Page's HTML parser,
-//! reached through `DOMParserHost`.
+//! are.
 
 use std::rc::Rc;
 
@@ -56,46 +56,6 @@ impl XMLSerializerImpl for XMLSerializerBinding<'_> {
         let mut output = String::new();
         crate::serialization::SerializeNode(self.document, index, &mut output);
         Ok(DOMString::Text(output))
-    }
-}
-
-// ------------------------------------------------------------- DOMParser
-
-/// DOMParser (dom_parser.h): its window is the facade's.
-pub struct DOMParserOwner;
-
-/// The facade's half of DOMParser::parseFromString (dom_parser.cc).
-pub trait DOMParserHost {
-    /// TrustedTypesCheckForHTML(str, window, "DOMParser",
-    /// "parseFromString"): the compliant string of a (DOMString or
-    /// TrustedHTML) value, or the Trusted Types exception.
-    fn CompliantHTML(&mut self, value: &HostValue) -> IDLResult<String>;
-    /// DOMParser::ParseFromStringWithoutTrustedTypes: a new Document of
-    /// MIME type `mime` with the window's URL, declarative shadow roots
-    /// disallowed and IsDOMParserDocument set, whose content is `markup`
-    /// (Document::SetContentFromDOMParser); its wrapper.
-    fn ParseFromString(&mut self, markup: &str, mime: &str) -> IDLResult<HostObjectRef>;
-}
-
-/// One generated DOMParser member on wrapper `receiver` (0 for the
-/// constructor).
-pub struct DOMParserBinding<'a> {
-    pub store: &'a dyn DOMWrapperStore,
-    pub host: &'a mut dyn DOMParserHost,
-    pub receiver: u64,
-}
-
-impl DOMParserImpl for DOMParserBinding<'_> {
-    // cpp: dom_parser.cc DOMParser::DOMParser(ScriptState*).
-    fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
-        Ok(self.store.Wrap("DOMParser", Rc::new(DOMParserOwner)))
-    }
-
-    // cpp: dom_parser.cc DOMParser::parseFromString.
-    fn parseFromString(&mut self, markup: HostValue, r#type: SupportedType) -> IDLResult<HostObjectRef> {
-        NativeOf::<DOMParserOwner>(self.store, self.receiver)?;
-        let compliant = self.host.CompliantHTML(&markup)?;
-        self.host.ParseFromString(&compliant, r#type.AsStr())
     }
 }
 
@@ -306,10 +266,10 @@ impl DOMImplementationImpl for DOMImplementationBinding<'_> {
 
 /// Whether `interface` is one of this module's interfaces.
 pub fn IsDOMParsing(interface: &str) -> bool {
-    matches!(interface, "XMLSerializer" | "DOMParser" | "DOMImplementation")
+    matches!(interface, "XMLSerializer" | "DOMImplementation")
 }
 
-/// Dispatch one generated XMLSerializer / DOMParser / DOMImplementation
+/// Dispatch one generated XMLSerializer / DOMImplementation
 /// member on wrapper `receiver` (0 for a constructor). A
 /// DOMImplementation factory answers `DOMOperation::Mutate` for the facade
 /// to emit after releasing its document borrow.
@@ -317,7 +277,6 @@ pub fn IsDOMParsing(interface: &str) -> bool {
 pub fn DispatchDOMParsing(
     document: &Document,
     store: &dyn DOMWrapperStore,
-    parser: &mut dyn DOMParserHost,
     interface: &str,
     receiver: u64,
     operation: IDLOperation,
@@ -333,14 +292,6 @@ pub fn DispatchDOMParsing(
                 receiver,
             };
             done(DispatchXMLSerializer(&mut binding, operation, member, arguments))
-        }
-        "DOMParser" => {
-            let mut binding = DOMParserBinding {
-                store,
-                host: parser,
-                receiver,
-            };
-            done(DispatchDOMParser(&mut binding, operation, member, arguments))
         }
         "DOMImplementation" => {
             let owner = match NativeOf::<DOMImplementationOwner>(store, receiver) {

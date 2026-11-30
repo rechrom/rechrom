@@ -23,7 +23,9 @@ pub struct RangeBinding<'a> {
     pub(crate) ranges: &'a dyn Fn(u64) -> Option<DOMRangeHandle>,
 }
 
-pub(crate) fn Exception(error: DOMRangeError) -> IDLException {
+/// The DOMException of a range algorithm error (Range::CheckNodeWOffset and
+/// friends).
+pub fn Exception(error: DOMRangeError) -> IDLException {
     let error = dom::error::DOMException::from(error);
     let name = match error.kind {
         dom::error::DOMExceptionKind::InvalidArgument => match error.message {

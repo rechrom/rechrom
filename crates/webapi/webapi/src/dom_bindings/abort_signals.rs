@@ -219,6 +219,14 @@ impl AbortBindings {
                 | "DOMRect"
                 | "DOMRectList"
                 | "DOMTokenList"
+                | "TreeWalker"
+                | "NodeIterator"
+                | "MutationObserver"
+                | "MutationRecord"
+                | "XMLSerializer"
+                | "DOMImplementation"
+                | "StaticRange"
+                | "Selection"
         ) {
             self.classes
                 .borrow_mut()

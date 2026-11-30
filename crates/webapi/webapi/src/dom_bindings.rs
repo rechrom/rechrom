@@ -24,6 +24,7 @@ mod editor_commands;
 mod fetch_bindings;
 mod geometry_wrappers;
 mod token_lists;
+mod dom_objects;
 mod element_internals;
 mod host_graph;
 mod input_event;
@@ -163,6 +164,13 @@ pub struct DOMJavaScriptBindings {
     /// Each element's DOMTokenList per attribute ([SameObject] classList;
     /// Blink keeps it in the element's rare data).
     token_lists: RefCell<HashMap<(HostObjectId, &'static str), Rc<webapi_dom::dom_token_list::DOMTokenListNative>>>,
+    /// Each Document's DOMImplementation ([SameObject] implementation).
+    dom_implementations: RefCell<HashMap<HostObjectId, Rc<dyn std::any::Any>>>,
+    /// The document's DOMSelection ([SameObject] getSelection).
+    selection_object: Rc<dyn std::any::Any>,
+    /// The generated MutationObserver's delivery host; the observers owner
+    /// holds it weakly.
+    _mutation_observer_host: Rc<dyn webapi_dom::mutation_observers::ScriptMutationObserverHost>,
     task_attribution_tracker:
         Rc<std::cell::OnceCell<Rc<foundation::task_attribution::TaskAttributionTracker>>>,
     host_graph: Rc<DOMHostGraph>,
@@ -385,6 +393,11 @@ impl DOMJavaScriptBindings {
             }),
         );
         assert!(host_graph.abort_bindings.set(native_abort.clone()).is_ok());
+        let mutation_observer_host: Rc<dyn webapi_dom::mutation_observers::ScriptMutationObserverHost> =
+            Rc::new(dom_objects::MutationObserverScriptHost {
+                store: native_abort.clone(),
+            });
+        native_mutation_observers.BindScriptObserverHost(&mutation_observer_host);
         let form_validation_state = Rc::new(interaction::input_type::DefaultActionState::default());
         form_validation_state
             .SetValidationPatternEngine(crate::form_validation::CreateValidationPatternEngine());
@@ -431,6 +444,9 @@ impl DOMJavaScriptBindings {
             records,
             native_record_classes,
             token_lists: Default::default(),
+            dom_implementations: Default::default(),
+            selection_object: Rc::new(dom_objects::SelectionOwner),
+            _mutation_observer_host: mutation_observer_host,
             task_attribution_tracker: Default::default(),
             host_graph,
             next_collection_id,
@@ -877,12 +893,20 @@ impl DOMJavaScriptBindings {
             {
                 return result;
             }
+            // Attributes of the DOM area's other objects (`dom_objects`).
+            if let Some(result) = self.DispatchDOMObject(receiver, IDLOperation::Get, member, &[]) {
+                return result;
+            }
             return Self::type_error("host object no longer exists");
         }
         // Element.classList (generated host member): the element's one
         // DOMTokenList over `class`.
         if member == "classList" {
             return self.TokenListFor(receiver, "class");
+        }
+        // Document.implementation (generated host member).
+        if member == "implementation" && self.IsDocumentNode(receiver) {
+            return self.DocumentImplementation(receiver);
         }
         let owner = self.document.borrow();
         let document = owner.GetDocument();
@@ -1019,6 +1043,10 @@ impl DOMJavaScriptBindings {
         if let Some(result) =
             self.DispatchGeneratedTokenList(receiver, IDLOperation::Set, member, arguments)
         {
+            return result;
+        }
+        // TreeWalker.currentNode's setter (`dom_objects`).
+        if let Some(result) = self.DispatchDOMObject(receiver, IDLOperation::Set, member, arguments) {
             return result;
         }
         if self.services.IsEvent(receiver) {
@@ -1631,6 +1659,12 @@ impl DOMJavaScriptBindings {
             {
                 return result;
             }
+            // Operations of the DOM area's other objects (`dom_objects`).
+            if let Some(result) =
+                self.DispatchDOMObject(receiver, IDLOperation::Call, member, arguments)
+            {
+                return result;
+            }
             return Self::type_error("host object no longer exists");
         };
         // Operations of the generated WebIDL interfaces (webidl_codegen).
@@ -1645,6 +1679,14 @@ impl DOMJavaScriptBindings {
         if member == "createRange" && document.Node(index).Type() == DOMNodeType::kDocument {
             drop(owner);
             return self.CreateRange(receiver);
+        }
+        // Document::createTreeWalker / createNodeIterator (generated host
+        // members; `dom_objects`).
+        if matches!(member, "createTreeWalker" | "createNodeIterator")
+            && document.Node(index).Type() == DOMNodeType::kDocument
+        {
+            drop(owner);
+            return self.CreateTraversal(member, arguments);
         }
         // Node / Element / Document / ShadowRoot setters and methods live in
         // the DOM area; the mutation (if any) goes through the same emitter
@@ -2222,6 +2264,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         }
         // The Window's MediaQueryLists (webapi_window media_query_list.idl).
         if let Some(continuation) = self.PrepareMediaQueryListMember(call) {
+            return Some(continuation);
+        }
+        // TreeWalker / NodeIterator traversals run the NodeFilter.
+        if let Some(continuation) = self.PrepareTraversalMember(call) {
             return Some(continuation);
         }
         // Ordinary properties are resolved by the JavaScript engine. Do not
@@ -3252,6 +3298,9 @@ impl DOMJavaScriptBindings {
         }
         if interface == "CSSStyleSheet" {
             return self.ConstructCSSStyleSheet(rest);
+        }
+        if let Some(result) = self.ConstructDOMObject(interface, rest) {
+            return result;
         }
         let operation = {
             let owner = self.document.borrow();

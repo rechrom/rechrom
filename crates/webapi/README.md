@@ -763,28 +763,52 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   and `__navigationControllerRestore` members are gone. PopStateEvent.
   state's [CachedAttribute] is not cached by the binding (a script or
   History state keeps its identity; a deserialized one is new per read).
-- Wave B2 part 3 (dom, prepared, not routed): `webapi_dom/idl/` adds
-  Chromium's tree_walker, node_iterator, node_filter, mutation_observer
-  (+ _init), mutation_record, xml_serializer, dom_parser,
-  dom_implementation, selection, static_range (+ _init) and shadow_root
-  (+ _init) `.idl` files (headers name the adaptations). Without the
-  `webapi_dom` feature `b2-prepared` they only register (the facade's
-  brand checks ask `bindings::Implements`, which answers ShadowRoot);
-  with it build.rs binds them and compiles the natives: `traversal`
-  (TreeWalker / NodeIterator over the DOM-owned
-  `dom::DOMNodeIteratorHandle`, which Document::NodeWillBeRemoved moves;
-  the filter runs through `NodeFilterHost`), `mutation_observer_binding`
-  (over `DOMNativeMutationObservers`, which now delivers generated
-  observers natively through `ScriptMutationObserverHost`),
-  `dom_parsing` (XMLSerializer, DOMParser through `DOMParserHost`,
-  DOMImplementation with the DOM owner's new kCreateDocumentType /
-  kCreateXMLDocument mutations), `selection_binding` (over
-  `SelectionHost`), `static_range` and `shadow_root_binding` (ShadowRoot
-  and Element.attachShadow / shadowRoot on `NodeBinding`). Non-node
-  objects live in the facade's store through `wrappers::DOMWrapperStore`.
-  Routing turns the feature on, deletes the matching dom_webidl.js
-  classes (they would redeclare the generated ones in the bootstrap
-  scope) and the window_webidl.js Selection, and wires the hosts.
+- Wave B2 part 3 (dom, routed): `webapi_dom/idl/` adds Chromium's
+  tree_walker, node_iterator, node_filter, mutation_observer (+ _init),
+  mutation_record, xml_serializer, dom_parser, dom_implementation,
+  selection, static_range (+ _init) and shadow_root (+ _init) `.idl`
+  files (headers name the adaptations); build.rs binds all of them but
+  DOMParser. Natives: `traversal` (TreeWalker / NodeIterator over the
+  DOM-owned `dom::DOMNodeIteratorHandle`, which
+  Document::NodeWillBeRemoved moves; the filter runs through
+  `NodeFilterHost`), `mutation_observer_binding` (over
+  `DOMNativeMutationObservers`, which delivers generated observers
+  natively through `ScriptMutationObserverHost`), `dom_parsing`
+  (XMLSerializer, DOMImplementation with the DOM owner's
+  kCreateDocumentType / kCreateXMLDocument mutations),
+  `selection_binding` (over `SelectionHost`), `static_range` and
+  `shadow_root_binding` (ShadowRoot and Element.attachShadow /
+  shadowRoot on `NodeBinding`). Non-node objects live in the facade's
+  store through `wrappers::DOMWrapperStore`: the facade's
+  `dom_bindings/dom_objects` implements it over the Window's native
+  wrapper store, routes the generated getters / setters / operations /
+  constructors, Document.createTreeWalker / createNodeIterator /
+  implementation ([SameObject] per Document) and getSelection (the
+  document's one Selection; window.idl's getSelection stays a
+  window_webidl.js function over the `__selectionObject` host member),
+  runs TreeWalker / NodeIterator operations as a continuation whose
+  `NodeFilterHost` calls the filter in the current script invocation,
+  binds the MutationObserver delivery host (record wrappers, exception
+  report) and roots an observing MutationObserver's wrapper until
+  disconnect (Blink's registrations trace the observer). The Selection
+  host adapts the Page's `DOMSelectionHost` (`range_selection`). The
+  dom_webidl.js ShadowRoot / attachShadow / shadowRoot, StaticRange,
+  TreeWalker, XMLSerializer, MutationObserver / MutationRecord and
+  implementation blocks, the window_webidl.js Selection and the facade's
+  `__mutation*` / `__selection*` arms are gone; NodeFilter's constants
+  object stays script (the generator binds a callback interface only as an
+  argument type). DOMParser stays unbound: parseFromString needs a
+  detached Document parse (Document::SetContentFromDOMParser) that the
+  Page's HTML parser does not offer. Behaviour changes (Blink-correct):
+  NodeIterator, Selection's full DomSelection surface (extend,
+  setBaseAndExtent, containsNode, collapseToStart / End, direction, ...),
+  DOMImplementation.createDocumentType / createDocument / hasFeature,
+  attachShadow's host-name and already-attached checks, MutationObserver
+  option validation messages, TreeWalker / NodeIterator filter recursion
+  (InvalidStateError) and whatToShow over the native node type; the
+  TreeWalker / NodeIterator `filter` attribute returns the callback
+  function the generated conversion made (a callback interface object
+  reads back as its acceptNode wrapper).
 - The facade routes the canvas and WebGL generated bindings (routed in
   phase B): `lib.rs` `DOMBootstrapSource` installs
   `webapi_canvas::bindings::BOOTSTRAP_SOURCE` at dom_webidl.js's

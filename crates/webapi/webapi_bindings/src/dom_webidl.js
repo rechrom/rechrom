@@ -239,10 +239,6 @@ Object.defineProperty(Document.prototype, 'fonts', {configurable:true, enumerabl
   }
   return fonts;
 }});
-class ShadowRoot extends DocumentFragment {
-  get referenceTarget() { return invoke(this,'__shadowReferenceTargetGet'); }
-  set referenceTarget(value) { invoke(this,'__shadowReferenceTargetSet',value == null ? null : String(value)); }
-}
 function internalsInvoke(target,member,...args){const result=invoke(target,member,...args);popupMethodResult(result);return result;}
 class ElementInternals {
   constructor() { throw new TypeError('Illegal constructor'); }
@@ -286,7 +282,7 @@ class ElementInternals {
     if(!states){states=Object.create(CustomStateSet.prototype);customStateTargets.set(states,internalsTarget(this));internalsStates.set(this,states);}
     return states;
   }
-  get shadowRoot() {return shadowRoots.get(internalsTarget(this))||null;}
+  get shadowRoot() {return invoke(internalsTarget(this),'__shadowRootForInternals');}
 }
 const internalsTargets=new WeakMap(),internalsStates=new WeakMap(),customStateTargets=new WeakMap();
 const customStateIterators=new WeakMap();
@@ -723,20 +719,7 @@ globalThis.__domUpgradeCustomElement=function(element,constructor){
   } finally { customElementConstructionStack.pop(); }
   return element;
 };
-const shadowRoots=new WeakMap(), elementInternals=new WeakMap();
-Element.prototype.attachShadow=function(init={}) {
-  if(shadowRoots.has(this))throw new DOMException('Shadow root already attached','NotSupportedError');
-  const mode=String(init.mode||'');
-  if(mode!=='open'&&mode!=='closed')throw new TypeError('Shadow root mode must be open or closed');
-  const slotAssignment=init.slotAssignment===undefined?'named':String(init.slotAssignment);
-  if(slotAssignment!=='named'&&slotAssignment!=='manual')throw new TypeError('Shadow root slot assignment must be named or manual');
-  const rawReferenceTarget=init.referenceTarget;
-  const referenceTarget=rawReferenceTarget == null ? null : String(rawReferenceTarget);
-  const root=invoke(this,'attachShadow',mode,slotAssignment,!!init.delegatesFocus,referenceTarget);
-  Object.setPrototypeOf(root,ShadowRoot.prototype);
-  Object.defineProperties(root,{host:{value:this},mode:{value:mode},delegatesFocus:{value:!!init.delegatesFocus},slotAssignment:{value:slotAssignment}});
-  shadowRoots.set(this,root); return root;
-};
+const elementInternals=new WeakMap();
 function popupMethodResult(result){if(result&&result.exceptionName)throw new DOMException(result.message,result.exceptionName);}
 HTMLElement.prototype.showPopover=function(options={}){const source=options?.source??null;if(source!==null&&!hasInterface(source,'Element'))throw new TypeError('source requires an Element');popupMethodResult(invoke(this,'showPopover',source));};
 HTMLElement.prototype.hidePopover=function(){popupMethodResult(invoke(this,'hidePopover'));};
@@ -761,7 +744,6 @@ Document.prototype.exitFullscreen=function() {
     return Promise.reject(error);
   }
 };
-Object.defineProperty(Element.prototype,'shadowRoot',{get(){const root=shadowRoots.get(this);return root?.mode==='open'?root:null;}});
 HTMLElement.prototype.attachInternals=function() {
   requireInterface(this,'HTMLElement');internalsInvoke(this,'__internalsAttach');
   const internals=Object.create(ElementInternals.prototype);
@@ -855,38 +837,14 @@ Range.prototype.createContextualFragment = function createContextualFragment(mar
   while(container.firstChild)fragment.appendChild(container.firstChild);
   return fragment;
 };
-// InputEvent snapshots retain their actual DOM node wrappers in this realm.
-// Each getTargetRanges call creates new StaticRanges from the native live
-// Range owners; an already returned StaticRange never follows later mutation.
-const staticRangeStates = new WeakMap();
-class StaticRange {
-  constructor(init) {
-    if (init == null) throw new TypeError('StaticRange initializer required');
-    const startContainer = init.startContainer;
-    if (init.startOffset === undefined) throw new TypeError('startOffset is required');
-    const startOffset = (+init.startOffset) >>> 0;
-    const endContainer = init.endContainer;
-    if (init.endOffset === undefined) throw new TypeError('endOffset is required');
-    const endOffset = (+init.endOffset) >>> 0;
-    if (!(startContainer instanceof Node) || !(endContainer instanceof Node))
-      throw new TypeError('StaticRange boundaries require Nodes');
-    if ([startContainer, endContainer].some(node => node.nodeType === 2 || node.nodeType === 10))
-      throw new DOMException('Invalid StaticRange container', 'InvalidNodeTypeError');
-    staticRangeStates.set(this, {startContainer, startOffset, endContainer, endOffset});
-  }
-  get startContainer() { return staticRangeState(this).startContainer; }
-  get startOffset() { return staticRangeState(this).startOffset; }
-  get endContainer() { return staticRangeState(this).endContainer; }
-  get endOffset() { return staticRangeState(this).endOffset; }
-  get collapsed() { const s=staticRangeState(this);return s.startContainer===s.endContainer && s.startOffset===s.endOffset; }
+// InputEventInit.targetRanges: the generated StaticRange's boundaries,
+// read through the native getters.
+function staticRangeBoundaries(range) {
+  requireInterface(range, 'StaticRange');
+  const get = (prototype, name) => Reflect.apply(Object.getOwnPropertyDescriptor(prototype, name).get, range, []);
+  return [get(NodeRange.prototype, 'startContainer'), get(AbstractRange.prototype, 'startOffset'),
+          get(NodeRange.prototype, 'endContainer'), get(AbstractRange.prototype, 'endOffset')];
 }
-function staticRangeState(range) {
-  const state=staticRangeStates.get(range);
-  if (!state) throw new TypeError('Illegal StaticRange invocation');
-  return state;
-}
-Object.defineProperty(StaticRange.prototype, Symbol.toStringTag, {value:'StaticRange', configurable:true});
-globalThis.StaticRange=StaticRange;
 class InputDeviceCapabilities {
   constructor(options = {}) {
     return invoke(globalThis,'__inputDataTransferCapabilitiesCreate',!!options?.firesTouchEvents);
@@ -989,10 +947,7 @@ class InputEvent extends UIEvent {
     const inputType=inputTypeValue===undefined?'':String(inputTypeValue);
     const isComposing=!!options.isComposing;
     const ranges=[];
-    for (const range of options.targetRanges ?? []) {
-      const s=staticRangeState(range);
-      ranges.push(s.startContainer,s.startOffset,s.endContainer,s.endOffset);
-    }
+    for (const range of options.targetRanges ?? []) ranges.push(...staticRangeBoundaries(range));
     return invoke(globalThis,'__inputEventCreate',type,bubbles,cancelable,composed,nativeView,detail,sourceCapabilities,inputType,data,dataTransfer,isComposing,...ranges);
   }
   get view() { return invoke(this,'__inputEventAttribute','view'); }
@@ -1014,80 +969,9 @@ const NodeFilter=Object.freeze({
   SHOW_PROCESSING_INSTRUCTION:64,SHOW_COMMENT:128,SHOW_DOCUMENT:256,
   SHOW_DOCUMENT_TYPE:512,SHOW_DOCUMENT_FRAGMENT:1024,SHOW_NOTATION:2048
 });
-// cpp: NodeIteratorBase::AcceptNode. Use the native node type and its bit,
-// without allocating a table or observing a shadowed JavaScript nodeType.
-const nativeNodeType = Function.prototype.call.bind(Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType').get);
-const nodeTypeMask=node=>1 << (nativeNodeType(node) - 1);
-class TreeWalker {
-  constructor(root,whatToShow=NodeFilter.SHOW_ALL,filter=null) {
-    if(!(root instanceof Node))throw new TypeError('TreeWalker root must be a Node');
-    this.root=root;this.whatToShow=Number(whatToShow)>>>0;this.filter=filter;this.currentNode=root;
-  }
-  _decision(node) {
-    if(!(this.whatToShow&nodeTypeMask(node)))return NodeFilter.FILTER_SKIP;
-    if(this.filter==null)return NodeFilter.FILTER_ACCEPT;
-    const result=typeof this.filter==='function'?this.filter(node):this.filter.acceptNode(node);
-    const decision=Number(result);
-    if(decision!==1&&decision!==2&&decision!==3)throw new TypeError('Invalid NodeFilter result');
-    return decision;
-  }
-  _firstVisibleWithin(parent) {
-    for(let child=parent.firstChild;child;child=child.nextSibling) {
-      const decision=this._decision(child);
-      if(decision===NodeFilter.FILTER_ACCEPT)return child;
-      if(decision===NodeFilter.FILTER_SKIP) {const nested=this._firstVisibleWithin(child);if(nested)return nested;}
-    }
-    return null;
-  }
-  firstChild() {
-    const result=this._firstVisibleWithin(this.currentNode);
-    if(result)this.currentNode=result;
-    return result;
-  }
-  nextSibling() {
-    const original=this.currentNode;
-    for(let sibling=original.nextSibling;sibling;sibling=sibling.nextSibling) {
-      const decision=this._decision(sibling);
-      if(decision===NodeFilter.FILTER_ACCEPT){this.currentNode=sibling;return sibling;}
-      if(decision===NodeFilter.FILTER_SKIP) {const nested=this._firstVisibleWithin(sibling);if(nested){this.currentNode=nested;return nested;}}
-    }
-    return null;
-  }
-  parentNode() {
-    for(let parent=this.currentNode.parentNode;parent;parent=parent.parentNode) {
-      if(parent===this.root) {
-        if(this._decision(parent)===NodeFilter.FILTER_ACCEPT){this.currentNode=parent;return parent;}
-        return null;
-      }
-      if(this._decision(parent)===NodeFilter.FILTER_ACCEPT){this.currentNode=parent;return parent;}
-    }
-    return null;
-  }
-  nextNode() {
-    const original=this.currentNode;
-    const descendant=this._firstVisibleWithin(original);
-    if(descendant){this.currentNode=descendant;return descendant;}
-    for(let node=original;node&&node!==this.root;node=node.parentNode) {
-      for(let sibling=node.nextSibling;sibling;sibling=sibling.nextSibling) {
-        const decision=this._decision(sibling);
-        if(decision===NodeFilter.FILTER_ACCEPT){this.currentNode=sibling;return sibling;}
-        if(decision===NodeFilter.FILTER_SKIP) {const nested=this._firstVisibleWithin(sibling);if(nested){this.currentNode=nested;return nested;}}
-      }
-    }
-    return null;
-  }
-}
-Object.defineProperty(TreeWalker.prototype,Symbol.toStringTag,{value:'TreeWalker',configurable:true});
-Object.assign(globalThis,{NodeFilter,TreeWalker});
-Document.prototype.createTreeWalker=function(root,whatToShow=NodeFilter.SHOW_ALL,filter=null){return new TreeWalker(root,whatToShow,filter);};
-class XMLSerializer {
-  serializeToString(node) {
-    if(!(node instanceof Node))throw new TypeError('XMLSerializer requires a Node');
-    return invoke(node,'serializeNode');
-  }
-}
-Object.defineProperty(XMLSerializer.prototype,Symbol.toStringTag,{value:'XMLSerializer',configurable:true});
-globalThis.XMLSerializer=XMLSerializer;
+// node_filter.idl is a callback interface with constants; the generator
+// binds it only as an argument type, so its interface object stays here.
+Object.defineProperty(globalThis,'NodeFilter',{value:NodeFilter,writable:true,configurable:true});
 Object.defineProperty(Element.prototype,'attributes',{get(){
   const raw=invoke(this,'attributeList'),result=[];
   for(let i=0;i<raw.length;i++){
@@ -1225,67 +1109,6 @@ Object.defineProperty(HTMLIFrameElement.prototype, 'sandbox', {configurable:true
   get() { return invoke(this, '__domTokenListSandbox'); },
   set(value) { Reflect.set(invoke(this, '__domTokenListSandbox'), 'value', value); }
 });
-const observers = new Set(), observerIds = new WeakMap(), observerDocuments = new WeakMap(), mutationRecordLists = new WeakMap();
-function observerId(observer) {
-  const id=observerIds.get(observer);
-  if(id===undefined)throw new TypeError('Illegal invocation');
-  return id;
-}
-class MutationRecord {
-  constructor(values) {
-    const {addedNodes,removedNodes,...attributes}=values;
-    Object.assign(this,attributes);
-    mutationRecordLists.set(this,{addedNodes,removedNodes});
-  }
-}
-// RecordWithEmptyNodeLists allocates each stable empty list only when read.
-for(const name of ['addedNodes','removedNodes'])Object.defineProperty(MutationRecord.prototype,name,{
-  configurable:true,enumerable:true,get(){
-    const lists=mutationRecordLists.get(this);
-    if(!lists)throw new TypeError('Illegal invocation');
-    return lists[name]??=invoke(document,'__mutationEmptyNodeList');
-  }
-});
-class MutationObserver {
-  constructor(callback){
-    if(typeof callback!=='function')throw new TypeError('MutationObserver callback required');
-    this._callback=callback;this._targets=new Set();
-    observerIds.set(this,invoke(document,'__mutationObserverId'));
-    observerDocuments.set(this,document);
-  }
-  observe(target,options={}) {
-    const id=observerId(this);
-    if(!(target instanceof Node))throw new TypeError('MutationObserver target must be a Node');
-    const o={...options};
-    if(o.attributes===undefined && (o.attributeOldValue!==undefined || o.attributeFilter!==undefined))o.attributes=true;
-    if(o.characterData===undefined && o.characterDataOldValue!==undefined)o.characterData=true;
-    if(!(o.childList||o.attributes||o.characterData) || (!o.attributes&&(o.attributeOldValue||o.attributeFilter)) || (!o.characterData&&o.characterDataOldValue))throw new TypeError('Invalid mutation observer options');
-    const filter=o.attributeFilter===undefined?null:Array.from(o.attributeFilter,String);
-    invoke(observerDocuments.get(this),'__mutationObserve',id,target,!!o.childList,!!o.attributes,!!o.characterData,
-      !!o.subtree,!!o.attributeOldValue,!!o.characterDataOldValue,filter!==null,...(filter||[]));
-    this._targets.add(target);observers.add(this);
-  }
-  disconnect(){
-    invoke(observerDocuments.get(this),'__mutationDisconnect',observerId(this));
-    this._targets.clear();observers.delete(this);
-  }
-  takeRecords(){return Array.from(invoke(observerDocuments.get(this),'__mutationTakeRecords',observerId(this)),values=>new MutationRecord(values));}
-}
-Object.assign(globalThis,{MutationObserver,MutationRecord});
-wrap('__deliverMutationObserver',(id,sourceDocument)=>{
-  for(const observer of observers){
-    if(observerId(observer)!==id)continue;
-    const records=observer.takeRecords();
-    if(records.length)try{observer._callback(records,observer);}catch(error){invoke(sourceDocument,'__ceReportException',error);}
-    break;
-  }
-});
-const implementations = new WeakMap();
-Object.defineProperty(Document.prototype,'implementation',{get(){
-  if(!implementations.has(this)) {const document=this;implementations.set(this,{
-    createHTMLDocument(title) {return arguments.length ? invoke(document,'createHTMLDocument',String(title)) : invoke(document,'createHTMLDocument');}
-  });}return implementations.get(this);
-}});
 // Window::getComputedStyle (local_dom_window.cc): the element's
 // CSSComputedStyleDeclaration, a native wrapper with the named-property
 // interceptor.

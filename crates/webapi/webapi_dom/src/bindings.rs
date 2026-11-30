@@ -35,7 +35,7 @@ pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
         "ProcessingInstruction" => node.Type() == DOMNodeType::kProcessingInstruction,
         "DocumentFragment" => node.Type() == DOMNodeType::kDocumentFragment,
         // shadow_root.idl is registered (the facade's brand checks ask this
-        // area); its members dispatch only with `b2-prepared`.
+        // area).
         "ShadowRoot" => document.ShadowHost(index).is_some(),
         "Document" => node.Type() == DOMNodeType::kDocument,
         _ => false,
@@ -93,7 +93,6 @@ pub fn Dispatch(
         }
         "DocumentFragment" => DispatchDocumentFragment(&mut binding, operation, member, arguments),
         "Document" => DispatchDocument(&mut binding, operation, member, arguments),
-        #[cfg(feature = "b2-prepared")]
         "ShadowRoot" => DispatchShadowRoot(&mut binding, operation, member, arguments),
         _ => None,
     };

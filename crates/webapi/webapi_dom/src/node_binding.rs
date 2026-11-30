@@ -1020,14 +1020,12 @@ impl ElementImpl for NodeBinding<'_> {
         Ok(self.Sibling(false, true))
     }
 
-    // Wave B2 (prepared): element.cc Element::attachShadow /
+    // Wave B2: element.cc Element::attachShadow /
     // OpenShadowRoot (`shadow_root_binding`).
-    #[cfg(feature = "b2-prepared")]
     fn attachShadow(&mut self, init: ShadowRootInit) -> IDLResult<HostObjectRef> {
         self.AttachShadow(init)
     }
 
-    #[cfg(feature = "b2-prepared")]
     fn OpenShadowRoot(&self) -> IDLResult<Option<HostObjectRef>> {
         Ok(self.OpenShadowRootOf())
     }
