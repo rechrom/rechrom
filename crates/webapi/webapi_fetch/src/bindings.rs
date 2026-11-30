@@ -19,8 +19,12 @@ use javascript::javascript_runtime::{
 use webapi_bindings::idl::{IDLInterfaceEntry, IDLOperation};
 
 use crate::abort_signal::AbortBinding;
+use crate::doors::{XMLHttpRequestEventDispatcher, XMLHttpRequestLoaderHost};
+use crate::navigation::{NavigationBinding, NavigationState};
 use crate::trusted_types::{TrustedTypesBinding, TrustedTypesState};
 use crate::wrapper_store::FetchBindingsHost;
+use crate::xml_http_request::XMLHttpRequestBinding;
+use interaction::dispatch::bindings::script_invocation::ScriptInvocation;
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
@@ -43,9 +47,136 @@ pub fn ReceiverInterface(store: &dyn FetchBindingsHost, receiver: HostObjectId) 
 }
 
 /// Whether wrapper `receiver` implements this area's interface
-/// `interface` (no interface of this area derives from another).
+/// `interface`: its native object's interface or one it inherits within
+/// this area (XMLHttpRequest and XMLHttpRequestUpload derive
+/// XMLHttpRequestEventTarget; the EventTarget and Event parents belong to
+/// the events area).
 pub fn Implements(store: &dyn FetchBindingsHost, interface: &str, receiver: HostObjectId) -> bool {
-    ReceiverInterface(store, receiver) == Some(interface)
+    let mut current = ReceiverInterface(store, receiver);
+    while let Some(name) = current {
+        if name == interface {
+            return true;
+        }
+        current = Interface(name)
+            .and_then(|entry| entry.inherits)
+            .and_then(|parent| Interface(parent).map(|entry| entry.name));
+    }
+    false
+}
+
+/// The Navigation API interfaces (`navigation::NavigationBinding`).
+pub fn IsNavigation(interface: &str) -> bool {
+    matches!(
+        interface,
+        "Navigation"
+            | "NavigationHistoryEntry"
+            | "NavigationDestination"
+            | "NavigationTransition"
+            | "NavigationActivation"
+            | "NavigationPrecommitController"
+            | "NavigateEvent"
+    )
+}
+
+/// The XMLHttpRequest interfaces (`xml_http_request::XMLHttpRequestBinding`;
+/// XMLHttpRequestEventTarget and XMLHttpRequestUpload bind no native
+/// member).
+pub fn IsXMLHttpRequest(interface: &str) -> bool {
+    matches!(
+        interface,
+        "XMLHttpRequest" | "XMLHttpRequestEventTarget" | "XMLHttpRequestUpload"
+    )
+}
+
+/// Dispatch `member` of a Navigation API interface on wrapper `receiver`
+/// in the current script invocation `invocation`. A host member
+/// (NavigateEvent's constructor, formData, sourceElement) is answered by
+/// `NavigationState::InvokeHost`. `None` when the interface binds no such
+/// member for `operation`.
+#[allow(clippy::too_many_arguments)]
+pub fn DispatchNavigation(
+    state: &NavigationState,
+    store: &dyn FetchBindingsHost,
+    invocation: &dyn ScriptInvocation,
+    interface: &str,
+    receiver: HostObjectId,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    use crate::idl;
+    let host_member = match operation {
+        IDLOperation::Construct => Some("constructor"),
+        IDLOperation::Get if matches!(member, "formData" | "sourceElement") => Some(member),
+        _ => None,
+    };
+    if let Some(host_member) = host_member {
+        return state.InvokeHost(store, invocation, interface, receiver, host_member, arguments);
+    }
+    let mut binding = NavigationBinding {
+        state,
+        store,
+        invocation,
+        receiver,
+    };
+    let result = match interface {
+        "Navigation" => idl::DispatchNavigation(&mut binding, operation, member, arguments),
+        "NavigationHistoryEntry" => {
+            idl::DispatchNavigationHistoryEntry(&mut binding, operation, member, arguments)
+        }
+        "NavigationDestination" => {
+            idl::DispatchNavigationDestination(&mut binding, operation, member, arguments)
+        }
+        "NavigationTransition" => {
+            idl::DispatchNavigationTransition(&mut binding, operation, member, arguments)
+        }
+        "NavigationActivation" => {
+            idl::DispatchNavigationActivation(&mut binding, operation, member, arguments)
+        }
+        "NavigationPrecommitController" => {
+            idl::DispatchNavigationPrecommitController(&mut binding, operation, member, arguments)
+        }
+        "NavigateEvent" => idl::DispatchNavigateEvent(&mut binding, operation, member, arguments),
+        _ => None,
+    };
+    // The projection traces the receiver after every member (its retained
+    // script values: state, info, handlers).
+    if let Some(object) = store.ScriptObject(receiver) {
+        store.Trace(object);
+    }
+    result
+}
+
+/// Dispatch `member` of XMLHttpRequest on wrapper `receiver` (0 for the
+/// constructor). Listeners run inside open(), send() and abort() through
+/// `events`; the caller holds no borrow its listeners could reenter.
+/// `response` is a host member: the facade answers it from
+/// `XMLHttpRequest::ResponseValue`. `None` when XMLHttpRequest binds no
+/// such member for `operation`.
+#[allow(clippy::too_many_arguments)]
+pub fn DispatchXMLHttpRequest(
+    store: &dyn FetchBindingsHost,
+    loader: &dyn XMLHttpRequestLoaderHost,
+    events: &dyn XMLHttpRequestEventDispatcher,
+    document_url: &str,
+    interface: &str,
+    receiver: HostObjectId,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    use crate::idl;
+    let mut binding = XMLHttpRequestBinding {
+        store,
+        loader,
+        events,
+        document_url,
+        receiver,
+    };
+    match interface {
+        "XMLHttpRequest" => idl::DispatchXMLHttpRequest(&mut binding, operation, member, arguments),
+        _ => None,
+    }
 }
 
 /// Dispatch `member` of AbortController / AbortSignal on wrapper

@@ -1,0 +1,14 @@
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/navigation_api/navigation_transition.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// Rechrom: `from` is spelled nullable, as NavigationTransition::From of the
+// native owner (interaction navigation_transition.rs) returns None before a
+// current entry exists.
+[Exposed=Window]
+interface NavigationTransition {
+  readonly attribute NavigationType navigationType;
+  readonly attribute NavigationHistoryEntry? from;
+  readonly attribute NavigationDestination to;
+  [CallWith=ScriptState] readonly attribute Promise<undefined> committed;
+  [CallWith=ScriptState] readonly attribute Promise<undefined> finished;
+};

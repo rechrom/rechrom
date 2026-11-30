@@ -12,8 +12,17 @@
 // getTypeMapping) have no native yet.
 //
 // Still hand-written in the Window bootstrap: Headers / Request / Response
-// / fetch() (headers.idl needs record and iterable support), XMLHttpRequest
-// (its event target and upload subset), the Navigation API and History.
+// / fetch() (headers.idl needs record and iterable support).
+//
+// Prepared, not routed (the window_webidl.js classes still replace the
+// generated interface objects, and the facade does not dispatch these
+// receivers yet): XMLHttpRequest (`xml_http_request::XMLHttpRequestBinding`;
+// `response` is a host member, the EventHandler attributes, responseXML and
+// the runtime-disabled setPrivateToken / setAttributionReporting are not
+// bound) with its XMLHttpRequestEventTarget / XMLHttpRequestUpload interface
+// objects, and the Navigation API (`navigation::NavigationBinding`; the
+// NavigateEvent constructor, formData and sourceElement are host members,
+// deferPageSwap and the EventHandler attributes are not bound).
 use webidl_codegen::Binding;
 
 fn main() {
@@ -55,6 +64,69 @@ fn main() {
                 "defaultPolicy",
             ],
             host: &[],
+        },
+        Binding {
+            interface: "XMLHttpRequestEventTarget",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "XMLHttpRequest",
+            native: &[
+                "constructor", "readyState", "open", "setRequestHeader", "timeout",
+                "withCredentials", "upload", "send", "abort", "responseURL", "status",
+                "statusText", "getResponseHeader", "getAllResponseHeaders", "overrideMimeType",
+                "responseType", "responseText",
+            ],
+            host: &["response"],
+        },
+        Binding {
+            interface: "XMLHttpRequestUpload",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "Navigation",
+            native: &[
+                "currentEntry", "entries", "updateCurrentEntry", "transition", "activation",
+                "canGoBack", "canGoForward", "navigate", "reload", "traverseTo", "back",
+                "forward",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "NavigationHistoryEntry",
+            native: &["key", "id", "url", "index", "sameDocument", "getState"],
+            host: &[],
+        },
+        Binding {
+            interface: "NavigationDestination",
+            native: &["key", "id", "url", "index", "sameDocument", "getState"],
+            host: &[],
+        },
+        Binding {
+            interface: "NavigationTransition",
+            native: &["navigationType", "from", "to", "committed", "finished"],
+            host: &[],
+        },
+        Binding {
+            interface: "NavigationActivation",
+            native: &["entry", "from", "navigationType"],
+            host: &[],
+        },
+        Binding {
+            interface: "NavigationPrecommitController",
+            native: &["redirect", "addHandler"],
+            host: &[],
+        },
+        Binding {
+            interface: "NavigateEvent",
+            native: &[
+                "navigationType", "destination", "canIntercept", "userInitiated", "hashChange",
+                "signal", "downloadRequest", "info", "hasUAVisualTransition", "intercept",
+                "scroll",
+            ],
+            host: &["constructor", "formData", "sourceElement"],
         },
     ]);
 }

@@ -33,6 +33,9 @@ use std::{
     rc::{Rc, Weak},
 };
 
+mod binding;
+pub use binding::NavigationBinding;
+
 struct Handler {
     callback: Value,
     task_state: RefCell<Option<Rc<dyn Any>>>,

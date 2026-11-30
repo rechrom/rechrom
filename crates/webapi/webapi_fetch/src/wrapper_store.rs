@@ -45,6 +45,13 @@ pub trait NativeEventWrappers {
     fn BoundEvent(&self, id: u64) -> Option<EventRef>;
     /// The wrapper id of the first native EventTarget `matches` selects.
     fn FindEventTarget(&self, matches: &mut dyn FnMut(&Rc<EventTarget>) -> bool) -> Option<u64>;
+    /// A new EventTarget for the native object bound at the allocated
+    /// wrapper `id` (its listener records live in the facade's host graph,
+    /// as `new EventTarget()`'s generic target does): XMLHttpRequest and
+    /// XMLHttpRequestUpload. `None` until the facade provides it.
+    fn CreateEventTarget(&self, _id: u64) -> Option<Rc<EventTarget>> {
+        None
+    }
 }
 
 /// The Window ExecutionContext facts the fetch area reads.
