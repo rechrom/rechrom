@@ -84,5 +84,17 @@ fn main() {
             native: &["constructor", "requestClose", "close", "destroy"],
             host: &[],
         },
+        // Wave B2, prepared (`custom_element_registry`, core/html/custom over
+        // dom's definitions and the realm's CustomElementScriptRegistry).
+        // window_webidl.js's CustomElementRegistry class and its
+        // `customElements` instance still answer script.
+        Binding {
+            interface: "CustomElementRegistry",
+            native: &[
+                "constructor", "define", "get", "getName", "whenDefined", "upgrade",
+                "initialize",
+            ],
+            host: &[],
+        },
     ]);
 }

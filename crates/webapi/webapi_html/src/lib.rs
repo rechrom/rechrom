@@ -25,6 +25,7 @@
 
 pub mod bindings;
 pub mod close_watcher;
+pub mod custom_element_registry;
 pub mod details_element;
 pub mod dialog;
 pub mod dialog_element;
