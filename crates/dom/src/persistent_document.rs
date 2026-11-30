@@ -8638,6 +8638,14 @@ impl PersistentDocument {
         }
     }
 
+    // cpp: html_select_element.cc:887-889 setSelectedIndex:
+    // SelectOption(item(index), kDeselectOtherOptionsFlag |
+    // kMakeOptionDirtyFlag). The bindings resolve item(index); `None`
+    // deselects every option.
+    pub fn SelectOptionForBinding(&mut self, select: usize, option: Option<usize>) {
+        self.SelectOptionInternal(select, option, true, true, DOMAutofillState::kNotFilled);
+    }
+
     // cpp: html_select_element.cc:1050-1111.
     fn SelectOptionInternal(
         &mut self,

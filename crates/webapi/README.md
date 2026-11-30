@@ -238,7 +238,19 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   wrapper store with its File wrappers and FormData / FormDataEvent
   construction, ElementInternals, the DOMException mapping of dialog /
   popover failures and the InputEvent DataTransfer projection (Blink
-  core/clipboard, not core/html).
+  core/clipboard, not core/html). Wave B1 (prepared, not yet routed by the
+  facade): `idl/` holds Chromium's html_input_element, html_option_element,
+  html_select_element, html_dialog_element, html_details_element and
+  html_image_element `.idl` files (each header names its webidl_codegen
+  adaptations); `bindings::HTMLElementBinding` implements their generated
+  traits (`input_element`, `option_element`, `select_element`,
+  `dialog_element`, `details_element`, `image_element`) and
+  `bindings::Dispatch` returns an `HTMLOperation` (a result, a
+  `DOMMutation` to emit, a deferred validity call or a checkValidity /
+  reportValidity door continuation), `None` for members still on the
+  hand-written path. HTMLSelectElement.selectedIndex's setter is the DOM
+  owner's `kSelectOption` mutation (SelectOption with the deselect-others
+  and make-dirty flags).
 - `webapi_css` (wave R2): Blink core/css native implementations, on the
   existing glue. It holds CSSComputedStyleDeclaration's property
   serialization for getComputedStyle (`computed_style`), the inline
