@@ -36,6 +36,8 @@ crates/webapi/
   webapi_html/            HTML element interfaces, forms, form validation
                           (exists)
   webapi_css/             CSSOM, computed style, media queries
+  webapi_css/             CSSOM, computed style, style sheets, SelectorQuery,
+                          FontFaceSet  (exists)
   webapi_window/          Window, Location, History, timers, rAF, performance
                           (exists)
   webapi_fetch/           fetch, XMLHttpRequest, AbortSignal, Navigation API,
@@ -191,6 +193,30 @@ crates/webapi/
   construction, ElementInternals, the DOMException mapping of dialog /
   popover failures and the InputEvent DataTransfer projection (Blink
   core/clipboard, not core/html).
+- `webapi_css` (wave R2): Blink core/css native implementations, on the
+  existing glue. It holds CSSComputedStyleDeclaration's property
+  serialization for getComputedStyle (`computed_style`), the inline
+  CSSStyleDeclaration (`css_style_declaration`: CssPropertyInfo /
+  ParseCSSPropertyID, the V8 named/indexed interceptor resolution,
+  getPropertyValue and SetPropertyInternal, which returns the
+  InlineStyleChanged `DOMMutation` for the facade to emit),
+  CSSStyleSheet / CSSRuleList / document.styleSheets / adoptedStyleSheets
+  (`style_sheet`), CSS.supports (`css_namespace`), FontFaceSet status
+  (`font_face_set`), SelectorQuery for querySelector / querySelectorAll /
+  matches / closest (`selector_query`) and the CSS declaration parse of a
+  sampled Web Animations effect (`animation_sample`; the Animation /
+  KeyframeEffect bindings stay bootstrap script in `webapi_bindings`).
+  Its Page callbacks are the doors in `doors` (UpdateStyleForNode and
+  ReadUsedMetric, the same callback types as `webapi_dom`'s, plus
+  InvalidateStyle, EmitStyleSheet, SampleAnimation, ReadFontLoading),
+  which `DOMBindingsHost` carries. It depends on `webapi_bindings`,
+  `javascript`, `dom`, `cssom`, `style`, `css_parser` and value roots.
+  The facade keeps the host-call dispatch, the per-Document
+  `PersistentSelectorService` owner and the static NodeList wrapper of
+  querySelectorAll, the selector-query snapshot collection kind, the
+  CSSStyleDeclaration wrapper creation (`__cssStyleDeclarationCreate`) and
+  the CSSOM world value, and the DOM mutation emitter. matchMedia /
+  MediaQueryList stays in `webapi_window::viewport`.
 
 ## Rules
 

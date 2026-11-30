@@ -29,9 +29,10 @@ webapi_dom = { path = "../webapi_dom" }
 # Blink core/html area: HTMLElement members, forms and constraint
 # validation, images, dialog / popover, CloseWatcher, FormData.
 webapi_html = { path = "../webapi_html" }
+# Blink core/css bindings: CSSStyleDeclaration, CSSStyleSheet, SelectorQuery,
+# FontFaceSet (crates/webapi/README.md).
+webapi_css = { path = "../webapi_css" }
 dom = { path = "../../dom" }
-cssom = { path = "../../cssom" }
-css_parser = { path = "../../css_parser", features = ["tokenizer", "color_parser"] }
 xhr_transport = { path = "../../loader/xhr_transport" }
 percent-encoding = "2.3.2"
 getrandom = "0.4"
