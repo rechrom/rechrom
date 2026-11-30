@@ -21,33 +21,47 @@ every host-binding object of that window.
 The engine owns no rendering lifecycle, Layout, Paint, thread, clock loop or
 presentation.
 
-## Target layout
+## Layout
 
-Phase R (structural, no behaviour change) moves the bindings into this
-layout. Packages not listed as existing are targets.
+Phase R (structural, no behaviour change) moved the bindings into this
+layout; every package below exists.
 
 ```text
 crates/webapi/
-  webapi/                 facade: WebApiEngine, WebApiMutation/WebApiEffect  (exists)
-  webapi_bindings/        WebIDL plumbing: host-call dispatch, wrappers,
-                          bootstrap sources, value conversion  (exists)
-  webapi_dom/             Node, Element, Document, ranges, mutation observers  (exists)
-  webapi_events/          Event, EventTarget, listener records  (exists)
-  webapi_html/            HTML element interfaces, forms, form validation
-                          (exists)
-  webapi_css/             CSSOM, computed style, media queries
-  webapi_css/             CSSOM, computed style, style sheets, SelectorQuery,
-                          FontFaceSet  (exists)
-  webapi_window/          Window, Location, History, timers, rAF, performance
-                          (exists)
-  webapi_fetch/           fetch, XMLHttpRequest, AbortSignal, Navigation API,
-                          Trusted Types  (exists)
-  webapi_canvas/          HTMLCanvasElement, CanvasRenderingContext2D bindings
-                          (exists)
-  webapi_webgl/           WebGL bindings  (exists)
-  webapi_webgpu/          WebGPU bindings  (exists, empty)
+  webapi/                 facade: WebApiEngine, WebApiMutation/WebApiEffect,
+                          host-call dispatch glue, cross-area wiring
+  webapi_bindings/        JS <-> IDL runtime: bootstrap IDL sources, value
+                          conversion, HostResult builders, native references
+  webapi_dom/             core/dom: Node, Element, Document, collections,
+                          serialization, Range, mutation observers
+  webapi_events/          core/dom/events + core/events: Event, EventTarget,
+                          listener records and invocation
+  webapi_html/            core/html: images, forms, constraint validation,
+                          dialog / popover, CloseWatcher, FormData
+  webapi_css/             core/css: computed style, CSSStyleDeclaration, style
+                          sheets, CSS.supports, SelectorQuery, FontFaceSet
+  webapi_window/          core/frame: Window, Location, Navigator, viewport,
+                          timers, rAF, task queue, performance
+  webapi_fetch/           core/fetch, core/xmlhttprequest, AbortSignal,
+                          Navigation API / History, Trusted Types
+  webapi_canvas/          core/html/canvas + modules/canvas over `canvas`
+  webapi_webgl/           modules/webgl over `webgl` (crates/gpu)
+  webapi_webgpu/          modules/webgpu over `webgpu` (empty)
   value roots:            fileapi, intersection_observer, resize_observer
-                          (exist; WebGL/WebGPU API state lives in crates/gpu)
+
+crates/canvas/            canvas side engine (no script; its README)
+crates/gpu/               webgl, gpu_webgl, webgpu side engines (no script)
+```
+
+Dependencies (arrows point at what a crate names):
+
+```text
+Page (browser) -> webapi -> webapi_<area> -> webapi_bindings -> javascript
+                            webapi_<area> -> javascript (HostValue / HostResult)
+                            webapi_<area> -> dom, cssom, style, interaction,
+                                             loader transports, canvas, webgl
+webapi_<area>/doors.rs: callback types Page implements, carried to the area
+                        by the facade (DOMBindingsHost, transports)
 ```
 
 ### Status
@@ -63,7 +77,7 @@ crates/webapi/
   record (`url_record`) shared by Location/History and URL. It depends only
   on `javascript` (and the `url` crate). Helpers that read DOM, host-graph or
   event state (the DOMException native record, collections' wrapper
-  identity) stay in the facade until their area package exists.
+  identity) stay in the facade, which shares them across areas.
 - `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on
   the existing host-call glue. `location` (Location attributes,
   Location::SetLocation, History's same-origin URL update), `navigator`
@@ -233,31 +247,97 @@ crates/webapi/
   the CSSOM world value, and the DOM mutation emitter. matchMedia /
   MediaQueryList stays in `webapi_window::viewport`.
 
+### What the facade still holds
+
+After phase R the facade (`crates/webapi/webapi/src`) is mostly dispatch
+glue that phase B's generated bindings replace:
+
+- `WebApiEngine` (`web_api_engine.rs`): the per-window owner Page creates,
+  `WebApiMutation` intake and `WebApiEffect` emission.
+- `window_bindings.rs`: `WindowJavaScriptBindings`, the realm global host
+  (Window member dispatch, DOM fallback), the Window task turn and the
+  runtime forwarding of structuredClone / queueMicrotask / reportError.
+- `dom_bindings.rs` and `dom_bindings/services.rs`: the host-object
+  namespace host (`DOMJavaScriptBindings::get` / `set` / `call` /
+  `PrepareInvocation`) that routes each string-keyed host call (`__dom*`,
+  `__canvas*`, `__abort*`, `__navigation*`, `__trustedTypes*`,
+  `__request*`, ...) to its area, the DOM mutation emitter,
+  `DOMBindingsHost` (which carries the areas' doors from Page) and the
+  cross-area wiring (getContext -> WebGL context table, selector queries ->
+  static NodeList, FormData over the File wrappers).
+- Wrapper and identity state several areas share: the native wrapper
+  store, the host graph (`dom_bindings/host_graph.rs`), collection and Attr
+  wrapper ids, the live-collection table and ordinary-descriptor identity
+  (`dom_bindings/attributes.rs`).
+- Natives not yet in an area: the AbortSignal / DataTransfer /
+  InputDeviceCapabilities objects (`abort_signals.rs`), custom-element
+  definitions and reactions (`custom_elements.rs`), ElementInternals,
+  execCommand (`editor_commands.rs`), the Range wrapper and DOMSelection
+  (`range_selection.rs`), text-control selection
+  (`text_control_selection.rs`), Document.hasFocus, activeElement and
+  currentScript.
+
+The interfaces themselves are still hand-written bootstrap script
+(`webapi_bindings/src/{dom,window,animation}_webidl.js`) calling those host
+entry points.
+
+## Phase B plan (behaviour -> Blink, per area)
+
+Phase R changed no behaviour. Phase B changes behaviour one area at a time
+so a regression is attributable to one area.
+
+- **B0**: a WebIDL code generator (`webidl_codegen`, the analogue of
+  Blink's bindings/scripts/bind_gen) reads Chromium's `.idl` files and
+  emits per-interface glue on the `webapi_bindings` runtime (argument
+  conversion, overload resolution, `[Reflect]`, exceptions, wrapper and
+  prototype installation); WebAPI test cases and a baseline are recorded on
+  the phase-R binary.
+- **B1**: per area, generated bindings over that area's Chromium `.idl`
+  files replace the hand-written glue. The generated code calls the area's
+  natives directly; that area's part of `dom_webidl.js` and its
+  string-keyed dispatch in the facade are deleted, and its natives still in
+  the facade move into the area.
+- **B2**: delete what remains of `dom_webidl.js` and give `webapi_webgpu`
+  its NotSupported surface. The facade keeps `WebApiEngine`, the host-trait
+  implementation, door injection and cross-area wiring.
+
 ## Rules
+
+Guards are tests in `tools/crate_ladder/tests/ladder.rs`.
 
 - **`webapi_bindings` names no engine.** It depends only on `javascript`
   and value roots; anything needing `dom`, `style`, `layout`, `paint` or
-  `interaction` belongs in an area package or the facade.
-
+  `interaction` belongs in an area package or the facade (guard:
+  `webapi_bindings_names_no_engine`).
 - **Areas never call areas.** An area package (`webapi_dom`, `_events`,
   `_html`, `_css`, `_window`, `_fetch`, `_canvas`, `_webgl`, `_webgpu`)
-  depends on `webapi_bindings`, value roots and its direct upstream engines,
-  never on another area. Shared needs move to `webapi_bindings` or a value
-  root; cross-area wiring happens in the facade (guard:
-  `tools/crate_ladder` `webapi_areas_never_name_areas`).
+  depends on `webapi_bindings`, `javascript` (HostValue / HostResult),
+  value roots and its direct upstream engines, never on another area or
+  the facade. Shared needs move to `webapi_bindings` or a value root;
+  cross-area wiring happens in the facade (guard:
+  `webapi_areas_never_name_areas`).
 - **Direct upstream access.** An area reads and mutates its upstream engine
-  (`dom`, `cssom`, `style`, `layout`, `interaction`, loader transports)
-  directly through that engine's public interface, as Blink bindings call
-  core objects. No adapter layer mirrors an upstream object model.
+  (`dom`, `cssom`, `style`, `interaction`, loader transports, `canvas`,
+  `webgl`) directly through that engine's public interface, as Blink
+  bindings call core objects. No adapter layer mirrors an upstream object
+  model. Areas never name a Paint package, `skia` or a Layout internal
+  package; Layout is reached through the `layout` facade if at all (today
+  only through doors) (guard:
+  `webapi_areas_name_no_paint_or_layout_internals`).
 - **Doors only for backward edges.** Work that needs Page (navigation,
-  animation ticks, document-lifecycle effects) leaves as a typed
-  `WebApiEffect` or through a narrow injected door owned by the facade
-  (`DOMBindingsHost`, the XHR transport). No callback reaches back into Page
-  state beyond those doors.
+  animation ticks, UpdateStyleAndLayoutForNode, tasks, focus, scroll)
+  leaves as a typed `WebApiEffect` or through the area's `doors.rs`: narrow
+  callback types Page implements and the facade carries to the area
+  (`DOMBindingsHost`, the XHR transport). No callback reaches back into
+  Page state beyond those doors.
 - **`javascript` names no `webapi`.** The runtime defines the host traits;
-  `webapi` implements them. Dependencies point from `webapi` to
-  `javascript`, never back.
+  `webapi` implements them. Dependencies point from WebAPI to
+  `javascript`, never back (guard: `javascript_names_no_webapi`).
+- **Context engines name no script.** `canvas` and the GPU engines take
+  plain typed arguments and name no `webapi*` or `javascript` crate
+  (guard: `canvas_and_gpu_name_no_script`).
 - **Value roots stay roots.** DOM, Layout, Interaction and the facade may
   depend on value roots (`fileapi`, observers) without depending on the
   facade.
-- `tools/crate_ladder` enforces the engine edges.
+- `tools/crate_ladder` `dependencies_follow_the_ladder` enforces every
+  other engine edge.

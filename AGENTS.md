@@ -378,16 +378,32 @@ swap/present are host responsibilities.
 - **`javascript` / `webapi`**: input is an explicit task, event or host
   binding call; output is script-visible values and typed DOM/CSSOM/resource
   effects. The runtime owns no rendering lifecycle, Layout, Paint or
-  presentation. File API values and native Intersection/Resize Observer
-  mechanisms are dependency-root packages under `crates/webapi/`; DOM,
-  Layout, Interaction and the facade may depend on their narrow values
-  without depending on the `webapi` facade.
+  presentation, defines the host traits and names no `webapi` crate. WebAPI
+  lives in `crates/webapi/` (see its README): the `webapi` facade
+  (`WebApiEngine`, one per window, implements the runtime's host traits and
+  takes `WebApiMutation` / emits `WebApiEffect`) over area packages,
+  vertical slices by Blink module (`webapi_dom`, `_events`, `_html`,
+  `_css`, `_window`, `_fetch`, `_canvas`, `_webgl`, `_webgpu`), all over
+  `webapi_bindings` (the JS ↔ IDL runtime: conversion, wrappers, bootstrap
+  IDL; no engine access). An area borrows and mutates its upstream engines (`dom`,
+  `cssom`, `style`, `interaction`, loader transports, `canvas`, `webgl`)
+  directly through their public interfaces, as Blink bindings call core
+  objects; it never names another area, the facade, Paint, Skia or a Layout
+  internal package. Its `doors.rs` holds only the backward edges to Page
+  (UpdateStyleAndLayoutForNode, navigation, tasks, focus, scroll), injected
+  through the facade. File API values and native Intersection/Resize
+  Observer mechanisms are dependency-root packages under `crates/webapi/`;
+  DOM, Layout, Interaction and the facade may depend on their narrow values
+  without depending on the `webapi` facade. The script-free context engines
+  `canvas` (`crates/canvas/`) and GPU (`crates/gpu/`) are side engines below
+  the areas.
 - **GPU engines** (`crates/gpu/`, see its README): `webgl` (Blink
   modules/webgl context state and validation) over `gpu_webgl` (the
   GLES2Interface command-buffer client and its platform backends), and the
   reserved `webgpu` facade. They own context state, validation and backends,
-  hold no JavaScript or IDL, and publish frames and shared images as values;
-  `webapi` binds them.
+  hold no JavaScript or IDL (never `webapi*` or `javascript`), and publish
+  frames and shared images as values; `webapi_webgl` / `webapi_webgpu` bind
+  them.
 - **`font_engine`**: input is decoded faces shared by `Arc` plus typed
   font-rule/loading and versioned system-query mutations; output is retained
   ShapeResult/metrics or explicit host requests. Owns selection, lazy face
@@ -509,9 +525,12 @@ These apply to every boundary above.
   interface. No callbacks or getters that reach back.
 - `tools/crate_ladder` enforces them: every crate has one tier (base, platform
   and value roots; pipeline and side engines as facade plus internal
-  packages; assembly), a pipeline stage names only its direct upstream, and
-  the Page document side names no `compositor::`. Known violations are listed
-  there as cited exceptions or temporary allowances.
+  packages; assembly), a pipeline stage names only its direct upstream, the
+  Page document side names no `compositor::`, and the WebAPI rules of 1.4
+  hold (`javascript` names no `webapi`, `webapi_bindings` no engine, areas
+  no area, Paint, Skia or Layout internal; `canvas` / GPU no script crate).
+  Known violations are listed there as cited exceptions or temporary
+  allowances.
 
 ---
 

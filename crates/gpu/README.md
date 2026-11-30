@@ -27,6 +27,7 @@ webapi (bindings, IDL projection)
 - Dependencies point down: `webgl` names `gpu_webgl` and platform roots
   (`canvas`); `gpu_webgl` names only platform roots; nothing here names
   `webapi`, DOM, Layout, Paint or the compositor. The crate ladder
-  (`tools/crate_ladder/tests/ladder.rs`, engine `gpu`) enforces it.
+  (`tools/crate_ladder/tests/ladder.rs`, engine `gpu` and
+  `canvas_and_gpu_name_no_script`) enforces it.
 - Platform backends follow Chromium's platform split and are selected with
   `cfg(target_os)` inside the backend package.

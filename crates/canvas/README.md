@@ -34,7 +34,9 @@ canvas (facade)
   (browser). Outputs are `CanvasPaintResource` frames and published child
   records, shared by `Arc`.
 - Canvas names no other engine: never `webapi`, `javascript`, DOM, Layout,
-  Paint, compositor or raster. Script bindings live in `webapi`; WebGL
-  contexts (`webgl`, `gpu_webgl`) implement `CanvasRenderingContext`.
+  Paint, compositor or raster (guard: `tools/crate_ladder`
+  `canvas_and_gpu_name_no_script`). Script bindings live in
+  `webapi_canvas`; WebGL contexts (`webgl`, `gpu_webgl`) implement
+  `CanvasRenderingContext`.
 - Canvas2D raster playback (PaintOp execution) is the raster service's;
   canvas records commands and leases only.
