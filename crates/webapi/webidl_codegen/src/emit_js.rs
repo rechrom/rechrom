@@ -431,8 +431,9 @@ impl Emitter<'_> {
     }
 
     /// (rank, test) of an overload's distinguishing argument type; lower
-    /// ranks are tested first (interfaces, callbacks, dictionaries and
-    /// objects, booleans, numbers, strings, anything).
+    /// ranks are tested first (interfaces, callbacks, iterable objects for
+    /// sequences, dictionaries / records / objects, booleans, numbers,
+    /// strings, anything).
     fn TypeTestJS(&self, ty: &IdlType, value: &str) -> (u8, String) {
         match self.Unalias(ty) {
             IdlType::Nullable(inner) => {
@@ -450,7 +451,7 @@ impl Emitter<'_> {
                 ),
                 Kind::Callback => (1, format!("typeof {value} === 'function'")),
                 Kind::Dictionary(_) => (
-                    2,
+                    3,
                     format!("({value} == null || typeof {value} === 'object')"),
                 ),
                 Kind::Enum(_) => (6, "true".into()),
@@ -462,8 +463,16 @@ impl Emitter<'_> {
             IdlType::Buffer(name) if *name != "Error" => {
                 (0, format!("idlIsBufferSource({value}, {})", Quote(name)))
             }
-            IdlType::Object | IdlType::Sequence(_) | IdlType::FrozenArray(_) | IdlType::Record(..) => {
-                (2, format!("({value} !== null && typeof {value} === 'object')"))
+            // Web IDL 3.7.7 step 12.6: an object whose @@iterator is not
+            // undefined selects the sequence overload, ahead of record,
+            // dictionary and object types (12.7-12.8), so postMessage(m,
+            // {transfer}) selects the StructuredSerializeOptions overload.
+            IdlType::Sequence(_) | IdlType::FrozenArray(_) => (
+                2,
+                format!("({value} !== null && typeof {value} === 'object' && {value}[Symbol.iterator] !== undefined)"),
+            ),
+            IdlType::Object | IdlType::Record(..) => {
+                (3, format!("({value} !== null && typeof {value} === 'object')"))
             }
             IdlType::Boolean => (4, format!("typeof {value} === 'boolean'")),
             IdlType::Integer(_) | IdlType::Float { .. } => (5, format!("typeof {value} === 'number'")),
