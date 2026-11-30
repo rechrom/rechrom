@@ -1,0 +1,16 @@
+// Copyright 2015 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/scheduler/idle_deadline.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding: bound natively (webapi_window::scripted_idle_task_controller).
+
+// https://w3c.github.io/requestidlecallback/#window_extensions
+
+[
+    Exposed=Window
+] interface IdleDeadline {
+    double timeRemaining();
+    readonly attribute boolean didTimeout;
+};

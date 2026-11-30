@@ -1,0 +1,14 @@
+// Copyright 2018 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/timing/performance_measure_options.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+
+// https://w3c.github.io/user-timing/#performancemeasureoptions-dictionary
+dictionary PerformanceMeasureOptions {
+    any detail;
+    (DOMString or DOMHighResTimeStamp) start;
+    DOMHighResTimeStamp duration;
+    (DOMString or DOMHighResTimeStamp) end;
+};

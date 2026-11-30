@@ -553,6 +553,8 @@ impl WindowJavaScriptBindings {
             next_id: &mut self.next_timer,
             scroll_offset: &mut scroll_offset,
             runtime,
+            // requestIdleCallback is prepared, not routed (window_webidl.js).
+            idle: None,
         };
         webapi_window::bindings::DispatchWindow(&mut binding, operation, member, arguments)
     }

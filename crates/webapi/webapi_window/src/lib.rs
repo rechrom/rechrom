@@ -27,7 +27,13 @@
 //!   FrameRequestCallbackCollection (requestAnimationFrame).
 //! - `task_queue`: the Window's host task source.
 //! - `performance`: the Window clock, Performance time origin and Event
-//!   Timing records.
+//!   Timing records; wave B2 (prepared): the PerformanceTimeline, entries,
+//!   PerformanceObserver and the generated `Performance*Impl` traits.
+//! - `scripted_idle_task_controller`: requestIdleCallback /
+//!   cancelIdleCallback (generated Window members) and IdleDeadline
+//!   (prepared).
+//! - `storage`: localStorage / sessionStorage areas (the generated
+//!   `StorageImpl`; prepared).
 //! - `base64`: UniversalGlobalScope btoa / atob (the generated Window
 //!   members).
 //! - `crypto`: the Window's Crypto, the Window-owned CRYPTO object
@@ -51,6 +57,8 @@ pub mod media_query_list;
 pub mod navigator;
 pub mod performance;
 pub mod scripted_animation;
+pub mod scripted_idle_task_controller;
+pub mod storage;
 pub mod task_queue;
 pub mod timers;
 pub mod viewport;

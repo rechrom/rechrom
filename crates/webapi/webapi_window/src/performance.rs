@@ -7,6 +7,24 @@
 //! WindowPerformance's typed outputs enter the owning Window task source.
 //! Entries retain their source timing/interaction identity; no EventRef or
 //! native performance model is copied into the JavaScript timeline.
+//!
+//! Wave B2 (prepared, not routed): [`PerformanceTimeline`] (`timeline`) is
+//! Blink's Performance entry owner (performance.cc: the User Timing maps, the
+//! resource and Event Timing buffers, first-input, the registered and
+//! active PerformanceObservers and their delivery task), `entry` holds
+//! PerformanceEntry and its subclasses, `observer` PerformanceObserver and
+//! PerformanceObserverEntryList, and `binding` the generated
+//! `Performance*Impl` traits over them. window_webidl.js still answers
+//! script with its own timeline.
+mod binding;
+mod entry;
+mod observer;
+mod timeline;
+pub use binding::*;
+pub use entry::*;
+pub use observer::*;
+pub use timeline::*;
+
 use interaction::{
     default::core::timing::{
         performance_timeline_entry_id_generator::PerformanceRandom,
