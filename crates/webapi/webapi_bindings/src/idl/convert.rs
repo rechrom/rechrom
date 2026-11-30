@@ -579,6 +579,57 @@ impl<T: IntoIDLValue> IntoIDLValue for IDLRecord<T> {
     }
 }
 
+/// A pair iterator's item (Web IDL 3.7.9.1 "value pairs to iterate over"):
+/// the generated iterator reads it as `[key, value]`.
+impl<K: IntoIDLValue, V: IntoIDLValue> IntoIDLValue for (K, V) {
+    fn IntoIDLValue(self) -> HostValue {
+        HostValue::Array(vec![self.0.IntoIDLValue(), self.1.IntoIDLValue()])
+    }
+}
+
+/// A structured argument as the generated bootstrap passes it
+/// (webidl_codegen `Wire::Structured`): `0, value` for a converted value,
+/// `1, count, items...` for a sequence and `2, count, key, value...` for a
+/// record, rebuilt as the `HostValue::Array` / `HostValue::Record` the
+/// sequence and record conversions read.
+pub fn WireStructured(slots: &[HostValue]) -> HostValue {
+    fn Decode(slots: &[HostValue], at: &mut usize) -> HostValue {
+        let next = |at: &mut usize| {
+            let value = slots.get(*at).cloned().unwrap_or_default();
+            *at += 1;
+            value
+        };
+        let count = |value: HostValue| match value {
+            HostValue::Number(n) if n >= 0.0 => n as usize,
+            _ => 0,
+        };
+        match next(at) {
+            HostValue::Number(tag) if tag == 1.0 => {
+                let length = count(next(at));
+                HostValue::Array((0..length).map(|_| Decode(slots, at)).collect())
+            }
+            HostValue::Number(tag) if tag == 2.0 => {
+                let length = count(next(at));
+                HostValue::Record(
+                    (0..length)
+                        .map(|_| {
+                            let key = match next(at) {
+                                HostValue::String(key) => key,
+                                HostValue::String16(units) => String::from_utf16_lossy(&units),
+                                _ => String::new(),
+                            };
+                            (key, Decode(slots, at))
+                        })
+                        .collect(),
+                )
+            }
+            HostValue::Number(tag) if tag == 0.0 => next(at),
+            _ => HostValue::Undefined(JavaScriptUndefined),
+        }
+    }
+    Decode(slots, &mut 0)
+}
+
 /// Dictionary member lookup in a Record (the bootstrap's dictionary
 /// conversion result); `undefined` and `null` dictionaries have no members.
 pub fn DictionaryMember<'a>(value: &'a HostValue, name: &str) -> Option<&'a HostValue> {

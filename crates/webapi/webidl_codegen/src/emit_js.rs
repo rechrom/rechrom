@@ -132,6 +132,24 @@ impl Emitter<'_> {
         // the prototype chain but has no global property.
         let global = !Has(&interface.ext, "LegacyNoInterfaceObject") && !Has(&interface.ext, "RuntimeEnabled");
         let _ = writeln!(out, "idlInterface({name}, {q}, {length}, {global});\n{{\nconst P = {name}.prototype;");
+        // [Global] (Web IDL 3.7.1, 3.7.6, 3.7.7; Blink installs a global
+        // interface's members on its instance template): the realm global
+        // object is the interface's one instance. Its [[Prototype]] is the
+        // interface prototype object, and the regular attributes and
+        // operations are its own properties, so `this` is the global (an
+        // undefined or null receiver also selects it).
+        let is_global = Has(&interface.ext, "Global");
+        if is_global {
+            let _ = writeln!(out, "Object.setPrototypeOf(globalThis, P);");
+        }
+        let receiver_check = |out: &mut String| {
+            if is_global {
+                let _ = writeln!(out, "  idlGlobalReceiver(this);");
+            } else {
+                let _ = writeln!(out, "  requireInterface(this, {q});");
+            }
+        };
+        let member_target = if is_global { "globalThis" } else { "P" };
         let constants: Vec<String> = interface
             .members
             .iter()
@@ -153,14 +171,17 @@ impl Emitter<'_> {
             let member_q = Quote(&attribute.name);
             let lenient = Has(&attribute.ext, "LegacyLenientThis");
             let unforgeable = Has(&attribute.ext, "LegacyUnforgeable");
+            let mut check = String::new();
+            receiver_check(&mut check);
+            let this = if is_global { "globalThis" } else { "this" };
             let setter = if let Some(forward) = IdentValue(&attribute.ext, "PutForwards") {
                 format!(
-                    "function(value) {{\n  requireInterface(this, {q});\n  const target = this[{member_q}];\n  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) throw new TypeError('Illegal invocation');\n  Reflect.set(target, {}, value);\n}}",
+                    "function(value) {{\n{check}  const target = {this}[{member_q}];\n  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) throw new TypeError('Illegal invocation');\n  Reflect.set(target, {}, value);\n}}",
                     Quote(&forward)
                 )
             } else if Has(&attribute.ext, "Replaceable") {
                 format!(
-                    "function(value) {{\n  requireInterface(this, {q});\n  Object.defineProperty(this, {member_q}, {{value, writable:true, enumerable:true, configurable:true}});\n}}"
+                    "function(value) {{\n{check}  Object.defineProperty({this}, {member_q}, {{value, writable:true, enumerable:true, configurable:true}});\n}}"
                 )
             } else if attribute.readonly {
                 "undefined".into()
@@ -178,13 +199,15 @@ impl Emitter<'_> {
                 if statements.is_empty() {
                     statements = String::new();
                 }
-                let check = if lenient {
+                let check = if is_global {
+                    "idlGlobalReceiver(this);".to_string()
+                } else if lenient {
                     format!("if (!hasInterface(this, {q})) return;")
                 } else {
                     format!("requireInterface(this, {q});")
                 };
                 let call = format!(
-                    "invoke(this, '__domAttributeSet', {q}, {member_q}, {value}, {})",
+                    "invoke({this}, '__domAttributeSet', {q}, {member_q}, {value}, {})",
                     Has(&attribute.ext, "CEReactions")
                 );
                 let call = if crate::emit::RaisesOn(&attribute.ext, "Setter") {
@@ -196,7 +219,7 @@ impl Emitter<'_> {
             };
             let _ = writeln!(
                 out,
-                "idlAttribute(P, {q}, {member_q}, {lenient}, {setter}, {unforgeable});"
+                "idlAttribute({member_target}, {q}, {member_q}, {lenient}, {setter}, {unforgeable});"
             );
         }
         for (op_name, group) in &operations {
@@ -219,6 +242,8 @@ impl Emitter<'_> {
             // it on the interface object's template).
             let callee = if is_static {
                 format!("globalThis, '__idlStatic', {q}, {op_q}")
+            } else if is_global {
+                format!("globalThis, {op_q}")
             } else {
                 format!("this, {op_q}")
             };
@@ -232,10 +257,11 @@ impl Emitter<'_> {
             };
             let mut body = String::new();
             if !is_static {
-                let _ = writeln!(body, "    requireInterface(this, {q});");
+                body.push_str("  ");
+                receiver_check(&mut body);
             }
             self.OperationBodyJS(&installed, &site, &call, &mut body);
-            let target = if is_static { name.as_str() } else { "P" };
+            let target = if is_static { name.as_str() } else { member_target };
             let _ = writeln!(
                 out,
                 "idlOperation({target}, {op_q}, {length}, function({}) {{\n{body}}}, {});",
@@ -253,6 +279,28 @@ impl Emitter<'_> {
                 out,
                 "idlOperation(P, 'toString', 0, function() {{\n    requireInterface(this, {q});\n    return invoke(this, 'toString');\n}}, false);"
             );
+        }
+        // Web IDL 3.7.9 iterable declarations: a value iterator over an
+        // indexed getter uses %Array.prototype%'s methods; any other
+        // iterable gets entries / keys / values / forEach / @@iterator and a
+        // "<Name> Iterator" prototype whose next() asks the native for the
+        // item at its index (`__idlIterate`).
+        let iterable = interface.members.iter().find_map(|m| match m {
+            Member::Iterable { key, .. } => Some(key.is_some()),
+            _ => None,
+        });
+        if let Some(pair) = iterable {
+            if self.MemberBound(name, "iterable").is_some() {
+                let indexed = interface.members.iter().any(|m| {
+                    matches!(m, Member::Operation(o) if o.special == Some(crate::model::Special::Getter)
+                        && o.args.first().is_some_and(|a| matches!(self.Unalias(&a.ty.ty), IdlType::Integer(_))))
+                });
+                if !pair && indexed {
+                    let _ = writeln!(out, "idlArrayIterable(P);");
+                } else {
+                    let _ = writeln!(out, "idlIterable(P, {q}, {pair});");
+                }
+            }
         }
         let _ = writeln!(out, "}}");
     }
@@ -372,7 +420,7 @@ impl Emitter<'_> {
             IdlType::Buffer(name) if *name != "Error" => {
                 (0, format!("idlIsBufferSource({value}, {})", Quote(name)))
             }
-            IdlType::Object | IdlType::Sequence(_) | IdlType::FrozenArray(_) | IdlType::Record(_) => {
+            IdlType::Object | IdlType::Sequence(_) | IdlType::FrozenArray(_) | IdlType::Record(..) => {
                 (2, format!("({value} !== null && typeof {value} === 'object')"))
             }
             IdlType::Boolean => (4, format!("typeof {value} === 'boolean'")),
@@ -459,6 +507,15 @@ impl Emitter<'_> {
                     for name in names {
                         let _ = write!(wire, ", {name}");
                     }
+                }
+                Wire::Structured => {
+                    let converter = self.StructuredJS(&argument.ty.ty, &argument.ty.ext, &prefix, site);
+                    let _ = writeln!(
+                        statements,
+                        "    const {c} = [];\n    if ({a} !== undefined || !{}) ({converter})({a}, {c});",
+                        argument.optional
+                    );
+                    let _ = write!(wire, ", ...{c}");
                 }
                 Wire::Plain => {
                     let (inner, value) = self.ConvertJS(&argument.ty.ty, &argument.ty.ext, &a, &prefix, site);
@@ -577,6 +634,71 @@ impl Emitter<'_> {
         expression
     }
 
+    /// The converter of a structured-wire type (`Wire::Structured`): a
+    /// function `(v, out)` that runs the Web IDL conversion of `v` and
+    /// appends its tagged result to `out` (`R::WireStructured` reads it):
+    /// sequences (3.2.27) iterate @@iterator, records (3.2.28) read the
+    /// enumerable own properties, and a union selects its sequence member
+    /// for an object with @@iterator, else its record member (3.2.24 steps
+    /// 12-13), else converts as its other members.
+    fn StructuredJS(&self, ty: &IdlType, ext: &[ExtAttr], prefix: &str, site: &Site<'_>) -> String {
+        let leaf = |ty: &IdlType, ext: &[ExtAttr]| {
+            let (statements, value) = self.ConvertJS(ty, ext, "v", prefix, site);
+            format!("(v, out) => {{\n{statements}    out.push(0, {value}); }}")
+        };
+        match self.Unalias(ty) {
+            IdlType::Sequence(inner) | IdlType::FrozenArray(inner) => format!(
+                "(v, out) => idlSequenceFlat(v, {}, {}, out)",
+                self.StructuredJS(inner, &[], prefix, site),
+                Quote(&format!("{prefix} cannot be converted to a sequence."))
+            ),
+            IdlType::Record(key, value) => {
+                let (key_statements, key_value) = self.ConvertJS(key, &[], "k", prefix, site);
+                format!(
+                    "(v, out) => idlRecordFlat(v, k => {{\n{key_statements}    return {key_value}; }}, {}, {}, out)",
+                    self.StructuredJS(value, &[], prefix, site),
+                    Quote(&format!("{prefix} cannot be converted to a record."))
+                )
+            }
+            IdlType::Nullable(inner) if self.IsStructured(inner) => format!(
+                "(v, out) => {{ if (v == null) out.push(0, null); else ({})(v, out); }}",
+                self.StructuredJS(inner, &[], prefix, site)
+            ),
+            IdlType::Union(_) if self.IsStructured(ty) => {
+                let mut members = Vec::new();
+                self.UnionMembers(ty, &mut members);
+                let sequence = members
+                    .iter()
+                    .find(|m| matches!(self.Unalias(m), IdlType::Sequence(_) | IdlType::FrozenArray(_)))
+                    .map_or("null".to_string(), |m| self.StructuredJS(m, &[], prefix, site));
+                let record = members
+                    .iter()
+                    .find(|m| matches!(self.Unalias(m), IdlType::Record(..)))
+                    .map_or("null".to_string(), |m| self.StructuredJS(m, &[], prefix, site));
+                let others: Vec<IdlType> = members
+                    .iter()
+                    .filter(|m| {
+                        !matches!(
+                            self.Unalias(m),
+                            IdlType::Sequence(_) | IdlType::FrozenArray(_) | IdlType::Record(..)
+                        )
+                    })
+                    .map(|m| (*m).clone())
+                    .collect();
+                let other = match others.as_slice() {
+                    [] => format!(
+                        "(v, out) => idlThrow({})",
+                        Quote(&format!("{prefix} is not of type '{}'.", ty.Display()))
+                    ),
+                    [single] => leaf(single, ext),
+                    _ => leaf(&IdlType::Union(others.clone()), ext),
+                };
+                format!("(v, out) => idlUnionFlat(v, {sequence}, {record}, {other}, out)")
+            }
+            other => leaf(other, ext),
+        }
+    }
+
     /// The ECMAScript half of the Web IDL conversion of `value` to `ty`:
     /// (statements, expression). Only steps that may call author code or
     /// that need the JavaScript value's type run here; the generated
@@ -654,7 +776,7 @@ impl Emitter<'_> {
             IdlType::DOMString | IdlType::USVString | IdlType::ByteString => StringJS(&ext, value),
             // Sequences, records and nested dictionaries cross unconverted;
             // the dispatch rejects them until the wire carries them.
-            IdlType::Sequence(_) | IdlType::FrozenArray(_) | IdlType::Record(_) => value.to_owned(),
+            IdlType::Sequence(_) | IdlType::FrozenArray(_) | IdlType::Record(..) => value.to_owned(),
             IdlType::Union(_) => {
                 let mut members = Vec::new();
                 let nullable = self.UnionMembers(ty, &mut members);

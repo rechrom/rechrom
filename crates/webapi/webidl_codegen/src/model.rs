@@ -67,7 +67,8 @@ pub enum IdlType {
     Buffer(&'static str),
     Sequence(Box<IdlType>),
     FrozenArray(Box<IdlType>),
-    Record(Box<IdlType>),
+    /// `record<K, V>`: the key's string type and the value type.
+    Record(Box<IdlType>, Box<IdlType>),
     Promise(Box<IdlType>),
     Union(Vec<IdlType>),
     Nullable(Box<IdlType>),
@@ -98,7 +99,7 @@ impl IdlType {
             Self::Buffer(name) => (*name).into(),
             Self::Sequence(inner) => format!("sequence<{}>", inner.Display()),
             Self::FrozenArray(inner) => format!("FrozenArray<{}>", inner.Display()),
-            Self::Record(inner) => format!("record<DOMString, {}>", inner.Display()),
+            Self::Record(key, value) => format!("record<{}, {}>", key.Display(), value.Display()),
             Self::Promise(inner) => format!("Promise<{}>", inner.Display()),
             Self::Union(members) => format!(
                 "({})",
@@ -187,7 +188,11 @@ pub enum Member {
     Constructor(Operation),
     Constant(Constant),
     Stringifier,
-    Iterable { pair: bool },
+    /// `iterable<V>` (`key` is `None`) or `iterable<K, V>`.
+    Iterable {
+        key: Option<TypeRef>,
+        value: TypeRef,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -271,7 +276,9 @@ impl Model {
         if let Some(e) = self.enums.iter().find(|e| e.name == name) {
             return Kind::Enum(e);
         }
-        if self.callbacks.iter().any(|c| c == name) {
+        // Web IDL 2.13 defines `callback Function = any (any... arguments);`
+        // itself; Blink's bind_gen knows it without an .idl file.
+        if self.callbacks.iter().any(|c| c == name) || name == "Function" {
             return Kind::Callback;
         }
         if let Some((_, ty)) = self.typedefs.iter().find(|(n, _)| n == name) {
@@ -306,7 +313,9 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
         // Blink's IDL still spells some return types `void`, which its
         // parser reads as `undefined` (web_idl/idl_type.py); weedle2 accepts
         // only `undefined`.
-        let text = NormalizeVoid(source.text);
+        // Web IDL [Exposed=*] (exposed in every global) is not in weedle2's
+        // grammar: it parses as an identifier and lowers back to `*`.
+        let text = NormalizeVoid(source.text).replace("Exposed=*", "Exposed=RechromExposedEverywhere");
         let definitions = match weedle::parse(&text) {
             Ok(definitions) => definitions,
             Err(error) => panic!("webidl_codegen: {}: WebIDL parse error: {error:?}", source.file),
@@ -568,6 +577,7 @@ fn RawExt(list: &Option<ExtendedAttributeList<'_>>) -> Vec<ExtAttr> {
             ExtendedAttribute::Ident(a) => ExtAttr {
                 name: a.lhs_identifier.0.into(),
                 value: ExtValue::Ident(match a.rhs {
+                    IdentifierOrString::Identifier(i) if i.0 == "RechromExposedEverywhere" => "*".into(),
                     IdentifierOrString::Identifier(i) => i.0.into(),
                     IdentifierOrString::String(s) => s.0.into(),
                 }),
@@ -667,12 +677,22 @@ fn InterfaceMembers(members: &[InterfaceMember<'_>], file: &str, owner: &str) ->
                 }));
             }
             InterfaceMember::Iterable(iterable) => {
-                let (attributes, pair) = match iterable {
-                    IterableInterfaceMember::Single(i) => (&i.attributes, false),
-                    IterableInterfaceMember::Double(i) => (&i.attributes, true),
+                let qualified = format!("{owner}.iterable");
+                let (attributes, key, value) = match iterable {
+                    IterableInterfaceMember::Single(i) => {
+                        (&i.attributes, None, AttributedTypeRef(&i.generics.body, file, &qualified))
+                    }
+                    IterableInterfaceMember::Double(i) => {
+                        let (key, _, value) = &i.generics.body;
+                        (
+                            &i.attributes,
+                            Some(AttributedTypeRef(key, file, &qualified)),
+                            AttributedTypeRef(value, file, &qualified),
+                        )
+                    }
                 };
-                Ext(attributes, Position::Member, file, &format!("{owner}.iterable"));
-                lowered.push(Member::Iterable { pair });
+                Ext(attributes, Position::Member, file, &qualified);
+                lowered.push(Member::Iterable { key, value });
             }
             InterfaceMember::Stringifier(s) => {
                 Ext(&s.attributes, Position::Member, file, &format!("{owner}.stringifier"));
@@ -939,10 +959,18 @@ fn NonAnyOf(ty: &NonAnyType<'_>, file: &str, owner: &str) -> IdlType {
         ),
         NonAnyType::RecordType(t) => {
             let (key, _, value) = &t.type_.generics.body;
-            if let RecordKeyType::NonAny(_) = **key {
-                panic!("webidl_codegen: {file}: {owner}: record keys must be string types");
-            }
-            simple!(t, IdlType::Record(Box::new(TypeOf(value, file, owner))))
+            let key = match **key {
+                RecordKeyType::Byte(_) => IdlType::ByteString,
+                RecordKeyType::DOM(_) => IdlType::DOMString,
+                RecordKeyType::USV(_) => IdlType::USVString,
+                RecordKeyType::NonAny(_) => {
+                    panic!("webidl_codegen: {file}: {owner}: record keys must be string types")
+                }
+            };
+            simple!(
+                t,
+                IdlType::Record(Box::new(key), Box::new(TypeOf(value, file, owner)))
+            )
         }
         NonAnyType::Identifier(t) => simple!(t, IdlType::Named(t.type_.0.into())),
     }

@@ -628,6 +628,111 @@ function idlOperation(target, member, length, method, unforgeable) {
   Object.defineProperties(method, {name:{value:member, configurable:true}, length:{value:length, configurable:true}});
   Object.defineProperty(target, member, {configurable:!unforgeable, enumerable:true, writable:!unforgeable, value:method});
 }
+// A regular member of the [Global] interface (Window): its receiver is the
+// global object itself; an undefined or null this value selects it (Web IDL
+// 3.7.6 / 3.7.7 "If thisValue is null or undefined, set O to the realm's
+// global object").
+function idlGlobalReceiver(receiver) {
+  if (receiver != null && receiver !== globalThis) throw new TypeError('Illegal invocation');
+}
+// Web IDL 3.7.9 iterable declarations (Blink bind_gen make_iterable and
+// bindings/core/v8/iterable.h): entries / keys / values / forEach /
+// @@iterator on the interface prototype and a "<Name> Iterator" prototype
+// (whose [[Prototype]] is %IteratorPrototype%). next() asks the native for
+// the item at the iterator's index of the current values to iterate over:
+// a [key, value] pair, the value of a value iterator, or null at the end.
+// Called while the generated installation runs, so it reads only what is
+// already initialized.
+function idlIterable(prototype, name, pair) {
+  const iteratorPrototype = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));
+  const states = new WeakMap();
+  const create = (target, kind) => {
+    const iterator = Object.create(iteratorPrototype);
+    states.set(iterator, {target, kind, index: 0});
+    return iterator;
+  };
+  const next = function next() {
+    const state = states.get(this);
+    if (state === undefined) throw new TypeError('Illegal invocation');
+    if (state.target === null) return {value: undefined, done: true};
+    const item = invoke(state.target, '__idlIterate', state.index);
+    if (item == null) { state.target = null; return {value: undefined, done: true}; }
+    state.index++;
+    if (!pair) return {value: state.kind === 'key' ? state.index - 1 : state.kind === 'entry' ? [state.index - 1, item] : item, done: false};
+    return {value: state.kind === 'key' ? item[0] : state.kind === 'value' ? item[1] : [item[0], item[1]], done: false};
+  };
+  Object.defineProperty(iteratorPrototype, 'next', {value: next, writable: true, enumerable: true, configurable: true});
+  Object.defineProperty(iteratorPrototype, Symbol.toStringTag, {value: name + ' Iterator', configurable: true});
+  const method = (member, kind) => {
+    const f = {[member]() { requireInterface(this, name); return create(this, kind); }}[member];
+    Object.defineProperty(f, 'length', {value: 0, configurable: true});
+    Object.defineProperty(prototype, member, {value: f, writable: true, enumerable: true, configurable: true});
+    return f;
+  };
+  const entries = method('entries', 'entry');
+  method('keys', 'key');
+  method('values', 'value');
+  const forEach = {forEach(callback, thisArg = undefined) {
+    requireInterface(this, name);
+    if (typeof callback !== 'function')
+      throw new TypeError("Failed to execute 'forEach' on '" + name + "': The callback provided as parameter 1 is not a function.");
+    for (let index = 0; ; index++) {
+      const item = invoke(this, '__idlIterate', index);
+      if (item == null) return;
+      if (pair) Reflect.apply(callback, thisArg, [item[1], item[0], this]);
+      else Reflect.apply(callback, thisArg, [item, index, this]);
+    }
+  }}.forEach;
+  Object.defineProperty(forEach, 'length', {value: 1, configurable: true});
+  Object.defineProperty(prototype, 'forEach', {value: forEach, writable: true, enumerable: true, configurable: true});
+  Object.defineProperty(prototype, Symbol.iterator, {value: pair ? entries : prototype.values, writable: true, configurable: true});
+}
+// A value iterator over an indexed property getter: %Array.prototype%'s
+// entries / keys / values / forEach, and values as @@iterator.
+function idlArrayIterable(prototype) {
+  for (const member of ['entries', 'keys', 'values', 'forEach'])
+    Object.defineProperty(prototype, member, {value: Array.prototype[member], writable: true, enumerable: true, configurable: true});
+  Object.defineProperty(prototype, Symbol.iterator, {value: Array.prototype.values, writable: true, configurable: true});
+}
+// The structured wire (webidl_codegen Wire::Structured,
+// webapi_bindings::idl::WireStructured): a converted value appends
+// `0, value`; a sequence (Web IDL 3.2.27) `1, count, items...`; a record
+// (3.2.28: the enumerable own properties in [[OwnPropertyKeys]] order)
+// `2, count, key, value...`.
+function idlSequenceFlat(value, convert, message, out) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) throw new TypeError(message);
+  const method = value[Symbol.iterator];
+  if (typeof method !== 'function') throw new TypeError(message);
+  const at = out.length;
+  out.push(1, 0);
+  const iterator = Reflect.apply(method, value, []);
+  let count = 0;
+  for (let step = iterator.next(); !step.done; step = iterator.next()) { convert(step.value, out); count++; }
+  out[at + 1] = count;
+}
+function idlRecordFlat(value, convertKey, convert, message, out) {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) throw new TypeError(message);
+  const at = out.length;
+  out.push(2, 0);
+  let count = 0;
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(value, key);
+    if (descriptor === undefined || !descriptor.enumerable) continue;
+    out.push(convertKey(key));
+    convert(value[key], out);
+    count++;
+  }
+  out[at + 1] = count;
+}
+// Web IDL 3.2.24 steps 12-13: an object with @@iterator converts to the
+// union's sequence member, any other object to its record member.
+function idlUnionFlat(value, sequence, record, other, out) {
+  if (value !== null && (typeof value === 'object' || typeof value === 'function')) {
+    if (sequence !== null && value[Symbol.iterator] !== undefined) return sequence(value, out);
+    if (record !== null) return record(value, out);
+  }
+  other(value, out);
+}
 function idlArity(count, required, prefix) {
   if (count < required)
     throw new attributeTypeError(prefix + required + ' argument' + (required === 1 ? '' : 's') +

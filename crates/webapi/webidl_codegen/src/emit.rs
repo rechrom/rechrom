@@ -34,7 +34,9 @@ pub struct Binding {
     pub interface: &'static str,
     /// Members the area implements: `<Name>Impl` methods and `Dispatch<Name>`
     /// arms, installed by the generated bootstrap. `"constructor"` binds the
-    /// constructor operation, `"toString"` the stringifier.
+    /// constructor operation, `"toString"` the stringifier, `"iterable"` the
+    /// iterable declaration (entries / keys / values / forEach /
+    /// @@iterator over `<Name>Impl::iterationItem`).
     pub native: &'static [&'static str],
     /// Members installed by the generated bootstrap whose host call is still
     /// answered by the facade's own dispatch (no trait method).
@@ -188,6 +190,15 @@ pub(crate) enum Wire {
     /// converts it (Web IDL 3.2.27) and its elements cross as the remaining
     /// values, as a variadic argument's do.
     Sequence,
+    /// A record, a sequence of sequences or records, or a union with a
+    /// sequence or record member (the last argument; Headers' HeadersInit):
+    /// the wrapper runs the Web IDL conversion (3.2.27 sequences, 3.2.28
+    /// records, 3.2.24 union steps 12-13) and its result crosses as the
+    /// remaining values in a tagged form (`R::WireStructured`): `0, value`
+    /// for a converted leaf, `1, count, items...` for a sequence, `2, count,
+    /// key, value...` for a record. Nothing crosses for a missing optional
+    /// argument.
+    Structured,
 }
 
 impl Wire {
@@ -195,7 +206,7 @@ impl Wire {
         match self {
             Self::Plain | Self::Variadic => 1,
             // Any number of values, including none: no required width.
-            Self::Sequence => 0,
+            Self::Sequence | Self::Structured => 0,
             Self::Dictionary(_, members) => members.len(),
             Self::UnionDictionary(_, members) => members.len() + 2,
         }
@@ -256,6 +267,7 @@ impl Emitter<'_> {
             for member in binding.native.iter().chain(binding.host) {
                 let known = match *member {
                     "constructor" => interface.members.iter().any(|m| matches!(m, Member::Constructor(_))),
+                    "iterable" => interface.members.iter().any(|m| matches!(m, Member::Iterable { .. })),
                     "toString" => interface.members.iter().any(|m| match m {
                         Member::Stringifier => true,
                         Member::Attribute(a) => a.stringifier,
@@ -330,7 +342,9 @@ impl Emitter<'_> {
             IdlType::Sequence(inner) | IdlType::FrozenArray(inner) => {
                 Res::Seq(Box::new(self.Resolve(inner, &mut Vec::new())))
             }
-            IdlType::Record(inner) => Res::Record(Box::new(self.Resolve(inner, &mut Vec::new()))),
+            IdlType::Record(_, inner) => {
+                Res::Record(Box::new(self.Resolve(inner, &mut Vec::new())))
+            }
             IdlType::Nullable(inner) => match self.Resolve(inner, ext) {
                 // `any` / unions already carry null.
                 Res::Value => Res::Value,
@@ -416,14 +430,40 @@ impl Emitter<'_> {
     /// value (which the dispatch rejects until the wire carries it).
     pub(crate) fn WireAt(&self, arguments: &[Argument], index: usize) -> Wire {
         match self.WireOf(&arguments[index]) {
-            Wire::Sequence if index + 1 != arguments.len() => Wire::Plain,
+            Wire::Sequence | Wire::Structured if index + 1 != arguments.len() => Wire::Plain,
             wire => wire,
+        }
+    }
+
+    /// Whether `ty` needs the structured wire: a record, a sequence whose
+    /// elements are sequences or records, or a union with a sequence or
+    /// record member.
+    pub(crate) fn IsStructured(&self, ty: &IdlType) -> bool {
+        let container = |ty: &IdlType| {
+            matches!(
+                self.Unalias(ty),
+                IdlType::Sequence(_) | IdlType::FrozenArray(_) | IdlType::Record(..)
+            )
+        };
+        match self.Unalias(ty) {
+            IdlType::Nullable(inner) => self.IsStructured(inner),
+            IdlType::Record(..) => true,
+            IdlType::Sequence(inner) | IdlType::FrozenArray(inner) => container(inner),
+            IdlType::Union(_) => {
+                let mut members = Vec::new();
+                self.UnionMembers(ty, &mut members);
+                members.into_iter().any(container)
+            }
+            _ => false,
         }
     }
 
     pub(crate) fn WireOf(&self, argument: &Argument) -> Wire {
         if argument.variadic {
             return Wire::Variadic;
+        }
+        if self.IsStructured(&argument.ty.ty) {
+            return Wire::Structured;
         }
         let mut ext = argument.ty.ext.clone();
         if !argument.optional
@@ -733,8 +773,34 @@ impl Emitter<'_> {
         for member in &interface.members {
             match member {
                 Member::Stringifier => stringifier = true,
-                Member::Iterable { pair } => {
-                    iterable = Some(if *pair { "Pair" } else { "Value" })
+                Member::Iterable { key, value } => {
+                    iterable = Some(if key.is_some() { "Pair" } else { "Value" });
+                    // Web IDL 3.7.9 iterable declarations (Blink bind_gen
+                    // interface.py make_iterable / IterationSource): the
+                    // generated iterator asks for the value pair (or value)
+                    // at `index` of the current list each time its next()
+                    // runs, and `None` ends the iteration.
+                    if native(self, "iterable") {
+                        let value_type = Self::RustType(&self.TypeOf(&value.ty, &value.ext).0);
+                        let item = match key {
+                            Some(key) => format!(
+                                "({}, {value_type})",
+                                Self::RustType(&self.TypeOf(&key.ty, &key.ext).0)
+                            ),
+                            None => value_type,
+                        };
+                        if claim("iterationItem") {
+                            let _ = writeln!(
+                                trait_methods,
+                                "    /// `iterable<...>`: the item at `index` of the values to iterate over.\n    fn iterationItem(&mut self, index: u32) -> R::IDLResult<Option<{item}>>;"
+                            );
+                        }
+                        let _ = writeln!(
+                            helpers,
+                            "{ALLOW}\nfn {name}_iterate(imp: &mut dyn {name}Impl, arguments: &[R::HostValue]) -> R::IDLResult<R::HostResult> {{\n    let ctx = R::IDLContext {{ interface: \"{name}\", member: \"iterable\", operation: R::IDLOperation::Call, argument: 1, type_name: \"unsigned long\" }};\n    let index = match arguments.first() {{ Some(R::HostValue::Number(n)) if *n >= 0.0 && *n <= u32::MAX as f64 => *n as u32, _ => return Err(ctx.TypeError(\"Illegal iterator index.\")) }};\n    Ok(R::Finish(imp.iterationItem(index), false))\n}}"
+                        );
+                        let _ = writeln!(arms, "        (R::IDLOperation::Call, \"__idlIterate\") => {name}_iterate(imp, arguments),");
+                    }
                 }
                 _ => {}
             }
@@ -1129,6 +1195,28 @@ fn ArgumentCode(
                 None => (
                     format!("Option<{rust}>"),
                     format!("    let {ident} = {{\n        let ctx = {context};\n        if R::IsMissing(arguments, {offset}) {{ None }} else {{ let union = {value}; let v0 = &union; Some(({convert})?) }}\n    }};\n"),
+                ),
+            };
+        }
+        Wire::Structured => {
+            let read = format!(
+                "let structured = R::WireStructured(&arguments[{offset}..]); let v0 = &structured;"
+            );
+            return match (&argument.default, argument.optional) {
+                (_, false) => (
+                    rust,
+                    format!("    let {ident} = {{\n        let ctx = {context};\n        if arguments.len() <= {offset} {{ return Err(ctx.NotOfType()); }}\n        {read} ({convert})?\n    }};\n"),
+                ),
+                (Some(default), true) => (
+                    rust,
+                    format!(
+                        "    let {ident} = {{\n        let ctx = {context};\n        if arguments.len() <= {offset} {{ {} }} else {{ {read} ({convert})? }}\n    }};\n",
+                        emitter.Default(res, default, owner)
+                    ),
+                ),
+                (None, true) => (
+                    format!("Option<{rust}>"),
+                    format!("    let {ident} = {{\n        let ctx = {context};\n        if arguments.len() <= {offset} {{ None }} else {{ {read} Some(({convert})?) }}\n    }};\n"),
                 ),
             };
         }

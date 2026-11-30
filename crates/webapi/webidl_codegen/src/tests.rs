@@ -262,3 +262,81 @@ fn converts_callback_interfaces_and_returns_sequences() {
 fn maplike_fails() {
     generate(&[("bad.idl", "interface A { maplike<DOMString, long>; };")]);
 }
+
+#[test]
+fn emits_bootstrap_for_window_idl() {
+    // The Window area's copied Chromium files ([Global] Window, its mixins
+    // and partials, [Exposed=*]), every member bound.
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../webapi_window/idl");
+    let mut texts = Vec::new();
+    for entry in std::fs::read_dir(&directory).unwrap() {
+        let path = entry.unwrap().path();
+        texts.push((
+            path.file_name().unwrap().to_string_lossy().into_owned(),
+            std::fs::read_to_string(&path).unwrap(),
+        ));
+    }
+    texts.sort();
+    let sources: Vec<Source<'_>> = texts.iter().map(|(file, text)| Source { file, text }).collect();
+    let _ = Generate(&sources, &Options::default());
+    let js = crate::GenerateJS(&sources, &Options::default());
+    assert!(js.contains("class Window extends WindowProperties"));
+    assert!(js.contains("idlOperation(globalThis, 'setTimeout', 1,"));
+}
+
+#[test]
+fn emits_global_interface_members_on_the_global() {
+    // window.idl shapes: [Global], [Replaceable], [LegacyUnforgeable].
+    let sources = [Source {
+        file: "window.idl",
+        text: "[Global=Window, Exposed=Window] interface Window {
+                   [Replaceable] readonly attribute long innerWidth;
+                   [LegacyUnforgeable] readonly attribute Window window;
+                   long requestAnimationFrame(FrameRequestCallback callback);
+               };
+               callback FrameRequestCallback = undefined (double time);",
+    }];
+    let js = crate::GenerateJS(&sources, &Options::default());
+    for expected in [
+        "Object.setPrototypeOf(globalThis, P);",
+        "idlAttribute(globalThis, 'Window', 'innerWidth', false, function(value) {\n  idlGlobalReceiver(this);\n  Object.defineProperty(globalThis, 'innerWidth'",
+        "idlAttribute(globalThis, 'Window', 'window', false, undefined, true);",
+        "idlOperation(globalThis, 'requestAnimationFrame', 1, function(a0) {\n    idlGlobalReceiver(this);",
+        "return invoke(globalThis, 'requestAnimationFrame', c0);",
+    ] {
+        assert!(js.contains(expected), "missing `{expected}` in:\n{js}");
+    }
+}
+
+#[test]
+fn emits_pair_iterable_and_structured_record_arguments() {
+    // headers.idl shapes: iterable<K, V> and a sequence-or-record union.
+    let sources = [Source {
+        file: "headers.idl",
+        text: "typedef (sequence<sequence<ByteString>> or record<ByteString, ByteString>) HeadersInit;
+               interface Headers {
+                   constructor(optional HeadersInit init);
+                   iterable<ByteString, ByteString>;
+               };",
+    }];
+    let js = crate::GenerateJS(&sources, &Options::default());
+    for expected in [
+        "idlIterable(P, 'Headers', true);",
+        "(v, out) => idlUnionFlat(v, (v, out) => idlSequenceFlat(v, (v, out) => idlSequenceFlat(",
+        "idlRecordFlat(v, k => {",
+        "if (a0 !== undefined || !true)",
+        "invoke(globalThis, '__idlConstruct', 'Headers', ...c0)",
+    ] {
+        assert!(js.contains(expected), "missing `{expected}` in:\n{js}");
+    }
+    let rust = Generate(&sources, &Options::default());
+    for expected in [
+        "fn iterationItem(&mut self, index: u32) -> R::IDLResult<Option<(R::DOMString, R::DOMString)>>;",
+        "fn Constructor(&mut self, init: Option<R::HostValue>) -> R::IDLResult<R::HostObjectRef>;",
+        "R::WireStructured(&arguments[0..])",
+        "(R::IDLOperation::Call, \"__idlIterate\") => Headers_iterate(imp, arguments),",
+        "iterable: Some(R::IDLIterable::Pair)",
+    ] {
+        assert!(rust.contains(expected), "missing `{expected}` in:\n{rust}");
+    }
+}

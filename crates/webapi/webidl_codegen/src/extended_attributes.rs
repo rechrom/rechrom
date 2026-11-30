@@ -48,6 +48,17 @@ pub const KNOWN: &[(&str, &[Position], Use)] = &[
     ("LegacyUnforgeable", &[P::Member, P::Interface], Use::Applied),
     ("Exposed", &[P::Interface, P::Member, P::Includes], Use::Applied),
     ("LegacyNoInterfaceObject", &[P::Interface], Use::Applied),
+    // [Global] (Web IDL 3.7; Blink V8 global setup in
+    // bindings/core/v8/v8_window custom installation and
+    // platform/bindings/v8_per_context_data): the interface is the realm
+    // global's. Its regular attributes and operations are installed on the
+    // global object itself, the global's prototype is the interface
+    // prototype object, and [LegacyUnforgeable] members become
+    // non-configurable own properties of the global.
+    ("Global", &[P::Interface], Use::Applied),
+    // Metadata: behaviour outside the dispatch.
+    ("CachedAccessor", &[P::Member], Use::Metadata),
+    ("SupportsTaskAttribution", &[P::Callback], Use::Metadata),
     // A non-object value converts as an empty dictionary instead of throwing
     // (Blink IDLExtendedAttributes.md; HTMLCanvasElement.getContext's
     // CanvasContextCreationAttributesModule).
@@ -95,7 +106,6 @@ pub const KNOWN: &[(&str, &[Position], Use)] = &[
     ("LegacyTreatNonObjectAsNull", &[P::Callback], Use::Metadata),
     ("LegacyWindowAliasMeasure", &[P::Interface], Use::Metadata),
     ("ActiveScriptWrappable", &[P::Interface], Use::Metadata),
-    ("Global", &[P::Interface], Use::Metadata),
     ("Serializable", &[P::Interface], Use::Metadata),
     ("Transferable", &[P::Interface], Use::Metadata),
     ("ImplementedInPrivateScript", &[P::Member], Use::Metadata),
@@ -146,7 +156,7 @@ pub fn Check(attribute: &ExtAttr, position: Position, file: &str, owner: &str) {
         | "LegacyLenientThis" | "Replaceable" | "LegacyUnforgeable"
         | "LegacyNoInterfaceObject" => none,
         "CEReactions" => none,
-        "Exposed" => ident || matches!(attribute.value, ExtValue::List(_)),
+        "Exposed" | "Global" => ident || matches!(attribute.value, ExtValue::List(_)),
         _ => true,
     };
     if !well_formed {
