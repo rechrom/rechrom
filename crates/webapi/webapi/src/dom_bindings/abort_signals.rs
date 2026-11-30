@@ -166,6 +166,7 @@ impl AbortBindings {
                 | "TrustedScriptURL"
                 | "TrustedTypePolicy"
                 | "TrustedTypePolicyFactory"
+                | "Headers"
                 | "Range"
         ) {
             self.classes

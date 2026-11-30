@@ -360,10 +360,10 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   FetchHeaderList's validation, combination and sort-and-combine,
   headers.cc's append / delete / get / getSetCookie / has / set and the
   HeadersInit fill, the pair iterable over the sorted and combined list;
-  the guard is always "none"). A Headers wrapper is created in the
-  Window's own store (`__idlConstruct` of Headers is a Window supplement
-  call) and dispatched by `AbortBindings::DispatchGenerated` without a
-  script invocation. Request / Response / fetch() stay bootstrap script:
+  the guard is always "none"). A Headers wrapper lives in the document
+  bindings' native store, like the Trusted Types objects, and is
+  dispatched by `AbortBindings::DispatchGenerated` without a script
+  invocation. Request / Response / fetch() stay bootstrap script:
   their Body mixin and BodyInit read the bootstrap's script Blob /
   FormData / URLSearchParams values and fetch() resolves a script Response
   over a script Blob of the `__request` transport's bytes, so the area has

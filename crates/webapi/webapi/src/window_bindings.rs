@@ -245,7 +245,7 @@ impl WindowJavaScriptBindings {
             // static operations (AbortSignal.abort / timeout / any), belong
             // to the Window's own wrapper store like its `__abort*` members.
             "__idlConstruct" => {
-                matches!(arguments.first(), Some(HostValue::String(interface)) if interface == "EventTarget" || interface == "AbortController" || interface == "Headers")
+                matches!(arguments.first(), Some(HostValue::String(interface)) if interface == "EventTarget" || interface == "AbortController")
             }
             "__idlStatic" => true,
             "__domHasInterface" => arguments
