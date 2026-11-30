@@ -28,7 +28,7 @@ getrandom = "0.4"
 paint = { path = "../paint" }
 skia = { path = "../skia" }
 canvas = { path = "../canvas" }
-webgl = { path = "webgl" }
+webgl = { path = "../gpu/webgl" }
 
 [dev-dependencies]
 html = { path = "../document/html" }

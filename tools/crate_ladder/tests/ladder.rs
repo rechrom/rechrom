@@ -57,8 +57,6 @@ const ROOTS: &[(&str, Root)] = &[
     ("fileapi", Root::Value),
     ("intersection_observer", Root::Value),
     ("resize_observer", Root::Value),
-    ("webgl", Root::Value),
-    ("gpu_webgl", Root::Value),
     // cc shared roots (crates/compositor/README.md).
     ("scroll_snap", Root::Value),
     ("scroll_animation", Root::Value),
@@ -274,7 +272,21 @@ const ENGINES: &[Engine] = &[
             "interaction",
             "javascript",
             "xhr_transport",
+            // WebGL context state and validation (crates/gpu/README.md):
+            // Blink modules/webgl, below the bindings.
+            "webgl",
         ],
+    },
+    // GPU engines (crates/gpu/README.md): Blink modules/webgl and
+    // modules/webgpu context state and validation over the GLES2 command
+    // buffer client (`gpu_webgl`) and, later, the Dawn wire client. They
+    // name only platform roots (canvas values); no JS/IDL.
+    Engine {
+        name: "gpu",
+        pipeline: false,
+        facades: &["webgl", "webgpu"],
+        internals: &["gpu_webgl"],
+        uses: &[],
     },
     Engine {
         name: "document_image",

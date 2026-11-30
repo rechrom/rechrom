@@ -378,11 +378,16 @@ swap/present are host responsibilities.
 - **`javascript` / `webapi`**: input is an explicit task, event or host
   binding call; output is script-visible values and typed DOM/CSSOM/resource
   effects. The runtime owns no rendering lifecycle, Layout, Paint or
-  presentation. File API values, native Intersection/Resize Observer
-  mechanisms and WebGL API state are dependency-root packages under
-  `crates/webapi/`; DOM, Layout, Interaction and the facade may depend on their
-  narrow values without depending on the `webapi` facade. Platform GPU
-  implementations are separate backend packages.
+  presentation. File API values and native Intersection/Resize Observer
+  mechanisms are dependency-root packages under `crates/webapi/`; DOM,
+  Layout, Interaction and the facade may depend on their narrow values
+  without depending on the `webapi` facade.
+- **GPU engines** (`crates/gpu/`, see its README): `webgl` (Blink
+  modules/webgl context state and validation) over `gpu_webgl` (the
+  GLES2Interface command-buffer client and its platform backends), and the
+  reserved `webgpu` facade. They own context state, validation and backends,
+  hold no JavaScript or IDL, and publish frames and shared images as values;
+  `webapi` binds them.
 - **`font_engine`**: input is decoded faces shared by `Arc` plus typed
   font-rule/loading and versioned system-query mutations; output is retained
   ShapeResult/metrics or explicit host requests. Owns selection, lazy face
