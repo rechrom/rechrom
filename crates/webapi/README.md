@@ -31,7 +31,7 @@ crates/webapi/
   webapi/                 facade: WebApiEngine, WebApiMutation/WebApiEffect  (exists)
   webapi_bindings/        WebIDL plumbing: host-call dispatch, wrappers,
                           bootstrap sources, value conversion  (exists)
-  webapi_dom/             Node, Element, Document, ranges, mutation observers
+  webapi_dom/             Node, Element, Document, ranges, mutation observers  (exists)
   webapi_events/          Event, EventTarget, listener records  (exists)
   webapi_html/            HTML element interfaces, forms, form validation
   webapi_css/             CSSOM, computed style, media queries
@@ -58,9 +58,8 @@ crates/webapi/
   native-object reference access (`native_reference`), and the WHATWG URL
   record (`url_record`) shared by Location/History and URL. It depends only
   on `javascript` (and the `url` crate). Helpers that read DOM, host-graph or
-  event state (the DOMException native record, the DOM exception-kind
-  mapping, collections, serialization) stay in the facade until their area
-  package exists.
+  event state (the DOMException native record, collections' wrapper
+  identity) stay in the facade until their area package exists.
 - `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on
   the existing host-call glue. `location` (Location attributes,
   Location::SetLocation, History's same-origin URL update), `navigator`
@@ -120,6 +119,26 @@ crates/webapi/
   The facade keeps the `__abort*` / `__navigation*` / `__trustedTypes*`
   / `__request*` dispatch, the wrapper store, the EventTarget glue and
   the Navigation ScriptInvocation.
+- `webapi_dom` (wave R2): Blink core/dom native implementations, on the
+  existing glue (no codegen yet). It holds the Node / CharacterData /
+  ProcessingInstruction attribute reads (`node`), the Element (`element`)
+  and Document (`document`) attribute reads, NodeList / HTMLCollection
+  membership and its arena-revision cache (`collections`), markup
+  serialization for innerHTML / outerHTML (`serialization`), the DOM
+  exception-kind mapping (`dom_exception`), Element geometry and used
+  metrics (`geometry`) and MutationObserverAgentData
+  (`mutation_observers`, `DOMNativeMutationObservers`). Its Page callbacks
+  are the geometry/style doors in `doors` (UpdateStyleForNode,
+  ReadElementGeometry, ReadUsedMetric, WriteElementScroll: Page runs
+  UpdateStyleAndLayoutForNode and answers with foundation values), which
+  `DOMBindingsHost` carries. It depends on `webapi_bindings`,
+  `javascript`, `dom` and `foundation`. The facade keeps the host-call
+  dispatch (`DOMJavaScriptBindings::get` / `set` / `call`), collection
+  wrapper ids and the live-collection table, the selector-query snapshot
+  (Style's selector service), DOM mutation setters and methods, Range /
+  Selection wrappers (interaction's ScriptNativeObject), activeElement and
+  currentScript, and roots MutationRecord nodes in its host graph through
+  `webapi_dom::mutation_observers::HostObjectRooting`.
 
 ## Rules
 
