@@ -20,12 +20,10 @@ pub use crate::window_bindings::XMLHttpRequestCompletion;
 // [ActiveScriptWrappable] root reason of a request in flight.
 const PENDING_ACTIVITY_ROOT: u64 = 13;
 
-/// The script values the bootstrap lends for XMLHttpRequest
-/// (`__domWrap`): the response object conversion (ResponseJSON /
-/// ResponseBlob) and the resource timing entry.
+/// The script value the bootstrap lends for XMLHttpRequest (`__domWrap`):
+/// the resource timing entry.
 #[derive(Default)]
 pub(in crate::dom_bindings) struct XMLHttpRequestScript {
-    response_value: RefCell<Option<JavaScriptFunction>>,
     resource_timing: RefCell<Option<JavaScriptFunction>>,
 }
 
@@ -71,7 +69,6 @@ impl AbortBindings {
         callback: &JavaScriptFunction,
     ) {
         let slot = match name {
-            "__xmlHttpRequestResponseValue" => &self.xhr_script.response_value,
             "__xmlHttpRequestResourceTiming" => &self.xhr_script.resource_timing,
             _ => return,
         };
@@ -148,24 +145,11 @@ impl AbortBindings {
     }
 
     /// XMLHttpRequest::response (xml_http_request.cc:447-475): text and
-    /// null cross as values, the ArrayBuffer as bytes; ResponseJSON and
-    /// ResponseBlob create their script objects through the bootstrap's
-    /// conversion.
+    /// null cross as values, the ArrayBuffer as bytes; ResponseJSON parses
+    /// with the realm's intrinsic JSON and ResponseBlob is a native Blob.
     fn XMLHttpRequestResponse(&self, receiver: u64, invoker: &AbortInvocation) -> Option<HostResult> {
+        use webapi_fetch::promise::ScriptJSON;
         let request = self.XMLHttpRequestOf(receiver)?;
-        let script = |kind: &str, value: HostValue, mime_type: String| {
-            let Some(convert) = self.xhr_script.response_value.borrow().clone() else {
-                return HostResult::Failure(
-                    JavaScriptExceptionKind::kRuntimeError,
-                    "XMLHttpRequest response conversion is unavailable",
-                );
-            };
-            invoker.runtime.borrow_mut().CallValue(
-                &HostValue::JavaScriptFunction(convert),
-                &HostValue::default(),
-                &[HostValue::String(kind.into()), value, HostValue::String(mime_type)],
-            )
-        };
         Some(match request.ResponseValue() {
             XMLHttpResponseValue::Text(text) => HostResult {
                 value: text.IntoIDLValue(),
@@ -179,9 +163,30 @@ impl AbortBindings {
                 value: HostValue::Bytes(bytes.into()),
                 ..Default::default()
             },
-            XMLHttpResponseValue::Json(text) => script("json", HostValue::String(text), String::new()),
+            // ResponseJSON (xml_http_request.cc:405-424): v8::JSON::Parse of
+            // the text; null when it does not parse.
+            XMLHttpResponseValue::Json(text) => {
+                let parsed = self
+                    .ScriptJSON()
+                    .ParseJSON(&mut **invoker.runtime.borrow_mut(), &text);
+                if parsed.thrown.is_some() || parsed.exception.is_some() {
+                    HostResult {
+                        value: HostValue::Null(JavaScriptNull),
+                        ..Default::default()
+                    }
+                } else {
+                    parsed
+                }
+            }
+            // ResponseBlob (xml_http_request.cc:477-505): a Blob of the
+            // response bytes with the final MIME type.
             XMLHttpResponseValue::Blob { bytes, mime_type } => {
-                script("blob", HostValue::Bytes(bytes.into()), mime_type)
+                let blob = webapi_fetch::blob::Blob::FromBytes(bytes.into(), mime_type);
+                let id = self.EnsureObject(blob);
+                HostResult {
+                    value: self.NativeValue(id),
+                    ..Default::default()
+                }
             }
         })
     }

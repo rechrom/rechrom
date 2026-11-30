@@ -9,13 +9,13 @@
 //!
 //! The constructor is a host member: FormData::Create(form, submitter)
 //! constructs the entry list of an HTMLFormElement through the facade's
-//! form construction door (`__formDataCreate`), which this area cannot
+//! form construction door, which this area cannot
 //! reach. FormData lives here, beside Blob and URLSearchParams, because the
 //! BodyInit / XMLHttpRequestBodyInit unions brand-test it in this model and
 //! request / XMLHttpRequest body extraction reads its entries.
 //!
-//! Prepared, not routed: the Window bootstrap's script FormData class (over
-//! `webapi_html::form_data::InvokeFormDataMember`) still answers script.
+//! Routed through `body_bindings::DispatchBody`; the facade answers the
+//! constructor after checking the form and submitter brands.
 
 use crate::blob::{self, Blob};
 use crate::idl::FormDataImpl;

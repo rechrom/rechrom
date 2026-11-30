@@ -2,6 +2,11 @@
 'use strict';
 const invoke = __domInvoke, install = __domInstall, wrap = __domWrap;
 wrap('__callEventHandler',function(callback,event){if(callback.call(this,event)===false)event.preventDefault();});
+// v8::JSON::Parse / Stringify: the realm's intrinsic JSON functions,
+// captured before author script can replace them (Body.json,
+// Response.json, XMLHttpRequest's json response).
+wrap('__jsonParse',JSON.parse);
+wrap('__jsonStringify',JSON.stringify);
 const customElementConstructionStack=[];
 function constructHTMLElement(newTarget, activeInterface, tag) {
   const entry = customElementConstructionStack.at(-1);
@@ -241,8 +246,13 @@ class ElementInternals {
   setFormValue(value, state) {
     const target=internalsTarget(this); internalsInvoke(target,'__internalsBrand');
     if(!arguments.length)throw new TypeError('One argument is required');
-    if(arguments.length>1)invoke(target,'__internalsSetFormValue',value,state);
-    else invoke(target,'__internalsSetFormValue',value);
+    // (File or USVString or FormData)? (element_internals.idl): the native
+    // File and FormData wrappers cross as themselves.
+    const convert=v=>v===null?null:(hasInterface(v,'File')||hasInterface(v,'FormData'))?v:
+      typeof v==='symbol'?(()=>{throw new TypeError('Cannot convert a Symbol value to a string');})():String(v);
+    const converted=convert(value);
+    if(arguments.length>1)invoke(target,'__internalsSetFormValue',converted,convert(state));
+    else invoke(target,'__internalsSetFormValue',converted);
   }
   setValidity(flags, message='', anchor=null) {
     const target=internalsTarget(this); internalsInvoke(target,'__internalsBrand');

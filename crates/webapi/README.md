@@ -394,9 +394,10 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   the guard is always "none"). A Headers wrapper lives in the document
   bindings' native store, like the Trusted Types objects, and is
   dispatched by `AbortBindings::DispatchGenerated` without a script
-  invocation. Request / Response / fetch() stay bootstrap script:
-  their Body mixin and BodyInit read the bootstrap's script Blob /
-  FormData / URLSearchParams values and fetch() resolves a script Response
+  invocation. Request / Response / fetch() stay bootstrap script (until
+  wave B3's routing; meanwhile its blob: URLs reject): their Body mixin
+  reads the native Blob / FormData / URLSearchParams values and fetch()
+  resolves a script Response
   over a script Blob of the `__request` transport's bytes, so the area has
   no native Request / Response / fetch to bind; they construct the
   generated Headers.
@@ -447,7 +448,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   bootstrap XMLHttpRequest class is gone; window_webidl.js keeps the
   EventHandler attributes on the generated prototypes. fetch() keeps the
   script-callback `__request` jobs.
-  Wave B3, prepared, not routed (`body_bindings::DispatchBody`): `idl/`
+  Wave B3 (`body_bindings::DispatchBody`; Blob, File, URL,
+  URLSearchParams and FormData routed, Request / Response prepared): `idl/`
   adds Chromium's blob, blob_property_bag, file, file_property_bag
   (core/fileapi), url, url_file_api, url_search_params (core/url),
   form_data (core/html/forms), body, request, request_init, response and
@@ -474,6 +476,31 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   of Blink's `any`. Not bound: Blob.stream / textStream / bytes,
   File.lastModifiedDate, Body.formData / bytes / textStream and the
   stream `body` attributes.
+  Routing (phase B): the facade's `PrepareFetchMember` prepares the
+  generated members of Blob, File, FormData, URL and URLSearchParams and
+  `AbortBindings::DispatchGenerated` runs `DispatchBody` with a
+  `BodyBindingContext` (`dom_bindings/abort_signals/body.rs`): the realm's
+  intrinsic JSON.parse / JSON.stringify captured by the DOM bootstrap
+  (`__jsonParse` / `__jsonStringify`, `RealmJSON`), the DOMException
+  factory, getrandom and the Document's base URL. Their wrappers get
+  ordinary properties and their generated prototypes (the store's
+  `classes`). FormData's constructor is the generated `__idlConstruct(
+  'FormData', form, submitter)`: the facade checks the HTMLFormElement /
+  HTMLElement brands and constructs through the Page's form construction
+  door. Every File value (FormData entries, ElementInternals form values,
+  DataTransfer items, FileList) is the fetch area's `Blob::FromFile`
+  wrapper, one per canonical File; ElementInternals.setFormValue passes
+  native File / FormData wrappers through. XMLHttpRequest's json response
+  parses with `RealmJSON` and its blob response is a native Blob. The
+  bootstrap Blob / File / FormData / URL / URLSearchParams classes, the
+  `NativeFormFile` projection (`__formDataFile*`), webapi_html's FormData
+  port and the realm global's `__urlParts` / `__urlDecodeForm` URL records
+  are gone. Behaviour changes (Blink-correct): Blob types are normalized
+  per Blob::NormalizeType, `endings: 'native'` is honoured, a plain Blob
+  appended to FormData becomes a File named "blob", URL setters and
+  URLSearchParams follow the URL Standard (`url` crate), `new URL(relative)`
+  without a base throws, createObjectURL registers in the Document's
+  PublicURLManager.
 - `webapi_dom` (wave R2): Blink core/dom native implementations, on the
   existing glue (no codegen yet). It holds the Node / CharacterData /
   ProcessingInstruction attribute reads (`node`), the Element (`element`)
@@ -596,8 +623,9 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   (`form_validation`; `webapi::form_validation` re-exports it), the
   HTMLDialogElement showModal / close and popover mutations (`dialog`),
   the CloseWatcher bindings (`close_watcher`, over the facade's wrapper
-  store lent as `CloseWatcherBindings`) and the FormData operations
-  (`form_data`, over the File wrappers lent as `FormDataBindings`). Its
+  store lent as `CloseWatcherBindings`) and the FormData constructor's
+  failure mapping (`form_data`; FormData itself is bound in the fetch
+  area). Its
   Page callbacks are the `doors`: `FocusChangeHandler` (focus / blur),
   `FormValidationHandler` (checkValidity / reportValidity),
   `SubmitFormHandler` (submit / requestSubmit), `FormDataConstructor`
@@ -607,8 +635,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   forms, validation, CloseWatcher and fileapi values) and `foundation`.
   The facade keeps the host-call dispatch, the `PrepareInvocation`
   continuations that call the doors, the `__formElements` collection, the
-  wrapper store with its File wrappers and FormData / FormDataEvent
-  construction, ElementInternals, the DOMException mapping of dialog /
+  wrapper store with FormData / FormDataEvent construction,
+  ElementInternals, the DOMException mapping of dialog /
   popover failures and the InputEvent DataTransfer projection (Blink
   core/clipboard, not core/html). Wave B1 (routed): `idl/` holds Chromium's html_input_element, html_option_element,
   html_select_element, html_dialog_element, html_details_element and
@@ -699,7 +727,7 @@ glue that phase B's generated bindings replace:
   `__request*`, ...) to its area, the DOM mutation emitter,
   `DOMBindingsHost` (which carries the areas' doors from Page) and the
   cross-area wiring (getContext -> WebGL context table, selector queries ->
-  static NodeList, FormData over the File wrappers).
+  static NodeList, FormData construction over the Page's door).
 - Wrapper and identity state several areas share: the native wrapper
   store, the host graph (`dom_bindings/host_graph.rs`), collection and Attr
   wrapper ids, the live-collection table and ordinary-descriptor identity

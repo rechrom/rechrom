@@ -13,8 +13,8 @@
 //! File value read back from a FormData entry is the File object script
 //! appended (form_data.cc keeps the File member).
 //!
-//! Prepared, not routed: the Window bootstrap's script Blob / File classes
-//! still answer script (crates/webapi/README.md).
+//! Routed: the facade dispatches the generated members through
+//! `body_bindings::DispatchBody` (crates/webapi/README.md).
 
 use crate::idl::{
     BlobImpl, BlobPropertyBag, EndingType, FileImpl, FilePropertyBag,

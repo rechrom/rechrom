@@ -68,7 +68,7 @@ impl DOMJavaScriptBindings {
         self.prototypes.contains_key("Node") && self.node(receiver).is_some()
     }
 
-    fn ImplementsDOMInterface(&self, receiver: HostObjectId, interface: &str) -> bool {
+    pub(super) fn ImplementsDOMInterface(&self, receiver: HostObjectId, interface: &str) -> bool {
         // EventTarget and the Event family (`webapi_events::bindings`).
         if GeneratedBindings().Area(interface) == Some(IDLArea::Events) {
             return webapi_events::bindings::Implements(interface, self, receiver);
@@ -122,6 +122,7 @@ impl DOMJavaScriptBindings {
             "CharacterData" => is_character_data(node.Type()),
             "ProcessingInstruction" => node.Type() == DOMNodeType::kProcessingInstruction,
             "HTMLInputElement" => node.IsHTMLElement("input"),
+            "HTMLFormElement" => node.IsHTMLElement("form"),
             "HTMLTextAreaElement" => node.IsHTMLElement("textarea"),
             "HTMLSelectElement" => node.IsHTMLElement("select"),
             "HTMLOptionElement" => node.IsHTMLElement("option"),

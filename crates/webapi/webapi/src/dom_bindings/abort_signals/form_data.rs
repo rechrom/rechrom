@@ -1,34 +1,19 @@
-//! Chromium FormData's binding projection. The canonical entry-list and File
-//! owners are shared by form construction, formdata dispatch and navigation.
+//! Chromium FormData's binding projection beyond its generated interface
+//! (`webapi_fetch::form_data`): ElementInternals' form values, the
+//! FormData entry Files traced from a FormData wrapper and FormDataEvent
+//! construction. The canonical entry-list and File owners are shared by
+//! form construction, formdata dispatch and navigation; a File value is the
+//! fetch area's Blob File object (`webapi_fetch::blob::Blob::FromFile`),
+//! one wrapper per File value.
 use super::*;
 use interaction::dispatch::core::{
     dom::events::event::EventInit,
     events::form_data_event::FormDataEvent,
-    fileapi::{
-        file::File,
-        form_data::{EntryValue, FormData},
-        form_data_object::{FormDataConstructionError, FormDataObject},
-    },
+    fileapi::{file::File, form_data::EntryValue, form_data_object::FormDataObject},
 };
 use std::sync::Arc;
+use webapi_fetch::blob::{self, Blob};
 
-pub(super) struct NativeFormFile {
-    file: Arc<File>,
-    original: RefCell<Option<Value>>,
-}
-impl ScriptNativeObject for NativeFormFile {
-    fn AsAny(&self) -> &dyn Any {
-        self
-    }
-    fn ScriptInterfaceName(&self) -> &'static str {
-        "FormDataFile"
-    }
-    fn VisitScriptValues(&self, visit: &mut dyn FnMut(Value)) {
-        if let Some(original) = self.original.borrow().clone() {
-            visit(original);
-        }
-    }
-}
 impl AbortBindings {
     pub(in crate::dom_bindings) fn ElementInternalsStateValue(
         &self,
@@ -70,19 +55,10 @@ impl AbortBindings {
     ) {
         *self.form_data_constructor.borrow_mut() = constructor;
     }
-    pub(super) fn FormFile(&self, file: Arc<File>) -> Rc<NativeFormFile> {
-        let key = Arc::as_ptr(&file) as usize;
-        if let Some(existing) = self.form_files.borrow().get(&key).and_then(Weak::upgrade) {
-            return existing;
-        }
-        let native = Rc::new(NativeFormFile {
-            file,
-            original: Default::default(),
-        });
-        self.form_files
-            .borrow_mut()
-            .insert(key, Rc::downgrade(&native));
-        native
+    /// The File object of a canonical File value (FormData::Entry::Trace
+    /// and the DataTransfer / FileList items trace their File members).
+    pub(super) fn FileObject(&self, file: Arc<File>) -> Rc<dyn ScriptNativeObject> {
+        Blob::FromFile(file)
     }
     pub(super) fn FormDataNativeObjects(
         &self,
@@ -93,33 +69,29 @@ impl AbortBindings {
             data.Read(|data| {
                 for entry in data.Entries() {
                     if let EntryValue::File(file) = &entry.value {
-                        natives.push(self.FormFile(file.clone()));
+                        natives.push(self.FileObject(file.clone()));
                     }
                 }
             });
         }
     }
+    /// The script value of an entry value: its string, or its File's
+    /// wrapper.
     pub(super) fn FormValue(&self, entry: EntryValue) -> HostValue {
-        match entry {
-            EntryValue::String(text) => HostValue::String(text),
-            EntryValue::File(file) => {
-                let file = self.FormFile(file);
-                let id = self.EnsureObject(file.clone());
-                self.Trace(file);
-                self.NativeValue(id)
-            }
-        }
+        webapi_fetch::form_data::EntryScriptValue(self, entry)
     }
+    /// The File a script value wraps (V8File::ToWrappable).
     pub(super) fn InputFileFromValue(&self, value: &HostValue) -> Option<Arc<File>> {
-        self.NativeFromValue::<NativeFormFile>(value)
-            .map(|file| file.file.clone())
+        blob::FromValue(self, value)
+            .filter(|blob| blob.IsFile())
+            .map(|blob| blob.Data().clone())
     }
     pub(super) fn InvokeFormData(
         &self,
         receiver: u64,
         member: &str,
         args: &[HostValue],
-        runtime: &mut dyn JavaScriptHostRuntime,
+        _runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult {
         let invalid = || {
             HostResult::Failure(
@@ -136,59 +108,15 @@ impl AbortBindings {
             Some(HostValue::String16(text)) => String::from_utf16_lossy(text),
             _ => String::new(),
         };
-        if member == "__formDataCreate" && receiver == 0 {
-            let data = if args.is_empty() {
-                Ok(FormDataObject::new(FormData::default()))
-            } else if let Some(HostValue::Object(form)) = args.first() {
-                let constructor = self.form_data_constructor.borrow().clone();
-                match constructor {
-                    Some(constructor) => constructor(
-                        form.id,
-                        args.get(1).and_then(|v| match v {
-                            HostValue::Object(v) => Some(v.id),
-                            _ => None,
-                        }),
-                        runtime,
-                    ),
-                    None => Err(FormDataConstructionError::InvalidState(
-                        "FormData construction service is unavailable.",
-                    )),
-                }
-            } else {
-                Err(FormDataConstructionError::TypeError(
-                    "The provided value is not an HTMLFormElement.",
-                ))
-            };
-            return match data {
-                Ok(data) => {
-                    let id = self.EnsureObject(data.clone());
-                    self.Trace(data);
-                    result(self.NativeValue(id))
-                }
-                Err(error) => {
-                    webapi_html::form_data::ConstructionFailure(error, &*self.exception)
-                }
-            };
-        }
-        if member == "__formDataFileCreate" && receiver == 0 {
-            let Some(HostValue::Bytes(bytes)) = args.first() else {
-                return invalid();
-            };
-            let modified = match args.get(3) {
-                Some(HostValue::Number(n)) => *n as i64,
-                _ => 0,
-            };
-            let native = self.FormFile(File::Create(text(1), text(2), modified, bytes.clone()));
-            let id = self.EnsureObject(native.clone());
-            self.Trace(native);
-            return result(self.NativeValue(id));
-        }
         if member == "__formDataEventCreate" && receiver == 0 {
             let Some(data) = args
                 .get(1)
                 .and_then(|v| self.NativeFromValue::<FormDataObject>(v))
             else {
-                return invalid();
+                return HostResult::Failure(
+                    JavaScriptExceptionKind::kTypeError,
+                    "Failed to construct 'FormDataEvent': member formData is not of type FormData.",
+                );
             };
             let Some(clock) = self.clock.as_ref() else {
                 return invalid();
@@ -237,78 +165,6 @@ impl AbortBindings {
             }]);
             return result(self.NativeValue(id));
         }
-        let object = self.objects.borrow().get(&receiver).cloned();
-        let Some(object) = object else {
-            return invalid();
-        };
-        if let Some(file) = object.AsAny().downcast_ref::<NativeFormFile>() {
-            return match member {
-                "__formDataFileRemember" => {
-                    *file.original.borrow_mut() = args.first().cloned().map(value);
-                    self.Trace(object.clone());
-                    result(HostValue::default())
-                }
-                "__formDataFileOriginal" => result(
-                    file.original
-                        .borrow()
-                        .as_ref()
-                        .map(host)
-                        .unwrap_or_default(),
-                ),
-                "__formDataFileIdentity" => result(HostValue::Record(vec![
-                    ("name".into(), HostValue::String(file.file.name().into())),
-                    ("type".into(), HostValue::String(file.file.type_().into())),
-                ])),
-                "__formDataFileMetadata" => match file.file.SnapshotMetadataSync() {
-                    Ok(metadata) => result(HostValue::Record(vec![
-                        ("size".into(), HostValue::Number(metadata.length as f64)),
-                        (
-                            "lastModified".into(),
-                            HostValue::Number(metadata.last_modified as f64),
-                        ),
-                    ])),
-                    Err(_) => HostResult {
-                        thrown: Some((self.exception)(
-                            "NotReadableError",
-                            "The native File reader cannot synchronously capture this snapshot.",
-                        )),
-                        ..Default::default()
-                    },
-                },
-                "__formDataFileRead" => match file.file.ReadBytesSync() {
-                    Ok(bytes) => result(HostValue::Bytes(bytes)),
-                    Err(error) => HostResult {
-                        thrown: Some((self.exception)(
-                            "NotReadableError",
-                            &format!("Native File snapshot read failed: {error}"),
-                        )),
-                        ..Default::default()
-                    },
-                },
-                _ => invalid(),
-            };
-        }
-        let Some(data) = object.AsAny().downcast_ref::<FormDataObject>() else {
-            return invalid();
-        };
-        // FormData's operations live in the HTML area
-        // (`webapi_html::form_data`, Blink core/html/forms/form_data.cc).
-        let Some(output) =
-            webapi_html::form_data::InvokeFormDataMember(self, data, member, args)
-        else {
-            return invalid();
-        };
-        self.Trace(object);
-        result(output)
-    }
-}
-
-// The File wrapper projection lent to the HTML area's FormData bindings.
-impl webapi_html::form_data::FormDataBindings for AbortBindings {
-    fn FormValue(&self, entry: EntryValue) -> HostValue {
-        AbortBindings::FormValue(self, entry)
-    }
-    fn FileFromValue(&self, value: &HostValue) -> Option<Arc<File>> {
-        self.InputFileFromValue(value)
+        invalid()
     }
 }

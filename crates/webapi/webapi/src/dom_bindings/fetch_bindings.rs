@@ -157,9 +157,51 @@ impl DOMJavaScriptBindings {
             self.FetchStore(receiver)
         };
         let member = member.to_owned();
-        let arguments = arguments.to_vec();
+        let arguments = if interface == "FormData" && operation == IDLOperation::Construct {
+            match self.FormDataConstructorArguments(arguments) {
+                Ok(arguments) => arguments,
+                Err(message) => {
+                    return Some(Box::new(move |_| {
+                        HostResult::Failure(JavaScriptExceptionKind::kTypeError, message)
+                    }))
+                }
+            }
+        } else {
+            arguments.to_vec()
+        };
         Some(Box::new(move |runtime| {
             owner.DispatchGenerated(interface, receiver, operation, &member, &arguments, runtime)
         }))
+    }
+
+    /// The generated FormData(optional HTMLFormElement form, optional
+    /// HTMLElement? submitter) argument conversion (V8FormData's
+    /// constructor callback): `form` must be an HTMLFormElement when
+    /// present and `submitter` an HTMLElement or null. They cross to the
+    /// host constructor as node ids.
+    fn FormDataConstructorArguments(
+        &self,
+        arguments: &[HostValue],
+    ) -> Result<Vec<HostValue>, &'static str> {
+        let node = |value: &HostValue, interface: &str| {
+            self.LocalHostObject(value)
+                .filter(|&id| self.ImplementsDOMInterface(id, interface))
+                .map(|id| HostValue::Object(HostObjectRef { id }))
+        };
+        let form = match arguments.first() {
+            None | Some(HostValue::Undefined(_)) => return Ok(Vec::new()),
+            Some(value) => node(value, "HTMLFormElement").ok_or(
+                "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
+            )?,
+        };
+        let submitter = match arguments.get(1) {
+            None | Some(HostValue::Undefined(_)) | Some(HostValue::Null(_)) => {
+                HostValue::Null(JavaScriptNull)
+            }
+            Some(value) => node(value, "HTMLElement").ok_or(
+                "Failed to construct 'FormData': parameter 2 is not of type 'HTMLElement'.",
+            )?,
+        };
+        Ok(vec![form, submitter])
     }
 }

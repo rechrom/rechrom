@@ -34,7 +34,6 @@ webapi_html = { path = "../webapi_html" }
 webapi_css = { path = "../webapi_css" }
 dom = { path = "../../dom" }
 xhr_transport = { path = "../../loader/xhr_transport" }
-percent-encoding = "2.3.2"
 getrandom = "0.4"
 # Platform Path value services (Blink platform/geometry/path.cc
 # Path::length for SVGGeometryElement.getTotalLength).

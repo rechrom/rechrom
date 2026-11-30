@@ -14,7 +14,7 @@
 // Headers (core/fetch headers.idl) is bound natively (`headers`), with its
 // pair iterable and the HeadersInit sequence-or-record union.
 //
-// Prepared, not routed (wave B3, `body_bindings`): Blob / File
+// Wave B3 (`body_bindings`): Blob / File
 // (core/fileapi), URL with url_file_api and URLSearchParams (core/url),
 // FormData (core/html/forms; its constructor is a host member) and
 // Request / Response with the Body mixin (core/fetch).
@@ -46,9 +46,8 @@ fn main() {
             ],
             host: &[],
         },
-        // Wave B3, prepared, not routed (`body_bindings`): the
-        // window_webidl.js script classes still replace these interface
-        // objects. Not bound: Blob.stream / textStream / bytes, File.
+        // Wave B3 (`body_bindings`; Blob, File, FormData, URL and
+        // URLSearchParams routed). Not bound: Blob.stream / textStream / bytes, File.
         // lastModifiedDate, Body.formData / bytes / textStream and the
         // stream body attributes (commented out in the copied idl/ files).
         Binding {

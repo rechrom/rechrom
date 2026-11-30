@@ -14,7 +14,8 @@
 //! Trusted Types are routed; XMLHttpRequest (`xml_http_request::
 //! XMLHttpRequestBinding` over the native request state machine) and the
 //! Navigation API (`navigation::NavigationBinding`) are prepared, not yet
-//! routed by the facade. Wave B3, prepared, not routed (`body_bindings`):
+//! routed by the facade. Wave B3 (`body_bindings`; Blob, File, URL,
+//! URLSearchParams and FormData routed, Request / Response prepared):
 //! Blob / File (`blob`, core/fileapi), URL / URLSearchParams (`dom_url`,
 //! core/url and url_file_api), FormData (`form_data`,
 //! core/html/forms/form_data; here because the BodyInit unions brand-test

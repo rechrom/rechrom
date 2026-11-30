@@ -333,160 +333,14 @@ class TextDecoder {
   }
 }
 globalThis.TextEncoder = TextEncoder; globalThis.TextDecoder = TextDecoder;
-function blobPartBytes(part) {
-  if (part instanceof Blob) return part._bytes;
-  if (part instanceof ArrayBuffer) return new Uint8Array(part);
-  if (ArrayBuffer.isView(part))
-    return new Uint8Array(part.buffer, part.byteOffset, part.byteLength);
-  return new TextEncoder().encode(String(part));
-}
-const blobData = new WeakMap();
-class Blob {
-  constructor(parts = [], options = {}) {
-    const chunks = Array.from(parts, blobPartBytes);
-    const size = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-    const type = String(options.type || '').toLowerCase();
-    blobData.set(this,{bytes,type:/^[\x20-\x7e]*$/.test(type) ? type : ''});
-  }
-  get _bytes() { const data=blobData.get(this);return data.native?new Uint8Array(scrollInvoke(data.native,'__formDataFileRead')):data.bytes; }
-  get type() { return blobData.get(this).type; }
-  get size() { const data=blobData.get(this);return data.native?scrollInvoke(data.native,'__formDataFileMetadata').size:data.bytes.byteLength; }
-  slice(start = 0, end = this.size, type = '') {
-    const normalize = value => value < 0 ? Math.max(this.size + value, 0) : Math.min(value, this.size);
-    const from = normalize(Number(start) || 0), to = Math.max(from, normalize(Number(end)));
-    return new Blob([this._bytes.slice(from, to)], {type});
-  }
-  async arrayBuffer() {
-    const bytes=this._bytes;
-    return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset + bytes.byteLength);
-  }
-  async text() { return new TextDecoder().decode(this._bytes); }
-  stream() { throw new DOMException('Blob streams are not implemented', 'NotSupportedError'); }
-}
-class File extends Blob {
-  constructor(parts, name, options = {}) {
-    super(parts, options); this.name = String(name);
-    this.lastModified = options.lastModified === undefined ? Date.now() : Number(options.lastModified);
-  }
-}
-globalThis.Blob = Blob; globalThis.File = File;
 
-// FormData's entry list remains native. JS performs only Web IDL conversion
-// and projection of the existing Blob/File implementation into canonical Files.
-const formDataFiles = new WeakMap();
+// FormData, Blob and File are generated (webapi_fetch, the DOM bootstrap's
+// `fetch` marker). FormDataEvent stays script over the native FormData.
 function formDataString(value) { if(typeof value==='symbol')throw new TypeError('Cannot convert a Symbol value to a string');return String(value); }
-function formDataFile(blob) {
-  const isFile = blob instanceof File;
-  let file = isFile ? formDataFiles.get(blob) : undefined;
-  if (!file) {
-    const name = isFile ? formDataString(blob.name) : 'blob';
-    const modified = blob instanceof File ? Number(blob.lastModified) : Date.now();
-    const bytes = blobData.get(blob).bytes;
-    file = scrollInvoke(globalThis,'__formDataFileCreate',bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),name,blob.type,modified);
-    // Blob entries are File values; an unchanged File retains its JS identity.
-    if (isFile) {
-      scrollInvoke(file,'__formDataFileRemember',blob);
-      formDataFiles.set(blob,file);
-    }
-  }
-  return file;
-}
-// ControlValue's union conversion shares FormData's native File projection.
-const nativeInternalsSetFormValue=ElementInternals.prototype.setFormValue;
-const nativeInternalsShadowRoot=Object.getOwnPropertyDescriptor(ElementInternals.prototype,'shadowRoot').get;
-ElementInternals.prototype.setFormValue=function(value,state){
-  Reflect.apply(nativeInternalsShadowRoot,this,[]);
-  if(!arguments.length)return Reflect.apply(nativeInternalsSetFormValue,this,[]);
-  const convert=value=>value===null?null:value instanceof FormData?value:value instanceof File?formDataFile(value):formDataString(value);
-  const converted=convert(value);
-  return arguments.length>1?Reflect.apply(nativeInternalsSetFormValue,this,[converted,convert(state)]):Reflect.apply(nativeInternalsSetFormValue,this,[converted]);
-};
-class FormDataFile { constructor() { throw new TypeError('Illegal constructor'); } }
-__domInstall('FormDataFile',FormDataFile.prototype);
-function formDataValue(value) {
-  if (!(value instanceof FormDataFile)) return value;
-  let file = scrollInvoke(value,'__formDataFileOriginal');
-  if (file === undefined) {
-    const metadata = scrollInvoke(value,'__formDataFileIdentity');
-    file=Object.create(File.prototype);
-    blobData.set(file,{native:value,type:metadata.type});
-    Object.defineProperties(file,{name:{get:()=>metadata.name,enumerable:true},lastModified:{get:()=>scrollInvoke(value,'__formDataFileMetadata').lastModified,enumerable:true}});
-    formDataFiles.set(file,value);
-    scrollInvoke(value,'__formDataFileRemember',file);
-  }
-  return file;
-}
-// DataTransfer and FormData project the same canonical File owner. These
-// adapters only bridge the existing File/Blob IDL wrapper, never clipboard data.
-__domWrap('__inputDataTransferFileValue',formDataValue);
-const nativeDataTransferItemAdd=DataTransferItemList.prototype.add;
-DataTransferItemList.prototype.add=function(data,type) {
-  if(arguments.length===1 && data instanceof File)
-    return nativeDataTransferItemAdd.call(this,formDataFile(data));
-  return Reflect.apply(nativeDataTransferItemAdd,this,arguments);
-};
-function formDataAppend(receiver,args,operation) {
-  scrollInvoke(receiver,'__formDataBrand');
-  if (args.length < 2) throw new TypeError('Two arguments are required');
-  const name = formDataString(args[0]), value = args[1];
-  if (blobData.has(value)) {
-    const filename = args.length > 2 ? formDataString(args[2]) : undefined;
-    scrollInvoke(receiver,operation+'File',name,formDataFile(value),args.length>2,filename);
-  } else {
-    if (args.length > 2) throw new TypeError('The value must be a Blob when a filename is supplied');
-    scrollInvoke(receiver,operation,name,formDataString(value));
-  }
-}
-class FormData {
-  constructor(form = undefined, submitter = null) {
-    let data;
-    if (form === undefined) data=scrollInvoke(globalThis,'__formDataCreate');
-    else {
-      if (!(form instanceof HTMLFormElement)) throw new TypeError('The provided value is not an HTMLFormElement');
-      if (submitter !== null && !(submitter instanceof HTMLElement)) throw new TypeError('The provided submitter is not an HTMLElement');
-      data=scrollInvoke(globalThis,'__formDataCreate',form,submitter);
-    }
-    if (new.target !== FormData) Object.setPrototypeOf(data,new.target.prototype);
-    return data;
-  }
-  append(name,value) { formDataAppend(this,arguments,'__formDataAppend'); }
-  set(name,value) { formDataAppend(this,arguments,'__formDataSet'); }
-  delete(name) { scrollInvoke(this,'__formDataBrand');if(!arguments.length)throw new TypeError('One argument is required');scrollInvoke(this,'__formDataDelete',formDataString(name)); }
-  get(name) { scrollInvoke(this,'__formDataBrand');if(!arguments.length)throw new TypeError('One argument is required');return formDataValue(scrollInvoke(this,'__formDataGet',formDataString(name))); }
-  getAll(name) { scrollInvoke(this,'__formDataBrand');if(!arguments.length)throw new TypeError('One argument is required');return scrollInvoke(this,'__formDataGetAll',formDataString(name)).map(formDataValue); }
-  has(name) { scrollInvoke(this,'__formDataBrand');if(!arguments.length)throw new TypeError('One argument is required');return scrollInvoke(this,'__formDataHas',formDataString(name)); }
-  entries() { return formDataIterator(this,'entries'); }
-  keys() { return formDataIterator(this,'keys'); }
-  values() { return formDataIterator(this,'values'); }
-  forEach(callback,thisArg = undefined) {
-    scrollInvoke(this,'__formDataBrand');if(typeof callback!=='function')throw new TypeError('The callback must be callable');
-    for (const [name,value] of formDataIterator(this,'entries')) callback.call(thisArg,value,name,this);
-  }
-}
-function formDataIterator(data,kind) {
-  scrollInvoke(data,'__formDataBrand');let index=0,finished=false;
-  return {
-    next() {
-      if(finished)return {value:undefined,done:true};
-      const entry=scrollInvoke(data,'__formDataEntryAt',index);
-      if(entry===null){finished=true;return {value:undefined,done:true};}
-      ++index;
-      return {value:kind==='keys'?entry[0]:kind==='values'?formDataValue(entry[1]):[entry[0],formDataValue(entry[1])],done:false};
-    },
-    [Symbol.iterator]() { return this; },
-    [Symbol.toStringTag]: 'FormData Iterator'
-  };
-}
-Object.defineProperty(FormData.prototype,Symbol.iterator,{value:FormData.prototype.entries,writable:true,configurable:true});
-Object.defineProperty(FormData.prototype,Symbol.toStringTag,{value:'FormData',configurable:true});
-__domInstall('FormData',FormData.prototype);globalThis.FormData=FormData;
 class FormDataEvent extends Event {
   constructor(type,options) {
     if(arguments.length<2||options==null||!('formData' in Object(options)))throw new TypeError('formData is required');
-    const data=options.formData;scrollInvoke(data,'__formDataBrand');
+    const data=options.formData;
     const event=scrollInvoke(globalThis,'__formDataEventCreate',formDataString(type),data,!!options.bubbles,!!options.cancelable,!!options.composed);
     if(new.target!==FormDataEvent)Object.setPrototypeOf(event,new.target.prototype);
     return event;
@@ -512,73 +366,6 @@ globalThis.atob = value => {
   let bits=0,count=0,result=''; for (const char of text) {bits=bits<<6|alphabet.indexOf(char);count+=6;
     if (count>=8) {count-=8;result+=String.fromCharCode(bits>>count&255);} } return result;
 };
-// URLSearchParams takes USVString input before native percent/UTF-8 decoding.
-// Capture the intrinsic conversion and decoder: author codecs/prototypes must
-// not change parsing, and UTF-8 decode without BOM handling preserves U+FEFF.
-const formScalarString = Function.prototype.call.bind(String.prototype.toWellFormed);
-const nativeDecodeForm = __urlDecodeForm;
-const decodeForm = text => nativeDecodeForm(formScalarString(text));
-const encodeForm = text => encodeURIComponent(String(text)).replace(/[!'()~]/g,c=>'%'+c.charCodeAt(0).toString(16).toUpperCase()).replace(/%20/g,'+');
-class URLSearchParams {
-  constructor(init = '') {
-    this._pairs=[];
-    if (typeof init === 'string') {
-      for (const part of init.replace(/^\?/,'').split('&')) if (part) {const eq=part.indexOf('=');
-        this._pairs.push([decodeForm(eq<0?part:part.slice(0,eq)),decodeForm(eq<0?'':part.slice(eq+1))]);}
-    } else if (init[Symbol.iterator]) {
-      for (const pair of init) {const values=[...pair];if(values.length!==2)throw new TypeError('Expected pair');this._pairs.push(values.map(String));}
-    } else for (const key of Object.keys(init)) this._pairs.push([key,String(init[key])]);
-  }
-  get size() { return this._pairs.length; }
-  append(name,value) {this._pairs.push([String(name),String(value)]);this._changed?.();}
-  delete(name,value) {this._pairs=this._pairs.filter(p=>p[0]!==String(name)||(arguments.length>1&&p[1]!==String(value)));this._changed?.();}
-  get(name) {return this._pairs.find(p=>p[0]===String(name))?.[1]??null;}
-  getAll(name) {return this._pairs.filter(p=>p[0]===String(name)).map(p=>p[1]);}
-  has(name,value) {return this._pairs.some(p=>p[0]===String(name)&&(arguments.length<2||p[1]===String(value)));}
-  set(name,value) {name=String(name);value=String(value);const first=this._pairs.findIndex(p=>p[0]===name);
-    if(first<0)this._pairs.push([name,value]);else this._pairs=this._pairs.filter((p,i)=>p[0]!==name||i===first).map(p=>p[0]===name?[name,value]:p);this._changed?.();}
-  sort() {this._pairs.sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);this._changed?.();}
-  *entries(){for(let i=0;i<this._pairs.length;i++)yield [...this._pairs[i]];}
-  *keys(){for(const p of this)yield p[0];} *values(){for(const p of this)yield p[1];}
-  [Symbol.iterator](){return this.entries();}
-  forEach(callback,thisArg){for(const [k,v] of this)callback.call(thisArg,v,k,this);}
-  toString(){return this._pairs.map(([k,v])=>encodeForm(k)+'='+encodeForm(v)).join('&');}
-}
-globalThis.URLSearchParams=URLSearchParams;
-// The URL store is owned by this Window realm and released with the realm.
-const objectURLs = new Map();
-class URL {
-  constructor(input,base) {this._parts=__urlParts(String(input),base===undefined?String(input):String(base));this._params=new URLSearchParams(this._parts.search);
-    this._params._changed=()=>{this.search=this._params.toString();};}
-  // cpp: third_party/blink/renderer/core/url/url.cc:82-116
-  static parse(input, base) {
-    try { return arguments.length < 2 ? new URL(input) : new URL(input, base); }
-    catch { return null; }
-  }
-  static canParse(input, base) {
-    try { arguments.length < 2 ? new URL(input) : new URL(input, base); return true; }
-    catch { return false; }
-  }
-  get href(){return this._parts.href;} set href(value){this._parts=__urlParts(String(value));this._params._pairs=new URLSearchParams(this._parts.search)._pairs;}
-  get origin(){return this._parts.origin;} get searchParams(){return this._params;}
-  toString(){return this.href;} toJSON(){return this.href;}
-  static createObjectURL(blob) {
-    if (!(blob instanceof Blob)) throw new TypeError('createObjectURL requires a Blob');
-    const url = 'blob:' + location.origin + '/' + crypto.randomUUID();
-    objectURLs.set(url, new Blob([blob._bytes], {type:blob.type}));
-    return url;
-  }
-  static revokeObjectURL(url) { objectURLs.delete(String(url)); }
-}
-for(const key of ['protocol','host','hostname','port','pathname','username','password','search','hash'])
-  Object.defineProperty(URL.prototype,key,{get(){return this._parts[key];},set(value){
-    const p={};for(const k of ['protocol','host','hostname','port','pathname','username','password','search','hash'])p[k]=this._parts[k];
-    p[key]=String(value);if(key==='hostname'||key==='port')p.host=p.hostname+(p.port?':'+p.port:'');
-    if(key==='search'&&p.search&&!p.search.startsWith('?'))p.search='?'+p.search;
-    if(key==='hash'&&p.hash&&!p.hash.startsWith('#'))p.hash='#'+p.hash;
-    this.href=p.protocol+'//'+(p.username?p.username+(p.password?':'+p.password:'')+'@':'')+p.host+p.pathname+p.search+p.hash;
-  }});
-globalThis.URL=URL;
 class DOMException extends Error {
   constructor(message = '', name = 'Error') {
     const value = scrollInvoke(globalThis, '__createDOMException', String(message), String(name));
@@ -644,7 +431,7 @@ Object.defineProperty(CloseWatcher.prototype, Symbol.toStringTag, {value:'CloseW
 globalThis.CloseWatcher = CloseWatcher;
 // Headers is generated (webapi_fetch headers.idl, the DOM bootstrap's
 // `fetch` marker). Request / Response / fetch() stay script: their Body
-// mixin reads the script Blob / FormData / URLSearchParams values above.
+// mixin reads the native Blob / FormData / URLSearchParams values.
 class Body {
   _initBody(body) { this._body=body == null ? '' : body instanceof Blob ? body : String(body); this.bodyUsed=false; }
   _consume() { if(this.bodyUsed)return Promise.reject(new TypeError('Body already used'));this.bodyUsed=true;return Promise.resolve(this._body); }
@@ -684,11 +471,8 @@ globalThis.Request=Request; globalThis.Response=Response;
 globalThis.fetch=function(input,init={}) {
   let resource; try { resource=new Request(input,init); } catch(error) { return Promise.reject(error); }
   if(resource.signal?.aborted)return Promise.reject(resource.signal.reason??new DOMException('Aborted','AbortError'));
-  if (resource.url.startsWith('blob:')) {
-    const blob = objectURLs.get(resource.url);
-    if (!blob || resource.method !== 'GET') return Promise.reject(new TypeError('Failed to fetch'));
-    return Promise.resolve(new Response(blob, {status:200,statusText:'OK',url:resource.url,headers:{'content-type':blob.type,'content-length':String(blob.size)}}));
-  }
+  // blob: URLs resolve through the Document's PublicURLManager once fetch() is native.
+  if (resource.url.startsWith('blob:')) return Promise.reject(new TypeError('Failed to fetch'));
   return new Promise((resolve,reject)=>{
     let settled=false, id=0;
     const abort=()=>{if(settled)return;settled=true;if(id)cancelRequest(id);reject(resource.signal.reason??new DOMException('Aborted','AbortError'));};
@@ -701,9 +485,8 @@ globalThis.fetch=function(input,init={}) {
 };
 // XMLHttpRequest is generated (webapi_fetch xml_http_request.idl, installed
 // at the DOM bootstrap's fetch marker); its EventHandler attributes are not
-// bound there and stay here. ResponseJSON / ResponseBlob create their script
-// objects through `__xmlHttpRequestResponseValue`; a finished request's
-// resource timing entry comes through `__xmlHttpRequestResourceTiming`.
+// bound there and stay here. A finished request's resource timing entry
+// comes through `__xmlHttpRequestResourceTiming`.
 for (const type of ['loadstart','progress','abort','error','load','timeout','loadend']) Object.defineProperty(XMLHttpRequestEventTarget.prototype, 'on'+type, {
   configurable:true, enumerable:true,
   get() { return scrollInvoke(this, '__eventTargetHandlerGet', type); },
@@ -713,10 +496,6 @@ Object.defineProperty(XMLHttpRequest.prototype, 'onreadystatechange', {
   configurable:true, enumerable:true,
   get() { return scrollInvoke(this, '__eventTargetHandlerGet', 'readystatechange'); },
   set(value) { scrollInvoke(this, '__eventTargetHandlerSet', 'readystatechange', value); }
-});
-__domWrap('__xmlHttpRequestResponseValue', function(kind, value, type) {
-  if (kind === 'json') { try { return JSON.parse(value); } catch { return null; } }
-  return new Blob([value], {type});
 });
 __domWrap('__xmlHttpRequestResourceTiming', function(name, startTime, duration) {
   timeline.push({name, entryType:'resource', initiatorType:'xmlhttprequest', startTime, duration});

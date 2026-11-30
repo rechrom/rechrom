@@ -10,7 +10,6 @@
 use foundation::begin_frame::BeginFrameSource;
 use javascript::javascript_runtime::*;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -47,8 +46,6 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "__request",
     "__requestSync",
     "__cancelRequest",
-    "__urlParts",
-    "__urlDecodeForm",
     "__queueScrollCompletion",
     "__bindEventTiming",
     "__randomHex",
@@ -84,8 +81,6 @@ pub struct WindowJavaScriptBindings {
     globals: Vec<String>,
     location: Location,
     location_navigator: Option<LocationNavigator>,
-    url_records: HashMap<u64, HashMap<String, HostValue>>,
-    next_url_record: u64,
     viewport: WindowViewport,
     performance_timing: Rc<WindowPerformanceTiming>,
     event_timing_callback: Option<JavaScriptFunction>,
@@ -165,8 +160,6 @@ impl WindowJavaScriptBindings {
             globals,
             location: Location::new(),
             location_navigator: None,
-            url_records: HashMap::new(),
-            next_url_record: !4095,
             viewport: WindowViewport::default(),
             performance_timing,
             event_timing_callback: None,
@@ -664,13 +657,6 @@ impl WindowJavaScriptBindings {
                 _ => unhandled(),
             };
         }
-        if let Some(record) = self.url_records.get(&receiver) {
-            return if call.operation == HostOperation::kGet {
-                record.get(name).cloned().map_or_else(unhandled, value)
-            } else {
-                unhandled()
-            };
-        }
         if receiver == 0 && name == "__bindEventTiming" {
             if call.operation == HostOperation::kGet {
                 return method(0, name);
@@ -709,98 +695,6 @@ impl WindowJavaScriptBindings {
                     None,
                 );
                 return HostResult::default();
-            }
-        }
-        // URLSearchParams::DecodeString (core/url/url_search_params.cc:136):
-        // replace '+' before percent decoding, then UTF-8 decode without BOM
-        // handling. The bootstrap supplies string slices, not author codecs.
-        if receiver == 0 && name == "__urlDecodeForm" {
-            if call.operation == HostOperation::kGet {
-                return method(0, name);
-            }
-            if call.operation == HostOperation::kCall {
-                let Some(input) = text_arg(args, 0) else {
-                    return error("Form decoding requires a string");
-                };
-                let input = if input.as_bytes().contains(&b'+') {
-                    std::borrow::Cow::Owned(input.replace('+', " "))
-                } else {
-                    std::borrow::Cow::Borrowed(input)
-                };
-                return value(HostValue::String(
-                    percent_encoding::percent_decode_str(&input)
-                        .decode_utf8_lossy()
-                        .into_owned(),
-                ));
-            }
-        }
-        if receiver == 0 && name == "__urlParts" {
-            if call.operation == HostOperation::kGet {
-                return method(0, name);
-            }
-            if call.operation == HostOperation::kCall {
-                let Some(input) = text_arg(args, 0) else {
-                    return error("URL requires a string");
-                };
-                let base = text_arg(args, 1).unwrap_or(self.location.Href());
-                let mut url = URLRecord::new();
-                url.set(base);
-                if !url.set(input) {
-                    return error("Invalid URL");
-                }
-                let href = url.part(URL);
-                let protocol = url.part(SCHEME) + ":";
-                let hostname = url.part(HOST);
-                let mut port = url.part(PORT);
-                if (protocol == "https:" && port == "443") || (protocol == "http:" && port == "80")
-                {
-                    port.clear();
-                }
-                let authority = hostname.clone()
-                    + &if port.is_empty() {
-                        String::new()
-                    } else {
-                        format!(":{port}")
-                    };
-                let origin = url.origin();
-                let query = url.part(QUERY);
-                let fragment = url.part(FRAGMENT);
-                let id = self.next_url_record;
-                self.next_url_record -= 1;
-                self.url_records.insert(
-                    id,
-                    [
-                        ("href", href),
-                        ("protocol", protocol),
-                        ("host", authority),
-                        ("hostname", hostname),
-                        ("port", port),
-                        ("origin", origin),
-                        ("pathname", url.part(PATH)),
-                        ("username", url.part(USER)),
-                        ("password", url.part(PASSWORD)),
-                        (
-                            "search",
-                            if query.is_empty() {
-                                String::new()
-                            } else {
-                                "?".to_owned() + &query
-                            },
-                        ),
-                        (
-                            "hash",
-                            if fragment.is_empty() {
-                                String::new()
-                            } else {
-                                "#".to_owned() + &fragment
-                            },
-                        ),
-                    ]
-                    .into_iter()
-                    .map(|(k, v)| (k.into(), HostValue::String(v)))
-                    .collect(),
-                );
-                return object(id);
             }
         }
         if receiver == 0 && name == "__randomHex" {
@@ -1067,7 +961,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     }
 
     fn OwnsGlobalHostObject(&self, id: HostObjectId) -> bool {
-        webapi_window::window_objects::ALL.contains(&id) || self.url_records.contains_key(&id)
+        webapi_window::window_objects::ALL.contains(&id)
     }
     fn ArgumentPolicy(
         &self,
@@ -1878,8 +1772,6 @@ mod tests {
             document.domain='example.test';
             var rejected=false; try {document.domain='ample.test'} catch(e) {rejected=e instanceof TypeError}
             if (!rejected || document.domain !== 'example.test') throw Error('domain');
-            var parts=__urlParts('../next?q=2#h');
-            if (parts.href !== 'https://www.example.test/next?q=2#h' || parts.pathname !== '/next' || parts.search !== '?q=2' || parts.hash !== '#h') throw Error('relative URL');
             if(!URL.canParse('https://example.test/a')||!URL.canParse('../next','https://example.test/a/')||URL.canParse('../next')||URL.canParse('/next','not a base'))throw Error('URL.canParse');
             if(URL.parse('../next')!==null||URL.parse('/next','not a base')!==null||URL.parse('../next','https://example.test/a/').href!=='https://example.test/next')throw Error('URL.parse');
             const form=new URLSearchParams('plain=a+b&plus=%2B&eq=a=b&bad=%FF%C0%AF&bom=%EF%BB%BF&emoji=%F0%9F%98%80&bare=%zz&nil=%00&dup=first&dup=last');

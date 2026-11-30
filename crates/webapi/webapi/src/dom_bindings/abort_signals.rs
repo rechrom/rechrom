@@ -22,6 +22,7 @@ use interaction::{
 use javascript::javascript_runtime::{HostObjectTraceChange as C, WeakJavaScriptValue};
 use std::{any::Any, collections::HashSet, rc::Weak};
 
+mod body;
 mod close_watcher;
 mod form_data;
 mod input_event_data_transfer;
@@ -53,11 +54,12 @@ pub(super) struct AbortBindings {
     identities: RefCell<HashMap<usize, u64>>,
     registry: std::cell::OnceCell<Rc<AbortSignalRegistry>>,
     handler_wrapper: RefCell<Option<JavaScriptFunction>>,
-    input_file_projection: RefCell<Option<JavaScriptFunction>>,
+    // The realm's intrinsic JSON.parse / JSON.stringify, captured by the
+    // bootstrap before author script runs (v8::JSON::Parse / Stringify).
+    script_json: RefCell<(Option<JavaScriptFunction>, Option<JavaScriptFunction>)>,
     foreign_bindings: RefCell<HashMap<usize, WeakJavaScriptValue>>,
     event_state: Rc<RefCell<Option<JavaScriptFunction>>>,
     destroyed: Cell<bool>,
-    form_files: RefCell<HashMap<usize, Weak<form_data::NativeFormFile>>>,
     form_data_constructor: RefCell<Option<super::services::FormDataConstructor>>,
     // The Window's Navigation owner and Trusted Types factories
     // (fetch area, `webapi_fetch`).
@@ -105,11 +107,10 @@ impl AbortBindings {
             identities: Default::default(),
             registry: Default::default(),
             handler_wrapper: Default::default(),
-            input_file_projection: Default::default(),
+            script_json: Default::default(),
             foreign_bindings: Default::default(),
             event_state,
             destroyed: false.into(),
-            form_files: Default::default(),
             form_data_constructor: Default::default(),
             navigation: Default::default(),
             history: Default::default(),
@@ -169,7 +170,10 @@ impl AbortBindings {
                 | "NavigationDeferPageSwapController"
                 | "NavigateEvent"
                 | "FormData"
-                | "FormDataFile"
+                | "Blob"
+                | "File"
+                | "URL"
+                | "URLSearchParams"
                 | "DataTransfer"
                 | "DataTransferItemList"
                 | "DataTransferItem"
@@ -327,8 +331,24 @@ impl AbortBindings {
     pub(super) fn BindHandlerWrapper(&self, callback: &JavaScriptFunction) {
         *self.handler_wrapper.borrow_mut() = Some(callback.clone());
     }
-    pub(super) fn BindInputFileProjection(&self, callback: &JavaScriptFunction) {
-        *self.input_file_projection.borrow_mut() = Some(callback.clone());
+    /// The bootstrap's capture of the realm's intrinsic JSON functions
+    /// (`__jsonParse`, `__jsonStringify`).
+    pub(super) fn BindScriptJSON(&self, name: &str, callback: &JavaScriptFunction) {
+        let mut json = self.script_json.borrow_mut();
+        match name {
+            "__jsonParse" => json.0 = Some(callback.clone()),
+            "__jsonStringify" => json.1 = Some(callback.clone()),
+            _ => {}
+        }
+    }
+    /// v8::JSON::Parse / Stringify of this realm (`webapi_fetch::promise::
+    /// ScriptJSON`).
+    pub(super) fn ScriptJSON(&self) -> body::RealmJSON {
+        let json = self.script_json.borrow();
+        body::RealmJSON {
+            parse: json.0.clone(),
+            stringify: json.1.clone(),
+        }
     }
     pub(super) fn RegisterAbortAlgorithm(
         &self,
@@ -466,6 +486,8 @@ impl AbortBindings {
     ) -> HostResult {
         let result = if interface == "Headers" {
             webapi_fetch::bindings::DispatchHeaders(self, receiver, operation, member, args)
+        } else if webapi_fetch::body_bindings::IsBody(interface) {
+            self.DispatchBodyGenerated(interface, receiver, operation, member, args, runtime)
         } else if webapi_fetch::bindings::IsXMLHttpRequest(interface) {
             self.DispatchXMLHttpRequestGenerated(
                 interface, receiver, operation, member, args, runtime,

@@ -47,12 +47,12 @@ impl AbortBindings {
         } else if let Some(item) = object.AsAny().downcast_ref::<NativeInputDataTransferItem>() {
             natives.push(self.InputTransferNative(item.0.GetDataTransfer()));
             if let Some(file) = item.0.GetDataObjectItem().GetAsFile() {
-                natives.push(self.FormFile(file));
+                natives.push(self.FileObject(file));
             }
         } else if let Some(list) = object.AsAny().downcast_ref::<NativeInputFileList>() {
             for i in 0..list.0.length() {
                 if let Some(file) = list.0.item(i) {
-                    natives.push(self.FormFile(file));
+                    natives.push(self.FileObject(file));
                 }
             }
         }
@@ -99,29 +99,19 @@ impl AbortBindings {
             self.InputNativeValue(Rc::new(NativeInputDataTransferItem(item)))
         })
     }
+    /// The File object of a FileList / DataTransferItem File value (the
+    /// fetch area's File wrapper, one per File value).
     fn InputFileValue(
         &self,
         file: Option<Arc<File>>,
-        runtime: &mut dyn JavaScriptHostRuntime,
+        _runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult {
-        let Some(file) = file else {
-            return HostResult {
-                value: HostValue::Null(JavaScriptNull),
-                ..Default::default()
-            };
-        };
-        let value = self.FormValue(EntryValue::File(file));
-        let Some(project) = self.input_file_projection.borrow().clone() else {
-            return HostResult {
-                value,
-                ..Default::default()
-            };
-        };
-        runtime.CallValue(
-            &HostValue::JavaScriptFunction(project),
-            &HostValue::Null(JavaScriptNull),
-            &[value],
-        )
+        HostResult {
+            value: file.map_or(HostValue::Null(JavaScriptNull), |file| {
+                self.FormValue(EntryValue::File(file))
+            }),
+            ..Default::default()
+        }
     }
 
     pub(super) fn InvokeInputTransferItems(

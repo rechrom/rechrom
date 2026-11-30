@@ -1,6 +1,6 @@
 //! Selection of the native implementation of the generated Blob, File,
 //! FormData, URL, URLSearchParams, Request and Response interfaces (wave
-//! B3, prepared, not routed). The facade will recognise their generated
+//! B3). The facade recognises their generated
 //! members on wrappers of the Window's store (`bindings::ReceiverInterface`
 //! answers their native objects' interfaces) and call [`DispatchBody`]
 //! from its prepared continuation, which lends the realm runtime: Blob and
@@ -46,7 +46,7 @@ pub struct BodyBindingContext<'a> {
 /// Dispatch `member` of `interface` on wrapper `receiver` (0 for a
 /// constructor or static operation). A File receiver's Blob members go to
 /// Blob. FormData's constructor is a host member (`None`: the facade's
-/// `__formDataCreate` constructs it). `None` when the interface binds no
+/// form construction door constructs it). `None` when the interface binds no
 /// such member for `operation`.
 pub fn DispatchBody(
     context: BodyBindingContext<'_>,

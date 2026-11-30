@@ -587,8 +587,10 @@ impl DOMJavaScriptBindings {
         if let Some(callback) = previous.method_wrappers.get("__callEventHandler") {
             self.native_abort.BindHandlerWrapper(callback);
         }
-        if let Some(callback) = previous.method_wrappers.get("__inputDataTransferFileValue") {
-            self.native_abort.BindInputFileProjection(callback);
+        for name in ["__jsonParse", "__jsonStringify"] {
+            if let Some(callback) = previous.method_wrappers.get(name) {
+                self.native_abort.BindScriptJSON(name, callback);
+            }
         }
         assert!(self.prototypes.is_empty() && self.method_wrappers.is_empty());
         self.prototypes = previous.prototypes.clone();
@@ -1383,8 +1385,11 @@ impl DOMJavaScriptBindings {
                         if name == "__callEventHandler" {
                             self.native_abort.BindHandlerWrapper(value);
                         }
-                        if name == "__inputDataTransferFileValue" {
-                            self.native_abort.BindInputFileProjection(value);
+                        if name == "__jsonParse" || name == "__jsonStringify" {
+                            self.native_abort.BindScriptJSON(name, value);
+                            if !Rc::ptr_eq(&self.native_abort, &self.window_native_bindings) {
+                                self.window_native_bindings.BindScriptJSON(name, value);
+                            }
                         }
                         if name.starts_with("__xmlHttpRequest") {
                             self.window_native_bindings.BindXMLHttpRequestScript(name, value);
@@ -1993,10 +1998,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         match member {
             "execCommand" => P::NativeIdentity,
             member if member.starts_with("__trustedTypes") => P::NativeIdentity,
-            "__formDataFileRemember"
-            | "__formDataAppendFile"
-            | "__formDataSetFile"
-            | "__formDataEventCreate" => P::NativeIdentity,
+            "__formDataEventCreate" => P::NativeIdentity,
             "__inputDataTransferTypesRemember" => P::Identity,
             "__inputEventConvertView" => P::Identity,
             "__navigationCreateNavigateEvent" | "__navigationCreateEntryChangeEvent" => {

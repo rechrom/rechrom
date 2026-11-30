@@ -75,7 +75,6 @@ mod tests {
                 "__cancelRequest".into(),
                 "__queueScrollCompletion".into(),
                 "__randomHex".into(),
-                "__urlParts".into(),
                 "performance".into(),
                 "location".into(),
             ]

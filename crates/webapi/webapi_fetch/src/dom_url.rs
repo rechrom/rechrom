@@ -13,8 +13,7 @@
 //! PublicURLManager (dom::public_url_manager), whose registry the fetch
 //! and navigation loaders resolve.
 //!
-//! Prepared, not routed: the Window bootstrap's script URL and
-//! URLSearchParams classes still answer script.
+//! Routed through `body_bindings::DispatchBody`.
 
 use crate::blob;
 use crate::idl::{URLImpl, URLSearchParamsImpl};
