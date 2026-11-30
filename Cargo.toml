@@ -106,7 +106,7 @@ members = [
     "crates/gpu/webgpu",
     "crates/web_font",
     "crates/javascript",
-    "crates/webapi",
+    "crates/webapi/webapi",
     "crates/interaction/interaction_input",
     "crates/interaction/interaction_event_dispatch",
     "crates/interaction/interaction_editing",

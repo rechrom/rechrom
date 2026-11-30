@@ -1,0 +1,69 @@
+# `webapi`: WebApiEngine
+
+`webapi` is the WebAPI side engine (AGENTS.md 1.4 `javascript` / `webapi`).
+Each Page window owns one `WebApiEngine`
+(`crates/webapi/webapi/src/web_api_engine.rs`). It is the facade: the one
+object Page creates and hands to the JavaScript runtime, and the owner of
+every host-binding object of that window.
+
+- Input: Page's `WebApiMutation` values (URL, viewport, media preferences,
+  BeginFrame source, ready state) and host calls from the runtime.
+- Output: script-visible values returned to the runtime, and
+  `WebApiEffect` values (`DocumentMutation`, `Navigate`, `AnimationTick`)
+  emitted to Page the moment they happen.
+- The runtime sees the engine only through `javascript`'s host traits
+  (`JavaScriptHostBindings`, `JavaScriptHostRuntime`): the realm global host
+  (`WebApiEngine::RealmGlobalHost`, today the Window bindings) and the
+  host-object namespace host (installed by
+  `BindInitialHostObjectNamespace`, today the DOM bindings). `javascript`
+  names no `webapi` type.
+
+The engine owns no rendering lifecycle, Layout, Paint, thread, clock loop or
+presentation.
+
+## Target layout
+
+Phase R (structural, no behaviour change) moves the bindings into this
+layout. Packages not listed as existing are targets.
+
+```text
+crates/webapi/
+  webapi/                 facade: WebApiEngine, WebApiMutation/WebApiEffect  (exists)
+  webapi_bindings/        WebIDL plumbing: host-call dispatch, wrappers,
+                          bootstrap sources, value conversion
+  webapi_dom/             Node, Element, Document, ranges, mutation observers
+  webapi_events/          Event, EventTarget, listener records
+  webapi_html/            HTML element interfaces, forms, form validation
+  webapi_css/             CSSOM, computed style, media queries
+  webapi_window/          Window, Location, History, timers, rAF, performance
+  webapi_fetch/           fetch, XMLHttpRequest, URL
+  webapi_canvas/          CanvasRenderingContext2D bindings
+  webapi_webgl/           WebGL bindings
+  webapi_webgpu/          WebGPU bindings
+  value roots:            fileapi, intersection_observer, resize_observer
+                          (exist; WebGL/WebGPU API state lives in crates/gpu)
+```
+
+## Rules
+
+- **Areas never call areas.** An area package (`webapi_dom`, `_events`,
+  `_html`, `_css`, `_window`, `_fetch`, `_canvas`, `_webgl`, `_webgpu`)
+  depends on `webapi_bindings`, value roots and its direct upstream engines,
+  never on another area. Shared needs move to `webapi_bindings` or a value
+  root; cross-area wiring happens in the facade.
+- **Direct upstream access.** An area reads and mutates its upstream engine
+  (`dom`, `cssom`, `style`, `layout`, `interaction`, loader transports)
+  directly through that engine's public interface, as Blink bindings call
+  core objects. No adapter layer mirrors an upstream object model.
+- **Doors only for backward edges.** Work that needs Page (navigation,
+  animation ticks, document-lifecycle effects) leaves as a typed
+  `WebApiEffect` or through a narrow injected door owned by the facade
+  (`DOMBindingsHost`, the XHR transport). No callback reaches back into Page
+  state beyond those doors.
+- **`javascript` names no `webapi`.** The runtime defines the host traits;
+  `webapi` implements them. Dependencies point from `webapi` to
+  `javascript`, never back.
+- **Value roots stay roots.** DOM, Layout, Interaction and the facade may
+  depend on value roots (`fileapi`, observers) without depending on the
+  facade.
+- `tools/crate_ladder` enforces the engine edges.

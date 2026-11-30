@@ -39,7 +39,7 @@ cssom = { path = "../cssom" }
 dom = { path = "../dom" }
 html = { path = "../document/html" }
 javascript = { path = "../javascript" }
-webapi = { path = "../webapi" }
+webapi = { path = "../webapi/webapi" }
 xhr_transport = { path = "../loader/xhr_transport" }
 image_decoder = { path = "../image_decoder" }
 document_image = { path = "../document_image" }

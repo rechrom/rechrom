@@ -21,7 +21,7 @@ resource = { path = "../resource" }
 style = { path = "../../style/style" }
 url_loader = { path = "../url_loader" }
 url = "2"
-webapi = { path = "../../webapi" }
+webapi = { path = "../../webapi/webapi" }
 
 [dev-dependencies]
 # The focus listener test builds a Blink focus Event directly.

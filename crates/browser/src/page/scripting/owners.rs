@@ -558,7 +558,7 @@ impl PageScripts {
             .borrow_mut()
             .ResetForNewWindow();
         let mut script = self.script.borrow_mut();
-        let old_realm = script.InstallNewWindow(prepared.next.web_api.WindowBindings().clone());
+        let old_realm = script.InstallNewWindow(prepared.next.web_api.RealmGlobalHost());
         let realm = script.Realm().clone();
         prepared
             .next
