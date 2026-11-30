@@ -32,6 +32,7 @@ pub mod mouse_autoscroll;
 pub use crate::core::frame::context_menu_coordinates as nonlocated_context_menu_coordinates;
 pub(crate) mod page_chrome_client;
 pub mod frame_interfaces;
+pub mod input_errors;
 pub mod source_input_managers;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};

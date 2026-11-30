@@ -5,6 +5,7 @@ pub mod keyboard_event_manager;
 pub mod mouse_event_manager;
 pub mod mouse_focus;
 pub mod pointer_event_manager;
+pub mod pointer_event_manager_frame;
 pub mod touch_adjustment;
 pub mod touch_event_manager;
 pub mod widget_event_handler;

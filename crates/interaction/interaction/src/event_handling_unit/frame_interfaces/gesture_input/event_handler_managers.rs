@@ -15,9 +15,7 @@
 //! the turn drains through [`EventHandlerManagersFinish`] before returning an
 //! input result.
 use super::super::*;
-use super::{Context, PageGestureHitFrame, PointerBorrow};
 use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameRegistry;
-use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
     hit_testing_unit::pointer_hit_test::PagePointerGeometry,
     event_handling_unit::source_input_managers::ResidentCursorOwners,
@@ -25,43 +23,19 @@ use crate::{
 use crate::core::input::{
     event_handler::HitTestResult as Hit,
     event_handler_managers::{
-        GestureHitFrame, GestureManagerFrame, GestureManagerPorts, MouseDefaultFramePorts,
-        MouseEventManagerFrame, SelectionControllerFrame,
+        MouseDefaultFramePorts, MouseEventManagerFrame, SelectionControllerFrame,
     },
     mouse_event_manager::{
         MouseFocusHitTest,
         MouseFocusPorts,
     },
-    pointer_event_manager::PointerEventManager,
 };
 use interaction_editing::core::editing::selection_controller::{
     PreparedSelectionGeometry, SelectionControllerEntry,
 };
-use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 use crate::native_interaction::InteractionError;
 
-/// One member's input failure sink. The first failure of an input is kept
-/// and later calls of the same input return their rejected value; the turn
-/// drains it at the input's end, so the next input starts unfailed.
-#[derive(Default)]
-pub(crate) struct InputErrors {
-    failed: Cell<bool>,
-    error: RefCell<Option<PointerInputError>>,
-}
-impl InputErrors {
-    pub(crate) fn Fault(&self, error: PointerInputError) {
-        if !self.failed.replace(true) {
-            *self.error.borrow_mut() = Some(error);
-        }
-    }
-    pub(crate) fn Failed(&self) -> bool {
-        self.failed.get()
-    }
-    pub(crate) fn Finish(&self) -> Result<(), PointerInputError> {
-        self.failed.set(false);
-        self.error.borrow_mut().take().map_or(Ok(()), Err)
-    }
-}
+pub(crate) use crate::event_handling_unit::input_errors::{InputErrors, PointerInputError};
 
 /// The frame's identity and retained manager states, shared by the frame
 /// interfaces of its SelectionController, MouseEventManager and
@@ -74,12 +48,10 @@ pub(crate) struct FrameManagerState {
 }
 
 /// The frame's services bound to one call of the input's turn: its
-/// dispatcher, resident geometry, scroll controls and ScrollManager.
+/// dispatcher and resident geometry.
 pub(crate) struct FrameCallServices<'scope> {
     pub(crate) dispatcher: EventDispatcher<'scope, 'scope>,
     pub(crate) geometry: Rc<dyn PagePointerGeometry>,
-    pub(crate) controls: Rc<PagePointerScrollControlOwners>,
-    pub(crate) scroll: Rc<ScrollManager>,
 }
 impl<'scope> FrameCallServices<'scope> {
     /// The frame's services for this call. The turn bound the frame (and
@@ -93,19 +65,9 @@ impl<'scope> FrameCallServices<'scope> {
             .borrow()
             .clone()
             .expect("the input's turn binds the frame's resident geometry");
-        let scroll = dispatcher
-            .units
-            .scrolling
-            .native_scroll
-            .borrow()
-            .clone()
-            .expect("the input's turn binds the frame's ScrollManager")
-            .ScrollManager();
         Self {
             dispatcher,
             geometry: pointer.geometry,
-            controls: pointer.controls,
-            scroll,
         }
     }
 }
@@ -122,8 +84,6 @@ impl FrameManagerState {
             dispatcher: services.dispatcher,
             owners: &self.owners,
             geometry: services.geometry,
-            controls: services.controls,
-            scroll: services.scroll,
             errors: &self.errors,
         }
     }
@@ -184,8 +144,6 @@ pub(crate) struct InputCall<'a, 'scope> {
     dispatcher: EventDispatcher<'scope, 'scope>,
     owners: &'a ResidentCursorOwners,
     geometry: Rc<dyn PagePointerGeometry>,
-    controls: Rc<PagePointerScrollControlOwners>,
-    scroll: Rc<ScrollManager>,
     errors: &'a InputErrors,
 }
 
@@ -204,24 +162,6 @@ impl<'a, 'scope> InputCall<'a, 'scope> {
                 rejected
             }
         }
-    }
-    fn WithPointer<T>(
-        &self,
-        rejected: T,
-        run: impl FnOnce(
-            &PointerEventManager<'_>,
-            &super::super::pointer_input::PagePointerContext<'_, '_, '_>,
-        ) -> Result<T, PointerInputError>,
-    ) -> T {
-        self.Run(rejected, || {
-            let (value, _) = self.dispatcher.WithPointerManager(
-                self.owners,
-                self.geometry.clone(),
-                self.controls.clone(),
-                run,
-            )?;
-            Ok(value)
-        })
     }
     fn Defaults(&self) -> gesture_mouse_defaults::PageGestureMouseDefaults<'_, 'scope, 'scope> {
         gesture_mouse_defaults::PageGestureMouseDefaults::new(
@@ -337,28 +277,3 @@ impl MouseEventManagerFrame for InputCall<'_, '_> {
     }
 }
 
-impl GestureManagerFrame for InputCall<'_, '_> {
-    fn WithManagerPorts(&self, run: &mut dyn FnMut(GestureManagerPorts<'_>)) {
-        self.WithPointer((), |pointer, ctx| {
-            let context = Rc::new(Context {
-                pointer: ctx,
-                errors: Default::default(),
-            });
-            let hit: Rc<dyn GestureHitFrame> = Rc::new(PageGestureHitFrame {
-                targets: self.dispatcher.targets.clone(),
-                controls: self.controls.clone(),
-                error: context.errors.clone(),
-            });
-            run(GestureManagerPorts {
-                scroll: self.scroll.clone(),
-                mouse: context.clone(),
-                pointer: Rc::new(PointerBorrow(pointer)),
-                hit,
-            });
-            if let Some(error) = context.errors.borrow_mut().take() {
-                return Err(error);
-            }
-            Ok(())
-        });
-    }
-}

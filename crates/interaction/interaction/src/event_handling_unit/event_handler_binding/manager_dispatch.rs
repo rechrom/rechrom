@@ -3,17 +3,21 @@
 //! EventHandler's manager members are constructed over for one call
 //! (pointer, keyboard, selection, mouse and gesture), over the frame's
 //! facade owners (`PageEventHandlerOperations`) and this input's binding.
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use super::BindingRegistry;
 use crate::event_dispatch_unit::dispatcher::EventDispatcher;
 use crate::event_handling_unit::frame_interfaces::gesture_input::event_handler_managers::PageEventHandlerOperations;
-use crate::event_handling_unit::frame_interfaces::pointer_input::{PagePointerContext, PointerInputError};
+use crate::event_handling_unit::input_errors::PointerInputError;
 use crate::core::input::event_handler::{
     LocalFrameDOMDispatch, LocalFrameEventDispatch, NodeRef,
 };
 use crate::core::input::event_handler_managers::*;
+use crate::core::input::pointer_event_manager::{PointerPanAction, PointerTouchAction};
+use crate::core::input::pointer_event_manager_frame::{EventHandlerClass, MouseFrameDispatch};
+use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
+use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 use crate::core::frame::local_frame_view::{
     LocalFramePage, LocalFrameView, LocalFrameViewOwners, TapFriendlinessChecker, VisualViewport,
 };
@@ -97,29 +101,6 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     }
 }
 impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
-    fn PointerFrame(&self) -> Option<Rc<dyn PointerEventManagerFrame + '_>> {
-        let errors = &self.operations.pointer_errors;
-        let event_handling = &self.dispatcher.units.event_handling;
-        let Some(frame) = event_handling.mouse_frame_geometry.borrow().clone() else {
-            errors.Fault(PointerInputError::MissingGeometry);
-            return None;
-        };
-        let binding = event_handling
-            .pointer_binding
-            .borrow()
-            .clone()
-            .expect("the input's turn binds the frame's resident geometry");
-        Some(Rc::new(PagePointerContext {
-            dispatcher: &self.dispatcher,
-            owners: &event_handling.source_input,
-            geometry: binding.geometry,
-            controls: binding.controls,
-            frame,
-            result: Cell::new(None),
-            error: RefCell::new(None),
-            sink: Some(errors),
-        }))
-    }
     fn KeyboardFrame(&self) -> Rc<dyn KeyboardEventManagerFrame<'scope> + '_> {
         Rc::new(self.operations.keyboard_event_manager.Call(&*self.registry))
     }
@@ -127,9 +108,6 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         Rc::new(self.operations.frame.Call(&*self.registry))
     }
     fn MouseFrame(&self) -> Rc<dyn MouseEventManagerFrame + '_> {
-        Rc::new(self.operations.frame.Call(&*self.registry))
-    }
-    fn GestureFrame(&self) -> Rc<dyn GestureManagerFrame + '_> {
         Rc::new(self.operations.frame.Call(&*self.registry))
     }
     fn View(&self) -> Option<Rc<dyn LocalFrameView + '_>> {
@@ -301,6 +279,103 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             node,
         );
     }
+    fn HasEventHandlers(&self, class: EventHandlerClass) -> bool {
+        let interest = self.dispatcher.units.event_dispatch.listener_interest.borrow().clone();
+        interest.as_ref().is_some_and(|interest| match class {
+            EventHandlerClass::kPointerEvent => interest.HasPointerEventHandlers(),
+            EventHandlerClass::kPointerRawUpdateEvent => {
+                interest.HasPointerRawUpdateEventHandlers()
+            }
+            EventHandlerClass::kTouchEvent => interest.HasTouchEventHandlers(),
+        })
+    }
+    fn HasBlockingTouchHandlerInAncestorPath(&self, node: &EventTargetRef) -> bool {
+        let Some(interest) = self.dispatcher.units.event_dispatch.listener_interest.borrow().clone()
+        else {
+            return false;
+        };
+        let owner = self.dispatcher.document.borrow();
+        let d = owner.GetDocument();
+        if interest.HasBlockingTouchHandler(d.RootHandle(), 0) {
+            return true;
+        }
+        let Some(id) = self.dispatcher.targets.TargetNodeId(node) else {
+            return false;
+        };
+        let mut current = d.FindNodeById(id);
+        while let Some(index) = current {
+            if interest.HasBlockingTouchHandler(d.RootHandle(), d.Node(index).Id()) {
+                return true;
+            }
+            current = d.Node(index).Parent();
+        }
+        false
+    }
+    fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool {
+        self.dispatcher.HasEventListeners(target, event_type)
+    }
+    fn BoundaryDOM(
+        &self,
+    ) -> Rc<dyn interaction_event_dispatch::core::input::boundary_event_dispatcher::BoundaryEventDOM + '_>
+    {
+        Rc::new(crate::event_dispatch_unit::dispatcher::PageBoundaryDOM {
+            document: &self.dispatcher.document,
+            targets: &self.dispatcher.targets,
+            listener_interest: &self.dispatcher.units.event_dispatch.listener_interest,
+        })
+    }
+    fn MouseDispatch(&self) -> Rc<dyn MouseFrameDispatch + '_> {
+        Rc::new(crate::event_dispatch_unit::dispatcher::PageMouseBoundaryDispatch {
+            dispatcher: &self.dispatcher,
+            coordinates: self.dispatcher.MouseCoordinateContext(),
+            result: Cell::new(None),
+        })
+    }
+    fn AnchorElementInteractionTrackerOnPointerEvent(
+        &self,
+        target: &EventTargetRef,
+        event: &PointerEventRef,
+    ) {
+        self.dispatcher
+            .PopupLifecycle()
+            .AnchorElementInteractionTrackerOnPointerEvent(target, event);
+    }
+    fn HandlePopoverLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef) {
+        if let Err(error) = self.dispatcher.PopupLifecycle().HandlePopoverLightDismiss(event, target)
+        {
+            self.operations.pointer_errors.Fault(PointerInputError::DOM(error));
+        }
+    }
+    fn HandleDialogLightDismiss(&self, event: &PointerEventRef, target: &EventTargetRef) {
+        if let Err(error) = self.dispatcher.PopupLifecycle().HandleDialogLightDismiss(event, target)
+        {
+            self.operations.pointer_errors.Fault(PointerInputError::DOM(error));
+        }
+    }
+    fn HandlePointerEventsForInterestFor(&self, target: &EventTargetRef, event_type: &str) {
+        if let Err(error) = self
+            .dispatcher
+            .PopupLifecycle()
+            .HandlePointerEventsForInterestFor(target, event_type)
+        {
+            self.operations.pointer_errors.Fault(PointerInputError::DOM(error));
+        }
+    }
+    fn RequestUnbufferedInputEvents(&self) {
+        self.dispatcher
+            .units
+            .event_handling
+            .source_input
+            .pointer_frame
+            .unbuffered_requested
+            .set(true);
+    }
+    fn SetTouchAction(&self, action: PointerTouchAction) {
+        self.dispatcher.units.event_handling.source_input.pointer_frame.touch_action.set(action);
+    }
+    fn SetPanAction(&self, action: PointerPanAction) {
+        self.dispatcher.units.event_handling.source_input.pointer_frame.pan_action.set(action);
+    }
 }
 
 /// The frame's LocalFrameView for one call: the frame's resident geometry
@@ -409,6 +484,95 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
     fn FrameToViewport(&self, point: foundation::gfx::Point) -> Option<foundation::gfx::Point> {
         self.frame.DragFrameToViewport(point)
     }
+    fn HitTest(
+        &self,
+        location: HitTestLocation,
+        request: u32,
+    ) -> Option<crate::core::input::event_handler::HitTestResult> {
+        match self.bound.Geometry()?.HitTest(location, request) {
+            Ok(hit) => Some(hit.result),
+            Err(error) => {
+                self.bound.Fault(PointerInputError::Geometry(error));
+                None
+            }
+        }
+    }
+    fn HitTestAdjustmentRect(
+        &self,
+        point: PointF,
+        size: foundation::PhysicalSize,
+    ) -> Option<(HitTestLocation, crate::core::input::event_handler::HitTestResult)> {
+        match self.bound.Geometry()?.HitTestAdjustmentRect(point, size) {
+            Ok(hit) => Some((hit.location, hit.result)),
+            Err(error) => {
+                self.bound.Fault(PointerInputError::Geometry(error));
+                None
+            }
+        }
+    }
+    fn BestTouchAdjustment(
+        &self,
+        candidate: crate::core::input::touch_adjustment::TouchAdjustmentCandidateType,
+        location: &HitTestLocation,
+        result: &crate::core::input::event_handler::HitTestResult,
+        facts: &dyn crate::core::input::touch_adjustment::PointerAdjustmentDOMFacts,
+    ) -> Option<(u64, foundation::gfx::Point)> {
+        let hit = crate::hit_testing_unit::pointer_hit_test::PointerHit {
+            location: location.clone(),
+            result: result.clone(),
+        };
+        match self.bound.Geometry()?.BestTouchAdjustment(candidate, &hit, facts) {
+            Ok(value) => value,
+            Err(error) => {
+                self.bound.Fault(PointerInputError::Geometry(error));
+                None
+            }
+        }
+    }
+    fn HitTestNode(&self, node: u64) -> Option<crate::core::input::event_handler::NodeRef> {
+        match self.bound.Geometry()?.EventHandlerHitTestNode(node) {
+            Ok(node) => node,
+            Err(error) => {
+                self.bound.Fault(PointerInputError::Geometry(error));
+                None
+            }
+        }
+    }
+    fn EffectiveTouchAction(&self, node: u64, stylus: bool) -> PointerTouchAction {
+        self.bound.Geometry().map_or(PointerTouchAction::kAuto, |geometry| {
+            PointerTouchAction(geometry.EffectiveTouchAction(node, stylus).bits() as u32)
+        })
+    }
+    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool {
+        self.bound
+            .Geometry()
+            .is_some_and(|geometry| geometry.ChildrenOrSiblingsAffectedByActiveOrHover(node))
+    }
+    fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> (f32, f32) {
+        self.bound.Geometry().map_or((width, height), |geometry| {
+            let size = geometry.GetHitTestRectForAdjustment(width, height);
+            (size.width.ToFloat(), size.height.ToFloat())
+        })
+    }
+    fn LayoutViewportScrollOffset(&self) -> PointF {
+        let (x, y) = self.frame.LayoutViewportScrollOffset().unwrap_or((0, 0));
+        PointF::new(x as f32, y as f32)
+    }
+    fn LayoutZoomFactor(&self) -> f32 {
+        self.frame.LayoutZoomFactor().expect("prepared native frame zoom")
+    }
+    fn ScrollControls(&self) -> Rc<dyn crate::core::frame::local_frame_view::FrameScrollControls> {
+        self.bound
+            .dispatcher
+            .units
+            .event_handling
+            .pointer_binding
+            .borrow()
+            .as_ref()
+            .expect("the input's turn binds the frame's scroll controls")
+            .controls
+            .clone()
+    }
 }
 
 /// The frame's Page for one call: its Settings, the input's FocusController
@@ -494,6 +658,12 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
                 failed: Box::new(move || errors.Failed()),
             },
         ))
+    }
+    fn DeviceScaleFactor(&self) -> f32 {
+        self.bound.Geometry().map_or(1.0, |geometry| geometry.DeviceScaleFactor())
+    }
+    fn PageScaleFactor(&self) -> f32 {
+        self.bound.Geometry().map_or(1.0, |geometry| geometry.PageScaleFactor())
     }
 }
 

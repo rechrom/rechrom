@@ -4,7 +4,7 @@
 pub(crate) use crate::editing_unit::editor_commands::{
     clipboard_commands, editor_command_queries, editor_target_ranges,
 };
-pub use crate::event_handling_unit::frame_interfaces::pointer_input::PointerInputError;
+pub use crate::event_handling_unit::input_errors::PointerInputError;
 pub(crate) use crate::{
     event_dispatch_unit::dom_event::{DomEventPaths, DomEventTargets},
     event_dispatch_unit::event::EventTargetResolver,

@@ -4,7 +4,7 @@ use super::*;
 use super::{
     mouse_selection_services::PageMouseSelection,
     mouse_selection_services::PageMouseSelectionServicesOwner,
-    pointer_input::PointerInputError,
+    gesture_input::event_handler_managers::PointerInputError,
 };
 use crate::{
     hit_testing_unit::pointer_hit_test::{PagePointerGeometry, PointerHitResult},

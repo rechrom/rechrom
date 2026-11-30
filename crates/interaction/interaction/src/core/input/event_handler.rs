@@ -975,12 +975,6 @@ pub trait LocalFrameDOMDispatch {
 /// for one call. Lent by [`EventHandlerTurn::Dispatcher`]; never stored past
 /// the input.
 pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
-    /// The frame's interfaces PointerEventManager is constructed over for
-    /// this call (its DOM, frame environment, touch frame and mouse
-    /// manager); None when the frame has no view to target.
-    fn PointerFrame(
-        &self,
-    ) -> Option<Rc<dyn super::event_handler_managers::PointerEventManagerFrame + '_>>;
     /// The frame's interfaces KeyboardEventManager is constructed over for
     /// this call (keyboard_event_manager.cc:193-201).
     fn KeyboardFrame(
@@ -993,9 +987,6 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// The frame's interfaces MouseEventManager is constructed over for this
     /// call (mouse_event_manager.cc:120-133).
     fn MouseFrame(&self) -> Rc<dyn super::event_handler_managers::MouseEventManagerFrame + '_>;
-    /// The frame's interfaces GestureManager is constructed over for this
-    /// call (gesture_manager.cc:62-77).
-    fn GestureFrame(&self) -> Rc<dyn super::event_handler_managers::GestureManagerFrame + '_>;
     /// LocalFrame::View() (local_frame.h): the frame's LocalFrameView, None
     /// while the frame has none.
     fn View(&self) -> Option<Rc<dyn crate::core::frame::local_frame_view::LocalFrameView + '_>>;
@@ -1069,6 +1060,61 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// Node::StopAutoscroll() of the frame Document's node `node`
     /// (HTMLSelectElement's listbox autoscroll; Node's own is empty).
     fn StopNodeAutoscroll(&self, node: u64);
+
+    // PointerEventManager's and TouchEventManager's frame_ leaves (core
+    // `pointer_event_manager_frame`), which have no owner in core.
+    /// frame_->GetEventHandlerRegistry().HasEventHandlers(class)
+    /// (event_handler_registry.cc).
+    fn HasEventHandlers(&self, class: super::pointer_event_manager_frame::EventHandlerClass) -> bool;
+    /// A blocking touch listener on the frame Document or on `node` or one
+    /// of its ancestors (touch_event_manager.cc
+    /// UpdateTouchAttributeMapsForPointerDown's blocking-handler check).
+    fn HasBlockingTouchHandlerInAncestorPath(&self, node: &EventTargetRef) -> bool;
+    /// EventTarget::HasEventListeners(event_type) of one of the frame
+    /// Document's targets.
+    fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool;
+    /// The frame Document's boundary-event DOM (BoundaryEventDispatcher's
+    /// IsConnected, flat-tree ancestor chain and capturing listener reads).
+    fn BoundaryDOM(
+        &self,
+    ) -> Rc<dyn interaction_event_dispatch::core::input::boundary_event_dispatcher::BoundaryEventDOM + '_>;
+    /// MouseEventManager's dispatch of the frame's mouse, click and
+    /// compatibility pointer events (mouse_event_manager.cc:197-374), each a
+    /// trusted Node::DispatchEvent through the frame's dispatcher.
+    fn MouseDispatch(&self) -> Rc<dyn super::pointer_event_manager_frame::MouseFrameDispatch + '_>;
+    /// The frame Document's AnchorElementInteractionTracker::
+    /// OnPointerEvent (pointer_event_manager.cc:288-292).
+    fn AnchorElementInteractionTrackerOnPointerEvent(
+        &self,
+        target: &EventTargetRef,
+        event: &interaction_event_dispatch::core::events::pointer_event::PointerEventRef,
+    );
+    /// HTMLElement::HandlePopoverLightDismiss (pointer_event_manager.cc:
+    /// 294-303).
+    fn HandlePopoverLightDismiss(
+        &self,
+        event: &interaction_event_dispatch::core::events::pointer_event::PointerEventRef,
+        target: &EventTargetRef,
+    );
+    /// HTMLDialogElement::HandleDialogLightDismiss (pointer_event_manager.cc:
+    /// 304-307).
+    fn HandleDialogLightDismiss(
+        &self,
+        event: &interaction_event_dispatch::core::events::pointer_event::PointerEventRef,
+        target: &EventTargetRef,
+    );
+    /// HTMLElement::HandlePointerEventsForInterestFor (pointer_event_manager.cc:
+    /// 308-311).
+    fn HandlePointerEventsForInterestFor(&self, target: &EventTargetRef, event_type: &str);
+    /// frame_->GetWidgetForLocalRoot()->RequestUnbufferedInputEvents()
+    /// (pointer_event_manager.cc:315-322).
+    fn RequestUnbufferedInputEvents(&self);
+    /// frame_->GetWidgetForLocalRoot()->ProcessTouchAction(touch_action)
+    /// (pointer_event_manager.cc / touch_event_manager.cc).
+    fn SetTouchAction(&self, action: super::pointer_event_manager::PointerTouchAction);
+    /// frame_->GetWidgetForLocalRoot()->SetPanAction(pan_action)
+    /// (pointer_event_manager.cc:1038-1068).
+    fn SetPanAction(&self, action: super::pointer_event_manager::PointerPanAction);
 }
 
 /// One input's borrows (Blink's call stack below WebFrameWidgetImpl::

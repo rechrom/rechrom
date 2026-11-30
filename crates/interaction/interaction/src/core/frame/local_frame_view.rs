@@ -10,6 +10,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::core::input::gesture_manager::{GestureScrollableArea, GestureSettings};
+use interaction_hit_testing::core::layout::hit_test_location::HitTestLocation;
 use interaction_input::public::common::input::web_pointer_properties::PointF;
 
 /// LocalFrame::View() (local_frame.h): present only while the frame has a
@@ -54,6 +55,90 @@ pub trait LocalFrameView {
     /// as DragController::StartDrag places the drag image; None when the
     /// view's coordinate owner is unavailable.
     fn FrameToViewport(&self, point: foundation::gfx::Point) -> Option<foundation::gfx::Point>;
+
+    // The LayoutView geometry PointerEventManager, TouchEventManager and
+    // touch adjustment read through frame_->View() (core
+    // `pointer_event_manager_frame`). A query the resident geometry cannot
+    // answer fails the input at its end and answers as no hit.
+    /// LayoutView::HitTest (layout_view.cc) of a point in the frame's
+    /// contents over the frame's resident geometry, child frame content
+    /// included (event_handling_util::HitTestResultInFrame's request).
+    fn HitTest(
+        &self,
+        location: HitTestLocation,
+        request: u32,
+    ) -> Option<crate::core::input::event_handler::HitTestResult>;
+    /// The rect-based hit test touch adjustment runs around `point` (in the
+    /// frame's contents) with `size` (event_handler.cc:1706-1749
+    /// HitTestResultAtLocation with a rect location).
+    fn HitTestAdjustmentRect(
+        &self,
+        point: PointF,
+        size: foundation::PhysicalSize,
+    ) -> Option<(HitTestLocation, crate::core::input::event_handler::HitTestResult)>;
+    /// touch_adjustment::FindBestTouchAdjustmentCandidate (touch_adjustment.cc)
+    /// over the rect-based `result`, with the candidate filters' DOM facts;
+    /// the adjusted node id and point in the frame's contents.
+    fn BestTouchAdjustment(
+        &self,
+        candidate: crate::core::input::touch_adjustment::TouchAdjustmentCandidateType,
+        location: &HitTestLocation,
+        result: &crate::core::input::event_handler::HitTestResult,
+        facts: &dyn crate::core::input::touch_adjustment::PointerAdjustmentDOMFacts,
+    ) -> Option<(u64, foundation::gfx::Point)>;
+    /// The frame Document's Node with this id, rooted in its live
+    /// LayoutObject (the node of a list-based HitTestResult).
+    fn HitTestNode(&self, node: u64) -> Option<crate::core::input::event_handler::NodeRef>;
+    /// TouchActionUtil::ComputeEffectiveTouchAction (touch_action_util.cc)
+    /// of the frame Document's node, the stylus-writable bit included.
+    fn EffectiveTouchAction(
+        &self,
+        node: u64,
+        stylus: bool,
+    ) -> crate::core::input::pointer_event_manager::PointerTouchAction;
+    /// Node::ChildrenOrSiblingsAffectedByActiveOrHover (node.h), read on the
+    /// node's ComputedStyle owner.
+    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool;
+    /// EventHandler::GetHitTestRectForAdjustment's size (event_handler.cc:
+    /// 1706-1749: the touch area scaled to the frame's contents).
+    fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> (f32, f32);
+    /// LocalFrameView::LayoutViewport()->GetScrollOffset()
+    /// (touch_event_manager.cc:131-145).
+    fn LayoutViewportScrollOffset(&self) -> PointF;
+    /// LocalFrame::LayoutZoomFactor() (local_frame.h).
+    fn LayoutZoomFactor(&self) -> f32;
+    /// The frame view's Scrollbar and PaintLayerScrollableArea owners
+    /// PointerEventManager targets and resizes through
+    /// (pointer_event_manager.cc:1174-1220, gesture_manager.cc
+    /// HandleScrollbarGestureTapOrPress).
+    fn ScrollControls(&self) -> Rc<dyn FrameScrollControls>;
+}
+
+/// The frame view's Scrollbars and resize areas as PointerEventManager and
+/// GestureManager reach them (scrollbar.h HandlePointerEvent /
+/// HandleGestureTapOrPress, paint_layer_scrollable_area.h resize).
+pub trait FrameScrollControls {
+    /// The pointer interface of a HitTestResult's Scrollbar.
+    fn Scrollbar(
+        &self,
+        owner: foundation::Persistent<layout::scroll::Scrollbar>,
+    ) -> Rc<dyn crate::core::input::pointer_event_manager::PointerScrollbar>;
+    /// Scrollbar::HandleGestureTapOrPress (scrollbar.cc); Err when the
+    /// scrollbar's owner failed.
+    fn HandleGestureTapOrPress(
+        &self,
+        owner: foundation::Persistent<layout::scroll::Scrollbar>,
+        event: &interaction_input::public::common::input::web_gesture_event::WebGestureEvent,
+    ) -> Result<bool, ()>;
+    /// node.GetLayoutObject()->EnclosingLayer()->GetScrollableArea()
+    /// (pointer_event_manager.cc:1174-1220).
+    fn EnclosingLayerScrollableArea(
+        &self,
+        node: u64,
+    ) -> Option<Rc<dyn crate::core::input::pointer_event_manager::PointerResizeArea>>;
+    /// Releases the projections the manager's captures name
+    /// (PointerEventManager::Clear).
+    fn Clear(&self);
 }
 
 /// TapFriendlinessChecker::RegisterTapEvent (tap_friendliness_checker.cc).
@@ -113,6 +198,11 @@ pub trait LocalFramePage {
     fn GetChromeClient(
         &self,
     ) -> Option<Rc<dyn interaction_default::core::page::chrome_client::ChromeClient + '_>>;
+    /// frame_->GetPage()->GetChromeClient().WindowToViewportScalar(frame_,
+    /// 1.0f) (pointer_event_manager.cc AdjustPointerEvent's device scale).
+    fn DeviceScaleFactor(&self) -> f32;
+    /// Page::PageScaleFactor() (page.cc), the visual viewport's scale.
+    fn PageScaleFactor(&self) -> f32;
 }
 
 /// VisualViewport's point conversions (visual_viewport.cc); None when the

@@ -83,14 +83,7 @@ pub trait PagePointerGeometry {
     fn PageScaleFactor(&self) -> f32;
     fn GetHitTestRectForAdjustment(&self, width: f32, height: f32) -> PhysicalSize;
 }
-/// Source DOM virtuals. Listener interest and focusability are supplied by
-/// their existing owners; geometry and adjustment policy are not delegated.
-pub trait PointerAdjustmentDOMFacts {
-    fn WillRespondToMouseClickEvents(&self, node: u64) -> bool;
-    fn WillRespondToMouseMoveEvents(&self, node: u64) -> bool;
-    fn IsMouseFocusable(&self, node: u64) -> bool;
-    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: u64) -> bool;
-}
+pub use crate::core::input::touch_adjustment::PointerAdjustmentDOMFacts;
 pub struct PreparedPointerHitTest<'a> {
     pub document: &'a InteractionDocument,
     pub layout: LayoutOutput<'a>,

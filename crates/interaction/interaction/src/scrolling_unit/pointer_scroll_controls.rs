@@ -713,3 +713,24 @@ impl PointerResizeArea for NativePointerResizeOwner {
             .expect("pointer resize lifecycle");
     }
 }
+
+/// The frame view's Scrollbar and resize-area owners as PointerEventManager
+/// and GestureManager reach them (core `LocalFrameView::ScrollControls`).
+impl crate::core::frame::local_frame_view::FrameScrollControls for PagePointerScrollControlOwners {
+    fn Scrollbar(&self, owner: Persistent<Scrollbar>) -> Rc<dyn PointerScrollbar> {
+        PagePointerScrollControlOwners::Scrollbar(self, owner)
+    }
+    fn HandleGestureTapOrPress(
+        &self,
+        owner: Persistent<Scrollbar>,
+        event: &WebGestureEvent,
+    ) -> Result<bool, ()> {
+        PagePointerScrollControlOwners::HandleGestureTapOrPress(self, owner, event).map_err(|_| ())
+    }
+    fn EnclosingLayerScrollableArea(&self, node: u64) -> Option<Rc<dyn PointerResizeArea>> {
+        PagePointerScrollControlOwners::EnclosingLayerScrollableArea(self, node)
+    }
+    fn Clear(&self) {
+        PagePointerScrollControlOwners::Clear(self)
+    }
+}
