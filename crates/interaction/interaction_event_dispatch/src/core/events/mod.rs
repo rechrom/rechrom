@@ -50,6 +50,8 @@ pub mod progress_event;
 
 pub mod media_query_list_event;
 
+pub mod message_event;
+
 pub mod simulated_event_util;
 
 pub mod hash_change_event;
