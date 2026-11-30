@@ -13,6 +13,8 @@ interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_focus = { path = "../interaction_focus" }
 interaction_input = { path = "../interaction_input" }
 interaction_editing = { path = "../interaction_editing" }
+# DragController reads the drag origin's HitTestResult (drag_controller.cc).
+interaction_hit_testing = { path = "../interaction_hit_testing" }
 # DefaultActionsUnit (src/default_actions_unit.rs): the Node default actions
 # read and write the live DOM arena, and their ChromeClient / AXObjectCache
 # outputs leave through the frame's OutputUnit handle.

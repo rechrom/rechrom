@@ -2182,6 +2182,7 @@ dependencies = [
  "interaction_editing",
  "interaction_event_dispatch",
  "interaction_focus",
+ "interaction_hit_testing",
  "interaction_input",
  "interaction_output",
  "intersection_observer",

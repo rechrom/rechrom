@@ -18,12 +18,11 @@ use foundation::gfx;
 
 use interaction_editing::core::editing::gesture_selection::GestureSelectionGeometry;
 use interaction_default::core::page::drag_controller::{
-    DragLayoutCursor, DragOverlay, DragSourceContext, DraggableNodeContext, SystemDragRequest,
-    SystemDragSupport,
+    DragLayoutCursor, DragSourceContext, DraggableNodeContext,
 };
-use interaction_default::core::page::drag_state::{DragSourceAction, DragState};
+use interaction_default::core::page::drag_state::DragSourceAction;
 use interaction_event_dispatch::core::{
-    clipboard::data_transfer::{DataTransfer, DragOperation, WebDragData},
+    clipboard::data_transfer::{DataTransfer, DragOperation},
     events::{
         drag_event::DragEvent,
         mouse_event::{MouseEventInit, SyntheticEventType},
@@ -400,82 +399,8 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
     fn GenerateOverlayBeforeDragStart(&self) -> bool {
         false
     }
-    fn SourceContainsHitAt(&self, source: &EventTargetRef, p: PointF) -> bool {
+    fn HitTestResultAtLocation(&self, p: PointF) -> Option<PointerHitResult> {
         self.Hit(p)
-            .and_then(|h| {
-                self.pointer
-                    .dispatcher
-                    .targets
-                    .ResolveTarget(h.InnerNode()?.DOMNodeId()?)
-            })
-            .is_some_and(|n| {
-                PointerEventDOMPort::IsShadowIncludingInclusiveAncestorOf(self.pointer, source, &n)
-            })
-    }
-    fn LinkURLAt(&self, p: PointF) -> Option<String> {
-        self.Hit(p)?
-            .AbsoluteLinkURL()
-            .map(|url| url.GetString().to_owned())
-            .filter(|s| !s.is_empty())
-    }
-    fn WriteURL(&self, transfer: &DataTransfer, node: &EventTargetRef, p: PointF) {
-        let Some(hit) = self.Hit(p) else {
-            return;
-        };
-        let Some(url) = hit.AbsoluteLinkURL() else {
-            return;
-        };
-        let Some(id) = self.SourceId(node) else {
-            return;
-        };
-        let markup = match interaction_editing::core::editing::serializers::selection_markup::CreateMarkup(
-            &self.pointer.dispatcher.document,
-            id,
-            interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls::All,
-        ) {
-            Ok(markup) => markup,
-            Err(_) => {
-                self.Fault("CreateMarkup drag source serialization");
-                return;
-            }
-        };
-        let title = foundation::String::from(hit.TextContent()).SimplifyWhiteSpace();
-        transfer.WriteURLUTF16(url.GetString(), &title.Utf8(), &markup);
-    }
-    fn WriteSelection(&self, transfer: &DataTransfer) {
-        use interaction_editing::core::editing::editing_position_context::{
-            CompositionTextQuery as Q, CompositionTextResult as V,
-        };
-        let frame = &self.pointer.dispatcher.frame_selection;
-        frame.PrepareEditing();
-        let Some(selection) = frame.Current() else {
-            return;
-        };
-        let Some(V::Text(text)) = frame.CompositionText(Q::SelectedTextForClipboard {
-            selection,
-            include_image_alt_text: false,
-        }) else {
-            self.Fault("FrameSelection::SelectedTextForClipboard native query");
-            return;
-        };
-        let (in_control, base) = {
-            let owner = self.pointer.dispatcher.document.borrow();
-            let d = owner.GetDocument();
-            (interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(d,Some(selection)).is_some(),d.DocumentURL().to_owned())
-        };
-        let html = if in_control {
-            None
-        } else {
-            match frame.SelectedHtmlForClipboard() {
-                Ok(html) => Some(html),
-                Err(error) => {
-                    self.pointer
-                        .Fault(PointerInputError::GestureSelection(format!("{error:?}")));
-                    return;
-                }
-            }
-        };
-        transfer.WriteSelectionUTF16(html.as_deref().map(|html| (html, base.as_str())), &text);
     }
     fn GetDocument(&self) -> Rc<DomEventTargets> {
         crate::core::input::event_handler::LocalFrameDOMDispatch::GetDocument(
@@ -489,58 +414,11 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
             self.pointer.dispatcher,
         )
     }
-    fn ImageURLAt(&self, p: PointF) -> Option<String> {
-        self.Hit(p)?
-            .AbsoluteImageURL()
-            .map(|url| url.GetString().to_owned())
-    }
     fn CachedImage(
         &self,
         node: &EventTargetRef,
     ) -> Option<Rc<dom::persistent_document::DOMImageResourceContent>> {
         self.ImageContent(node)
-    }
-    fn DeclareAndWriteDragImage(
-        &self,
-        transfer: &DataTransfer,
-        node: &EventTargetRef,
-        p: PointF,
-    ) -> bool {
-        let Some(hit) = self.Hit(p) else {
-            return false;
-        };
-        let Some(image) = hit.AbsoluteImageURL() else {
-            return false;
-        };
-        let Some(id) = self.SourceId(node) else {
-            return false;
-        };
-        let markup = match interaction_editing::core::editing::serializers::selection_markup::CreateMarkup(
-            &self.pointer.dispatcher.document,
-            id,
-            interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls::All,
-        ) {
-            Ok(markup) => markup,
-            Err(_) => {
-                self.Fault("CreateMarkup image drag serialization");
-                return false;
-            }
-        };
-        let file=self.ImageContent(node).and_then(|content|{
-            if content.ErrorOccurred() || !content.HasImage(){return None;}
-            let buffer=content.ResourceBuffer()?;let extension=content.FilenameExtension()?;
-            Some(interaction_event_dispatch::core::clipboard::data_transfer::DragDataFile::FromImageResource(buffer.bytes.clone(),content.Metadata().is_some_and(|m|m.is_cors_same_origin),image.GetString().to_owned(),extension.to_owned(),buffer.content_disposition.clone()))
-        });
-        let link = hit.AbsoluteLinkURL();
-        let title = hit.AltDisplayString().unwrap_or_default();
-        transfer.DeclareAndWriteDragImageUTF16(
-            link.as_ref().map(|url| url.GetString()),
-            image.GetString(),
-            &title,
-            &markup,
-            file,
-        );
-        true
     }
     fn BoundingBoxIncludingDescendants(&self, n: &EventTargetRef) -> Option<gfx::Rect> {
         let rect = self.WithLayout(|layout| {
@@ -552,117 +430,6 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
         })?;
         // LocalFrameView::ConvertToRootFrame.
         self.pointer.frame.NonLocatedRectToRootFrame(rect)
-    }
-    fn DetermineDragOverlay(
-        &self,
-        state: &DragState,
-        origin: PointF,
-        current: PointF,
-    ) -> DragOverlay {
-        if let Some(overlay) = self.DataTransferImageOverlay(state, origin, current) {
-            return overlay;
-        }
-        let result = match state.drag_type.get() {
-            DragSourceAction::Selection => self.pointer.frame.SelectionDragOverlay(),
-            DragSourceAction::Image => (|| {
-                let hit = self.Hit(origin);
-                let rect = hit.as_ref().map(|h| h.ImageRect()).unwrap_or_default();
-                let source = state.drag_src.borrow().clone();
-                let image = if let Some(id) = source.as_ref().and_then(|s| self.SourceId(s)) {
-                    self.pointer
-                        .frame
-                        .ResourceDragImage(id, (rect.width(), rect.height()))?
-                } else {
-                    None
-                };
-                let bounds = interaction_default::core::page::drag_image::DragRectForImage(
-                    image.as_ref().map(|i| (i.width, i.height)),
-                    (origin.x() as i32, origin.y() as i32),
-                    (rect.x(), rect.y()),
-                    (rect.width(), rect.height()),
-                );
-                Ok(DragOverlay {
-                    image,
-                    rect: bounds,
-                })
-            })(),
-            DragSourceAction::Link => (|| {
-                let Some(hit) = self.Hit(origin) else {
-                    return Ok(DragOverlay::default());
-                };
-                let Some(url) = hit.AbsoluteLinkURL() else {
-                    return Ok(DragOverlay::default());
-                };
-                let image = self.pointer.frame.LinkDragImage(
-                    url.GetString(),
-                    &hit.TextContent().encode_utf16().collect::<Vec<_>>(),
-                )?;
-                let scale = self.pointer.frame.DevicePixelRatio().unwrap_or(1.) as f32;
-                let rect = image
-                    .as_ref()
-                    .map(|image| {
-                        gfx::Rect::new(
-                            gfx::Point::new(
-                                (current.x() - image.width as f32 / (2. * scale)).round() as i32,
-                                (current.y() - 2. / scale).round() as i32,
-                            ),
-                            gfx::Size::new(image.width as i32, image.height as i32),
-                        )
-                    })
-                    .unwrap_or_else(|| {
-                        gfx::Rect::new(
-                            gfx::Point::new(current.x() as i32, current.y() as i32),
-                            gfx::Size::default(),
-                        )
-                    });
-                Ok(DragOverlay { image, rect })
-            })(),
-            _ => Ok(DragOverlay::default()),
-        };
-        result.unwrap_or_else(|error| {
-            self.pointer
-                .Fault(PointerInputError::DragImage(error.to_string()));
-            DragOverlay::default()
-        })
-    }
-    fn DataTransferImageOverlay(
-        &self,
-        state: &DragState,
-        origin: PointF,
-        current: PointF,
-    ) -> Option<DragOverlay> {
-        use interaction_event_dispatch::core::clipboard::data_transfer::DragImageSource;
-        let custom = state.drag_data_transfer.borrow().clone()?.DragImage()?;
-        let image = match custom.source {
-            DragImageSource::Node(node) => self
-                .pointer
-                .frame
-                .NodeDragImage(self.SourceId(&node)?)
-                .unwrap_or_else(|error| {
-                    self.pointer
-                        .Fault(PointerInputError::DragImage(error.to_string()));
-                    None
-                }),
-            DragImageSource::Resource(resource) => {
-                resource.BitmapScaled(self.pointer.frame.DevicePixelRatio().unwrap_or(1.) as f32)
-            }
-        }?;
-        let point = if self.LinkURLAt(origin).is_some() {
-            current
-        } else {
-            origin
-        };
-        let rect = gfx::Rect::new(
-            gfx::Point::new(
-                point.x() as i32 - custom.location.0,
-                point.y() as i32 - custom.location.1,
-            ),
-            gfx::Size::new(image.width as i32, image.height as i32),
-        );
-        Some(DragOverlay {
-            image: Some(image),
-            rect,
-        })
     }
     fn ConvertFromRootFrame(&self, p: PointF) -> PointF {
         MouseDragFramePort::ConvertIntPointFromRootFrame(self, p)
@@ -676,15 +443,19 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
                 Default::default()
             })
     }
-    fn SerializeDragData(&self, t: &DataTransfer) -> WebDragData {
-        t.GetDataObject().ToWebDragData(None)
+    fn GetChromeClient(
+        &self,
+    ) -> Option<Rc<dyn interaction_default::core::page::chrome_client::ChromeClient + '_>> {
+        let pointer = self.pointer;
+        Some(Rc::new(
+            crate::event_handling_unit::page_chrome_client::PageChromeClient {
+                frame: pointer.frame.clone(),
+                failed: Box::new(move || pointer.error.borrow().is_some()),
+            },
+        ))
     }
-    fn StartSystemDrag(&self, request: SystemDragRequest) -> SystemDragSupport {
-        if self.pointer.error.borrow().is_some() {
-            SystemDragSupport::Unsupported
-        } else {
-            self.pointer.frame.StartSystemDrag(request)
-        }
+    fn MissingSourceLeaf(&self, leaf: &'static str) {
+        self.Fault(leaf);
     }
 }
 

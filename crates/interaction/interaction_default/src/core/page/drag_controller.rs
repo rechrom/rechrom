@@ -1,5 +1,6 @@
 //! Retained source-side DragController state.
 //! Chromium core/page/drag_controller.h:154-166, .cc:1507-1515.
+use super::chrome_client::ChromeClient;
 use super::drag_state::{DragSourceAction, DragState};
 use foundation::{gfx, EUserDrag};
 use interaction_event_dispatch::core::clipboard::data_transfer::{
@@ -185,53 +186,49 @@ fn IsLiveHTMLAnchor(document: &DomEventTargets, node: &EventTargetRef) -> bool {
         })
         .unwrap_or(false)
 }
-/// Native source leaves used at Populate/Start's original call sites. DOM
-/// serialization, image resources, selection, and Paint retain their owners.
-/// Each leaf ends its layout loan before this controller returns to dispatch.
+/// The drag source frame (`src`) as Populate/Start read it
+/// (drag_controller.cc:1282-1493). DragController itself reads the origin's
+/// HitTestResult, serializes the source with CreateMarkup, determines the
+/// drag overlay and starts the system drag through the Page's ChromeClient;
+/// each leaf here ends its layout loan before the controller returns to
+/// dispatch.
 pub trait DragSourceContext {
+    /// src->View() && src->ContentLayoutObject().
     fn HasViewAndContentLayout(&self) -> bool;
     fn GenerateOverlayBeforeDragStart(&self) -> bool;
-    fn SourceContainsHitAt(&self, source: &EventTargetRef, origin: PointF) -> bool;
-    fn LinkURLAt(&self, origin: PointF) -> Option<String>;
-    fn WriteURL(&self, transfer: &DataTransfer, source: &EventTargetRef, origin: PointF);
-    fn WriteSelection(&self, transfer: &DataTransfer);
+    /// src->GetEventHandler().HitTestResultAtLocation(location) (read-only,
+    /// event_handler.cc); None when the frame's hit test could not run (the
+    /// failure is recorded for the input).
+    fn HitTestResultAtLocation(&self, point: PointF) -> Option<DragHitTestResult>;
     /// frame_->GetDocument(): the source frame's live Document with its
     /// Nodes' EventTargets.
     fn GetDocument(&self) -> Rc<DomEventTargets>;
     /// frame_->Selection(): the source frame's FrameSelection.
     fn Selection(&self) -> Rc<PageFrameSelection>;
-    /// HitTestResult::AbsoluteImageURL() at the drag origin.
-    fn ImageURLAt(&self, origin: PointF) -> Option<String>;
     /// To<LayoutImage>(element.GetLayoutObject())->CachedImage(): the
     /// element's image resource, when its LayoutObject is a LayoutImage.
     fn CachedImage(&self, element: &EventTargetRef) -> Option<Rc<DOMImageResourceContent>>;
-    /// DataTransfer::DeclareAndWriteDragImage(node, link_url, image_url,
-    /// hit_test_result.AltDisplayString()) with the origin's hit
-    /// (drag_controller.cc:991,1342-1344); false when the source cannot be
-    /// serialized.
-    fn DeclareAndWriteDragImage(
-        &self,
-        transfer: &DataTransfer,
-        source: &EventTargetRef,
-        origin: PointF,
-    ) -> bool;
+    /// LayoutObject::AbsoluteBoundingBoxRectIncludingDescendants of the
+    /// source, in the root frame (drag_controller.cc:1361-1366).
     fn BoundingBoxIncludingDescendants(&self, source: &EventTargetRef) -> Option<gfx::Rect>;
-    fn DetermineDragOverlay(
-        &self,
-        state: &DragState,
-        origin: PointF,
-        current: PointF,
-    ) -> DragOverlay;
-    fn DataTransferImageOverlay(
-        &self,
-        state: &DragState,
-        origin: PointF,
-        current: PointF,
-    ) -> Option<DragOverlay>;
+    /// LocalFrameView::ConvertFromRootFrame(gfx::Point).
     fn ConvertFromRootFrame(&self, point: PointF) -> PointF;
+    /// LocalFrameView::FrameToViewport(gfx::Point).
     fn FrameToViewport(&self, point: gfx::Point) -> gfx::Point;
-    fn SerializeDragData(&self, transfer: &DataTransfer) -> WebDragData;
-    fn StartSystemDrag(&self, request: SystemDragRequest) -> SystemDragSupport;
+    /// frame_->GetPage()->GetChromeClient(); None without the frame's
+    /// client.
+    fn GetChromeClient(&self) -> Option<Rc<dyn ChromeClient + '_>>;
+    /// A source leaf that could not run fails the input.
+    fn MissingSourceLeaf(&self, leaf: &'static str);
+}
+
+/// The HitTestResult DragController reads at the drag origin.
+pub type DragHitTestResult =
+    interaction_hit_testing::core::layout::hit_test_result::HitTestResult<'static, ()>;
+
+/// KURL::GetString() of a HitTestResult URL.
+fn UrlString(url: interaction_hit_testing::core::dom::node::Url) -> Option<String> {
+    url.map(|url| url.GetString().to_owned())
 }
 impl DragController {
     // Chromium drag_controller.cc:891-972. Selection priority and delayed
@@ -309,28 +306,35 @@ impl DragController {
         if context.GenerateOverlayBeforeDragStart() {
             self.prepared_overlay.borrow_mut().take();
         }
-        if !context.SourceContainsHitAt(&source, origin) {
+        // HitTestLocation location(drag_origin); HitTestResult
+        // hit_test_result = src->GetEventHandler().HitTestResultAtLocation(
+        // location) (drag_controller.cc:1295-1297).
+        let Some(hit) = context.HitTestResultAtLocation(origin) else {
+            return false;
+        };
+        if !Self::SourceContainsHit(context, &source, &hit) {
             return false;
         }
-        if IsLiveHTMLAnchor(&context.GetDocument(), &source) && context.LinkURLAt(origin).is_some()
-        {
-            context.WriteURL(&transfer, &source, origin);
+        let link_url = UrlString(hit.AbsoluteLinkURL()).filter(|url| !url.is_empty());
+        let image_url = UrlString(hit.AbsoluteImageURL());
+        if IsLiveHTMLAnchor(&context.GetDocument(), &source) && link_url.is_some() {
+            Self::WriteURL(context, &transfer, &source, &hit);
         }
         match state.drag_type.get() {
-            DragSourceAction::Selection => context.WriteSelection(&transfer),
+            DragSourceAction::Selection => Self::WriteSelection(context, &transfer),
             DragSourceAction::Image => {
-                if context.ImageURLAt(origin).is_none()
+                if image_url.is_none()
                     || (context.GenerateOverlayBeforeDragStart()
                         && !Self::CanDragImage(context, &source))
                 {
                     return false;
                 }
-                if !Self::PrepareDataTransferForImageDrag(context, &transfer, &source, origin) {
+                if !Self::PrepareDataTransferForImageDrag(context, &transfer, &source, &hit) {
                     return false;
                 }
             }
             DragSourceAction::Link => {
-                if context.LinkURLAt(origin).is_none() {
+                if link_url.is_none() {
                     return false;
                 }
             }
@@ -349,8 +353,9 @@ impl DragController {
             if state.drag_type.get() == DragSourceAction::Link {
                 context.Selection().SelectEnclosingAnchorIfContentEditable();
             }
-            self.prepared_overlay
-                .replace(Some(context.DetermineDragOverlay(&state, origin, current)));
+            self.prepared_overlay.replace(Some(Self::DetermineDragOverlay(
+                context, &state, &hit, origin, current,
+            )));
         }
         true
     }
@@ -375,34 +380,43 @@ impl DragController {
             return false;
         }
         let current = context.ConvertFromRootFrame(event.PositionInRootFrame());
+        // The origin's hit (drag_controller.cc:1404-1407), read again here
+        // because dragstart listeners ran since PopulateDragDataTransfer.
+        let hit = context.HitTestResultAtLocation(origin);
         let mut overlay = if context.GenerateOverlayBeforeDragStart() {
             let Some(overlay) = self.prepared_overlay.borrow().clone() else {
                 return false;
             };
             overlay
         } else {
-            if !context.SourceContainsHitAt(&source, origin) {
+            let Some(hit) = hit.as_ref() else {
+                return false;
+            };
+            if !Self::SourceContainsHit(context, &source, hit) {
                 return false;
             }
             match state.drag_type.get() {
                 DragSourceAction::Image
-                    if context.ImageURLAt(origin).is_none()
+                    if UrlString(hit.AbsoluteImageURL()).is_none()
                         || !Self::CanDragImage(context, &source) =>
                 {
                     return false
                 }
                 DragSourceAction::Link => {
-                    if context.LinkURLAt(origin).is_none() {
+                    if UrlString(hit.AbsoluteLinkURL()).filter(|url| !url.is_empty()).is_none()
+                    {
                         return false;
                     }
                     context.Selection().SelectEnclosingAnchorIfContentEditable();
                 }
                 _ => {}
             }
-            context.DetermineDragOverlay(&state, origin, current)
+            Self::DetermineDragOverlay(context, &state, hit, origin, current)
         };
         if context.GenerateOverlayBeforeDragStart() {
-            if let Some(custom) = context.DataTransferImageOverlay(&state, origin, current) {
+            if let Some(custom) =
+                Self::DataTransferImageOverlay(context, &state, hit.as_ref(), origin, current)
+            {
                 overlay = custom;
             }
         }
@@ -416,7 +430,9 @@ impl DragController {
             initiation.y() as i32,
         ));
         let image_pos = context.FrameToViewport(overlay.rect.origin());
-        let mut data = context.SerializeDragData(&transfer);
+        // DataTransfer::GetDataObject()->ToWebDragData() (DoSystemDrag,
+        // drag_controller.cc:1474-1480).
+        let mut data = transfer.GetDataObject().ToWebDragData(None);
         if data.source_effect_allowed.is_none() {
             data.source_effect_allowed = Some(transfer.effectAllowed());
         }
@@ -432,7 +448,15 @@ impl DragController {
         self.did_initiate_drag.set(true);
         self.drag_pointer_id.set(Some(event.pointer_properties.id));
         self.prepared_overlay.replace(Some(overlay));
-        if context.StartSystemDrag(request) == SystemDragSupport::Unsupported {
+        // frame->GetPage()->GetChromeClient().StartDragging(...).
+        let support = match context.GetChromeClient() {
+            Some(client) => client.StartDragging(request),
+            None => {
+                context.MissingSourceLeaf("ChromeClient::StartDragging");
+                SystemDragSupport::Unsupported
+            }
+        };
+        if support == SystemDragSupport::Unsupported {
             self.did_initiate_drag.set(false);
             self.drag_pointer_id.set(None);
             self.prepared_overlay.borrow_mut().take();
@@ -457,6 +481,98 @@ impl DragController {
 }
 
 impl DragController {
+    // state.drag_src_->IsShadowIncludingInclusiveAncestorOf(
+    // *hit_test_result.InnerNode()) (drag_controller.cc:1298-1305).
+    fn SourceContainsHit(
+        context: &dyn DragSourceContext,
+        source: &EventTargetRef,
+        hit: &DragHitTestResult,
+    ) -> bool {
+        let document = context.GetDocument();
+        hit.InnerNode()
+            .and_then(|node| node.DOMNodeId())
+            .and_then(|id| document.ResolveTarget(id))
+            .is_some_and(|node| document.IsShadowIncludingInclusiveAncestorOf(source, &node))
+    }
+    // drag_controller.cc:1319-1324: DataTransfer::WriteURL(node, link_url,
+    // hit_test_result.TextContent().SimplifyWhiteSpace()) with the node's
+    // CreateMarkup(node, kIncludeNode, kResolveAllURLs).
+    fn WriteURL(
+        context: &dyn DragSourceContext,
+        transfer: &DataTransfer,
+        source: &EventTargetRef,
+        hit: &DragHitTestResult,
+    ) {
+        let Some(url) = hit.AbsoluteLinkURL() else {
+            return;
+        };
+        let Some(markup) = Self::CreateMarkup(context, source, "CreateMarkup drag source serialization")
+        else {
+            return;
+        };
+        let title = foundation::String::from(hit.TextContent()).SimplifyWhiteSpace();
+        transfer.WriteURLUTF16(url.GetString(), &title.Utf8(), &markup);
+    }
+    // CreateMarkup(node, kIncludeNode, kResolveAllURLs) (markup_accumulator.cc)
+    // of one of the source Document's Nodes.
+    fn CreateMarkup(
+        context: &dyn DragSourceContext,
+        node: &EventTargetRef,
+        leaf: &'static str,
+    ) -> Option<Vec<u16>> {
+        let document = context.GetDocument();
+        let id = document.TargetNodeId(node)?;
+        match interaction_editing::core::editing::serializers::selection_markup::CreateMarkup(
+            &document.DocumentOwner(),
+            id,
+            interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls::All,
+        ) {
+            Ok(markup) => Some(markup),
+            Err(_) => {
+                context.MissingSourceLeaf(leaf);
+                None
+            }
+        }
+    }
+    // drag_controller.cc:1326-1336: DataTransfer::WriteSelection(
+    // src->Selection()) (data_transfer.cc): the selected text for the
+    // clipboard, and its HTML unless the selection is in a text control.
+    fn WriteSelection(context: &dyn DragSourceContext, transfer: &DataTransfer) {
+        use interaction_editing::core::editing::editing_position_context::{
+            CompositionTextQuery as Q, CompositionTextResult as V,
+        };
+        let frame = context.Selection();
+        frame.PrepareEditing();
+        let Some(selection) = frame.Current() else {
+            return;
+        };
+        let Some(V::Text(text)) = frame.CompositionText(Q::SelectedTextForClipboard {
+            selection,
+            include_image_alt_text: false,
+        }) else {
+            context.MissingSourceLeaf("FrameSelection::SelectedTextForClipboard native query");
+            return;
+        };
+        let document = context.GetDocument();
+        let (in_control, base) = document.ReadDocument(|d| {
+            (
+                interaction_editing::core::editing::editing_position_context::EnclosingTextControlForSelectionForFocus(d, Some(selection)).is_some(),
+                d.DocumentURL().to_owned(),
+            )
+        });
+        let html = if in_control {
+            None
+        } else {
+            match frame.SelectedHtmlForClipboard() {
+                Ok(html) => Some(html),
+                Err(_) => {
+                    context.MissingSourceLeaf("FrameSelection::SelectedHtmlForClipboard drag");
+                    return;
+                }
+            }
+        };
+        transfer.WriteSelectionUTF16(html.as_deref().map(|html| (html, base.as_str())), &text);
+    }
     // Source: drag_controller.cc:1033-1050 (CanDragImage). The filename
     // extension Blink DCHECKs is required here as the early detection of a
     // drop that could not name the file.
@@ -479,7 +595,7 @@ impl DragController {
         context: &dyn DragSourceContext,
         transfer: &DataTransfer,
         element: &EventTargetRef,
-        origin: PointF,
+        hit: &DragHitTestResult,
     ) -> bool {
         let document = context.GetDocument();
         let richly = document.TargetNodeId(element).filter(|_| {
@@ -496,7 +612,174 @@ impl DragController {
         if let Some(node) = richly {
             context.Selection().SelectNode(node);
         }
-        context.DeclareAndWriteDragImage(transfer, element, origin)
+        Self::DeclareAndWriteDragImage(context, transfer, element, hit)
+    }
+    // DataTransfer::DeclareAndWriteDragImage(node, link_url, image_url,
+    // hit_test_result.AltDisplayString()) (drag_controller.cc:991,
+    // data_transfer.cc): the image's markup, URL, title and, when its
+    // resource is loaded, the image file.
+    fn DeclareAndWriteDragImage(
+        context: &dyn DragSourceContext,
+        transfer: &DataTransfer,
+        element: &EventTargetRef,
+        hit: &DragHitTestResult,
+    ) -> bool {
+        let Some(image) = hit.AbsoluteImageURL() else {
+            return false;
+        };
+        let Some(markup) = Self::CreateMarkup(context, element, "CreateMarkup image drag serialization")
+        else {
+            return false;
+        };
+        let file = context.CachedImage(element).and_then(|content| {
+            if content.ErrorOccurred() || !content.HasImage() {
+                return None;
+            }
+            let buffer = content.ResourceBuffer()?;
+            let extension = content.FilenameExtension()?;
+            Some(
+                interaction_event_dispatch::core::clipboard::data_transfer::DragDataFile::FromImageResource(
+                    buffer.bytes.clone(),
+                    content.Metadata().is_some_and(|m| m.is_cors_same_origin),
+                    image.GetString().to_owned(),
+                    extension.to_owned(),
+                    buffer.content_disposition.clone(),
+                ),
+            )
+        });
+        let link = hit.AbsoluteLinkURL();
+        let title = hit.AltDisplayString().unwrap_or_default();
+        transfer.DeclareAndWriteDragImageUTF16(
+            link.as_ref().map(|url| url.GetString()),
+            image.GetString(),
+            &title,
+            &markup,
+            file,
+        );
+        true
+    }
+    // The drag image and its rect in the source frame (drag_controller.cc
+    // StartDrag:1410-1460): the selection's image, the image element's
+    // DragImageForImage, or DragImageForLink positioned under the cursor.
+    fn DetermineDragOverlay(
+        context: &dyn DragSourceContext,
+        state: &DragState,
+        hit: &DragHitTestResult,
+        origin: PointF,
+        current: PointF,
+    ) -> DragOverlay {
+        if let Some(overlay) = Self::DataTransferImageOverlay(context, state, Some(hit), origin, current) {
+            return overlay;
+        }
+        let Some(client) = context.GetChromeClient() else {
+            context.MissingSourceLeaf("ChromeClient drag image");
+            return DragOverlay::default();
+        };
+        let result = match state.drag_type.get() {
+            // LocalFrame::DragImageForSelection.
+            DragSourceAction::Selection => client.DragImageForSelection(),
+            // DragImageForImage(element, ..., image_rect).
+            DragSourceAction::Image => (|| {
+                let rect = hit.ImageRect();
+                let source = state.drag_src.borrow().clone();
+                let document = context.GetDocument();
+                let image = match source.as_ref().and_then(|source| document.TargetNodeId(source)) {
+                    Some(id) => client.DragImageForImage(id, (rect.width(), rect.height()))?,
+                    None => None,
+                };
+                let bounds = super::drag_image::DragRectForImage(
+                    image.as_ref().map(|image| (image.width, image.height)),
+                    (origin.x() as i32, origin.y() as i32),
+                    (rect.x(), rect.y()),
+                    (rect.width(), rect.height()),
+                );
+                Ok(DragOverlay { image, rect: bounds })
+            })(),
+            // DragImageForLink(link_url, hit_test_result.TextContent(),
+            // device_scale_factor), centered horizontally under the cursor
+            // (drag_controller.cc:1440-1455).
+            DragSourceAction::Link => (|| {
+                let Some(url) = hit.AbsoluteLinkURL() else {
+                    return Ok(DragOverlay::default());
+                };
+                let image = client.DragImageForLink(
+                    url.GetString(),
+                    &hit.TextContent().encode_utf16().collect::<Vec<_>>(),
+                )?;
+                let scale = client.DeviceScaleFactor().unwrap_or(1.);
+                let rect = image
+                    .as_ref()
+                    .map(|image| {
+                        gfx::Rect::new(
+                            gfx::Point::new(
+                                (current.x() - image.width as f32 / (2. * scale)).round() as i32,
+                                (current.y() - 2. / scale).round() as i32,
+                            ),
+                            gfx::Size::new(image.width as i32, image.height as i32),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        gfx::Rect::new(
+                            gfx::Point::new(current.x() as i32, current.y() as i32),
+                            gfx::Size::default(),
+                        )
+                    });
+                Ok(DragOverlay { image, rect })
+            })(),
+            _ => Ok(DragOverlay::default()),
+        };
+        result.unwrap_or_else(|_: std::io::Error| {
+            context.MissingSourceLeaf("ChromeClient drag image painting");
+            DragOverlay::default()
+        })
+    }
+    // DataTransfer::CreateDragImage (data_transfer.cc): the setDragImage
+    // element's or resource's image, placed at its offset from the drag
+    // point (the cursor for a link, else the drag origin).
+    fn DataTransferImageOverlay(
+        context: &dyn DragSourceContext,
+        state: &DragState,
+        hit: Option<&DragHitTestResult>,
+        origin: PointF,
+        current: PointF,
+    ) -> Option<DragOverlay> {
+        use interaction_event_dispatch::core::clipboard::data_transfer::DragImageSource;
+        let custom = state.drag_data_transfer.borrow().clone()?.DragImage()?;
+        let client = context.GetChromeClient();
+        let image = match custom.source {
+            DragImageSource::Node(node) => {
+                let id = context.GetDocument().TargetNodeId(&node)?;
+                let Some(client) = client.as_ref() else {
+                    context.MissingSourceLeaf("ChromeClient drag image");
+                    return None;
+                };
+                client.NodeImage(id).unwrap_or_else(|_| {
+                    context.MissingSourceLeaf("ChromeClient drag image painting");
+                    None
+                })
+            }
+            DragImageSource::Resource(resource) => resource.BitmapScaled(
+                client
+                    .as_ref()
+                    .and_then(|client| client.DeviceScaleFactor())
+                    .unwrap_or(1.),
+            ),
+        }?;
+        let over_link = hit
+            .and_then(|hit| UrlString(hit.AbsoluteLinkURL()))
+            .is_some_and(|url| !url.is_empty());
+        let point = if over_link { current } else { origin };
+        let rect = gfx::Rect::new(
+            gfx::Point::new(
+                point.x() as i32 - custom.location.0,
+                point.y() as i32 - custom.location.1,
+            ),
+            gfx::Size::new(image.width as i32, image.height as i32),
+        );
+        Some(DragOverlay {
+            image: Some(image),
+            rect,
+        })
     }
 }
 
