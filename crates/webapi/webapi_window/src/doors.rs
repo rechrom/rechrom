@@ -1,0 +1,70 @@
+//! Backward edges from the Window area to its Page (crates/webapi/README.md
+//! "Doors only for backward edges"). Each door is a narrow typed value or
+//! callback the facade wires to a `WebApiEffect` or a `DOMBindingsHost`
+//! entry; nothing here names Page state.
+//!
+//! - Navigation: Location::SetLocation requests a navigation
+//!   (`LocationNavigator`, surfaced as `WebApiEffect::Navigate`).
+//! - Animation ticks: ScriptedAnimationController reports the frame time to
+//!   the document's animation timeline (`AnimationTick`, surfaced as
+//!   `WebApiEffect::AnimationTick`).
+//! - Task posting: Page releases the Window borrow before registering its
+//!   deferred task owners (`TaskRegistrationFlusher`).
+//! - Viewport scrolling: CSSOM View's Window branch reads the layout
+//!   viewport and writes programmatic scrolls (`ReadViewportScroll`,
+//!   `WriteViewportScroll`), installed through the facade's
+//!   `DOMBindingsHost`. Its fallback, the Element scroll door
+//!   `DOMBindingsHost::write_scroll`, stays with the DOM side.
+//!
+//! Document focus (`DocumentFocusState`, Document.hasFocus/activeElement)
+//! stays on the DOM side's `DOMBindingsHost`: Blink answers it from
+//! Document/FocusController, not LocalDOMWindow.
+
+use foundation::LayoutOffset as Offset;
+use javascript::javascript_runtime::HostObjectId;
+use std::{cell::RefCell, rc::Rc};
+
+/// Navigation is handed to the embedder; it must start after active script returns.
+#[derive(Clone, Debug)]
+pub struct LocationNavigation {
+    pub url: String,
+    pub referrer: String,
+    pub replace_history: bool,
+}
+/// Location::SetLocation's FrameLoader request (kStandard or
+/// kReplaceCurrentItem), delivered to Page as `WebApiEffect::Navigate`.
+pub type LocationNavigator = Rc<dyn Fn(LocationNavigation)>;
+
+/// The animation-timeline tick ScriptedAnimationController issues before
+/// running frame callbacks (DOMHighResTimeStamp milliseconds).
+pub type AnimationTick = Rc<RefCell<Box<dyn FnMut(f64)>>>;
+
+/// Releases the Window host borrow before Page registers its deferred Rust
+/// ownership adapters. Source EnqueueTask itself remains synchronous.
+pub type TaskRegistrationFlusher = Rc<dyn Fn()>;
+
+/// Immutable values from the current layout viewport, in LayoutZoomFactor
+/// coordinates. This does not expose a LayoutObject, scroll area or Page.
+#[derive(Clone, Copy, Debug)]
+pub struct ViewportScrollState {
+    pub target_node_id: HostObjectId,
+    pub offset: Offset,
+    pub minimum: Offset,
+    pub maximum: Offset,
+    pub layout_zoom_factor: f64,
+    pub smooth_behavior: bool,
+    pub snap: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewportScrollBehavior {
+    Instant,
+    Smooth,
+}
+
+/// LocalDOMWindow updates style/layout before reading the layout viewport;
+/// the embedder returns current DOM-owned offsets.
+pub type ReadViewportScroll = Box<dyn FnMut() -> Option<ViewportScrollState>>;
+/// Programmatic viewport scrolls retain their behavior so Page can route
+/// smooth requests through the translated Chromium animation curve.
+pub type WriteViewportScroll = Box<dyn FnMut(HostObjectId, Offset, ViewportScrollBehavior)>;

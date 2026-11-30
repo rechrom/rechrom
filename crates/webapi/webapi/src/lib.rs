@@ -1,7 +1,6 @@
 #![allow(non_snake_case)]
 
 pub mod dom_bindings;
-mod url_record;
 pub mod web_api_engine;
 pub mod window_bindings;
 

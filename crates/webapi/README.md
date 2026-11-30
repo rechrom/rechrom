@@ -36,6 +36,7 @@ crates/webapi/
   webapi_html/            HTML element interfaces, forms, form validation
   webapi_css/             CSSOM, computed style, media queries
   webapi_window/          Window, Location, History, timers, rAF, performance
+                          (exists)
   webapi_fetch/           fetch, XMLHttpRequest, URL
   webapi_canvas/          CanvasRenderingContext2D bindings
   webapi_webgl/           WebGL bindings
@@ -53,10 +54,33 @@ crates/webapi/
   (`host_result`), argument readers (`arguments`), DOMString conversion
   (`idl_conversion`), typed-array element readers (`typed_array`),
   DOMException throw records (`dom_exception`) and cross-namespace
-  native-object reference access (`native_reference`). It depends only on
-  `javascript`. Helpers that read DOM, host-graph or event state (the
-  DOMException native record, the DOM exception-kind mapping, collections,
-  serialization) stay in the facade until their area package exists.
+  native-object reference access (`native_reference`), and the WHATWG URL
+  record (`url_record`) shared by Location/History and URL. It depends only
+  on `javascript` (and the `url` crate). Helpers that read DOM, host-graph or
+  event state (the DOMException native record, the DOM exception-kind
+  mapping, collections, serialization) stay in the facade until their area
+  package exists.
+- `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on
+  the existing host-call glue. `location` (Location attributes,
+  Location::SetLocation, History's same-origin URL update), `navigator`
+  (Navigator, its empty plugin arrays, Screen), `viewport` (inner/outer
+  size, devicePixelRatio, media preferences, matchMedia), `viewport_scroll`
+  (CSSOM View's Window scroll conversion), `timers` (DOMTimer),
+  `scripted_animation` (ScriptedAnimationController /
+  FrameRequestCallbackCollection), `task_queue` (the Window host task
+  source), `performance` (WindowPerformanceTiming, Event Timing records) and
+  `window_objects` (the Window-owned host object ids). `doors` holds its
+  backward edges to Page: `LocationNavigation` / `LocationNavigator`, the
+  `AnimationTick`, the `TaskRegistrationFlusher` and the viewport scroll
+  read/write doors installed through `DOMBindingsHost`. The facade keeps
+  `WindowJavaScriptBindings` (realm global host, member dispatch, DOM
+  fallback), the Window task turn (`RunTaskTurn`,
+  `RunAnimationFrameCallbacks`) that selects between the area's task
+  sources and the network source, the XHR/URL records and
+  structuredClone/queueMicrotask/reportError forwarding to the runtime.
+  `webapi::window_bindings::{WindowPerformanceTiming, LocationNavigation}`
+  and `webapi::dom_bindings::{ViewportScrollState, ViewportScrollBehavior}`
+  re-export the area's types.
 
 ## Rules
 

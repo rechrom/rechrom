@@ -5320,8 +5320,8 @@ dependencies = [
  "percent-encoding",
  "skia",
  "style",
- "url",
  "webapi_bindings",
+ "webapi_window",
  "webgl",
  "xhr_transport",
 ]
@@ -5331,6 +5331,21 @@ name = "webapi_bindings"
 version = "0.0.1"
 dependencies = [
  "javascript",
+ "url",
+]
+
+[[package]]
+name = "webapi_window"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "getrandom 0.4.3",
+ "interaction",
+ "javascript",
+ "style",
+ "url",
+ "webapi_bindings",
 ]
 
 [[package]]

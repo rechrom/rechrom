@@ -1,0 +1,56 @@
+//! WebAPI Window area (Blink core/frame): the native members of one
+//! LocalDOMWindow that the facade's Window bindings dispatch to
+//! (crates/webapi/README.md). Phase R moved them here from
+//! crates/webapi/webapi/src/window_bindings.rs and
+//! dom_bindings/viewport_scroll.rs on the existing host-call glue.
+//!
+//! - `location`: Location attributes, Location::SetLocation and History's
+//!   same-origin URL update.
+//! - `navigator`: Navigator, its empty plugin arrays, Screen.
+//! - `viewport`: inner/outer size, devicePixelRatio, media preferences and
+//!   matchMedia.
+//! - `viewport_scroll`: CSSOM View's Window scroll conversion.
+//! - `timers`: DOMTimer (setTimeout / setInterval).
+//! - `scripted_animation`: ScriptedAnimationController and its
+//!   FrameRequestCallbackCollection (requestAnimationFrame).
+//! - `task_queue`: the Window's host task source.
+//! - `performance`: the Window clock, Performance time origin and Event
+//!   Timing records.
+//! - `doors`: the backward edges to Page (navigation, animation ticks, task
+//!   registration, viewport scrolling).
+//!
+//! It names `webapi_bindings`, value roots and its upstream engines
+//! (`style`, `interaction`), never `webapi` or another `webapi_*` area.
+#![allow(non_snake_case)]
+
+pub mod doors;
+pub mod location;
+pub mod navigator;
+pub mod performance;
+pub mod scripted_animation;
+pub mod task_queue;
+pub mod timers;
+pub mod viewport;
+pub mod viewport_scroll;
+
+/// Host object ids of the Window-owned platform objects (one per Window).
+// cpp: webapi/window_bindings.cc:17-23
+pub mod window_objects {
+    pub const PERFORMANCE: u64 = u64::MAX;
+    pub const LOCATION: u64 = PERFORMANCE - 1;
+    pub const NAVIGATOR: u64 = PERFORMANCE - 2;
+    pub const PERFORMANCE_TIMING: u64 = PERFORMANCE - 3;
+    pub const MIME_TYPES: u64 = PERFORMANCE - 4;
+    pub const PLUGINS: u64 = PERFORMANCE - 5;
+    pub const SCREEN: u64 = PERFORMANCE - 6;
+    /// Every id above, for ownership and unhandled-member checks.
+    pub const ALL: [u64; 7] = [
+        LOCATION,
+        PERFORMANCE,
+        PERFORMANCE_TIMING,
+        NAVIGATOR,
+        MIME_TYPES,
+        PLUGINS,
+        SCREEN,
+    ];
+}
