@@ -1125,7 +1125,7 @@ impl DOMJavaScriptBindings {
                     true,
                     self.callback_context.borrow().clone(),
                     self.callback_context.clone(),
-                    Rc::downgrade(&self.native_abort),
+                    { let weak = Rc::downgrade(&self.native_abort); let weak: std::rc::Weak<dyn std::any::Any> = weak; weak },
                 ))
                     as interaction::dispatch::core::dom::events::event_listener::EventListenerRef,
             )
@@ -2175,7 +2175,7 @@ impl DOMJavaScriptBindings {
                 false,
                 self.callback_context.borrow().clone(),
                 self.callback_context.clone(),
-                Rc::downgrade(&self.native_abort),
+                { let weak = Rc::downgrade(&self.native_abort); let weak: std::rc::Weak<dyn std::any::Any> = weak; weak },
             ));
             if member == "removeEventListener" {
                 target.removeEventListener(kind, Some(listener.as_ref()), capture);
@@ -2200,7 +2200,7 @@ impl DOMJavaScriptBindings {
                     false,
                     self.callback_context.borrow().clone(),
                     self.callback_context.clone(),
-                    Rc::downgrade(&self.native_abort),
+                    { let weak = Rc::downgrade(&self.native_abort); let weak: std::rc::Weak<dyn std::any::Any> = weak; weak },
                 ));
                 match arguments.get(5) {
                     None | Some(HostValue::Undefined(_)) | Some(HostValue::Null(_)) => {}

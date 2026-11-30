@@ -472,7 +472,7 @@ pub fn CreateListenerTarget(
     document: &Rc<RefCell<DOM>>,
     window: Option<NativeEventContext>,
     graph: Weak<dyn ListenerBindingGraph>,
-    registry: &EventHandlerRegistryTargets,
+    registry: &Rc<EventHandlerRegistryTargets>,
 ) -> Rc<EventTarget> {
     let host = Rc::new(ListenerTargetHost {
         context: Rc::new(ListenerContext {
