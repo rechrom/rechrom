@@ -754,7 +754,6 @@ struct PageDomainServices {
     native_event_handler_host: native_event_handler_host::NativeEventHandlerHostState,
     native_file_reader: RefCell<Option<Arc<dyn fileapi::NativeFileReader>>>,
     kill_ring: RefCell<Option<Rc<dyn interaction::editing::core::editing::kill_ring::KillRingPlatform>>>,
-    document_input_queue: std::cell::OnceCell<interaction::frame_aligned_input_queue::FrameAlignedInputQueue>,
     context_menu_widget_geometry: Cell<Option<interaction::event_handling_unit::nonlocated_context_menu_coordinates::NativeContextMenuWidgetGeometry>>,
     frame_owner_loading_client: std::cell::OnceCell<Rc<dyn dom::frame_owner_loading::FrameOwnerLoadingClient>>,
     local_frames: std::cell::OnceCell<Rc<local_frame::LocalFrameDomain>>,
@@ -2052,7 +2051,6 @@ impl PageState {
                     native_event_handler_host: Default::default(),
                     native_file_reader: RefCell::new(None),
                     kill_ring: RefCell::new(None),
-                    document_input_queue: Default::default(),
                     context_menu_widget_geometry: Cell::new(None),
                     frame_owner_loading_client: Default::default(),
                     local_frames: Default::default(),
@@ -2116,6 +2114,16 @@ impl PageState {
                     page_focused: Cell::new(true),
                 })
             });
+        // The first Document's EventHandlingUnit constructs the widget's
+        // MainThreadEventQueue over the embedding's input clock
+        // (WidgetBase::InitializeCompositing, widget_base.cc:264-269); a
+        // committed replacement Document keeps that widget's queue.
+        let interaction_engine = match previous {
+            Some(previous) => {
+                interaction::InteractionEngine::ForNextDocument(&previous.interaction_engine)
+            }
+            None => interaction::InteractionEngine::ForWidget(domain.compositor_executor.clone()),
+        };
         let state = Rc::new(Self {
             domain,
             validation_message: Default::default(),
@@ -2124,7 +2132,7 @@ impl PageState {
             popup_tasks: Default::default(),
             pending_form_submissions: Default::default(),
             popup_interaction: Default::default(),
-            interaction_engine: Default::default(),
+            interaction_engine,
             document,
             style_engine: RefCell::new(style_engine),
             style_font_metrics,
@@ -5041,9 +5049,7 @@ impl Page {
         state.InstallDocumentLoaderOwners(loader_engine.DocumentOwners());
         let (interaction, form_controller) =
             opening::InstallRootDocumentInteraction(&state, &scripts);
-        let begin_frame =
-            begin_frame::PageBeginFrame::WithInputClock(state.compositor_executor.clone());
-        let _ = state.document_input_queue.set(begin_frame.InputQueue());
+        let begin_frame = begin_frame::PageBeginFrame::default();
         Self {
             previous_document_frame_sequence: 0,
             form_controller,
@@ -5442,8 +5448,7 @@ impl Page {
         // from the event's callback (DidHandleInputEventSentToMain,
         // widget_input_handler_manager.cc:1171-1230).
         let acks = compositor_task_runner.clone();
-        self.begin_frame
-            .InputQueue()
+        self.MainThreadEventQueue()
             .SetDidHandleInputEventSentToMain(Arc::new(move |ack| {
                 PostMainThreadEventAck(&acks, ack)
             }));
@@ -6148,7 +6153,7 @@ impl Page {
                 .unwrap()
                 .TakeChildUnbufferedInputRequest()
         {
-            self.begin_frame.RequestUnbufferedInputEvents();
+            self.MainThreadEventQueue().RequestUnbufferedInputEvents();
         }
         Ok(())
     }
@@ -6260,10 +6265,10 @@ impl Page {
                 .unwrap()
                 .TakeChildUnbufferedInputRequest()
         {
-            self.begin_frame.RequestUnbufferedInputEvents();
+            self.MainThreadEventQueue().RequestUnbufferedInputEvents();
         }
         if packet.is_none() {
-            self.begin_frame.DidDispatchImmediateInput(input);
+            self.MainThreadEventQueue().DidDispatchImmediateInput(input);
         }
         let dom_done = dispatch_profile.map(|start| start.elapsed());
 

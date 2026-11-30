@@ -14,14 +14,15 @@ pub(super) fn ResetRootDocumentInputForCommit(state: &Rc<PageState>) {
     // Commit owns the document-token transition. Cancel the old detection
     // and ACK/timer state on the same source queue; a provisional request
     // must leave the current document's active gesture intact.
-    let input_generation = state
-        .document_input_queue
-        .get()
-        .map(|inputs| inputs.ResetGestureDetectionForDocumentCommit());
+    let generation = state
+        .interaction_engine
+        .EventHandling()
+        .MainThreadEventQueue()
+        .ResetGestureDetectionForDocumentCommit();
     // Posted behind every earlier compositor-thread task of the old
     // document; the input router stamps the gestures it forwards with the
     // old generation, which the replacement document discards.
-    if let Some(generation) = input_generation.filter(|_| state.external_presentation.get()) {
+    if state.external_presentation.get() {
         state.PostCompositorTask(super::CompositorThreadTask::DocumentDetached { generation });
     }
 }

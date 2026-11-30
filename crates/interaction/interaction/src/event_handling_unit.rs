@@ -275,9 +275,43 @@ pub struct EventHandlingUnit {
     /// The Page's DragController and AutoscrollController, constructed once
     /// with the Page (page.cc Page::Page).
     page: Rc<PageInputControllers>,
+    /// The widget's MainThreadEventQueue: WidgetInputHandlerManager's
+    /// `input_event_queue_` (widget_input_handler_manager.cc:307-312),
+    /// constructed once with the widget's input handling.
+    main_thread_event_queue: frame_aligned_input_queue::FrameAlignedInputQueue,
 }
 
 impl EventHandlingUnit {
+    /// WidgetBase::InitializeCompositing creates the widget's
+    /// WidgetInputHandlerManager (widget_base.cc:264-269), which constructs
+    /// its MainThreadEventQueue over the embedding's input clock.
+    pub fn new(input_clock: std::sync::Arc<dyn host_event_clock::HostInputClock>) -> Self {
+        Self {
+            frames: Default::default(),
+            page: Default::default(),
+            main_thread_event_queue: frame_aligned_input_queue::FrameAlignedInputQueue::new(
+                input_clock,
+            ),
+        }
+    }
+
+    /// A Document committed into the same widget: the widget keeps its
+    /// MainThreadEventQueue (the commit advances its document generation,
+    /// `ResetGestureDetectionForDocumentCommit`).
+    pub fn ForWidgetOf(previous: &EventHandlingUnit) -> Self {
+        Self {
+            frames: Default::default(),
+            page: Default::default(),
+            main_thread_event_queue: previous.main_thread_event_queue.clone(),
+        }
+    }
+
+    /// The widget's MainThreadEventQueue (WidgetInputHandlerManager::
+    /// input_event_queue_); host input is admitted and dispatched through it.
+    pub fn MainThreadEventQueue(&self) -> &frame_aligned_input_queue::FrameAlignedInputQueue {
+        &self.main_thread_event_queue
+    }
+
     /// LocalFrame::Init: the frame's EventHandler owners join the unit, and
     /// the frame's GetPage() is this unit's Page.
     pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, handling: Rc<FrameEventHandling>) {

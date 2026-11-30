@@ -233,6 +233,14 @@ impl Default for FrameAlignedInputQueue {
 }
 
 impl FrameAlignedInputQueue {
+    /// The widget's MainThreadEventQueue over the embedding's input clock,
+    /// constructed once with its WidgetInputHandlerManager
+    /// (widget_input_handler_manager.cc:284-312, `input_event_queue_`).
+    pub fn new(clock: Arc<dyn crate::host::host_event_clock::HostInputClock>) -> Self {
+        let queue = Self::default();
+        queue.SetClock(clock);
+        queue
+    }
     pub fn SetClock(&self, clock: Arc<dyn crate::host::host_event_clock::HostInputClock>) {
         assert!(self.IsEmpty(), "bind the input clock before admission");
         *self.ports.clock.lock().unwrap() = clock;
@@ -245,7 +253,7 @@ impl FrameAlignedInputQueue {
     }
     // main_thread_event_queue.cc:957-959,861-880. This policy is retained
     // on the same queue that performs admission and coalescing.
-    pub fn SetNeedsLowLatency(&mut self, value: bool) {
+    pub fn SetNeedsLowLatency(&self, value: bool) {
         self.queue.SetNeedsLowLatency(value);
     }
 
@@ -474,7 +482,7 @@ impl FrameAlignedInputQueue {
         }
     }
 
-    pub fn Push(&mut self, input: InputEvent, queued_at: Instant, samples: usize) {
+    pub fn Push(&self, input: InputEvent, queued_at: Instant, samples: usize) {
         assert!(
             Self::IsQueueInput(&input),
             "host-only inputs use their explicit ingress"
@@ -490,7 +498,7 @@ impl FrameAlignedInputQueue {
         self.PushPacket(input, packet, queued_at, samples);
     }
     pub fn PushPacket(
-        &mut self,
+        &self,
         input: InputEvent,
         packet: OwnedInputPacket,
         queued_at: Instant,
@@ -499,7 +507,7 @@ impl FrameAlignedInputQueue {
         self.PushPacketWithGestureDispatch(input, packet, queued_at, samples, None);
     }
     pub fn PushBrowserGesturePacket(
-        &mut self,
+        &self,
         input: InputEvent,
         packet: OwnedInputPacket,
         queued_at: Instant,
@@ -510,7 +518,7 @@ impl FrameAlignedInputQueue {
         self.PushPacketWithGestureDispatch(input, packet, queued_at, samples, Some(dispatch_id));
     }
     fn PushPacketWithGestureDispatch(
-        &mut self,
+        &self,
         mut input: InputEvent,
         mut packet: OwnedInputPacket,
         queued_at: Instant,

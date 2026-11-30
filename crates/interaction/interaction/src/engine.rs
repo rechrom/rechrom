@@ -121,6 +121,35 @@ impl InteractionEngine {
         Self::default()
     }
 
+    /// The engine of a widget's first Document: its EventHandlingUnit
+    /// constructs the widget's MainThreadEventQueue over `input_clock`.
+    pub fn ForWidget(
+        input_clock: std::sync::Arc<dyn crate::host_event_clock::HostInputClock>,
+    ) -> Self {
+        Self::WithEventHandling(crate::event_handling_unit::EventHandlingUnit::new(input_clock))
+    }
+
+    /// The engine of a Document committed into the widget `previous` served:
+    /// the widget's MainThreadEventQueue carries over.
+    pub fn ForNextDocument(previous: &InteractionEngine) -> Self {
+        Self::WithEventHandling(crate::event_handling_unit::EventHandlingUnit::ForWidgetOf(
+            &previous.event_handling,
+        ))
+    }
+
+    fn WithEventHandling(event_handling: crate::event_handling_unit::EventHandlingUnit) -> Self {
+        Self {
+            frames: Default::default(),
+            output: Default::default(),
+            event_handling,
+            event_dispatch: Default::default(),
+            hit_testing: Default::default(),
+            focus: Default::default(),
+            editing: Default::default(),
+            scrolling: Default::default(),
+        }
+    }
+
     /// ◆ EventDispatchUnit: each frame's event dispatch owners.
     pub fn EventDispatch(&self) -> &crate::event_dispatch_unit::EventDispatchUnit {
         &self.event_dispatch

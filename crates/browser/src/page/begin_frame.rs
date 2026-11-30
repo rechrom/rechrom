@@ -8,33 +8,20 @@ use std::time::Instant;
 #[derive(Default)]
 pub(super) struct PageBeginFrame {
     pub(super) source: Option<Arc<dyn BeginFrameSource>>,
-    inputs: FrameAlignedInputQueue,
     dispatched: Vec<DispatchedFrameInput>,
     requested: bool,
     executing: bool,
     last_frame: Option<(u64, u64)>,
 }
-impl PageBeginFrame {
-    pub(super) fn InputQueue(&self) -> FrameAlignedInputQueue {
-        self.inputs.clone()
-    }
-    pub(super) fn DidDispatchImmediateInput(&self, input: &InputEvent) {
-        self.inputs.DidDispatchImmediateInput(input);
-    }
-    pub(super) fn RequestUnbufferedInputEvents(&self) {
-        self.inputs.RequestUnbufferedInputEvents();
-    }
-    pub(super) fn WithInputClock(
-        clock: Arc<dyn interaction::host_event_clock::HostInputClock>,
-    ) -> Self {
-        let state = Self::default();
-        state.inputs.SetClock(clock);
-        state
-    }
-}
 impl Page {
+    /// The widget's MainThreadEventQueue: WidgetInputHandlerManager's
+    /// `input_event_queue_` (widget_input_handler_manager.cc:307-312), owned
+    /// by the EventHandlingUnit; the Page only routes its inputs through it.
+    pub(super) fn MainThreadEventQueue(&self) -> &FrameAlignedInputQueue {
+        self.state.interaction_engine.EventHandling().MainThreadEventQueue()
+    }
     pub fn InputDocumentGeneration(&self) -> u64 {
-        self.begin_frame.inputs.InputDocumentGeneration()
+        self.MainThreadEventQueue().InputDocumentGeneration()
     }
     pub fn DiscardWheelForDetachedDocument(
         &mut self,
@@ -49,16 +36,15 @@ impl Page {
         Ok(())
     }
     pub fn GestureTouchActionFilterHandle(&self) -> interaction::input::ui::events::gesture_detection::filtered_gesture_provider::GestureTouchActionFilterHandle{
-        self.begin_frame.inputs.TouchActionFilterHandle()
+        self.MainThreadEventQueue().TouchActionFilterHandle()
     }
     pub(super) fn NextGestureDeadline(&self, now: Instant) -> Option<Instant> {
-        self.begin_frame
-            .inputs
+        self.MainThreadEventQueue()
             .NextGestureDeadlineDelay()
             .and_then(|delay| now.checked_add(delay))
     }
     pub(super) fn RunGestureTimeouts(&mut self) -> io::Result<()> {
-        let inputs = self.begin_frame.inputs.clone();
+        let inputs = self.MainThreadEventQueue().clone();
         inputs.RunGestureTimeouts();
         self.DispatchGeneratedGestures(&inputs)
     }
@@ -168,10 +154,9 @@ impl Page {
         samples: usize,
         browser_gesture_dispatch_id: Option<u64>,
     ) -> io::Result<()> {
-        self.begin_frame
-            .inputs
+        self.MainThreadEventQueue()
             .SetWidgetScale(self.state.constraints.borrow().layout_zoom_factor as f32);
-        self.begin_frame.inputs.SetHasPointerRawUpdateEventHandlers(
+        self.MainThreadEventQueue().SetHasPointerRawUpdateEventHandlers(
             self.scripts
                 .as_ref()
                 .is_some_and(|scripts| scripts.HasPointerRawUpdateEventHandlers()),
@@ -198,20 +183,18 @@ impl Page {
         }
         if let Some(packet) = packet {
             if let Some(id) = browser_gesture_dispatch_id {
-                self.begin_frame
-                    .inputs
+                self.MainThreadEventQueue()
                     .PushBrowserGesturePacket(input, packet, queued_at, samples, id);
             } else {
-                self.begin_frame
-                    .inputs
+                self.MainThreadEventQueue()
                     .PushPacket(input, packet, queued_at, samples);
             }
         } else {
-            self.begin_frame.inputs.Push(input, queued_at, samples);
+            self.MainThreadEventQueue().Push(input, queued_at, samples);
         }
         if self.begin_frame.source.is_none() {
             self.FlushFrameInputs()
-        } else if self.begin_frame.inputs.NeedsDispatchTask() {
+        } else if self.MainThreadEventQueue().NeedsDispatchTask() {
             self.FlushFrameInputsWith(false)
         } else {
             self.RequestBeginFrameIfNeeded();
@@ -219,13 +202,13 @@ impl Page {
         }
     }
     pub fn HasPendingFrameInput(&self) -> bool {
-        !self.begin_frame.inputs.IsEmpty()
+        !self.MainThreadEventQueue().IsEmpty()
     }
     pub fn HasPendingAnimationFrameRequest(&self) -> bool {
         self.state.animation_begin_frame_requested.get()
     }
     pub fn HasPendingWheelFrameInput(&self) -> bool {
-        self.begin_frame.inputs.HasWheel()
+        self.MainThreadEventQueue().HasWheel()
     }
     pub fn TakeDispatchedFrameInputs(&mut self) -> Vec<DispatchedFrameInput> {
         std::mem::take(&mut self.begin_frame.dispatched)
@@ -254,7 +237,7 @@ impl Page {
             && self.state.SynchronousPresenterNeedsBeginFrames();
         let demand = compositor_demand
             || (self.IsRenderingReady()
-                && (self.begin_frame.inputs.NeedsBeginFrame()
+                && (self.MainThreadEventQueue().NeedsBeginFrame()
                     || self.state.dirty.get()
                     || self.hover_state_dirty
                     || (self.scripts.is_some()
@@ -539,7 +522,7 @@ impl Page {
         trace.set("sequence", args.sequence_number as f64);
         if self.begin_frame.last_frame != Some((args.source_id, args.sequence_number))
             || self.begin_frame.executing
-            || !self.begin_frame.inputs.HasWheel()
+            || !self.MainThreadEventQueue().HasWheel()
         {
             return Ok(false);
         }
@@ -639,7 +622,7 @@ impl Page {
         // Clone only the queue owner so its client callback can synchronously
         // borrow Page. The translated queue retains the dispatch snapshot and
         // acknowledgement lifetime; no second host queue is materialized.
-        let inputs = self.begin_frame.inputs.clone();
+        let inputs = self.MainThreadEventQueue().clone();
         let dispatch =
             |entry: interaction::frame_aligned_input_queue::QueuedFrameInput,
              packet: interaction::frame_aligned_input_queue::BorrowedInputPacket<'_>| {
