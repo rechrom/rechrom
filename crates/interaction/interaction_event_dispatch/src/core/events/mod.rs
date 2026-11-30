@@ -46,6 +46,10 @@ pub mod font_face_set_load_event;
 
 pub mod page_transition_event;
 
+pub mod progress_event;
+
+pub mod media_query_list_event;
+
 pub mod simulated_event_util;
 
 pub mod hash_change_event;
