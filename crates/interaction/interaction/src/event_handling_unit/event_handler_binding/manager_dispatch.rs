@@ -132,6 +132,9 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn GestureFrame(&self) -> Rc<dyn GestureManagerFrame + '_> {
         Rc::new(self.operations.frame.Call(&*self.registry))
     }
+    fn DragTargetFrame(&self) -> Rc<dyn DragTargetFrame + '_> {
+        Rc::new(self.operations.frame.Call(&*self.registry))
+    }
     fn View(&self) -> Option<Rc<dyn LocalFrameView + '_>> {
         let frame = self
             .dispatcher

@@ -94,26 +94,6 @@ pub(crate) fn HandleTouchDrag(
     })?;
     Ok(result)
 }
-pub(crate) fn EndDrag(
-    dispatcher: &EventDispatcher<'_, '_>,
-    owners: &ResidentCursorOwners,
-    geometry: Rc<dyn PagePointerGeometry>,
-    controls: Rc<PagePointerScrollControlOwners>,
-    event: &WebMouseEvent,
-    operation: DragOperation,
-) -> Result<(), PointerInputError> {
-    dispatcher.WithPointerManager(owners, geometry, controls, |_, pointer| {
-        let context = PageMouseDrag { pointer };
-        MouseEventManager::WithState(owners.mouse.clone()).DragSourceEndedAtWithPorts(
-            &context.Ports(),
-            event,
-            operation,
-        );
-        dispatcher.units.event_handling.DragController().DragEnded();
-        Ok(())
-    })?;
-    Ok(())
-}
 struct DragHit<'a> {
     event: &'a WebMouseEvent,
 }
@@ -459,35 +439,13 @@ impl DragSourceContext for PageMouseDrag<'_, '_, '_, '_> {
     }
 }
 
-/// Target-side EventHandler uses the same current dispatch and native hit owner
-/// as the source transaction. Page supplies its retained ScrollManager only for
-/// ClearDragState; no manager or callback is retained in the target state.
-pub(crate) fn TargetDrag(
-    dispatcher: &EventDispatcher<'_, '_>,
-    owners: &ResidentCursorOwners,
-    geometry: Rc<dyn PagePointerGeometry>,
-    controls: Rc<PagePointerScrollControlOwners>,
-    scroll: Option<Rc<interaction_scrolling::core::input::scroll_manager::ScrollManager>>,
-    event: &WebMouseEvent,
-    action: &interaction_default::core::page::drag_controller::DragTargetAction,
-) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, PointerInputError>
-{
-    let (result, _) = dispatcher.WithPointerManager(owners, geometry, controls, |_, pointer| {
-        let source = PageMouseDrag { pointer };
-        let context = PageDragTarget { source, scroll };
-        let handling = &dispatcher.units.event_handling;
-        handling
-            .DragController()
-            .SetExecutionContext(handling.ExecutionContextKey());
-        handling.DragController()
-            .HandleTargetDrag(&context, action, event)
-            .map_err(PointerInputError::SourceLeaf)
-    })?;
-    Ok(result)
-}
-struct PageDragTarget<'a, 'scope, 'listener, 'frame> {
-    source: PageMouseDrag<'a, 'scope, 'listener, 'frame>,
-    scroll: Option<Rc<interaction_scrolling::core::input::scroll_manager::ScrollManager>>,
+/// The frame's drop-target interfaces (`DragTargetFrame`): the Page's
+/// DragController runs a drag target action over the same current dispatch
+/// and native hit owner as the source transaction; the frame's ScrollManager
+/// serves ClearDragState.
+pub(crate) struct PageDragTarget<'a, 'scope, 'listener, 'frame> {
+    pub(crate) source: PageMouseDrag<'a, 'scope, 'listener, 'frame>,
+    pub(crate) scroll: Option<Rc<interaction_scrolling::core::input::scroll_manager::ScrollManager>>,
 }
 impl interaction_default::core::page::drag_controller::DragTargetContext
     for PageDragTarget<'_, '_, '_, '_>

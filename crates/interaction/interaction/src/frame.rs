@@ -1432,8 +1432,6 @@ impl<'a> Interaction<'a> {
         *self.units.event_handling.source_input.frame_view.tap_friendliness_checker.borrow_mut() =
             checker;
     }
-    /// WebFrameWidget::DragSourceEndedAt enters the same retained drag source
-    /// and dispatches dragend with the original DataTransfer identity.
     /// Document animation samples the canonical AutoscrollController with
     /// fresh listener/selection ports on every rendering opportunity.
     pub fn AnimateSelectionAutoscroll(
@@ -1482,59 +1480,6 @@ impl<'a> Interaction<'a> {
     }
     pub fn DragCaretSelection(&self) -> Option<layout::editing::DOMSelection> {
         crate::event_handling_unit::frame_interfaces::mouse_drag::CurrentDragCaret(&self.units.event_handling.DragController())
-    }
-    pub fn HandleTargetDrag(
-        &self,
-        document: &InteractionDocument,
-        event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
-        action: &interaction_default::core::page::drag_controller::DragTargetAction,
-    ) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, String> {
-        let _emit_state = self.ExitGuard();
-        let binding = self
-            .units.event_handling.pointer_binding
-            .borrow()
-            .clone()
-            .ok_or("drag target missing native geometry")?;
-        binding
-            .geometry
-            .PrepareLifecycleExceptPaint()
-            .map_err(|e| format!("{e:?}"))?;
-        let scroll = self
-            .units.scrolling.native_scroll
-            .borrow()
-            .as_ref()
-            .map(|scroll| scroll.ScrollManager());
-        crate::event_handling_unit::frame_interfaces::mouse_drag::TargetDrag(
-            &self.Dispatcher(document, None),
-            &self.units.event_handling.source_input,
-            binding.geometry,
-            binding.controls,
-            scroll,
-            event,
-            action,
-        )
-        .map_err(|error| error.to_string())
-    }
-    pub fn DragSourceEndedAt(
-        &self,
-        document: &InteractionDocument,
-        event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
-        operation: interaction_event_dispatch::core::clipboard::data_transfer::DragOperation,
-    ) {
-        let _emit_state = self.ExitGuard();
-        let Some(binding) = self.units.event_handling.pointer_binding.borrow().clone() else {
-            return;
-        };
-        if let Err(error) = crate::event_handling_unit::frame_interfaces::mouse_drag::EndDrag(
-            &self.Dispatcher(document, None),
-            &self.units.event_handling.source_input,
-            binding.geometry,
-            binding.controls,
-            event,
-            operation,
-        ) {
-            *self.units.event_handling.pointer_input_error.borrow_mut() = Some(error);
-        }
     }
     pub fn SetPopoverOpen(
         &self,

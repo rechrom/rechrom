@@ -288,6 +288,18 @@ pub trait MouseEventManagerFrame {
     fn WithDefaultPorts<'h>(&self, run: &mut dyn FnMut(&dyn MouseDefaultFramePorts<'h>));
 }
 
+/// The frame's drop-target interfaces the Page's DragController runs a drag
+/// target action over (drag_controller.cc DragEnteredOrUpdated, DragExited,
+/// PerformDrop: the frame's EventHandler drag state, Document, editing and
+/// file-input owners), lent by the input's turn for one call
+/// ([`LocalFrameEventDispatch::DragTargetFrame`]).
+pub trait DragTargetFrame {
+    fn WithDragTarget(
+        &self,
+        run: &mut dyn FnMut(&dyn interaction_default::core::page::drag_controller::DragTargetContext),
+    );
+}
+
 /// MouseEventManager's frame_->View() and frame_->GetPage() leaves
 /// (mouse_event_manager.cc:388-429,648-650,699-707,811-815,1234-1239,
 /// 1260-1261) over the frame's LocalFrameView and Page
@@ -1058,15 +1070,14 @@ impl FrameMouseEventManager {
         });
         result
     }
-    // Source: mouse_event_manager.cc MouseEventManager::DragSourceEndedAt (with DragController::
-    // DragEnded of the frame's Page).
+    // Source: mouse_event_manager.cc:1184-1198 MouseEventManager::DragSourceEndedAt.
+    // The Page's DragController::DragEnded is the widget's
+    // (web_frame_widget_impl.cc:782-791, `web_frame_widget_impl::DragSourceEndedAt`).
     pub fn DragSourceEndedAt<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, operation: DragOperation) {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let frame = dispatcher.MouseFrame();
         let manager = self.Manager();
         frame.WithDragPorts(&mut |ports| manager.DragSourceEndedAtWithPorts(ports, event, operation));
-        // frame_->GetPage()->GetDragController().DragEnded().
-        dispatcher.GetPage().GetDragController().DragEnded();
     }
     // Source: mouse_event_manager.cc:135-157
     pub fn Clear<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {

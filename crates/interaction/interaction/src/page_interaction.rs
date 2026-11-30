@@ -236,6 +236,62 @@ impl<'listener> Interaction<'listener> {
         let listeners = self.stages.listeners.borrow().clone();
         crate::event_handling_unit::event_handler_binding::RunPageEventHandlerTimer(source, listeners, task)
     }
+    fn WidgetSource(
+        &self,
+        document: &InteractionDocument,
+    ) -> Result<Rc<PageEventHandlerSource>, InteractionError> {
+        let source = self.source.borrow().clone().ok_or_else(|| {
+            InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
+        })?;
+        if !Rc::ptr_eq(document, &source.document) {
+            return Err(InteractionError::DetachedFrame);
+        }
+        Ok(source)
+    }
+    /// WebFrameWidgetImpl's DragTargetDragEnter / DragOver / DragLeave /
+    /// Drop (web_frame_widget_impl.cc:650-750): the Page's DragController
+    /// over the local root, through one turn.
+    pub fn HandleTargetDrag(
+        &self,
+        document: &InteractionDocument,
+        event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
+        action: &interaction_default::core::page::drag_controller::DragTargetAction,
+    ) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, InteractionError>
+    {
+        let source = self.WidgetSource(document)?;
+        let binding = self.stages.units.event_handling.pointer_binding.borrow().clone();
+        if let Some(binding) = binding {
+            binding
+                .geometry
+                .PrepareLifecycleExceptPaint()
+                .map_err(|error| InteractionError::SourceInput(format!("{error:?}")))?;
+        }
+        crate::event_handling_unit::event_handler_binding::RunPageDragTarget(
+            source,
+            self.stages.listeners.borrow().clone(),
+            self.stages.ScriptInvocation(),
+            event,
+            action,
+        )
+    }
+    /// WebFrameWidgetImpl::DragSourceEndedAt (web_frame_widget_impl.cc:
+    /// 752-791): the local root's EventHandler routes the completion to the
+    /// drag's frame, then the Page's DragController ends the drag.
+    pub fn DragSourceEndedAt(
+        &self,
+        document: &InteractionDocument,
+        event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
+        operation: interaction_event_dispatch::core::clipboard::data_transfer::DragOperation,
+    ) -> Result<(), InteractionError> {
+        let source = self.WidgetSource(document)?;
+        crate::event_handling_unit::event_handler_binding::RunPageDragSourceEndedAt(
+            source,
+            self.stages.listeners.borrow().clone(),
+            self.stages.ScriptInvocation(),
+            event,
+            operation,
+        )
+    }
 }
 
 impl Interaction<'static> {

@@ -54,7 +54,8 @@ impl Page {
             })?;
         } else {
             self.interaction
-                .DragSourceEndedAt(&self.state.document.Handle(), &event, operation);
+                .DragSourceEndedAt(&self.state.document.Handle(), &event, operation)
+                .map_err(|error| io::Error::other(error.to_string()))?;
         }
         self.UpdateFrameAndStartVisibleDeferredImages()?;
         self.UpdateCursor();
@@ -89,7 +90,7 @@ impl Page {
         } else {
             self.interaction
                 .HandleTargetDrag(&self.state.document.Handle(), &event, &action)
-                .map_err(io::Error::other)?
+                .map_err(|error| io::Error::other(error.to_string()))?
         };
         self.UpdateFrameAndStartVisibleDeferredImages()?;
         self.UpdateCursor();

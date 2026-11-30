@@ -642,3 +642,71 @@ pub(crate) fn RunPageEventHandlerTimer<'scope>(
     binding.handler.RunTimerTask(&*registry, task);
     registry.Finish()
 }
+
+/// One turn for a widget entry that is not an input packet (a drag target
+/// action or the drag source's completion): the frame registry the entry's
+/// EventHandler and DragController calls bind their frames through.
+fn RunWidgetTurn<'scope, T>(
+    source: Rc<PageEventHandlerSource>,
+    listeners: Option<EventListenerDispatcher<'scope>>,
+    script_invocation: Option<
+        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
+    >,
+    run: impl FnOnce(&dyn EventHandlerTurn<'scope>, &Rc<()>) -> T,
+) -> Result<T, InteractionError> {
+    let local_root = source.embedding.FrameDomain().LocalFrameRootIdentity();
+    let registry = Rc::new_cyclic(|self_| BindingRegistry {
+        script_invocation,
+        root: source,
+        listeners,
+        input: None,
+        packet: None,
+        fragments: None,
+        result: Rc::new(Cell::new(Default::default())),
+        key: None,
+        bindings: Default::default(),
+        error: Default::default(),
+        self_: self_.clone(),
+    });
+    let _cleanup = RegistryCleanup(registry.clone());
+    registry.Bind(&local_root)?;
+    let value = run(&*registry, &local_root);
+    registry.Finish()?;
+    Ok(value)
+}
+
+/// WebFrameWidgetImpl's drag target entries (web_frame_widget_impl.cc:
+/// 650-750,1499-1525) through one turn over the local root.
+pub(crate) fn RunPageDragTarget<'scope>(
+    source: Rc<PageEventHandlerSource>,
+    listeners: Option<EventListenerDispatcher<'scope>>,
+    script_invocation: Option<
+        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
+    >,
+    event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
+    action: &interaction_default::core::page::drag_controller::DragTargetAction,
+) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, InteractionError>
+{
+    RunWidgetTurn(source, listeners, script_invocation, |turn, local_root| {
+        crate::core::frame::web_frame_widget_impl::DragTarget(turn, local_root, action, event)
+    })?
+    .map_err(|leaf| InteractionError::SourceInput(format!("DragController {leaf}")))
+}
+
+/// WebFrameWidgetImpl::DragSourceEndedAt (web_frame_widget_impl.cc:752-791)
+/// through one turn over the local root.
+pub(crate) fn RunPageDragSourceEndedAt<'scope>(
+    source: Rc<PageEventHandlerSource>,
+    listeners: Option<EventListenerDispatcher<'scope>>,
+    script_invocation: Option<
+        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
+    >,
+    event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
+    operation: interaction_event_dispatch::core::clipboard::data_transfer::DragOperation,
+) -> Result<(), InteractionError> {
+    RunWidgetTurn(source, listeners, script_invocation, |turn, local_root| {
+        crate::core::frame::web_frame_widget_impl::DragSourceEndedAt(
+            turn, local_root, event, operation,
+        )
+    })
+}

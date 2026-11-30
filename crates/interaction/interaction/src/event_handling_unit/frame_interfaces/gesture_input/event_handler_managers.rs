@@ -362,6 +362,28 @@ impl MouseEventManagerFrame for InputCall<'_, '_> {
     }
 }
 
+impl crate::core::input::event_handler_managers::DragTargetFrame for InputCall<'_, '_> {
+    fn WithDragTarget(
+        &self,
+        run: &mut dyn FnMut(&dyn interaction_default::core::page::drag_controller::DragTargetContext),
+    ) {
+        self.WithPointer((), |_, pointer| {
+            let context = mouse_drag::PageDragTarget {
+                source: mouse_drag::PageMouseDrag { pointer },
+                scroll: Some(self.scroll.clone()),
+            };
+            // The Page's DragController observes this frame's Document while
+            // it runs the drop target (ExecutionContextLifecycleObserver).
+            let handling = &self.dispatcher.units.event_handling;
+            handling
+                .DragController()
+                .SetExecutionContext(handling.ExecutionContextKey());
+            run(&context);
+            Ok(())
+        });
+    }
+}
+
 impl GestureManagerFrame for InputCall<'_, '_> {
     fn WithManagerPorts(&self, run: &mut dyn FnMut(GestureManagerPorts<'_>)) {
         self.WithPointer((), |pointer, ctx| {

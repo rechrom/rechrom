@@ -135,3 +135,45 @@ impl WidgetKeyboardState {
         Ok(context.KeyEvent(&frame, event))
     }
 }
+
+// Source: web_frame_widget_impl.cc:650-750,1499-1525 (DragTargetDragEnter,
+// DragTargetDragOver, DragTargetDragLeave, DragTargetDrop and
+// DragTargetDragEnterOrOver): the widget hands each drag target action to
+// GetPage()->GetDragController() with *local_root_->GetFrame(), whose
+// EventHandler and Document the controller reaches through the frame's
+// drag target interfaces (`LocalFrameEventDispatch::DragTargetFrame`) for
+// this input's turn.
+pub fn DragTarget<'scope>(
+    turn: &dyn crate::core::input::event_handler::EventHandlerTurn<'scope>,
+    local_root: &std::rc::Rc<()>,
+    action: &interaction_default::core::page::drag_controller::DragTargetAction,
+    event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
+) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, &'static str> {
+    let dispatcher = turn.Dispatcher(local_root);
+    let drag = dispatcher.GetPage().GetDragController();
+    let mut result = Ok(Default::default());
+    dispatcher
+        .DragTargetFrame()
+        .WithDragTarget(&mut |frame| result = drag.HandleTargetDrag(frame, action, event));
+    result
+}
+
+// Source: web_frame_widget_impl.cc:752-791 (DragSourceEndedAt and its
+// DragSourceSystemDragEnded runner): the local root's EventHandler routes
+// the completion (event_handler.cc:2477-2493), then the Page's
+// DragController ends the drag.
+pub fn DragSourceEndedAt<'scope>(
+    turn: &dyn crate::core::input::event_handler::EventHandlerTurn<'scope>,
+    local_root: &std::rc::Rc<()>,
+    event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
+    operation: interaction_event_dispatch::core::clipboard::data_transfer::DragOperation,
+) {
+    turn.Frame(local_root)
+        .Handler()
+        .DragSourceEndedAt(turn, event, operation);
+    // DragSourceSystemDragEnded: GetPage()->GetDragController().DragEnded().
+    turn.Dispatcher(local_root)
+        .GetPage()
+        .GetDragController()
+        .DragEnded();
+}

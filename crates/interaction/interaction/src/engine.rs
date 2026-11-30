@@ -307,12 +307,10 @@ impl InteractionEngine {
                     .map(|operation| {
                         result.set(Some(operation));
                         InteractionResult::default()
-                    })
-                    .map_err(InteractionError::SourceInput),
-                InteractionMutation::DragSourceEnded { event, operation } => {
-                    engine.DragSourceEndedAt(document, event, operation);
-                    Ok(InteractionResult::default())
-                }
+                    }),
+                InteractionMutation::DragSourceEnded { event, operation } => engine
+                    .DragSourceEndedAt(document, event, operation)
+                    .map(|()| InteractionResult::default()),
             });
         });
         // A host that cannot enter the frame's realm (its Window went away

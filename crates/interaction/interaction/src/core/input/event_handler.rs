@@ -993,6 +993,10 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// The frame's interfaces GestureManager is constructed over for this
     /// call (gesture_manager.cc:62-77).
     fn GestureFrame(&self) -> Rc<dyn super::event_handler_managers::GestureManagerFrame + '_>;
+    /// The frame's drop-target interfaces DragController runs a drag target
+    /// action over for this call (drag_controller.cc DragEnteredOrUpdated,
+    /// DragExited, PerformDrop with this LocalFrame).
+    fn DragTargetFrame(&self) -> Rc<dyn super::event_handler_managers::DragTargetFrame + '_>;
     /// LocalFrame::View() (local_frame.h): the frame's LocalFrameView, None
     /// while the frame has none.
     fn View(&self) -> Option<Rc<dyn crate::core::frame::local_frame_view::LocalFrameView + '_>>;
