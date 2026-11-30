@@ -65,9 +65,8 @@ fn main() {
         // Wave B2 (`script_event_binding::event_init_events`): plain-valued
         // Event subclasses over the translated Blink Events. Their
         // constructors run through the facade's existing events-area
-        // `__idlConstruct` arm; HashChangeEvent's interface object is still
-        // replaced by the window_webidl.js class until that block is
-        // deleted.
+        // `__idlConstruct` arm; the trusted ProgressEvent / MediaQueryListEvent
+        // come from `CreateProgressEvent` / `CreateMediaQueryListEvent`.
         Binding {
             interface: "ProgressEvent",
             native: &["constructor", "lengthComputable", "loaded", "total"],

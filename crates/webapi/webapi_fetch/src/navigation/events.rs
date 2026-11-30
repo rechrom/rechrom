@@ -9,8 +9,7 @@
 //! world) or Navigation API natives (`from_`), so they bind here, in the
 //! Window's navigation script invocation (Blink's [CallWith=ScriptState]),
 //! next to History and the Navigation API, instead of in the events area.
-//! They replace the `__navigationPopState*`, `__navigationHashChange*`,
-//! `__navigationError*`, `__navigationEntryChange*` and
+//! They replace the `__navigationPopState*`, `__navigationError*`, `__navigationEntryChange*` and
 //! `__navigationCreateEntryChangeEvent` host members once routed.
 //!
 //! Receivers are Event wrappers of the Window's store

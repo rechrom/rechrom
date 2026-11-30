@@ -5,11 +5,11 @@
 //! MediaQueryMatcher::MediaFeaturesChanged queues after Page's viewport /
 //! preference mutations. Blink enqueues them as unique animation-frame
 //! events (Document::EnqueueUniqueAnimationFrameEvent), dispatched before
-//! the next frame's requestAnimationFrame callbacks. Interaction has no
-//! native MediaQueryListEvent: the event is a trusted plain Event of type
-//! `change` (as XMLHttpRequest's progress events are).
+//! the next frame's requestAnimationFrame callbacks, as trusted `change`
+//! MediaQueryListEvents (`webapi_events::script_event_binding::
+//! CreateMediaQueryListEvent`).
 use super::*;
-use interaction::dispatch::core::dom::events::event::{Event, EventTargetRef};
+use interaction::dispatch::core::dom::events::event::EventTargetRef;
 use webapi_bindings::idl::IDLOperation;
 use webapi_window::media_query_list::{DispatchMediaQueryList, MediaQueryList, MediaQueryListStore};
 use webapi_window::viewport::WindowViewport;
@@ -167,8 +167,13 @@ impl AbortBindings {
             if target.GetExecutionContext().is_none() {
                 continue;
             }
-            let event = EventRef::new(Event::CreateWithType("change", clock.as_ref()));
-            event.borrow_mut().BaseEventMut().SetTrusted(true);
+            // MediaQueryMatcher::MediaFeaturesChanged: a trusted
+            // MediaQueryListEvent carrying the list's media and matches.
+            let event = webapi_events::script_event_binding::CreateMediaQueryListEvent(
+                clock.as_ref(),
+                list.Media(),
+                list.Matches(),
+            );
             let current: EventTargetRef = target.clone();
             target.DispatchEventInternalWithTarget(&event, current, Some(&invocation));
         }

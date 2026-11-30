@@ -687,7 +687,16 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   randomUUID is native (`crypto`); getRandomValues stays window_webidl.js
   script on Crypto.prototype (the in-place view fill), with crypto.cc's
   TypeMismatchError / QuotaExceededError checks. The bootstrap btoa /
-  atob and the plain `crypto` object are gone.
+  atob and the plain `crypto` object are gone. ProgressEvent,
+  MediaQueryListEvent, PageTransitionEvent and HashChangeEvent are routed:
+  their generated interface objects construct through the events area,
+  XMLHttpRequest's progress events are trusted ProgressEvents
+  (`CreateProgressEvent` with the request's progress; readystatechange
+  stays a plain Event), MediaQueryList `change` events are trusted
+  MediaQueryListEvents (`CreateMediaQueryListEvent`), and the trusted
+  hashchange event's oldURL / newURL are the generated getters (the
+  window_webidl.js HashChangeEvent class and the `__navigationHashChange*`
+  arms are gone).
 - The facade routes the canvas and WebGL generated bindings (routed in
   phase B): `lib.rs` `DOMBootstrapSource` installs
   `webapi_canvas::bindings::BOOTSTRAP_SOURCE` at dom_webidl.js's

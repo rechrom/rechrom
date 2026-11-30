@@ -374,24 +374,6 @@ impl NavigationState {
                     _ => HostValue::default(),
                 });
             }
-            if member.starts_with("__navigationHashChange") {
-                let native = store.BoundEvent(receiver).ok_or_else(|| {
-                    i.TypeError(
-                        &"Illegal HashChangeEvent invocation"
-                            .encode_utf16()
-                            .collect::<Vec<_>>(),
-                    )
-                })?;
-                let typed = native.Typed::<interaction::dispatch::core::events::hash_change_event::HashChangeEvent>().ok_or_else(|| {
-                    i.TypeError(&"Illegal HashChangeEvent invocation".encode_utf16().collect::<Vec<_>>())
-                })?;
-                let event = typed.borrow();
-                return Ok(match member {
-                    "__navigationHashChangeOldURL" => HostValue::String(event.oldURL().into()),
-                    "__navigationHashChangeNewURL" => HostValue::String(event.newURL().into()),
-                    _ => HostValue::default(),
-                });
-            }
             if member == "__navigationEntryChangeFrom" || member == "__navigationEntryChangeType" {
                 let native = store.BoundEvent(receiver)
                     .expect("native currententrychange event");

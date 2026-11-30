@@ -30,14 +30,12 @@ pub(in crate::dom_bindings) struct XMLHttpRequestScript {
 
 impl XMLHttpRequestEventDispatcher for AbortInvocation<'_, '_> {
     /// EventTarget::DispatchEvent of a trusted XMLHttpRequest event at
-    /// `target`, with this invocation's listener invoker. ProgressEvent has
-    /// no native owner yet: the progress events are plain Events, as the
-    /// bootstrap request dispatched them.
+    /// `target`, with this invocation's listener invoker.
     fn DispatchEvent(
         &self,
         target: &Rc<EventTarget>,
         event_type: &'static str,
-        _progress: Option<XMLHttpRequestProgress>,
+        progress: Option<XMLHttpRequestProgress>,
     ) {
         let Some(clock) = self.owner.clock.as_ref() else {
             return;
@@ -45,8 +43,25 @@ impl XMLHttpRequestEventDispatcher for AbortInvocation<'_, '_> {
         if target.GetExecutionContext().is_none() {
             return;
         }
-        let event = EventRef::new(Event::CreateWithType(event_type, clock.as_ref()));
-        event.borrow_mut().BaseEventMut().SetTrusted(true);
+        // XMLHttpRequest's progress events are trusted ProgressEvents
+        // (xml_http_request.cc DispatchProgressEvent); readystatechange is a
+        // plain Event.
+        let event = match progress {
+            Some(progress) => {
+                webapi_events::script_event_binding::CreateProgressEvent(
+                    clock.as_ref(),
+                    event_type,
+                    progress.length_computable,
+                    progress.loaded as f64,
+                    progress.total as f64,
+                )
+            }
+            None => {
+                let event = EventRef::new(Event::CreateWithType(event_type, clock.as_ref()));
+                event.borrow_mut().BaseEventMut().SetTrusted(true);
+                event
+            }
+        };
         let current: EventTargetRef = target.clone();
         target.DispatchEventInternalWithTarget(&event, current, Some(self));
     }

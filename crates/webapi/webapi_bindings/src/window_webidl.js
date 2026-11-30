@@ -976,18 +976,6 @@ class PopStateEvent extends Event {
   }
   get hasUAVisualTransition(){return popStateTransitions.has(this)?popStateTransitions.get(this):scrollInvoke(this,'__navigationPopStateHasUAVisualTransition');}
 }
-const hashChangeValues=new WeakMap();
-class HashChangeEvent extends Event {
-  constructor(type,init={}) {
-    if(arguments.length===0)throw new TypeError('HashChangeEvent requires type');
-    init=init==null?{}:Object(init);
-    super(String(type),init);
-    const oldURL=init.oldURL,newURL=init.newURL;
-    hashChangeValues.set(this,[oldURL===undefined?'':String(oldURL),newURL===undefined?'':String(newURL)]);
-  }
-  get oldURL(){return hashChangeValues.has(this)?hashChangeValues.get(this)[0]:scrollInvoke(this,'__navigationHashChangeOldURL');}
-  get newURL(){return hashChangeValues.has(this)?hashChangeValues.get(this)[1]:scrollInvoke(this,'__navigationHashChangeNewURL');}
-}
 class NavigationCurrentEntryChangeEvent extends Event {
   constructor(type,init) {
     if(arguments.length<2)throw new TypeError('NavigationCurrentEntryChangeEvent requires type and eventInit');
@@ -1007,7 +995,7 @@ for(const EventClass of [NavigateEvent,NavigationCurrentEntryChangeEvent]){
   for(const name of ['type','bubbles','cancelable','composed','isTrusted','defaultPrevented','timeStamp'])Object.defineProperty(EventClass.prototype,name,{get(){return scrollInvoke(this,'__navigationEventBase',name);},enumerable:true,configurable:true});
   for(const name of ['preventDefault','stopPropagation','stopImmediatePropagation'])Object.defineProperty(EventClass.prototype,name,{value:function(){scrollInvoke(this,name);},writable:true,enumerable:true,configurable:true});
 }
-for(const C of [NavigationDeferPageSwapController,NavigationCurrentEntryChangeEvent,ErrorEvent,PopStateEvent,HashChangeEvent]){
+for(const C of [NavigationDeferPageSwapController,NavigationCurrentEntryChangeEvent,ErrorEvent,PopStateEvent]){
   __domInstall(C.name,C.prototype);Object.defineProperty(C.prototype,Symbol.toStringTag,{value:C.name,configurable:true});globalThis[C.name]=C;
 }
 Object.defineProperty(globalThis,'navigation',{get(){return scrollInvoke(globalThis,'__navigationWindow');},enumerable:true,configurable:true});
