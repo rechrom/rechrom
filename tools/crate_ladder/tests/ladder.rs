@@ -244,6 +244,7 @@ const ENGINES: &[Engine] = &[
             "interaction_default",
             "interaction_scrolling",
             "interaction_output",
+            "interaction_event_handling",
         ],
         // Hit testing walks the live fragments and PaintLayers (Layout), and
         // reads PrePaint's committed FragmentData / ObjectPaintProperties

@@ -14,7 +14,7 @@ use std::{cell::RefCell, rc::Rc};
 mod caps_lock;
 pub use caps_lock::UpdatePasswordCapsLockIndicator;
 mod editing_keyboard;
-mod keycodes;
+use interaction_event_handling::event_handling_unit::keycodes;
 
 use interaction_focus::core::dom::focus_params::FocusParams;
 use interaction_event_dispatch::core::{

@@ -1054,7 +1054,7 @@ impl<'scope> KeyboardEventManager<'scope> {
     }
 
     // Source: keyboard_event_manager.cc:657-660; .h:65-67 (Internals hook).
-    pub(crate) fn SetCurrentCapsLockState(state: OverrideCapsLockState) {
+    pub fn SetCurrentCapsLockState(state: OverrideCapsLockState) {
         g_override_caps_lock_state.store(state as u8, Ordering::Relaxed);
     }
 

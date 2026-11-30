@@ -381,7 +381,7 @@ pub fn HandleMouseLeave(local_root: &mut impl WidgetLocalFrame, event: &WebMouse
 
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: widget_event_handler.cc:166-177
-pub(crate) fn IsDoubleAltClick(mouse_event: &WebMouseEvent) -> bool {
+pub fn IsDoubleAltClick(mouse_event: &WebMouseEvent) -> bool {
     let is_alt_pressed = mouse_event.GetModifiers() & WebInputEvent::kAltKey != 0;
     if !is_alt_pressed {
         return false;

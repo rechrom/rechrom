@@ -223,3 +223,14 @@ impl CursorSelectionController for SelectionControllerState {
         SelectionControllerState::MouseDownMayStartSelect(self)
     }
 }
+
+/// WebFrameWidgetImpl's handling-input flag is the frame's pointer input
+/// state's `handling_input_event`.
+impl interaction_editing::core::editing::editing_event_dispatch::WidgetInputHandlingFlag for PointerFrameInputState {
+    fn HandlingInputEvent(&self) -> bool {
+        self.handling_input_event.get()
+    }
+    fn SetHandlingInputEvent(&self, handling: bool) {
+        self.handling_input_event.set(handling);
+    }
+}

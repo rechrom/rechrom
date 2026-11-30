@@ -16,4 +16,4 @@ pub mod gesture_targeting;
 
 pub mod event_handler_drag;
 pub mod mouse_drag_layout;
-pub(crate) mod mouse_drag_frame;
+pub mod mouse_drag_frame;

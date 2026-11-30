@@ -53,8 +53,8 @@ use interaction_input::{
 use interaction_scrolling::core::input::scroll_manager::ScrollManager;
 
 /// A drag's mouse event (MouseEventManager::HandleDrag's event).
-pub(crate) struct DragHit<'a> {
-    pub(crate) event: &'a WebMouseEvent,
+pub struct DragHit<'a> {
+    pub event: &'a WebMouseEvent,
 }
 impl MouseDragEvent for DragHit<'_> {
     fn DragEvent(&self) -> &WebMouseEvent {
@@ -66,7 +66,7 @@ impl MouseDragEvent for DragHit<'_> {
 /// EventHandler (hit test, PointerEventManager), dispatcher, LocalFrameView
 /// and Page (DragController, ChromeClient), and the frame EventHandler's
 /// SelectionController state (mouse_event_manager.cc:1256-1263).
-pub(crate) struct FrameMouseDrag<'d, 'scope> {
+pub struct FrameMouseDrag<'d, 'scope> {
     turn: &'d dyn EventHandlerTurn<'scope>,
     frame: &'d Rc<()>,
     dispatcher: &'d dyn LocalFrameEventDispatch<'scope>,
@@ -74,7 +74,7 @@ pub(crate) struct FrameMouseDrag<'d, 'scope> {
     selection: &'d SelectionControllerState,
 }
 impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
-    pub(crate) fn new(
+    pub fn new(
         turn: &'d dyn EventHandlerTurn<'scope>,
         frame: &'d Rc<()>,
         dispatcher: &'d dyn LocalFrameEventDispatch<'scope>,
@@ -88,7 +88,7 @@ impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
             selection,
         }
     }
-    pub(crate) fn Ports(&self) -> MouseDragTransactionPorts<'_, Self> {
+    pub fn Ports(&self) -> MouseDragTransactionPorts<'_, Self> {
         MouseDragTransactionPorts {
             nodes: self,
             dispatch: self,
@@ -362,11 +362,11 @@ impl DragSourceContext for FrameMouseDrag<'_, '_> {
 /// actions: the Page's DragController runs it over the frame's drag
 /// transaction (`source`), EventHandler's drop target state, its
 /// MouseEventManager (the drag events) and ScrollManager (ClearDragState).
-pub(crate) struct FrameDragTarget<'d, 'scope> {
-    pub(crate) source: FrameMouseDrag<'d, 'scope>,
-    pub(crate) mouse: Rc<MouseEventManagerState>,
-    pub(crate) state: Rc<EventHandlerDragState>,
-    pub(crate) scroll: Rc<ScrollManager>,
+pub struct FrameDragTarget<'d, 'scope> {
+    pub source: FrameMouseDrag<'d, 'scope>,
+    pub mouse: Rc<MouseEventManagerState>,
+    pub state: Rc<EventHandlerDragState>,
+    pub scroll: Rc<ScrollManager>,
 }
 impl FrameDragTarget<'_, '_> {
     fn Mouse(&self) -> MouseEventManager {

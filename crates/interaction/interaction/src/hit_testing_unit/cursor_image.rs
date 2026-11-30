@@ -210,17 +210,3 @@ impl source::CursorImage for ContainerImage {
 fn Contains(size: source::Size, point: source::Point) -> bool {
     point.x >= 0 && point.y >= 0 && point.x < size.width && point.y < size.height
 }
-impl source::CursorBitmap for ImmutableImageBitmap {
-    fn Size(&self) -> source::Size {
-        source::Size {
-            width: self.width as i32,
-            height: self.height as i32,
-        }
-    }
-    fn Rgba8(&self) -> &[u8] {
-        self.rgba8.as_slice()
-    }
-    fn RowBytes(&self) -> usize {
-        self.width as usize * 4
-    }
-}

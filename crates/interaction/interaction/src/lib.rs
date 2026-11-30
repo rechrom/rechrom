@@ -5,7 +5,9 @@
 
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
-pub mod core;
+/// Blink core/input, core/frame and core/events input conversion
+/// (crate `interaction_event_handling`).
+pub use interaction_event_handling::core;
 pub mod default_actions_unit;
 pub mod editing_unit;
 pub mod engine;

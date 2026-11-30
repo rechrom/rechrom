@@ -114,6 +114,7 @@ members = [
     "crates/interaction/interaction_hit_testing",
     "crates/interaction/interaction_scrolling",
     "crates/interaction/interaction_output",
+    "crates/interaction/interaction_event_handling",
     "crates/interaction/interaction",
     "crates/animation",
     "crates/page_mutation",

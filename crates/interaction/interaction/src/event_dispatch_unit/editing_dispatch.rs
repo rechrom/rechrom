@@ -28,18 +28,6 @@ use interaction_event_dispatch::core::{
 use layout::editing::SelectionState;
 
 use super::dispatcher::EventDispatcher;
-use crate::event_handling_unit::source_input_managers::PointerFrameInputState;
-
-/// WebFrameWidgetImpl's handling-input flag is the frame's pointer input
-/// state's `handling_input_event`.
-impl WidgetInputHandlingFlag for PointerFrameInputState {
-    fn HandlingInputEvent(&self) -> bool {
-        self.handling_input_event.get()
-    }
-    fn SetHandlingInputEvent(&self, handling: bool) {
-        self.handling_input_event.set(handling);
-    }
-}
 
 impl EditingEventDispatch for EventDispatcher<'_, '_> {
     fn Document(&self) -> &InteractionDocument {

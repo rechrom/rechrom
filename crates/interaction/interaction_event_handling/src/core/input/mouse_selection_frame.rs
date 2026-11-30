@@ -123,7 +123,7 @@ impl SelectionControllerServices for FrameSelectionServices<'_, '_> {
 
 /// Runs `run` on the frame's SelectionController owner for one member
 /// call; its failures fail the input at its end.
-pub(crate) fn WithMouseSelection<'scope, T>(
+pub fn WithMouseSelection<'scope, T>(
     turn: &dyn EventHandlerTurn<'scope>,
     frame: &Rc<()>,
     dispatcher: &dyn LocalFrameEventDispatch<'scope>,
@@ -164,7 +164,7 @@ pub(crate) fn WithMouseSelection<'scope, T>(
 /// transaction published the selection's DOM endpoints (Rechrom keeps a
 /// text control's selection as UTF-16 offsets on the control), so the
 /// final mouse event reaches caret/selection Paint.
-pub(crate) fn ActivateFocusedTextControlSelection(dispatcher: &dyn LocalFrameEventDispatch<'_>) {
+pub fn ActivateFocusedTextControlSelection(dispatcher: &dyn LocalFrameEventDispatch<'_>) {
     let focused = dispatcher
         .GetDocumentFocus()
         .InteractionState()
@@ -175,7 +175,7 @@ pub(crate) fn ActivateFocusedTextControlSelection(dispatcher: &dyn LocalFrameEve
 
 /// AnnotationAgentImpl::IsOverAnnotation (annotation_agent_impl.cc) over
 /// the frame's selection geometry.
-pub(crate) fn AnnotationAtHit<'scope>(
+pub fn AnnotationAtHit<'scope>(
     turn: &dyn EventHandlerTurn<'scope>,
     frame: &Rc<()>,
     dispatcher: &dyn LocalFrameEventDispatch<'scope>,
@@ -190,7 +190,7 @@ pub(crate) fn AnnotationAtHit<'scope>(
 /// (mouse_event_manager.cc:684-939) and the Page AutoscrollController's
 /// selection frame and stop services, over the frame's SelectionController
 /// for one member call.
-pub(crate) struct FrameMouseDefaults<'a, 'scope> {
+pub struct FrameMouseDefaults<'a, 'scope> {
     dispatcher: &'a dyn LocalFrameEventDispatch<'scope>,
     document: Rc<DomEventTargets>,
     page: Rc<dyn LocalFramePage + 'a>,
@@ -202,7 +202,7 @@ pub(crate) struct FrameMouseDefaults<'a, 'scope> {
 
 /// Runs `run` over the frame's mouse default interfaces for one member
 /// call, then restores the focused text control's selection.
-pub(crate) fn WithMouseDefaults<'scope, T>(
+pub fn WithMouseDefaults<'scope, T>(
     turn: &dyn EventHandlerTurn<'scope>,
     frame: &Rc<()>,
     dispatcher: &dyn LocalFrameEventDispatch<'scope>,
@@ -447,7 +447,7 @@ impl SelectionAutoscrollFrame for FrameMouseDefaults<'_, '_> {
 
 /// page->GetAutoscrollController().UpdateDragAndDrop(target's LayoutObject,
 /// event position, timestamp) (event_handler.cc:1395-1397).
-pub(crate) fn UpdateDragAndDropAutoscroll<'scope>(
+pub fn UpdateDragAndDropAutoscroll<'scope>(
     turn: &dyn EventHandlerTurn<'scope>,
     frame: &Rc<()>,
     dispatcher: &dyn LocalFrameEventDispatch<'scope>,
@@ -465,7 +465,7 @@ pub(crate) fn UpdateDragAndDropAutoscroll<'scope>(
 
 /// AutoscrollController::Animate (autoscroll_controller.cc) for the frame
 /// of the autoscrolling LayoutObject, after its lifecycle is up to date.
-pub(crate) fn AnimateAutoscroll<'scope>(
+pub fn AnimateAutoscroll<'scope>(
     turn: &dyn EventHandlerTurn<'scope>,
     frame: &Rc<()>,
     dispatcher: &dyn LocalFrameEventDispatch<'scope>,

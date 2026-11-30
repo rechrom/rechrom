@@ -2482,7 +2482,7 @@ fn Floored(point: PointF) -> PointF {
     )
 }
 // Preserve the native assembly path while the factory owns pointer spelling.
-pub(crate) use interaction_event_dispatch::core::events::pointer_event_factory::PointerTypeName;
+pub use interaction_event_dispatch::core::events::pointer_event_factory::PointerTypeName;
 
 impl MouseEventManagerState {
     // Source: mouse_event_manager.cc:432-435 (the caller asserts the local root).

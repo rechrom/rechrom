@@ -1138,30 +1138,30 @@ impl EventHandler {
     ) -> Rc<dyn EventHandlerFrame<'scope> + 'scope> {
         turn.Frame(&self.frame_identity_)
     }
-    pub(crate) fn SelectionController(&self) -> &FrameSelectionController {
+    pub fn SelectionController(&self) -> &FrameSelectionController {
         &self.selection_controller_
     }
-    pub(crate) fn MouseEventManager(&self) -> &FrameMouseEventManager {
+    pub fn MouseEventManager(&self) -> &FrameMouseEventManager {
         &self.mouse_event_manager_
     }
     fn KeyboardEventManager(&self) -> &FrameKeyboardEventManager {
         &self.keyboard_event_manager_
     }
     /// EventHandler's drop target state (event_handler.h:437-440).
-    pub(crate) fn DragState(&self) -> &Rc<super::event_handler_drag::EventHandlerDragState> {
+    pub fn DragState(&self) -> &Rc<super::event_handler_drag::EventHandlerDragState> {
         &self.drag_state_
     }
     /// EventHandler::GetScrollManager() (scroll_manager_).
-    pub(crate) fn GetScrollManager(&self) -> &Rc<ScrollManager> {
+    pub fn GetScrollManager(&self) -> &Rc<ScrollManager> {
         &self.scroll_manager_
     }
-    pub(crate) fn PointerEventManager(&self) -> &FramePointerEventManager {
+    pub fn PointerEventManager(&self) -> &FramePointerEventManager {
         &self.pointer_event_manager_
     }
-    pub(crate) fn GestureManager(&self) -> &FrameGestureManager {
+    pub fn GestureManager(&self) -> &FrameGestureManager {
         &self.gesture_manager_
     }
-    pub(crate) fn GestureTargeting(&self) -> &FrameGestureTargeting {
+    pub fn GestureTargeting(&self) -> &FrameGestureTargeting {
         &self.gesture_targeting_
     }
     /// The frame's dispatcher bound to this input.

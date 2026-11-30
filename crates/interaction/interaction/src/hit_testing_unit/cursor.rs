@@ -371,7 +371,11 @@ fn SourceCursorValue(cursor: StyleCursor) -> source_cursor::ECursor {
         StyleCursor::kGrabbing => Cursor::kGrabbing,
     }
 }
-impl<T: NativeCursorStyleAccess> source_cursor::CursorComputedStyle for T {
+// One CursorComputedStyle per NativeCursorStyleAccess owner (the core trait
+// is foreign to this crate, so no blanket impl).
+macro_rules! impl_cursor_computed_style {
+    ($($T:ty),* $(,)?) => { $(
+impl source_cursor::CursorComputedStyle for $T {
     fn Cursors(
         &self,
     ) -> Option<Box<dyn Iterator<Item = Box<dyn source_cursor::CursorData + '_>> + '_>> {
@@ -418,6 +422,9 @@ impl<T: NativeCursorStyleAccess> source_cursor::CursorComputedStyle for T {
             .unwrap_or(false)
     }
 }
+    )* };
+}
+impl_cursor_computed_style!(CursorNode, NativeCursorLayer, ResidentCursorScrollbar, NativeCursorArea);
 
 /// The HitTestResult facts SelectCursor reads, over the result's own nodes.
 pub struct ResidentDOMCursorResult {
@@ -866,20 +873,3 @@ pub fn QueryPreparedResidentBlockBounds(
     Ok(gfx::Rect::default())
 }
 
-// Production facade assembly and a future full EventHandler borrow this exact
-// source-state Rc. It is not inferred from pointer capture, hover, or pressed
-// compatibility state.
-impl source_cursor::CursorEventHandlerState
-    for crate::core::input::event_handler::EventHandlerCursorState
-{
-    fn HasCapturingMouseEventsElement(&self) -> bool {
-        crate::core::input::event_handler::EventHandlerCursorState::HasCapturingMouseEventsElement(
-            self,
-        )
-    }
-    fn cursor_accessibility_scale_factor(&self) -> f32 {
-        crate::core::input::event_handler::EventHandlerCursorState::CursorAccessibilityScaleFactor(
-            self,
-        )
-    }
-}

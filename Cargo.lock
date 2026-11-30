@@ -2176,6 +2176,7 @@ dependencies = [
  "interaction_default",
  "interaction_editing",
  "interaction_event_dispatch",
+ "interaction_event_handling",
  "interaction_focus",
  "interaction_hit_testing",
  "interaction_input",
@@ -2242,6 +2243,23 @@ dependencies = [
  "interaction_input",
  "navigation_history",
  "url",
+]
+
+[[package]]
+name = "interaction_event_handling"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "image_resource",
+ "interaction_default",
+ "interaction_editing",
+ "interaction_event_dispatch",
+ "interaction_focus",
+ "interaction_hit_testing",
+ "interaction_input",
+ "interaction_scrolling",
+ "layout",
 ]
 
 [[package]]

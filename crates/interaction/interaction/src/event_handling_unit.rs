@@ -27,14 +27,14 @@ pub mod event_handler_frame;
 pub mod event_handler_services;
 pub(crate) mod file_input_drop;
 pub mod keyboard_event_manager;
-pub mod mouse_autoscroll;
+pub use interaction_event_handling::event_handling_unit::mouse_autoscroll;
 /// The embedding's VisualViewport / widget coordinate values for the
 /// non-located context menu (core `context_menu_coordinates`).
 pub use crate::core::frame::context_menu_coordinates as nonlocated_context_menu_coordinates;
 pub(crate) mod page_chrome_client;
 pub(crate) mod event_handler_operations;
 pub mod input_errors;
-pub mod source_input_managers;
+pub use interaction_event_handling::event_handling_unit::source_input_managers;
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 

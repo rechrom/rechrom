@@ -920,3 +920,38 @@ where
         self.MouseDownMayStartSelect()
     }
 }
+
+// Production facade assembly and a future full EventHandler borrow this exact
+// source-state Rc. It is not inferred from pointer capture, hover, or pressed
+// compatibility state.
+impl CursorEventHandlerState
+    for crate::core::input::event_handler::EventHandlerCursorState
+{
+    fn HasCapturingMouseEventsElement(&self) -> bool {
+        crate::core::input::event_handler::EventHandlerCursorState::HasCapturingMouseEventsElement(
+            self,
+        )
+    }
+    fn cursor_accessibility_scale_factor(&self) -> f32 {
+        crate::core::input::event_handler::EventHandlerCursorState::CursorAccessibilityScaleFactor(
+            self,
+        )
+    }
+}
+
+// The resource's immutable current frame is the cursor bitmap
+// (image.cc:396-430, AsSkBitmapForCurrentFrame).
+impl CursorBitmap for image_resource::ImmutableImageBitmap {
+    fn Size(&self) -> Size {
+        Size {
+            width: self.width as i32,
+            height: self.height as i32,
+        }
+    }
+    fn Rgba8(&self) -> &[u8] {
+        self.rgba8.as_slice()
+    }
+    fn RowBytes(&self) -> usize {
+        self.width as usize * 4
+    }
+}

@@ -983,7 +983,7 @@ impl FrameSelectionController {
         );
     }
     /// The member's retained state (SelectionController's fields).
-    pub(crate) fn State(&self) -> &Rc<SelectionControllerState> {
+    pub fn State(&self) -> &Rc<SelectionControllerState> {
         &self.state_
     }
 }
@@ -1056,11 +1056,11 @@ impl FrameMouseEventManager {
         FrameMouseDrag::new(turn, &self.frame_, dispatcher, &self.selection_)
     }
     /// The member's retained state (MouseEventManager's fields).
-    pub(crate) fn State(&self) -> &Rc<MouseEventManagerState> {
+    pub fn State(&self) -> &Rc<MouseEventManagerState> {
         &self.state_
     }
     /// The frame EventHandler's SelectionController state.
-    pub(crate) fn SelectionState(&self) -> &SelectionControllerState {
+    pub fn SelectionState(&self) -> &SelectionControllerState {
         &self.selection_
     }
     // Source: mouse_event_manager.cc HandleDragDropIfPossible (the gesture
@@ -1431,7 +1431,7 @@ impl FramePointerEventManager {
     /// touch_event_manager_'s state) and the frame's interfaces for this
     /// call (pointer_event_manager.cc:74-92); `rejected` when the frame has
     /// no LocalFrameView.
-    pub(crate) fn WithFrame<'scope, T>(
+    pub fn WithFrame<'scope, T>(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         rejected: T,

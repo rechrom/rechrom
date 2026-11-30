@@ -1,0 +1,20 @@
+[package]
+name = "interaction_event_handling"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+foundation = { path = "../../foundation" }
+dom = { path = "../../dom" }
+# EventHandler's drag image, scroll-corner and fragment queries go through the
+# Layout facade's borrowed views.
+layout = { path = "../../layout/layout" }
+interaction_input = { path = "../interaction_input" }
+interaction_hit_testing = { path = "../interaction_hit_testing" }
+interaction_event_dispatch = { path = "../interaction_event_dispatch" }
+interaction_focus = { path = "../interaction_focus" }
+interaction_editing = { path = "../interaction_editing" }
+interaction_default = { path = "../interaction_default" }
+interaction_scrolling = { path = "../interaction_scrolling" }
+image_resource = { path = "../../image_resource" }
