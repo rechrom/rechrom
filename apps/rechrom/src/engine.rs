@@ -465,6 +465,8 @@ pub(crate) fn create_document(
             .expect("browser scrollbar metrics"),
         scrollbar_mode.as_deref(),
     )?;
+    // The web NativeTheme's overlay bit follows the same preference.
+    browser::UpdateWebNativeThemeScrollbarPartSizes(&mut constraints);
     constraints.available_size = Size { width, height };
     constraints.device_pixel_ratio = scale;
     constraints.prefers_reduced_motion = prefers_reduced_motion;

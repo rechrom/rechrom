@@ -36,6 +36,9 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         ));
         let mut style = style::StyleEngine::new(document);
         style.SetFontMetricsResolver(font_metrics);
+        style.SetMenuListNativeThemeMetrics(
+            crate::style_services::MenuListNativeThemeMetricsFor(&constraints),
+        );
         Box::new(StagingLifecycle {
             style: RefCell::new(style),
             layout: LayoutEngine::new(&crate::CreateLayoutRegistry()),

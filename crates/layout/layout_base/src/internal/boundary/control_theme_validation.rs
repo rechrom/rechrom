@@ -15,7 +15,7 @@ impl std::error::Error for InvalidControlThemeMetrics {}
 // cpp: layoutng/internal/boundary/control_theme_validation.cc:30-36
 #[allow(non_snake_case)]
 pub fn ValidateControlThemeMetrics(metrics: &ControlThemeMetrics) {
-    for size in [metrics.checkbox, metrics.radio] {
+    for size in [metrics.checkbox, metrics.radio, metrics.scrollbar_up_arrow] {
         if let Some(size) = size {
             if size.width < 0 || size.height < 0 {
                 std::panic::panic_any(InvalidControlThemeMetrics);

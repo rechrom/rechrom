@@ -430,6 +430,19 @@ impl SVGImageDecoder {
         let media = ImageMediaData(&container, self.host_constraints_.prefers_reduced_motion);
         document.GetDocumentMut().UpdateSVGUseInstances();
         let mut style_engine = style::StyleEngine::new(&document);
+        // The isolated page shares the host web theme but has an
+        // EmptyChromeClient, whose WindowToViewportScalar returns its input
+        // unchanged (empty_clients.h:204-206).
+        style_engine.SetMenuListNativeThemeMetrics(
+            layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
+                scrollbar_up_arrow_width_dip: self
+                    .host_constraints_
+                    .control_theme
+                    .scrollbar_up_arrow
+                    .map_or(0, |size| size.width),
+                window_to_viewport_scale: 1.0,
+            },
+        );
         style_engine
             .Update(&mut document, &media, &self.user_agent_sheets_)
             .map_err(|error| io::Error::other(error.to_string()))?;

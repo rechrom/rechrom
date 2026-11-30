@@ -75,4 +75,10 @@ impl Default for ScrollbarThemeMetrics {
 pub struct ControlThemeMetrics {
     pub checkbox: Option<IntSize>,
     pub radio: Option<IntSize>,
+    /// WebThemeEngine::GetSize(kPartScrollbarUpArrow) in DIP: the web
+    /// NativeTheme instance's GetPartSize (native_theme_base.cc:87-113),
+    /// read by LayoutThemeDefault::MenuListArrowWidthInDIP
+    /// (layout_theme_default.cc:91-96) for native select popup padding.
+    /// None is the theme reporting no size; Chromium then uses 15.
+    pub scrollbar_up_arrow: Option<IntSize>,
 }

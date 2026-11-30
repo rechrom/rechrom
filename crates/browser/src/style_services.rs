@@ -567,6 +567,24 @@ pub(crate) fn ResolveLayoutStylesWithEngineAndForcedColors(
     );
 }
 
+/// LayoutThemeDefault::ClampedMenuListArrowPaddingSize's platform inputs
+/// (layout_theme_default.cc:91-121): the web theme's scrollbar up-arrow
+/// width and ChromeClientImpl::WindowToViewportScalar, which is
+/// WidgetBase::DIPsToBlinkSpace, i.e. the screen device scale factor
+/// (chrome_client_impl.cc:638-650). A theme without that part size reports
+/// width 0 and MenuListArrowWidthInDIP falls back to 15.
+pub(crate) fn MenuListNativeThemeMetricsFor(
+    constraints: &ConstraintSpace,
+) -> layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
+    layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
+        scrollbar_up_arrow_width_dip: constraints
+            .control_theme
+            .scrollbar_up_arrow
+            .map_or(0, |size| size.width),
+        window_to_viewport_scale: constraints.device_pixel_ratio as f32,
+    }
+}
+
 pub(crate) fn ResolveLayoutStylesWithEngineAndForcedColorsUsingFontMetrics(
     engine: &mut style::StyleEngine,
     owner: &mut DOM,
@@ -585,6 +603,7 @@ pub(crate) fn ResolveLayoutStylesWithEngineAndForcedColorsUsingFontMetrics(
     let sheets = user_agent.ForDocument(owner.GetDocument());
     font_metrics.Update(constraints);
     engine.SetFontMetricsResolver(font_metrics);
+    engine.SetMenuListNativeThemeMetrics(MenuListNativeThemeMetricsFor(constraints));
     let complete = match engine.Update(owner, &environment, sheets) {
         Ok(_) => true,
         Err(style::DocumentStyleError::FontPending) => false,
@@ -611,6 +630,7 @@ pub(crate) fn EnsureComputedStyleForNode(
     let user_agent = UserAgentStyleSheets::new();
     let environment = MediaValuesForLayout(constraints, preferred_color_scheme, forced_colors);
     let sheets = user_agent.ForDocument(owner.GetDocument());
+    engine.SetMenuListNativeThemeMetrics(MenuListNativeThemeMetricsFor(constraints));
     engine
         .EnsureComputedStyle(owner, &environment, sheets, node)
         .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));

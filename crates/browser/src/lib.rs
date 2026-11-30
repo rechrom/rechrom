@@ -183,6 +183,50 @@ pub fn CreateBrowserFontBackendFactory() -> BrowserFontBackendFactory {
     }
 }
 
+/// WebThemeEngine::GetSize(kPartScrollbarUpArrow) for the renderer's web
+/// NativeTheme instance (web_theme_engine_default.cc:191-196, also used by
+/// WebThemeEngineMac). Recompute after the host changes the overlay
+/// preference carried by `scrollbar_theme`.
+///
+/// - macOS: the web instance is NativeThemeAura (native_theme.cc:66-68).
+///   kOverlayScrollbar is enabled there in "device" mode
+///   (native_theme_features.cc:15-26,81-89) and the native-UI instance
+///   copies the OS overlay preference onto it (native_theme.cc:89-104,
+///   600-606), so the button width is 10 + 1 for overlay scrollbars
+///   (native_theme_aura.cc:95-110, overlay_scrollbar_constants.h:13-14) and
+///   NativeThemeBase's 15x14 otherwise (native_theme_base.cc:269-271).
+/// - Windows and Linux: IsFluentScrollbarEnabled() is true
+///   (native_theme_features.cc:68-75), so the web instance is
+///   NativeThemeFluent (native_theme.cc:75-84), whose button is always
+///   kScrollbarThickness x kScrollbarButtonSideLength = 15x18
+///   (native_theme_fluent.cc:75-77, native_theme_fluent.h:35-39).
+pub fn UpdateWebNativeThemeScrollbarPartSizes(space: &mut ConstraintSpace) {
+    #[cfg(target_os = "macos")]
+    let up_arrow = {
+        let overlay = space
+            .scrollbar_theme
+            .as_ref()
+            .is_some_and(|theme| theme.uses_overlay_scrollbars);
+        if overlay {
+            IntSize {
+                width: 10 + 1,
+                height: 14,
+            }
+        } else {
+            IntSize {
+                width: 15,
+                height: 14,
+            }
+        }
+    };
+    #[cfg(not(target_os = "macos"))]
+    let up_arrow = IntSize {
+        width: 15,
+        height: 18,
+    };
+    space.control_theme.scrollbar_up_arrow = Some(up_arrow);
+}
+
 /// Host viewport, system fonts and theme inputs shared by Page and isolated-document layout.
 pub fn CreateBrowserConstraints(width: u32, height: u32) -> ConstraintSpace {
     CreateBrowserConstraintsWithFontBackendFactory(width, height, CreateBrowserFontBackendFactory())
@@ -224,7 +268,9 @@ pub fn CreateBrowserConstraintsWithFontBackendFactory(
             width: 13,
             height: 13,
         }),
+        scrollbar_up_arrow: None,
     };
+    UpdateWebNativeThemeScrollbarPartSizes(&mut space);
     space.viewport = Some(ViewportGeometry {
         size: IntSize {
             width: width.try_into().expect("viewport width exceeds i32"),
