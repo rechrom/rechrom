@@ -29,7 +29,10 @@ impl DOMJavaScriptBindings {
                 Some((id, fetch::ReceiverInterface(store, id)?))
             };
         let declares = |interface: &str, member: &str| {
-            fetch::Interface(interface).is_some_and(|entry| entry.Member(member).is_some())
+            // An anonymous `stringifier;` is installed as toString.
+            fetch::Interface(interface).is_some_and(|entry| {
+                entry.Member(member).is_some() || (member == "toString" && entry.stringifier)
+            })
         };
         let (receiver, interface, operation, member, arguments): (
             HostObjectId,

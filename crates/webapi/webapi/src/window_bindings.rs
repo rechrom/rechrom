@@ -462,6 +462,28 @@ impl WindowJavaScriptBindings {
         )
     }
 
+    /// The Window-owned object a generated getter, setter or operation call
+    /// names as its receiver (`DispatchWindowObject`'s calls).
+    fn DispatchWindowObjectReceiver(&self, call: &HostCall<'_>) -> Option<HostObjectId> {
+        if call.operation != HostOperation::kCall
+            || !matches!(call.member, "__domAttributeGetter" | "__domInvoke")
+        {
+            return None;
+        }
+        let mut value = call.arguments.first()?;
+        while let HostValue::Retained(_, inner) = value {
+            value = inner;
+        }
+        match value {
+            HostValue::Object(object)
+                if webapi_window::bindings::GENERATED_RECEIVERS.contains(&object.id) =>
+            {
+                Some(object.id)
+            }
+            _ => None,
+        }
+    }
+
     pub fn SetLocationNavigator(&mut self, navigator: LocationNavigator) {
         self.location_navigator = Some(navigator);
     }
@@ -1003,7 +1025,13 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         true
     }
     fn ArgumentNamespace(&self, call: &HostCall<'_>) -> Option<JavaScriptHostObjectNamespace> {
-        if call.receiver == 0 && !WINDOW_GLOBAL_NAMES.contains(&call.member) {
+        // A generated member of a Window-owned object answers with the
+        // Window's own objects (navigator.plugins): its result stays in the
+        // global namespace.
+        if call.receiver == 0
+            && !WINDOW_GLOBAL_NAMES.contains(&call.member)
+            && self.DispatchWindowObjectReceiver(call).is_none()
+        {
             if self.IsWindowSupplementCall(call) {
                 self.window_namespace.Upgrade()
             } else {

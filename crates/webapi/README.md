@@ -115,8 +115,12 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   as one host value per member and unions with a dictionary as
   `[is_dictionary, value, members...]` (`WireDictionary`,
   `WireUnionDictionary`); sequence return values cross as host Arrays (a
-  new JavaScript Array per call); sequence and record arguments do not
-  cross yet. An interface-typed value lent with its native owner
+  new JavaScript Array per call); a last sequence argument is iterated and
+  converted by the wrapper (`idlSequence`) and its elements cross as the
+  remaining values, like a variadic argument's; record arguments do not
+  cross yet. A static operation crosses as `__idlStatic` with its
+  interface and name. `IDLException::Script` carries an exception script
+  already threw (a callback's, or a value thrown as is). An interface-typed value lent with its native owner
   (`HostValue::Retained`: a wrapper of another host namespace) converts to
   its wrapper; an implementation that needs the owner (AbortSignal, Event)
   reads the raw value. `webapi_bindings::bootstrap::
@@ -180,6 +184,31 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `webapi::window_bindings::{WindowPerformanceTiming, LocationNavigation}`
   and `webapi::dom_bindings::{ViewportScrollState, ViewportScrollBehavior}`
   re-export the area's types.
+  Wave B1 (routed): `idl/` holds Chromium's location, navigator (+ the
+  NavigatorID / Language / OnLine / Cookies / ConcurrentHardware mixins,
+  core/events navigator_events and modules/plugins navigator_plugins),
+  plugin_array, mime_type_array and screen `.idl` files (each header
+  names what is not bound: Location.ancestorOrigins / reload,
+  Navigator.hardwareConcurrency and the uncopied DeviceMemory /
+  AutomationInformation / UA mixins, Screen.onchange / isExtended).
+  `bindings::Dispatch` maps the Window-owned LOCATION, NAVIGATOR, SCREEN,
+  PLUGINS and MIME_TYPES objects to `LocationBinding` (Location::
+  SetLocation and the component setters of location.cc; the navigation
+  request is returned as `WindowOperation::navigation`),
+  `NavigatorBinding`, `ScreenBinding` and `EmptyPluginArray`. The
+  generated interface objects are installed at the DOM bootstrap's
+  `window` marker; the objects are ordinary platform objects
+  (`UsesOrdinaryProperties`) whose prototypes `window_webidl.js` sets.
+  The facade's `WindowJavaScriptBindings::DispatchWindowObject`
+  recognises a generated getter, setter, operation or `__domHasInterface`
+  brand check whose receiver is one of them; `PrepareInvocation` runs it
+  and hands the navigation to the `LocationNavigator` door after the
+  Window borrow is released. Window itself is the realm global
+  (window.idl is [Global]) and the generator has no [Global] support, so
+  the Window members (timers, requestAnimationFrame, queueMicrotask,
+  matchMedia, the viewport attributes, `location` / `history` /
+  `performance`) stay answered by the realm global host; History,
+  Performance and MediaQueryList keep their bootstrap classes.
 - `webapi_events` (wave R2): the Web IDL side of Blink core/dom/events and
   core/events over the translated Events and EventTargets of
   `interaction::dispatch`. It holds the Event wrapper table and its trace
@@ -247,9 +276,33 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   wrappers retain (`script_value`). It borrows the facade's native
   wrapper store through `wrapper_store::FetchBindingsHost`; the Page's
   AbortSignal timeout task runner and the XHR transport are its `doors`.
-  The facade keeps the `__abort*` / `__navigation*` / `__trustedTypes*`
-  / `__request*` dispatch, the wrapper store, the EventTarget glue and
-  the Navigation ScriptInvocation.
+  The facade keeps the `__navigation*` / `__request*` dispatch, the
+  wrapper store, the EventTarget glue and the Navigation
+  ScriptInvocation.
+  Wave B1 (routed): `idl/` holds Chromium's abort_controller,
+  abort_signal and the trusted_html / trusted_script / trusted_script_url
+  / trusted_type_policy / trusted_type_policy_factory /
+  trusted_type_policy_options `.idl` files (defaultPolicy is carried as
+  nullable, as TrustedTypePolicyFactory::defaultPolicy returns null; the
+  runtime-disabled fromLiteral / createParserOptions and the factory's
+  introspection are not bound). `abort_signal::AbortBinding` and
+  `trusted_types::TrustedTypesBinding` implement the generated traits;
+  `bindings::DispatchAbort` / `DispatchTrustedTypes` select them by the
+  receiver's native `ScriptInterfaceName`. The facade registers the area
+  (`IDLArea::Fetch`), answers its brand checks from the native object and
+  prepares every generated member, constructor (`__idlConstruct`) and
+  static operation (`__idlStatic`) as a continuation with the script
+  invocation (`dom_bindings/fetch_bindings`), since AbortSignal's
+  algorithms dispatch events and policies call author callbacks; on the
+  Window, AbortController construction and the static operations run in
+  the Window's own bindings like the former `__abort*` members. The
+  generated interfaces are installed at the DOM bootstrap's `fetch`
+  marker. Still bootstrap script: AbortSignal.onabort (EventHandler),
+  `trustedTypes` and Document.execCommand's TrustedHTML union test (the
+  remaining `__trustedTypesFactory` / `__trustedTypesIsHTML`), Headers /
+  Request / Response / fetch() (headers.idl needs record and iterable
+  support in the generator), XMLHttpRequest, History and the Navigation
+  API.
 - `webapi_dom` (wave R2): Blink core/dom native implementations, on the
   existing glue (no codegen yet). It holds the Node / CharacterData /
   ProcessingInstruction attribute reads (`node`), the Element (`element`)
