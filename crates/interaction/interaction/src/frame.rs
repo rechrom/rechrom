@@ -581,25 +581,21 @@ impl<'a> Interaction<'a> {
         self.CaptureMouseEventsToWidget(false);
         // LocalFrame navigation clears PointerEventManager/Factory capture and
         // target state before the replacement Document starts receiving input.
-        if let Some(transfer) = self
-            .units.event_handling.source_input
-            .drag
-            .GetDragState()
-            .drag_data_transfer
-            .borrow()
-            .clone()
-        {
-            transfer.ClearDragImage();
-            transfer.SetAccessPolicyNumb();
+        // The Page's DragController observes the previous Document when this
+        // frame's drag transaction last ran over it: its destruction runs
+        // DragController::ContextDestroyed (drag_controller.cc).
+        let drag = self.units.event_handling.DragController();
+        if drag.ObservesExecutionContext(self.units.event_handling.ExecutionContextKey()) {
+            if let Some(transfer) = drag.GetDragState().drag_data_transfer.borrow().clone() {
+                transfer.ClearDragImage();
+                transfer.SetAccessPolicyNumb();
+            }
+            drag.ContextDestroyed();
         }
-        self.units.event_handling.source_input.drag.ContextDestroyed();
-        if let Some(owner) = self.units.event_handling.source_input.autoscroll_services.borrow().clone() {
-            self.units.event_handling.source_input
-                .autoscroll
-                .StopAutoscroll(owner.StopServices());
-            self.units.event_handling.source_input
-                .autoscroll
-                .StopMiddleClickAutoscroll(owner.StopServices());
+        if let Some(owner) = self.units.event_handling.AutoscrollServices() {
+            let autoscroll = self.units.event_handling.AutoscrollController();
+            autoscroll.StopAutoscroll(owner.StopServices());
+            autoscroll.StopMiddleClickAutoscroll(owner.StopServices());
         }
         self.units.event_handling.source_input.EventHandlerState().ClearRetainedState();
         self.units.event_handling.source_input.pointer.Clear();
@@ -1059,6 +1055,11 @@ impl<'a> Interaction<'a> {
         true
     }
     /// Native owners shared with full translated managers and cursor reads.
+    /// LocalFrame::GetPage()'s DragController and AutoscrollController (the
+    /// Page's EventHandlingUnit once the frame is attached).
+    pub fn PageInputControllers(&self) -> Rc<crate::event_handling_unit::PageInputControllers> {
+        self.units.event_handling.Page()
+    }
     pub fn SourceInputOwners(&self) -> &crate::event_handling_unit::source_input_managers::ResidentCursorOwners {
         &self.units.event_handling.source_input
     }
@@ -1442,7 +1443,7 @@ impl<'a> Interaction<'a> {
     ) -> Result<(), String> {
         use interaction_default::core::page::autoscroll_controller::AutoscrollType;
         if !matches!(
-            self.units.event_handling.source_input.autoscroll.autoscroll_type.get(),
+            self.units.event_handling.AutoscrollController().autoscroll_type.get(),
             AutoscrollType::Selection | AutoscrollType::DragAndDrop
         ) {
             return Ok(());
@@ -1480,7 +1481,7 @@ impl<'a> Interaction<'a> {
         );
     }
     pub fn DragCaretSelection(&self) -> Option<layout::editing::DOMSelection> {
-        crate::event_handling_unit::frame_interfaces::mouse_drag::CurrentDragCaret(&self.units.event_handling.source_input)
+        crate::event_handling_unit::frame_interfaces::mouse_drag::CurrentDragCaret(&self.units.event_handling.DragController())
     }
     pub fn HandleTargetDrag(
         &self,

@@ -5093,12 +5093,12 @@ impl Page {
             return;
         }
         debug_assert!(self.state.layout_engine.borrow().Output().is_some());
-        let input = self.interaction.SourceInputOwners();
+        let input = self.interaction.PageInputControllers();
         let autoscroll = {
             let mut slot = input.autoscroll_services.borrow_mut();
             slot.get_or_insert_with(|| {
                 interaction::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(
-                    input.autoscroll.clone(),
+                    input.autoscroll_controller.clone(),
                     Rc::new(mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(
                         &self.state,
                     ))),

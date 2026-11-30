@@ -56,6 +56,12 @@ impl PageMouseAutoscroll {
     pub fn NeedsAnimation(&self) -> bool {
         matches!(self.state.autoscroll_type.get(),interaction_default::core::page::autoscroll_controller::AutoscrollType::Selection|interaction_default::core::page::autoscroll_controller::AutoscrollType::DragAndDrop)
     }
+    /// Page::Animate's AutoscrollController::Animate runs once per Page, in
+    /// the frame of the autoscrolling LayoutObject (autoscroll_controller.cc
+    /// Animate): whether that frame is the one named `frame_identity`.
+    pub fn NeedsAnimationInFrame(&self, frame_identity: usize) -> bool {
+        self.NeedsAnimation() && self.state.AutoscrollFrameIdentity() == Some(frame_identity)
+    }
     pub fn StopServices(&self) -> &dyn AutoscrollStopServices {
         self.stop.as_ref()
     }

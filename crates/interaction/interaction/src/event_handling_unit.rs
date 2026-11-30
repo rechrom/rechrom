@@ -7,9 +7,11 @@
 //!
 //! Constructed once per frame: EventHandler's retained identity
 //! (`EventHandlerState`), the manager states it binds (mouse, keyboard,
-//! pointer, touch, gesture, selection, drag, autoscroll), its three
+//! pointer, touch, gesture, selection, drag target), its three
 //! task-runner timers, EventHandler's manager members and the widget's
-//! keyboard state. Each manager call takes the input's turn
+//! keyboard state. Constructed once per Page ([`PageInputControllers`]):
+//! the DragController and AutoscrollController every attached frame shares.
+//! Each manager call takes the input's turn
 //! (`event_handler_binding`); see the C8b row for what is left.
 //!
 //! The unit also holds the code that binds each input to the frame
@@ -25,6 +27,7 @@ pub mod event_handler_services;
 pub mod keyboard_event_manager;
 pub mod mouse_autoscroll;
 pub mod nonlocated_context_menu_coordinates;
+pub(crate) mod page_chrome_client;
 pub mod frame_interfaces;
 pub mod source_input_managers;
 
@@ -57,10 +60,35 @@ use crate::event_handling_unit::event_handler_frame::{
 };
 use crate::InteractionFrameId;
 
+/// The Page's input controllers (page.h `drag_controller_`,
+/// `autoscroll_controller_`, both constructed in Page::Page, page.cc), owned
+/// by the Page's EventHandlingUnit and shared by every frame it attaches.
+/// Core input reaches them through the turn
+/// (`LocalFramePage::GetDragController` / `GetAutoscrollController`).
+#[derive(Default)]
+pub struct PageInputControllers {
+    /// Page::GetDragController() (drag_controller.h).
+    pub drag_controller: Rc<interaction_default::core::page::drag_controller::DragController>,
+    /// Page::GetAutoscrollController() (autoscroll_controller.h); its
+    /// algorithms borrow the calling frame's services
+    /// (`AutoscrollController::WithState`).
+    pub autoscroll_controller:
+        Rc<interaction_default::core::page::autoscroll_controller::AutoscrollControllerState>,
+    /// The embedding's AutoscrollController host (ChromeClient's autoscroll
+    /// and cursor notifications, ScrollManager's stop), set once by the
+    /// embedding when the Page's first frame binds its scroll owners.
+    pub autoscroll_services:
+        RefCell<Option<Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>>,
+}
+
 /// One LocalFrame's EventHandler owners.
 pub(crate) struct FrameEventHandling {
     /// EventHandler's retained state and the manager states it binds.
     pub(crate) source_input: ResidentCursorOwners,
+    /// LocalFrame::GetPage()'s input controllers: the attaching unit's
+    /// (`EventHandlingUnit::AttachFrame`); a frame not yet attached to a
+    /// Page's unit keeps its own.
+    page: RefCell<Rc<PageInputControllers>>,
     /// The frame's resident pointer geometry and scroll controls.
     pub(crate) pointer_binding: Rc<RefCell<Option<PointerInputBinding>>>,
     pub(crate) pointer_input_error:
@@ -100,6 +128,7 @@ impl FrameEventHandling {
     pub(crate) fn new() -> Self {
         Self {
             source_input: Default::default(),
+            page: Default::default(),
             pointer_binding: Rc::new(RefCell::new(None)),
             pointer_input_error: Rc::new(RefCell::new(None)),
             mouse_frame_geometry: Rc::new(RefCell::new(None)),
@@ -111,6 +140,39 @@ impl FrameEventHandling {
             operations: RefCell::new(None),
             local_frame: RefCell::new(None),
         }
+    }
+
+    /// LocalFrame::GetPage()'s input controllers.
+    pub(crate) fn Page(&self) -> Rc<PageInputControllers> {
+        self.page.borrow().clone()
+    }
+
+    /// Page::GetDragController().
+    pub(crate) fn DragController(
+        &self,
+    ) -> Rc<interaction_default::core::page::drag_controller::DragController> {
+        self.page.borrow().drag_controller.clone()
+    }
+
+    /// Page::GetAutoscrollController().
+    pub(crate) fn AutoscrollController(
+        &self,
+    ) -> Rc<interaction_default::core::page::autoscroll_controller::AutoscrollControllerState> {
+        self.page.borrow().autoscroll_controller.clone()
+    }
+
+    /// The Page's AutoscrollController host, once the embedding set it.
+    pub(crate) fn AutoscrollServices(
+        &self,
+    ) -> Option<Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>> {
+        self.page.borrow().autoscroll_services.borrow().clone()
+    }
+
+    /// The key DragController observes this frame's Document by
+    /// (its ExecutionContextLifecycleObserver context, drag_controller.h):
+    /// the frame's EventHandler identity.
+    pub(crate) fn ExecutionContextKey(&self) -> usize {
+        Rc::as_ptr(&self.source_input.pointer_frame.identity) as *const () as usize
     }
 
     /// The frame's LocalFrame over these owners: the one already
@@ -210,17 +272,35 @@ impl FrameEventHandling {
 #[derive(Default)]
 pub struct EventHandlingUnit {
     frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEventHandling>>>,
+    /// The Page's DragController and AutoscrollController, constructed once
+    /// with the Page (page.cc Page::Page).
+    page: Rc<PageInputControllers>,
 }
 
 impl EventHandlingUnit {
-    /// LocalFrame::Init: the frame's EventHandler owners join the unit.
+    /// LocalFrame::Init: the frame's EventHandler owners join the unit, and
+    /// the frame's GetPage() is this unit's Page.
     pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, handling: Rc<FrameEventHandling>) {
+        *handling.page.borrow_mut() = self.page.clone();
         self.frames.borrow_mut().insert(frame, handling);
     }
 
-    /// LocalFrame::Detach drops the frame's EventHandler owners.
+    /// LocalFrame::Detach drops the frame's EventHandler owners; the
+    /// destruction of its Document reaches DragController when DragController
+    /// observes it (DragController::ContextDestroyed, drag_controller.cc).
     pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
-        self.frames.borrow_mut().remove(&frame);
+        let handling = self.frames.borrow_mut().remove(&frame);
+        if let Some(handling) = handling {
+            let drag = handling.DragController();
+            if drag.ObservesExecutionContext(handling.ExecutionContextKey()) {
+                drag.ContextDestroyed();
+            }
+        }
+    }
+
+    /// The Page's input controllers.
+    pub fn Page(&self) -> &Rc<PageInputControllers> {
+        &self.page
     }
 
     /// The attached frame's EventHandler owners.

@@ -928,7 +928,7 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         // DragCaret::NodeWillBeRemoved for a node in the active Document
         // (n.InActiveDocument(); the DOM reports only connected roots).
         if document.IsActive() {
-            source_input.drag.DragCaretNodeWillBeRemoved(
+            units.event_handling.DragController().DragCaretNodeWillBeRemoved(
                 &self.targets.DocumentOwner(),
                 document,
                 node,

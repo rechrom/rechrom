@@ -389,8 +389,8 @@ impl<'scope> BindingRegistry<'scope> {
             managers,
         });
         // The frame's LocalFrame, constructed once over these owners. Blink's
-        // middle-click controller belongs to Page, including events entering
-        // a child Frame: the local root's retained state.
+        // AutoscrollController (middle click included) belongs to Page, for
+        // events entering a child Frame too.
         let frame = stage.units.event_handling.LocalFrame(PageEventHandlerFrameOwners {
             embedding: source.embedding.clone(),
             document: source.document.clone(),
@@ -398,11 +398,7 @@ impl<'scope> BindingRegistry<'scope> {
             geometry: pointer_binding.geometry.clone(),
             controls: pointer_binding.controls.clone(),
             handler: handler.clone(),
-            autoscroll: local_root_source
-                .interaction
-                .SourceInputOwners()
-                .autoscroll
-                .clone(),
+            autoscroll: stage.units.event_handling.AutoscrollController(),
             mouse: owners.mouse.clone(),
         })?;
         // Node::DefaultEventHandler reaches this frame's EventHandler with

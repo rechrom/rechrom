@@ -110,7 +110,7 @@ pub(crate) fn EndDrag(
             event,
             operation,
         );
-        owners.drag.DragEnded();
+        dispatcher.units.event_handling.DragController().DragEnded();
         Ok(())
     })?;
     Ok(())
@@ -140,6 +140,18 @@ impl<'a, 'scope, 'listener, 'frame> PageMouseDrag<'a, 'scope, 'listener, 'frame>
             suppress_pointer_stream_after_drag:
                 foundation::RuntimeEnabledFeatures::SuppressPointerStreamAfterDragEnabled(),
         }
+    }
+    /// frame_->GetPage()->GetDragController().
+    fn Drag(&self) -> Rc<interaction_default::core::page::drag_controller::DragController> {
+        self.pointer.dispatcher.units.event_handling.DragController()
+    }
+    /// The Page's DragController now holds this frame's drag source state
+    /// and observes the frame's Document.
+    fn ObserveFrameDocument(&self) {
+        let handling = &self.pointer.dispatcher.units.event_handling;
+        handling
+            .DragController()
+            .SetExecutionContext(handling.ExecutionContextKey());
     }
     fn Fault(&self, leaf: &'static str) {
         self.pointer.Fault(PointerInputError::SourceLeaf(leaf));
@@ -254,18 +266,17 @@ impl MouseEventDispatchPort for PageMouseDrag<'_, '_, '_, '_> {
 }
 impl MouseDragPort for PageMouseDrag<'_, '_, '_, '_> {
     fn DragSource(&self) -> Option<EventTargetRef> {
-        self.pointer
-            .owners
-            .drag
+        self.Drag()
             .GetDragState()
             .drag_src
             .borrow()
             .clone()
     }
     fn SetDragSource(&self, source: Option<&EventTargetRef>) {
-        self.pointer
-            .owners
-            .drag
+        if source.is_some() {
+            self.ObserveFrameDocument();
+        }
+        self.Drag()
             .GetDragState()
             .drag_src
             .replace(source.cloned());
@@ -288,24 +299,19 @@ impl MouseDragPort for PageMouseDrag<'_, '_, '_, '_> {
         p: PointF,
         delayed: bool,
     ) -> Option<EventTargetRef> {
-        self.pointer
-            .owners
-            .drag
+        self.Drag()
             .DraggableNode(self, node, p, delayed)
     }
     fn DataTransfer(&self) -> Option<Rc<DataTransfer>> {
-        self.pointer
-            .owners
-            .drag
+        self.Drag()
             .GetDragState()
             .drag_data_transfer
             .borrow()
             .clone()
     }
     fn SetDataTransfer(&self, t: &Rc<DataTransfer>) {
-        self.pointer
-            .owners
-            .drag
+        self.ObserveFrameDocument();
+        self.Drag()
             .GetDragState()
             .drag_data_transfer
             .replace(Some(t.clone()));
@@ -314,16 +320,14 @@ impl MouseDragPort for PageMouseDrag<'_, '_, '_, '_> {
         DataTransfer::CreateWritableDragAndDrop()
     }
     fn PopulateDragDataTransfer(&self, origin: PointF, current: PointF) -> bool {
-        self.pointer
-            .owners
-            .drag
+        self.Drag()
             .PopulateDragDataTransfer(self, origin, current)
     }
     fn DragTypeIsSelection(&self) -> bool {
-        self.pointer.owners.drag.GetDragState().drag_type.get() == DragSourceAction::Selection
+        self.Drag().GetDragState().drag_type.get() == DragSourceAction::Selection
     }
     fn StartDrag(&self, event: &WebMouseEvent, p: PointF) -> bool {
-        self.pointer.owners.drag.StartDrag(self, event, p)
+        self.Drag().StartDrag(self, event, p)
     }
     fn SetDestinationOperation(&self, op: DragOperation) {
         if let Some(transfer) = self.DataTransfer() {
@@ -700,8 +704,11 @@ pub(crate) fn TargetDrag(
     let (result, _) = dispatcher.WithPointerManager(owners, geometry, controls, |_, pointer| {
         let source = PageMouseDrag { pointer };
         let context = PageDragTarget { source, scroll };
-        owners
-            .drag
+        let handling = &dispatcher.units.event_handling;
+        handling
+            .DragController()
+            .SetExecutionContext(handling.ExecutionContextKey());
+        handling.DragController()
             .HandleTargetDrag(&context, action, event)
             .map_err(PointerInputError::SourceLeaf)
     })?;
@@ -909,7 +916,7 @@ impl crate::core::input::event_handler_drag::DragTargetPort for PageDragTarget<'
         };
         if let Some(scroll) = &self.scroll {
             scroll.StopAutoscrollWithNodeRelease(&release);
-        } else if let Some(owner) = p.owners.autoscroll_services.borrow().clone() {
+        } else if let Some(owner) = p.dispatcher.units.event_handling.AutoscrollServices() {
             owner.StopAutoscrollWithNodeRelease(&release);
         }
         p.owners.event_handler.ClearMouseCapture();

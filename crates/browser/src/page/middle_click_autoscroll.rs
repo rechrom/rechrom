@@ -122,14 +122,15 @@ impl LocalFrameDomain {
         let Some(root) = self.FocusInteraction(self.root) else {
             return;
         };
-        let owners = root.SourceInputOwners();
+        let owners = root.PageInputControllers();
         if owners
-            .autoscroll
+            .autoscroll_controller
             .MiddleClickAutoscrollUsesFrame(Rc::as_ptr(&frame) as usize)
         {
-            if let Some(service) = owners.autoscroll_services.borrow().as_ref().cloned() {
+            let service = owners.autoscroll_services.borrow().as_ref().cloned();
+            if let Some(service) = service {
                 owners
-                    .autoscroll
+                    .autoscroll_controller
                     .StopMiddleClickAutoscroll(service.StopServices());
             }
         }

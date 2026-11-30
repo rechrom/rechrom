@@ -285,6 +285,28 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
             self.bound.Fault(error);
         }
     }
+    fn GetDragController(
+        &self,
+    ) -> Rc<interaction_default::core::page::drag_controller::DragController> {
+        self.bound.dispatcher.units.event_handling.DragController()
+    }
+    fn GetAutoscrollController(
+        &self,
+    ) -> Rc<interaction_default::core::page::autoscroll_controller::AutoscrollControllerState>
+    {
+        self.bound.dispatcher.units.event_handling.AutoscrollController()
+    }
+    fn GetChromeClient(
+        &self,
+    ) -> Option<Rc<dyn interaction_default::core::page::chrome_client::ChromeClient + '_>> {
+        let errors = &self.bound.operations.frame.errors;
+        Some(Rc::new(
+            crate::event_handling_unit::page_chrome_client::PageChromeClient {
+                frame: self.Frame()?,
+                failed: Box::new(move || errors.Failed()),
+            },
+        ))
+    }
 }
 
 impl EventDispatcher<'_, '_> {

@@ -277,8 +277,6 @@ pub trait MouseEventManagerFrame {
         &self,
         run: &mut dyn FnMut(&MouseDragTransactionPorts<'_, dyn MouseDragPort + '_>),
     );
-    /// DragController::DragEnded (drag_controller.cc).
-    fn DragEnded(&self);
     /// Runs `run` over the frame's focus owners and `result`'s scrollbar
     /// (mouse_event_manager.cc:541-639).
     fn WithFocusPorts(
@@ -1067,7 +1065,8 @@ impl FrameMouseEventManager {
         let frame = dispatcher.MouseFrame();
         let manager = self.Manager();
         frame.WithDragPorts(&mut |ports| manager.DragSourceEndedAtWithPorts(ports, event, operation));
-        frame.DragEnded();
+        // frame_->GetPage()->GetDragController().DragEnded().
+        dispatcher.GetPage().GetDragController().DragEnded();
     }
     // Source: mouse_event_manager.cc:135-157
     pub fn Clear<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {

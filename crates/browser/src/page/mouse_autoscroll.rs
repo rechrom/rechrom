@@ -278,12 +278,14 @@ impl local_frame::LocalFrameDomain {
             let Some(engine) = self.FocusInteraction(frame.state.Identity()) else {
                 continue;
             };
+            // The Page's AutoscrollController animates in the frame of its
+            // autoscrolling LayoutObject only.
             let active = engine
-                .SourceInputOwners()
+                .PageInputControllers()
                 .autoscroll_services
                 .borrow()
                 .as_ref()
-                .is_some_and(|owner| owner.NeedsAnimation());
+                .is_some_and(|owner| owner.NeedsAnimationInFrame(Rc::as_ptr(&frame) as usize));
             if !active || !frame.IsCurrentRuntime(&runtime) {
                 continue;
             }

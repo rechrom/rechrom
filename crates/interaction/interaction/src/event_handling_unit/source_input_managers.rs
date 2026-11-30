@@ -81,11 +81,6 @@ pub struct ResidentCursorOwners {
     /// EventHandlingUnit entry around the cursor-visible owner below.
     event_handler_state: Rc<crate::core::input::event_handler::EventHandlerState>,
     pub drag_target: Rc<crate::core::input::event_handler_drag::EventHandlerDragState>,
-    pub drag: Rc<interaction_default::core::page::drag_controller::DragController>,
-    pub autoscroll:
-        Rc<interaction_default::core::page::autoscroll_controller::AutoscrollControllerState>,
-    pub autoscroll_services:
-        Rc<RefCell<Option<Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>>>,
     pub event_handler: Rc<EventHandlerCursorState>,
     pub mouse: Rc<MouseEventManagerState>,
     pub selection: Rc<SelectionControllerState>,
@@ -107,9 +102,6 @@ impl Default for ResidentCursorOwners {
                     event_handler.clone(),
                 ),
             drag_target: Default::default(),
-            drag: Default::default(),
-            autoscroll: Default::default(),
-            autoscroll_services: Default::default(),
             event_handler,
             mouse: Default::default(),
             selection: Default::default(),

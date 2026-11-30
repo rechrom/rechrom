@@ -68,6 +68,22 @@ pub trait LocalFramePage {
     /// focus events dispatched through the frame's dispatcher; a missing
     /// FocusController owner fails the input.
     fn FocusDocumentView(&self);
+    /// Page::GetDragController() (page.h drag_controller_): the Page's one
+    /// DragController, constructed with the Page.
+    fn GetDragController(
+        &self,
+    ) -> Rc<interaction_default::core::page::drag_controller::DragController>;
+    /// Page::GetAutoscrollController() (page.h autoscroll_controller_): the
+    /// Page's one AutoscrollController, constructed with the Page; its
+    /// algorithms borrow the calling frame's services.
+    fn GetAutoscrollController(
+        &self,
+    ) -> Rc<interaction_default::core::page::autoscroll_controller::AutoscrollControllerState>;
+    /// Page::GetChromeClient() (page.h) as DragController reaches it (drag
+    /// images and StartDragging); None without the frame's client.
+    fn GetChromeClient(
+        &self,
+    ) -> Option<Rc<dyn interaction_default::core::page::chrome_client::ChromeClient + '_>>;
 }
 
 /// VisualViewport's point conversions (visual_viewport.cc); None when the

@@ -195,6 +195,12 @@ impl AutoscrollControllerState {
     pub fn MiddleClickAutoscrollInProgress(&self) -> bool {
         self.autoscroll_type.get() == AutoscrollType::MiddleClick
     }
+    /// autoscroll_layout_object_->GetFrame() (autoscroll_controller.cc
+    /// Animate): the frame whose selection or drag autoscroll this Page's
+    /// controller animates, by its layout's frame identity.
+    pub fn AutoscrollFrameIdentity(&self) -> Option<usize> {
+        self.layout.borrow().as_ref()?.FrameIdentity()
+    }
     pub fn MiddleClickAutoscrollUsesFrame(&self, identity: usize) -> bool {
         self.MiddleClickAutoscrollInProgress()
             && [

@@ -499,8 +499,10 @@ pub(crate) fn DirectoryFilesChosen(
     }
 }
 
-pub(crate) fn CurrentDragCaret(owners: &ResidentCursorOwners) -> Option<DOMSelection> {
-    let caret = owners.drag.DragCaret()?;
+pub(crate) fn CurrentDragCaret(
+    drag: &interaction_default::core::page::drag_controller::DragController,
+) -> Option<DOMSelection> {
+    let caret = drag.DragCaret()?;
     if !caret.IsConnected() {
         return None;
     }

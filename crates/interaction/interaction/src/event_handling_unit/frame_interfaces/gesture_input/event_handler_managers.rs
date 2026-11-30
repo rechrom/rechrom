@@ -311,9 +311,6 @@ impl MouseEventManagerFrame for InputCall<'_, '_> {
             Ok(())
         });
     }
-    fn DragEnded(&self) {
-        self.owners.drag.DragEnded();
-    }
     fn WithFocusPorts(
         &self,
         result: &Hit,

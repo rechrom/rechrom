@@ -436,7 +436,9 @@ impl Page {
                 .mouse_autoscroll
                 .borrow()
                 .upgrade()
-                .is_some_and(|owner| owner.NeedsAnimation());
+                .is_some_and(|owner| {
+                    owner.NeedsAnimationInFrame(Rc::as_ptr(&self.state) as usize)
+                });
             if autoscroll_active {
                 let compositor_now = self
                     .state

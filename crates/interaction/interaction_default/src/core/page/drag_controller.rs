@@ -67,8 +67,21 @@ pub struct DragController {
     document_under_mouse: Cell<bool>,
     file_input_under_mouse: RefCell<Option<EventTargetRef>>,
     drag_caret: RefCell<Option<Rc<DragCaret>>>,
+    /// The ExecutionContextLifecycleObserver context (drag_controller.h):
+    /// the Document of the frame whose drag transaction last ran, by its
+    /// frame's key. Its destruction runs ContextDestroyed.
+    execution_context: Cell<Option<usize>>,
 }
 impl DragController {
+    /// ExecutionContextLifecycleObserver::SetExecutionContext: the drag
+    /// transaction of the frame `context` now runs over this controller.
+    pub fn SetExecutionContext(&self, context: usize) {
+        self.execution_context.set(Some(context));
+    }
+    /// Whether this controller observes the Document of frame `context`.
+    pub fn ObservesExecutionContext(&self, context: usize) -> bool {
+        self.execution_context.get() == Some(context)
+    }
     // Source: drag_controller.cc:1507-1511. Reentry returns this same owner.
     pub fn GetDragState(&self) -> Rc<DragState> {
         self.drag_state
@@ -87,6 +100,7 @@ impl DragController {
         self.did_initiate_drag.set(false);
         self.drag_pointer_id.set(None);
         self.prepared_overlay.borrow_mut().take();
+        self.execution_context.set(None);
     }
 }
 

@@ -67,7 +67,7 @@ impl<'a, 'listener, 'frame> PageGestureMouseDefaults<'a, 'listener, 'frame> {
         };
         interaction_default::core::page::autoscroll_controller::AutoscrollController::WithState(
             &ports,
-            &self.owners.autoscroll,
+            &self.dispatcher.units.event_handling.AutoscrollController(),
         )
         .UpdateDragAndDrop(layout, event.PositionInRootFrame(), event.TimeStamp());
         self.Finish(&selection, WebInputEventResult::kNotHandled)
@@ -199,13 +199,9 @@ impl MousePressDefaultPort<MouseDefaultHit<'_>> for MouseDefaultPorts<'_, '_, '_
 }
 impl MouseReleaseDefaultPort<MouseDefaultHit<'_>> for MouseDefaultPorts<'_, '_, '_, '_> {
     fn StopSelectionAutoscrollIfNeeded(&self) {
-        if self
-            .parent
-            .owners
-            .autoscroll
-            .SelectionAutoscrollInProgress()
-        {
-            self.parent.owners.autoscroll.StopAutoscroll(self);
+        let autoscroll = self.parent.dispatcher.units.event_handling.AutoscrollController();
+        if autoscroll.SelectionAutoscrollInProgress() {
+            autoscroll.StopAutoscroll(self);
         }
     }
     fn HandleSelectionMouseRelease(&self, h: &MouseDefaultHit<'_>, p: PointF) -> bool {
@@ -225,7 +221,7 @@ impl PageGestureMouseDefaults<'_, '_, '_> {
         &self,
         now: interaction_input::base::time::time::TimeTicks,
     ) -> Result<(), PointerInputError> {
-        let Some(owner) = self.owners.autoscroll_services.borrow().clone() else {
+        let Some(owner) = self.dispatcher.units.event_handling.AutoscrollServices() else {
             return Ok(());
         };
         let selection = PageMouseSelection(
@@ -333,10 +329,7 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
         )
     }
     fn MiddleClickAutoscrollInProgress(&self) -> bool {
-        self.parent
-            .owners
-            .autoscroll
-            .MiddleClickAutoscrollInProgress()
+        self.parent.dispatcher.units.event_handling.AutoscrollController().MiddleClickAutoscrollInProgress()
     }
     fn SelectedHtmlForClipboardIsEmpty(&self) -> bool {
         match self
@@ -362,7 +355,7 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
         }
     }
     fn HasAutoscrollController(&self) -> bool {
-        self.parent.owners.autoscroll_services.borrow().is_some()
+        self.parent.dispatcher.units.event_handling.AutoscrollServices().is_some()
     }
     fn PrepareForSelectionAutoscroll(
         &self,
@@ -377,7 +370,7 @@ impl crate::core::input::mouse_event_manager::MouseDraggedDefaultPort<MouseDefau
         &self,
         layout: &crate::core::input::mouse_event_manager::MouseDragLayoutRef,
     ) {
-        if let Some(owner) = self.parent.owners.autoscroll_services.borrow().clone() {
+        if let Some(owner) = self.parent.dispatcher.units.event_handling.AutoscrollServices() {
             owner.StartAutoscrollForSelection(self, layout.AutoscrollLayout());
         }
     }
@@ -398,24 +391,24 @@ impl interaction_default::core::page::autoscroll_controller::AutoscrollStopServi
     }
 
     fn NotifyAutoscrollForSelectionInMainFrame(&self, active: bool) {
-        if let Some(owner) = self.parent.owners.autoscroll_services.borrow().clone() {
+        if let Some(owner) = self.parent.dispatcher.units.event_handling.AutoscrollServices() {
             owner
                 .StopServices()
                 .NotifyAutoscrollForSelectionInMainFrame(active);
         }
     }
     fn SystemAutoscrollEnd(&self) {
-        if let Some(owner) = self.parent.owners.autoscroll_services.borrow().clone() {
+        if let Some(owner) = self.parent.dispatcher.units.event_handling.AutoscrollServices() {
             owner.StopServices().SystemAutoscrollEnd();
         }
     }
     fn SetCursorOverridden(&self, value: bool) {
-        if let Some(owner) = self.parent.owners.autoscroll_services.borrow().clone() {
+        if let Some(owner) = self.parent.dispatcher.units.event_handling.AutoscrollServices() {
             owner.StopServices().SetCursorOverridden(value);
         }
     }
     fn UpdateCursor(&self) {
-        if let Some(owner) = self.parent.owners.autoscroll_services.borrow().clone() {
+        if let Some(owner) = self.parent.dispatcher.units.event_handling.AutoscrollServices() {
             owner.StopServices().UpdateCursor();
         }
     }

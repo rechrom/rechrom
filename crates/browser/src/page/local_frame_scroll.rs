@@ -285,24 +285,10 @@ impl InteractionScrollOwner {
             Self::Child { .. } => {
                 let (frame, _) = self.ChildOwners()?;
                 let domain = frame.domain.upgrade()?;
-                if let Some(root) = domain.FocusInteraction(domain.root) {
-                    if root
-                        .SourceInputOwners()
-                        .autoscroll
-                        .MiddleClickAutoscrollInProgress()
-                    {
-                        return root
-                            .SourceInputOwners()
-                            .autoscroll_services
-                            .borrow()
-                            .as_ref()
-                            .cloned()
-                            .map(|owner| owner as Rc<dyn ScrollAutoscrollController>);
-                    }
-                }
+                // The Page's AutoscrollController (middle click included).
                 let engine = domain.FocusInteraction(frame.state.Identity())?;
                 let result = engine
-                    .SourceInputOwners()
+                    .PageInputControllers()
                     .autoscroll_services
                     .borrow()
                     .as_ref()
@@ -491,13 +477,13 @@ impl LocalFrameRuntime {
             runtime: Rc::downgrade(self),
         };
         if let Some(page) = owner.Page() {
-            let input = engine.SourceInputOwners();
+            let input = engine.PageInputControllers();
             input
                 .autoscroll_services
                 .borrow_mut()
                 .get_or_insert_with(|| {
                     interaction::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(
-                        input.autoscroll.clone(),
+                        input.autoscroll_controller.clone(),
                         Rc::new(super::mouse_autoscroll::PageAutoscrollStop(Rc::downgrade(
                             &page,
                         ))),
