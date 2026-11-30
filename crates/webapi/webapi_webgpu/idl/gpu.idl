@@ -1,0 +1,39 @@
+// Copyright 2018 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied verbatim from Chromium third_party/blink/renderer/modules/webgpu/
+// gpu.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15 as documentation
+// only. webapi_webgpu has no build.rs: nothing is generated from this file
+// and navigator.gpu stays unexposed (crates/webapi/webapi_webgpu/src/lib.rs).
+
+// https://gpuweb.github.io/gpuweb/
+
+typedef [EnforceRange] unsigned long GPUBufferDynamicOffset;
+typedef [EnforceRange] unsigned long GPUStencilValue;
+typedef [EnforceRange] unsigned long GPUSampleMask;
+typedef [EnforceRange] long GPUDepthBias;
+
+typedef [EnforceRange] unsigned long long GPUSize64;
+typedef [EnforceRange] unsigned long GPUIntegerCoordinate;
+typedef [EnforceRange] unsigned long GPUIndex32;
+typedef [EnforceRange] unsigned long GPUSize32;
+typedef [EnforceRange] long GPUSignedOffset32;
+
+typedef (sequence<double> or GPUColorDict) GPUColor;
+typedef (sequence<GPUIntegerCoordinate> or GPUExtent3DDict) GPUExtent3D;
+typedef (sequence<GPUIntegerCoordinate> or GPUOrigin2DDict) GPUOrigin2D;
+typedef (sequence<GPUIntegerCoordinate> or GPUOrigin3DDict) GPUOrigin3D;
+
+typedef unsigned long GPUFlagsConstant;
+
+[
+    Exposed=(Window, Worker),
+    SecureContext
+] interface GPU {
+    [
+      CallWith=ScriptState
+    ] Promise<GPUAdapter?> requestAdapter(optional GPURequestAdapterOptions options = {});
+    GPUTextureFormat getPreferredCanvasFormat();
+    [SameObject] readonly attribute WGSLLanguageFeatures wgslLanguageFeatures;
+};
