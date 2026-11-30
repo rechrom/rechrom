@@ -25,6 +25,7 @@ webapi_window = { path = "../webapi_window" }
 # Blink core/fetch, core/xmlhttprequest, AbortSignal, Navigation API and
 # Trusted Types bindings (crates/webapi/README.md).
 webapi_fetch = { path = "../webapi_fetch" }
+webapi_dom = { path = "../webapi_dom" }
 dom = { path = "../../dom" }
 cssom = { path = "../../cssom" }
 css_parser = { path = "../../css_parser", features = ["tokenizer", "color_parser"] }

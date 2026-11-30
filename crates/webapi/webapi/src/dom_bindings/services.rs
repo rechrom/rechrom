@@ -179,23 +179,24 @@ pub struct DOMBindingsHost {
     pub sample_animation:
         Option<Box<dyn FnMut(HostObjectId, u64, f64, Vec<cssom::CSSDeclaration>)>>,
     /// Update normal style, then ensure the queried element's computed style.
-    pub update_style: Option<Box<dyn FnMut(HostObjectId)>>,
+    pub update_style: Option<webapi_dom::doors::UpdateStyleForNode>,
     pub emit_style_sheet: Option<Box<dyn FnMut(cssom::CSSStyleSheet)>>,
     /// A constructed stylesheet or TreeScope adoption changed without a DOM
     /// node mutation. Page schedules the ordinary style lifecycle.
     pub invalidate_style: Option<Box<dyn FnMut()>>,
     /// None means this used metric is not applicable (for example CSS width
     /// on a non-replaced inline); CSSOM then serializes the computed value.
-    pub read_metric: Option<Box<dyn FnMut(HostObjectId, &str) -> Option<f64>>>,
+    pub read_metric: Option<webapi_dom::doors::ReadUsedMetric>,
     /// Window area doors (`webapi_window::doors`): CSSOM View's Window
     /// branch reads the layout viewport and writes programmatic scrolls.
     pub read_viewport_scroll: Option<webapi_window::doors::ReadViewportScroll>,
     /// Programmatic viewport scrolls retain their behavior so Page can route
     /// smooth requests through the translated Chromium animation curve.
     pub write_viewport_scroll: Option<webapi_window::doors::WriteViewportScroll>,
-    pub read_geometry:
-        Option<Box<dyn FnMut(HostObjectId) -> Vec<foundation::paint_rect::PaintRect>>>,
-    pub write_scroll: Option<Box<dyn FnMut(HostObjectId, foundation::LayoutOffset)>>,
+    /// The DOM area's geometry doors (`webapi_dom::doors`): Page runs
+    /// UpdateStyleAndLayoutForNode and answers with foundation values.
+    pub read_geometry: Option<webapi_dom::doors::ReadElementGeometry>,
+    pub write_scroll: Option<webapi_dom::doors::WriteElementScroll>,
     /// Document.fonts reflects the connected resource loader instead of a
     /// JavaScript-only readiness guess. True means at least one selected face
     /// still has transport or decode work.
@@ -952,8 +953,10 @@ impl DOMJavaScriptBindings {
                 return Some(Self::type_error("Invalid mutation observer identity"));
             };
             return Some(Self::value(
-                self.native_mutation_observers
-                    .TakeRecordsValue(self, dom::mutation_observers::MutationObserverId(id)),
+                self.native_mutation_observers.TakeRecordsValue(
+                    &|nodes| self.StaticNodeList(nodes),
+                    dom::mutation_observers::MutationObserverId(id),
+                ),
             ));
         }
         if member == "__mutationEmptyNodeList" {
@@ -1071,39 +1074,22 @@ impl DOMJavaScriptBindings {
                 offset.y / zoom
             })));
         }
+        // Element geometry lives in the DOM area; Layout answers through the
+        // Page's `webapi_dom::doors` callbacks.
         if member == "metric" {
-            let value = match (arguments.first(), self.services.host.read_metric.as_mut()) {
-                (Some(HostValue::String(name)), Some(read)) => read(receiver, name).unwrap_or(0.0),
-                _ => 0.0,
-            };
+            let value = webapi_dom::geometry::UsedMetric(
+                self.services.host.read_metric.as_mut(),
+                receiver,
+                arguments.first(),
+            );
             return Some(Self::value(HostValue::Number(value)));
         }
         // cpp: webapi/dom_bindings.cc:611-621
         if member == "clientRects" {
-            let rects = self
-                .services
-                .host
-                .read_geometry
-                .as_mut()
-                .map(|read| read(receiver))
-                .unwrap_or_default();
-            // These are internal numeric snapshots consumed immediately by
-            // the unchanged WebIDL DOMRect wrapper. Keep them GC-owned instead
-            // of registering fresh permanent host records/proxies on each read.
-            let mut fields = Vec::with_capacity(rects.len() + 1);
-            fields.push(("length".into(), HostValue::Number(rects.len() as f64)));
-            for (index, rect) in rects.into_iter().enumerate() {
-                fields.push((
-                    index.to_string(),
-                    HostValue::Record(vec![
-                        ("x".into(), HostValue::Number(rect.x)),
-                        ("y".into(), HostValue::Number(rect.y)),
-                        ("width".into(), HostValue::Number(rect.width)),
-                        ("height".into(), HostValue::Number(rect.height)),
-                    ]),
-                ));
-            }
-            return Some(Self::value(HostValue::Record(fields)));
+            return Some(Self::value(webapi_dom::geometry::ClientRects(
+                self.services.host.read_geometry.as_mut(),
+                receiver,
+            )));
         }
         if member != "computedStyle" {
             return None;

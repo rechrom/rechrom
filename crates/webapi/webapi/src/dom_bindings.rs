@@ -51,8 +51,16 @@ pub use services::{
 };
 mod viewport_scroll;
 pub use viewport_scroll::{ViewportScrollBehavior, ViewportScrollState};
-mod native_mutation_observers;
-pub use native_mutation_observers::DOMNativeMutationObservers;
+// MutationObserverAgentData lives in the DOM area (Blink core/dom).
+pub use webapi_dom::mutation_observers::DOMNativeMutationObservers;
+// Native DOM interface implementations (Blink core/dom) live in the
+// `webapi_dom` area package; the free-function names stay for the dispatch
+// below and its submodules.
+use webapi_dom::collections::{
+    CollectionIterator, CollectionNodes, NodeCollection,
+};
+use webapi_dom::node::IsCharacterData as is_character_data;
+use webapi_dom::serialization::SerializeNode as serialize_node;
 
 const GLOBAL_NAMES: &[&str] = &[
     "document",
@@ -76,50 +84,6 @@ const GLOBAL_NAMES: &[&str] = &[
     "onkeyup",
 ];
 
-#[derive(Clone)]
-struct NodeCollection {
-    root: HostObjectId,
-    kind: String,
-    query: String,
-    snapshot: Vec<HostObjectId>,
-    membership_cache: RefCell<Option<CollectionMembershipCache>>,
-}
-#[derive(Clone)]
-struct CollectionMembershipCache {
-    key: (dom::persistent_document::DOMOwnerHandle, u64),
-    ids: Rc<Vec<HostObjectId>>,
-}
-// Rc<Vec> keeps the original miss allocation without copying IDs into Rc<[Id]>.
-// The caller owns this view; no RefCell cache guard escapes the traversal.
-enum CollectionNodes<'a> {
-    Borrowed(&'a [HostObjectId]),
-    Shared(Rc<Vec<HostObjectId>>),
-    Owned(Vec<HostObjectId>),
-}
-impl std::ops::Deref for CollectionNodes<'_> {
-    type Target = [HostObjectId];
-    fn deref(&self) -> &[HostObjectId] {
-        match self {
-            Self::Borrowed(ids) => ids,
-            Self::Shared(ids) => ids.as_slice(),
-            Self::Owned(ids) => ids.as_slice(),
-        }
-    }
-}
-impl CollectionNodes<'_> {
-    fn into_owned(self) -> Vec<HostObjectId> {
-        match self {
-            Self::Borrowed(ids) => ids.to_vec(),
-            Self::Shared(ids) => ids.as_ref().clone(),
-            Self::Owned(ids) => ids,
-        }
-    }
-}
-struct CollectionIterator {
-    collection: HostObjectId,
-    index: usize,
-    done: bool,
-}
 // Scoped ownership adapter for source DOMBindingsHost::change_focus.
 pub type FocusChangeHandler = Rc<dyn Fn(HostObjectId, bool, &mut dyn JavaScriptHostRuntime)>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -694,15 +658,7 @@ impl DOMJavaScriptBindings {
     }
 
     fn popup_error(error: &dom::error::DOMException) -> HostResult {
-        let name = match error.kind {
-            dom::error::DOMExceptionKind::NotSupportedError => "NotSupportedError",
-            dom::error::DOMExceptionKind::InvalidNodeType => "InvalidNodeTypeError",
-            dom::error::DOMExceptionKind::IndexSizeError => "IndexSizeError",
-            dom::error::DOMExceptionKind::NotFoundError => "NotFoundError",
-            dom::error::DOMExceptionKind::InvalidStateError => "InvalidStateError",
-            _ => return Self::type_error(error.message),
-        };
-        webapi_bindings::dom_exception::DOMExceptionRecord(name, error.message)
+        webapi_dom::dom_exception::ThrowDOMException(error)
     }
     fn type_error(message: &str) -> HostResult {
         webapi_bindings::host_result::type_error(message)
@@ -848,25 +804,10 @@ impl DOMJavaScriptBindings {
             return self.method(receiver, member);
         }
         // cpp: webapi/dom_bindings.cc:360-388
+        // activeElement and currentScript read frame/binding state; the
+        // other Document attributes live in `webapi_dom::document`.
         if node.Type() == DOMNodeType::kDocument {
             match member {
-                "location" | "cookie" if !document.HasDOMWindow() && index == document.Root() => {
-                    return Self::value(if member == "location" {
-                        HostValue::Null(JavaScriptNull)
-                    } else {
-                        HostValue::String(String::new())
-                    });
-                }
-                "URL" | "documentURI" => {
-                    return Self::value(HostValue::String(document.DocumentURL().to_owned()));
-                }
-                "domain" => {
-                    return Self::value(HostValue::String(if document.HasDOMWindow() {
-                        document.SecurityContext().Origin().Domain()
-                    } else {
-                        String::new()
-                    }));
-                }
                 "activeElement" => {
                     let focused = if let Some(read) = &self.services.host.read_document_focus {
                         read(document.RootHandle().Identity())
@@ -879,9 +820,6 @@ impl DOMJavaScriptBindings {
                     }
                     return self.get(receiver, "body");
                 }
-                "readyState" => {
-                    return Self::value(HostValue::String(document.ReadyState().Name().into()));
-                }
                 "currentScript" => {
                     return if self.current_script == 0 {
                         Self::value(HostValue::Null(JavaScriptNull))
@@ -891,50 +829,13 @@ impl DOMJavaScriptBindings {
                         }))
                     };
                 }
-                "defaultView" => {
-                    return Self::value(
-                        if document.HasDOMWindow()
-                            && receiver == document.Node(document.Root()).Id()
-                        {
-                            HostValue::Object(HostObjectRef { id: 0 })
-                        } else {
-                            HostValue::Null(JavaScriptNull)
-                        },
-                    );
-                }
-                "fullscreenEnabled" => return Self::value(HostValue::Boolean(true)),
-                "fullscreen" => {
-                    return Self::value(HostValue::Boolean(document.HasFullscreenElements()));
-                }
-                "fullscreenElement" => {
-                    return Self::node_reference(document, document.FullscreenElement());
-                }
-                "documentElement" | "scrollingElement" | "head" | "body" => {
-                    let root = node
-                        .Children()
-                        .iter()
-                        .copied()
-                        .find(|&child| document.Node(child).Type() == DOMNodeType::kElement);
-                    // Documents produced by this browser currently use the
-                    // standards-mode scrolling model: the root element owns
-                    // the viewport scroll offset.
-                    if member == "documentElement" || member == "scrollingElement" {
-                        return Self::node_reference(document, root);
-                    }
-                    if let Some(root) = root {
-                        for &child in document.Node(root).Children() {
-                            if document.Node(child).IsHTMLElement(member)
-                                || (member == "body"
-                                    && document.Node(child).IsHTMLElement("frameset"))
-                            {
-                                return Self::node_reference(document, Some(child));
-                            }
-                        }
-                    }
-                    return Self::node_reference(document, None);
-                }
                 _ => {}
             }
+        }
+        if let Some(result) =
+            webapi_dom::document::GetDocumentAttribute(document, index, receiver, node, member)
+        {
+            return result;
         }
         // cpp: webapi/dom_bindings.cc:391-411
         if node.IsHTMLElement("img") {
@@ -971,115 +872,14 @@ impl DOMJavaScriptBindings {
                 _ => {}
             }
         }
-        // cpp: webapi/dom_bindings.cc:412-442
-        if node.Type() == DOMNodeType::kElement {
-            match member {
-                "className" | "id" => {
-                    let attribute = if member == "className" { "class" } else { "id" };
-                    let text = node
-                        .FindAttribute(attribute)
-                        .map_or("", |attribute| &attribute.value);
-                    return Self::value(HostValue::String(text.into()));
-                }
-                "tagName" => {
-                    let name = if node.Namespace() == DOMNamespace::kHTML {
-                        node.Name().to_ascii_uppercase()
-                    } else {
-                        node.Name().into()
-                    };
-                    return Self::value(HostValue::String(name));
-                }
-                "localName" => return Self::value(HostValue::String(node.Name().into())),
-                "namespaceURI" => {
-                    return Self::value(match node.Namespace() {
-                        DOMNamespace::kHTML => {
-                            HostValue::String("http://www.w3.org/1999/xhtml".into())
-                        }
-                        DOMNamespace::kSVG => {
-                            HostValue::String("http://www.w3.org/2000/svg".into())
-                        }
-                        DOMNamespace::kMathML => {
-                            HostValue::String("http://www.w3.org/1998/Math/MathML".into())
-                        }
-                        DOMNamespace::kNone => HostValue::Null(JavaScriptNull),
-                    });
-                }
-                _ => {}
-            }
+        // Element, Node and CharacterData attributes (Blink core/dom).
+        if let Some(result) = webapi_dom::element::GetElementAttribute(node, member) {
+            return result;
         }
-        if member == "ownerDocument" {
-            return Self::value(if node.Type() == DOMNodeType::kDocument {
-                HostValue::Null(JavaScriptNull)
-            } else {
-                HostValue::Object(HostObjectRef {
-                    id: node
-                        .OwnerDocumentNode()
-                        .expect("DOM node has no owner document")
-                        .Id(),
-                })
-            });
+        if let Some(result) = webapi_dom::node::GetNodeAttribute(document, index, node, member) {
+            return result;
         }
-        if member == "content" && node.IsHTMLElement("template") {
-            return Self::node_reference(
-                document,
-                Some(
-                    document
-                        .TemplateContents(index)
-                        .expect("template has no contents"),
-                ),
-            );
-        }
-        // cpp: webapi/dom_bindings.cc:443-477
         match member {
-            "nodeType" => Self::value(HostValue::Number(if node.IsCDATASection() {
-                4.
-            } else {
-                node_type_number(node.Type())
-            })),
-            "nodeName" => Self::value(HostValue::String(if node.IsCDATASection() {
-                "#cdata-section".into()
-            } else {
-                node_name(node.Type(), node.Name(), node.Namespace())
-            })),
-            "textContent"
-                if matches!(
-                    node.Type(),
-                    DOMNodeType::kDocument | DOMNodeType::kDocumentType
-                ) =>
-            {
-                Self::value(HostValue::Null(JavaScriptNull))
-            }
-            "textContent" => Self::value(HostValue::String(text_content(document, index))),
-            "data" if is_character_data(node.Type()) => {
-                Self::value(HostValue::String(node.Data().into()))
-            }
-            "target" if node.Type() == DOMNodeType::kProcessingInstruction => {
-                Self::value(HostValue::String(node.Name().into()))
-            }
-            "nodeValue" => Self::value(if is_character_data(node.Type()) {
-                HostValue::String(node.Data().into())
-            } else {
-                HostValue::Null(JavaScriptNull)
-            }),
-            "innerHTML"
-                if matches!(
-                    node.Type(),
-                    DOMNodeType::kElement | DOMNodeType::kDocumentFragment
-                ) =>
-            {
-                Self::value(HostValue::String(inner_html(document, index)))
-            }
-            "outerHTML" if node.Type() == DOMNodeType::kElement => {
-                Self::value(HostValue::String(outer_html(document, index)))
-            }
-            "parentNode" => Self::node_reference(document, node.Parent()),
-            "firstChild" => Self::node_reference(document, node.Children().first().copied()),
-            "lastChild" => Self::node_reference(document, node.Children().last().copied()),
-            "id" => Self::value(HostValue::String(
-                node.FindAttribute("id")
-                    .map_or("", |attribute| &attribute.value)
-                    .into(),
-            )),
             "value" if is_control(node) => {
                 Self::value(HostValue::String16(document.ControlValueUTF16(index)))
             }
@@ -1100,11 +900,7 @@ impl DOMJavaScriptBindings {
     }
 
     fn node_reference(document: &Document, node: Option<usize>) -> HostResult {
-        Self::value(node.map_or(HostValue::Null(JavaScriptNull), |node| {
-            HostValue::Object(HostObjectRef {
-                id: document.Node(node).Id(),
-            })
-        }))
+        webapi_dom::node::NodeReference(document, node)
     }
 
     fn IsEventTargetReceiver(&self, receiver: u64) -> bool {
@@ -4680,13 +4476,6 @@ fn is_event_handler(name: &str) -> bool {
     )
 }
 
-fn is_character_data(node_type: DOMNodeType) -> bool {
-    matches!(
-        node_type,
-        DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
-    )
-}
-
 /// HTML's non-negative-integer parser used by canvas width/height reflection.
 fn parse_canvas_dimension(input: &str) -> Option<u32> {
     canvas::ParseCanvasDimension(input)
@@ -5053,40 +4842,19 @@ impl DOMJavaScriptBindings {
         HostObjectRef { id }
     }
     // cpp: webapi/dom_bindings.cc:1008-1037
+    // Membership lives in the DOM area (`webapi_dom::collections`); only the
+    // selector-query snapshot kind resolves here, through Style's selector
+    // service.
     fn collection_nodes<'a>(&self, collection: &'a NodeCollection) -> CollectionNodes<'a> {
         if collection.kind == "snapshot" {
             return CollectionNodes::Borrowed(&collection.snapshot);
         }
         let owner = self.document.borrow();
         let document = owner.GetDocument();
-        let cache_key = matches!(
-            collection.kind.as_str(),
-            "childNodes"
-                | "children"
-                | "getElementsByTagName"
-                | "getElementsByClassName"
-                | "options"
-                | "labels"
-        )
-        .then(|| document.CollectionMembershipKey())
-        .flatten();
-        if let Some(key) = cache_key {
-            if let Some(cache) = collection
-                .membership_cache
-                .borrow()
-                .as_ref()
-                .filter(|cache| cache.key == key)
-            {
-                return CollectionNodes::Shared(cache.ids.clone());
-            }
-        }
-        let Some(root) = document.FindNodeById(collection.root) else {
-            return CollectionNodes::Owned(Vec::new());
-        };
-        if collection.kind == "formControls" {
-            return CollectionNodes::Shared(document.ListedFormControlNodeIds(root));
-        }
         if collection.kind == "query" {
+            let Some(root) = document.FindNodeById(collection.root) else {
+                return CollectionNodes::Owned(Vec::new());
+            };
             let indices = self
                 .selector_service
                 .borrow_mut()
@@ -5096,230 +4864,11 @@ impl DOMJavaScriptBindings {
                 indices.into_iter().map(|i| document.Node(i).Id()).collect(),
             );
         }
-        fn visit(
-            document: &Document,
-            index: usize,
-            collection: &NodeCollection,
-            result: &mut Vec<HostObjectId>,
-        ) {
-            for &child in document.Node(index).Children() {
-                let node = document.Node(child);
-                let element = node.Type() == DOMNodeType::kElement;
-                let matched = match collection.kind.as_str() {
-                    "childNodes" => true,
-                    "children" => element,
-                    "getElementsByTagName" => {
-                        element
-                            && (collection.query == "*"
-                                || node.Name() == collection.query
-                                || (node.Namespace() == DOMNamespace::kHTML
-                                    && node.Name() == collection.query.to_ascii_lowercase()))
-                    }
-                    "getElementsByClassName" => element && has_classes(node, &collection.query),
-                    _ => false,
-                };
-                if matched {
-                    result.push(node.Id());
-                }
-                if collection.kind != "childNodes" && collection.kind != "children" {
-                    visit(document, child, collection, result);
-                }
-            }
-        }
-        let mut result = Vec::new();
-        if collection.kind == "options" {
-            result = document.SelectOptionNodeIds(root);
-        } else if collection.kind == "labels" {
-            result = document
-                .ElementInternalsLabels(root)
-                .into_iter()
-                .map(|label| document.Node(label).Id())
-                .collect();
-        } else {
-            visit(document, root, collection, &mut result);
-        }
-        if let Some(key) = cache_key {
-            let ids = Rc::new(result);
-            *collection.membership_cache.borrow_mut() = Some(CollectionMembershipCache {
-                key,
-                ids: ids.clone(),
-            });
-            CollectionNodes::Shared(ids)
-        } else {
-            // Overflow, unknown kinds and transient query snapshots keep fresh traversal.
-            collection.membership_cache.borrow_mut().take();
-            CollectionNodes::Owned(result)
-        }
+        webapi_dom::collections::CollectionMembers(document, collection)
     }
 }
-// cpp: webapi/dom_bindings.cc:199-213
-fn has_classes(node: &dom::persistent_document::DOMNode, query: &str) -> bool {
-    let Some(classes) = node.FindAttribute("class") else {
-        return false;
-    };
-    let mut any = false;
-    for word in query
-        .split(|c: char| matches!(c, ' ' | '\t'..='\r'))
-        .filter(|s| !s.is_empty())
-    {
-        any = true;
-        if !classes
-            .value
-            .split_ascii_whitespace()
-            .any(|candidate| candidate == word)
-        {
-            return false;
-        }
-    }
-    any
-}
-
 fn is_control(node: &dom::persistent_document::DOMNode) -> bool {
     node.IsHTMLElement("input") || node.IsHTMLElement("textarea") || node.IsHTMLElement("select")
-}
-
-// cpp: webapi/dom_bindings.cc:55-64
-fn append_descendant_text(document: &Document, node: usize, output: &mut String) {
-    let node = document.Node(node);
-    if node.Type() == DOMNodeType::kText {
-        output.push_str(node.Data());
-        return;
-    }
-    for &child in node.Children() {
-        append_descendant_text(document, child, output);
-    }
-}
-
-// cpp: webapi/dom_bindings.cc:66-75
-fn text_content(document: &Document, node: usize) -> String {
-    if is_character_data(document.Node(node).Type()) {
-        return document.Node(node).Data().into();
-    }
-    let mut output = String::new();
-    append_descendant_text(document, node, &mut output);
-    output
-}
-
-// cpp: webapi/dom_bindings.cc:77-85
-fn append_escaped(text: &str, output: &mut String, attribute: bool) {
-    for character in text.chars() {
-        match character {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' if !attribute => output.push_str("&gt;"),
-            '"' if attribute => output.push_str("&quot;"),
-            _ => output.push(character),
-        }
-    }
-}
-
-// cpp: webapi/dom_bindings.cc:87-92
-fn is_void_html_element(name: &str) -> bool {
-    [
-        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
-        "source", "track", "wbr",
-    ]
-    .contains(&name)
-}
-
-// cpp: webapi/dom_bindings.cc:94-130
-fn serialize_node(document: &Document, index: usize, output: &mut String) {
-    let node = document.Node(index);
-    if node.IsCDATASection() && !document.IsInHTMLDocument(index) {
-        output.push_str("<![CDATA[");
-        output.push_str(node.Data());
-        output.push_str("]]>");
-        return;
-    }
-    if node.Type() == DOMNodeType::kText {
-        append_escaped(node.Data(), output, false);
-        return;
-    }
-    if node.Type() == DOMNodeType::kComment {
-        output.push_str("<!--");
-        output.push_str(node.Data());
-        output.push_str("-->");
-        return;
-    }
-    if matches!(
-        node.Type(),
-        DOMNodeType::kDocument | DOMNodeType::kDocumentFragment
-    ) {
-        for &child in node.Children() {
-            serialize_node(document, child, output);
-        }
-        return;
-    }
-    if node.Type() != DOMNodeType::kElement {
-        return;
-    }
-    output.push('<');
-    output.push_str(node.Name());
-    for attribute in node.Attributes() {
-        output.push(' ');
-        if !attribute.prefix.is_empty() {
-            output.push_str(&attribute.prefix);
-            output.push(':');
-        }
-        output.push_str(&attribute.local_name);
-        output.push_str("=\"");
-        append_escaped(&attribute.value, output, true);
-        output.push('"');
-    }
-    output.push('>');
-    if node.Namespace() == DOMNamespace::kHTML && is_void_html_element(node.Name()) {
-        return;
-    }
-    let contents = document.TemplateContents(index).unwrap_or(index);
-    for &child in document.Node(contents).Children() {
-        serialize_node(document, child, output);
-    }
-    output.push_str("</");
-    output.push_str(node.Name());
-    output.push('>');
-}
-
-// cpp: webapi/dom_bindings.cc:132-138
-fn inner_html(document: &Document, index: usize) -> String {
-    let mut output = String::new();
-    let contents = document.TemplateContents(index).unwrap_or(index);
-    for &child in document.Node(contents).Children() {
-        serialize_node(document, child, &mut output);
-    }
-    output
-}
-
-// DOM Parsing and Serialization: Element.outerHTML serializes the element
-// itself, whereas innerHTML serializes only its child fragment.
-fn outer_html(document: &Document, index: usize) -> String {
-    let mut output = String::new();
-    serialize_node(document, index, &mut output);
-    output
-}
-
-// cpp: webapi/dom_bindings.cc:140-161
-fn node_type_number(node_type: DOMNodeType) -> f64 {
-    match node_type {
-        DOMNodeType::kElement => 1.0,
-        DOMNodeType::kText => 3.0,
-        DOMNodeType::kProcessingInstruction => 7.0,
-        DOMNodeType::kComment => 8.0,
-        DOMNodeType::kDocument => 9.0,
-        DOMNodeType::kDocumentType => 10.0,
-        DOMNodeType::kDocumentFragment => 11.0,
-    }
-}
-
-// cpp: webapi/dom_bindings.cc:163-191
-fn node_name(node_type: DOMNodeType, name: &str, namespace: DOMNamespace) -> String {
-    match node_type {
-        DOMNodeType::kDocument => "#document".into(),
-        DOMNodeType::kText => "#text".into(),
-        DOMNodeType::kComment => "#comment".into(),
-        DOMNodeType::kDocumentFragment => "#document-fragment".into(),
-        DOMNodeType::kElement if namespace == DOMNamespace::kHTML => name.to_ascii_uppercase(),
-        _ => name.into(),
-    }
 }
 
 #[cfg(test)]

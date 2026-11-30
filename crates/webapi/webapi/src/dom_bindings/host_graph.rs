@@ -259,6 +259,12 @@ impl Drop for ListenerCellRoots {
         }
     }
 }
+/// The DOM area's MutationRecord node roots enter the same wrapper graph.
+impl webapi_dom::mutation_observers::HostObjectRooting for DOMHostGraph {
+    fn SetRoot(&self, id: HostObjectId, reason: u64, rooted: bool) {
+        DOMHostGraph::SetRoot(self, id, reason, rooted)
+    }
+}
 impl HostObjectTraceSource for DOMHostGraph {
     // Mirrors every producer drained by TakeChanges, without allocating.
     fn HasChanges(&self) -> bool {

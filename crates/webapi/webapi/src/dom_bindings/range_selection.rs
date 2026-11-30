@@ -22,7 +22,7 @@ impl ScriptNativeObject for NativeRange {
 
 impl DOMJavaScriptBindings {
     fn RangeError(error: dom::DOMRangeError) -> HostResult {
-        Self::popup_error(&dom::error::DOMException::from(error))
+        webapi_dom::dom_exception::ThrowRangeError(error)
     }
 
     fn NativeRange(&self, id: HostObjectId) -> Option<Rc<NativeRange>> {

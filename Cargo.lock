@@ -5321,6 +5321,7 @@ dependencies = [
  "skia",
  "style",
  "webapi_bindings",
+ "webapi_dom",
  "webapi_events",
  "webapi_fetch",
  "webapi_window",
@@ -5337,16 +5338,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "webapi_window"
+name = "webapi_dom"
 version = "0.0.1"
 dependencies = [
- "browser_tracing",
+ "dom",
  "foundation",
- "getrandom 0.4.3",
- "interaction",
  "javascript",
- "style",
- "url",
  "webapi_bindings",
 ]
 
@@ -5371,6 +5368,20 @@ dependencies = [
  "navigation_history",
  "webapi_bindings",
  "xhr_transport",
+]
+
+[[package]]
+name = "webapi_window"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "getrandom 0.4.3",
+ "interaction",
+ "javascript",
+ "style",
+ "url",
+ "webapi_bindings",
 ]
 
 [[package]]

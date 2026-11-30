@@ -1,13 +1,30 @@
 //! MutationObserverAgentData: native delegates and script observers share one
 //! record owner, creation priority and notify microtask on the JS Agent queue.
 //! Chromium 6c1d401fcca5: mutation_observer.cc:60-147,248-310,355-395.
-use super::*;
+//! Moved from crates/webapi/webapi/src/dom_bindings/native_mutation_observers.rs;
+//! the facade keeps the `__mutationObserver*` host-call dispatch and roots
+//! record nodes in its wrapper graph through `HostObjectRooting`.
 use dom::mutation_observers::{
     CapturedMutationData, CapturedMutationRecord, MutationObserverId, MutationObserverOptions,
     MutationRecordSink,
 };
-use javascript::javascript_runtime::{JavaScriptAgentMicrotasks, WeakJavaScriptFunction};
+use dom::DOM;
+use javascript::javascript_runtime::{
+    HostObjectId, HostObjectRef, HostValue, JavaScriptAgentMicrotasks, JavaScriptFunction,
+    JavaScriptHostObjectNamespace, JavaScriptHostRuntime, JavaScriptNull, JavaScriptRealm,
+    WeakJavaScriptFunction, WeakJavaScriptHostObjectNamespace,
+};
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::{collections::BTreeSet, rc::Weak};
+
+/// The wrapper graph's root registry: pending MutationRecords keep their
+/// nodes' wrappers alive (Blink traces them from MutationRecord). The facade
+/// implements it for its host graph.
+pub trait HostObjectRooting {
+    fn SetRoot(&self, id: HostObjectId, reason: u64, rooted: bool);
+}
 
 // Existing root reasons 3/4/5 are focused/active-event/currentScript. This
 // document's pending MutationRecords use their own counted activity reason.
@@ -56,7 +73,7 @@ pub trait NativeMutationObserverFactory {
 
 const MUTATION_RECORD_ROOT: u64 = 6;
 struct MutationRoots {
-    graph: Option<Rc<DOMHostGraph>>,
+    graph: Option<Rc<dyn HostObjectRooting>>,
     counts: RefCell<HashMap<u64, usize>>,
 }
 struct RecordRootLease {
@@ -138,7 +155,7 @@ impl DOMNativeMutationObservers {
         self.queue.borrow().clone()
     }
 
-    pub(super) fn new(document: &Rc<RefCell<DOM>>, graph: Rc<DOMHostGraph>) -> Rc<Self> {
+    pub fn new(document: &Rc<RefCell<DOM>>, graph: Rc<dyn HostObjectRooting>) -> Rc<Self> {
         Self::Create(document, Some(graph), None)
     }
     pub fn ForNativeDocument(
@@ -149,7 +166,7 @@ impl DOMNativeMutationObservers {
     }
     fn Create(
         document: &Rc<RefCell<DOM>>,
-        graph: Option<Rc<DOMHostGraph>>,
+        graph: Option<Rc<dyn HostObjectRooting>>,
         queue: Option<Rc<dyn JavaScriptAgentMicrotasks>>,
     ) -> Rc<Self> {
         let identity = document.borrow().GetDocument().RootHandle();
@@ -176,13 +193,13 @@ impl DOMNativeMutationObservers {
             .InstallMutationRecordSink(Rc::downgrade(&sink));
         result
     }
-    pub(super) fn BindRuntime(&self, realm: &JavaScriptRealm) {
+    pub fn BindRuntime(&self, realm: &JavaScriptRealm) {
         *self.queue.borrow_mut() = realm.NativeMicrotasks();
     }
-    pub(super) fn BindHostObjectNamespace(&self, namespace: &JavaScriptHostObjectNamespace) {
+    pub fn BindHostObjectNamespace(&self, namespace: &JavaScriptHostObjectNamespace) {
         *self.object_namespace.borrow_mut() = namespace.Downgrade();
     }
-    pub(super) fn BindScriptDelivery(&self, callback: &JavaScriptFunction) {
+    pub fn BindScriptDelivery(&self, callback: &JavaScriptFunction) {
         *self.script_delivery.borrow_mut() = callback.Downgrade();
     }
     fn CurrentDocument(&self) -> Option<Rc<RefCell<DOM>>> {
@@ -312,7 +329,7 @@ impl DOMNativeMutationObservers {
     fn Take(&self, id: MutationObserverId) -> Vec<ObserverRecord> {
         self.records.borrow_mut().remove(&id).unwrap_or_default()
     }
-    pub(super) fn Disconnect(&self, id: MutationObserverId) {
+    pub fn Disconnect(&self, id: MutationObserverId) {
         if let Some(document) = self.CurrentDocument() {
             document
                 .borrow_mut()
@@ -321,9 +338,9 @@ impl DOMNativeMutationObservers {
         }
         self.records.borrow_mut().remove(&id);
     }
-    pub(super) fn TakeRecordsValue(
+    pub fn TakeRecordsValue(
         &self,
-        bindings: &DOMJavaScriptBindings,
+        static_node_list: &dyn Fn(Vec<u64>) -> HostObjectRef,
         id: MutationObserverId,
     ) -> HostValue {
         let records = Rc::new(self.Take(id));
@@ -388,12 +405,12 @@ impl DOMNativeMutationObservers {
                         if added_nodes.is_empty() {
                             null()
                         } else {
-                            HostValue::Object(bindings.StaticNodeList(added_nodes.clone()))
+                            HostValue::Object(static_node_list(added_nodes.clone()))
                         },
                         if removed_nodes.is_empty() {
                             null()
                         } else {
-                            HostValue::Object(bindings.StaticNodeList(removed_nodes.clone()))
+                            HostValue::Object(static_node_list(removed_nodes.clone()))
                         },
                         previous_sibling
                             .map(|id| HostValue::Object(HostObjectRef { id }))
