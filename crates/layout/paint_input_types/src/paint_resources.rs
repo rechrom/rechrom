@@ -13,7 +13,7 @@ use std::sync::Arc;
 /// (core/layout/layout_html_canvas.cc:99-112 LayoutHTMLCanvas::InvalidatePaint,
 /// Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15); Layout never depends on
 /// the canvas rendering-context package that draws it.
-pub use canvas::CanvasPaintResource;
+pub use canvas_resource::CanvasPaintResource;
 
 /// Immutable resources and host geometry retained with a fragment result.
 // cpp: layoutng_fragment_tree/fragment_tree.h:12-17
@@ -26,7 +26,7 @@ pub struct PaintResources {
     /// Immutable front-buffer snapshots published by Canvas contexts. They
     /// remain a distinct producer catalog even though Raster lowers both
     /// canvas and decoded bitmap frames to SkImage resources.
-    pub canvases: Arc<[canvas::CanvasPaintResource]>,
+    pub canvases: Arc<[canvas_resource::CanvasPaintResource]>,
     pub device_pixel_ratio: f64,
     pub preferred_color_scheme: u8,
     /// Page/browser zoom already applied to retained Layout coordinates.

@@ -10,7 +10,7 @@ pub struct CanvasChildRecordReplay {
     pub list: Arc<ContentDisplayItemList<SkRegion>>,
     pub offset: Vector2dF,
 }
-impl canvas::CanvasRecordReadLease for CanvasChildRecordReplay {
+impl canvas_record::CanvasRecordReadLease for CanvasChildRecordReplay {
     fn VisitCustomData(&self, visitor: &mut dyn FnMut(u32)) {
         self.list.paint_op_buffer().VisitCustomData(visitor);
     }

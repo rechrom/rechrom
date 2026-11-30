@@ -440,7 +440,8 @@ dependencies = [
 name = "cc_paint"
 version = "0.0.1"
 dependencies = [
- "canvas",
+ "canvas_record",
+ "canvas_resource",
  "compositor_animation",
  "compositor_tree",
  "compositor_values",
@@ -3414,7 +3415,7 @@ dependencies = [
 name = "paint_input_types"
 version = "0.0.1"
 dependencies = [
- "canvas",
+ "canvas_resource",
  "font_engine",
  "foundation",
  "image_resource",

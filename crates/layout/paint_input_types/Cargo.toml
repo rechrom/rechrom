@@ -7,7 +7,7 @@ edition = "2021"
 # Compositor and Style. Only lower value crates may be named here: never
 # layout_base or a layout_* package.
 [dependencies]
-canvas = { path = "../../canvas" }
+canvas_resource = { path = "../../canvas/canvas_resource" }
 foundation = { path = "../../foundation" }
 font_engine = { path = "../../font_engine" }
 image_resource = { path = "../../image_resource" }

@@ -44,6 +44,10 @@ const ROOTS: &[(&str, Root)] = &[
     ("image_decoder", Root::Platform),
     ("image_resource", Root::Platform),
     ("web_font", Root::Platform),
+    // Canvas values Paint, cc and Viz name (crates/canvas/README.md): the
+    // frame resource / pixel snapshot and the child-record read lease.
+    ("canvas_resource", Root::Platform),
+    ("canvas_record", Root::Platform),
     // Document value roots.
     ("layout_geometry", Root::Value),
     ("layout_style", Root::Value),
@@ -291,7 +295,9 @@ const ENGINES: &[Engine] = &[
         pipeline: false,
         facades: &["webgl", "webgpu"],
         internals: &["gpu_webgl"],
-        uses: &[],
+        // WebGLRenderingContextBase is a CanvasRenderingContext
+        // (modules/webgl/webgl_rendering_context_base.h).
+        uses: &["canvas"],
     },
     Engine {
         name: "document_image",
@@ -324,7 +330,7 @@ const ENGINES: &[Engine] = &[
         name: "canvas",
         pipeline: false,
         facades: &["canvas"],
-        internals: &["canvas_2d", "canvas_record", "canvas_resource"],
+        internals: &["canvas_2d"],
         uses: &[],
     },
 ];
@@ -371,22 +377,6 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     // WebAPI name css_parser directly), canvas values come through
     // paint_input_types and Skia path geometry through paint_skia.
     ("layout_base", "cssom", "third_party/blink/renderer/core/css/out_of_flow_data.h"),
-    // Temporary: these value roots name canvas values (CanvasPaintResource,
-    // CanvasPixelSnapshot, CanvasRecordReadLease, the context traits) that
-    // were a Platform root until canvas became a side engine. They go away
-    // when the roots name `canvas_resource` / `canvas_record` directly or
-    // those values move to a root.
-    // LayoutHTMLCanvas paints the element's current frame:
-    // core/paint/html_canvas_painter.cc HTMLCanvasPainter::PaintReplaced.
-    ("paint_input_types", "canvas", "third_party/blink/renderer/core/paint/html_canvas_painter.cc"),
-    // The canvas frame is drawn as a cc::PaintImage
-    // (platform/graphics/static_bitmap_image.h PaintImageForCurrentFrame)
-    // and the child record is replayed as a cc record.
-    ("cc_paint", "canvas", "third_party/blink/renderer/platform/graphics/static_bitmap_image.h"),
-    // WebGLRenderingContextBase is a CanvasRenderingContext:
-    // modules/webgl/webgl_rendering_context_base.h.
-    ("webgl", "canvas", "third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h"),
-    ("gpu_webgl", "canvas", "third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

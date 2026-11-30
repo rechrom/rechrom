@@ -190,7 +190,7 @@ mod tests {
     use super::{image_usage, visit_shader_images};
     use crate::PaintRecord;
     use compositor_values::surface_id::ContentColorUsage;
-    use canvas::CanvasPaintResource;
+    use canvas_resource::CanvasPaintResource;
     use paint_input_types::PaintResources;
     use paint_input_types::paint_input::{
         PaintShader, PaintShaderKind, SvgPatternCommand, SvgPatternData, SvgPatternImage,
