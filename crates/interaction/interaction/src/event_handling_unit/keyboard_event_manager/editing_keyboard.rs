@@ -83,10 +83,7 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
             let command_type = EditingCommandType::FromCommandName(
                 &command.name.encode_utf16().collect::<Vec<_>>(),
             );
-            if !self
-                .text_input
-                .WithDefaultHandling(|| self.ExecuteWithValue(command_type, &command.value))
-            {
+            if !self.ExecuteWithValue(command_type, &command.value) {
                 break;
             }
             executed = true;
@@ -110,8 +107,7 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
             dispatcher,
             previous,
         };
-        self.text_input
-            .WithDefaultHandling(|| self.Execute(command))
+        self.Execute(command)
     }
     fn GetActiveEditContext(&self) -> Option<Rc<dyn ActiveEditContext>> {
         self.editor

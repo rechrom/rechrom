@@ -1151,12 +1151,6 @@ pub struct DispatchTurn<'listener, 'frame> {
     pub(crate) event_handler_turn: RefCell<
         Option<std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>>,
     >,
-    /// EventHandler::DefaultTextInputEventHandler while a text-input owner
-    /// (EventHandler::HandleTextInputEvent, an Editor command) dispatches its
-    /// TextEvent. Paste, drop, composition and incremental insertion still
-    /// insert from their initiators after dispatch, so Editor::HandleTextEvent
-    /// is not yet every TextEvent's default (node.cc:3432-3437).
-    pub(crate) text_input_default: RefCell<Option<Rc<dyn Fn(&EventRef) + 'frame>>>,
     pub(crate) editing_command_event: RefCell<Option<EventRef>>,
     /// The in-flight dispatch stack: one entry per EventDispatcher::Dispatch
     /// running in this turn (a nested dispatch pushes above its caller and
@@ -1184,7 +1178,6 @@ impl<'listener, 'frame> DispatchTurn<'listener, 'frame> {
             editing_geometry_revision,
             input_dispatch_result: RefCell::new(None),
             event_handler_turn: RefCell::new(None),
-            text_input_default: RefCell::new(None),
             editing_command_event: RefCell::new(None),
             in_flight: RefCell::new(Vec::new()),
             _scopes: std::marker::PhantomData,
@@ -1489,15 +1482,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
     pub(crate) fn InteractionOutput(&self) -> &crate::interaction_contract::InteractionOutputEmitter {
         &self.units.emit
-    }
-    pub(crate) fn SetTextInputDefaultHandler(
-        &self,
-        handler: Option<Rc<dyn Fn(&EventRef) + 'frame>>,
-    ) {
-        *self.turn.text_input_default.borrow_mut() = handler;
-    }
-    pub(crate) fn TextInputDefaultHandler(&self) -> Option<Rc<dyn Fn(&EventRef) + 'frame>> {
-        self.turn.text_input_default.borrow().clone()
     }
     /// Lends the input's EventHandler turn to this dispatch turn, so
     /// Node::DefaultEventHandler reaches the frame's EventHandler directly.

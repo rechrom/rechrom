@@ -619,9 +619,17 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         handler.StartMiddleClickAutoscroll(&*turn, layout);
     }
     fn TextEventDefaultHandler(&self, event: &EventRef) {
-        // Clone the callback before entry to allow listener reentry.
-        if let Some(handler) = self.TextInputDefaultHandler() {
-            handler(event);
+        // Source: node.cc:3432-3437: frame->GetEventHandler().
+        // DefaultTextInputEventHandler(text_event) -> Editor::HandleTextEvent
+        // (event_handler.cc:2532-2535) for every TextEvent. Drop and
+        // IncrementalInsertion stay with their initiators (editor.cc:145-154).
+        use crate::editing_unit::input_method_controller::event_handler_text_input::PageEventHandlerTextInput;
+        let text_input = PageEventHandlerTextInput::new(self);
+        text_input.DefaultTextInputEventHandler(event);
+        if let Err(error) = text_input.Finish() {
+            std::panic::panic_any(crate::native_interaction::InteractionError::SourceInput(
+                format!("Editor::HandleTextEvent: {error}"),
+            ));
         }
     }
     fn KeyboardEventDefaultHandler(

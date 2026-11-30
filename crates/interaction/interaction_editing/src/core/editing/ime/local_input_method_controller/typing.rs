@@ -741,18 +741,6 @@ pub(super) fn InsertAtSelection(
     }
     inserted
 }
-pub(super) fn ReplaceFragment(
-    commands: &PageCompositionCommands<'_>,
-    fragment: u64,
-    smart: bool,
-    match_style: bool,
-    transfer: Option<Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>>,
-) -> Result<(), &'static str> {
-    ReplaceFragmentWithOptions(commands, fragment,
-        crate::core::editing::commands::replace_selection_command::ReplaceSelectionOptions {
-            smart_replace: smart, match_style, prevent_nesting: true, sanitize_fragment: true, ..Default::default()
-        }, InputType::kInsertFromPaste, transfer)
-}
 pub(super) fn ReplaceFragmentWithOptions(
     commands: &PageCompositionCommands<'_>,
     fragment: u64,

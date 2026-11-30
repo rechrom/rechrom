@@ -85,19 +85,14 @@ pub fn PastePlainText(
     dispatcher: &dyn EditingEventDispatch,
     snapshot:&crate::core::editing::commands::clipboard_commands::PrimaryClipboardSnapshot,
 ) -> Result<(), &'static str> {
-    let frame = dispatcher.FrameSelection();
+    // Source: clipboard_commands.cc:502-510 PasteAsPlainTextFromClipboard:
+    // the TextEvent's default (Editor::HandleTextEvent, editor.cc:160-174)
+    // performs ReplaceSelectionWithText.
     // Target lookup is performed after beforeinput, which may move selection.
     let Some(target) = PasteEventTarget(dispatcher, true) else {
         return Ok(());
     };
     let text: Vec<_> = snapshot.plain_text.encode_utf16().collect();
-    let identity = dispatcher
-        .KeyboardTargets()
-        .DocumentOwner()
-        .borrow()
-        .GetDocument()
-        .RootHandle()
-        .Identity();
     let mut event =
         interaction_event_dispatch::core::events::text_event::TextEvent::CreateForPlainTextPaste(
             Some(dispatcher.KeyboardTargets().WindowView()),
@@ -107,27 +102,11 @@ pub fn PastePlainText(
         );
     use interaction_event_dispatch::core::dom::events::event::EventInterface;
     event.BaseEventMut().SetTrusted(true);
-    let result = dispatcher
-        .DispatchEvent(
-            &target,
-            interaction_event_dispatch::core::dom::events::event::EventRef::new(event),
-        )
-        ;
-    if result != NativeResult::kNotCanceled
-        || !frame.IsAvailable()
-        || dispatcher
-            .KeyboardTargets()
-            .DocumentOwner()
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity()
-            != identity
-    {
-        return Ok(());
-    }
-    let fragment = dispatcher.CreatePasteTextFragment(&text)?;
-    ApplyFramePasteReplacement(dispatcher, &fragment, snapshot.smart_replace, true, None)
+    dispatcher.DispatchEvent(
+        &target,
+        interaction_event_dispatch::core::dom::events::event::EventRef::new(event),
+    );
+    Ok(())
 }
 pub fn PasteFromClipboard(
     dispatcher: &dyn EditingEventDispatch,
@@ -184,105 +163,26 @@ pub fn PasteFromClipboard(
             )
         }
     };
+    // Source: clipboard_commands.cc:486-499 PasteAsFragment: the TextEvent's
+    // default (Editor::HandleTextEvent, editor.cc:160-174) performs
+    // ReplaceSelectionWithFragment.
     let Some(target) = PasteEventTarget(dispatcher, true) else {
         return Ok(());
     };
-    let identity = dispatcher
-        .KeyboardTargets()
-        .DocumentOwner()
-        .borrow()
-        .GetDocument()
-        .RootHandle()
-        .Identity();
     let mut event =
         interaction_event_dispatch::core::events::text_event::TextEvent::CreateForFragmentPaste(
             Some(dispatcher.KeyboardTargets().WindowView()),
-            Rc::new(fragment.clone()),
+            Rc::new(fragment),
             snapshot.smart_replace,
             match_style,
-            transfer
-                .clone()
-                .ok_or("ClipboardCommands paste DataTransfer")?,
+            transfer.ok_or("ClipboardCommands paste DataTransfer")?,
             dispatcher.EventClock(),
         );
     use interaction_event_dispatch::core::dom::events::event::{EventInterface, EventRef};
     event.BaseEventMut().SetTrusted(true);
-    if dispatcher
-        .DispatchEvent(&target, EventRef::new(event))
-        != NativeResult::kNotCanceled
-        || !frame.IsAvailable()
-        || dispatcher
-            .KeyboardTargets()
-            .DocumentOwner()
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity()
-            != identity
-    {
-        return Ok(());
-    }
-    ApplyFramePasteReplacement(dispatcher, &fragment, snapshot.smart_replace, match_style, transfer)
+    dispatcher.DispatchEvent(&target, EventRef::new(event));
+    Ok(())
 }
-
-pub fn ApplyPasteReplacement(
-    dispatcher: &dyn EditingEventDispatch,
-    document: InteractionDocument,
-    editor: Rc<PageEditingOwners>,
-    selections: Rc<SelectionState>,
-    interaction: Rc<RefCell<UserInteractionState>>,
-    emit: InteractionDOMMutationEmitter,
-    frame: Rc<PageFrameSelection>,
-    fragment: &crate::core::editing::serializers::selection_markup::RetainedFragment,
-    smart: bool,
-    match_style: bool,
-    transfer: Option<Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>>,
-) -> Result<(), &'static str> {
-    if !fragment.IsCurrent() {
-        return Ok(());
-    }
-    let selection = Rc::new(PageCompositionSelection {
-        document: document.clone(),
-        editor,
-        selections,
-        interaction,
-        frame: Some(frame),
-        input_frame: dispatcher.WidgetInputHandling(),
-    });
-    let commands = PageCompositionCommands {
-        document,
-        dispatcher,
-        selection,
-        emit,
-        ending: RefCell::new(None),
-    };
-    typing::ReplaceFragment(&commands, fragment.root, smart, match_style, transfer)
-}
-/// ApplyPasteReplacement over the frame's own Document, Editor,
-/// SelectionState, focus state, mutation emitter and FrameSelection
-/// (Editor::ReplaceSelectionWithFragment for paste).
-fn ApplyFramePasteReplacement(
-    dispatcher: &dyn EditingEventDispatch,
-    fragment: &crate::core::editing::serializers::selection_markup::RetainedFragment,
-    smart: bool,
-    match_style: bool,
-    transfer: Option<Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>>,
-) -> Result<(), &'static str> {
-    ApplyPasteReplacement(
-        dispatcher,
-        dispatcher.Document().clone(),
-        dispatcher.EditingOwners(),
-        dispatcher.EditingSelectionState(),
-        dispatcher.KeyboardState(),
-        dispatcher.EditorCommandMutationEmitter(),
-        dispatcher.FrameSelection().clone(),
-        fragment,
-        smart,
-        match_style,
-        transfer,
-    )
-}
-
 struct PageCompositionNode {
     _document: InteractionDocument,
     id: u64,
@@ -840,22 +740,22 @@ impl CompositionCommands for PageCompositionCommands<'_> {
         composition: TextCompositionType,
         _incremental: bool,
     ) {
+        // Source: typing_command.cc:433-444 TypingCommand::InsertText: a
+        // confirmed composition dispatches DispatchTextInputEvent's
+        // IncrementalInsertion TextEvent at the focused element
+        // (typing_command.cc:100-118), whose default Editor::HandleTextEvent
+        // leaves to this TypingCommand. The rich-text TypingCommand
+        // (`typing::Insert`) dispatches its own.
         if composition == TextCompositionType::kTextCompositionConfirm
             && self.selection.selections.ActiveControl().is_some()
         {
+            let focused = self.dispatcher.KeyboardState().borrow().focused_node_id;
             let Some(target) =
-                self.dispatcher
-                    .KeyboardTargets()
-                    .ResolveTarget(match self.selection.Root() {
-                        Some(root) => root,
-                        None => return,
-                    })
+                focused.and_then(|id| self.dispatcher.KeyboardTargets().ResolveTarget(id))
             else {
                 return;
             };
-            if self
-                .dispatcher
-                .DispatchTextEvent(&target, text, true)
+            if self.dispatcher.DispatchIncrementalTextEvent(&target, text)
                 != NativeResult::kNotCanceled
             {
                 return;
@@ -864,27 +764,34 @@ impl CompositionCommands for PageCompositionCommands<'_> {
         self.Insert(text, select_inserted, composition);
     }
     fn HandleCompositionTextInput(&self, text: &[u16]) {
-        self.InsertCompositionText(
-            text,
-            false,
-            TextCompositionType::kTextCompositionConfirm,
-            false,
-        );
+        // Source: input_method_controller.cc:494-499: frame.GetEventHandler().
+        // HandleTextInputEvent(text, nullptr, kTextEventInputComposition)
+        // (event_handler.cc:2504-2530); the TextEvent's default
+        // (Editor::HandleTextEvent -> InsertTextWithoutSendingTextEvent)
+        // inserts.
+        let focused = self.dispatcher.KeyboardState().borrow().focused_node_id;
+        let Some(target) = self
+            .dispatcher
+            .KeyboardTargets()
+            .EventTargetNodeForDocument(focused)
+        else {
+            return;
+        };
+        self.dispatcher.DispatchTextEvent(&target, text, true);
     }
     fn EditorInsertText(&self, text: &[u16]) {
-        let Some(root) = self.selection.Root() else {
-            return;
-        };
-        let Some(target) = self.dispatcher.KeyboardTargets().ResolveTarget(root) else {
-            return;
-        };
-        if self
+        // Source: editor.cc:486-489 Editor::InsertText -> EventHandler::
+        // HandleTextInputEvent(text, nullptr) (event_handler.cc:2504-2530):
+        // the keyboard TextEvent's default (Editor::HandleTextEvent) inserts.
+        let focused = self.dispatcher.KeyboardState().borrow().focused_node_id;
+        let Some(target) = self
             .dispatcher
-            .DispatchTextEvent(&target, text, false)
-            == NativeResult::kNotCanceled
-        {
-            self.Insert(text, false, TextCompositionType::kTextCompositionNone);
-        }
+            .KeyboardTargets()
+            .EventTargetNodeForDocument(focused)
+        else {
+            return;
+        };
+        self.dispatcher.DispatchTextEvent(&target, text, false);
     }
     fn CloseTyping(&self) {
         self.selection.editor.ime_typing.typing.CloseTyping();
@@ -1310,42 +1217,33 @@ pub fn ExecuteTypingEditorCommand(
     dispatcher: &dyn EditingEventDispatch,
     command: crate::core::editing::commands::editor_command_table::ExecuteFunction,
     value: &str,
+    source: crate::core::editing::commands::editor_command_table::EditorCommandSource,
 ) -> bool {
-    use crate::core::editing::commands::editor_command_table::ExecuteFunction as F;
+    use crate::core::editing::commands::editor_command_table::{
+        EditorCommandSource, ExecuteFunction as F,
+    };
+    // Source: insert_commands.cc:88-95,160-189,218-225: InsertTab,
+    // InsertBacktab, InsertNewline and the key-binding InsertLineBreak are
+    // EventHandler::HandleTextInputEvent; the TextEvent's default
+    // (Editor::HandleTextEvent) inserts, and the command returns
+    // DefaultHandled() || defaultPrevented() (event_handler.cc:2504-2530).
+    // A DOM InsertLineBreak runs TypingCommand::InsertLineBreak directly.
     let text_event = match command {
         F::InsertCommands_ExecuteInsertTab | F::InsertCommands_ExecuteInsertBacktab => {
             Some(([9], false))
         }
-        F::InsertCommands_ExecuteInsertLineBreak => Some(([10], true)),
+        F::InsertCommands_ExecuteInsertLineBreak
+            if source == EditorCommandSource::kMenuOrKeyBinding =>
+        {
+            Some(([10], true))
+        }
         F::InsertCommands_ExecuteInsertNewline => Some(([10], !PasteCanEditRichly(dispatcher))),
         _ => None,
     };
     if let Some((data, line_break)) = text_event {
-        let identity = dispatcher
-            .KeyboardTargets()
-            .DocumentOwner()
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity();
-        match dispatcher.DispatchEditorCommandTextEvent(&data, line_break) {
-            None => return false,
-            Some(result) if result != NativeResult::kNotCanceled => return true,
-            Some(_) => {}
-        }
-        if !dispatcher.FrameSelection().IsAvailable()
-            || dispatcher
-                .KeyboardTargets()
-                .DocumentOwner()
-                .borrow()
-                .GetDocument()
-                .RootHandle()
-                .Identity()
-                != identity
-        {
-            return false;
-        }
-        dispatcher.FrameSelection().PrepareEditing();
+        return dispatcher
+            .DispatchEditorCommandTextEvent(&data, line_break)
+            .is_some_and(|result| result != NativeResult::kNotCanceled);
     }
     let _events = dispatcher.EditorCommandEventQueueScope();
     let commands = PageCompositionCommands {
@@ -1381,20 +1279,6 @@ pub fn ExecuteTypingEditorCommand(
         F::InsertCommands_ExecuteInsertParagraph => typing::InsertNewline(&commands, false),
         F::InsertCommands_ExecuteInsertNewlineInQuotedContent => {
             typing::InsertQuotedNewline(&commands)
-        }
-        F::InsertCommands_ExecuteInsertNewline => typing::InsertNewline(
-            &commands,
-            text_event.is_some_and(|(_, line_break)| line_break),
-        ),
-        F::InsertCommands_ExecuteInsertTab | F::InsertCommands_ExecuteInsertBacktab => {
-            typing::InsertWithInputType(
-                &commands,
-                &[9],
-                false,
-                TextCompositionType::kTextCompositionNone,
-                InputType::kInsertText,
-            );
-            true
         }
         _ => false,
     }

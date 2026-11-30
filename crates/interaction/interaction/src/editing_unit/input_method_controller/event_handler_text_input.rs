@@ -60,36 +60,14 @@ impl<'listener: 'frame, 'frame> PageEventHandlerTextInput<'listener, 'frame> {
     ) -> bool {
         event_handler::HandleTextInputEvent(text, underlying, kind, self)
     }
-    /// Source EditorCommand execution can dispatch a text event through its
-    /// existing caller; bind the same native default owner for that scope.
-    pub(crate) fn WithDefaultHandling<T>(&self, run: impl FnOnce() -> T) -> T {
-        let context = self.clone();
-        let previous = self.dispatcher.TextInputDefaultHandler();
-        self.dispatcher
-            .SetTextInputDefaultHandler(Some(Rc::new(move |event| {
-                context.DefaultTextInputEventHandler(event)
-            })));
-        let _binding = DefaultBinding {
-            dispatcher: &self.dispatcher,
-            previous,
-        };
-        run()
-    }
     pub(crate) fn CanEdit(&self) -> bool {
         editor_text_event::EditorCanEdit(&self.dispatcher, self)
     }
-    fn DefaultTextInputEventHandler(&self, event: &EventRef) {
+    /// EventHandler::DefaultTextInputEventHandler (event_handler.cc:
+    /// 2532-2535), which Node::DefaultEventHandler runs for every TextEvent
+    /// (node.cc:3432-3437).
+    pub(crate) fn DefaultTextInputEventHandler(&self, event: &EventRef) {
         event_handler::DefaultTextInputEventHandler(event, self)
-    }
-}
-struct DefaultBinding<'scope, 'listener, 'frame> {
-    dispatcher: &'scope EventDispatcher<'listener, 'frame>,
-    previous: Option<Rc<dyn Fn(&EventRef) + 'frame>>,
-}
-impl Drop for DefaultBinding<'_, '_, '_> {
-    fn drop(&mut self) {
-        self.dispatcher
-            .SetTextInputDefaultHandler(self.previous.take());
     }
 }
 /// The Editor reaches EventHandler::HandleTextInputEvent through this
@@ -137,12 +115,10 @@ impl<'listener: 'frame, 'frame> EventHandlerTextInput
             self.Fault(TextInputError::DetachedTarget);
             return;
         }
-        self.WithDefaultHandling(|| {
-            let (_, result) = self
-                .dispatcher
-                .DispatchCanonicalKeyboardEvent(target, event.clone());
-            self.dispatched.set(result);
-        });
+        let (_, result) = self
+            .dispatcher
+            .DispatchCanonicalKeyboardEvent(target, event.clone());
+        self.dispatched.set(result);
     }
     fn EditorHandleTextEvent(&self, event: &EventRef) -> bool {
         editor_text_event::EditorHandleTextEvent(&self.dispatcher, self, event)

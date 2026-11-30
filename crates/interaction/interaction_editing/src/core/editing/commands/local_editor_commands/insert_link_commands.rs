@@ -119,6 +119,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
                         self,
                         F::InsertCommands_ExecuteInsertText,
                         &String::from_utf16_lossy(&text),
+                        source,
                     ));
                 }
             }

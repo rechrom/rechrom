@@ -738,7 +738,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
                 return Ok(true);
             }
             self.FrameSelection().PrepareEditing();
-            return Ok(editor::ExecuteTypingEditorCommand(self, descriptor.execute, value));
+            return Ok(editor::ExecuteTypingEditorCommand(self, descriptor.execute, value, source));
         }
         if let Some(result) = clipboard_commands::ExecuteFromSource(self, descriptor.execute, source)
         {
