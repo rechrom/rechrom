@@ -15,6 +15,7 @@
 pub mod abort_signal;
 pub mod bindings;
 pub mod doors;
+pub mod headers;
 mod idl;
 pub mod navigation;
 pub mod script_value;

@@ -73,6 +73,19 @@ pub fn DispatchAbort(
     }
 }
 
+/// Dispatch `member` of Headers on wrapper `receiver` (0 for the
+/// constructor). Headers calls no script, so it needs no invocation.
+pub fn DispatchHeaders(
+    store: &dyn FetchBindingsHost,
+    receiver: HostObjectId,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    let mut binding = crate::headers::HeadersBinding { store, receiver };
+    crate::idl::DispatchHeaders(&mut binding, operation, member, arguments)
+}
+
 /// Dispatch `member` of a Trusted Types interface on wrapper `receiver`.
 #[allow(clippy::too_many_arguments)]
 pub fn DispatchTrustedTypes(

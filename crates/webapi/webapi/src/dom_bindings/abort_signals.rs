@@ -447,7 +447,9 @@ impl AbortBindings {
         args: &[HostValue],
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult {
-        let result = if webapi_fetch::bindings::IsTrustedTypes(interface) {
+        let result = if interface == "Headers" {
+            webapi_fetch::bindings::DispatchHeaders(self, receiver, operation, member, args)
+        } else if webapi_fetch::bindings::IsTrustedTypes(interface) {
             webapi_fetch::bindings::DispatchTrustedTypes(
                 &self.trusted_types,
                 self,

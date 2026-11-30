@@ -11,13 +11,26 @@
 // factory's introspection (getAttributeType, getPropertyType,
 // getTypeMapping) have no native yet.
 //
-// Still hand-written in the Window bootstrap: Headers / Request / Response
-// / fetch() (headers.idl needs record and iterable support), XMLHttpRequest
-// (its event target and upload subset), the Navigation API and History.
+// Headers (core/fetch headers.idl) is bound natively (`headers`), with its
+// pair iterable and the HeadersInit sequence-or-record union.
+//
+// Still hand-written in the Window bootstrap: Request / Response / fetch()
+// (their Body mixin and BodyInit read the bootstrap's script Blob, FormData
+// and URLSearchParams values, and fetch() resolves a script Response over a
+// script Blob of the `__request` transport's bytes), XMLHttpRequest (its
+// event target and upload subset), the Navigation API and History.
 use webidl_codegen::Binding;
 
 fn main() {
     webidl_codegen::GenerateBindings(&[
+        Binding {
+            interface: "Headers",
+            native: &[
+                "constructor", "append", "delete", "get", "getSetCookie", "has", "set",
+                "iterable",
+            ],
+            host: &[],
+        },
         Binding {
             interface: "AbortController",
             native: &["constructor", "signal", "abort"],

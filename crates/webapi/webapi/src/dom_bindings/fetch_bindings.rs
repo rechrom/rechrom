@@ -31,7 +31,9 @@ impl DOMJavaScriptBindings {
         let declares = |interface: &str, member: &str| {
             // An anonymous `stringifier;` is installed as toString.
             fetch::Interface(interface).is_some_and(|entry| {
-                entry.Member(member).is_some() || (member == "toString" && entry.stringifier)
+                entry.Member(member).is_some()
+                    || (member == "toString" && entry.stringifier)
+                    || (member == "__idlIterate" && entry.iterable.is_some())
             })
         };
         let (receiver, interface, operation, member, arguments): (
@@ -70,7 +72,7 @@ impl DOMJavaScriptBindings {
                 (id, actual, IDLOperation::Set, member, std::slice::from_ref(argument))
             }
             ("__domInvoke", [value, HostValue::String(member), rest @ ..])
-                if !member.starts_with("__") =>
+                if !member.starts_with("__") || member == "__idlIterate" =>
             {
                 let (id, actual) = receiver_interface(value)?;
                 if !declares(actual, member) {

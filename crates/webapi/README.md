@@ -117,8 +117,30 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `WireUnionDictionary`); sequence return values cross as host Arrays (a
   new JavaScript Array per call); a last sequence argument is iterated and
   converted by the wrapper (`idlSequence`) and its elements cross as the
-  remaining values, like a variadic argument's; record arguments do not
-  cross yet. A static operation crosses as `__idlStatic` with its
+  remaining values, like a variadic argument's. Wave B2: a last argument
+  that is a record, a sequence of sequences or records, or a union with a
+  sequence or record member (Headers' HeadersInit) takes the structured
+  wire: the wrapper runs the Web IDL sequence (3.2.27), record (3.2.28:
+  enumerable own properties) and union (3.2.24 steps 12-13: @@iterator
+  selects the sequence) conversions and appends a tagged result (`0,
+  value` / `1, count, items...` / `2, count, key, value...`;
+  `idlSequenceFlat`, `idlRecordFlat`, `idlUnionFlat`), which
+  `R::WireStructured` rebuilds as the Array / Record values the sequence
+  and record conversions read (a union reaches the implementation as that
+  HostValue). `iterable<V>` / `iterable<K, V>` (binding member
+  `"iterable"`) generate `<Name>Impl::iterationItem(index)` and the
+  `__idlIterate` dispatch arm; the bootstrap's `idlIterable` installs
+  entries / keys / values / forEach / @@iterator and a "<Name> Iterator"
+  prototype (over %IteratorPrototype%) whose next() asks for the item at
+  its index of the current list, and a value iterable over an indexed
+  getter uses %Array.prototype%'s methods (`idlArrayIterable`). A
+  [Global] interface (Window) gets its interface object and prototype as
+  usual, the realm global's [[Prototype]] becomes its prototype, and its
+  bound regular attributes and operations are installed on the global
+  object itself (an undefined / null receiver selects the global,
+  `idlGlobalReceiver`; [Replaceable] redefines the global's own property;
+  [LegacyUnforgeable] members are non-configurable own properties of the
+  global). `Function` is the Web IDL built-in callback. A static operation crosses as `__idlStatic` with its
   interface and name. `IDLException::Script` carries an exception script
   already threw (a callback's, or a value thrown as is). Buffer sources (ArrayBuffer, ArrayBufferView, BufferSource,
   typed arrays) are brand-checked by their internal slots
@@ -213,12 +235,35 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   recognises a generated getter, setter, operation or `__domHasInterface`
   brand check whose receiver is one of them; `PrepareInvocation` runs it
   and hands the navigation to the `LocationNavigator` door after the
-  Window borrow is released. Window itself is the realm global
-  (window.idl is [Global]) and the generator has no [Global] support, so
-  the Window members (timers, requestAnimationFrame, queueMicrotask,
-  matchMedia, the viewport attributes, `location` / `history` /
-  `performance`) stay answered by the realm global host; History,
-  Performance and MediaQueryList keep their bootstrap classes.
+  Window borrow is released.
+  Wave B2 ([Global]): `idl/` adds Chromium's window, window_properties,
+  window_or_worker_global_scope (+ the core/scheduler timers partial),
+  universal_global_scope, frame_request_callback, void_function and
+  dom_high_res_time_stamp `.idl` files (window.idl's indexed getter and
+  WindowProperties' named getter are commented out). `Window` and the
+  [LegacyNoInterfaceObject] `WindowProperties` are generated interface
+  objects (the global's chain is Window.prototype -> WindowProperties ->
+  EventTarget.prototype); innerWidth / innerHeight / outerWidth /
+  outerHeight / devicePixelRatio, scrollX / scrollY / pageXOffset /
+  pageYOffset ([Replaceable]), setTimeout / setInterval (both overloads) /
+  clearTimeout / clearInterval, queueMicrotask, requestAnimationFrame /
+  cancelAnimationFrame are installed on the global by the generated
+  bootstrap and implemented by `bindings::WindowGlobalBinding` over the
+  viewport, DOMTimer and ScriptedAnimationController
+  (`bindings::DispatchWindow`). The facade's
+  `WindowJavaScriptBindings::WindowGlobalCall` recognises their generated
+  getter (`__domAttributeGetter` with interface `Window`) and operation
+  calls (`__domInvoke` with the global as receiver) and runs them in
+  invoke(); the scroll offsets read the DOM bindings' viewport scroll door.
+  These names left the realm global host's `GlobalNames`. Still on the
+  realm global host or the Window bootstrap: window / self / document /
+  location / navigator / screen / performance / history / navigation,
+  reportError / structuredClone, scroll / scrollTo / scrollBy,
+  getComputedStyle, and matchMedia with its bootstrap MediaQueryList
+  class (a generated MediaQueryList needs a native EventTarget subclass in
+  the Window's wrapper store with its prototype selection and the
+  media-change dispatch, which are not routed yet). History and
+  Performance keep their bootstrap classes.
 - `webapi_events` (wave R2): the Web IDL side of Blink core/dom/events and
   core/events over the translated Events and EventTargets of
   `interaction::dispatch`. It holds the Event wrapper table and its trace
@@ -309,10 +354,21 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   generated interfaces are installed at the DOM bootstrap's `fetch`
   marker. Still bootstrap script: AbortSignal.onabort (EventHandler),
   `trustedTypes` and Document.execCommand's TrustedHTML union test (the
-  remaining `__trustedTypesFactory` / `__trustedTypesIsHTML`), Headers /
-  Request / Response / fetch() (headers.idl needs record and iterable
-  support in the generator), XMLHttpRequest, History and the Navigation
-  API.
+  remaining `__trustedTypesFactory` / `__trustedTypesIsHTML`),
+  XMLHttpRequest, History and the Navigation API.
+  Wave B2: Chromium's headers.idl is bound natively (`headers`:
+  FetchHeaderList's validation, combination and sort-and-combine,
+  headers.cc's append / delete / get / getSetCookie / has / set and the
+  HeadersInit fill, the pair iterable over the sorted and combined list;
+  the guard is always "none"). A Headers wrapper is created in the
+  Window's own store (`__idlConstruct` of Headers is a Window supplement
+  call) and dispatched by `AbortBindings::DispatchGenerated` without a
+  script invocation. Request / Response / fetch() stay bootstrap script:
+  their Body mixin and BodyInit read the bootstrap's script Blob /
+  FormData / URLSearchParams values and fetch() resolves a script Response
+  over a script Blob of the `__request` transport's bytes, so the area has
+  no native Request / Response / fetch to bind; they construct the
+  generated Headers.
 - `webapi_dom` (wave R2): Blink core/dom native implementations, on the
   existing glue (no codegen yet). It holds the Node / CharacterData /
   ProcessingInstruction attribute reads (`node`), the Element (`element`)
