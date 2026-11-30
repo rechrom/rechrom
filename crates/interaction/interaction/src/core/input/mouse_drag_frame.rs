@@ -470,9 +470,13 @@ impl DragTargetPort for FrameDragTarget<'_, '_> {
             .InnerElementAt(self.source.FromRootFrame(event.PositionInRootFrame()))
     }
     fn UpdateAutoscroll(&self, target: Option<&EventTargetRef>, event: &WebMouseEvent) {
-        self.source
-            .dispatcher
-            .UpdateDragAndDropAutoscroll(target, event);
+        super::mouse_selection_frame::UpdateDragAndDropAutoscroll(
+            self.source.turn,
+            self.source.frame,
+            self.source.dispatcher,
+            target,
+            event,
+        );
     }
     fn DispatchSourceDrag(&self, event: &WebMouseEvent) {
         if self.source.DragSource().is_some() {

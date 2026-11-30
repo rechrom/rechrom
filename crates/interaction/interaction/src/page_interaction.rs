@@ -226,6 +226,32 @@ impl<'listener> Interaction<'listener> {
             self.stages.ScriptInvocation(),
         )
     }
+    /// Page::Animate's AutoscrollController::Animate for this frame's
+    /// selection or drag autoscroll (autoscroll_controller.cc Animate),
+    /// through one EventHandler turn over the frame.
+    pub fn AnimateSelectionAutoscroll(
+        &self,
+        document: &InteractionDocument,
+        now: interaction_input::base::time::time::TimeTicks,
+    ) -> Result<(), String> {
+        use interaction_default::core::page::autoscroll_controller::AutoscrollType;
+        if !matches!(
+            self.units.event_handling.AutoscrollController().autoscroll_type.get(),
+            AutoscrollType::Selection | AutoscrollType::DragAndDrop
+        ) {
+            return Ok(());
+        }
+        let source = self
+            .WidgetSource(document)
+            .map_err(|error| error.to_string())?;
+        crate::event_handling_unit::event_handler_binding::RunPageAutoscrollAnimation(
+            source,
+            self.stages.listeners.borrow().clone(),
+            self.stages.ScriptInvocation(),
+            now,
+        )
+        .map_err(|error| error.to_string())
+    }
     pub fn RunEventHandlerTimer(
         &self,
         task: &crate::core::input::event_handler::EventHandlerTimerTask,

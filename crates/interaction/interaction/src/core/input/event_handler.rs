@@ -980,13 +980,6 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     fn KeyboardFrame(
         &self,
     ) -> Rc<dyn super::event_handler_managers::KeyboardEventManagerFrame<'scope> + '_>;
-    /// The frame's SelectionController for this call (event_handler.cc:278).
-    fn SelectionFrame(
-        &self,
-    ) -> Rc<dyn super::event_handler_managers::SelectionControllerFrame + '_>;
-    /// The frame's interfaces MouseEventManager is constructed over for this
-    /// call (mouse_event_manager.cc:120-133).
-    fn MouseFrame(&self) -> Rc<dyn super::event_handler_managers::MouseEventManagerFrame + '_>;
     /// LocalFrame::View() (local_frame.h): the frame's LocalFrameView, None
     /// while the frame has none.
     fn View(&self) -> Option<Rc<dyn crate::core::frame::local_frame_view::LocalFrameView + '_>>;
@@ -1003,6 +996,15 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     /// Records that a source leaf this call needs has no Rechrom owner; the
     /// input fails at its end.
     fn MissingSourceLeaf(&self, leaf: &'static str);
+    /// Records that a source leaf of this call failed (its resident
+    /// geometry or serialization could not answer); the input fails at its
+    /// end.
+    fn InputFailed(&self, failure: String);
+    /// MouseEventManager::HandleMouseFocus's frame owners
+    /// (mouse_event_manager.cc:541-639: the Document, its focus owner and
+    /// FocusController, the frame's editing owners and focus event
+    /// dispatch); None (failing the input) without the FocusController.
+    fn MouseFocus(&self) -> Option<super::mouse_focus::FrameMouseFocus<'_>>;
     /// The frame Document's AnchorElementInteractionTracker::
     /// OnMouseMoveEvent (event_handler.cc:1002-1006).
     fn AnchorTrackerOnMouseMove(&self, event: &WebMouseEvent);
@@ -1053,10 +1055,6 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     fn EditingDispatch(
         &self,
     ) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch;
-    /// page->GetAutoscrollController().UpdateDragAndDrop(target's
-    /// LayoutObject, event position, timestamp) (event_handler.cc:
-    /// 1395-1397).
-    fn UpdateDragAndDropAutoscroll(&self, target: Option<&EventTargetRef>, event: &WebMouseEvent);
     /// Node::StopAutoscroll() of the frame Document's node `node`
     /// (HTMLSelectElement's listbox autoscroll; Node's own is empty).
     fn StopNodeAutoscroll(&self, node: u64);
@@ -1140,7 +1138,7 @@ impl EventHandler {
     ) -> Rc<dyn EventHandlerFrame<'scope> + 'scope> {
         turn.Frame(&self.frame_identity_)
     }
-    fn SelectionController(&self) -> &FrameSelectionController {
+    pub(crate) fn SelectionController(&self) -> &FrameSelectionController {
         &self.selection_controller_
     }
     pub(crate) fn MouseEventManager(&self) -> &FrameMouseEventManager {

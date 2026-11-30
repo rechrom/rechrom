@@ -65,6 +65,10 @@ impl PageMouseAutoscroll {
     pub fn StopServices(&self) -> &dyn AutoscrollStopServices {
         self.stop.as_ref()
     }
+    /// The embedding's AutoscrollController host (its ChromeClient effects).
+    pub fn StopHost(&self) -> Rc<dyn AutoscrollStopServices> {
+        self.stop.clone()
+    }
     pub fn SelectionAutoscrollInProgress(&self) -> bool {
         self.state.SelectionAutoscrollInProgress()
     }

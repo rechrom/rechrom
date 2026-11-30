@@ -112,6 +112,13 @@ pub trait LocalFrameView {
     /// (pointer_event_manager.cc:1174-1220, gesture_manager.cc
     /// HandleScrollbarGestureTapOrPress).
     fn ScrollControls(&self) -> Rc<dyn FrameScrollControls>;
+    /// The frame Document node's LayoutObject as the Page's
+    /// AutoscrollController holds it (autoscroll_controller.h
+    /// autoscroll_layout_object_); None without a LayoutBox.
+    fn AutoscrollLayoutForNode(
+        &self,
+        node: u64,
+    ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>>;
 }
 
 /// The frame view's Scrollbars and resize areas as PointerEventManager and
@@ -203,6 +210,21 @@ pub trait LocalFramePage {
     fn DeviceScaleFactor(&self) -> f32;
     /// Page::PageScaleFactor() (page.cc), the visual viewport's scale.
     fn PageScaleFactor(&self) -> f32;
+    /// Page::GetSettings()'s SelectionController fields (Settings.json5:
+    /// 431,979,1260: SelectTrailingWhitespaceEnabled,
+    /// SpellCheckEnabledByDefault, MiddleClickPasteAllowed).
+    fn GetMouseSelectionSettings(
+        &self,
+    ) -> interaction_editing::core::editing::frame_mouse_selection::MouseSelectionSettings;
+    /// The ChromeClient effects of the Page's AutoscrollController
+    /// (autoscroll_controller.cc: AutoscrollStart / AutoscrollEnd,
+    /// SetCursorOverridden, the main frame's selection autoscroll
+    /// notification); None until the embedding provides them.
+    fn GetAutoscrollHost(
+        &self,
+    ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollStopServices + '_>>;
+    /// ChromeClient::ScheduleAnimation(frame view) (chrome_client.h).
+    fn ScheduleAnimation(&self);
 }
 
 /// VisualViewport's point conversions (visual_viewport.cc); None when the

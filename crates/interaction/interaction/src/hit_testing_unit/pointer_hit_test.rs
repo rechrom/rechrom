@@ -487,3 +487,27 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
         .unwrap_or(false)
     }
 }
+
+/// The frame's resident geometry as the SelectionController's frame view
+/// outside an input (FrameSelection::Contains over its hit test and
+/// Settings, with no LocalFrameView coordinate conversion).
+pub struct PointerGeometrySelectionView(pub std::rc::Rc<dyn PagePointerGeometry>);
+impl interaction_editing::core::editing::frame_selection_positions::SelectionFrameView
+    for PointerGeometrySelectionView
+{
+    fn TextSettings(&self) -> Option<InteractionTextSettings> {
+        self.0.InteractionTextSettings()
+    }
+    fn HasView(&self) -> bool {
+        false
+    }
+    fn ConvertFromRootFrame(&self, _: (f64, f64)) -> Option<(f64, f64)> {
+        None
+    }
+    fn HitTest(&self, location: HitTestLocation, request: u32) -> Result<PointerHitResult, String> {
+        self.0
+            .HitTest(location, request)
+            .map(|hit| hit.result)
+            .map_err(|error| format!("{error:?}"))
+    }
+}

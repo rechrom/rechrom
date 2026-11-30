@@ -240,11 +240,11 @@ impl InteractionWheelInput for WheelInput<'_> {
 
 /// Drains the frame's EventHandler members' failures of this input.
 struct Completion {
-    operations: Rc<crate::event_handling_unit::frame_interfaces::gesture_input::event_handler_managers::PageEventHandlerOperations>,
+    operations: Rc<crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations>,
 }
 impl InteractionInputCompletion for Completion {
     fn Finish(&self) -> Result<(), InteractionError> {
-        crate::event_handling_unit::frame_interfaces::gesture_input::event_handler_managers::EventHandlerManagersFinish(
+        crate::event_handling_unit::event_handler_operations::EventHandlerManagersFinish(
             &self.operations,
         )
     }
@@ -710,4 +710,40 @@ pub(crate) fn RunPageDragSourceEndedAt<'scope>(
             turn, local_root, event, operation,
         )
     })
+}
+
+/// Page::Animate's AutoscrollController::Animate (page_animator.cc
+/// ServiceScriptedAnimations, autoscroll_controller.cc Animate) in this
+/// frame, the frame of the autoscrolling LayoutObject, through one turn:
+/// the selection autoscroll's UpdateSelectionForMouseDrag and the drag
+/// autoscroll run the frame EventHandler's members.
+pub(crate) fn RunPageAutoscrollAnimation<'scope>(
+    source: Rc<PageEventHandlerSource>,
+    listeners: Option<EventListenerDispatcher<'scope>>,
+    script_invocation: Option<
+        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
+    >,
+    now: interaction_input::base::time::time::TimeTicks,
+) -> Result<(), InteractionError> {
+    let identity = source.embedding.FrameDomain().Identity();
+    let registry = Rc::new_cyclic(|self_| BindingRegistry {
+        script_invocation,
+        root: source,
+        listeners,
+        input: None,
+        packet: None,
+        fragments: None,
+        result: Rc::new(Cell::new(Default::default())),
+        key: None,
+        bindings: Default::default(),
+        error: Default::default(),
+        self_: self_.clone(),
+    });
+    let _cleanup = RegistryCleanup(registry.clone());
+    let binding = registry.Bind(&identity)?;
+    binding
+        .handler
+        .MouseEventManager()
+        .AnimateAutoscroll(&*registry, now);
+    registry.Finish()
 }

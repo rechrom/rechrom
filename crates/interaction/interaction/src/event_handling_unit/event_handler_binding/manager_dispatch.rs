@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use super::BindingRegistry;
 use crate::event_dispatch_unit::dispatcher::EventDispatcher;
-use crate::event_handling_unit::frame_interfaces::gesture_input::event_handler_managers::PageEventHandlerOperations;
+use crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations;
 use crate::event_handling_unit::input_errors::PointerInputError;
 use crate::core::input::event_handler::{
     LocalFrameDOMDispatch, LocalFrameEventDispatch, NodeRef,
@@ -104,12 +104,6 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn KeyboardFrame(&self) -> Rc<dyn KeyboardEventManagerFrame<'scope> + '_> {
         Rc::new(self.operations.keyboard_event_manager.Call(&*self.registry))
     }
-    fn SelectionFrame(&self) -> Rc<dyn SelectionControllerFrame + '_> {
-        Rc::new(self.operations.frame.Call(&*self.registry))
-    }
-    fn MouseFrame(&self) -> Rc<dyn MouseEventManagerFrame + '_> {
-        Rc::new(self.operations.frame.Call(&*self.registry))
-    }
     fn View(&self) -> Option<Rc<dyn LocalFrameView + '_>> {
         let frame = self
             .dispatcher
@@ -135,6 +129,29 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             .gesture_targeting
             .Fault(PointerInputError::SourceLeaf(leaf));
     }
+    fn InputFailed(&self, failure: String) {
+        self.Fault(PointerInputError::GestureSelection(failure));
+    }
+    fn MouseFocus(&self) -> Option<crate::core::input::mouse_focus::FrameMouseFocus<'_>> {
+        let Some(navigation) = self.dispatcher.units.focus.focus_navigation.borrow().clone() else {
+            self.Fault(PointerInputError::SourceLeaf("FocusController LocalFrame owner"));
+            return None;
+        };
+        Some(crate::core::input::mouse_focus::FrameMouseFocus::new(
+            self.dispatcher.targets.clone(),
+            self.dispatcher.units.editing.editor.clone(),
+            self.dispatcher.units.editing.selections.clone(),
+            self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().is_some(),
+            self.dispatcher.focus_services.clone(),
+            navigation,
+            Rc::new(|| {
+                if let Err(error) = self.dispatcher.FocusNativeDocumentView() {
+                    self.Fault(error);
+                }
+            }),
+            Rc::new(self.dispatcher.clone()),
+        ))
+    }
     fn AnchorTrackerOnMouseMove(
         &self,
         event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
@@ -152,17 +169,14 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         self.dispatcher.units.event_handling.ExecutionContextKey()
     }
     fn FrameSelectionContains(&self, point: PointF) -> bool {
-        let Some(geometry) = self.Geometry() else {
-            return false;
-        };
-        let Some(settings) = geometry.InteractionTextSettings() else {
+        let Some(settings) = self.GetPage().GetTextSettings() else {
             self.Fault(PointerInputError::SourceLeaf("Settings drag selection containment"));
             return false;
         };
         match interaction_editing::core::editing::frame_selection_positions::ContainsPoint(
             self.dispatcher.frame_selection.clone(),
             self.dispatcher.document.clone(),
-            &*self.dispatcher.SelectionFrameView(geometry),
+            &crate::core::input::mouse_selection_frame::FrameSelectionView::new(self.View(), self.GetPage()),
             settings,
             foundation::PhysicalOffset::new(
                 foundation::LayoutUnit::FromFloatRound(point.x()),
@@ -180,11 +194,14 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         }
     }
     fn CanStartSelection(&self, node: &EventTargetRef) -> bool {
-        let Some(geometry) = self.Geometry() else {
-            return false;
-        };
+        let positions = interaction_editing::core::editing::frame_selection_positions::FrameSelectionPositions::new(
+            &self.dispatcher,
+            self.dispatcher.focus_services.clone(),
+            self.dispatcher.units.event_handling.source_input.selection.clone(),
+            self.GetPage().GetTextSettings(),
+        );
         interaction_editing::core::editing::gesture_selection::GestureSelectionGeometry::CanStartSelection(
-            &self.dispatcher.SelectionPositions(geometry),
+            &positions,
             node,
         )
     }
@@ -249,29 +266,6 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         &self,
     ) -> &dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch {
         &self.dispatcher
-    }
-    fn UpdateDragAndDropAutoscroll(
-        &self,
-        target: Option<&EventTargetRef>,
-        event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
-    ) {
-        let event_handling = &self.dispatcher.units.event_handling;
-        let Some(binding) = event_handling.pointer_binding.borrow().clone() else {
-            self.Fault(PointerInputError::MissingGeometry);
-            return;
-        };
-        let layout = target
-            .and_then(|node| self.dispatcher.targets.TargetNodeId(node))
-            .and_then(|id| self.FrameGeometry()?.AutoscrollLayoutForNode(id));
-        let defaults =
-            crate::event_handling_unit::frame_interfaces::gesture_mouse_defaults::PageGestureMouseDefaults::new(
-                &self.dispatcher,
-                &event_handling.source_input,
-                binding.geometry,
-            );
-        if let Err(error) = defaults.UpdateDragAutoscroll(layout, event) {
-            self.Fault(error);
-        }
     }
     fn StopNodeAutoscroll(&self, node: u64) {
         crate::default_actions_unit::input_type::StopSelectControlAutoscroll(
@@ -573,6 +567,12 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
             .controls
             .clone()
     }
+    fn AutoscrollLayoutForNode(
+        &self,
+        node: u64,
+    ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollLayout>> {
+        self.frame.AutoscrollLayoutForNode(node)
+    }
 }
 
 /// The frame's Page for one call: its Settings, the input's FocusController
@@ -664,6 +664,28 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     }
     fn PageScaleFactor(&self) -> f32 {
         self.bound.Geometry().map_or(1.0, |geometry| geometry.PageScaleFactor())
+    }
+    fn GetMouseSelectionSettings(
+        &self,
+    ) -> interaction_editing::core::editing::frame_mouse_selection::MouseSelectionSettings {
+        // Settings.json5:431,979,1260: these are the frame's current platform
+        // defaults; the embedding has no overriding Settings mutation today.
+        interaction_editing::core::editing::frame_mouse_selection::MouseSelectionSettings {
+            select_trailing_whitespace: cfg!(target_os = "windows"),
+            spellcheck_enabled_by_default: true,
+            middle_click_paste_allowed: true,
+        }
+    }
+    fn GetAutoscrollHost(
+        &self,
+    ) -> Option<Rc<dyn interaction_default::core::page::autoscroll_controller::AutoscrollStopServices + '_>>
+    {
+        Some(self.bound.dispatcher.units.event_handling.AutoscrollServices()?.StopHost())
+    }
+    fn ScheduleAnimation(&self) {
+        if let Some(frame) = self.Frame() {
+            frame.ScheduleAutoscrollAnimation();
+        }
     }
 }
 

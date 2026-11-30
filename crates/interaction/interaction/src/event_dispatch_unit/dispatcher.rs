@@ -2,7 +2,7 @@
 //! Propagation, retargeting, activation order and cleanup stay in dispatch.
 
 pub(crate) use crate::editing_unit::editor_commands::{
-    clipboard_commands, editor_command_queries, editor_target_ranges,
+    editor_target_ranges,
 };
 pub use crate::event_handling_unit::input_errors::PointerInputError;
 pub(crate) use crate::{
