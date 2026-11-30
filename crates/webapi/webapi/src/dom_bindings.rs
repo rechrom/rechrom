@@ -3441,31 +3441,9 @@ impl DOMJavaScriptBindings {
             HostValue::String16(value) => String::from_utf16(value).ok(),
             _ => unreachable!("DOMException name was converted by Web IDL"),
         };
-        let code = match decoded_name.as_deref().unwrap_or("") {
-            "IndexSizeError" => 1,
-            "HierarchyRequestError" => 3,
-            "WrongDocumentError" => 4,
-            "InvalidCharacterError" => 5,
-            "NoModificationAllowedError" => 7,
-            "NotFoundError" => 8,
-            "NotSupportedError" => 9,
-            "InUseAttributeError" => 10,
-            "InvalidStateError" => 11,
-            "SyntaxError" => 12,
-            "InvalidModificationError" => 13,
-            "NamespaceError" => 14,
-            "InvalidAccessError" => 15,
-            "TypeMismatchError" => 17,
-            "SecurityError" => 18,
-            "NetworkError" => 19,
-            "AbortError" => 20,
-            "URLMismatchError" => 21,
-            "QuotaExceededError" => 22,
-            "TimeoutError" => 23,
-            "InvalidNodeTypeError" => 24,
-            "DataCloneError" => 25,
-            _ => 0,
-        };
+        // DOMException::Create (dom_exception.cc:185-190): the legacy code of
+        // the name (kDOMExceptionEntryTable), 0 for any other name.
+        let code = webapi_dom::dom_exception::FindLegacyErrorCode(decoded_name.as_deref().unwrap_or(""));
         let id = {
             let id = next_id.get();
             next_id.set(id + 1);

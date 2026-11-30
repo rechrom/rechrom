@@ -834,6 +834,10 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     facade implements; the DOMRectReadOnly attributes are host members)
     and `dom_exception` (kDOMExceptionEntryTable, legacy codes,
     DOMException::Create; dom_exception.idl is deliberately unbound).
+    Routed (group 2a): the facade's native DOMException record takes its
+    legacy code from `dom_exception::FindLegacyErrorCode` (its own code
+    table is gone); the window_webidl.js DOMException class stays (its
+    prototype's [[Prototype]] must be %Error.prototype%).
   - Html area: `custom_element_registry` (DefineInternal over dom's
     definitions, the realm half behind `CustomElementScriptRegistry`).
 - The facade routes the canvas and WebGL generated bindings (routed in
