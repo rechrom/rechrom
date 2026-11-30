@@ -1,23 +1,25 @@
-#![allow(non_snake_case)]
+//! Canvas side engine facade. Callers name only this crate; the internal
+//! packages are `canvas_resource` (frame publication), `canvas_record`
+//! (child paint records) and `canvas_2d` (core/html/canvas and
+//! modules/canvas/canvas2d). See crates/canvas/README.md.
+//!
+//! Module paths (`canvas::canvas_2d`, `canvas::child_paint_record`,
+//! `canvas::draw_element_image`, ...) and root re-exports are the ones the
+//! single-package crate had. A leading `::` names the extern package where a
+//! re-exported module shares its package's name.
 
-pub mod canvas_2d;
-pub mod canvas_context_creation_attributes_core;
-pub mod canvas_rendering_context;
-pub mod child_paint_record;
-pub use child_paint_record::{
+pub use ::canvas_2d::{
+    canvas_2d, canvas_context_creation_attributes_core, canvas_rendering_context,
+    draw_element_image, drawn_element_order, html_canvas_element,
+};
+pub use ::canvas_record::child_paint_record;
+pub use ::canvas_record::{
     CanvasChildRecordPublication, CanvasDocumentIdentity, CanvasRecord, CanvasRecordReadLease,
     PublishedCanvasChildRecord,
 };
-pub mod draw_element_image;
-pub mod drawn_element_order;
-pub mod html_canvas_element;
-pub use drawn_element_order::{CanvasDrawnElementOrder, CanvasElementIdentity};
 
-pub use canvas_context_creation_attributes_core::{
-    CanvasContextCreationAttributesCore, CanvasPowerPreference,
+pub use ::canvas_2d::{
+    CanvasContextCreationAttributesCore, CanvasContextFactory, CanvasContextType,
+    CanvasDrawnElementOrder, CanvasElementIdentity, CanvasPaintResource, CanvasPixelSnapshot,
+    CanvasPowerPreference, CanvasRenderingContext, HTMLCanvasElementState, ParseCanvasDimension,
 };
-pub use canvas_rendering_context::{
-    CanvasContextFactory, CanvasContextType, CanvasPaintResource, CanvasPixelSnapshot,
-    CanvasRenderingContext,
-};
-pub use html_canvas_element::{HTMLCanvasElementState, ParseCanvasDimension};

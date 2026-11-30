@@ -399,8 +399,30 @@ dependencies = [
 name = "canvas"
 version = "0.0.1"
 dependencies = [
+ "canvas_2d",
+ "canvas_record",
+]
+
+[[package]]
+name = "canvas_2d"
+version = "0.0.1"
+dependencies = [
+ "canvas_record",
+ "canvas_resource",
  "foundation",
 ]
+
+[[package]]
+name = "canvas_record"
+version = "0.0.1"
+dependencies = [
+ "canvas_resource",
+ "foundation",
+]
+
+[[package]]
+name = "canvas_resource"
+version = "0.0.1"
 
 [[package]]
 name = "cc"

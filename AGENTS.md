@@ -407,6 +407,14 @@ swap/present are host responsibilities.
   frames shared by `Arc`. Owns the isolated SVG Style/Layout/Paint lifecycle and
   converts its own engine failures at its boundary. Never owns Renderer, Page,
   a timer or an OS thread.
+- **`canvas`**: facade over `canvas_resource` (canvas frames:
+  `CanvasPixelSnapshot`, `CanvasPaintResource`) → `canvas_record` (child
+  paint-record leases and publication) → `canvas_2d` (core/html/canvas
+  context ownership, Canvas2D context and drawElementImage recorder). Input
+  is element state plus injected context factories, hosts and backends;
+  output is immutable frames and child records shared by `Arc`. Names no
+  other engine (never `webapi` or `javascript`); see
+  `crates/canvas/README.md`.
 - **`raster`**: input is raster work selected by Compositor (moved, records
   shared by `Arc`); output is raster resources and typed completions. Owns the
   backend-neutral raster-command vocabulary, Skia replay (typefaces through

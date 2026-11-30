@@ -1,6 +1,6 @@
 //! Immutable child-record publication. The lease owns the original cc record;
 //! consumers receive no compositor, layer, tile or property-tree mutation API.
-use crate::{draw_element_image::CanvasChildPaintRecord, CanvasElementIdentity};
+use crate::canvas_child_paint_record::{CanvasChildPaintRecord, CanvasElementIdentity};
 use std::{any::Any, collections::HashMap, fmt, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -59,7 +59,7 @@ impl fmt::Debug for CanvasChildRecordPublication {
 pub enum CanvasSnapshotReplacement {
     NotCanvas,
     EmptyCanvas,
-    Bitmap(crate::CanvasPaintResource),
+    Bitmap(canvas_resource::CanvasPaintResource),
 }
 /// Captured at GetChildPaintRecord, never at compositor commit or later replay.
 /// This preserves ElementImage's snapshot lifetime without copying PaintOps.

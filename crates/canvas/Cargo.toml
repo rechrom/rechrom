@@ -4,4 +4,5 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-foundation = { path = "../foundation" }
+canvas_2d = { path = "canvas_2d" }
+canvas_record = { path = "canvas_record" }
