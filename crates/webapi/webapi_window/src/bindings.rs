@@ -150,6 +150,10 @@ pub struct WindowGlobalBinding<'a, 'r> {
     /// the Page updated style and layout.
     pub scroll_offset: &'a mut (dyn FnMut(bool) -> f64 + 'a),
     pub runtime: Option<&'a mut (dyn javascript::javascript_runtime::JavaScriptHostRuntime + 'r)>,
+    /// The Window's ScriptedIdleTaskController (requestIdleCallback /
+    /// cancelIdleCallback). `None` until the facade owns one: the members
+    /// then decline (window_webidl.js still answers them).
+    pub idle: Option<&'a mut crate::scripted_idle_task_controller::ScriptedIdleTaskController>,
 }
 
 impl WindowGlobalBinding<'_, '_> {
@@ -277,6 +281,28 @@ impl crate::idl::WindowImpl for WindowGlobalBinding<'_, '_> {
     /// UniversalGlobalScope::atob (universal_global_scope.cc:40-62).
     fn atob(&mut self, value: DOMString) -> IDLResult<DOMString> {
         crate::base64::Atob(&value)
+    }
+    /// WindowIdleTasks::requestIdleCallback ->
+    /// ScriptedIdleTaskController::RegisterCallback
+    /// (scripted_idle_task_controller.cc:150-171).
+    fn requestIdleCallback(
+        &mut self,
+        callback: JavaScriptFunction,
+        options: crate::idl::IdleRequestOptions,
+    ) -> IDLResult<i32> {
+        let Some(idle) = self.idle.as_mut() else {
+            return Err(IDLException::NotImplemented);
+        };
+        Ok(idle.RegisterCallback(callback, options.timeout, std::time::Instant::now()))
+    }
+    /// WindowIdleTasks::cancelIdleCallback ->
+    /// ScriptedIdleTaskController::CancelCallback (:225-241).
+    fn cancelIdleCallback(&mut self, handle: i32) -> IDLResult<()> {
+        let Some(idle) = self.idle.as_mut() else {
+            return Err(IDLException::NotImplemented);
+        };
+        idle.CancelCallback(handle);
+        Ok(())
     }
     /// UniversalGlobalScope::queueMicrotask (Microtask::EnqueueMicrotask
     /// on the current script state).

@@ -1,0 +1,601 @@
+//! The generated Performance-family traits (idl/performance.idl,
+//! performance_entry.idl, performance_mark.idl, performance_measure.idl,
+//! performance_event_timing.idl, performance_observer.idl,
+//! performance_observer_entry_list.idl and their dictionaries) over the
+//! Window's [`PerformanceTimeline`] (Chromium core/timing at 6c1d401f).
+//!
+//! Prepared, not routed. The receiver is the Window-owned PERFORMANCE
+//! object (Performance) or a wrapper of the Window's store (an entry, an
+//! observer, an entry list; 0 for a constructor). The members run in the
+//! facade's script invocation ([CallWith=ScriptState]: User Timing details
+//! are serialized and deserialized per world), with the Window's script
+//! value conversion (`HistoryScriptValues`, the facade's
+//! `webapi_fetch::script_value`).
+
+use super::entry::{PerformanceEntry, PerformanceEntryKind};
+use super::observer::{PerformanceObserver, PerformanceObserverDelivery, PerformanceObserverEntryList};
+use super::timeline::{
+    MarkOrTime, ObserveOptions, PerformanceError, PerformanceTimeline, PerformanceTimingAttributes,
+};
+use super::WindowPerformanceTiming;
+use crate::history::HistoryScriptValues;
+use crate::idl;
+use interaction::dispatch::bindings::script_invocation::{
+    ScriptInvocation, ScriptNativeObject, Value,
+};
+use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue, JavaScriptFunction};
+use std::{any::Any, rc::Rc};
+use webapi_bindings::idl::{
+    DOMString, FromIDLValue, IDLContext, IDLException, IDLOperation, IDLResult, ScriptException,
+};
+
+/// The Window's wrapper store as the Performance family sees it (Blink's
+/// DOMDataStore: one wrapper per ScriptWrappable). The facade implements
+/// it over the Window store it lends the fetch area.
+pub trait PerformanceWrapperStore {
+    /// The wrapper id of `object`, binding a new one if it has none.
+    fn EnsureObject(&self, object: Rc<dyn ScriptNativeObject>) -> u64;
+    /// The native object bound to the wrapper `id`.
+    fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>>;
+    /// Publish `object`'s trace edges (a retained callback, deserialized
+    /// details, queued entries).
+    fn Trace(&self, object: Rc<dyn ScriptNativeObject>);
+}
+
+/// The generated interfaces this module binds.
+pub const PERFORMANCE_INTERFACES: [&str; 7] = [
+    "Performance",
+    "PerformanceEntry",
+    "PerformanceMark",
+    "PerformanceMeasure",
+    "PerformanceEventTiming",
+    "PerformanceObserver",
+    "PerformanceObserverEntryList",
+];
+
+/// Whether the native object of a Window store wrapper implements the
+/// generated interface `interface` (Blink's WrapperTypeInfo check).
+pub fn PerformanceImplements(object: &Rc<dyn ScriptNativeObject>, interface: &str) -> bool {
+    let any: &dyn Any = object.AsAny();
+    if let Some(entry) = any.downcast_ref::<PerformanceEntry>() {
+        return entry.Implements(interface);
+    }
+    match interface {
+        "PerformanceObserver" => any.is::<PerformanceObserver>(),
+        "PerformanceObserverEntryList" => any.is::<PerformanceObserverEntryList>(),
+        _ => false,
+    }
+}
+
+/// The receiver of one generated Performance-family member.
+pub struct PerformanceBinding<'a> {
+    pub timing: &'a WindowPerformanceTiming,
+    pub timeline: &'a PerformanceTimeline,
+    pub store: &'a dyn PerformanceWrapperStore,
+    pub invocation: &'a dyn ScriptInvocation,
+    pub values: &'a dyn HistoryScriptValues,
+    /// The Window's PerformanceTiming named attributes (measure() with a
+    /// PerformanceTiming attribute name).
+    pub timing_attributes: Option<&'a dyn PerformanceTimingAttributes>,
+    /// The wrapper of the receiving entry / observer / entry list (0 for
+    /// Performance itself and for constructors).
+    pub receiver: u64,
+}
+
+fn Illegal() -> IDLException {
+    IDLException::TypeError("Illegal invocation".into())
+}
+
+impl PerformanceBinding<'_> {
+    fn Raise(&self, error: PerformanceError) -> IDLException {
+        match error {
+            PerformanceError::TypeError(message) => IDLException::TypeError(message),
+            PerformanceError::DOMException(name, message) => IDLException::DOM(name, message),
+            PerformanceError::Script(value) => IDLException::Script(ScriptException {
+                thrown: Some(self.values.Host(&value)),
+                exception: None,
+            }),
+        }
+    }
+    fn Native<T: Any>(&self) -> IDLResult<Rc<T>> {
+        let object: Rc<dyn Any> = self.store.ScriptObject(self.receiver).ok_or_else(Illegal)?;
+        object.downcast::<T>().map_err(|_| Illegal())
+    }
+    fn Wrap(&self, object: Rc<dyn ScriptNativeObject>) -> HostObjectRef {
+        HostObjectRef {
+            id: self.store.EnsureObject(object),
+        }
+    }
+    fn WrapEntries(&self, entries: Vec<Rc<PerformanceEntry>>) -> Vec<HostObjectRef> {
+        entries
+            .into_iter()
+            .map(|entry| self.Wrap(entry as Rc<dyn ScriptNativeObject>))
+            .collect()
+    }
+    /// A present `any` detail (an absent member, or undefined, is none:
+    /// PerformanceMarkOptions::hasDetail, ScriptValue::IsEmpty).
+    fn Detail(&self, detail: Option<HostValue>) -> Option<Value> {
+        match detail {
+            None | Some(HostValue::Undefined(_)) => None,
+            Some(detail) => Some(self.values.Value(detail)),
+        }
+    }
+    fn UserTimingDetail(&self) -> IDLResult<HostValue> {
+        let entry = self.Native::<PerformanceEntry>()?;
+        let detail = entry.UserTimingDetail().ok_or_else(Illegal)?;
+        let value = detail
+            .Detail(self.invocation)
+            .map_err(|error| self.Raise(PerformanceError::Script(error)))?;
+        // The deserialized detail is cached per world and traced.
+        self.store.Trace(entry.clone() as Rc<dyn ScriptNativeObject>);
+        Ok(self.values.Host(&value))
+    }
+    /// PerformanceEntry::BuildJSONValue (performance_entry.cc:174-189;
+    /// NavigationId is a disabled runtime feature) and
+    /// PerformanceEventTiming::BuildJSONValue (performance_event_timing.cc:
+    /// 204-213).
+    fn EntryJSON(entry: &PerformanceEntry) -> HostValue {
+        let mut fields = vec![
+            ("name".to_string(), HostValue::String(entry.name().into())),
+            ("entryType".to_string(), HostValue::String(entry.entryType().into())),
+            ("startTime".to_string(), HostValue::Number(entry.startTime())),
+            ("duration".to_string(), HostValue::Number(entry.duration())),
+        ];
+        if let Some(timing) = entry.EventTiming() {
+            fields.push(("interactionId".into(), HostValue::Number(timing.interaction_id as f64)));
+            fields.push(("processingStart".into(), HostValue::Number(timing.processing_start)));
+            fields.push(("processingEnd".into(), HostValue::Number(timing.processing_end)));
+            fields.push(("cancelable".into(), HostValue::Boolean(timing.cancelable)));
+        }
+        HostValue::Record(fields)
+    }
+    fn Event<R>(&self, read: impl FnOnce(&super::entry::EventTimingData) -> R) -> IDLResult<R> {
+        let entry = self.Native::<PerformanceEntry>()?;
+        let timing = entry.EventTiming().ok_or_else(Illegal)?;
+        Ok(read(timing))
+    }
+    /// A `(DOMString or DOMHighResTimeStamp)` member of
+    /// PerformanceMeasureOptions as converted by the bootstrap.
+    fn MarkOrTime(value: Option<HostValue>) -> IDLResult<Option<MarkOrTime>> {
+        let context = IDLContext {
+            interface: "Performance",
+            member: "measure",
+            operation: IDLOperation::Call,
+            argument: 2,
+            type_name: "(DOMString or DOMHighResTimeStamp)",
+        };
+        Ok(match value {
+            None | Some(HostValue::Undefined(_)) => None,
+            Some(HostValue::Number(time)) => Some(MarkOrTime::Time(time)),
+            Some(value) => Some(MarkOrTime::Mark(DOMString::FromIDLValue(&value, &context)?.ToText())),
+        })
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/performance.cc
+impl idl::PerformanceImpl for PerformanceBinding<'_> {
+    /// Performance::now (performance.cc:1354-1356).
+    fn now(&mut self) -> IDLResult<f64> {
+        Ok(self.timing.Now())
+    }
+    /// Performance::timeOrigin (performance.cc:350-357).
+    fn timeOrigin(&self) -> IDLResult<f64> {
+        Ok(self.timing.TimeOrigin())
+    }
+    fn getEntries(&mut self) -> IDLResult<Vec<HostObjectRef>> {
+        Ok(self.WrapEntries(self.timeline.GetEntriesForCurrentFrame(None)))
+    }
+    fn getEntriesByType(&mut self, entryType: DOMString) -> IDLResult<Vec<HostObjectRef>> {
+        let entries = self
+            .timeline
+            .GetEntriesByTypeForCurrentFrame(&entryType.ToText(), None);
+        Ok(self.WrapEntries(entries))
+    }
+    fn getEntriesByName(
+        &mut self,
+        name: DOMString,
+        entryType: Option<DOMString>,
+    ) -> IDLResult<Vec<HostObjectRef>> {
+        let entry_type = entryType.map(|t| t.ToText());
+        let entries = self
+            .timeline
+            .GetEntriesByName(&name.ToText(), entry_type.as_deref());
+        Ok(self.WrapEntries(entries))
+    }
+    fn clearResourceTimings(&mut self) -> IDLResult<()> {
+        self.timeline.ClearResourceTimings();
+        Ok(())
+    }
+    fn setResourceTimingBufferSize(&mut self, maxSize: u32) -> IDLResult<()> {
+        self.timeline.SetResourceTimingBufferSize(maxSize);
+        Ok(())
+    }
+    /// Performance::mark (performance.cc:882-1026).
+    fn mark(
+        &mut self,
+        markName: DOMString,
+        markOptions: idl::PerformanceMarkOptions,
+    ) -> IDLResult<HostObjectRef> {
+        let detail = self.Detail(markOptions.detail);
+        let entry = self
+            .timeline
+            .Mark(
+                self.invocation,
+                markName.ToText(),
+                markOptions.startTime,
+                detail,
+                self.timing.Now(),
+            )
+            .map_err(|error| self.Raise(error))?;
+        Ok(self.Wrap(entry))
+    }
+    fn clearMarks(&mut self, markName: Option<DOMString>) -> IDLResult<()> {
+        let name = markName.map(|n| n.ToText());
+        self.timeline.ClearMarks(name.as_deref());
+        Ok(())
+    }
+    /// Performance::measure -> MeasureInternal (performance.cc:1079-1186):
+    /// a non-empty PerformanceMeasureOptions excludes `endMark` and needs
+    /// `start` or `end` but not all of start / duration / end; a string is
+    /// the start mark.
+    fn measure(
+        &mut self,
+        measureName: DOMString,
+        startOrMeasureOptions: HostValue,
+        endMark: Option<DOMString>,
+    ) -> IDLResult<HostObjectRef> {
+        let name = measureName.ToText();
+        let now = self.timing.Now();
+        let context = IDLContext {
+            interface: "Performance",
+            member: "measure",
+            operation: IDLOperation::Call,
+            argument: 2,
+            type_name: "PerformanceMeasureOptions",
+        };
+        let result = match startOrMeasureOptions {
+            HostValue::Record(_) => {
+                let options =
+                    idl::PerformanceMeasureOptions::FromIDLValue(&startOrMeasureOptions, &context)?;
+                let empty = options.detail.is_none()
+                    && options.start.is_none()
+                    && options.duration.is_none()
+                    && options.end.is_none();
+                if empty {
+                    let end = endMark.map(|mark| MarkOrTime::Mark(mark.ToText()));
+                    self.timeline.Measure(
+                        self.invocation,
+                        name,
+                        None,
+                        None,
+                        end,
+                        None,
+                        now,
+                        self.timing_attributes,
+                    )
+                } else {
+                    if endMark.is_some() {
+                        return Err(IDLException::TypeError(
+                            "If a non-empty PerformanceMeasureOptions object was passed, |end_mark| must not be passed.".into(),
+                        ));
+                    }
+                    let start = Self::MarkOrTime(options.start)?;
+                    let end = Self::MarkOrTime(options.end)?;
+                    if start.is_none() && end.is_none() {
+                        return Err(IDLException::TypeError(
+                            "If a non-empty PerformanceMeasureOptions object was passed, at least one of its 'start' or 'end' properties must be present.".into(),
+                        ));
+                    }
+                    if start.is_some() && options.duration.is_some() && end.is_some() {
+                        return Err(IDLException::TypeError(
+                            "If a non-empty PerformanceMeasureOptions object was passed, it must not have all of its 'start', 'duration', and 'end' properties defined".into(),
+                        ));
+                    }
+                    let detail = self.Detail(options.detail);
+                    self.timeline.Measure(
+                        self.invocation,
+                        name,
+                        start,
+                        options.duration,
+                        end,
+                        detail,
+                        now,
+                        self.timing_attributes,
+                    )
+                }
+            }
+            other => {
+                let start = match other {
+                    HostValue::Undefined(_) | HostValue::Null(_) => None,
+                    value => Some(MarkOrTime::Mark(DOMString::FromIDLValue(&value, &context)?.ToText())),
+                };
+                let end = endMark.map(|mark| MarkOrTime::Mark(mark.ToText()));
+                self.timeline.Measure(
+                    self.invocation,
+                    name,
+                    start,
+                    None,
+                    end,
+                    None,
+                    now,
+                    self.timing_attributes,
+                )
+            }
+        };
+        let entry = result.map_err(|error| self.Raise(error))?;
+        Ok(self.Wrap(entry))
+    }
+    fn clearMeasures(&mut self, measureName: Option<DOMString>) -> IDLResult<()> {
+        let name = measureName.map(|n| n.ToText());
+        self.timeline.ClearMeasures(name.as_deref());
+        Ok(())
+    }
+    /// Performance::BuildJSONValue (performance.cc:1393-1396). Window
+    /// Performance's `timing` / `navigation` members are not added: their
+    /// interfaces are not bound.
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        Ok(HostValue::Record(vec![(
+            "timeOrigin".into(),
+            HostValue::Number(self.timing.TimeOrigin()),
+        )]))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/performance_entry.cc
+impl idl::PerformanceEntryImpl for PerformanceBinding<'_> {
+    fn name(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Native::<PerformanceEntry>()?.name().into()))
+    }
+    fn entryType(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Native::<PerformanceEntry>()?.entryType().into()))
+    }
+    fn startTime(&self) -> IDLResult<f64> {
+        Ok(self.Native::<PerformanceEntry>()?.startTime())
+    }
+    fn duration(&self) -> IDLResult<f64> {
+        Ok(self.Native::<PerformanceEntry>()?.duration())
+    }
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        Ok(Self::EntryJSON(&*self.Native::<PerformanceEntry>()?))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/performance_mark.cc
+impl idl::PerformanceMarkImpl for PerformanceBinding<'_> {
+    /// PerformanceMark::detail (performance_mark.cc:126-139).
+    fn detail(&self) -> IDLResult<HostValue> {
+        self.UserTimingDetail()
+    }
+    /// `new PerformanceMark(name, options)`: PerformanceMark::Create
+    /// (performance_mark.cc:39-104), not added to the timeline.
+    fn Constructor(
+        &mut self,
+        markName: DOMString,
+        markOptions: idl::PerformanceMarkOptions,
+    ) -> IDLResult<HostObjectRef> {
+        let detail = self.Detail(markOptions.detail);
+        let entry = self
+            .timeline
+            .CreateMark(
+                self.invocation,
+                markName.ToText(),
+                markOptions.startTime,
+                detail,
+                self.timing.Now(),
+            )
+            .map_err(|error| self.Raise(error))?;
+        Ok(self.Wrap(entry))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/performance_measure.cc
+impl idl::PerformanceMeasureImpl for PerformanceBinding<'_> {
+    /// PerformanceMeasure::detail (performance_measure.cc:55-68).
+    fn detail(&self) -> IDLResult<HostValue> {
+        self.UserTimingDetail()
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/performance_event_timing.cc
+impl idl::PerformanceEventTimingImpl for PerformanceBinding<'_> {
+    fn processingStart(&self) -> IDLResult<f64> {
+        self.Event(|timing| timing.processing_start)
+    }
+    fn processingEnd(&self) -> IDLResult<f64> {
+        self.Event(|timing| timing.processing_end)
+    }
+    fn cancelable(&self) -> IDLResult<bool> {
+        self.Event(|timing| timing.cancelable)
+    }
+    /// PerformanceEventTiming::target (performance_event_timing.cc): the
+    /// target when Performance::CanExposeNode holds, else null. The record
+    /// carries the target that was exposable when it was reported.
+    fn target(&self) -> IDLResult<Option<HostObjectRef>> {
+        self.Event(|timing| timing.target)
+    }
+    fn interactionId(&self) -> IDLResult<u64> {
+        self.Event(|timing| timing.interaction_id)
+    }
+    fn toJSONForBinding(&mut self) -> IDLResult<HostValue> {
+        Ok(Self::EntryJSON(&*self.Native::<PerformanceEntry>()?))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/performance_observer.cc
+impl idl::PerformanceObserverImpl for PerformanceBinding<'_> {
+    /// PerformanceObserver::Create for a Window (performance_observer.cc:
+    /// 34-55).
+    fn Constructor(&mut self, callback: JavaScriptFunction) -> IDLResult<HostObjectRef> {
+        let observer =
+            PerformanceObserver::new(self.values.Value(HostValue::JavaScriptFunction(callback)));
+        let wrapper = self.Wrap(observer.clone() as Rc<dyn ScriptNativeObject>);
+        self.store.Trace(observer as Rc<dyn ScriptNativeObject>);
+        Ok(wrapper)
+    }
+    fn observe(&mut self, options: idl::PerformanceObserverInit) -> IDLResult<()> {
+        let observer = self.Native::<PerformanceObserver>()?;
+        let init = ObserveOptions {
+            entry_types: options
+                .entryTypes
+                .map(|types| types.iter().map(DOMString::ToText).collect()),
+            entry_type: options.r#type.map(|t| t.ToText()),
+            buffered: options.buffered,
+            duration_threshold: options.durationThreshold,
+        };
+        self.timeline
+            .Observe(&observer, init)
+            .map_err(|error| self.Raise(error))?;
+        self.store.Trace(observer as Rc<dyn ScriptNativeObject>);
+        Ok(())
+    }
+    fn disconnect(&mut self) -> IDLResult<()> {
+        let observer = self.Native::<PerformanceObserver>()?;
+        self.timeline.Disconnect(&observer);
+        self.store.Trace(observer as Rc<dyn ScriptNativeObject>);
+        Ok(())
+    }
+    fn takeRecords(&mut self) -> IDLResult<Vec<HostObjectRef>> {
+        let observer = self.Native::<PerformanceObserver>()?;
+        let records = observer.TakeRecords();
+        self.store.Trace(observer as Rc<dyn ScriptNativeObject>);
+        Ok(self.WrapEntries(records))
+    }
+    /// The static supportedEntryTypes ([SameObject]: the facade caches the
+    /// frozen array per world).
+    fn supportedEntryTypes(&self) -> IDLResult<Vec<DOMString>> {
+        Ok(PerformanceTimeline::SupportedEntryTypes()
+            .into_iter()
+            .map(|name| DOMString::Text(name.into()))
+            .collect())
+    }
+}
+
+// cpp: third_party/blink/renderer/core/timing/
+//      performance_observer_entry_list.cc
+impl idl::PerformanceObserverEntryListImpl for PerformanceBinding<'_> {
+    fn getEntries(&mut self) -> IDLResult<Vec<HostObjectRef>> {
+        let list = self.Native::<PerformanceObserverEntryList>()?;
+        Ok(self.WrapEntries(list.getEntries()))
+    }
+    fn getEntriesByType(&mut self, entryType: DOMString) -> IDLResult<Vec<HostObjectRef>> {
+        let list = self.Native::<PerformanceObserverEntryList>()?;
+        Ok(self.WrapEntries(list.getEntriesByType(&entryType.ToText())))
+    }
+    fn getEntriesByName(
+        &mut self,
+        name: DOMString,
+        entryType: Option<DOMString>,
+    ) -> IDLResult<Vec<HostObjectRef>> {
+        let list = self.Native::<PerformanceObserverEntryList>()?;
+        let entry_type = entryType.map(|t| t.ToText());
+        Ok(self.WrapEntries(list.getEntriesByName(&name.ToText(), entry_type.as_deref())))
+    }
+}
+
+/// Dispatch `member` of the generated Performance-family `interface` (the
+/// most derived declaring interface the receiver implements; Performance
+/// for the Window-owned PERFORMANCE object). `None` when the interface binds
+/// no such member natively.
+pub fn DispatchPerformance(
+    binding: &mut PerformanceBinding<'_>,
+    interface: &str,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    match interface {
+        "Performance" => idl::DispatchPerformance(binding, operation, member, arguments),
+        "PerformanceEntry" => idl::DispatchPerformanceEntry(binding, operation, member, arguments),
+        "PerformanceMark" => idl::DispatchPerformanceMark(binding, operation, member, arguments),
+        "PerformanceMeasure" => {
+            idl::DispatchPerformanceMeasure(binding, operation, member, arguments)
+        }
+        "PerformanceEventTiming" => {
+            idl::DispatchPerformanceEventTiming(binding, operation, member, arguments)
+        }
+        "PerformanceObserver" => {
+            idl::DispatchPerformanceObserver(binding, operation, member, arguments)
+        }
+        "PerformanceObserverEntryList" => {
+            idl::DispatchPerformanceObserverEntryList(binding, operation, member, arguments)
+        }
+        _ => None,
+    }
+}
+
+/// The callback invocation of one delivery (V8PerformanceObserverCallback::
+/// InvokeAndReportException(this, entry_list, this, options)): the callback,
+/// the `this` value and the three arguments, wrapped in the Window store.
+pub fn PerformanceObserverCallbackArguments(
+    store: &dyn PerformanceWrapperStore,
+    values: &dyn HistoryScriptValues,
+    delivery: &PerformanceObserverDelivery,
+) -> (HostValue, HostValue, [HostValue; 3]) {
+    let observer = HostValue::Object(HostObjectRef {
+        id: store.EnsureObject(delivery.observer.clone() as Rc<dyn ScriptNativeObject>),
+    });
+    let entries = HostValue::Object(HostObjectRef {
+        id: store.EnsureObject(delivery.entries.clone() as Rc<dyn ScriptNativeObject>),
+    });
+    let mut options = Vec::new();
+    if let Some(dropped) = delivery.dropped_entries_count {
+        options.push(("droppedEntriesCount".to_string(), HostValue::Number(dropped as f64)));
+    }
+    (
+        values.Host(delivery.observer.Callback()),
+        observer.clone(),
+        [entries, observer, HostValue::Record(options)],
+    )
+}
+
+/// Report one ready Event Timing record of `BindEventTimingEffects` (the
+/// fields it projects from interaction's PerformanceEventTiming) to the
+/// timeline: WindowPerformance::ReportEvent's TryReportAsFirstInputTiming
+/// (an interaction, interactionId != 0, becomes first-input once) and
+/// ReportEventTimingToPerformanceTimeline (window_performance.cc:1230-1284,
+/// 1560-1586).
+pub fn ReportEventTimingRecord(timeline: &PerformanceTimeline, record: &HostValue) {
+    let HostValue::Record(fields) = record else {
+        return;
+    };
+    let field = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, v)| v);
+    let number = |name: &str| match field(name) {
+        Some(HostValue::Number(n)) => *n,
+        _ => 0.0,
+    };
+    let name = match field("name") {
+        Some(HostValue::String(name)) => name.clone(),
+        _ => String::new(),
+    };
+    let cancelable = matches!(field("cancelable"), Some(HostValue::Boolean(true)));
+    let target = match field("target") {
+        Some(HostValue::Object(target)) => Some(*target),
+        _ => None,
+    };
+    let data = |interaction_id| super::entry::EventTimingData {
+        processing_start: number("processingStart"),
+        processing_end: number("processingEnd"),
+        cancelable,
+        interaction_id,
+        target,
+    };
+    let interaction_id = number("interactionId") as u64;
+    let start_time = number("startTime");
+    let duration = number("duration");
+    if interaction_id != 0 && !timeline.HasFirstInputTiming() {
+        let first_input = timeline.CreateEntry(
+            name.clone(),
+            start_time,
+            duration,
+            PerformanceEntryKind::FirstInput(data(interaction_id)),
+        );
+        timeline.ReportFirstInputTiming(first_input);
+    }
+    let entry = timeline.CreateEntry(
+        name,
+        start_time,
+        duration,
+        PerformanceEntryKind::Event(data(interaction_id)),
+    );
+    timeline.ReportEventTiming(entry);
+}

@@ -42,6 +42,11 @@ fn main() {
                 "clearInterval", "queueMicrotask",
                 // UniversalGlobalScope btoa / atob (`base64`).
                 "btoa", "atob",
+                // Wave B2, prepared (window_idle_tasks.idl,
+                // `scripted_idle_task_controller`): window_webidl.js still
+                // assigns its own requestIdleCallback / cancelIdleCallback
+                // over these data properties.
+                "requestIdleCallback", "cancelIdleCallback",
             ],
             // fetch() (window_or_worker_global_scope_fetch.idl): the facade
             // runs the fetch area's GlobalFetch over the Window's loader.
@@ -102,6 +107,70 @@ fn main() {
         Binding {
             interface: "Crypto",
             native: &["randomUUID"],
+            host: &[],
+        },
+        // Wave B2, prepared (`performance`): the Performance family over the
+        // Window's PerformanceTimeline. window_webidl.js still replaces
+        // Performance, PerformanceObserver(EntryList) and
+        // PerformanceEventTiming; PerformanceEntry / PerformanceMark /
+        // PerformanceMeasure become new globals whose constructor (the
+        // PerformanceMark one) the facade does not route yet. `timing` is a
+        // host member (the Window-owned PERFORMANCE_TIMING object).
+        Binding {
+            interface: "Performance",
+            native: &[
+                "now", "timeOrigin", "getEntries", "getEntriesByType", "getEntriesByName",
+                "clearResourceTimings", "setResourceTimingBufferSize", "mark", "clearMarks",
+                "measure", "clearMeasures", "toJSON",
+            ],
+            host: &["timing"],
+        },
+        Binding {
+            interface: "PerformanceEntry",
+            native: &["name", "entryType", "startTime", "duration", "toJSON"],
+            host: &[],
+        },
+        Binding {
+            interface: "PerformanceMark",
+            native: &["constructor", "detail"],
+            host: &[],
+        },
+        Binding {
+            interface: "PerformanceMeasure",
+            native: &["detail"],
+            host: &[],
+        },
+        Binding {
+            interface: "PerformanceEventTiming",
+            native: &[
+                "processingStart", "processingEnd", "cancelable", "target", "interactionId",
+                "toJSON",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "PerformanceObserver",
+            native: &["constructor", "observe", "disconnect", "takeRecords", "supportedEntryTypes"],
+            host: &[],
+        },
+        Binding {
+            interface: "PerformanceObserverEntryList",
+            native: &["getEntries", "getEntriesByType", "getEntriesByName"],
+            host: &[],
+        },
+        // Wave B2, prepared (`scripted_idle_task_controller`).
+        Binding {
+            interface: "IdleDeadline",
+            native: &["timeRemaining", "didTimeout"],
+            host: &[],
+        },
+        // Wave B2, prepared (`storage`): window_webidl.js still assigns its
+        // own Storage class; Window.localStorage / sessionStorage
+        // (window_local_storage.idl, window_session_storage.idl) are not
+        // bound until that assignment is deleted.
+        Binding {
+            interface: "Storage",
+            native: &["length", "key", "getItem", "setItem", "removeItem", "clear"],
             host: &[],
         },
         Binding {

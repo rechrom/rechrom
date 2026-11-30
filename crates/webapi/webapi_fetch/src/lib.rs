@@ -35,6 +35,7 @@ pub mod encoding;
 pub mod form_data;
 pub mod global_fetch;
 pub mod headers;
+pub mod messaging;
 mod idl;
 pub mod navigation;
 pub mod promise;
