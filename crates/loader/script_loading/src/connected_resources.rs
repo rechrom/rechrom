@@ -6,7 +6,7 @@
 //! traversal and HTML resource semantics, while Page only routes its effects
 //! into the document/rendering lifecycle.
 
-use document_loader::DocumentResourceFetcher;
+use document_resources::DocumentResourceFetcher;
 use dom::{persistent_document::DOMNodeType, Document, DOM};
 use std::{cell::RefCell, io, rc::Rc};
 

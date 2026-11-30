@@ -4,11 +4,7 @@
 mod font_face_resources;
 pub use font_face_resources::FontFaceSourceInput;
 mod raw_resource_fetcher;
-use crate::{
-    resource_loader::{RequireResponse, ResourceLoadResult, ResourceLoader},
-    text_decode::DecodeText,
-    url_reference::ResolveUrl,
-};
+use document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceLoadResult, ResourceLoader};
 use cssom::{CSSFontFaceRule, CSSStyleSheet};
 use decode::DecodeEffect;
 use dom::{Document, DOM};
@@ -47,7 +43,7 @@ struct PendingFontFace {
     sources: Vec<font_face_resources::FaceSource>,
     next_url: usize,
     selected: bool,
-    resource: Option<Rc<crate::font_resource::FontResource>>,
+    resource: Option<Rc<document_loader::font_resource::FontResource>>,
     decoded: Option<font_engine::SharedFontBytes>,
     published: bool,
     dirty: bool,

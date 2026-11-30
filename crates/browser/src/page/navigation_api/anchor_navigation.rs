@@ -961,7 +961,7 @@ impl AnchorElementUtilsEnvironment for NativeAnchorNavigationHost {
         }
         resources.FetchRawKeepalive(
             ResourceURLRequest(&request),
-            document_loader::RawResourceFetchOptions {
+            document_resources::RawResourceFetchOptions {
                 security,
                 context: foundation::content_security_policy::CSPRequestContext::Ping,
                 world: invocation

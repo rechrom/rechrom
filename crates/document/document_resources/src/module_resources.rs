@@ -1,11 +1,7 @@
 #![allow(non_snake_case)]
 //! Document-scoped module requests, import map, compiled records and graph readiness.
 //! Pump never waits for a URL response; the engine resolver only reads this cache.
-use crate::{
-    resource_loader::{RequireResponse, ResourceLoader},
-    text_decode::DecodeText,
-    url_reference::ResolveUrl,
-};
+use document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceLoader};
 use javascript::javascript_runtime::{
     JavaScriptException, JavaScriptExceptionKind, JavaScriptModuleCompilation,
     JavaScriptModuleCompilationJob, JavaScriptModuleCompilationPoll, JavaScriptModuleResolver,
@@ -541,13 +537,13 @@ impl ModuleResources {
 
     // cpp: browser/browser.cc:1558-1573
     pub fn ProcessImportMap(&self, source: &str, base_url: &str) -> Result<(), &'static str> {
-        let entries = crate::import_map::JSONCursor::new(source.as_bytes()).ParseImportMap()?;
+        let entries = document_loader::ParseImportMap(source.as_bytes())?;
         let mut map = self.import_map.borrow_mut();
         for (key, target) in entries {
             if !target.is_empty() {
                 map.insert(
                     key,
-                    crate::import_map::ResolveReferenceBytes(base_url.as_bytes(), &target),
+                    document_loader::ResolveModuleReference(base_url.as_bytes(), &target),
                 );
             }
         }

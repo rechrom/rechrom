@@ -8,6 +8,7 @@ navigation_history = { path = "../../document/navigation_history" }
 browser_tracing = { path = "../../tracing" }
 document = { path = "../../document" }
 document_loader = { path = "../document_loader" }
+document_resources = { path = "../../document/document_resources" }
 dom = { path = "../../dom" }
 javascript = { path = "../../javascript" }
 resource = { path = "../resource" }

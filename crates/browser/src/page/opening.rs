@@ -1,5 +1,5 @@
 use super::*;
-use document_loader::DocumentResourceFetcher;
+use document_resources::DocumentResourceFetcher;
 use javascript::script_engine::ScriptExecutor;
 use loader::{
     dynamic_scripts::DynamicScriptTasks,

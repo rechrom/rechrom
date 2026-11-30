@@ -264,6 +264,7 @@ dependencies = [
  "document",
  "document_image",
  "document_loader",
+ "document_resources",
  "dom",
  "event_loop",
  "executor",
@@ -967,7 +968,6 @@ name = "document_loader"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "cssom",
  "decode",
  "dom",
  "fetch_policy",
@@ -976,11 +976,29 @@ dependencies = [
  "foundation",
  "getrandom 0.4.3",
  "html",
+ "navigation_history",
+ "resource",
+ "url",
+ "url_loader",
+]
+
+[[package]]
+name = "document_resources"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "cssom",
+ "decode",
+ "document_loader",
+ "dom",
+ "fetch_policy",
+ "font_engine",
+ "foundation",
+ "html",
  "image_decoder",
  "image_resource",
  "javascript",
  "layout",
- "navigation_history",
  "page_mutation",
  "resource",
  "style",
@@ -2765,6 +2783,7 @@ dependencies = [
  "browser_tracing",
  "document",
  "document_loader",
+ "document_resources",
  "dom",
  "javascript",
  "navigation_history",
@@ -4223,6 +4242,7 @@ dependencies = [
  "browser_tracing",
  "cssom",
  "document_loader",
+ "document_resources",
  "dom",
  "foundation",
  "html",

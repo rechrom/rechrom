@@ -45,7 +45,7 @@ pub struct DynamicScriptTasks {
     base_url: RefCell<String>,
     started: StartedScripts,
     supports_modules: bool,
-    modules: RefCell<Rc<document_loader::ModuleResources>>,
+    modules: RefCell<Rc<document_resources::ModuleResources>>,
     resources: RefCell<HashMap<u64, ResourceLoader>>,
     render_blocking_scripts: RefCell<
         HashMap<u64, Rc<dom::render_blocking_resource_manager::ScriptRenderBlockingRegistration>>,
@@ -124,7 +124,7 @@ impl DynamicScriptTasks {
         supports_modules: bool,
     ) -> Self {
         let current_url = resource_engine.DocumentURL();
-        let modules = Rc::new(document_loader::ModuleResources::WithResourceEngine(
+        let modules = Rc::new(document_resources::ModuleResources::WithResourceEngine(
             resource_engine.clone(),
         ));
         Self {
@@ -153,7 +153,7 @@ impl DynamicScriptTasks {
     pub fn SetBaseURL(&self, base: String) {
         *self.base_url.borrow_mut() = base;
     }
-    pub fn SetModuleResources(&self, modules: Rc<document_loader::ModuleResources>) {
+    pub fn SetModuleResources(&self, modules: Rc<document_resources::ModuleResources>) {
         *self.modules.borrow_mut() = modules;
     }
     pub fn PendingLoads(&self) -> usize {
@@ -399,11 +399,11 @@ impl DynamicScriptTasks {
         let module_source = if kind == Kind::Module {
             match self.modules.borrow().ScriptModule(id) {
                 Ok(module) => Some(module),
-                Err(document_loader::ModuleLoadError::Compilation(error)) => {
+                Err(document_resources::ModuleLoadError::Compilation(error)) => {
                     client.borrow_mut().DidReportScriptError(&error);
                     return;
                 }
-                Err(document_loader::ModuleLoadError::Resource { url, message }) => {
+                Err(document_resources::ModuleLoadError::Resource { url, message }) => {
                     client.borrow_mut().DidFailResource(&url, &message);
                     return;
                 }

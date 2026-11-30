@@ -1,6 +1,6 @@
 //! Chromium core/css/font_face.{h,cc}:153-163,568-667,1078-1088 and
 //! font_face_set.cc:24-62,158-184,272-325; font_face_set_document.cc:68-171.
-//! Font resource work stays in document_loader. These are the retained face,
+//! Font resource work stays in document_resources (over document_loader::font_resource). These are the retained face,
 //! callback and set owners, shared by CSS demand and the imperative API.
 use crate::render_blocking_resource_manager::{FontFaceOwner, RenderBlockingResourceManager};
 use foundation::{AtomicString, String as BlinkString};

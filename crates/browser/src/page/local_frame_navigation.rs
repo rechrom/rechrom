@@ -1200,7 +1200,7 @@ impl LoaderHost for FrameLoaderHost {
     }
 }
 struct FrameResourceClient(Rc<FrameDocumentLoader>);
-impl document_loader::DocumentResourceFetcherClient for FrameResourceClient {
+impl document_resources::DocumentResourceFetcherClient for FrameResourceClient {
     fn ApplyResourceMutation(&mut self, mutation: ResourceMutation) {
         match mutation {
             ResourceMutation::PlatformImageResourceReady(image) => {

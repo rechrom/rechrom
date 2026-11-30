@@ -93,6 +93,7 @@ members = [
     "crates/loader/script_loading",
     "crates/loader/loader",
     "crates/loader/document_loader",
+    "crates/document/document_resources",
     "crates/image_decoder",
     "crates/image_resource",
     "crates/document_image",

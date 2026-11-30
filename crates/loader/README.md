@@ -81,9 +81,9 @@ Why the pieces sit where they do:
  crates/loader/
    loader/            LoaderEngine · LoaderMutation · LoaderEffect · ScriptHost
      │
-     ├─► document_loader/   DocumentLoader                     core/loader/document_loader.cc
+     ├─► document_loader/   DocumentLoader · navigation state  core/loader/document_loader.cc
+     │                      FontResource                       core/loader/resource/font_resource.cc
      ├─► resource/          ResourceFetcher · ResourceLoader   platform/loader/fetch/resource_fetcher.cc
-     │                      (DocumentResourceFetcher, in document_loader/, holds the document-side clients)
      │     ├─► fetch_policy/   CSP · CORS · mixed content      core/frame/csp/, platform/loader/cors/
      │     ├─► url_loader/ ─► http_transport/                  services/network/
      │     ├─► xhr_transport/ · net_filename/
@@ -92,9 +92,31 @@ Why the pieces sit where they do:
                             preload · HTMLParserHost impl       html/parser/html_preload_scanner.cc
 
  depends on, outside crates/loader:   document (DocumentEngine) ─► dom · cssom · document/html
- stays outside crates/loader:         document/html · document · image_decoder · document_image
+                                      document/document_resources (DocumentResourceFetcher)
+ stays outside crates/loader:         document/html · document · document/document_resources
+                                      image_decoder · document_image
                                       image_resource (shared values) · web_font
 ```
+
+`document_loader` is a Loader engine package in `tools/crate_ladder`: it
+names only Loader packages, `dom` (the parser target, boundary 1) and value
+or platform roots (`navigation_history`, `fileapi`, `font_engine`). The
+document-side resource clients that used to live in it are the assembly
+crate `crates/document/document_resources`:
+
+| Client | Chromium | Why it is not in the Loader |
+|---|---|---|
+| `DocumentResourceFetcher` stylesheets | `LinkStyle` / `StyleElement` → `StyleSheetContents::ParseString` (core/html/link_style.cc) | parses the finished sheet with `style` / `style_parser` into `cssom` |
+| `DocumentResourceFetcher` images | `ImageLoader` (core/loader/image_loader.cc) | admits `PaintImage`s into Layout's `ConstraintSpace` catalog and emits `page_mutation::ResourceMutation` |
+| `DocumentResourceFetcher` web fonts | `FontFace` / `CSSFontFace` / `RemoteFontFaceSource` (core/css/font_face.cc) | compiles descriptors with `style_parser` and publishes faces into the `ConstraintSpace` font catalog |
+| `ModuleResources` | `ModuleScriptLoader` / `ModuleMap` (core/loader/modulescript) | compiles module records with `javascript` |
+| `ResolveCSSStyleSheetURLs` | stylesheet base URL rebasing | rewrites `cssom::CSSStyleSheet` declarations |
+
+They drive the Loader's request side (`resource::ResourceFetcher`,
+`document_loader::ResourceLoader`, `document_loader::font_resource`) and
+hand finished resources to Page through `DocumentResourceFetcherClient`; no
+Loader package names them. `loader` and `script_loading` hold them for the
+committed document and stay in the assembly tier.
 
 ## Status
 
@@ -108,6 +130,8 @@ Why the pieces sit where they do:
 | `script_loading` package split out of `loader` | done |
 | `loader` facade no longer depends on `interaction`, `style`, `html` or `cssom` | done |
 | Subframe Documents are created by the Loader at commit (`CreateChildFrameDocument`) | done |
+| `document_loader` drops `layout`, `style`, `style_parser`, `javascript`, `cssom`, `page_mutation`; resource clients move to `document/document_resources`; `document_loader` joins the Loader tier | done |
+| `loader` and `script_loading` leave the assembly tier (they still name `document`, `webapi`, `javascript`, `interaction`, `style`) | not started |
 
 ### How a turn runs today
 
@@ -165,5 +189,5 @@ Chromium's data flow rather than reaching around a boundary:
 Removing either would need a second copy of the sheet or event model at the
 boundary, which AGENTS.md §1.6 forbids. It would not change the dependency
 graph either: `script_loading` needs `webapi` (the DOM bindings that run its
-scripts) and `document_loader`, and both already depend on `style`; `webapi`
-also depends on `interaction` (`cargo tree -p script_loading`).
+scripts) and `document_resources`, and both already depend on `style`;
+`webapi` also depends on `interaction` (`cargo tree -p script_loading`).
