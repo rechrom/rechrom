@@ -9,6 +9,8 @@ use interaction::default::core::dom::{
     abort_controller::AbortController,
     abort_signal::{AbortSignal, AbortSignalInvocation},
 };
+#[allow(unused_imports)]
+use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
 use javascript::javascript_runtime::{
     HostObjectRef, HostResult, HostValue, JavaScriptExceptionKind,
 };
