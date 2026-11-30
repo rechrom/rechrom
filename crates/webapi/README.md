@@ -232,7 +232,12 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   setters, scrollWidth / scrollHeight, clientTop / clientLeft /
   clientWidth / clientHeight) are host members of the generated Element;
   the facade's `ElementScrollAttribute` answers them through the Layout
-  doors (`scrollOffset`, `metric`) as before.
+  doors (`scrollOffset`, `metric`) as before. Document's queryCommand*
+  operations are host members prepared by the facade's
+  `PrepareEditorCommand` (the generated wrapper does the arity and
+  DOMString conversion, [RaisesException] rethrows its DOMException);
+  execCommand stays script because its (DOMString or TrustedHTML) value
+  must reach the Trusted Types check unconverted.
   Still hand-written over them:
   Element.attachShadow / shadowRoot / classList / attributes /
   getClientRects / getBoundingClientRect / scroll / scrollTo / scrollBy

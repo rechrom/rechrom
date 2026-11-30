@@ -95,7 +95,9 @@ fn main() {
                 "children", "querySelector", "querySelectorAll", "getElementsByTagName",
                 "getElementsByClassName", "hasFocus", "currentScript", "createRange",
                 "images", "embeds", "plugins", "links", "forms", "scripts", "anchors",
-                "getElementsByName", "write", "writeln",
+                "getElementsByName", "write", "writeln", "queryCommandEnabled",
+                "queryCommandIndeterm", "queryCommandState", "queryCommandSupported",
+                "queryCommandValue",
             ],
         },
         Binding {

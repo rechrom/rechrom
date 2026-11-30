@@ -902,14 +902,6 @@ Document.prototype.execCommand = function(command, showUI = false, value = null)
   const union = arguments.length < 3 || value == null ? null : invoke(globalThis, '__trustedTypesIsHTML', value) ? value : trustedTypesString(value);
   return documentEditorCommand(this, 'execCommand', command, union);
 };
-for (const member of ['queryCommandSupported','queryCommandEnabled','queryCommandState','queryCommandIndeterm','queryCommandValue']) {
-  Document.prototype[member] = function(command) {
-    invoke(this, '__editorCommandBrand');
-    if (!arguments.length) throw new attributeTypeError('1 argument required');
-    if (typeof command === 'symbol') throw new attributeTypeError('Cannot convert a Symbol value to a string');
-    return documentEditorCommand(this, member, attributeString(command), '');
-  };
-}
 // Range is generated (webapi_dom idl/range.idl); createContextualFragment is
 // still script over its members (it needs the fragment parser).
 Range.prototype.createContextualFragment = function createContextualFragment(markup) {
