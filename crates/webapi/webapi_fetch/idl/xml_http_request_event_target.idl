@@ -26,8 +26,8 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/xmlhttprequest/xml_http_request_event_target.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// webidl_codegen binding: interface object only; the EventHandler attributes
-// stay bootstrap accessors.
+// webidl_codegen binding: interface object and its generated EventHandler
+// attributes.
 
 // https://xhr.spec.whatwg.org/#xmlhttprequesteventtarget
 

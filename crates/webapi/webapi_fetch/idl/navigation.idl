@@ -4,7 +4,7 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/navigation_api/navigation.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// webidl_codegen binding: the EventHandler attributes stay bootstrap accessors.
+// webidl_codegen binding: the EventHandler attributes are generated.
 
 // https://wicg.github.io/navigation-api/
 [

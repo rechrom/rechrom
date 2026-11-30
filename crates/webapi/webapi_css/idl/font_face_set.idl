@@ -37,15 +37,13 @@ enum FontFaceSetLoadStatus { "loading", "loaded" };
 [
     Exposed=(Window,Worker)
 ] interface FontFaceSet : EventTarget {
-    // Rechrom subset: the generator has no setlike, and the EventHandler
-    // attributes belong to the EventTarget host (webapi_events); both stay
-    // outside this generated interface for now.
+    // Rechrom subset: the generator has no setlike.
     // setlike<FontFace>;
 
     // events for when loading state changes
-    // attribute EventHandler onloading;
-    // attribute EventHandler onloadingdone;
-    // attribute EventHandler onloadingerror;
+    attribute EventHandler onloading;
+    attribute EventHandler onloadingdone;
+    attribute EventHandler onloadingerror;
 
     // check and start loads if appropriate
     // and fulfill promise when all loads complete

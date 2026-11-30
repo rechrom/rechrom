@@ -1334,12 +1334,6 @@ impl DOMJavaScriptBindings {
                     |callback| Self::value(HostValue::JavaScriptFunction(callback)),
                 );
         }
-        if member == "__abortGetAttributeListener" {
-            return self.get(receiver, "onabort");
-        }
-        if member == "__abortSetAttributeListener" {
-            return self.set(receiver, "onabort", arguments);
-        }
         // cpp: webapi/dom_bindings.cc:650-665
         if receiver == 0 && member == "cssSupports" {
             let (Some(HostValue::String(property)), Some(HostValue::String(value))) =
@@ -2330,10 +2324,6 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     && member != "__inputDataTransferSetDragImage")
                 || member == "__eventTargetCreate"
                 || member == "__fetchStart")
-            && !matches!(
-                member,
-                "__abortGetAttributeListener" | "__abortSetAttributeListener"
-            )
         {
             let args = if call.receiver == 0 && call.member == "__domInvoke" {
                 &call.arguments[2..]

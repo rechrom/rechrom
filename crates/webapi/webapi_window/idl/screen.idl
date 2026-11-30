@@ -28,8 +28,9 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/frame/screen.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// webidl_codegen binding: onchange (EventHandler) and isExtended (window
-// management) are not bound.
+// webidl_codegen binding: onchange (EventHandler; the Window-owned Screen is
+// not a host EventTarget yet) is commented out; isExtended (window
+// management) is not bound.
 
 // https://drafts.csswg.org/cssom-view/#the-screen-interface
 
@@ -50,7 +51,7 @@
 
     // Fired when the window’s screen or that screen's attributes change.
     // https://w3c.github.io/window-management/
-    [SecureContext, MeasureAs=WindowScreenChange] attribute EventHandler onchange;
+    // [SecureContext, MeasureAs=WindowScreenChange] attribute EventHandler onchange;
 
     // Whether the device’s visual output extends over multiple screens.
     // https://w3c.github.io/window-management/

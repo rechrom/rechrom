@@ -165,6 +165,20 @@ impl Emitter<'_> {
             let Member::Attribute(attribute) = member else {
                 continue;
             };
+            if Self::IsEventHandler(attribute) {
+                // Blink's event handler IDL attributes (bind_gen
+                // attribute.py, `is_event_handler`): the receiver's
+                // attribute event listener for the name minus `on`.
+                if self.EventHandlerBound(name, attribute) {
+                    let _ = writeln!(
+                        out,
+                        "idlEventHandler({member_target}, {q}, {}, {}, {is_global});",
+                        Quote(&attribute.name),
+                        Has(&attribute.ext, "LegacyLenientThis")
+                    );
+                }
+                continue;
+            }
             if self.MemberBound(name, &attribute.name).is_none() || attribute.is_static {
                 continue;
             }

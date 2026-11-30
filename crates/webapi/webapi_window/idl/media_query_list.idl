@@ -23,8 +23,7 @@
 // webapi_window::media_query_list (prepared, not routed); addListener /
 // removeListener are host members (the facade's EventTarget listener
 // records; EventListener is the events area's callback interface).
-// onchange (EventHandler) is not bound: the Window bootstrap keeps its
-// accessor over the attribute listener, as AbortSignal.onabort does.
+// onchange is a generated EventHandler attribute (the attribute listener).
 
 // https://drafts.csswg.org/cssom-view/#the-mediaquerylist-interface
 

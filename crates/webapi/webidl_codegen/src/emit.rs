@@ -314,6 +314,39 @@ impl Emitter<'_> {
         }
     }
 
+    /// An `EventHandler` attribute (Blink's event handler IDL attribute:
+    /// EventHandler, OnErrorEventHandler, OnBeforeUnloadEventHandler).
+    /// Blink binds it to the receiver's attribute event listener
+    /// (EventTarget::GetAttributeEventListener / SetAttributeEventListener
+    /// with the attribute name minus `on`), not to an implementation
+    /// method, so it never gets an `<Name>Impl` method.
+    pub(crate) fn IsEventHandler(attribute: &Attribute) -> bool {
+        let mut ty = &attribute.ty.ty;
+        while let IdlType::Annotated(inner, _) | IdlType::Nullable(inner) = ty {
+            ty = inner;
+        }
+        matches!(ty, IdlType::Named(name) if matches!(name.as_str(),
+            "EventHandler" | "OnErrorEventHandler" | "OnBeforeUnloadEventHandler"))
+            && attribute.name.starts_with("on")
+    }
+
+    /// Whether a bound interface installs an EventHandler attribute: every
+    /// one Blink installs (all but those behind a [RuntimeEnabled] feature,
+    /// which a binding enables by naming the attribute).
+    pub(crate) fn EventHandlerBound(&self, interface: &str, attribute: &Attribute) -> bool {
+        if attribute.is_static {
+            return false;
+        }
+        match self.BindingOf(interface) {
+            None => false,
+            Some(None) => true,
+            Some(Some(binding)) => {
+                !Has(&attribute.ext, "RuntimeEnabled")
+                    || binding.native.iter().chain(binding.host).any(|m| *m == attribute.name)
+            }
+        }
+    }
+
     pub(crate) fn Resolve(&self, ty: &IdlType, ext: &mut Vec<ExtAttr>) -> Res {
         match ty {
             IdlType::Undefined => Res::Undefined,
@@ -895,7 +928,7 @@ impl Emitter<'_> {
                 Member::Attribute(attribute) => {
                     let raises_get = RaisesOn(&attribute.ext, "Getter");
                     let raises_set = RaisesOn(&attribute.ext, "Setter");
-                    if native(self, &attribute.name) {
+                    if native(self, &attribute.name) && !Self::IsEventHandler(attribute) {
                         let (getter, setter) = self.AttributeMethods(&name, attribute);
                         let (res, ext) = self.TypeOf(&attribute.ty.ty, &attribute.ty.ext);
                         if claim(&getter) {

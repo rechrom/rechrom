@@ -269,12 +269,6 @@ globalThis.CSS = {
     } return result;
   }
 };
-// MediaQueryList and matchMedia are generated (webapi_window
-// media_query_list.idl, window.idl); the onchange EventHandler is not bound
-// there and stays an accessor over the native attribute listener.
-Object.defineProperty(MediaQueryList.prototype, 'onchange', {configurable:true, enumerable:true,
-  get() { return __domInvoke(this, '__eventTargetHandlerGet', 'change'); },
-  set(value) { __domInvoke(this, '__eventTargetHandlerSet', 'change', value); }});
 // History is generated (webapi_window history.idl, the DOM bootstrap's
 // `window` marker); window.history stays the Window's getter.
 Object.defineProperty(globalThis,'history',{get(){return scrollInvoke(globalThis,'__navigationHistoryWindow');},enumerable:true,configurable:true});
@@ -362,13 +356,6 @@ Object.setPrototypeOf(crypto, Crypto.prototype);
     }});
   Object.defineProperty(Crypto.prototype.getRandomValues, 'length', {value: 1});
 }
-// Abort state, composition, algorithms and timeout ownership are native.
-// AbortController / AbortSignal are generated (webapi_fetch, the DOM
-// bootstrap's `fetch` marker). AbortSignal's onabort EventHandler stays an
-// accessor over the native attribute listener.
-Object.defineProperty(AbortSignal.prototype, 'onabort', {configurable:true, enumerable:true,
-  get() { return scrollInvoke(this, '__abortGetAttributeListener'); },
-  set(value) { scrollInvoke(this, '__abortSetAttributeListener', value); }});
 // Source: CloseWatcher.idl and closewatcher/close_watcher.cc. Native state,
 // grouping, cancelability, abort algorithms and dispatch stay on the host.
 class CloseWatcher extends EventTarget {
@@ -391,19 +378,9 @@ __domInstall('CloseWatcher', CloseWatcher.prototype);
 Object.defineProperty(CloseWatcher.prototype, Symbol.toStringTag, {value:'CloseWatcher', configurable:true});
 globalThis.CloseWatcher = CloseWatcher;
 // XMLHttpRequest is generated (webapi_fetch xml_http_request.idl, installed
-// at the DOM bootstrap's fetch marker); its EventHandler attributes are not
-// bound there and stay here. A finished request's resource timing entry
-// comes through `__xmlHttpRequestResourceTiming`.
-for (const type of ['loadstart','progress','abort','error','load','timeout','loadend']) Object.defineProperty(XMLHttpRequestEventTarget.prototype, 'on'+type, {
-  configurable:true, enumerable:true,
-  get() { return scrollInvoke(this, '__eventTargetHandlerGet', type); },
-  set(value) { scrollInvoke(this, '__eventTargetHandlerSet', type, value); }
-});
-Object.defineProperty(XMLHttpRequest.prototype, 'onreadystatechange', {
-  configurable:true, enumerable:true,
-  get() { return scrollInvoke(this, '__eventTargetHandlerGet', 'readystatechange'); },
-  set(value) { scrollInvoke(this, '__eventTargetHandlerSet', 'readystatechange', value); }
-});
+// at the DOM bootstrap's fetch marker, with its EventHandler attributes). A
+// finished request's resource timing entry comes through
+// `__xmlHttpRequestResourceTiming`.
 __domWrap('__xmlHttpRequestResourceTiming', function(name, startTime, duration) {
   timeline.push({name, entryType:'resource', initiatorType:'xmlhttprequest', startTime, duration});
 });
@@ -910,16 +887,10 @@ Object.defineProperty(globalThis,'__browserUpdateResizeObservations',{
   configurable:true
 });
 // The Navigation API interfaces are generated (webapi_fetch navigation_api
-// .idl files, installed at the DOM bootstrap's fetch marker). Not bound
-// there and kept here: their EventHandler attributes, NavigateEvent's
+// .idl files, installed at the DOM bootstrap's fetch marker, with their
+// EventHandler attributes). Not bound there and kept here: NavigateEvent's
 // deferPageSwap and NavigationDeferPageSwapController (not in the pinned
 // .idl files).
-for(const type of ['navigate','navigatesuccess','navigateerror','currententrychange'])Object.defineProperty(Navigation.prototype,'on'+type,{
-  get(){return scrollInvoke(this,'__eventTargetHandlerGet',type);},set(value){scrollInvoke(this,'__eventTargetHandlerSet',type,value);},enumerable:true,configurable:true
-});
-Object.defineProperty(NavigationHistoryEntry.prototype,'ondispose',{
-  get(){return scrollInvoke(this,'__eventTargetHandlerGet','dispose');},set(value){scrollInvoke(this,'__eventTargetHandlerSet','dispose',value);},enumerable:true,configurable:true
-});
 Object.defineProperty(NavigateEvent.prototype,'deferPageSwap',{value:function deferPageSwap(options){if(typeof options?.handler!=='function')throw new TypeError('handler is required');scrollInvoke(this,'__navigationEventDeferPageSwap',options.handler);},writable:true,enumerable:true,configurable:true});
 class NavigationDeferPageSwapController {
   constructor(){throw new TypeError('Illegal constructor');}

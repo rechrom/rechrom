@@ -140,7 +140,16 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   object itself (an undefined / null receiver selects the global,
   `idlGlobalReceiver`; [Replaceable] redefines the global's own property;
   [LegacyUnforgeable] members are non-configurable own properties of the
-  global). `Function` is the Web IDL built-in callback. Wave B3: an
+  global). `Function` is the Web IDL built-in callback. Wave B2: an
+  EventHandler attribute (`attribute EventHandler onfoo`, also
+  OnErrorEventHandler / OnBeforeUnloadEventHandler) of a bound interface
+  is installed without being named in the binding (a [RuntimeEnabled]
+  one only when named) and gets no `<Name>Impl` method: the bootstrap's
+  `idlEventHandler` getter / setter call the facade's
+  `__eventTargetHandlerGet` / `__eventTargetHandlerSet` with the name
+  minus `on` (EventTarget::Get/SetAttributeEventListener, Blink's event
+  handler attributes); [LegacyLenientThis] and the [Global] receiver
+  apply, and a Window handler runs in the Window's own bindings. Wave B3: an
   optional sequence argument takes the structured wire (missing vs
   empty); the operation's one dynamic-width argument (sequence,
   structured value, or a dictionary with a structured member) crosses at
@@ -323,9 +332,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   changed and that have `change` listeners are queued once each and
   dispatched as trusted `change` events (a plain Event: no native
   MediaQueryListEvent yet) before the next frame's requestAnimationFrame
-  callbacks, and a queued change keeps the frame pending. The onchange
-  EventHandler stays a window_webidl.js accessor on the generated
-  prototype; the bootstrap MediaQueryList class, matchMedia and the realm
+  callbacks, and a queued change keeps the frame pending. onchange is a
+  generated EventHandler attribute; the bootstrap MediaQueryList class, matchMedia and the realm
   global's `__mediaQueryMatches` are gone. History and Performance keep
   their bootstrap classes.
   History (routed): `idl/history.idl` is bound in full;
@@ -432,7 +440,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   Window, AbortController construction and the static operations run in
   the Window's own bindings like the former `__abort*` members. The
   generated interfaces are installed at the DOM bootstrap's `fetch`
-  marker. Still bootstrap script: AbortSignal.onabort (EventHandler),
+  marker. AbortSignal.onabort is a generated EventHandler attribute (the
+  `__abort*AttributeListener` members are gone). Still bootstrap script:
   `trustedTypes` and Document.execCommand's TrustedHTML union test (the
   remaining `__trustedTypesFactory` / `__trustedTypesIsHTML`).
   Wave B2: Chromium's headers.idl is bound natively (`headers`:
@@ -458,8 +467,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `bindings::DispatchNavigation` in the Window's navigation script
   invocation. The bootstrap Navigation classes are gone; window_webidl.js
   keeps what the pinned .idl files do not bind on the generated
-  prototypes: the EventHandler attributes (onnavigate, ...,
-  NavigationHistoryEntry.ondispose), NavigateEvent.deferPageSwap,
+  prototypes (the EventHandler attributes are generated):
+  NavigateEvent.deferPageSwap,
   NavigationDeferPageSwapController, NavigationCurrentEntryChangeEvent and
   the `__navigationEventBase` Event-member overrides of NavigateEvent.
   `window.navigation` stays the `__navigationWindow` getter.
@@ -490,8 +499,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   send() extracts its XMLHttpRequestBodyInit with `body::ExtractBody`
   (Blob, buffer source, FormData multipart, URLSearchParams, string; the
   body's Content-Type when none is set). The bootstrap XMLHttpRequest
-  class is gone; window_webidl.js keeps the EventHandler attributes on the
-  generated prototypes.
+  class is gone; its EventHandler attributes are generated.
   Wave B3 (routed, `body_bindings::DispatchBody`): `idl/`
   adds Chromium's blob, blob_property_bag, file, file_property_bag
   (core/fileapi), url, url_file_api, url_search_params (core/url),
@@ -805,8 +813,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   Wave B1 (routed): `idl/` holds Chromium's
   css_style_declaration, css_style_sheet (+ css_style_sheet_init),
   style_sheet, css_rule, css_rule_list and font_face_set .idl files
-  (unnamed CSSStyleDeclaration specials, FontFaceSet's setlike and
-  EventHandler attributes commented out; css.idl waits for namespace
+  (unnamed CSSStyleDeclaration specials and FontFaceSet's setlike
+  commented out; its EventHandler attributes are generated; css.idl waits for namespace
   support in the generator). `bindings` maps a `CSSReceiver` (inline or
   computed declaration, sheet, rule list, rule, FontFaceSet, the
   CSSStyleSheet constructor) to the generated dispatch, with the facade's

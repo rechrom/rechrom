@@ -20,6 +20,6 @@
   void close();
   void destroy();
 
-  // attribute EventHandler oncancel;
-  // attribute EventHandler onclose;
+  attribute EventHandler oncancel;
+  attribute EventHandler onclose;
 };

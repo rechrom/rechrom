@@ -221,7 +221,13 @@ impl WindowJavaScriptBindings {
     fn IsWindowSupplementMember(member: &str) -> bool {
         matches!(
             member,
-            "addEventListener" | "removeEventListener" | "__eventTargetCreate"
+            "addEventListener"
+                | "removeEventListener"
+                | "__eventTargetCreate"
+                // A generated Window EventHandler attribute (window.idl
+                // onsearch, ...): the Window's attribute event listener.
+                | "__eventTargetHandlerGet"
+                | "__eventTargetHandlerSet"
         ) || member.starts_with("on")
             || member.starts_with("__navigation")
             || member.starts_with("__abort")

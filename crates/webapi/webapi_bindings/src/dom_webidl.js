@@ -227,11 +227,6 @@ Object.defineProperties(FontFaceSet.prototype, {
   load: {configurable:true, enumerable:true, writable:true,
     value: function load(font, text = ' ') { requireInterface(this, 'FontFaceSet'); idlDOMString(font); idlDOMString(text); return Promise.resolve([]); }},
 });
-for (const type of ['loading','loadingdone','loadingerror']) Object.defineProperty(FontFaceSet.prototype, 'on'+type, {
-  configurable:true, enumerable:true,
-  get() { return invoke(this, '__eventTargetHandlerGet', type); },
-  set(value) { invoke(this, '__eventTargetHandlerSet', type, value); }
-});
 const documentFontSets = new WeakMap();
 Object.defineProperty(Document.prototype, 'fonts', {configurable:true, enumerable:true, get() {
   requireInterface(this, 'Document');
@@ -485,6 +480,30 @@ function idlAttribute(prototype, interfaceName, member, lenient, setter, unforge
     descriptor.set = setter;
   }
   Object.defineProperty(prototype, member, descriptor);
+}
+// An EventHandler attribute (Blink bind_gen attribute.py `is_event_handler`:
+// EventTarget::GetAttributeEventListener / SetAttributeEventListener with
+// the attribute name minus `on`). The host converts the value (a function
+// installs a JSEventHandler, anything else clears it).
+function idlEventHandler(target, interfaceName, member, lenient, isGlobal) {
+  const type = member.slice(2);
+  const get = isGlobal
+    ? function() { idlGlobalReceiver(this); return invoke(globalThis, '__eventTargetHandlerGet', type); }
+    : function() {
+        if (lenient && !hasInterface(this, interfaceName)) return undefined;
+        requireInterface(this, interfaceName);
+        return invoke(this, '__eventTargetHandlerGet', type);
+      };
+  const set = isGlobal
+    ? function(value) { idlGlobalReceiver(this); invoke(globalThis, '__eventTargetHandlerSet', type, value); }
+    : function(value) {
+        if (lenient && !hasInterface(this, interfaceName)) return;
+        requireInterface(this, interfaceName);
+        invoke(this, '__eventTargetHandlerSet', type, value);
+      };
+  Object.defineProperty(get, 'name', {value:'get ' + member, configurable:true});
+  Object.defineProperty(set, 'name', {value:'set ' + member, configurable:true});
+  Object.defineProperty(target, member, {configurable:true, enumerable:true, get, set});
 }
 function idlOperation(target, member, length, method, unforgeable) {
   Object.defineProperties(method, {name:{value:member, configurable:true}, length:{value:length, configurable:true}});
@@ -771,7 +790,6 @@ for (const cls of [HTMLElement, SVGElement, MathMLElement, Document])
   for (const member of ['onload','onerror','onabort','oninput','onchange','onclick','onkeydown','onkeyup',
                         'onkeypress','onfocus','onblur','onsubmit','onreset','onmousedown','onmouseup','onmousemove'])
     nativeAttribute(cls, member, value => value);
-nativeAttribute(Document, 'onreadystatechange', value => value, {lenient:true});
 for (const cls of [Element, Document])
   for (const member of ['onfullscreenchange','onfullscreenerror']) nativeAttribute(cls, member, value => value);
 SVGGeometryElement.prototype.getTotalLength=function(){return invoke(this,'getTotalLength');};

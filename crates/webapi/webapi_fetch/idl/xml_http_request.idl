@@ -29,7 +29,7 @@
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/xmlhttprequest/xml_http_request.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // webidl_codegen binding: response is a host member (json / blob need the
-// script realm); not bound: onreadystatechange (EventHandler), responseXML
+// script realm); not bound: responseXML
 // (no document parser door), setPrivateToken / setAttributionReporting
 // (runtime features off). send()'s body union crosses as its USVString
 // branch: the generator has no brand test for another area's interface

@@ -4,7 +4,7 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/navigation_api/navigation_history_entry.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// webidl_codegen binding: ondispose (EventHandler) stays a bootstrap accessor.
+// webidl_codegen binding: ondispose is a generated EventHandler attribute.
 
 // https://wicg.github.io/navigation-api/
 [

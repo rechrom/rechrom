@@ -282,6 +282,8 @@ fn emits_bootstrap_for_window_idl() {
     let js = crate::GenerateJS(&sources, &Options::default());
     assert!(js.contains("class Window extends WindowProperties"));
     assert!(js.contains("idlOperation(globalThis, 'setTimeout', 1,"));
+    // EventHandler attributes bind to the attribute event listener.
+    assert!(js.contains("idlEventHandler(globalThis, 'Window', 'onsearch', false, true);"));
 }
 
 #[test]
