@@ -62,7 +62,7 @@ pub(super) struct WindowWrapperStore {
     next_id: Rc<Cell<u64>>,
     classes: Rc<RefCell<HashMap<u64, &'static str>>>,
     listeners: ListenerTargets,
-    events: Rc<RefCell<services::BoundEvents>>,
+    events: Rc<RefCell<doors::BoundEvents>>,
     current_event: RefCell<Rc<RefCell<Option<HostValue>>>>,
     namespace: RefCell<WeakJavaScriptHostObjectNamespace>,
     realm: RefCell<WeakJavaScriptRealm>,
@@ -76,7 +76,7 @@ pub(super) struct WindowWrapperStore {
     foreign_bindings: RefCell<HashMap<usize, WeakJavaScriptValue>>,
     event_state: Rc<RefCell<Option<JavaScriptFunction>>>,
     destroyed: Cell<bool>,
-    form_data_constructor: RefCell<Option<super::services::FormDataConstructor>>,
+    form_data_constructor: RefCell<Option<super::doors::FormDataConstructor>>,
     // The Window's Navigation owner and Trusted Types factories
     // (fetch area, `webapi_fetch`).
     navigation: webapi_fetch::navigation::NavigationState,
@@ -93,7 +93,7 @@ pub(super) struct WindowWrapperStore {
     // (`webapi_dom::observers`).
     pub(super) observers: webapi_dom::observers::WindowObservers,
     trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
-    close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
+    close_watcher_host: RefCell<Option<doors::CloseWatcherHost>>,
     // The Window's CustomElementRegistry (LocalDOMWindow::custom_elements_;
     // `webapi_html::custom_element_registry`).
     custom_elements: Rc<webapi_html::custom_element_registry::NativeCustomElementRegistry>,
@@ -105,7 +105,7 @@ impl WindowWrapperStore {
         next_id: Rc<Cell<u64>>,
         classes: Rc<RefCell<HashMap<u64, &'static str>>>,
         listeners: ListenerTargets,
-        events: Rc<RefCell<services::BoundEvents>>,
+        events: Rc<RefCell<doors::BoundEvents>>,
         current_event: Rc<RefCell<Option<HostValue>>>,
         event_state: Rc<RefCell<Option<JavaScriptFunction>>>,
         clock: Option<Rc<dyn EventClock>>,

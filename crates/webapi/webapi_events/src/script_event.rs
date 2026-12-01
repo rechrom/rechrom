@@ -1,7 +1,7 @@
 //! Script-constructed Events backed by translated Blink Events
 //! (`crates/interaction/README.md`, "Script Events backed by Blink Events",
 //! phase a), moved from crates/webapi/webapi/src/dom_bindings/script_event.rs
-//! and the native-member reads of `DOMJavaScriptBindings::GetBoundEvent`.
+//! and the native-member reads of `realm_events::GetBoundEvent`.
 //! `new Event()`, `new UIEvent()` and `new MouseEvent()` create the
 //! translated Event of that interface here, exactly as Blink's
 //! `Event::Create` / `UIEvent::Create` / `MouseEvent::Create` do, and every

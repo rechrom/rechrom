@@ -290,7 +290,7 @@ impl DOMJavaScriptBindings {
         match (interface, member) {
             // html_element.cc offsetTopForBinding ... offsetHeightForBinding.
             ("HTMLElement", "offsetTop" | "offsetLeft" | "offsetWidth" | "offsetHeight") => {
-                self.CallDOMService(receiver, "metric", &[HostValue::String(member.into())])
+                Some(self.UsedMetric(receiver, member))
             }
             (
                 "HTMLInputElement" | "HTMLSelectElement" | "HTMLTextAreaElement"
@@ -353,7 +353,7 @@ impl DOMJavaScriptBindings {
     /// The CSSOM View attributes of the generated Element (element.idl
     /// scrollTop / scrollLeft / scrollWidth / scrollHeight / clientTop /
     /// clientLeft / clientWidth / clientHeight; element.cc): host members
-    /// answered by the Layout doors (`scrollOffset`, `metric`). `setter`
+    /// answered by the Layout doors (`ElementScrollOffset`, `UsedMetric`). `setter`
     /// carries a setter's converted value.
     fn ElementScrollAttribute(
         &mut self,
@@ -373,7 +373,7 @@ impl DOMJavaScriptBindings {
                 if let Some(value) = setter {
                     arguments.push(value.first().cloned().unwrap_or(HostValue::Number(0.0)));
                 }
-                let result = self.CallDOMService(receiver, "scrollOffset", &arguments)?;
+                let result = self.ElementScrollOffset(receiver, &arguments);
                 Some(if setter.is_some() && result.exception.is_none() {
                     HostResult::default()
                 } else {
@@ -385,7 +385,7 @@ impl DOMJavaScriptBindings {
                 if setter.is_some() {
                     return None;
                 }
-                self.CallDOMService(receiver, "metric", &[HostValue::String(member)])
+                Some(self.UsedMetric(receiver, &member))
             }
             _ => None,
         }
@@ -447,5 +447,36 @@ impl DOMJavaScriptBindings {
         } else {
             Self::type_error("Native attribute is not implemented")
         }
+    }
+}
+
+impl DOMJavaScriptBindings {
+    /// A used metric of an element (offset*, client*, scroll* sizes) from
+    /// the Layout metric door (`webapi_dom::geometry::UsedMetric`).
+    fn UsedMetric(&mut self, receiver: HostObjectId, name: &str) -> HostResult {
+        let value = webapi_dom::geometry::UsedMetric(
+            self.services.host.read_metric.as_mut(),
+            receiver,
+            Some(&HostValue::String(name.into())),
+        );
+        Self::value(HostValue::Number(value))
+    }
+
+    // cpp: webapi/dom_bindings.cc:570-608
+    /// Element.scrollTop / scrollLeft (`webapi_dom::geometry`): the
+    /// axis, then a setter's value.
+    fn ElementScrollOffset(&mut self, receiver: HostObjectId, arguments: &[HostValue]) -> HostResult {
+        let Some(node) = self.node(receiver) else {
+            return Self::type_error("Scrolling requires an element");
+        };
+        let host = &mut self.services.host;
+        webapi_dom::geometry::ElementScrollOffset(
+            &self.document,
+            receiver,
+            node,
+            arguments,
+            host.read_metric.as_mut(),
+            host.write_scroll.as_mut(),
+        )
     }
 }

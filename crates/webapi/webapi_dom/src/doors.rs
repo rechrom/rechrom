@@ -1,6 +1,6 @@
 //! Doors: the only backward edges from the DOM area to the Page. Each is a
 //! narrow callback the Page installs on the facade's `DOMBindingsHost`
-//! (crates/webapi/webapi/src/dom_bindings/services.rs); nothing else in this
+//! (crates/webapi/webapi/src/dom_bindings/doors.rs); nothing else in this
 //! package reaches Page, Style lifecycle or Layout state.
 //!
 //! Blink's core/dom reads geometry after

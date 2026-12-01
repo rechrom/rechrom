@@ -26,7 +26,7 @@ pub(super) struct DOMHostGraph {
     records: Rc<RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>>,
     native_record_classes: Rc<RefCell<HashMap<HostObjectId, &'static str>>>,
     listeners: ListenerTargets,
-    events: Rc<RefCell<services::BoundEvents>>,
+    events: Rc<RefCell<doors::BoundEvents>>,
     retire: RefCell<Vec<HostObjectId>>,
     reaction_roots: RefCell<std::collections::HashSet<HostObjectId>>,
     listener_roots: RefCell<HashMap<HostObjectId, usize>>,
@@ -41,7 +41,7 @@ impl DOMHostGraph {
         records: Rc<RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>>,
         native_record_classes: Rc<RefCell<HashMap<HostObjectId, &'static str>>>,
         listeners: ListenerTargets,
-        events: Rc<RefCell<services::BoundEvents>>,
+        events: Rc<RefCell<doors::BoundEvents>>,
     ) -> Self {
         Self {
             document,

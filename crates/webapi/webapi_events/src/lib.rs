@@ -24,5 +24,6 @@ pub mod event_target_binding;
 pub mod idl;
 pub mod input_event;
 pub mod lifecycle_event;
+pub mod realm_events;
 pub mod script_event;
 pub mod script_event_binding;

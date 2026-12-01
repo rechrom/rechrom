@@ -6,7 +6,7 @@ use super::*;
 use interaction::default::core::html::closewatcher::close_watcher::NativeCloseWatcher;
 
 impl WindowWrapperStore {
-    pub(in crate::dom_bindings) fn BindCloseWatcherHost(&self, host: services::CloseWatcherHost) {
+    pub(in crate::dom_bindings) fn BindCloseWatcherHost(&self, host: doors::CloseWatcherHost) {
         *self.close_watcher_host.borrow_mut() = Some(host);
     }
 }
@@ -51,7 +51,7 @@ impl webapi_html::close_watcher::CloseWatcherBindings for WindowWrapperStore {
             }
         })
     }
-    fn Host(&self) -> Option<services::CloseWatcherHost> {
+    fn Host(&self) -> Option<doors::CloseWatcherHost> {
         self.close_watcher_host.borrow().clone()
     }
     fn CloseWatcher(&self, id: u64) -> Option<Rc<NativeCloseWatcher>> {

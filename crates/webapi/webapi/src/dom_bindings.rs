@@ -30,7 +30,7 @@ mod host_graph;
 mod input_event;
 mod script_event;
 mod range_selection;
-mod services;
+mod doors;
 mod validity_states;
 mod dataset;
 mod fullscreen;
@@ -53,7 +53,7 @@ pub use webapi_events::event_listeners::DOMEventListenerInterest;
 /// `DispatchEvent(*Event::Create(...))`, core/script/script_loader.cc,
 /// core/dom/document.cc) and names it here, not through the Interaction facade.
 pub use interaction::event::{EventListenerInvocation, EventListenerResult, EventPhase};
-pub use services::{
+pub use doors::{
     CloseWatcherHost, DOMBindingsHost, DOMSelectionHost, DOMWindowViewConverter,
     DOMWindowViewProjector, DocumentFocusState, FrameProperty, FramePropertyGetter,
     TextControlSelectionHost,
@@ -136,7 +136,7 @@ pub struct DOMJavaScriptBindings {
     form_validation_state: Rc<interaction::input_type::DefaultActionState>,
     native_document_owner: Option<Rc<dyn NativeDOMDocumentOwner>>,
     object_namespace: WeakJavaScriptHostObjectNamespace,
-    services: services::DOMServices,
+    services: doors::DOMServices,
     /// The CSSOM wrappers of the generated CSS interfaces (`css_wrappers`).
     css_wrappers: RefCell<CSSWrapperTable>,
     emit_mutation: Rc<RefCell<DOMMutationEmitter>>,
@@ -379,11 +379,11 @@ impl DOMJavaScriptBindings {
         let records = Rc::new(RefCell::new(HashMap::new()));
         let listeners = Rc::new(RefCell::new(HashMap::new()));
         if host.event_clock.is_none() {
-            host.event_clock = Some(Rc::new(services::StandaloneEventClock::new()));
+            host.event_clock = Some(Rc::new(doors::StandaloneEventClock::new()));
         }
         let event_clock = host.event_clock.clone();
         let observer_targets = host.observer_targets.clone();
-        let services = services::DOMServices::new(host);
+        let services = doors::DOMServices::new(host);
         let native_record_classes = Rc::new(RefCell::new(HashMap::new()));
         let host_graph = Rc::new(DOMHostGraph::new(
             document.clone(),
@@ -536,33 +536,34 @@ impl DOMJavaScriptBindings {
     ) {
         self.form_validation_state = state;
     }
-    pub fn SetFormValidationHandler(&mut self, handler: Option<services::FormValidationHandler>) {
+    pub fn SetFormValidationHandler(&mut self, handler: Option<doors::FormValidationHandler>) {
         self.services.host.validate_form = handler;
     }
     pub fn SetDocumentEditorCommandHandler(
         &mut self,
-        handler: Option<services::DocumentEditorCommandHandler>,
+        handler: Option<doors::DocumentEditorCommandHandler>,
     ) {
         self.services.host.document_editor_command = handler;
     }
     pub fn SetDocumentEditorCommandExecutor(
         &mut self,
-        handler: Option<services::DocumentEditorCommandExecutor>,
+        handler: Option<doors::DocumentEditorCommandExecutor>,
     ) {
         self.services.host.execute_document_editor_command = handler;
     }
-    pub fn SetDOMSelectionHost(&mut self, host: Option<services::DOMSelectionHost>) {
+    pub fn SetDOMSelectionHost(&mut self, host: Option<doors::DOMSelectionHost>) {
         self.services.host.selection = host;
     }
     pub fn SetTextControlSelectionHost(
         &mut self,
-        host: Option<services::TextControlSelectionHost>,
+        host: Option<doors::TextControlSelectionHost>,
     ) {
         self.services.host.text_control_selection = host;
     }
     pub fn SetFocusChangeHandler(&mut self, handler: Option<FocusChangeHandler>) {
         self.change_focus = handler;
     }
+
     /// HTMLElement.innerText's setter (HTMLElement::setInnerText) and
     /// HTMLOptionsCollection add / remove / length setter / indexed setter
     /// (html_options_collection.cc:73-109), run by the HTML area with the
@@ -676,7 +677,7 @@ impl DOMJavaScriptBindings {
     pub fn SetSimulatedClickHandler(&mut self, handler: Option<webapi_html::doors::SimulatedClickHandler>) {
         self.simulated_click = handler;
     }
-    pub fn SetDOMEventTargetResolver(&mut self, resolver: services::DOMEventTargetResolver) {
+    pub fn SetDOMEventTargetResolver(&mut self, resolver: doors::DOMEventTargetResolver) {
         self.services.host.resolve_event_target = Some(resolver);
     }
 
@@ -1063,7 +1064,7 @@ impl DOMJavaScriptBindings {
             }
             return Self::unhandled();
         }
-        if let Some(result) = self.GetBoundEvent(receiver, member) {
+        if let Some(result) = webapi_events::realm_events::GetBoundEvent(&*self, receiver, member) {
             return result;
         }
         if self.document.borrow().GetDocument().FindNodeById(receiver).is_none() {
@@ -2060,6 +2061,73 @@ impl DOMJavaScriptBindings {
     }
 }
 
+impl DOMJavaScriptBindings {
+    /// The host members of the generated interfaces answered with the
+    /// realm's doors: Document.createEvent, document.domain (for the Window
+    /// bindings), the animation script's sample, a bound Event's methods
+    /// (`webapi_events::realm_events`) and Element.getClientRects /
+    /// getBoundingClientRect.
+    fn CallDOMService(
+        &mut self,
+        receiver: HostObjectId,
+        member: &str,
+        arguments: &[HostValue],
+    ) -> Option<HostResult> {
+        // Document.createEvent (document.idl, a host member of the
+        // generated Document).
+        if member == "createEvent" && self.IsDocumentNode(receiver) {
+            let event_type = match arguments.first() {
+                Some(HostValue::String(text)) => text.clone(),
+                Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
+                _ => String::new(),
+            };
+            return Some(webapi_events::bindings::CreateEventForDocument(self, &event_type));
+        }
+        if receiver == 0 && member == "__documentDomainGet" {
+            let owner = self.document.borrow();
+            let origin = owner.GetDocument().SecurityContext().Origin();
+            return Some(Self::value(HostValue::String(origin.Domain())));
+        }
+        if receiver == 0 && member == "__documentDomainSet" {
+            let Some(HostValue::String(domain)) = arguments.first() else {
+                return Some(Self::type_error("document.domain requires a string"));
+            };
+            self.document
+                .borrow()
+                .GetDocument()
+                .SecurityContext()
+                .Origin()
+                .SetDomainFromDOM(domain.clone());
+            return Some(HostResult::default());
+        }
+        // cpp: webapi/dom_bindings.cc:562-569
+        if member == "animationSample" {
+            return Some(webapi_css::animation_sample::Sample(
+                &self.document,
+                receiver,
+                arguments,
+                self.services.host.sample_animation.as_mut(),
+            ));
+        }
+        if member == "dispatchEvent" {
+            // Without an active-runtime continuation, Source rejects dispatch.
+            return Some(Self::type_error("Invalid event dispatch"));
+        }
+        if let Some(result) = webapi_events::realm_events::CallBoundEvent(&*self, receiver, member) {
+            return Some(result);
+        }
+        // Element.getClientRects / getBoundingClientRect (generated host
+        // members of Element; `geometry_wrappers`).
+        if matches!(member, "getClientRects" | "getBoundingClientRect") {
+            if self.node(receiver).is_none() {
+                return Some(Self::type_error("Illegal invocation"));
+            }
+            return self.ElementGeometryCall(receiver, member);
+        }
+        None
+    }
+}
+
 impl Drop for DOMJavaScriptBindings {
     fn drop(&mut self) {
         self.native_store.ContextDestroyed();
@@ -2541,9 +2609,9 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             // The generated EventTarget.dispatchEvent passes the checked
             // Event alone (`webapi_events::bindings`).
             if let [event] = arguments {
-                return Some(self.PrepareGeneratedDispatch(id, event));
+                return Some(webapi_events::realm_events::PrepareGeneratedDispatch(&*self, id, event));
             }
-            return Some(self.PrepareSyntheticDispatch(id, arguments));
+            return Some(webapi_events::realm_events::PrepareSyntheticDispatch(&*self, id, arguments));
         }
         }
         // ElementInternals.checkValidity / reportValidity validate the

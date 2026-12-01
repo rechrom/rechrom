@@ -1,6 +1,6 @@
 //! Doors: the only backward edges from the HTML area to the Page. Each is a
 //! narrow callback the Page installs on the facade's `DOMBindingsHost` /
-//! `DOMJavaScriptBindings` (crates/webapi/webapi/src/dom_bindings/services.rs);
+//! `DOMJavaScriptBindings` (crates/webapi/webapi/src/dom_bindings/doors.rs);
 //! nothing else in this package reaches Page, the focus controller, the
 //! form submission scheduler or the document's CloseWatcher stack.
 //!

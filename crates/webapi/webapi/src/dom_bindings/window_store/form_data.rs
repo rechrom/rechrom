@@ -49,7 +49,7 @@ impl WindowWrapperStore {
     }
     pub(in crate::dom_bindings) fn BindFormDataConstructor(
         &self,
-        constructor: Option<super::super::services::FormDataConstructor>,
+        constructor: Option<super::super::doors::FormDataConstructor>,
     ) {
         *self.form_data_constructor.borrow_mut() = constructor;
     }

@@ -44,7 +44,7 @@ mod tests {
         let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::WithHost(
             document.clone(),
             Box::new(|_| {}),
-            services::DOMBindingsHost {
+            doors::DOMBindingsHost {
                 execute_document_editor_command: Some(Rc::new(move |name, check, runtime| {
                     match check(name.eq_ignore_ascii_case("InsertHTML"), runtime) {
                         Ok(value) => {
