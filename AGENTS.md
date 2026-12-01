@@ -512,6 +512,24 @@ These apply to every boundary above.
   interface refinements are fine when they express Chromium's behaviour more
   directly; when a boundary lacks information, extend it with the smallest
   platform-neutral value that carries Chromium's semantics.
+- **Live objects change only through their owner.** An engine that exposes
+  objects others modify (DOM nodes, stylesheets, animations, scrollable
+  areas, focus/selection, canvas contexts, font faces) changes them
+  synchronously, in place, through its own typed Blink-named methods or
+  small property setters (`SetAttribute`, `SetFocusedElement`,
+  `SetScrollOffset`, …); the caller's next statement sees the new value.
+  Nobody else writes the owner's fields. The owner records invalidation in
+  its own dirty state, as Blink's Document, StyleEngine and ScrollableArea
+  do, and reports to Page only a `LifecycleInvalidation`; derived data is
+  computed at the next lifecycle, or immediately when a read needs it
+  (`UpdateStyleAndLayoutForNode`). External inputs (resource completion,
+  viewport, scroll, animation ticks) reach the owner through one
+  `Apply(XMutation)` per engine that only calls those same methods.
+- **One node handle.** `dom::Node` / `dom::Element` is the node identity
+  for every engine and the WebAPI IDL object, as Blink has one `Element`;
+  no engine defines its own node handle or converts between handles.
+  `LayoutObject` and `ComputedStyle` stay separate and are reached from the
+  node.
 
 ### 1.7 Crate boundary rules
 
