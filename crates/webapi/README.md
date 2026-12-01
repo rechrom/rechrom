@@ -1587,12 +1587,7 @@ so a regression is attributable to one area.
   HTMLOptionsCollection's mutators. Limits: PerformanceTiming reads the time
   origin for every timestamp (no navigation timing is recorded); reaction
   exceptions are reported through the realm's error channel, not the
-  Window's error event. Open regression: an element created by
-  document.createElement whose custom constructor makes a host call after
-  super() (attachInternals) is returned through a second wrapper, so the
-  constructor's expandos and prototype are missing on the returned object
-  (g7a/g7b `internals`, `states`, g8 `ce_lifecycle`); elements upgraded by
-  define / upgrade and `new` are not affected.
+  Window's error event.
   - `animation_webidl.js`: Animation / KeyframeEffect (not in B2's list).
 
 ## Rules
