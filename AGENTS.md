@@ -1,5 +1,13 @@
 # Repository instructions
 
+> **Parallel agents: code only, one build.** When several agents work in
+> parallel, a sub-agent never runs `cargo` (no check, build or test). It
+> writes and commits its code changes on its branch, then hands off. The
+> main (coordinating) agent merges every branch into main and runs the
+> single check, build and validation, fixing what the merge reports. This
+> keeps one compile on memory-constrained machines and verifies the
+> combined result once.
+
 Rechrom is a source-aligned Rust translation of Chromium (Blink, cc, Viz,
 Skia) organised into small engines with typed boundaries. This file is the
 contract for working in it: how the pipeline is structured, the rules every
