@@ -1060,15 +1060,136 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     conversion of observedAttributes / disabledFeatures through the
     runtime, and the reaction drain with upgrade construction, which
     still lives in the bootstrap with the definitions' script handles).
+  - Group 7a (routed): the HTML element interfaces, ValidityState,
+    Image() / Audio(), NodeList / HTMLCollection / HTMLOptionsCollection,
+    SVGElement / SVGGraphicsElement / SVGGeometryElement / SVGPathElement
+    / MathMLElement, Element.requestFullscreen / Document.exitFullscreen
+    and WebGLObject are generated; dom_webidl.js's hand-written element
+    classes, the text-control selection block, the generic HTMLElement
+    reflection loops, the event-handler loops, the popover / fullscreen /
+    focus / blur / Image / ValidityState / form blocks, the collection
+    classes and their `item` / `namedItem` wrappers and the WebGLObject
+    placeholder are gone.
+    Generator (`webidl_codegen`): with `GenerateReflectingBindings` a
+    natively bound [Reflect] attribute of type DOMString / USVString
+    ([URL]: Element::GetURLAttribute), boolean, long or unsigned long gets
+    default `<Name>Impl` methods over the new `webapi_bindings::idl::
+    Reflection` supertrait (FastGetAttribute / setAttribute /
+    SetBooleanAttribute / Get(Unsigned)IntegralAttribute with
+    ParseHTML(NonNegative)Integer; [Reflect=accept_charset] names
+    `accept-charset`); a reflection with a keyword set ([ReflectEmpty] /
+    [ReflectInvalid] / [ReflectMissing]; the copied files drop the
+    ReflectOnly lists weedle2 cannot parse) stays an implementation method
+    (`HTMLElementBinding::ReflectEnumerated`). [LegacyFactoryFunction=
+    Name(...)] (Web IDL 3.7.2) lowers to `Interface::factory`: bound by
+    naming the function, it is a `<Name>Impl` method and a `(Construct,
+    "Name")` dispatch arm, and `emit_js` installs the constructor-only
+    global function whose `prototype` is the interface prototype object
+    (non-writable), crossing as `__idlConstruct` with the function's name.
+    Html area (`webapi_html`, Blink core/html): `idl/` gains
+    html_element (with GlobalEventHandlers, DocumentAndElementEventHandlers
+    and HTMLOrSVGOrMathMLElement), html_text_area_element,
+    html_button_element, html_form_element, html_label_element,
+    html_pre_element, html_script_element, html_style_element,
+    html_link_element, html_meta_element, html_iframe_element,
+    html_template_element, html_slot_element, html_heading_element,
+    html_div_element, html_li_element, html_anchor_element (with
+    (HTML)HyperlinkElementUtils), html_media_element, html_video_element,
+    html_audio_element, html_options_collection, validity_state and the
+    focus / popover / assigned-nodes option dictionaries, each trimmed to
+    the bound members (headers name the adaptations). `HTMLElementBinding`
+    implements `Reflection` (`CompleteURL` over the document's base URL)
+    and the new impl modules: `html_element` (dir, hidden, the popover
+    attribute and showPopover / hidePopover / togglePopover over the DOM's
+    popover lifecycle, nonce), `form_controls` (HTMLTextAreaElement cols /
+    rows / type / defaultValue / value / textLength / validity members,
+    HTMLButtonElement type and HTMLFormControlElement formAction /
+    formEnctype / formMethod, HTMLFormElement action / enctype / encoding /
+    method / autocomplete, HTMLLabelElement control / form, and
+    requestSubmit's submitter checks `CheckSubmitter`), `input_element`
+    (now type, src, the form submission attributes and the selection
+    members), `anchor_element` (href / origin / protocol ... hash and their
+    setters through `url::quirks`), `media_element` (no media pipeline:
+    NETWORK_EMPTY, HAVE_NOTHING, NaN duration, canPlayType "";
+    videoWidth / videoHeight from the DOM's retained frame),
+    `simple_elements` (script / link / iframe / template keyword
+    reflections, script text, slot assignedNodes / assignedElements /
+    assign), `image_element` (Image()) and Audio(). Two new deferred
+    operations: `HTMLOperation::MutateAll` (a factory's create + attribute
+    mutations) and `HTMLOperation::TextSelection` (`text_control_selection`,
+    TextControlElement's selection setters and getters run through the
+    facade's TextControlSelectionHost door; the facade's
+    `text_control_selection.rs` is gone). `validity_state`: one
+    `NativeValidityState` per control (`ValidityStates`, held by the
+    facade, wrapped by the Window's store), whose generated flags answer
+    `HTMLOperation::FormValidation` on the control; ElementInternals.validity
+    asks for the same object (`__validityState`).
+    The facade answers the HTML host members: HTMLElement's offsetTop /
+    Left / Width / Height (the metric door), focus / blur (the focus door),
+    `validity`, HTMLFormElement elements / length (the form-controls
+    collection), submit / requestSubmit (the SubmitFormHandler door, after
+    `CheckSubmitter`), HTMLIFrameElement sandbox (its DOMTokenList) and
+    contentWindow / contentDocument (`PrepareInvocation` over the generated
+    getter call), HTMLTemplateElement content, and `IDLConstruct` runs
+    `webapi_html::bindings::ConstructFactory` for Image / Audio.
+    Dom area: `idl/` gains svg_element, svg_graphics_element,
+    svg_geometry_element, svg_path_element, mathml_element,
+    element_fullscreen, document_fullscreen, fullscreen_options,
+    node_list, html_collection and the event-handler / focus mixins, so
+    Document, SVGElement and MathMLElement get the generated
+    GlobalEventHandlers attributes and Element / Document the fullscreen
+    event handlers. getTotalLength stays a facade host member (its path
+    length is paint_skia's, which an area may not name).
+    requestFullscreen / exitFullscreen are host members answered by the
+    facade's `fullscreen.rs`: the DOM owner's fullscreen stack, then a
+    Window task fires `fullscreenchange` (or `fullscreenerror`; bubbles,
+    composed) at the element through the bootstrap's
+    `__fireFullscreenEvent` and resolves the promise (or rejects it with a
+    TypeError). NodeList / HTMLCollection / HTMLOptionsCollection are
+    generated with host members over the facade's live collection table
+    (`CollectionInterfaceName`); NodeList's value iterator and
+    HTMLCollection's @@iterator are %Array.prototype%'s. Webgl area:
+    webgl_object.idl is bound (WebGLObject has an interface object; every
+    object wrapper implements it).
+    Behaviour changes (Blink-correct): reflected attributes live on their
+    interfaces only (a span has no name / type / src / href; fieldset,
+    object, source, ... lose the generic reflections until their
+    interfaces are generated), [URL] attributes are completed (img.src,
+    link.href, script.src, iframe.src, ...), input.type is the input
+    type's keyword, form method / enctype / button type / formMethod /
+    formEnctype are their parsed keywords, form.action and
+    formAction default to the document URL, keyword-limited attributes
+    (popover, crossOrigin, referrerPolicy, as, loading, fetchPriority,
+    shadowRootMode, autocomplete) read their canonical values, hidden
+    takes the boolean / number / "until-found" union, dir reads only valid
+    values; HTMLElement / Document / SVGElement / MathMLElement carry every
+    GlobalEventHandlers attribute (not 16), Element / Document the
+    fullscreen ones; togglePopover exists; requestFullscreen settles its
+    promise and fires its event at the element in a task (rejecting with a
+    TypeError instead of throwing); Image() / Audio() are legacy factory
+    functions (Image.prototype.constructor is HTMLImageElement, a call
+    without new throws, width / height are content attributes); selection
+    getters on a non-text input read null and its setters throw
+    InvalidStateError; ValidityState objects are platform objects;
+    requestSubmit's checks follow html_form_element.cc; NodeList /
+    HTMLCollection are platform-object interfaces with brand checks.
+    Limits: select() does not focus the control; script.async ignores the
+    loader's force-async flag; nonce reflects the content attribute (no
+    hidden nonce slot); media play / pause / paused stay bootstrap script
+    (no media pipeline); requestFullscreen needs no user activation and
+    togglePopover returns the requested state (the DOM's transition may
+    still cancel it); HTMLOptionsCollection's length setter, add, remove,
+    selectedIndex and indexed setter, labels, click(), innerText,
+    tabIndex, dataset and the LinkStyle `sheet` are not generated.
   - Html area: `custom_element_registry` (DefineInternal over dom's
     definitions, the realm half behind `CustomElementScriptRegistry`).
 - The facade routes the canvas and WebGL generated bindings (routed in
   phase B): `lib.rs` `DOMBootstrapSource` installs
   `webapi_canvas::bindings::BOOTSTRAP_SOURCE` at dom_webidl.js's
   `/*@webidl-generated:canvas@*/` marker and
-  `webapi_webgl::bindings::BOOTSTRAP_SOURCE` at `/*@webidl-generated:webgl@*/`,
-  after a hand-written, non-global `WebGLObject` class the object
-  interfaces extend. The hand-written HTMLCanvasElement, the WebGL object
+  `webapi_webgl::bindings::BOOTSTRAP_SOURCE` at `/*@webidl-generated:webgl@*/`
+  (since group 7a with the generated WebGLObject the object interfaces
+  extend). The hand-written HTMLCanvasElement, the WebGL object
   and context classes, their helpers and constants are gone; after the
   webgl marker the script keeps getParameter (Int32Array / Float32Array
   results) and `__snapshot` on both context prototypes and drawBuffers on
@@ -1132,9 +1253,9 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   document borrow is released (`RunGenerated`: dialog / popover mutations
   map their DOMException, validity reads run `CallFormValidation`,
   checkValidity / reportValidity stay the `PrepareInvocation` door
-  continuation). Still hand-written: ValidityState, text-control
-  selection, formAction / formMethod / formEnctype, the form-owner getter of
-  textarea / button, Image(), and the other HTML interfaces.
+  continuation). Group 7a (below) generated HTMLElement and the other
+  HTML element interfaces, ValidityState, text-control selection, the form
+  submission attributes and Image() / Audio().
 - `webapi_css` (wave R2): Blink core/css native implementations, on the
   existing glue. It holds CSSComputedStyleDeclaration's property
   serialization for getComputedStyle (`computed_style`), the inline
@@ -1214,7 +1335,7 @@ glue that phase B's generated bindings replace:
   definitions and reactions, ElementInternals, execCommand
   (`editor_commands.rs`), the Range wrapper and DOMSelection
   (`range_selection.rs`), text-control selection
-  (`text_control_selection.rs`), Document.hasFocus, activeElement and
+  (`text_control_selection.rs`; group 7a moved it to `webapi_html`), Document.hasFocus, activeElement and
   currentScript (phase T below moved the DataTransfer family, custom
   elements and ElementInternals).
 
