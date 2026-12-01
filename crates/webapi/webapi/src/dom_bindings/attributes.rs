@@ -33,7 +33,30 @@ impl DOMJavaScriptBindings {
         Box::new(move |runtime| runtime.CreateHostFunction(&binding))
     }
 
+    /// A generated native attribute getter (`__domAttributeGetter`). A
+    /// [RaisesException] getter's DOMException (the `{exceptionName,
+    /// message}` record an operation's wrapper rethrows) is thrown as the
+    /// realm's DOMException: a getter has no script wrapper to rethrow it
+    /// (Blink's generated attribute callbacks throw through ExceptionState).
     pub(super) fn AttributeGetter(&mut self, arguments: &[HostValue]) -> HostResult {
+        let result = self.NativeAttributeGetter(arguments);
+        if let HostValue::Record(fields) = &result.value {
+            if let [(name_key, name @ (HostValue::String(_) | HostValue::String16(_))), (message_key, message)] =
+                fields.as_slice()
+            {
+                if name_key == "exceptionName" && message_key == "message" {
+                    let thrown = self.CreateNativeDOMExceptionValues(name.clone(), message.clone());
+                    return HostResult {
+                        thrown: Some(thrown),
+                        ..Default::default()
+                    };
+                }
+            }
+        }
+        result
+    }
+
+    fn NativeAttributeGetter(&mut self, arguments: &[HostValue]) -> HostResult {
         let [receiver, HostValue::String(interface), HostValue::String(member), HostValue::Boolean(lenient), ..] =
             arguments
         else {
@@ -229,9 +252,22 @@ impl DOMJavaScriptBindings {
             }
             (
                 "HTMLInputElement" | "HTMLSelectElement" | "HTMLTextAreaElement"
-                | "HTMLButtonElement",
+                | "HTMLButtonElement" | "HTMLFieldSetElement" | "HTMLObjectElement"
+                | "HTMLOutputElement",
                 "validity",
             ) => Some(self.ValidityStateFor(receiver)),
+            // LabelableElement::labels (labelable_element.cc): the element's
+            // LabelsNodeList, a live collection of the live collection table.
+            (
+                "HTMLInputElement" | "HTMLSelectElement" | "HTMLTextAreaElement"
+                | "HTMLButtonElement" | "HTMLMeterElement" | "HTMLOutputElement"
+                | "HTMLProgressElement",
+                "labels",
+            ) => Some(Self::value(HostValue::Object(self.collection(receiver, "labels", "")))),
+            // LinkStyle::sheet (HTMLStyleElement / HTMLLinkElement::sheet,
+            // style_element.cc / link_style.cc): the owner's sheet in its
+            // tree scope's style sheet list, null without one.
+            ("HTMLStyleElement" | "HTMLLinkElement", "sheet") => Some(self.OwnedStyleSheet(receiver)),
             // HTMLFormElement::elements ([SameObject]
             // HTMLFormControlsCollection) and length (its length).
             ("HTMLFormElement", "elements") => Some(Self::value(HostValue::Object(

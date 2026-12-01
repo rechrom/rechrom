@@ -214,6 +214,15 @@ impl HTMLInputElementImpl for HTMLElementBinding<'_> {
             .map(|form| self.NodeReference(form)))
     }
 
+    // cpp: html_form_control_element_with_state.cc:154-313
+    // IDLExposedAutofillValue / setIDLExposedAutofillValue.
+    fn IDLExposedAutofillValue(&self) -> IDLResult<DOMString> {
+        self.IDLExposedAutofill()
+    }
+    fn setIDLExposedAutofillValue(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetAttribute("autocomplete", value)
+    }
+
     // ListedElement validity (listed_element.cc), answered after the
     // document borrow by form_validation / the FormValidationHandler door.
     fn willValidate(&self) -> IDLResult<bool> {

@@ -47,6 +47,15 @@ impl HTMLSelectElementImpl for HTMLElementBinding<'_> {
             .map(|form| self.NodeReference(form)))
     }
 
+    // cpp: html_form_control_element_with_state.cc:154-313
+    // IDLExposedAutofillValue / setIDLExposedAutofillValue.
+    fn IDLExposedAutofillValue(&self) -> IDLResult<DOMString> {
+        self.IDLExposedAutofill()
+    }
+    fn setIDLExposedAutofillValue(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetAttribute("autocomplete", value)
+    }
+
     // cpp: html_select_element.cc:108-111 FormControlType, serialized by
     // HTMLFormControlElement::type() (FormControlTypeToString).
     fn r#type(&self) -> IDLResult<DOMString> {

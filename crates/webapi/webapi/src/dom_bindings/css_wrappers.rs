@@ -18,6 +18,30 @@ impl DOMJavaScriptBindings {
         self.CSSWrapperIds().Id(key)
     }
 
+    /// LinkStyle::sheet of `element` (HTMLStyleElement / HTMLLinkElement):
+    /// the generated CSSStyleSheet wrapper of the document's sheet whose
+    /// owner node is `element` (Document::StyleSheets order), null without
+    /// one.
+    pub(super) fn OwnedStyleSheet(&self, element: HostObjectId) -> HostResult {
+        let position = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            let root = document.Root();
+            document
+                .StyleSheetsForNode(root)
+                .iter()
+                .position(|sheet| sheet.owner_node_id == element)
+                .map(|position| (root, position))
+        };
+        let Some((scope, position)) = position else {
+            return Self::value(HostValue::Null(Default::default()));
+        };
+        let id = self.CSSWrapperId(CSSWrapperKey::StyleSheet(
+            webapi_css::style_sheet::StyleSheetRef::TreeScope { scope, position },
+        ));
+        Self::value(HostValue::Object(HostObjectRef { id }))
+    }
+
     /// Bind the generic EventTarget `target` as `document`'s FontFaceSet.
     pub(super) fn BindFontFaceSet(&self, document: HostObjectId, target: HostObjectId) {
         self.css_wrappers

@@ -1,0 +1,55 @@
+/*
+ * Copyright (C) 2006, 2007, 2010 Apple Inc. All rights reserved.
+ * Copyright (C) 2006 Samuel Weinig <sam.weinig@gmail.com>
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Library General Public
+ * License as published by the Free Software Foundation; either
+ * version 2 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Library General Public License for more details.
+ *
+ * You should have received a copy of the GNU Library General Public License
+ * along with this library; see the file COPYING.LIB.  If not, write to
+ * the Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor,
+ * Boston, MA 02110-1301, USA.
+ */
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/html/html_table_cell_element.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// Only the members Rechrom binds are kept (webapi_html build.rs); the
+// file's other members are not exposed yet.
+// webidl_codegen adaptation: the `ReflectOnly` list on scope is dropped (its
+// keyword set is in the implementation). The original line:
+//   [CEReactions, Reflect, ReflectOnly=("row", "col", "rowgroup", "colgroup")] attribute DOMString scope;
+
+// https://html.spec.whatwg.org/C/#attributes-common-to-td-and-th-elements
+[
+    Exposed=Window
+] interface HTMLTableCellElement : HTMLElement {
+    [HTMLConstructor] constructor();
+    [CEReactions] attribute unsigned long colSpan;
+    [CEReactions] attribute unsigned long rowSpan;
+    [CEReactions, Reflect] attribute DOMString headers;
+
+    // obsolete members
+    // https://html.spec.whatwg.org/C/#HTMLTableCellElement-partial
+    [CEReactions, Reflect] attribute DOMString align;
+    [CEReactions, Reflect] attribute DOMString axis;
+    [CEReactions, Reflect] attribute DOMString height;
+    [CEReactions, Reflect] attribute DOMString width;
+
+    [CEReactions, Reflect=char] attribute DOMString ch;
+    [CEReactions, Reflect=charoff] attribute DOMString chOff;
+    [CEReactions, Reflect] attribute boolean noWrap;
+    [CEReactions, Reflect] attribute DOMString vAlign;
+
+    [CEReactions, Reflect] attribute [LegacyNullToEmptyString] DOMString bgColor;
+
+    // https://html.spec.whatwg.org/C/#the-th-element
+    [CEReactions, Reflect] attribute DOMString abbr;
+    [CEReactions, Reflect, ReflectMissing="", ReflectInvalid=""] attribute DOMString scope;
+};

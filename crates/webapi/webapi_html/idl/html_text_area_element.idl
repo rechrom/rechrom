@@ -29,6 +29,7 @@
     Exposed=Window
 ] interface HTMLTextAreaElement : HTMLElement {
     [HTMLConstructor] constructor();
+    [CEReactions, ImplementedAs=IDLExposedAutofillValue] attribute DOMString autocomplete;
     [CEReactions] attribute unsigned long cols;
     [CEReactions, Reflect] attribute DOMString dirName;
     [CEReactions, Reflect] attribute boolean disabled;
@@ -51,6 +52,8 @@
     boolean checkValidity();
     boolean reportValidity();
     void setCustomValidity(DOMString error);
+
+    readonly attribute NodeList labels;
 
     void select();
     attribute unsigned long selectionStart;

@@ -1,0 +1,15 @@
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/html/html_picture_element.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// Only the members Rechrom binds are kept (webapi_html build.rs); the
+// file's other members are not exposed yet.
+
+// https://html.spec.whatwg.org/C/#the-picture-element
+[
+    Exposed=Window
+] interface HTMLPictureElement : HTMLElement {
+    [HTMLConstructor] constructor();
+};

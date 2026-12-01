@@ -11,6 +11,7 @@
 interface mixin HTMLOrSVGOrMathMLElement {
   [CEReactions] attribute DOMString nonce;
   [CEReactions, Reflect] attribute boolean autofocus;
+  [CEReactions] attribute long tabIndex;
   [ImplementedAs=focusForBindings] void focus(optional FocusOptions options = {});
   void blur();
 };

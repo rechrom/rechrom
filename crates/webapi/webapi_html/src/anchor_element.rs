@@ -10,7 +10,7 @@
 use webapi_bindings::idl::{DOMString, IDLResult};
 
 use crate::bindings::HTMLElementBinding;
-use crate::idl::HTMLAnchorElementImpl;
+use crate::idl::{HTMLAnchorElementImpl, HTMLAreaElementImpl};
 
 impl HTMLElementBinding<'_> {
     /// HTMLAnchorElement::Url: the href attribute completed against the
@@ -42,6 +42,103 @@ impl HTMLElementBinding<'_> {
     }
 }
 
+/// The HTMLHyperlinkElementUtils / HyperlinkElementUtils members
+/// (DOMURLUtilsReadOnly / DOMURLUtils over the element's href), shared by
+/// HTMLAnchorElement and HTMLAreaElement (HTMLAreaElement is an
+/// HTMLAnchorElement subclass in Blink, html_area_element.h, with the same
+/// Url / SetURL over its href).
+macro_rules! hyperlink_element_utils {
+    () => {
+        // DOMURLUtilsReadOnly::href: the completed URL, the attribute itself
+        // when it does not parse, "" without one.
+        fn href(&self) -> IDLResult<DOMString> {
+            Ok(match self.HyperlinkURL() {
+                Some(Ok(url)) => DOMString::Text(url.as_str().into()),
+                Some(Err(raw)) => DOMString::Text(raw),
+                None => DOMString::default(),
+            })
+        }
+        fn setHref(&mut self, value: DOMString) -> IDLResult<()> {
+            self.SetAttribute("href", value)
+        }
+        // DOMURLUtilsReadOnly::origin: the URL's origin ("null" when opaque or
+        // unparsable, "" without an href).
+        fn origin(&self) -> IDLResult<DOMString> {
+            Ok(DOMString::Text(match self.HyperlinkURL() {
+                Some(Ok(url)) => url.origin().ascii_serialization(),
+                Some(Err(_)) => "null".into(),
+                None => String::new(),
+            }))
+        }
+        fn protocol(&self) -> IDLResult<DOMString> {
+            self.HyperlinkPart(|url| url::quirks::protocol(url).into(), ":")
+        }
+        fn setProtocol(&mut self, value: DOMString) -> IDLResult<()> {
+            self.SetHyperlinkPart(value, |url, value| {
+                let _ = url::quirks::set_protocol(url, value);
+            })
+        }
+        fn username(&self) -> IDLResult<DOMString> {
+            self.HyperlinkPart(|url| url::quirks::username(url).into(), "")
+        }
+        fn setUsername(&mut self, value: DOMString) -> IDLResult<()> {
+            self.SetHyperlinkPart(value, |url, value| {
+                let _ = url::quirks::set_username(url, value);
+            })
+        }
+        fn password(&self) -> IDLResult<DOMString> {
+            self.HyperlinkPart(|url| url::quirks::password(url).into(), "")
+        }
+        fn setPassword(&mut self, value: DOMString) -> IDLResult<()> {
+            self.SetHyperlinkPart(value, |url, value| {
+                let _ = url::quirks::set_password(url, value);
+            })
+        }
+        fn host(&self) -> IDLResult<DOMString> {
+            self.HyperlinkPart(|url| url::quirks::host(url).into(), "")
+        }
+        fn setHost(&mut self, value: DOMString) -> IDLResult<()> {
+            self.SetHyperlinkPart(value, |url, value| {
+                let _ = url::quirks::set_host(url, value);
+            })
+        }
+        fn hostname(&self) -> IDLResult<DOMString> {
+            self.HyperlinkPart(|url| url::quirks::hostname(url).into(), "")
+        }
+        fn setHostname(&mut self, value: DOMString) -> IDLResult<()> {
+            self.SetHyperlinkPart(value, |url, value| {
+                let _ = url::quirks::set_hostname(url, value);
+            })
+        }
+        fn port(&self) -> IDLResult<DOMString> {
+            self.HyperlinkPart(|url| url::quirks::port(url).into(), "")
+        }
+        fn setPort(&mut self, value: DOMString) -> IDLResult<()> {
+            self.SetHyperlinkPart(value, |url, value| {
+                let _ = url::quirks::set_port(url, value);
+            })
+        }
+        fn pathname(&self) -> IDLResult<DOMString> {
+            self.HyperlinkPart(|url| url::quirks::pathname(url).into(), "")
+        }
+        fn setPathname(&mut self, value: DOMString) -> IDLResult<()> {
+            self.SetHyperlinkPart(value, |url, value| url::quirks::set_pathname(url, value))
+        }
+        fn search(&self) -> IDLResult<DOMString> {
+            self.HyperlinkPart(|url| url::quirks::search(url).into(), "")
+        }
+        fn setSearch(&mut self, value: DOMString) -> IDLResult<()> {
+            self.SetHyperlinkPart(value, |url, value| url::quirks::set_search(url, value))
+        }
+        fn hash(&self) -> IDLResult<DOMString> {
+            self.HyperlinkPart(|url| url::quirks::hash(url).into(), "")
+        }
+        fn setHash(&mut self, value: DOMString) -> IDLResult<()> {
+            self.SetHyperlinkPart(value, |url, value| url::quirks::set_hash(url, value))
+        }
+    };
+}
+
 #[allow(unused_variables)]
 impl HTMLAnchorElementImpl for HTMLElementBinding<'_> {
     // [Reflect, ReflectOnly=(referrer policies), ReflectMissing="",
@@ -62,93 +159,7 @@ impl HTMLAnchorElementImpl for HTMLElementBinding<'_> {
         self.SetTextContent(value)
     }
 
-    // DOMURLUtilsReadOnly::href: the completed URL, the attribute itself
-    // when it does not parse, "" without one.
-    fn href(&self) -> IDLResult<DOMString> {
-        Ok(match self.HyperlinkURL() {
-            Some(Ok(url)) => DOMString::Text(url.as_str().into()),
-            Some(Err(raw)) => DOMString::Text(raw),
-            None => DOMString::default(),
-        })
-    }
-    fn setHref(&mut self, value: DOMString) -> IDLResult<()> {
-        self.SetAttribute("href", value)
-    }
-    // DOMURLUtilsReadOnly::origin: the URL's origin ("null" when opaque or
-    // unparsable, "" without an href).
-    fn origin(&self) -> IDLResult<DOMString> {
-        Ok(DOMString::Text(match self.HyperlinkURL() {
-            Some(Ok(url)) => url.origin().ascii_serialization(),
-            Some(Err(_)) => "null".into(),
-            None => String::new(),
-        }))
-    }
-    fn protocol(&self) -> IDLResult<DOMString> {
-        self.HyperlinkPart(|url| url::quirks::protocol(url).into(), ":")
-    }
-    fn setProtocol(&mut self, value: DOMString) -> IDLResult<()> {
-        self.SetHyperlinkPart(value, |url, value| {
-            let _ = url::quirks::set_protocol(url, value);
-        })
-    }
-    fn username(&self) -> IDLResult<DOMString> {
-        self.HyperlinkPart(|url| url::quirks::username(url).into(), "")
-    }
-    fn setUsername(&mut self, value: DOMString) -> IDLResult<()> {
-        self.SetHyperlinkPart(value, |url, value| {
-            let _ = url::quirks::set_username(url, value);
-        })
-    }
-    fn password(&self) -> IDLResult<DOMString> {
-        self.HyperlinkPart(|url| url::quirks::password(url).into(), "")
-    }
-    fn setPassword(&mut self, value: DOMString) -> IDLResult<()> {
-        self.SetHyperlinkPart(value, |url, value| {
-            let _ = url::quirks::set_password(url, value);
-        })
-    }
-    fn host(&self) -> IDLResult<DOMString> {
-        self.HyperlinkPart(|url| url::quirks::host(url).into(), "")
-    }
-    fn setHost(&mut self, value: DOMString) -> IDLResult<()> {
-        self.SetHyperlinkPart(value, |url, value| {
-            let _ = url::quirks::set_host(url, value);
-        })
-    }
-    fn hostname(&self) -> IDLResult<DOMString> {
-        self.HyperlinkPart(|url| url::quirks::hostname(url).into(), "")
-    }
-    fn setHostname(&mut self, value: DOMString) -> IDLResult<()> {
-        self.SetHyperlinkPart(value, |url, value| {
-            let _ = url::quirks::set_hostname(url, value);
-        })
-    }
-    fn port(&self) -> IDLResult<DOMString> {
-        self.HyperlinkPart(|url| url::quirks::port(url).into(), "")
-    }
-    fn setPort(&mut self, value: DOMString) -> IDLResult<()> {
-        self.SetHyperlinkPart(value, |url, value| {
-            let _ = url::quirks::set_port(url, value);
-        })
-    }
-    fn pathname(&self) -> IDLResult<DOMString> {
-        self.HyperlinkPart(|url| url::quirks::pathname(url).into(), "")
-    }
-    fn setPathname(&mut self, value: DOMString) -> IDLResult<()> {
-        self.SetHyperlinkPart(value, |url, value| url::quirks::set_pathname(url, value))
-    }
-    fn search(&self) -> IDLResult<DOMString> {
-        self.HyperlinkPart(|url| url::quirks::search(url).into(), "")
-    }
-    fn setSearch(&mut self, value: DOMString) -> IDLResult<()> {
-        self.SetHyperlinkPart(value, |url, value| url::quirks::set_search(url, value))
-    }
-    fn hash(&self) -> IDLResult<DOMString> {
-        self.HyperlinkPart(|url| url::quirks::hash(url).into(), "")
-    }
-    fn setHash(&mut self, value: DOMString) -> IDLResult<()> {
-        self.SetHyperlinkPart(value, |url, value| url::quirks::set_hash(url, value))
-    }
+    hyperlink_element_utils!();
 }
 
 /// The referrer policy keywords of the ReflectOnly lists
@@ -164,3 +175,18 @@ pub(crate) const REFERRER_POLICIES: &[&str] = &[
     "strict-origin",
     "strict-origin-when-cross-origin",
 ];
+
+// cpp: third_party/blink/renderer/core/html/html_area_element.cc: the
+// anchor's referrerPolicy and URL decomposition over the area's href.
+#[allow(unused_variables)]
+impl HTMLAreaElementImpl for HTMLElementBinding<'_> {
+    fn referrerPolicy(&self) -> IDLResult<DOMString> {
+        Ok(self
+            .ReflectEnumerated("referrerpolicy", REFERRER_POLICIES, Some(""), "", None)
+            .unwrap_or_default())
+    }
+    fn setReferrerPolicy(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetAttribute("referrerpolicy", value)
+    }
+    hyperlink_element_utils!();
+}

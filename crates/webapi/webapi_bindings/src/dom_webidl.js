@@ -829,11 +829,7 @@ Object.defineProperty(Document.prototype, 'styleSheets', {get() {
     }});sheetLists.set(this,list);
   }return sheetLists.get(this);
 }});
-Object.defineProperty(HTMLElement.prototype,'sheet',{get(){
-  if(!['STYLE','LINK'].includes(this.tagName))return undefined;
-  return [...this.ownerDocument.styleSheets].find(sheet=>sheet.ownerNode===this)||null;
-}});
-const datasets = new WeakMap(), styles = new WeakMap();
+const datasets = new WeakMap();
 const dataName = key => 'data-' + key.replace(/[A-Z]/g, c => '-' + c.toLowerCase());
 const datasetDescriptor = {get() {
   if (!datasets.has(this)) { const node = this; datasets.set(this, new Proxy({}, {

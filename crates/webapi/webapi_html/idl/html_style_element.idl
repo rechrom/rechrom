@@ -33,4 +33,8 @@
     // obsolete members
     // https://html.spec.whatwg.org/C/#HTMLStyleElement-partial
     [CEReactions, Reflect] attribute DOMString type;
+
+    // HTMLStyleElement includes LinkStyle
+    // https://drafts.csswg.org/cssom/#the-linkstyle-interface
+    readonly attribute StyleSheet? sheet;
 };

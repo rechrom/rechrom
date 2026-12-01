@@ -44,6 +44,7 @@ pub mod image_element;
 pub mod input_element;
 pub mod media_element;
 pub mod option_element;
+pub mod other_elements;
 pub mod select_element;
 pub mod simple_elements;
 pub mod text_control_selection;

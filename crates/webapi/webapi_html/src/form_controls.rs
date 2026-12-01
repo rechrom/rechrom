@@ -44,6 +44,51 @@ pub(crate) fn ParseMethod(value: &str) -> &'static str {
     }
 }
 
+// cpp: html_form_control_element_with_state.cc:38-145 AutoCompleteCategory,
+// GetAutoCompleteCategory and GetMaxTokensForCategory.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutofillCategory {
+    None,
+    Off,
+    Automatic,
+    Normal,
+    Contact,
+    Credential,
+}
+
+fn AutoCompleteCategory(token: &str) -> AutofillCategory {
+    match token {
+        "off" => AutofillCategory::Off,
+        "on" => AutofillCategory::Automatic,
+        "name" | "honorific-prefix" | "given-name" | "additional-name" | "family-name"
+        | "honorific-suffix" | "nickname" | "organization-title" | "username"
+        | "new-password" | "current-password" | "one-time-code" | "organization"
+        | "street-address" | "address-line1" | "address-line2" | "address-line3"
+        | "address-level4" | "address-level3" | "address-level2" | "address-level1"
+        | "country" | "country-name" | "postal-code" | "cc-name" | "cc-given-name"
+        | "cc-additional-name" | "cc-family-name" | "cc-number" | "cc-exp"
+        | "cc-exp-month" | "cc-exp-year" | "cc-csc" | "cc-type" | "transaction-currency"
+        | "transaction-amount" | "language" | "bday" | "bday-day" | "bday-month"
+        | "bday-year" | "sex" | "url" | "photo" => AutofillCategory::Normal,
+        "tel" | "tel-country-code" | "tel-national" | "tel-area-code" | "tel-local"
+        | "tel-local-prefix" | "tel-local-suffix" | "tel-extension" | "email" | "impp" => {
+            AutofillCategory::Contact
+        }
+        "webauthn" => AutofillCategory::Credential,
+        _ => AutofillCategory::None,
+    }
+}
+
+fn MaxTokensForCategory(category: AutofillCategory) -> usize {
+    match category {
+        AutofillCategory::None => 0,
+        AutofillCategory::Off | AutofillCategory::Automatic => 1,
+        AutofillCategory::Normal => 3,
+        AutofillCategory::Contact => 4,
+        AutofillCategory::Credential => 5,
+    }
+}
+
 impl HTMLElementBinding<'_> {
     /// The document's URL (Document::Url).
     pub(crate) fn DocumentURL(&self) -> DOMString {
@@ -73,6 +118,81 @@ impl HTMLElementBinding<'_> {
                 .map_or("", |value| ParseMethod(&value))
                 .into(),
         ))
+    }
+
+    // cpp: html_form_control_element_with_state.cc:154-308
+    // IDLExposedAutofillValue (the HTML autofill processing model's
+    // IDL-exposed autofill value); the input's hidden type wears the
+    // autofill anchor mantle (IsWearingAutofillAnchorMantle).
+    pub(crate) fn IDLExposedAutofill(&self) -> IDLResult<DOMString> {
+        let empty = Ok(DOMString::default());
+        let Some(value) = self.AttributeText("autocomplete") else {
+            return empty;
+        };
+        let lowered = value.to_ascii_lowercase();
+        let tokens: Vec<&str> = lowered
+            .split(|c: char| matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' '))
+            .filter(|token| !token.is_empty())
+            .collect();
+        if tokens.is_empty() {
+            return empty;
+        }
+        let mut index = tokens.len() - 1;
+        let field = tokens[index];
+        let mut category = AutoCompleteCategory(field);
+        let max_tokens = MaxTokensForCategory(category);
+        if category == AutofillCategory::None || tokens.len() > max_tokens {
+            return empty;
+        }
+        let anchor_mantle = self.Node().IsHTMLElement("input")
+            && self
+                .AttributeText("type")
+                .is_some_and(|kind| kind.eq_ignore_ascii_case("hidden"));
+        if matches!(category, AutofillCategory::Off | AutofillCategory::Automatic) && anchor_mantle {
+            return empty;
+        }
+        if category == AutofillCategory::Off {
+            return Ok(DOMString::Text("off".into()));
+        }
+        if category == AutofillCategory::Automatic {
+            return Ok(DOMString::Text("on".into()));
+        }
+        let mut idl_value = field.to_string();
+        if category == AutofillCategory::Credential && index != 0 {
+            index -= 1;
+            category = AutoCompleteCategory(tokens[index]);
+            if category != AutofillCategory::Normal && category != AutofillCategory::Contact {
+                return empty;
+            }
+            if index > MaxTokensForCategory(category) - 1 {
+                return empty;
+            }
+            idl_value = format!("{} {idl_value}", tokens[index]);
+        }
+        if index != 0 {
+            index -= 1;
+            if category == AutofillCategory::Contact
+                && ["home", "work", "mobile", "fax", "pager"].contains(&tokens[index])
+            {
+                idl_value = format!("{} {idl_value}", tokens[index]);
+                if index == 0 {
+                    return Ok(DOMString::Text(idl_value));
+                }
+                index -= 1;
+            }
+            if ["shipping", "billing"].contains(&tokens[index]) {
+                idl_value = format!("{} {idl_value}", tokens[index]);
+                if index == 0 {
+                    return Ok(DOMString::Text(idl_value));
+                }
+                index -= 1;
+            }
+            if index != 0 || !tokens[index].starts_with("section-") {
+                return empty;
+            }
+            idl_value = format!("{} {idl_value}", tokens[index]);
+        }
+        Ok(DOMString::Text(idl_value))
     }
 
     /// ListedElement::formForBinding: the form owner.
@@ -118,6 +238,13 @@ impl HTMLTextAreaElementImpl for HTMLElementBinding<'_> {
     }
     fn formForBinding(&self) -> IDLResult<Option<HostObjectRef>> {
         self.FormOwner()
+    }
+    fn IDLExposedAutofillValue(&self) -> IDLResult<DOMString> {
+        self.IDLExposedAutofill()
+    }
+    // cpp: html_form_control_element_with_state.cc:310-313.
+    fn setIDLExposedAutofillValue(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetAttribute("autocomplete", value)
     }
     // HTMLTextAreaElement::FormControlType: "textarea".
     fn r#type(&self) -> IDLResult<DOMString> {

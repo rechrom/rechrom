@@ -45,6 +45,7 @@ fn main() {
         "placeholder", "step", "defaultValue", "align", "useMap", "defaultChecked",
         "disabled", "formNoValidate", "multiple", "readOnly", "required", "webkitdirectory",
         "incremental", "checked", "indeterminate", "value", "form", "type", "src",
+        "autocomplete",
     ]
     .into_iter()
     .chain(VALIDATION)
@@ -53,14 +54,14 @@ fn main() {
     .collect();
     let select: Vec<&'static str> = [
         "disabled", "multiple", "required", "name", "form", "type", "item", "namedItem",
-        "selectedIndex", "value",
+        "selectedIndex", "value", "autocomplete",
     ]
     .into_iter()
     .chain(VALIDATION)
     .collect();
     let text_area: Vec<&'static str> = [
         "cols", "dirName", "disabled", "form", "name", "placeholder", "readOnly", "required",
-        "rows", "wrap", "type", "defaultValue", "value", "textLength",
+        "rows", "wrap", "type", "defaultValue", "value", "textLength", "autocomplete",
     ]
     .into_iter()
     .chain(VALIDATION)
@@ -73,13 +74,28 @@ fn main() {
     .chain(VALIDATION)
     .chain(FORM_SUBMISSION)
     .collect();
+    let field_set: Vec<&'static str> = ["disabled", "form", "name", "type"]
+        .into_iter()
+        .chain(VALIDATION)
+        .collect();
+    let object: Vec<&'static str> = [
+        "data", "type", "name", "useMap", "form", "width", "height", "align", "archive", "code",
+        "declare", "hspace", "standby", "vspace", "codeBase", "codeType", "border",
+    ]
+    .into_iter()
+    .chain(VALIDATION)
+    .collect();
+    let output: Vec<&'static str> = ["form", "name", "type", "defaultValue", "value"]
+        .into_iter()
+        .chain(VALIDATION)
+        .collect();
     webidl_codegen::GenerateReflectingBindings(&[
         // html_element.idl (with the HTMLOrSVGOrMathMLElement mixin).
         Binding {
             interface: "HTMLElement",
             native: &[
                 "title", "lang", "dir", "hidden", "inert", "accessKey", "popover",
-                "togglePopover", "showPopover", "hidePopover", "nonce", "autofocus",
+                "togglePopover", "showPopover", "hidePopover", "nonce", "autofocus", "tabIndex",
             ],
             host: &[
                 "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "focus", "blur",
@@ -88,7 +104,7 @@ fn main() {
         Binding {
             interface: "HTMLInputElement",
             native: input.leak(),
-            host: &["validity"],
+            host: &["validity", "labels"],
         },
         Binding {
             interface: "HTMLOptionElement",
@@ -101,7 +117,7 @@ fn main() {
         Binding {
             interface: "HTMLSelectElement",
             native: select.leak(),
-            host: &["options", "validity"],
+            host: &["options", "validity", "labels"],
         },
         // HTMLSelectElement.options' collection (the facade's live
         // collection table): HTMLCollection's members only.
@@ -113,12 +129,12 @@ fn main() {
         Binding {
             interface: "HTMLTextAreaElement",
             native: text_area.leak(),
-            host: &["validity"],
+            host: &["validity", "labels"],
         },
         Binding {
             interface: "HTMLButtonElement",
             native: button.leak(),
-            host: &["validity"],
+            host: &["validity", "labels"],
         },
         Binding {
             interface: "HTMLFormElement",
@@ -176,7 +192,7 @@ fn main() {
         Binding {
             interface: "HTMLStyleElement",
             native: &["media", "type"],
-            host: &[],
+            host: &["sheet"],
         },
         Binding {
             interface: "HTMLLinkElement",
@@ -185,7 +201,7 @@ fn main() {
                 "referrerPolicy", "fetchPriority", "imageSrcset", "imageSizes", "charset",
                 "rev", "target", "integrity",
             ],
-            host: &[],
+            host: &["sheet"],
         },
         Binding {
             interface: "HTMLMetaElement",
@@ -260,6 +276,214 @@ fn main() {
         Binding {
             interface: "HTMLAudioElement",
             native: &["Audio"],
+            host: &[],
+        },
+        // Group 7b: the remaining element interfaces the HTML parser creates
+        // (html_tag_names.json5), each with its [Reflect] attributes and the
+        // members `other_elements` implements.
+        Binding {
+            interface: "HTMLAreaElement",
+            native: &[
+                "alt", "coords", "download", "shape", "ping", "rel", "referrerPolicy", "noHref",
+                "href", "toString", "target", "origin", "protocol", "username", "password",
+                "host", "hostname", "port", "pathname", "search", "hash",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLBaseElement",
+            native: &["href", "target"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLBodyElement",
+            native: &["text", "link", "vLink", "aLink", "bgColor", "background"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLBRElement",
+            native: &["clear"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLDataElement",
+            native: &["value"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLDataListElement",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLDListElement",
+            native: &["compact"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLEmbedElement",
+            native: &["src", "type", "width", "height", "align", "name"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLFieldSetElement",
+            native: field_set.leak(),
+            host: &["validity"],
+        },
+        Binding {
+            interface: "HTMLFontElement",
+            native: &["color", "face", "size"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLHeadElement",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLHRElement",
+            native: &["align", "color", "noShade", "size", "width"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLHtmlElement",
+            native: &["version"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLLegendElement",
+            native: &["form", "align"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLMapElement",
+            native: &["name"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLMenuElement",
+            native: &["compact"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLMeterElement",
+            native: &["value", "min", "max", "low", "high", "optimum"],
+            host: &["labels"],
+        },
+        Binding {
+            interface: "HTMLModElement",
+            native: &["cite", "dateTime"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLObjectElement",
+            native: object.leak(),
+            host: &["validity"],
+        },
+        Binding {
+            interface: "HTMLOListElement",
+            native: &["reversed", "start", "type", "compact"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLOptGroupElement",
+            native: &["disabled", "label"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLOutputElement",
+            native: output.leak(),
+            host: &["validity", "labels"],
+        },
+        Binding {
+            interface: "HTMLParagraphElement",
+            native: &["align"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLParamElement",
+            native: &["name", "value", "type", "valueType"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLPictureElement",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLProgressElement",
+            native: &["value", "max", "position"],
+            host: &["labels"],
+        },
+        Binding {
+            interface: "HTMLQuoteElement",
+            native: &["cite"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLSourceElement",
+            native: &["src", "type", "srcset", "sizes", "media", "width", "height"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLSpanElement",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLTableElement",
+            native: &[
+                "align", "border", "frame", "rules", "summary", "width", "bgColor",
+                "cellPadding", "cellSpacing",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLTableCaptionElement",
+            native: &["align"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLTableColElement",
+            native: &["span", "align", "ch", "chOff", "vAlign", "width"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLTableSectionElement",
+            native: &["align", "ch", "chOff", "vAlign"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLTableRowElement",
+            native: &["align", "ch", "chOff", "vAlign", "bgColor"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLTableCellElement",
+            native: &[
+                "colSpan", "rowSpan", "headers", "align", "axis", "height", "width", "ch",
+                "chOff", "noWrap", "vAlign", "bgColor", "abbr", "scope",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLTimeElement",
+            native: &["dateTime"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLTitleElement",
+            native: &["text"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLTrackElement",
+            native: &["kind", "src", "srclang", "label", "default", "readyState"],
+            host: &[],
+        },
+        Binding {
+            interface: "HTMLUListElement",
+            native: &["compact", "type"],
             host: &[],
         },
         // Wave B2, routed (`close_watcher::CloseWatcherBinding` over the

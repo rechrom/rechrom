@@ -36,7 +36,46 @@ fn SourceId(source: &HostValue) -> u64 {
     }
 }
 
+impl HTMLElementBinding<'_> {
+    /// Element::DefaultTabIndex for an HTML element: 0 for the elements
+    /// the HTML spec lists (element.cc:859-867: a, area, button, frame,
+    /// iframe, input, object, select, textarea and a summary that is the
+    /// summary for its parent details; HTMLFormControlElementWithState,
+    /// HTMLAnchorElement, HTMLFrameElementBase, HTMLObjectElement and
+    /// HTMLSummaryElement override DefaultTabIndex), -1 otherwise.
+    fn DefaultTabIndex(&self) -> i32 {
+        let node = self.Node();
+        let zero = ["a", "area", "button", "frame", "iframe", "input", "object", "select", "textarea"]
+            .iter()
+            .any(|name| node.IsHTMLElement(name))
+            || (node.IsHTMLElement("summary")
+                && node.Parent().is_some_and(|parent| {
+                    let details = self.document.Node(parent);
+                    details.IsHTMLElement("details")
+                        && details
+                            .Children()
+                            .iter()
+                            .find(|&&child| self.document.Node(child).IsHTMLElement("summary"))
+                            == Some(&self.index)
+                }));
+        if zero { 0 } else { -1 }
+    }
+}
+
 impl HTMLElementImpl for HTMLElementBinding<'_> {
+    // cpp: element.cc:855-867 tabIndex (GetIntegralAttribute(tabindex,
+    // DefaultTabIndex())) / setTabIndex (SetIntegralAttribute).
+    fn tabIndex(&self) -> IDLResult<i32> {
+        Ok(self
+            .Node()
+            .AttributeValueUTF16("tabindex")
+            .and_then(|value| webapi_bindings::idl::ParseHTMLInteger(&value))
+            .unwrap_or_else(|| self.DefaultTabIndex()))
+    }
+    fn setTabIndex(&mut self, value: i32) -> IDLResult<()> {
+        self.SetAttribute("tabindex", DOMString::Text(value.to_string()))
+    }
+
     // cpp: html_element.cc:3785-3807 ToValidDirValue / dir / setDir.
     fn dir(&self) -> IDLResult<DOMString> {
         let value = self.AttributeText("dir").unwrap_or_default();
