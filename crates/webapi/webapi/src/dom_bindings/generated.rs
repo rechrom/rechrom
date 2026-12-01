@@ -270,9 +270,6 @@ impl DOMJavaScriptBindings {
             let document = owner.GetDocument();
             document.Node(document.Root()).Id()
         };
-        if interface == "Range" {
-            return self.CreateRange(root);
-        }
         // [LegacyFactoryFunction] Image() / Audio() (webapi_html).
         if matches!(interface.as_str(), "Image" | "Audio") {
             let operation = {

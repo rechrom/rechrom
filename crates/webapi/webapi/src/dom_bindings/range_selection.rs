@@ -4,10 +4,6 @@
 use super::*;
 
 impl DOMJavaScriptBindings {
-    pub(super) fn CloneRange(&self, receiver: HostObjectId) -> Option<HostResult> {
-        self.DOMArea().CloneRange(receiver)
-    }
-
     pub(super) fn IsNativeRange(&self, id: HostObjectId) -> bool {
         self.DOMArea().NativeRange(id).is_some()
     }

@@ -652,20 +652,8 @@ impl DOMJavaScriptBindings {
         let document = owner.GetDocument();
         let Some(index) = document.FindNodeById(receiver) else {
             drop(owner);
-            // Range::cloneRange (range.cc): a new live Range wrapper.
-            if member == "cloneRange" {
-                if let Some(result) = self.CloneRange(receiver) {
-                    return result;
-                }
-            }
-            // Range::createContextualFragment (a host member: the DOM
-            // area's fragment-parsing mutations).
-            if member == "createContextualFragment" {
-                if let Some(result) = self.CreateContextualFragment(receiver, arguments) {
-                    return result;
-                }
-            }
-            // Operations of the generated Range interfaces.
+            // Operations of the generated Range interfaces, cloneRange and
+            // createContextualFragment among them (`webapi_dom`).
             if let Some(result) =
                 self.DispatchGeneratedRange(receiver, IDLOperation::Call, member, arguments)
             {

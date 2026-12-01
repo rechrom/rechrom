@@ -369,6 +369,16 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         arguments: &[HostValue],
         static_node_list: StaticNodeListFactory<'_>,
     ) -> Option<HostResult> {
+        // Range::Create ([CallWith=Document] constructor, range.cc:142-145):
+        // a new live range collapsed at (the Window's document, 0).
+        if interface == "Range" {
+            let document_id = {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                document.Node(document.Root()).Id()
+            };
+            return Some(self.CreateRange(document_id));
+        }
         if !matches!(
             interface,
             "MutationObserver" | "XMLSerializer" | "StaticRange" | "IntersectionObserver" | "ResizeObserver"
@@ -621,6 +631,19 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         member: &str,
         arguments: &[HostValue],
     ) -> Option<HostResult> {
+        // The Range host members (dom/build.rs `host`): cloneRange makes a
+        // new live Range wrapper (range.cc:617-620 Range::cloneRange) and
+        // createContextualFragment records the fragment parse, so neither
+        // runs under the document borrow the generated members take.
+        if operation == IDLOperation::Call {
+            match member {
+                "cloneRange" => return self.CloneRange(receiver),
+                "createContextualFragment" => {
+                    return self.CreateContextualFragment(receiver, arguments)
+                }
+                _ => {}
+            }
+        }
         let range = self.NativeRange(receiver)?;
         let ranges = |id: u64| self.NativeRange(id).map(|range| range.0.clone());
         let mut owner = self.document.borrow_mut();
