@@ -34,7 +34,8 @@ mod services;
 mod text_control_selection;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
-use window_store::{WindowFetch, WindowMembers};
+use window_store::{WindowFetch, WindowGPU, WindowMembers};
+use webapi_window::window_members;
 mod event_listeners;
 use event_listeners::{Listener, ListenerCallback, ListenerTargets};
 use interaction::core::frame::event_handler_registry::EventHandlerRegistryTargets;
@@ -625,110 +626,9 @@ impl DOMJavaScriptBindings {
         let owner = self.window_store.clone();
         Box::new(move |runtime| owner.DispatchMediaQueryChanges(runtime))
     }
-    /// The generated MediaQueryList members (media / matches getters,
-    /// addListener / removeListener) on a MediaQueryList wrapper of the
-    /// Window's store, prepared as a continuation with the script
-    /// invocation (the deprecated listener operations call EventTarget's).
-    fn PrepareMediaQueryListMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        if call.receiver != 0 || call.operation != HostOperation::kCall {
-            return None;
-        }
-        let store = &self.window_store;
-        let list = |value: &HostValue| -> Option<HostObjectId> {
-            let id = self.LocalHostObject(value)?;
-            store.MediaQueryListOf(id).map(|_| id)
-        };
-        let (receiver, operation, member, arguments): (HostObjectId, IDLOperation, &str, &[HostValue]) =
-            match (call.member, call.arguments) {
-                ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..])
-                    if interface == "MediaQueryList" =>
-                {
-                    (list(value)?, IDLOperation::Get, member, &[])
-                }
-                ("__domInvoke", [value, HostValue::String(member), rest @ ..])
-                    if matches!(member.as_str(), "addListener" | "removeListener") =>
-                {
-                    (list(value)?, IDLOperation::Call, member, rest)
-                }
-                _ => return None,
-            };
-        let owner = store.clone();
-        let member = member.to_owned();
-        let arguments = arguments.to_vec();
-        Some(Box::new(move |runtime| {
-            owner.DispatchMediaQueryListGenerated(receiver, operation, &member, &arguments, runtime)
-        }))
-    }
-    /// The generated Storage members (length, key, getItem, setItem,
-    /// removeItem, clear) on a Storage wrapper of the Window's store.
-    fn PrepareStorageMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        if call.receiver != 0 || call.operation != HostOperation::kCall {
-            return None;
-        }
-        let store = &self.window_store;
-        let area = |value: &HostValue| -> Option<HostObjectId> {
-            let id = self.LocalHostObject(value)?;
-            store.StorageOf(id).map(|_| id)
-        };
-        let (receiver, operation, member, arguments): (HostObjectId, IDLOperation, &str, &[HostValue]) =
-            match (call.member, call.arguments) {
-                ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..])
-                    if interface == "Storage" =>
-                {
-                    (area(value)?, IDLOperation::Get, member, &[])
-                }
-                ("__domInvoke", [value, HostValue::String(member), rest @ ..])
-                    if matches!(
-                        member.as_str(),
-                        "key" | "getItem" | "setItem" | "removeItem" | "clear"
-                    ) =>
-                {
-                    (area(value)?, IDLOperation::Call, member, rest)
-                }
-                _ => return None,
-            };
-        let owner = store.clone();
-        let member = member.to_owned();
-        let arguments = arguments.to_vec();
-        Some(Box::new(move |_| {
-            owner.DispatchStorageGenerated(receiver, operation, &member, &arguments)
-        }))
-    }
-    /// The generated IdleDeadline members (timeRemaining, didTimeout) on an
-    /// IdleDeadline wrapper of the Window's store.
-    fn PrepareIdleDeadlineMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        use webapi_window::scripted_idle_task_controller::{DispatchIdleDeadline, IdleDeadline};
-        if call.receiver != 0 || call.operation != HostOperation::kCall {
-            return None;
-        }
-        let store = &self.window_store;
-        let deadline = |value: &HostValue| -> Option<Rc<IdleDeadline>> {
-            let id = self.LocalHostObject(value)?;
-            store.NativeObject(id)?.downcast().ok()
-        };
-        let (deadline, operation, member): (Rc<IdleDeadline>, IDLOperation, &str) =
-            match (call.member, call.arguments) {
-                ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..])
-                    if interface == "IdleDeadline" =>
-                {
-                    (deadline(value)?, IDLOperation::Get, member)
-                }
-                ("__domInvoke", [value, HostValue::String(member), ..]) if member == "timeRemaining" => {
-                    (deadline(value)?, IDLOperation::Call, member)
-                }
-                _ => return None,
-            };
-        let member = member.to_owned();
-        Some(Box::new(move |_| {
-            DispatchIdleDeadline(&deadline, operation, &member, &[])
-                .unwrap_or_else(|| Self::type_error("Illegal invocation"))
-        }))
-    }
     /// Whether wrapper `receiver` is an IdleDeadline of the Window's store.
     pub(super) fn IdleDeadlineImplements(&self, receiver: HostObjectId) -> bool {
-        self.window_store
-            .NativeObject(receiver)
-            .is_some_and(|object| object.is::<webapi_window::scripted_idle_task_controller::IdleDeadline>())
+        window_members::IdleDeadlineImplements(&*self.window_store, receiver)
     }
     /// An IdleDeadline wrapper of the Window's store, for a
     /// requestIdleCallback invocation.
@@ -767,97 +667,11 @@ impl DOMJavaScriptBindings {
             }
         })
     }
-    /// The generated Performance-family members (webapi_window
-    /// performance*.idl): getters, operations, the PerformanceMark /
-    /// PerformanceObserver constructors and the static supportedEntryTypes
-    /// on the Window store's Performance, entries, observers and entry
-    /// lists, prepared as a continuation in the script invocation (User
-    /// Timing details serialize and deserialize).
-    fn PreparePerformanceMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        use webapi_window::performance::{
-            PerformanceImplements, PerformanceOperationInterface, PERFORMANCE_INTERFACES,
-        };
-        if call.receiver != 0 || call.operation != HostOperation::kCall {
-            return None;
-        }
-        let store = &self.window_store;
-        use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
-        let object = |value: &HostValue| -> Option<(HostObjectId, Rc<dyn ScriptNativeObject>)> {
-            let id = self.LocalHostObject(value)?;
-            Some((id, store.ScriptNativeObjectOf(id)?))
-        };
-        let known = |interface: &str| -> Option<&'static str> {
-            PERFORMANCE_INTERFACES.iter().copied().find(|name| *name == interface)
-        };
-        let (receiver, interface, operation, member, arguments): (
-            HostObjectId,
-            &'static str,
-            IDLOperation,
-            &str,
-            &[HostValue],
-        ) = match (call.member, call.arguments) {
-            ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..]) => {
-                let interface = known(interface)?;
-                let (id, object) = object(value)?;
-                if !PerformanceImplements(&object, interface) {
-                    return None;
-                }
-                (id, interface, IDLOperation::Get, member, &[])
-            }
-            ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), rest @ ..])
-                if kind == "__idlConstruct" =>
-            {
-                let interface = known(interface)
-                    .filter(|interface| matches!(*interface, "PerformanceMark" | "PerformanceObserver"))?;
-                (0, interface, IDLOperation::Construct, "constructor", rest)
-            }
-            // A static attribute (PerformanceObserver.supportedEntryTypes).
-            ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), rest @ ..])
-                if kind == "__idlStatic" =>
-            {
-                (0, known(interface)?, IDLOperation::Get, member, rest)
-            }
-            ("__domInvoke", [value, HostValue::String(member), rest @ ..]) if !member.starts_with("__") => {
-                let (id, object) = object(value)?;
-                let interface = PerformanceOperationInterface(&object, member)?;
-                (id, interface, IDLOperation::Call, member, rest)
-            }
-            _ => return None,
-        };
-        let owner = store.clone();
-        let member = member.to_owned();
-        let arguments = arguments.to_vec();
-        Some(Box::new(move |runtime| {
-            owner.DispatchPerformanceGenerated(interface, receiver, operation, &member, &arguments, runtime)
-        }))
-    }
     /// `navigator.gpu` (NavigatorGPU, webapi_window navigator_gpu.idl): the
     /// Window store's GPU wrapper, read by the realm global host.
     pub(crate) fn GPUWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
         let owner = Rc::downgrade(&self.window_store);
         Rc::new(move || owner.upgrade()?.GPUWrapper())
-    }
-    /// The generated GPU operations (webapi_webgpu gpu.idl) on the Window
-    /// store's GPU, prepared as a continuation with the realm runtime
-    /// (requestAdapter returns a promise).
-    fn PrepareGPUMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        if call.receiver != 0 || call.operation != HostOperation::kCall || call.member != "__domInvoke" {
-            return None;
-        }
-        let [value, HostValue::String(member), rest @ ..] = call.arguments else {
-            return None;
-        };
-        if member.starts_with("__") || !webapi_webgpu::bindings::DeclaresMember(member) {
-            return None;
-        }
-        let id = self.LocalHostObject(value)?;
-        self.window_store.GPUOf(id)?;
-        let owner = self.window_store.clone();
-        let member = member.clone();
-        let arguments = rest.to_vec();
-        Some(Box::new(move |runtime| {
-            owner.DispatchGPUGenerated(id, IDLOperation::Call, &member, &arguments, runtime)
-        }))
     }
     /// Whether wrapper `receiver` is the Window store's GPU.
     pub(super) fn GPUImplements(&self, receiver: HostObjectId) -> bool {
@@ -866,9 +680,7 @@ impl DOMJavaScriptBindings {
     /// Whether wrapper `receiver` of the Window's store implements the
     /// Performance-family `interface`.
     pub(super) fn PerformanceObjectImplements(&self, receiver: HostObjectId, interface: &str) -> bool {
-        self.window_store
-            .ScriptNativeObjectOf(receiver)
-            .is_some_and(|object| webapi_window::performance::PerformanceImplements(&object, interface))
+        window_members::PerformanceObjectImplements(&*self.window_store, receiver, interface)
     }
     /// Whether wrapper `receiver` is one of the Window's Storage areas.
     pub(super) fn StorageImplements(&self, receiver: HostObjectId) -> bool {
@@ -2457,20 +2269,16 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 }
             }
         }
-        // The generated Storage members on a Storage wrapper.
-        if let Some(continuation) = self.PrepareStorageMember(call) {
-            return Some(continuation);
-        }
-        // The generated IdleDeadline members.
-        if let Some(continuation) = self.PrepareIdleDeadlineMember(call) {
-            return Some(continuation);
-        }
-        // The Window's Performance family (webapi_window performance*.idl).
-        if let Some(continuation) = self.PreparePerformanceMember(call) {
-            return Some(continuation);
-        }
-        // The Window's GPU (webapi_webgpu gpu.idl).
-        if let Some(continuation) = self.PrepareGPUMember(call) {
+        // The generated members on the Window store's wrappers, routed to
+        // their areas: Storage, IdleDeadline and the Performance family
+        // (webapi_window), the GPU (webapi_webgpu).
+        let local = |value: &HostValue| self.LocalHostObject(value);
+        let store = &self.window_store;
+        if let Some(continuation) = window_members::PrepareStorageMember(store, call, &local)
+            .or_else(|| window_members::PrepareIdleDeadlineMember(store, call, &local))
+            .or_else(|| window_members::PreparePerformanceMember(store, call, &local))
+            .or_else(|| webapi_webgpu::window_gpu::PrepareGPUMember(store, call, &local))
+        {
             return Some(continuation);
         }
         // The generated Window's fetch() host member.
@@ -2497,12 +2305,14 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         if let Some(continuation) = self.PrepareCloseWatcherMember(call) {
             return Some(continuation);
         }
-        // The Window's generated History (webapi_window history.idl).
-        if let Some(continuation) = self.PrepareHistoryMember(call) {
-            return Some(continuation);
-        }
-        // The Window's MediaQueryLists (webapi_window media_query_list.idl).
-        if let Some(continuation) = self.PrepareMediaQueryListMember(call) {
+        // The Window's generated History and MediaQueryLists (webapi_window
+        // history.idl, media_query_list.idl).
+        let local = |value: &HostValue| self.LocalHostObject(value);
+        if let Some(continuation) =
+            window_members::PrepareHistoryMember(&self.window_store, call, &local).or_else(|| {
+                window_members::PrepareMediaQueryListMember(&self.window_store, call, &local)
+            })
+        {
             return Some(continuation);
         }
         // TreeWalker / NodeIterator traversals run the NodeFilter.

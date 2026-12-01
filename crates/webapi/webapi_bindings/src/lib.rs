@@ -19,3 +19,4 @@ pub mod idl_conversion;
 pub mod native_reference;
 pub mod typed_array;
 pub mod url_record;
+pub mod wrapper_store;

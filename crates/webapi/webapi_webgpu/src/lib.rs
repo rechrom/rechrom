@@ -26,5 +26,6 @@
 
 mod idl;
 pub mod bindings;
+pub mod window_gpu;
 
 pub use bindings::GPU;

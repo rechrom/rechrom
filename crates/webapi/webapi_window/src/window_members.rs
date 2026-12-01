@@ -51,7 +51,8 @@ use interaction::dispatch::bindings::script_invocation::{ScriptInvocation, Scrip
 use interaction::dispatch::core::dom::events::event::{EventClock, EventRef, EventTargetRef};
 use interaction::dispatch::core::dom::events::event_target::{EventTarget, ScopedEventListenerInvoker};
 use javascript::javascript_runtime::{
-    HostNamedPropertiesBinding, HostNamedSetterConversion, HostObjectTraceChange as C, HostResult,
+    HostCall, HostContinuation, HostNamedPropertiesBinding, HostNamedSetterConversion,
+    HostObjectTraceChange as C, HostResult,
     HostValue, JavaScriptExceptionKind, JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull,
     JavaScriptValue,
 };
@@ -60,6 +61,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use webapi_bindings::idl::IDLOperation;
+use webapi_bindings::wrapper_store::{GeneratedCall, NativeObjectStore};
 
 /// [ActiveScriptWrappable] root reason of a registered PerformanceObserver
 /// (PerformanceObserver::HasPendingActivity, performance_observer.cc:
@@ -102,40 +104,18 @@ pub struct WindowAreaState {
 }
 
 /// The Window's wrapper store as the Window area's members borrow it.
-pub trait WindowAreaStore: 'static {
+pub trait WindowAreaStore: NativeObjectStore<Native = dyn ScriptNativeObject> {
     /// The Window area's state of this Window.
     fn WindowState(&self) -> &WindowAreaState;
     /// This store, weakly (tasks outlive the call).
     fn WeakSelf(&self) -> Weak<Self>
     where
         Self: Sized;
-    /// A fresh host object id.
-    fn Allocate(&self) -> u64;
-    /// Bind `object` to the wrapper `id`.
-    fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>);
-    /// The wrapper id of `object`, binding a new one if it has none.
-    fn EnsureObject(&self, object: Rc<dyn ScriptNativeObject>) -> u64;
-    /// Publish `object`'s trace edges (and its native children's).
-    fn Trace(&self, object: Rc<dyn ScriptNativeObject>);
-    /// Publish trace-graph changes.
-    fn Publish(&self, changes: Vec<C>);
-    /// The script value of the wrapper `id` in the Window's namespace.
-    fn NativeValue(&self, id: u64) -> HostValue;
-    /// The native object bound to the wrapper `id`.
-    fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>>;
-    /// The wrapper id bound to a native object identity, if any.
-    fn WrapperId(&self, identity: usize) -> Option<u64>;
-    /// ExecutionContext::IsContextDestroyed.
-    fn IsContextDestroyed(&self) -> bool;
-    /// Whether the store's host object namespace exists yet.
-    fn HasNamespace(&self) -> bool;
     /// The embedding's event clock, once bound.
     fn Clock(&self) -> Option<Rc<dyn EventClock>>;
     /// A generic EventTarget of this realm for the native object bound at
     /// `id` (EventTarget::Create's target).
     fn CreateEventTarget(&self, id: u64) -> Rc<EventTarget>;
-    /// The DOMException factory (name, message).
-    fn Exception(&self, name: &str, message: &str) -> HostValue;
     /// The Window's script value conversion.
     fn ScriptValues(&self) -> &dyn HistoryScriptValues;
     /// Run `callback` with the Window's listener invoker over `runtime`.
@@ -161,29 +141,29 @@ pub trait WindowAreaStore: 'static {
 
 impl<S: WindowAreaStore> PerformanceWrapperStore for S {
     fn EnsureObject(&self, object: Rc<dyn ScriptNativeObject>) -> u64 {
-        WindowAreaStore::EnsureObject(self, object)
+        NativeObjectStore::EnsureObject(self, object)
     }
     fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
-        WindowAreaStore::ScriptObject(self, id)
+        NativeObjectStore::ScriptObject(self, id)
     }
     fn Trace(&self, object: Rc<dyn ScriptNativeObject>) {
-        WindowAreaStore::Trace(self, object)
+        NativeObjectStore::Trace(self, object)
     }
     fn WrapValue(&self, object: Rc<dyn ScriptNativeObject>) -> HostValue {
-        let id = WindowAreaStore::EnsureObject(self, object);
+        let id = NativeObjectStore::EnsureObject(self, object);
         self.NativeValue(id)
     }
 }
 
 impl<S: WindowAreaStore> MediaQueryListStore for S {
     fn Allocate(&self) -> u64 {
-        WindowAreaStore::Allocate(self)
+        NativeObjectStore::Allocate(self)
     }
     fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>) {
-        WindowAreaStore::StoreAt(self, id, object)
+        NativeObjectStore::StoreAt(self, id, object)
     }
     fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
-        WindowAreaStore::ScriptObject(self, id)
+        NativeObjectStore::ScriptObject(self, id)
     }
     fn CreateEventTarget(&self, id: u64) -> Rc<EventTarget> {
         WindowAreaStore::CreateEventTarget(self, id)
@@ -208,8 +188,8 @@ fn IllegalInvocation() -> HostResult {
     HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation")
 }
 
-fn Native<T: Any>(store: &impl WindowAreaStore, id: u64) -> Option<Rc<T>> {
-    let object: Rc<dyn Any> = WindowAreaStore::ScriptObject(store, id)?;
+fn Native<T: Any>(store: &impl NativeObjectStore<Native = dyn ScriptNativeObject>, id: u64) -> Option<Rc<T>> {
+    let object: Rc<dyn Any> = NativeObjectStore::ScriptObject(store, id)?;
     object.downcast().ok()
 }
 
@@ -220,14 +200,14 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     /// LocalDOMWindow::history: install the Window's History; its wrapper
     /// is rooted for the context's lifetime.
     fn InstallHistory(&self, history: Rc<History>) {
-        let id = WindowAreaStore::EnsureObject(self, history.clone());
+        let id = NativeObjectStore::EnsureObject(self, history.clone());
         self.WindowState().history.Install(history.clone());
         self.Publish(vec![C::Root {
             id,
             reason: WINDOW_OWNED_ROOT,
             rooted: true,
         }]);
-        WindowAreaStore::Trace(self, history);
+        NativeObjectStore::Trace(self, history);
     }
 
     /// The History bound to wrapper `receiver` of this Window's store.
@@ -261,7 +241,7 @@ pub trait WindowMembers: WindowAreaStore + Sized {
                 args,
             );
         });
-        WindowAreaStore::Trace(self, history);
+        NativeObjectStore::Trace(self, history);
         result
             .filter(|result| result.handled)
             .unwrap_or_else(IllegalInvocation)
@@ -301,10 +281,10 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         }
         let timeline = self.WindowState().performance.clone();
         if !timeline.HasEventTarget() {
-            let id = WindowAreaStore::Allocate(self);
+            let id = NativeObjectStore::Allocate(self);
             let target = WindowAreaStore::CreateEventTarget(self, id);
             timeline.BindEventTarget(target);
-            WindowAreaStore::StoreAt(self, id, timeline.clone());
+            NativeObjectStore::StoreAt(self, id, timeline.clone());
             // DOMWindowPerformance::performance_ is traced by the Window:
             // the wrapper is a root for the context's lifetime.
             self.Publish(vec![C::Root {
@@ -330,7 +310,7 @@ pub trait WindowMembers: WindowAreaStore + Sized {
             .filter_map(|entry| {
                 let entry = entry.clone() as Rc<dyn ScriptNativeObject>;
                 let id = if retained {
-                    WindowAreaStore::EnsureObject(self, entry)
+                    NativeObjectStore::EnsureObject(self, entry)
                 } else {
                     self.WrapperId(entry.ScriptIdentity())?
                 };
@@ -395,7 +375,7 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     fn RetainStoreObjects(&self, value: HostValue) -> HostValue {
         match value {
             HostValue::Object(object)
-                if WindowAreaStore::ScriptObject(self, object.id).is_some() =>
+                if NativeObjectStore::ScriptObject(self, object.id).is_some() =>
             {
                 self.NativeValue(object.id)
             }
@@ -560,7 +540,7 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         } else {
             state.storage.session.clone()
         };
-        let id = WindowAreaStore::EnsureObject(self, area);
+        let id = NativeObjectStore::EnsureObject(self, area);
         if state.storage_wrappers.borrow().contains(&id) {
             return HostResult {
                 value: self.NativeValue(id),
@@ -807,3 +787,248 @@ pub trait WindowMembers: WindowAreaStore + Sized {
 }
 
 impl<S: WindowAreaStore> WindowMembers for S {}
+
+// ---- Routing of the generated members on the store's wrappers ----
+//
+// Each `Prepare*Member` recognises a generated getter, setter, operation,
+// constructor or static member (`GeneratedCall`) of its interface on a
+// wrapper of the Window's store and prepares it as a continuation, run once
+// the bindings borrow is released. `local` resolves a receiver to its
+// wrapper id in the store's namespace.
+
+/// The generated MediaQueryList members (media / matches getters,
+/// addListener / removeListener) on a MediaQueryList wrapper, with the
+/// script invocation (the deprecated listener operations call
+/// EventTarget's).
+pub fn PrepareMediaQueryListMember<S: WindowMembers>(
+    store: &Rc<S>,
+    call: &HostCall<'_>,
+    local: &dyn Fn(&HostValue) -> Option<u64>,
+) -> Option<HostContinuation> {
+    let list = |value: &HostValue| -> Option<u64> {
+        let id = local(value)?;
+        store.MediaQueryListOf(id).map(|_| id)
+    };
+    let (receiver, operation, member, arguments): (u64, IDLOperation, &str, &[HostValue]) =
+        match GeneratedCall::Read(call)? {
+            GeneratedCall::Getter {
+                receiver,
+                interface,
+                member,
+            } if interface == "MediaQueryList" => (list(receiver)?, IDLOperation::Get, member, &[]),
+            GeneratedCall::Operation {
+                receiver,
+                member,
+                arguments,
+            } if matches!(member, "addListener" | "removeListener") => {
+                (list(receiver)?, IDLOperation::Call, member, arguments)
+            }
+            _ => return None,
+        };
+    let owner = store.clone();
+    let member = member.to_owned();
+    let arguments = arguments.to_vec();
+    Some(Box::new(move |runtime| {
+        owner.DispatchMediaQueryListGenerated(receiver, operation, &member, &arguments, runtime)
+    }))
+}
+
+/// The generated Storage members (length, key, getItem, setItem,
+/// removeItem, clear) on a Storage wrapper.
+pub fn PrepareStorageMember<S: WindowMembers>(
+    store: &Rc<S>,
+    call: &HostCall<'_>,
+    local: &dyn Fn(&HostValue) -> Option<u64>,
+) -> Option<HostContinuation> {
+    let area = |value: &HostValue| -> Option<u64> {
+        let id = local(value)?;
+        store.StorageOf(id).map(|_| id)
+    };
+    let (receiver, operation, member, arguments): (u64, IDLOperation, &str, &[HostValue]) =
+        match GeneratedCall::Read(call)? {
+            GeneratedCall::Getter {
+                receiver,
+                interface,
+                member,
+            } if interface == "Storage" => (area(receiver)?, IDLOperation::Get, member, &[]),
+            GeneratedCall::Operation {
+                receiver,
+                member,
+                arguments,
+            } if matches!(member, "key" | "getItem" | "setItem" | "removeItem" | "clear") => {
+                (area(receiver)?, IDLOperation::Call, member, arguments)
+            }
+            _ => return None,
+        };
+    let owner = store.clone();
+    let member = member.to_owned();
+    let arguments = arguments.to_vec();
+    Some(Box::new(move |_| {
+        owner.DispatchStorageGenerated(receiver, operation, &member, &arguments)
+    }))
+}
+
+/// The generated IdleDeadline members (timeRemaining, didTimeout) on an
+/// IdleDeadline wrapper.
+pub fn PrepareIdleDeadlineMember<S: WindowMembers>(
+    store: &Rc<S>,
+    call: &HostCall<'_>,
+    local: &dyn Fn(&HostValue) -> Option<u64>,
+) -> Option<HostContinuation> {
+    use crate::scripted_idle_task_controller::{DispatchIdleDeadline, IdleDeadline};
+    let deadline =
+        |value: &HostValue| -> Option<Rc<IdleDeadline>> { Native(&**store, local(value)?) };
+    let (deadline, operation, member): (Rc<IdleDeadline>, IDLOperation, &str) =
+        match GeneratedCall::Read(call)? {
+            GeneratedCall::Getter {
+                receiver,
+                interface,
+                member,
+            } if interface == "IdleDeadline" => (deadline(receiver)?, IDLOperation::Get, member),
+            GeneratedCall::Operation {
+                receiver, member, ..
+            } if member == "timeRemaining" => (deadline(receiver)?, IDLOperation::Call, member),
+            _ => return None,
+        };
+    let member = member.to_owned();
+    Some(Box::new(move |_| {
+        DispatchIdleDeadline(&deadline, operation, &member, &[]).unwrap_or_else(IllegalInvocation)
+    }))
+}
+
+/// Whether wrapper `receiver` is an IdleDeadline of the store.
+pub fn IdleDeadlineImplements<S: WindowMembers>(store: &S, receiver: u64) -> bool {
+    Native::<crate::scripted_idle_task_controller::IdleDeadline>(store, receiver).is_some()
+}
+
+/// The generated Performance-family members (performance*.idl): getters,
+/// operations, the PerformanceMark / PerformanceObserver constructors and
+/// the static supportedEntryTypes on the store's Performance, entries,
+/// observers and entry lists, in the script invocation (User Timing details
+/// serialize and deserialize).
+pub fn PreparePerformanceMember<S: WindowMembers>(
+    store: &Rc<S>,
+    call: &HostCall<'_>,
+    local: &dyn Fn(&HostValue) -> Option<u64>,
+) -> Option<HostContinuation> {
+    use crate::performance::{
+        PerformanceImplements, PerformanceOperationInterface, PERFORMANCE_INTERFACES,
+    };
+    let object = |value: &HostValue| -> Option<(u64, Rc<dyn ScriptNativeObject>)> {
+        let id = local(value)?;
+        Some((id, NativeObjectStore::ScriptObject(&**store, id)?))
+    };
+    let known = |interface: &str| -> Option<&'static str> {
+        PERFORMANCE_INTERFACES.iter().copied().find(|name| *name == interface)
+    };
+    let (receiver, interface, operation, member, arguments): (
+        u64,
+        &'static str,
+        IDLOperation,
+        &str,
+        &[HostValue],
+    ) = match GeneratedCall::Read(call)? {
+        GeneratedCall::Getter {
+            receiver,
+            interface,
+            member,
+        } => {
+            let interface = known(interface)?;
+            let (id, object) = object(receiver)?;
+            if !PerformanceImplements(&object, interface) {
+                return None;
+            }
+            (id, interface, IDLOperation::Get, member, &[])
+        }
+        GeneratedCall::Construct {
+            interface,
+            arguments,
+        } => {
+            let interface = known(interface).filter(|interface| {
+                matches!(*interface, "PerformanceMark" | "PerformanceObserver")
+            })?;
+            (0, interface, IDLOperation::Construct, "constructor", arguments)
+        }
+        // A static attribute (PerformanceObserver.supportedEntryTypes).
+        GeneratedCall::Static {
+            interface,
+            member,
+            arguments,
+        } => (0, known(interface)?, IDLOperation::Get, member, arguments),
+        GeneratedCall::Operation {
+            receiver,
+            member,
+            arguments,
+        } if !member.starts_with("__") => {
+            let (id, object) = object(receiver)?;
+            let interface = PerformanceOperationInterface(&object, member)?;
+            (id, interface, IDLOperation::Call, member, arguments)
+        }
+        _ => return None,
+    };
+    let owner = store.clone();
+    let member = member.to_owned();
+    let arguments = arguments.to_vec();
+    Some(Box::new(move |runtime| {
+        owner.DispatchPerformanceGenerated(interface, receiver, operation, &member, &arguments, runtime)
+    }))
+}
+
+/// Whether wrapper `receiver` of the store implements the
+/// Performance-family `interface`.
+pub fn PerformanceObjectImplements<S: WindowMembers>(
+    store: &S,
+    receiver: u64,
+    interface: &str,
+) -> bool {
+    NativeObjectStore::ScriptObject(store, receiver)
+        .is_some_and(|object| crate::performance::PerformanceImplements(&object, interface))
+}
+
+/// The generated History members (history.idl) on the Window's History
+/// wrapper: getter, setter and operations, in the current script
+/// invocation (state deserialization, pushState serialization and the
+/// navigate event run script).
+pub fn PrepareHistoryMember<S: WindowMembers>(
+    store: &Rc<S>,
+    call: &HostCall<'_>,
+    local: &dyn Fn(&HostValue) -> Option<u64>,
+) -> Option<HostContinuation> {
+    let history = |value: &HostValue| -> Option<u64> {
+        let id = local(value)?;
+        store.HistoryOf(id).map(|_| id)
+    };
+    let (receiver, operation, member, arguments): (u64, IDLOperation, &str, &[HostValue]) =
+        match GeneratedCall::Read(call)? {
+            GeneratedCall::Getter {
+                receiver,
+                interface,
+                member,
+            } if interface == "History" => (history(receiver)?, IDLOperation::Get, member, &[]),
+            GeneratedCall::Setter {
+                receiver,
+                interface,
+                member,
+                value,
+            } if interface == "History" => (
+                history(receiver)?,
+                IDLOperation::Set,
+                member,
+                std::slice::from_ref(value),
+            ),
+            GeneratedCall::Operation {
+                receiver,
+                member,
+                arguments,
+            } if matches!(member, "go" | "back" | "forward" | "pushState" | "replaceState") => {
+                (history(receiver)?, IDLOperation::Call, member, arguments)
+            }
+            _ => return None,
+        };
+    let owner = store.clone();
+    let member = member.to_owned();
+    let arguments = arguments.to_vec();
+    Some(Box::new(move |runtime| {
+        owner.DispatchHistoryGenerated(receiver, operation, &member, &arguments, runtime)
+    }))
+}

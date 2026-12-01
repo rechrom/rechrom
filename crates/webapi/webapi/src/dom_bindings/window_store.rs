@@ -29,7 +29,6 @@ use std::{any::Any, collections::HashSet, rc::Weak};
 
 mod close_watcher;
 mod form_data;
-mod gpu;
 mod input_event_data_transfer;
 mod navigation;
 mod trusted_types;
@@ -39,6 +38,9 @@ pub(super) use webapi_window::window_members::{
     PerformanceTimelineTaskRunner, WindowMembers, STORAGE_NAMED_MEMBERS,
 };
 use webapi_window::window_members::{WindowAreaState, WindowAreaStore};
+// The Window's GPU (`webapi_webgpu::window_gpu`).
+pub(super) use webapi_webgpu::window_gpu::WindowGPU;
+use webapi_bindings::wrapper_store::NativeObjectStore;
 // The fetch area's Window members (`webapi_fetch::window_fetch`): fetch(),
 // the body interfaces, XMLHttpRequest and messaging.
 pub(super) use webapi_fetch::window_fetch::{
@@ -83,7 +85,7 @@ pub(super) struct WindowWrapperStore {
     // realm's JSON (`webapi_fetch::window_fetch`).
     fetch: WindowFetchState,
     // The Window's GPU, created on the first navigator.gpu read (`gpu`).
-    gpu: RefCell<Option<Rc<webapi_webgpu::GPU>>>,
+    gpu: webapi_webgpu::window_gpu::WindowGPUState,
     trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
     close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
 }
@@ -399,10 +401,6 @@ impl WindowWrapperStore {
     pub(super) fn NativeObject(&self, id: u64) -> Option<Rc<dyn Any>> {
         let object = self.objects.borrow().get(&id)?.clone();
         Some(object)
-    }
-    /// The native object of wrapper `id`.
-    pub(super) fn ScriptNativeObjectOf(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
-        self.objects.borrow().get(&id).cloned()
     }
     pub(super) fn SignalFromValue(&self, value: &HostValue) -> Option<Rc<AbortSignal>> {
         if let HostValue::Object(value) = value {
@@ -920,14 +918,9 @@ impl WindowFetchStore for WindowWrapperStore {
         }
     }
 }
-// The Window area's members (`webapi_window::window_members`).
-impl WindowAreaStore for WindowWrapperStore {
-    fn WindowState(&self) -> &WindowAreaState {
-        &self.window
-    }
-    fn WeakSelf(&self) -> Weak<Self> {
-        self.self_.clone()
-    }
+// The store as every area sees it (`webapi_bindings::wrapper_store`).
+impl NativeObjectStore for WindowWrapperStore {
+    type Native = dyn ScriptNativeObject;
     fn Allocate(&self) -> u64 {
         WindowWrapperStore::Allocate(self)
     }
@@ -958,6 +951,24 @@ impl WindowAreaStore for WindowWrapperStore {
     fn HasNamespace(&self) -> bool {
         self.namespace.borrow().Upgrade().is_some()
     }
+    fn Exception(&self, name: &str, message: &str) -> HostValue {
+        (self.exception)(name, message)
+    }
+}
+// The Window's GPU (`webapi_webgpu::window_gpu`).
+impl webapi_webgpu::window_gpu::GPUStore for WindowWrapperStore {
+    fn GPUState(&self) -> &webapi_webgpu::window_gpu::WindowGPUState {
+        &self.gpu
+    }
+}
+// The Window area's members (`webapi_window::window_members`).
+impl WindowAreaStore for WindowWrapperStore {
+    fn WindowState(&self) -> &WindowAreaState {
+        &self.window
+    }
+    fn WeakSelf(&self) -> Weak<Self> {
+        self.self_.clone()
+    }
     fn Clock(&self) -> Option<Rc<dyn EventClock>> {
         self.clock.clone()
     }
@@ -965,9 +976,6 @@ impl WindowAreaStore for WindowWrapperStore {
         event_listeners::CreateGenericTarget(self.document.clone(), self.graph.clone(), id)
             .EventTarget()
             .expect("a generic EventTarget")
-    }
-    fn Exception(&self, name: &str, message: &str) -> HostValue {
-        (self.exception)(name, message)
     }
     fn ScriptValues(&self) -> &dyn webapi_window::history::HistoryScriptValues {
         &ScriptValues

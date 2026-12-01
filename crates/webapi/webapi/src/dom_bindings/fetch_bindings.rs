@@ -13,51 +13,6 @@ use super::*;
 use webapi_fetch::bindings as fetch;
 
 impl DOMJavaScriptBindings {
-    /// The generated History members (`webapi_window` history.idl) on the
-    /// Window's History wrapper: getter (`__domAttributeGetter`), setter
-    /// (`__domAttributeSet`) and operations, prepared as a continuation in
-    /// the current script invocation (state deserialization, pushState
-    /// serialization and the navigate event run script).
-    pub(super) fn PrepareHistoryMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        use webapi_bindings::idl::IDLOperation;
-        if call.receiver != 0 || call.operation != HostOperation::kCall {
-            return None;
-        }
-        let store = &*self.window_store;
-        let history = |value: &HostValue| -> Option<HostObjectId> {
-            let id = self.LocalHostObject(value)?;
-            store.HistoryOf(id).map(|_| id)
-        };
-        let (receiver, operation, member, arguments): (HostObjectId, IDLOperation, &str, &[HostValue]) =
-            match (call.member, call.arguments) {
-                ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..])
-                    if interface == "History" =>
-                {
-                    (history(value)?, IDLOperation::Get, member, &[])
-                }
-                ("__domInvoke", [value, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), argument, ..])
-                    if kind == "__domAttributeSet" && interface == "History" =>
-                {
-                    (history(value)?, IDLOperation::Set, member, std::slice::from_ref(argument))
-                }
-                ("__domInvoke", [value, HostValue::String(member), rest @ ..])
-                    if !member.starts_with("__")
-                        && matches!(
-                            member.as_str(),
-                            "go" | "back" | "forward" | "pushState" | "replaceState"
-                        ) =>
-                {
-                    (history(value)?, IDLOperation::Call, member, rest)
-                }
-                _ => return None,
-            };
-        let owner = self.window_store.clone();
-        let member = member.to_owned();
-        let arguments = arguments.to_vec();
-        Some(Box::new(move |runtime| {
-            owner.DispatchHistoryGenerated(receiver, operation, &member, &arguments, runtime)
-        }))
-    }
 
     /// The generated CloseWatcher (webapi_html close_watcher.idl): its
     /// constructor (`__idlConstruct`) and operations on a CloseWatcher
