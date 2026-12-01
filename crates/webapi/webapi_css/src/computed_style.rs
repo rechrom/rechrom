@@ -11,6 +11,7 @@ use std::cell::RefCell;
 use dom::DOM;
 use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostResult, HostValue};
 use webapi_bindings::host_result::value as host_value;
+use webapi_bindings::named_properties::{NAMED_QUERY, NAMED_SETTER};
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 use webapi_bindings::idl_conversion::dom_number_string;
 
@@ -489,8 +490,8 @@ pub fn ComputedStyleNamedProperty(
         return unhandled();
     };
     match member {
-        "__cssStyleNamedQuery" => host_value(HostValue::Boolean(true)),
-        "__cssStyleNamedSet" => HostResult {
+        NAMED_QUERY => host_value(HostValue::Boolean(true)),
+        NAMED_SETTER => HostResult {
             thrown: Some(exception(
                 "NoModificationAllowedError",
                 &format!(

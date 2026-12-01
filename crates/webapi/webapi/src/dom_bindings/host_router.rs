@@ -408,30 +408,14 @@ impl DOMJavaScriptBindings {
         member: &str,
         arguments: &[HostValue],
     ) -> HostResult {
-        // V8CSSStyleDeclaration's named/indexed property callbacks are bound
-        // straight to their CSSStyleDeclaration implementation
-        // (css_style_declaration.cc:173-243 AnonymousNamedGetter/Setter); no
-        // other host operation can claim these members, so they bypass the
-        // generic operation lookup below.
-        // V8Storage's named property callbacks (storage_area.cc:129-175).
-        if window_store::STORAGE_NAMED_MEMBERS.contains(&member) {
-            return self
-                .window_store
-                .StorageNamedProperty(receiver, member, arguments);
+        // A named property interceptor's callback (the generated named
+        // property handler of the holder's interface,
+        // `webapi_bindings::named_properties`): no other host operation can
+        // claim these members, so they bypass the operation lookup below.
+        if let Some(callback) = NamedPropertyCallback::FromMember(member) {
+            return self.CallNamedProperty(receiver, callback, member, arguments);
         }
-        // V8DOMStringMap's named property callbacks
-        // (dataset_dom_string_map.cc:153-203).
-        if dataset::DATASET_NAMED_MEMBERS.contains(&member) {
-            return self.CallDataset(receiver, member, arguments);
-        }
-        if matches!(
-            member,
-            "__cssStyleNamedGet"
-                | "__cssStyleNamedSet"
-                | "__cssStyleNamedQuery"
-                | "__cssStyleLength"
-                | "__cssStyleItem"
-        ) {
+        if matches!(member, "__cssStyleLength" | "__cssStyleItem") {
             return self.CallCSSStyleDeclaration(receiver, member, arguments);
         }
         // Operations of the generated CSS interfaces (`css_wrappers`).
@@ -1040,7 +1024,9 @@ impl DOMJavaScriptBindings {
         // special operations below: go straight to its receiver check and
         // mutation scope.
         let named_style_write =
-            call.operation == HostOperation::kCall && member == "__cssStyleNamedSet";
+            call.operation == HostOperation::kCall
+                && member == NAMED_SETTER
+                && self.css_wrappers.borrow().Key(id).is_some();
         'operations: {
         if named_style_write {
             break 'operations;
@@ -1436,6 +1422,30 @@ impl DOMJavaScriptBindings {
 }
 
 impl DOMJavaScriptBindings {
+    /// One named property callback on `holder`, answered by the area of
+    /// the holder's interface: Storage (V8Storage, storage_area.cc:129-183,
+    /// the Window area), CSSStyleDeclaration (V8CSSStyleDeclaration,
+    /// css_style_declaration.cc:173-243, the CSS area), else DOMStringMap
+    /// (V8DOMStringMap, dataset_dom_string_map.cc:153-203, the DOM area,
+    /// which rejects any other holder).
+    fn CallNamedProperty(
+        &mut self,
+        holder: HostObjectId,
+        callback: NamedPropertyCallback,
+        member: &str,
+        arguments: &[HostValue],
+    ) -> HostResult {
+        if self.StorageImplements(holder) {
+            return self
+                .window_store
+                .StorageNamedProperty(holder, callback, arguments);
+        }
+        if self.css_wrappers.borrow().Key(holder).is_some() {
+            return self.CallCSSStyleDeclaration(holder, member, arguments);
+        }
+        self.CallDataset(holder, callback, arguments)
+    }
+
     /// The host members answered with the realm's doors: the animation
     /// script's sample and a bound Event's methods
     /// (`webapi_events::realm_events`).

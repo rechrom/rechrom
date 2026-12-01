@@ -119,19 +119,17 @@ impl CSSArea<'_> {
         if !self.wrappers.borrow_mut().MarkInterceptorCreated(declaration) {
             return Box::new(move |_| value(HostValue::Object(HostObjectRef { id: declaration })));
         }
-        let binding = javascript::javascript_runtime::HostNamedPropertiesBinding {
-            wrapper: true,
-            holder: HostValue::Object(HostObjectRef { id: declaration }),
-            prototype: prototype.map_or_else(HostValue::default, HostValue::JavaScriptValue),
-            getter: "__cssStyleNamedGet".into(),
-            setter: "__cssStyleNamedSet".into(),
-            query: "__cssStyleNamedQuery".into(),
-            setter_conversion: javascript::javascript_runtime::HostNamedSetterConversion::LegacyNullToEmptyString,
-            // The CSS area answers no deleter and enumerates no property
-            // names yet.
-            deleter: String::new(),
-            enumerator: String::new(),
-        };
+        // css_style_declaration.idl's named getter / setter (the generated
+        // registry entry; its deleter stays commented out) with the
+        // setter's [LegacyNullToEmptyString] conversion. The CSS area
+        // enumerates no property names yet.
+        let binding = webapi_bindings::named_properties::NamedPropertiesBinding(
+            &crate::idl::CSSStyleDeclaration_INTERFACE,
+            HostValue::Object(HostObjectRef { id: declaration }),
+            prototype.map_or_else(HostValue::default, HostValue::JavaScriptValue),
+            javascript::javascript_runtime::HostNamedSetterConversion::LegacyNullToEmptyString,
+            false,
+        );
         Box::new(move |runtime| runtime.CreateNamedPropertiesObject(&binding))
     }
 

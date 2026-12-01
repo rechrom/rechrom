@@ -15,6 +15,7 @@ use javascript::javascript_runtime::{
 };
 use webapi_bindings::idl::{IDLInterfaceEntry, IDLOperation, IDLRegistry};
 use webapi_bindings::idl_conversion::dom_string_argument;
+use webapi_bindings::named_properties::{NamedPropertyCallback, NAMED_DELETER, NAMED_SETTER};
 
 mod attributes;
 mod css_wrappers;
