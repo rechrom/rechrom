@@ -63,7 +63,7 @@ fn main() {
             // CustomElementRegistry (webapi_html).
             host: &[
                 "fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection",
-                "getComputedStyle", "history", "navigation", "customElements",
+                "getComputedStyle", "history", "navigation", "customElements", "trustedTypes",
             ],
         },
         Binding {
@@ -137,6 +137,22 @@ fn main() {
                 "timeOrigin", "getEntries", "getEntriesByType", "getEntriesByName",
                 "clearResourceTimings", "setResourceTimingBufferSize", "mark", "clearMarks",
                 "measure", "clearMeasures", "toJSON",
+            ],
+            // timing ([SameObject]): the Window-owned PerformanceTiming
+            // object (the facade's realm global host answers it).
+            host: &["timing"],
+        },
+        // performance_timing.idl: the Window-owned PERFORMANCE_TIMING
+        // object (`bindings::PerformanceTimingBinding`).
+        Binding {
+            interface: "PerformanceTiming",
+            native: &[
+                "navigationStart", "unloadEventStart", "unloadEventEnd", "redirectStart",
+                "redirectEnd", "fetchStart", "domainLookupStart", "domainLookupEnd",
+                "connectStart", "connectEnd", "secureConnectionStart", "requestStart",
+                "responseStart", "responseEnd", "domLoading", "domInteractive",
+                "domContentLoadedEventStart", "domContentLoadedEventEnd", "domComplete",
+                "loadEventStart", "loadEventEnd", "toJSON",
             ],
             host: &[],
         },

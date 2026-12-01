@@ -4,10 +4,13 @@
 //! and ready states stay NETWORK_EMPTY / HAVE_NOTHING, its duration NaN and
 //! canPlayType answers "" for every type (no supported MIME type; the
 //! site's own fallback runs). videoWidth / videoHeight read the frame the
-//! DOM owner retains for the element. play / pause / paused are still
-//! bootstrap script.
+//! DOM owner retains for the element. Without a resource the element stays
+//! paused: play() rejects with Blink's NotSupportedError (the
+//! MEDIA_ERR_SRC_NOT_SUPPORTED branch of HTMLMediaElement::Play) and pause()
+//! changes nothing.
 
-use webapi_bindings::idl::{DOMString, IDLResult};
+use javascript::javascript_runtime::HostValue;
+use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 
 use crate::bindings::HTMLElementBinding;
 use crate::idl::{HTMLMediaElementImpl, HTMLVideoElementImpl};
@@ -50,6 +53,25 @@ impl HTMLMediaElementImpl for HTMLElementBinding<'_> {
     }
     fn ended(&self) -> IDLResult<bool> {
         Ok(false)
+    }
+    // HTMLMediaElement::paused (html_media_element.cc:2915-2917): an
+    // element that never plays stays paused.
+    fn paused(&self) -> IDLResult<bool> {
+        Ok(true)
+    }
+    // HTMLMediaElement::playForBindings / Play (html_media_element.cc:
+    // 3139-3200): resource selection found no supported source, so the
+    // promise is rejected with NotSupportedError (GetPlayErrorMessage).
+    fn playForBindings(&mut self) -> IDLResult<HostValue> {
+        Err(IDLException::DOM(
+            "NotSupportedError",
+            "The element has no supported sources.",
+        ))
+    }
+    // HTMLMediaElement::pause (html_media_element.cc:3256-3260): already
+    // paused, so PauseInternal fires no event.
+    fn pause(&mut self) -> IDLResult<()> {
+        Ok(())
     }
 }
 

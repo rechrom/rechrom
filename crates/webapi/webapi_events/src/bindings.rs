@@ -136,6 +136,46 @@ pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
     }
 }
 
+/// Document::createEvent (document.cc:6725-6747): the event of the
+/// EventFactory interface `event_type` names (ASCII case-insensitively,
+/// the DOM Standard's legacy names), uninitialized and untrusted; an
+/// interface this realm cannot create natively answers its Event base. A
+/// name no factory knows (and TouchEvent, whose feature detection is off)
+/// throws NotSupportedError.
+pub fn CreateEventForDocument<H: EventBindingHost + ?Sized>(
+    host: &mut H,
+    event_type: &str,
+) -> HostResult {
+    let interface = match event_type.to_ascii_lowercase().as_str() {
+        "event" | "events" | "htmlevents" | "svgevents" | "beforeunloadevent"
+        | "compositionevent" | "devicemotionevent" | "deviceorientationevent" | "dragevent"
+        | "focusevent" | "hashchangeevent" | "keyboardevent" | "messageevent"
+        | "storageevent" | "textevent" => "Uninitialized",
+        "customevent" => "CustomEvent",
+        "uievent" | "uievents" => "UIEvent",
+        "mouseevent" | "mouseevents" => "MouseEvent",
+        _ => {
+            return webapi_bindings::dom_exception::DOMExceptionRecord(
+                "NotSupportedError",
+                &format!("The provided event type ('{event_type}') is invalid."),
+            )
+        }
+    };
+    let created = crate::script_event::CreateScriptEvent(
+        host,
+        &[
+            HostValue::String(if interface == "CustomEvent" { "Uninitialized".into() } else { interface.into() }),
+            HostValue::String(String::new()),
+        ],
+    );
+    if interface == "CustomEvent" {
+        if let HostValue::Object(event) = &created.value {
+            host.SetCustomEventDetail(event.id, HostValue::Null(Default::default()));
+        }
+    }
+    created
+}
+
 /// Dispatch `member` of the generated interface `interface` on wrapper
 /// `receiver` (0 for a constructor), which implements it. `None` when the
 /// interface binds no such member for `operation`; an

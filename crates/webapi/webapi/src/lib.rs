@@ -7,9 +7,7 @@ pub mod window_bindings;
 // The bootstrap WebIDL sources live in the bindings runtime package
 // (`webapi_bindings::bootstrap`); their public paths stay here for Page, the
 // loader and tests.
-pub use webapi_bindings::bootstrap::{
-    WindowBootstrapSource, ANIMATION_WEBIDL_SOURCE, DOM_WEBIDL_SOURCE, WINDOW_WEBIDL_SOURCE,
-};
+pub use webapi_bindings::bootstrap::{WindowBootstrapSource, ANIMATION_WEBIDL_SOURCE};
 
 /// The realm's DOM bootstrap: the hand-written WebIDL script with the
 /// generated interface installation of the areas on generated bindings

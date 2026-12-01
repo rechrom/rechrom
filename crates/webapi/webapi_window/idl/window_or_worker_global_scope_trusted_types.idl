@@ -1,0 +1,14 @@
+// Copyright 2025 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// https://www.w3.org/TR/trusted-types/#extensions-to-the-windoworworkerglobalscope-interface
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/trustedtypes/window_or_worker_global_scope_trusted_types.idl at
+// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. [ImplementedAs=GlobalTrustedTypes]
+// dropped; trustedTypes is a host member of the generated Window (the
+// fetch area's TrustedTypePolicyFactory).
+partial interface mixin WindowOrWorkerGlobalScope {
+  [CallWith=ScriptState] readonly attribute TrustedTypePolicyFactory trustedTypes;
+};

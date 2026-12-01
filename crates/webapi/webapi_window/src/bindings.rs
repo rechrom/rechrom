@@ -22,13 +22,15 @@ use crate::location::{Location, LocationBinding};
 use interaction::default::core::frame::history::History;
 use interaction::dispatch::bindings::script_invocation::ScriptInvocation;
 use crate::navigator::{EmptyPluginArray, NavigatorBinding, ScreenBinding};
-use crate::window_objects::{CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, PLUGINS, SCREEN};
+use crate::window_objects::{
+    CRYPTO, LOCATION, MIME_TYPES, NAVIGATOR, PERFORMANCE_TIMING, PLUGINS, SCREEN,
+};
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
 /// The Window-owned objects that are receivers of generated interfaces.
-pub const GENERATED_RECEIVERS: [HostObjectId; 6] =
-    [LOCATION, NAVIGATOR, SCREEN, PLUGINS, MIME_TYPES, CRYPTO];
+pub const GENERATED_RECEIVERS: [HostObjectId; 7] =
+    [LOCATION, NAVIGATOR, SCREEN, PLUGINS, MIME_TYPES, CRYPTO, PERFORMANCE_TIMING];
 
 /// The interface of Window-owned object `receiver` (its prototype's).
 pub fn InterfaceOf(receiver: HostObjectId) -> Option<&'static str> {
@@ -39,6 +41,7 @@ pub fn InterfaceOf(receiver: HostObjectId) -> Option<&'static str> {
         PLUGINS => "PluginArray",
         MIME_TYPES => "MimeTypeArray",
         CRYPTO => "Crypto",
+        PERFORMANCE_TIMING => "PerformanceTiming",
         _ => return None,
     })
 }
@@ -57,6 +60,9 @@ pub struct WindowObjects<'a> {
     /// The injected viewport size, which is the screen's.
     pub screen_width: f64,
     pub screen_height: f64,
+    /// The Window's time origin in milliseconds since the epoch
+    /// (Performance's), which PerformanceTiming's attributes read.
+    pub time_origin: f64,
 }
 
 /// One generated member's answer: its result, and the navigation
@@ -132,9 +138,55 @@ pub fn Dispatch(
             member,
             arguments,
         )),
+        PERFORMANCE_TIMING => done(idl::DispatchPerformanceTiming(
+            &mut PerformanceTimingBinding {
+                time_origin: objects.time_origin,
+            },
+            operation,
+            member,
+            arguments,
+        )),
         _ => None,
     }
 }
+
+/// Performance.timing (performance_timing.idl; Blink
+/// core/timing/performance_timing.cc at 6c1d401f): the Window records no
+/// navigation timing, so every timestamp reads the time origin
+/// (navigationStart, performance_timing.cc:45-51), as the Performance
+/// timeline's named-attribute reads do (`window_members`
+/// WindowTimingAttributes).
+struct PerformanceTimingBinding {
+    time_origin: f64,
+}
+
+impl PerformanceTimingBinding {
+    fn Time(&self) -> webapi_bindings::idl::IDLResult<u64> {
+        Ok(self.time_origin.max(0.0) as u64)
+    }
+}
+
+macro_rules! performance_timing_attributes {
+    ($($name:ident),*) => {
+        impl crate::idl::PerformanceTimingImpl for PerformanceTimingBinding {
+            $(fn $name(&self) -> webapi_bindings::idl::IDLResult<u64> { self.Time() })*
+            /// PerformanceTiming::toJSONForBinding (performance_timing.cc:
+            /// 330-338): every attribute.
+            fn toJSONForBinding(&mut self) -> webapi_bindings::idl::IDLResult<HostValue> {
+                Ok(HostValue::Record(vec![
+                    $((stringify!($name).into(), HostValue::Number(self.Time()? as f64))),*
+                ]))
+            }
+        }
+    };
+}
+performance_timing_attributes!(
+    navigationStart, unloadEventStart, unloadEventEnd, redirectStart, redirectEnd, fetchStart,
+    domainLookupStart, domainLookupEnd, connectStart, connectEnd, secureConnectionStart,
+    requestStart, responseStart, responseEnd, domLoading, domInteractive,
+    domContentLoadedEventStart, domContentLoadedEventEnd, domComplete, loadEventStart,
+    loadEventEnd
+);
 
 /// The realm global's generated Window members (window.idl is [Global]:
 /// window_or_worker_global_scope_timers.idl, universal_global_scope.idl's

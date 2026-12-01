@@ -1526,6 +1526,25 @@ impl Context {
         self.call(freeze, Value::Undefined, &[Value::Object(object.clone())])?;
         Ok(())
     }
+    /// Whether `object`'s [[Prototype]] is still the realm's
+    /// %Object.prototype% a new wrapper starts with (no interface or author
+    /// prototype has been set).
+    pub fn has_default_prototype(&self, object: &JsObject) -> bool {
+        unsafe {
+            let ordinary = JS_NewObject(self.owner.ctx);
+            if JS_IsException(ordinary) != 0 {
+                return false;
+            }
+            let default = JS_GetPrototype(self.owner.ctx, ordinary);
+            let current = JS_GetPrototype(self.owner.ctx, object.0.raw);
+            let same = JS_VALUE_GET_PTR(default) == JS_VALUE_GET_PTR(current)
+                && JS_VALUE_GET_TAG(default) == JS_VALUE_GET_TAG(current);
+            JS_FreeValue(self.owner.ctx, default);
+            JS_FreeValue(self.owner.ctx, current);
+            JS_FreeValue(self.owner.ctx, ordinary);
+            same
+        }
+    }
     /// ECMAScript IsConstructor: no author code runs.
     pub fn is_constructor(&self, value: &Value) -> bool {
         if value.owned().is_some_and(|v| v.owner.rt != self.owner.rt) {

@@ -143,6 +143,12 @@ fn main() {
                 // document_fullscreen.idl (Promise<undefined>; see
                 // Element.requestFullscreen).
                 "exitFullscreen",
+                // Document::createEvent: the events area's EventFactory
+                // (webapi_events::bindings::CreateEventForDocument).
+                "createEvent",
+                // Document::execCommand: the Page's editor command door
+                // after the value's Trusted Types check.
+                "execCommand",
             ],
         },
         // NodeList and HTMLCollection (node_list.idl, html_collection.idl):
@@ -166,7 +172,7 @@ fn main() {
         Binding {
             interface: "SVGElement",
             native: &[],
-            host: &["focus", "blur", "style"],
+            host: &["focus", "blur", "style", "dataset"],
         },
         Binding {
             interface: "SVGGraphicsElement",
@@ -188,7 +194,15 @@ fn main() {
         Binding {
             interface: "MathMLElement",
             native: &[],
-            host: &["focus", "blur", "style"],
+            host: &["focus", "blur", "style", "dataset"],
+        },
+        // dom_string_map.idl: the interface object and prototype of the
+        // datasets; their named properties are the facade's interceptor
+        // callbacks over `dataset` (DatasetDOMStringMap).
+        Binding {
+            interface: "DOMStringMap",
+            native: &[],
+            host: &[],
         },
         Binding {
             interface: "AbstractRange",

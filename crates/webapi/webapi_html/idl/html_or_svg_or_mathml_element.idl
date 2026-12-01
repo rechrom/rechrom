@@ -9,6 +9,7 @@
 
 // https://html.spec.whatwg.org/C/#htmlorsvgelement
 interface mixin HTMLOrSVGOrMathMLElement {
+  [SameObject, PerWorldBindings] readonly attribute DOMStringMap dataset;
   [CEReactions] attribute DOMString nonce;
   [CEReactions, Reflect] attribute boolean autofocus;
   [CEReactions] attribute long tabIndex;

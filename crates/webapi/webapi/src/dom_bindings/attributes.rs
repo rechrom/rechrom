@@ -116,6 +116,13 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn ImplementsDOMInterface(&self, receiver: HostObjectId, interface: &str) -> bool {
+        // A NavigateEvent of the Window store implements Event
+        // (navigate_event.idl: `interface NavigateEvent : Event`).
+        if interface == "Event"
+            && self.native_record_classes.borrow().get(&receiver) == Some(&"NavigateEvent")
+        {
+            return true;
+        }
         // The generated DOMException (webapi_dom dom_exception.idl): a
         // native DOMException record.
         if interface == "DOMException" {

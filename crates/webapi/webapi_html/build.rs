@@ -99,7 +99,7 @@ fn main() {
             ],
             host: &[
                 "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "focus", "blur",
-                "style", "attachInternals",
+                "style", "attachInternals", "dataset",
             ],
         },
         Binding {
@@ -265,7 +265,7 @@ fn main() {
             native: &[
                 "src", "currentSrc", "crossOrigin", "networkState", "load", "canPlayType",
                 "readyState", "seeking", "duration", "ended", "autoplay", "loop", "controls",
-                "defaultMuted",
+                "defaultMuted", "paused", "play", "pause",
             ],
             host: &[],
         },

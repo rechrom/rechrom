@@ -32,6 +32,7 @@ mod script_event;
 mod range_selection;
 mod services;
 mod validity_states;
+mod dataset;
 mod fullscreen;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
@@ -173,6 +174,11 @@ pub struct DOMJavaScriptBindings {
     token_lists: RefCell<HashMap<(HostObjectId, &'static str), Rc<webapi_dom::dom_token_list::DOMTokenListNative>>>,
     /// Each control's ValidityState (`webapi_html::validity_state`).
     validity_states: webapi_html::validity_state::ValidityStates,
+    /// Each element's DOMStringMap ([SameObject] dataset;
+    /// `webapi_dom::dataset`) and the ids whose named-property wrapper
+    /// exists.
+    datasets: RefCell<HashMap<HostObjectId, Rc<webapi_dom::dataset::DatasetDOMStringMap>>>,
+    dataset_wrappers: RefCell<std::collections::HashSet<HostObjectId>>,
     // Each custom element's ElementInternals and CustomStateSet
     // (`element_internals`).
     element_internals: webapi_html::element_internals::ElementInternalsObjects,
@@ -468,6 +474,8 @@ impl DOMJavaScriptBindings {
             native_record_classes,
             token_lists: Default::default(),
             validity_states: Default::default(),
+            datasets: Default::default(),
+            dataset_wrappers: Default::default(),
             element_internals: Default::default(),
             dom_implementations: Default::default(),
             selection_object: Rc::new(dom_objects::SelectionOwner),
@@ -1246,6 +1254,11 @@ impl DOMJavaScriptBindings {
             return self
                 .window_store
                 .StorageNamedProperty(receiver, member, arguments);
+        }
+        // V8DOMStringMap's named property callbacks
+        // (dataset_dom_string_map.cc:153-203).
+        if dataset::DATASET_NAMED_MEMBERS.contains(&member) {
+            return self.CallDataset(receiver, member, arguments);
         }
         if matches!(
             member,
@@ -2083,6 +2096,16 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 if interface == "Window" && member == "customElements" {
                     return Some(self.PrepareCustomElementsGetter());
                 }
+                // WindowOrWorkerGlobalScope::trustedTypes
+                // (window_or_worker_global_scope_trusted_types.idl): the
+                // Window's TrustedTypePolicyFactory (the fetch area's).
+                if interface == "Window" && member == "trustedTypes" {
+                    let document = {
+                        let owner = self.document.borrow();
+                        owner.GetDocument().Node(owner.GetDocument().Root()).Id()
+                    };
+                    return self.native_store.Prepare(document, "__trustedTypesFactory", &[]);
+                }
                 if interface == "Window" && matches!(member.as_str(), "localStorage" | "sessionStorage") {
                     let owner = self.window_store.clone();
                     let local = member == "localStorage";
@@ -2105,6 +2128,16 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                         return Some(Box::new(|_| Self::type_error("Illegal invocation")));
                     }
                     return Some(self.PrepareStyleDeclaration(CSSWrapperKey::InlineStyle(*element)));
+                }
+                // HTMLOrSVGOrMathMLElement::dataset: the element's
+                // DOMStringMap (`dataset`).
+                if member == "dataset"
+                    && matches!(interface.as_str(), "HTMLElement" | "SVGElement" | "MathMLElement")
+                {
+                    if !self.ImplementsDOMInterface(*element, interface) {
+                        return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                    }
+                    return Some(self.PrepareDataset(*element));
                 }
             }
         }
@@ -2156,6 +2189,30 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         // Trusted Types) run with the script invocation.
         if let Some(continuation) = self.PrepareFetchMember(call) {
             return Some(continuation);
+        }
+        // The generated Event attributes of a NavigateEvent read its native
+        // event's base (the fetch area's `__navigationEventBase`).
+        if let Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
+            receiver,
+            interface: "Event",
+            member,
+        }) = webapi_bindings::wrapper_store::GeneratedCall::Read(call)
+        {
+            if matches!(
+                member,
+                "type" | "bubbles" | "cancelable" | "composed" | "isTrusted" | "defaultPrevented"
+                    | "timeStamp"
+            ) {
+                if let Some(id) = self.LocalHostObject(receiver) {
+                    if self.native_record_classes.borrow().get(&id) == Some(&"NavigateEvent") {
+                        return self.native_store.Prepare(
+                            id,
+                            "__navigationEventBase",
+                            &[HostValue::String(member.into())],
+                        );
+                    }
+                }
+            }
         }
         // The generated DataTransfer family (webapi_events data_transfer),
         // DataTransfer.setDragImage over the Page's doors.
@@ -2551,6 +2608,8 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     | "replaceData"
                     | "setStyle"
                     | "__cssStyleNamedSet"
+                    | "__datasetSet"
+                    | "__datasetDelete"
                     | "setAttribute"
                     | "setAttributeNS"
                     | "removeAttribute"

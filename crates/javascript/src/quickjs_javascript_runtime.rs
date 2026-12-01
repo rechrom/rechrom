@@ -1149,6 +1149,15 @@ fn install_prototype(
     let Some((target, false)) = entry else {
         return Ok(());
     };
+    // A wrapper whose prototype script already set (HTMLConstructor's
+    // [[SetPrototypeOf]] to the custom element's prototype) keeps it; only
+    // a wrapper still on %Object.prototype% takes its interface prototype.
+    if !ctx.has_default_prototype(&target) {
+        if let Some(w) = state.borrow_mut().wrappers.get_mut(&id) {
+            w.prototype_installed = true;
+        }
+        return Ok(());
+    }
     let host = host_namespaces::ObjectHost(state, id);
     let answer = host.borrow_mut().PrototypeFor(id);
     if answer.handled && answer.exception.is_none() {
@@ -3168,6 +3177,13 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                 _ => return Err(self.context.type_error("Object prototype may only be an Object or null")),
             };
             self.context.set_prototype_of(&object, prototype)?;
+            // A host wrapper keeps the prototype set here (HTMLConstructor's
+            // [[SetPrototypeOf]]): the host's PrototypeFor never replaces it.
+            if let Some((origin, id)) = host_namespaces::WrapperOrigin(self.state, &object) {
+                if let Some(wrapper) = origin.borrow_mut().wrappers.get_mut(&id) {
+                    wrapper.prototype_installed = true;
+                }
+            }
             Ok(Value::Object(object))
         })();
         script_result(result)

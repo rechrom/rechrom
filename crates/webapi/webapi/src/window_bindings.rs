@@ -115,7 +115,7 @@ pub type IdleDeadlineWrapper = Rc<dyn Fn(IdleDeadline) -> HostValue>;
 // package (`webapi_bindings`).
 use webapi_bindings::arguments::{milliseconds, text_arg};
 use webapi_bindings::host_result::{
-    method, number, object, string, type_error as error, unhandled, value,
+    method, object, string, type_error as error, unhandled, value,
 };
 
 impl WindowJavaScriptBindings {
@@ -495,6 +495,7 @@ impl WindowJavaScriptBindings {
             user_agent: &self.user_agent,
             screen_width: self.viewport.width,
             screen_height: self.viewport.height,
+            time_origin: self.performance_timing.TimeOrigin(),
         };
         Some(
             generated::Dispatch(&objects, receiver, operation, member, rest).unwrap_or_else(|| {
@@ -795,18 +796,13 @@ impl WindowJavaScriptBindings {
         let receiver = call.receiver;
         let name = call.member;
         let args = call.arguments;
-        // Performance.timing (performance.idl `[SameObject] readonly
-        // attribute PerformanceTiming timing`): the Window bootstrap's
-        // accessor reads the Window-owned PERFORMANCE_TIMING object through
-        // this global method (its result belongs to the global namespace,
-        // which a member of the Window store's Performance cannot name).
-        if receiver == 0 && name == "__performanceTiming" {
-            if call.operation == HostOperation::kGet {
-                return method(0, name);
-            }
-            if call.operation == HostOperation::kCall {
-                return object(PERFORMANCE_TIMING);
-            }
+        // The Window-owned PERFORMANCE_TIMING object (the generated
+        // PerformanceTiming), read once as a realm global when the realm
+        // is created so its wrapper is the global namespace's;
+        // Performance.timing (a host member of the generated Performance)
+        // answers the same object.
+        if receiver == 0 && name == "__performanceTiming" && call.operation == HostOperation::kGet {
+            return object(PERFORMANCE_TIMING);
         }
         if receiver == 0 && name == "structuredClone" {
             if call.operation == HostOperation::kGet {
@@ -876,9 +872,6 @@ impl WindowJavaScriptBindings {
                     }
                     _ => {}
                 }
-            }
-            if receiver == PERFORMANCE_TIMING {
-                return number(self.performance_timing.TimeOrigin());
             }
         }
         if call.operation == HostOperation::kSet && receiver == self.document_id {
@@ -1031,7 +1024,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         if let Some((
             _,
             "fetch" | "matchMedia" | "localStorage" | "sessionStorage" | "getComputedStyle"
-            | "history" | "navigation" | "customElements",
+            | "history" | "navigation" | "customElements" | "trustedTypes",
             _,
         )) = Self::WindowGlobalCall(call)
         {

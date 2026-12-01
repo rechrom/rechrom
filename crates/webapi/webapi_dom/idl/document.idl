@@ -141,7 +141,9 @@ typedef (HTMLScriptElement or SVGScriptElement) HTMLOrSVGScriptElement;
     // Only the execCommand("insertHTML",..) sub-command needs to be Trusted
     // Types checked. Other sub-commands will string-ify its input. This, we
     // pass in a type union instead of using a [StringContext=] annotation.
-    [CEReactions, RaisesException] boolean execCommand(DOMString commandId, optional boolean showUI = false, optional (DOMString or TrustedHTML) value = "");
+    // Rechrom: the value's union is the [CrossAreaUnion] typedef below
+    // (TrustedHTML is the fetch area's interface).
+    [CEReactions, RaisesException] boolean execCommand(DOMString commandId, optional boolean showUI = false, optional RechromExecCommandValue value = "");
     [RaisesException] boolean queryCommandEnabled(DOMString commandId);
     [RaisesException] boolean queryCommandIndeterm(DOMString commandId);
     [RaisesException] boolean queryCommandState(DOMString commandId);
@@ -242,3 +244,7 @@ Document includes ParentNode;
 Document includes NonElementParentNode;
 Document includes DocumentOrShadowRoot;
 Document includes FontFaceSource;
+
+// Rechrom: execCommand's value union; TrustedHTML is the fetch area's
+// interface, told apart by its runtime brand ([CrossAreaUnion]).
+typedef [CrossAreaUnion] (DOMString or TrustedHTML) RechromExecCommandValue;

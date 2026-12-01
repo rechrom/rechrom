@@ -506,7 +506,17 @@ fn SynchronizeNamespaceGraph(
     };
     let released = {
         let mut state = state.borrow_mut();
-        let released = state.host_graph.TakeReleased();
+        let mut released = state.host_graph.TakeReleased();
+        // A wrapper created before its id was declared to the graph is a
+        // strong object of its own, not the released cell: it (and the
+        // native object it wraps) stays alive. Only a dead wrapper is
+        // forgotten and reported.
+        released.retain(|id| {
+            !state
+                .wrappers
+                .get(id)
+                .is_some_and(|wrapper| wrapper.object.get().is_some())
+        });
         for id in &released {
             if let Some(wrapper) = state.wrappers.remove(id) {
                 state

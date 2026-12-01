@@ -21,6 +21,7 @@ pub mod node_binding;
 pub mod collections;
 pub mod document;
 pub mod dom_exception;
+pub mod dataset;
 pub mod dom_token_list;
 pub mod doors;
 pub mod element;

@@ -2,9 +2,9 @@
 // Blink platform/bindings/idl_member_installer.cc and the conversion
 // helpers of bindings/core/v8): the realm's host entry points, receiver
 // brand checks, interface / attribute / operation / iterable installers and
-// the ECMAScript-to-IDL conversions the generated members call. Spliced at
-// the DOM bootstrap's `/*@idl-runtime@*/` marker, inside its scope and
-// before every generated installation (`ComposeDOMBootstrap`).
+// the ECMAScript-to-IDL conversions the generated members call. At the top
+// of the DOM bootstrap's scope, before every generated installation
+// (`ComposeDOMBootstrap`), which ends with `idlCompleteBootstrap`.
 const invoke = __domInvoke, install = __domInstall, wrap = __domWrap;
 wrap('__callEventHandler',function(callback,event){if(callback.call(this,event)===false)event.preventDefault();});
 // v8::JSON::Parse / Stringify: the realm's intrinsic JSON functions,
@@ -278,13 +278,56 @@ function idlObject(value, message) {
   return value;
 }
 function idlThrow(message) { throw new attributeTypeError(message); }
+// Once every area's interfaces are installed: the host's captures of the
+// realm's original generated members it calls by name (Blink calls the
+// same C++ methods directly), so author replacements of the prototypes'
+// members never reach native callers.
+function idlCompleteBootstrap() {
+  const target = EventTarget.prototype;
+  // MediaQueryList.addListener / removeListener (addDeprecatedListener)
+  // and the host's listener registration.
+  wrap('__eventTargetAddListener', target.addEventListener);
+  wrap('__eventTargetRemoveListener', target.removeEventListener);
+  wrap('addEventListener', target.addEventListener);
+  wrap('removeEventListener', target.removeEventListener);
+  wrap('dispatchEvent', target.dispatchEvent);
+  for (const name of ['addEventListener', 'removeEventListener', 'dispatchEvent']) {
+    const method = target[name];
+    wrap('__window_' + name, (...args) => Reflect.apply(method, globalThis, args));
+  }
+  // fetch() invokes the initial value of Request as constructor with its
+  // input and init (global_fetch.cc:79-85); the facade starts the load of
+  // that Request (`__fetchStart`) and returns its promise.
+  const InitialRequest = Request;
+  wrap('__fetchRequest', function(input, init) {
+    return invoke(globalThis, '__fetchStart', new InitialRequest(input, init));
+  });
+  // Fullscreen's change and error events (fullscreen.cc:522-542 FireEvent:
+  // bubbles and composed, at the element when it is connected, else at its
+  // document), fired by the facade's Window task before it settles
+  // requestFullscreen / exitFullscreen's promise.
+  const dispatch = target.dispatchEvent, InitialEvent = Event;
+  const connected = Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get;
+  const ownerDocument = Object.getOwnPropertyDescriptor(Node.prototype, 'ownerDocument').get;
+  wrap('__fireFullscreenEvent', function(element, type) {
+    const at = Reflect.apply(connected, element, []) ? element : Reflect.apply(ownerDocument, element, []);
+    Reflect.apply(dispatch, at, [new InitialEvent(type, {bubbles: true, composed: true})]);
+  });
+  // Performance::now is the realm global host's native number operation
+  // (V8Performance::NowOperationCallback: no host dispatch).
+  Object.defineProperty(Performance.prototype, 'now',
+      {value: __performanceNow, writable: true, enumerable: true, configurable: true});
+}
 // [HTMLConstructor] (Blink V8HTMLConstructor::HtmlConstructor,
 // v8_html_constructor.cc:25-167): the generated HTML element interfaces'
 // constructors. The Window's CustomElementRegistry finds NewTarget's
 // definition, takes the element from its construction stack (an upgrade)
-// or creates it (`new`), and sets its prototype.
+// or creates it (`new`) and answers it with its prototype, set here.
+const idlSetPrototypeOf = Object.setPrototypeOf;
 function constructHTMLElement(newTarget, activeInterface, tag) {
-  return invoke(globalThis, '__htmlConstruct', newTarget, activeInterface, tag);
+  const [element, prototype] = invoke(globalThis, '__htmlConstruct', newTarget, activeInterface, tag);
+  idlSetPrototypeOf(element, prototype);
+  return element;
 }
 // Web IDL 3.2.27 sequence<T>: iterate the object's @@iterator and convert
 // each value. The converted values cross as the remaining host arguments.

@@ -745,10 +745,15 @@ impl DOMJavaScriptBindings {
         member: &str,
         arguments: &[HostValue],
     ) -> Option<HostResult> {
-        // document.createEvent's uninitialized Event (the generated Event
-        // interfaces construct through `__idlConstruct`).
-        if member == "__eventCreate" && receiver == 0 {
-            return Some(self.CreateScriptEvent(arguments));
+        // Document.createEvent (document.idl, a host member of the
+        // generated Document).
+        if member == "createEvent" && self.IsDocumentNode(receiver) {
+            let event_type = match arguments.first() {
+                Some(HostValue::String(text)) => text.clone(),
+                Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
+                _ => String::new(),
+            };
+            return Some(webapi_events::bindings::CreateEventForDocument(self, &event_type));
         }
         if receiver == 0 && member == "__documentDomainGet" {
             let owner = self.document.borrow();

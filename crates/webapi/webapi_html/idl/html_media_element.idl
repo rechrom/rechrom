@@ -64,9 +64,15 @@
 
     // playback state
     readonly attribute unrestricted double duration;
+    readonly attribute boolean paused;
     readonly attribute boolean ended;
     [CEReactions, Reflect] attribute boolean autoplay;
     [CEReactions, Reflect] attribute boolean loop;
+    // Rechrom: [RaisesException] added so the rejected play promise carries
+    // the implementation's DOMException (Blink's playForBindings rejects
+    // its resolver directly).
+    [CallWith=ScriptState, ImplementedAs=playForBindings, RaisesException] Promise<undefined> play();
+    void pause();
 
     // controls
     [CEReactions, Reflect] attribute boolean controls;

@@ -56,7 +56,12 @@ impl DOMJavaScriptBindings {
                 }))
             }
         };
-        let value = arguments.get(1).cloned().unwrap_or_default();
+        // execCommand(commandId, showUI, value) (document.idl); the
+        // queryCommand* members take the commandId alone.
+        let value = arguments
+            .get(if operation == Op::Execute { 2 } else { 1 })
+            .cloned()
+            .unwrap_or_default();
         let handler = self.services.host.document_editor_command.clone();
         let execute = self.services.host.execute_document_editor_command.clone();
         let trusted_types = self.native_store.clone();

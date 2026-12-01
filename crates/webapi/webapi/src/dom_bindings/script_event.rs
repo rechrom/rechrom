@@ -14,7 +14,7 @@ use interaction::dispatch::core::{
     },
 };
 use webapi_events::bindings::EventBindingHost;
-use webapi_events::script_event::{self as script_event, ScriptEventHost};
+use webapi_events::script_event::ScriptEventHost;
 
 impl ScriptEventHost for DOMJavaScriptBindings {
     fn EventClock(&self) -> Option<&dyn EventClock> {
@@ -129,10 +129,6 @@ impl EventBindingHost for DOMJavaScriptBindings {
 }
 
 impl DOMJavaScriptBindings {
-    /// `__eventCreate(interface, type, bubbles, cancelable, composed, ...)`.
-    pub(super) fn CreateScriptEvent(&mut self, arguments: &[HostValue]) -> HostResult {
-        script_event::CreateScriptEvent(self, arguments)
-    }
 
     /// One member of the generated events-area interfaces on wrapper
     /// `receiver`: the most derived registered interface declaring `member`

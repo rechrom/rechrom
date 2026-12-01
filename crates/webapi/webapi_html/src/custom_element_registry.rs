@@ -640,14 +640,11 @@ pub fn HtmlConstructor(
             Err(result) => return result,
         },
     };
-    let wrapper = node_value(element);
-    // 11. element.[[SetPrototypeOf]](prototype).
-    let set = runtime.SetPrototype(&wrapper, &prototype);
-    if Failed(&set) {
-        return set;
-    }
+    // 11. element.[[SetPrototypeOf]](prototype) runs in the Web IDL
+    // runtime's constructHTMLElement on the element and prototype answered
+    // here, with the realm's original Object.setPrototypeOf.
     HostResult {
-        value: wrapper,
+        value: HostValue::Array(vec![node_value(element), prototype]),
         ..Default::default()
     }
 }

@@ -20,16 +20,11 @@ impl DOMJavaScriptBindings {
         self.window_store.CustomElementRegistry()
     }
 
-    /// The script value of node id `id` in this document's namespace.
+    /// The script value of node id `id`: its wrapper in the runtime's
+    /// current namespace, the one the Document's own members answer in
+    /// (the reaction runs entered in this document's namespace).
     fn NodeValueFunction(&self) -> impl Fn(u64) -> HostValue + 'static {
-        let namespace = self.object_namespace.clone();
-        move |id| {
-            let value = HostValue::Object(HostObjectRef { id });
-            match namespace.Upgrade() {
-                Some(namespace) => namespace.Wrap(value),
-                None => value,
-            }
-        }
+        |id| HostValue::Object(HostObjectRef { id })
     }
 
     /// CustomElementReactionStack::InvokeReactions of this document's

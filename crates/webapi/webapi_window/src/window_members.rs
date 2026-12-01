@@ -971,6 +971,16 @@ pub fn PreparePerformanceMember<S: WindowMembers>(
             if !PerformanceImplements(&object, interface) {
                 return None;
             }
+            // Performance.timing ([SameObject]): the Window-owned
+            // PerformanceTiming (window_performance.cc timing()).
+            if interface == "Performance" && member == "timing" {
+                return Some(Box::new(|_| HostResult {
+                    value: HostValue::Object(javascript::javascript_runtime::HostObjectRef {
+                        id: crate::window_objects::PERFORMANCE_TIMING,
+                    }),
+                    ..Default::default()
+                }));
+            }
             (id, interface, IDLOperation::Get, member, &[])
         }
         GeneratedCall::Construct {
