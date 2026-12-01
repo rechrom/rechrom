@@ -59,11 +59,17 @@ fn NumberOf(runtime: &mut dyn JavaScriptHostRuntime, value: &HostValue) -> Optio
     match value {
         HostValue::Number(number) => Some(*number),
         HostValue::JavaScriptValue(_) => {
-            // A number crossing as a script value: read it through its
-            // string form.
-            runtime
-                .PrimitiveString(value)
-                .and_then(|units| String::from_utf16_lossy(&units).trim().parse().ok())
+            // A string crossing as a script value is a DOMString member of
+            // the union (not a number); any other primitive is a number
+            // crossing as a script value: read it through its string form.
+            if runtime.PrimitiveString(value).is_some() || runtime.IsObject(value) {
+                return None;
+            }
+            match runtime.ToString(value).value {
+                HostValue::String(text) => text.trim().parse().ok(),
+                HostValue::String16(units) => String::from_utf16_lossy(&units).trim().parse().ok(),
+                _ => None,
+            }
         }
         _ => None,
     }
@@ -80,6 +86,7 @@ fn IteratorMethod(
 ) -> IDLResult<Option<HostValue>> {
     let key = runtime.WellKnownSymbol(HostSymbol::kIterator);
     let method = Rethrow(runtime.GetPropertyWithKey(value, &key))?;
+    let method = Primitive(runtime, method);
     if IsNullish(&method) {
         return Ok(None);
     }
@@ -102,7 +109,24 @@ fn Sequence(
 }
 
 fn Get(runtime: &mut dyn JavaScriptHostRuntime, object: &HostValue, name: &str) -> IDLResult<HostValue> {
-    Rethrow(runtime.GetProperty(object, name))
+    let value = Rethrow(runtime.GetProperty(object, name))?;
+    Ok(Primitive(runtime, value))
+}
+
+/// A property read can answer `undefined` / `null` as a script value; the
+/// IDL conversions below test them as the plain host variants (Web IDL
+/// dictionary member "is undefined", GetMethod's nullish check).
+fn Primitive(runtime: &mut dyn JavaScriptHostRuntime, value: HostValue) -> HostValue {
+    if !matches!(value, HostValue::JavaScriptValue(_)) {
+        return value;
+    }
+    if runtime.IsUndefined(&value) {
+        HostValue::Undefined(Default::default())
+    } else if runtime.IsNull(&value) {
+        HostValue::Null(Default::default())
+    } else {
+        value
+    }
 }
 
 /// The own enumerable string-keyed property names of `object`, sorted "in
