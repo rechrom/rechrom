@@ -334,7 +334,7 @@ impl PageScripts {
     /// ScriptedAnimationController; they must not wait behind ordinary network,
     /// timer, or image tasks.
     pub(super) fn DispatchPendingScrollEvents(&mut self) {
-        let targets = std::mem::take(&mut *self.owners.state.scroll_event_targets.borrow_mut());
+        let targets = self.owners.state.document.TakePendingScrollEvents();
         if targets.is_empty() {
             return;
         }

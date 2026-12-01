@@ -5,7 +5,6 @@ edition = "2021"
 
 [dependencies]
 animation = { path = "../animation" }
+document = { path = "../document" }
+document_resources = { path = "../document/document_resources" }
 dom = { path = "../dom" }
-cssom = { path = "../cssom" }
-layout = { path = "../layout/layout" }
-layout_style = { path = "../layout/layout_style" }

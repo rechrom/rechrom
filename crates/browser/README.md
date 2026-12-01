@@ -155,6 +155,25 @@ were dropped with Page's `document_fonts` copy.
 
 ### (C2) CSSOM, viewport, scroll, animation tick
 
+Done. The payload types live with their owners (`document_resources::
+CSSOMMutation`, `document::{ViewportMutation, ScrollMutation}`,
+`animation::AnimationTick`); `page_mutation` only names `PageMutation` and
+re-exports them. Each Page arm is one owner call plus `ApplyInvalidation`:
+`DocumentResourceFetcher::AddParsedStyleSheet` returns
+`STYLE_AND_RESOURCES`; `DocumentEngine::ResizeViewport` runs
+`ConstraintSpace::SetLayoutSize` (LocalFrameView::SetLayoutSizeInternal) and
+the Document's LayoutViewportWasResized half; `DocumentEngine::
+SetScrollOffset` / `DidCompositorScroll` own the pending scroll offsets, their
+compositor ownership and the scroll event queue
+(Document::EnqueueScrollEventForNode), so Page's `scroll_updates`,
+`compositor_scroll_updates` and `scroll_event_targets` are gone along with the
+duplicated compositor upsert in scroll.rs. `scroll_offset` now also drops the
+published layout revision in `ApplyInvalidation`. The animation engine's
+`RequestBeginFrame` effect merges as `ANIMATION_FRAME`. Still open (Layout
+should own the offset itself, with the DOM scalar a read of it):
+`ApplyNativeScrollResult`, the pointer/scrollbar rows and VisualViewport.
+The rows below describe the state before C2.
+
 | Site | Writes today | Blink owner / method | Target engine and typed method | Invalidation |
 |---|---|---|---|---|
 | page.rs:3056 `emit_style_sheet` -> page.rs:3978 CSSOMMutation arm | `resources.AddParsedStyleSheet`, `InvalidateStylePreservingGeometry` | Document.adoptedStyleSheets / CSSStyleSheet insert -> StyleEngine::SetNeedsActiveStyleUpdate | `cssom`/StyleEngine `AddParsedStyleSheet` returns invalidation | `style`+`active_style_sheets`+`image_sources` |

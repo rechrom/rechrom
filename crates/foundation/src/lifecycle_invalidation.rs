@@ -49,7 +49,9 @@ pub struct LifecycleInvalidation {
     /// PaintLayerScrollableArea::UpdateScrollOffset
     /// (paint_layer_scrollable_area.cc), which marks paint properties and
     /// schedules a frame without dirtying style or layout. Page: admits the
-    /// `scroll_only` retained update when nothing else is pending.
+    /// `scroll_only` retained update when nothing else is pending, and drops
+    /// the published layout revision so the offset reaches Layout's
+    /// resident ScrollableArea in the next (retained) layout update.
     pub scroll_offset: bool,
     /// The owner already marked targeted dirty state of its own (a scrollbar
     /// part, a caret, a selection endpoint, a child frame) and needs only a
