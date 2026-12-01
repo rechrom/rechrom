@@ -856,7 +856,7 @@ impl LocalFrameRuntime {
             };
             constraints.viewport = Some(
                 layout::input::ViewportGeometry {
-                    size: IntSize {
+                    size: layout::input::IntSize {
                         width: size.width(),
                         height: size.height(),
                     },

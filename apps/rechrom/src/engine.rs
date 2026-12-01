@@ -13,7 +13,6 @@ use event_loop::{
 use foundation::begin_frame::{BeginFrameArgs, BeginFrameSource};
 use interaction::input_event::*;
 use layout::input::Size;
-#[cfg(test)]
 use std::{
     cell::RefCell,
     io,
