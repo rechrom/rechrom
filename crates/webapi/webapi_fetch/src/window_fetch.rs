@@ -100,6 +100,12 @@ pub struct WindowFetchState {
     /// The realm's intrinsic JSON.parse / JSON.stringify, captured by the
     /// bootstrap before author script runs (v8::JSON::Parse / Stringify).
     script_json: RefCell<(Option<JavaScriptFunction>, Option<JavaScriptFunction>)>,
+    /// The Window's Navigation owner and Event::timeStamp context.
+    pub navigation: crate::navigation::NavigationState,
+    /// The Window's TrustedTypePolicyFactory per world.
+    pub trusted_types: crate::trusted_types::TrustedTypesState,
+    /// The Window's AbortSignal context.
+    pub abort: crate::abort_context::AbortContextState,
 }
 
 impl WindowFetchState {
@@ -156,6 +162,13 @@ pub trait WindowFetchStore: FetchBindingsHost + 'static {
         args: &[HostValue],
         runtime: &mut dyn JavaScriptHostRuntime,
     ) -> HostResult;
+    /// The EventTarget of the AbortSignal bound at `id` (the events area's
+    /// listener target).
+    fn CreateAbortTarget(&self, id: u64, signal: Weak<AbortSignal>) -> Rc<EventTarget>;
+    /// The store's host object namespace, while it lives.
+    fn WindowNamespace(&self) -> Option<javascript::javascript_runtime::JavaScriptHostObjectNamespace>;
+    /// LocalDOMWindow::history() (the Window area's History).
+    fn CurrentHistory(&self) -> Option<Rc<interaction::default::core::frame::history::History>>;
 }
 
 /// v8::JSON::Parse / Stringify over the realm's intrinsic JSON functions,
@@ -298,6 +311,173 @@ fn ThrownValue(runtime: &mut dyn JavaScriptHostRuntime, result: HostResult) -> H
 
 /// The fetch area's Window members, for every Window store.
 pub trait WindowFetch: WindowFetchStore + Sized {
+    // ---- routing (moved from the facade's `window_store.rs`) ----
+
+    /// The fetch area's Window host members: `__fetchStart`, the
+    /// `__navigation*` operations (LocalDOMWindow::history() answers
+    /// `__navigationHistoryWindow`), the `__trustedTypes*` operations, and
+    /// the `__abort*` names, which no generated member uses.
+    fn InvokeHostMember(
+        &self,
+        receiver: u64,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        if member == "__fetchStart" && receiver == 0 {
+            return self.FetchStart(args, runtime);
+        }
+        let state = self.FetchState();
+        if member.starts_with("__trustedTypes") {
+            return state
+                .trusted_types
+                .Invoke(self, receiver, member, args, runtime);
+        }
+        if member.starts_with("__navigation") {
+            let mut result = HostResult::default();
+            self.WithScriptInvocation(runtime, &mut |i| {
+                result = if member == "__navigationHistoryWindow" && receiver == 0 {
+                    HostResult {
+                        value: self
+                            .CurrentHistory()
+                            .map(|history| host(&i.NativeObjectValue(history)))
+                            .unwrap_or_default(),
+                        ..Default::default()
+                    }
+                } else {
+                    state.navigation.Invoke(self, i, receiver, member, args)
+                };
+            });
+            return result;
+        }
+        HostResult::Failure(
+            JavaScriptExceptionKind::kTypeError,
+            "Illegal AbortSignal invocation",
+        )
+    }
+
+    /// One generated member of the fetch area's interfaces
+    /// (`bindings`) on wrapper `receiver`, with the current script
+    /// invocation.
+    fn DispatchGenerated(
+        &self,
+        interface: &str,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        let state = self.FetchState();
+        let result = if interface == "Headers" {
+            crate::bindings::DispatchHeaders(self, receiver, operation, member, args)
+        } else if matches!(interface, "TextEncoder" | "TextDecoder") {
+            // modules/encoding: encodeInto writes into the caller's view
+            // through the realm runtime.
+            crate::encoding::DispatchEncoding(
+                self,
+                interface,
+                receiver,
+                operation,
+                member,
+                args,
+                Some(&mut *runtime),
+            )
+        } else if interface == "FormDataEvent" {
+            crate::form_data_event::DispatchFormDataEvent(self, receiver, operation, member, args)
+        } else if crate::messaging::IsMessaging(interface) {
+            // core/messaging: postMessage serializes and a MessageEvent's
+            // data deserializes in the Window's script invocation.
+            self.DispatchMessagingGenerated(interface, receiver, operation, member, args, runtime)
+        } else if crate::body_bindings::IsBody(interface) {
+            self.DispatchBodyGenerated(interface, receiver, operation, member, args, runtime)
+        } else if crate::bindings::IsXMLHttpRequest(interface) {
+            self.DispatchXMLHttpRequestGenerated(interface, receiver, operation, member, args, runtime)
+        } else if crate::bindings::IsNavigation(interface) {
+            // The Navigation API runs in the Window's script invocation
+            // ([CallWith=ScriptState]: promises, serialization, intercept
+            // handlers).
+            let mut result = None;
+            self.WithScriptInvocation(runtime, &mut |i| {
+                result = crate::bindings::DispatchNavigation(
+                    &state.navigation,
+                    self,
+                    i,
+                    interface,
+                    receiver,
+                    operation,
+                    member,
+                    args,
+                );
+            });
+            result
+        } else if crate::bindings::IsNavigationEvent(interface) {
+            // PopStateEvent / ErrorEvent / NavigationCurrentEntryChangeEvent
+            // retain script values: the Window's script invocation, with
+            // the Window's History for PopStateEvent.state.
+            let mut result = None;
+            self.WithScriptInvocation(runtime, &mut |i| {
+                let history = self.CurrentHistory();
+                result = crate::bindings::DispatchNavigationEvent(
+                    &state.navigation,
+                    self,
+                    i,
+                    history.as_ref(),
+                    interface,
+                    receiver,
+                    operation,
+                    member,
+                    args,
+                );
+            });
+            result
+        } else if crate::bindings::IsTrustedTypes(interface) {
+            crate::bindings::DispatchTrustedTypes(
+                &state.trusted_types,
+                self,
+                runtime,
+                interface,
+                receiver,
+                operation,
+                member,
+                args,
+            )
+        } else {
+            if self.IsContextDestroyed() || self.Clock().is_none() {
+                return HostResult::Failure(
+                    JavaScriptExceptionKind::kRuntimeError,
+                    "native AbortSignal execution context is unavailable",
+                );
+            }
+            let mut result = None;
+            self.WithEventInvocation(runtime, &mut |i| {
+                result = crate::bindings::DispatchAbort(
+                    self,
+                    i.Signal(),
+                    interface,
+                    receiver,
+                    operation,
+                    member,
+                    args,
+                );
+            });
+            result
+        };
+        result.filter(|result| result.handled).unwrap_or_else(|| {
+            HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation")
+        })
+    }
+
+    /// ExecutionContext teardown of the Trusted Types factories, the
+    /// Navigation root, the requests and the fetches in flight (the facade
+    /// orders it with the other areas' teardown).
+    fn TrustedTypesContextDestroyed(&self) {
+        self.FetchState().trusted_types.ContextDestroyed(self);
+    }
+    fn NavigationContextDestroyed(&self) {
+        self.FetchState().navigation.ContextDestroyed(self);
+    }
+
     // ---- realm services ----
 
     /// The bootstrap's capture of the realm's intrinsic JSON functions

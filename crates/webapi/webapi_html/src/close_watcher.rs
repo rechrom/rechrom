@@ -18,6 +18,7 @@ use javascript::javascript_runtime::{
     HostObjectRef, HostObjectTraceChange, HostResult, HostValue, JavaScriptHostRuntime,
 };
 use webapi_bindings::idl::{IDLException, IDLResult};
+use webapi_bindings::wrapper_store::NativeObjectStore;
 
 pub use crate::doors::CloseWatcherHost;
 
@@ -26,29 +27,45 @@ const CLOSE_WATCHER_ROOT_REASON: u64 = 13;
 
 /// The facade's native wrapper store as the CloseWatcher bindings see it
 /// (DOMDataStore, the ScriptWrappable trace graph and the Window
-/// ExecutionContext). Each method forwards to the store's own operation.
-pub trait CloseWatcherBindings {
-    /// ExecutionContext::IsContextDestroyed.
-    fn IsContextDestroyed(&self) -> bool;
+/// ExecutionContext): the store itself, the AbortSignal of the fetch
+/// area, the events area's EventTarget and the Page's stack door.
+pub trait CloseWatcherBindings: NativeObjectStore<Native = dyn ScriptNativeObject> {
     /// The AbortSignal a script value wraps.
     fn SignalFromValue(&self, value: &HostValue) -> Option<Rc<AbortSignal>>;
-    /// A fresh host object id.
-    fn Allocate(&self) -> u64;
     /// The native EventTarget of the CloseWatcher wrapper `id`.
     fn CreateEventTarget(&self, id: u64) -> Rc<EventTarget>;
-    /// Bind `object` to the wrapper `id`.
-    fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>);
-    /// Publish `object`'s trace edges.
-    fn Trace(&self, object: Rc<dyn ScriptNativeObject>);
-    /// Publish one trace-graph change.
-    fn PublishChange(&self, change: HostObjectTraceChange);
     /// The `did_destroy` hook of the watcher wrapped by `id`: unroot the
     /// wrapper and retrace `native`, holding the store weakly.
     fn UnrootOnDestroy(&self, id: u64, native: Weak<NativeCloseWatcher>) -> Rc<dyn Fn()>;
-    /// The native CloseWatcher bound to the wrapper `id`.
-    fn CloseWatcher(&self, id: u64) -> Option<Rc<NativeCloseWatcher>>;
     /// The document's CloseWatcher stack door, once the Page bound it.
     fn Host(&self) -> Option<CloseWatcherHost>;
+    /// Publish one trace-graph change.
+    fn PublishChange(&self, change: HostObjectTraceChange) {
+        self.Publish(vec![change]);
+    }
+    /// The native CloseWatcher bound to the wrapper `id`.
+    fn CloseWatcher(&self, id: u64) -> Option<Rc<NativeCloseWatcher>> {
+        let object: Rc<dyn std::any::Any> = self.ScriptObject(id)?;
+        object.downcast().ok()
+    }
+}
+
+/// ExecutionContext teardown destroys the registered watchers among
+/// `objects` without firing close, releasing their AbortSignal and traced
+/// wrapper roots.
+pub fn ContextDestroyed(host: &CloseWatcherHost, objects: &[Rc<dyn ScriptNativeObject>]) {
+    let watchers: Vec<_> = objects
+        .iter()
+        .filter_map(|object| {
+            object
+                .AsAny()
+                .downcast_ref::<NativeCloseWatcher>()
+                .map(|watcher| watcher.watcher)
+        })
+        .collect();
+    for watcher in watchers {
+        (host.destroy)(watcher);
+    }
 }
 
 struct DestroyOnAbortAlgorithm {

@@ -20,7 +20,7 @@ use interaction::dispatch::core::events::ui_event::{AbstractViewRef, InputDevice
 use interaction::dispatch::core::fileapi::{file::File, file_list::FileList};
 use javascript::javascript_runtime::{
     HostContinuation, HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue,
-    JavaScriptExceptionKind, JavaScriptHostRuntime, JavaScriptNull, WeakJavaScriptValue,
+    JavaScriptExceptionKind, JavaScriptHostRuntime, JavaScriptNull,
 };
 use std::any::Any;
 use std::cell::RefCell;
@@ -29,15 +29,15 @@ use std::sync::Arc;
 use webapi_bindings::wrapper_store::NativeObjectStore;
 
 /// The Window's wrapper store as the DataTransfer bindings borrow it.
-pub trait DataTransferStore: NativeObjectStore<Native = dyn ScriptNativeObject> {
+/// Foreign binding cells are the store's own (`NativeObjectStore`); script
+/// values are the Window's (`window_invocation::WindowScriptValues`).
+pub trait DataTransferStore:
+    NativeObjectStore<Native = dyn ScriptNativeObject> + crate::window_invocation::WindowScriptValues
+{
     /// This store, weakly (tasks outlive the call).
     fn WeakSelf(&self) -> Weak<Self>
     where
         Self: Sized;
-    /// The binding cell another namespace's wrapper of `identity` retains.
-    fn ForeignBinding(&self, identity: usize) -> Option<WeakJavaScriptValue>;
-    /// Remember the binding cell of another namespace's wrapper.
-    fn RememberForeignBinding(&self, identity: usize, binding: WeakJavaScriptValue);
     /// The script value of a File (the fetch area's File wrapper, one per
     /// File value).
     fn FileValue(&self, file: Arc<File>) -> HostValue;
@@ -47,9 +47,6 @@ pub trait DataTransferStore: NativeObjectStore<Native = dyn ScriptNativeObject> 
     fn FileObject(&self, file: Arc<File>) -> Rc<dyn ScriptNativeObject>;
     /// Post a task on the Window's task runner; false when none is bound.
     fn PostTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool;
-    /// Wrap a host value as a native script value / read it back.
-    fn ScriptValue(&self, value: HostValue) -> Value;
-    fn HostValueOf(&self, value: &Value) -> HostValue;
 }
 
 /// The native object of a DataTransfer wrapper.

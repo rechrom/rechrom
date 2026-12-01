@@ -45,8 +45,6 @@ use webapi_window::window_members;
 mod event_listeners;
 use event_listeners::{Listener, ListenerCallback, ListenerTargets};
 use interaction::core::frame::event_handler_registry::EventHandlerRegistryTargets;
-/// JSBasedEventListener invocation (crate `webapi_events`).
-use webapi_events::event_listener_invocation;
 /// Read-only access to the original Document's live listener registrations
 /// (crate `webapi_events`).
 pub use webapi_events::event_listeners::DOMEventListenerInterest;

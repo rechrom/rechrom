@@ -3,10 +3,12 @@
 //!
 //! The facade owns one store per Window execution context (Blink's
 //! DOMDataStore plus the ScriptWrappable trace graph and the
-//! ExecutionContext). An area borrows it through [`NativeObjectStore`],
-//! generic over the native object type (the areas name
+//! ExecutionContext). Its identities, trace walk and context facts are the
+//! generic [`WrapperStore`] (over the native object type: the areas name
 //! `interaction`'s `ScriptNativeObject`; this runtime layer names no
-//! engine), and keeps its own per-API state and logic.
+//! engine), whose type-specific facts are the facade's [`WrapperHooks`]. An
+//! area borrows the store through [`NativeObjectStore`] and keeps its own
+//! per-API state and logic.
 //!
 //! [`GeneratedCall`] reads one host call of the generated bootstrap
 //! (`webidl_codegen`'s `emit_js`): an attribute getter
@@ -14,36 +16,327 @@
 //! (`__idlConstruct`), a static member (`__idlStatic`), an attribute setter
 //! (`__domAttributeSet`) or an operation.
 
-use javascript::javascript_runtime::{HostCall, HostObjectTraceChange, HostOperation, HostValue};
+use javascript::javascript_runtime::{
+    HostCall, HostObjectRef, HostObjectTraceChange as C, HostOperation, HostValue,
+    JavaScriptHostObjectNamespace, WeakJavaScriptHostObjectNamespace, WeakJavaScriptValue,
+};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// Wrapper identity, tracing and the ExecutionContext facts of the
-/// Window's store.
+/// The interfaces whose wrapper ids the realm's class table records (the
+/// bootstrap's prototype selection for native wrappers).
+pub const CLASSED_INTERFACES: &[&str] = &[
+    "AbortSignal", "CloseWatcher", "AbortController", "EventTarget", "History", "Navigation",
+    "NavigationHistoryEntry", "NavigationTransition", "NavigationDestination",
+    "NavigationActivation", "NavigationPrecommitController",
+    "NavigationDeferPageSwapController", "NavigateEvent", "FormData", "Blob", "File", "URL",
+    "URLSearchParams", "Request", "Response", "MediaQueryList", "DataTransfer",
+    "DataTransferItemList", "DataTransferItem", "FileList", "InputDeviceCapabilities",
+    "TrustedHTML", "TrustedScript", "TrustedScriptURL", "TrustedTypePolicy",
+    "TrustedTypePolicyFactory", "Headers", "TextEncoder", "TextDecoder", "XMLHttpRequest",
+    "XMLHttpRequestUpload", "Range", "DOMRectReadOnly", "DOMRect", "DOMRectList",
+    "DOMTokenList", "ValidityState", "ElementInternals", "CustomStateSet", "TreeWalker",
+    "NodeIterator", "MutationObserver", "MutationRecord", "XMLSerializer",
+    "DOMImplementation", "StaticRange", "Selection", "IntersectionObserver",
+    "IntersectionObserverEntry", "ResizeObserver", "ResizeObserverEntry",
+    "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Storage",
+    "IdleDeadline", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
+    "PerformanceEventTiming", "PerformanceObserver", "PerformanceObserverEntryList", "GPU",
+    "CustomElementRegistry", "NamedNodeMap", "Attr",
+];
+
+/// The native-type facts the generic [`WrapperStore`] needs: the facade
+/// implements them over `interaction`'s ScriptNativeObject, the realm's
+/// listener-target table and its trace graph (Blink ScriptWrappable::Trace
+/// and the wrapper's EventTarget).
+pub trait WrapperHooks<N: ?Sized> {
+    /// The native identity of `object` (its ScriptWrappable address).
+    fn Identity(&self, object: &N) -> usize;
+    /// The Web IDL interface of `object`.
+    fn InterfaceName(&self, object: &N) -> &'static str;
+    /// The wrapper id already bound to `object`'s EventTarget, if any.
+    fn EventTargetWrapper(&self, object: &N) -> Option<u64>;
+    /// `object` was bound at `id` (its EventTarget joins the realm's table).
+    fn DidStore(&self, id: u64, object: &N);
+    /// Publish changes to the Window's trace graph.
+    fn Publish(&self, changes: Vec<C>);
+    /// `object`'s retained script values, each with the step that turns the
+    /// native field weak once its edge is published (weak cell, panic text).
+    fn VisitScriptValues(
+        &self,
+        object: &N,
+        visit: &mut dyn FnMut(HostValue, &dyn Fn(WeakJavaScriptValue, &str)),
+    );
+    /// `object`'s native Member children.
+    fn VisitNativeObjects(&self, object: &Rc<N>, visit: &mut dyn FnMut(Rc<N>));
+    /// `object`'s ephemeron entries (key slot, value).
+    fn VisitEphemerons(&self, object: &N, visit: &mut dyn FnMut(u64, Rc<N>));
+}
+
+/// One Window's DOMDataStore (wrapper identities), its trace publication
+/// and its ExecutionContext facts, generic over the native type so this
+/// runtime layer names no engine.
+pub struct WrapperStore<N: ?Sized + 'static> {
+    hooks: Box<dyn WrapperHooks<N>>,
+    next_id: Rc<Cell<u64>>,
+    classes: Rc<RefCell<HashMap<u64, &'static str>>>,
+    namespace: RefCell<WeakJavaScriptHostObjectNamespace>,
+    exception: Rc<dyn Fn(&str, &str) -> HostValue>,
+    objects: RefCell<HashMap<u64, Rc<N>>>,
+    identities: RefCell<HashMap<usize, u64>>,
+    foreign_bindings: RefCell<HashMap<usize, WeakJavaScriptValue>>,
+    destroyed: Cell<bool>,
+}
+
+impl<N: ?Sized + 'static> WrapperStore<N> {
+    pub fn new(
+        hooks: Box<dyn WrapperHooks<N>>,
+        next_id: Rc<Cell<u64>>,
+        classes: Rc<RefCell<HashMap<u64, &'static str>>>,
+        exception: Rc<dyn Fn(&str, &str) -> HostValue>,
+    ) -> Self {
+        Self {
+            hooks,
+            next_id,
+            classes,
+            namespace: Default::default(),
+            exception,
+            objects: Default::default(),
+            identities: Default::default(),
+            foreign_bindings: Default::default(),
+            destroyed: false.into(),
+        }
+    }
+    pub fn Allocate(&self) -> u64 {
+        let id = self.next_id.get();
+        self.next_id
+            .set(id.checked_add(1).expect("native host identity"));
+        id
+    }
+    pub fn Publish(&self, changes: Vec<C>) {
+        self.hooks.Publish(changes);
+    }
+    pub fn StoreAt(&self, id: u64, object: Rc<N>) {
+        self.identities
+            .borrow_mut()
+            .insert(self.hooks.Identity(&object), id);
+        let interface = self.hooks.InterfaceName(&object);
+        if CLASSED_INTERFACES.contains(&interface) {
+            self.classes.borrow_mut().insert(id, interface);
+        }
+        self.hooks.DidStore(id, &object);
+        self.objects.borrow_mut().insert(id, object);
+        self.Publish(vec![C::Object { id }]);
+    }
+    pub fn EnsureObject(&self, object: Rc<N>) -> u64 {
+        if let Some(&id) = self.identities.borrow().get(&self.hooks.Identity(&object)) {
+            return id;
+        }
+        let id = self
+            .hooks
+            .EventTargetWrapper(&object)
+            .unwrap_or_else(|| self.Allocate());
+        self.StoreAt(id, object);
+        id
+    }
+    pub fn Trace(&self, object: Rc<N>) {
+        self.TraceVisited(object, &mut HashSet::new());
+    }
+    fn TraceVisited(&self, object: Rc<N>, visited: &mut HashSet<usize>) {
+        if !visited.insert(self.hooks.Identity(&object)) {
+            return;
+        }
+        let id = self.EnsureObject(object.clone());
+        let mut slot = 0;
+        self.hooks.VisitScriptValues(&object, &mut |current, traced| {
+            match &current {
+                HostValue::JavaScriptValue(current) => {
+                    self.Publish(vec![C::ValueReference {
+                        owner: id,
+                        slot,
+                        value: Some(current.clone()),
+                    }]);
+                    if let Some(weak) = current.Downgrade() {
+                        traced(weak, "abort reason");
+                    }
+                }
+                HostValue::Retained(..) => {
+                    if let Some(reference) =
+                        crate::native_reference::RetainedNativeReference(&current)
+                    {
+                        let current = reference.BindingCell().clone();
+                        self.Publish(vec![C::ValueReference {
+                            owner: id,
+                            slot,
+                            value: Some(current.clone()),
+                        }]);
+                        if let Some(weak) = current.Downgrade() {
+                            traced(weak, "native script field");
+                        }
+                    }
+                }
+                HostValue::Object(target) => self.Publish(vec![C::Reference {
+                    owner: id,
+                    slot,
+                    target: Some(target.id),
+                }]),
+                _ => {}
+            }
+            slot += 1;
+        });
+        let mut natives = Vec::new();
+        self.hooks
+            .VisitNativeObjects(&object, &mut |value| natives.push(value));
+        let mut targets = Vec::new();
+        for native in natives {
+            if let Some(foreign) = self.ForeignBinding(self.hooks.Identity(&native)) {
+                self.Publish(vec![C::ValueReference {
+                    owner: id,
+                    slot,
+                    value: Some(foreign.Upgrade().expect(
+                        "foreign native source Member retains its original binding cell",
+                    )),
+                }]);
+                slot += 1;
+            } else {
+                targets.push(self.EnsureObject(native.clone()));
+                self.TraceVisited(native, visited);
+            }
+        }
+        self.Publish(vec![C::ReferenceList {
+            owner: id,
+            targets: targets.into(),
+        }]);
+        self.hooks.VisitEphemerons(&object, &mut |key, native| {
+            let target = self.EnsureObject(native.clone());
+            self.Publish(vec![C::Ephemeron {
+                owner: id,
+                slot: key,
+                entry: Some((key, target)),
+            }]);
+            self.TraceVisited(native, visited);
+        });
+    }
+    /// The script value of the wrapper `id` in the Window's namespace.
+    pub fn NativeValue(&self, id: u64) -> HostValue {
+        self.NamespaceValue(HostValue::Object(HostObjectRef { id }))
+    }
+    /// `value`, whose object references are wrappers of this store, in the
+    /// Window's namespace.
+    pub fn NamespaceValue(&self, value: HostValue) -> HostValue {
+        self.Namespace()
+            .expect("original native Window namespace")
+            .Wrap(value)
+    }
+    pub fn BindNamespace(&self, namespace: &JavaScriptHostObjectNamespace) {
+        *self.namespace.borrow_mut() = namespace.Downgrade();
+    }
+    pub fn Namespace(&self) -> Option<JavaScriptHostObjectNamespace> {
+        self.namespace.borrow().Upgrade()
+    }
+    pub fn ScriptObject(&self, id: u64) -> Option<Rc<N>> {
+        self.objects.borrow().get(&id).cloned()
+    }
+    /// Every bound native object (ExecutionContext teardown).
+    pub fn Objects(&self) -> Vec<Rc<N>> {
+        self.objects.borrow().values().cloned().collect()
+    }
+    pub fn WrapperId(&self, identity: usize) -> Option<u64> {
+        self.identities.borrow().get(&identity).copied()
+    }
+    /// The collector released wrapper `id`.
+    pub fn Retire(&self, id: u64) {
+        let object = self.objects.borrow_mut().remove(&id);
+        if let Some(object) = object {
+            self.identities
+                .borrow_mut()
+                .remove(&self.hooks.Identity(&object));
+        }
+    }
+    pub fn IsContextDestroyed(&self) -> bool {
+        self.destroyed.get()
+    }
+    /// Mark the ExecutionContext destroyed; whether it already was.
+    pub fn MarkContextDestroyed(&self) -> bool {
+        self.destroyed.replace(true)
+    }
+    pub fn Exception(&self, name: &str, message: &str) -> HostValue {
+        (self.exception)(name, message)
+    }
+    pub fn ForeignBinding(&self, identity: usize) -> Option<WeakJavaScriptValue> {
+        self.foreign_bindings.borrow().get(&identity).cloned()
+    }
+    pub fn RememberForeignBinding(&self, identity: usize, binding: WeakJavaScriptValue) {
+        self.foreign_bindings
+            .borrow_mut()
+            .insert(identity, binding);
+    }
+}
+
+/// The Window's store as an area sees it: wrapper identity, tracing and the
+/// ExecutionContext facts, all over the store's [`WrapperStore`].
 pub trait NativeObjectStore: 'static {
     /// The native object type the store binds (`dyn ScriptNativeObject`).
-    type Native: ?Sized;
+    type Native: ?Sized + 'static;
+    /// The store's wrapper identities and trace publication.
+    fn Wrappers(&self) -> &WrapperStore<Self::Native>;
     /// A fresh host object id.
-    fn Allocate(&self) -> u64;
+    fn Allocate(&self) -> u64 {
+        self.Wrappers().Allocate()
+    }
     /// Bind `object` to the wrapper `id`.
-    fn StoreAt(&self, id: u64, object: Rc<Self::Native>);
+    fn StoreAt(&self, id: u64, object: Rc<Self::Native>) {
+        self.Wrappers().StoreAt(id, object)
+    }
     /// The wrapper id of `object`, binding a new one if it has none.
-    fn EnsureObject(&self, object: Rc<Self::Native>) -> u64;
+    fn EnsureObject(&self, object: Rc<Self::Native>) -> u64 {
+        self.Wrappers().EnsureObject(object)
+    }
     /// Publish `object`'s trace edges (and its native children's).
-    fn Trace(&self, object: Rc<Self::Native>);
+    fn Trace(&self, object: Rc<Self::Native>) {
+        self.Wrappers().Trace(object)
+    }
     /// Publish trace-graph changes.
-    fn Publish(&self, changes: Vec<HostObjectTraceChange>);
+    fn Publish(&self, changes: Vec<C>) {
+        self.Wrappers().Publish(changes)
+    }
     /// The script value of the wrapper `id` in the Window's namespace.
-    fn NativeValue(&self, id: u64) -> HostValue;
+    fn NativeValue(&self, id: u64) -> HostValue {
+        self.Wrappers().NativeValue(id)
+    }
     /// The native object bound to the wrapper `id`.
-    fn ScriptObject(&self, id: u64) -> Option<Rc<Self::Native>>;
+    fn ScriptObject(&self, id: u64) -> Option<Rc<Self::Native>> {
+        self.Wrappers().ScriptObject(id)
+    }
     /// The wrapper id bound to a native object identity, if any.
-    fn WrapperId(&self, identity: usize) -> Option<u64>;
+    fn WrapperId(&self, identity: usize) -> Option<u64> {
+        self.Wrappers().WrapperId(identity)
+    }
     /// ExecutionContext::IsContextDestroyed.
-    fn IsContextDestroyed(&self) -> bool;
+    fn IsContextDestroyed(&self) -> bool {
+        self.Wrappers().IsContextDestroyed()
+    }
     /// Whether the store's host object namespace exists yet.
-    fn HasNamespace(&self) -> bool;
+    fn HasNamespace(&self) -> bool {
+        self.Wrappers().Namespace().is_some()
+    }
+    /// The store's host object namespace, while it lives.
+    fn Namespace(&self) -> Option<JavaScriptHostObjectNamespace> {
+        self.Wrappers().Namespace()
+    }
     /// The DOMException factory (name, message).
-    fn Exception(&self, name: &str, message: &str) -> HostValue;
+    fn Exception(&self, name: &str, message: &str) -> HostValue {
+        self.Wrappers().Exception(name, message)
+    }
+    /// The binding cell another namespace's wrapper of `identity` retains.
+    fn ForeignBinding(&self, identity: usize) -> Option<WeakJavaScriptValue> {
+        self.Wrappers().ForeignBinding(identity)
+    }
+    /// Remember the binding cell of another namespace's wrapper.
+    fn RememberForeignBinding(&self, identity: usize, binding: WeakJavaScriptValue) {
+        self.Wrappers().RememberForeignBinding(identity, binding)
+    }
 }
 
 /// One host call of the generated bootstrap.

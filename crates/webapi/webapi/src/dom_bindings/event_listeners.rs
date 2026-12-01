@@ -13,8 +13,7 @@ use interaction::dispatch::core::dom::events::{
 use javascript::javascript_runtime::{JavaScriptException, JavaScriptRuntime};
 use webapi_events::realm_events::{RealmEventHost, RealmEvents, SyntheticEventHandler};
 pub(super) use webapi_events::event_listeners::{
-    CreateAbortTarget, CreateGenericTarget, HasBlockingListener, Listener, ListenerCallback,
-    ListenerTargets, NativeEventContext,
+    HasBlockingListener, Listener, ListenerCallback, ListenerTargets, NativeEventContext,
 };
 use webapi_bindings::idl::{IDLException, IDLResult};
 use webapi_events::bindings::{EventTargetBindingHost, ListenerOptions};

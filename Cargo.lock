@@ -5402,6 +5402,7 @@ dependencies = [
  "foundation",
  "interaction",
  "javascript",
+ "navigation_history",
  "webapi_bindings",
  "webidl_codegen",
 ]
