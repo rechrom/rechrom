@@ -1,5 +1,5 @@
 //! Document-owned snapshots for local SVG <clipPath> resources.
-use crate::{persistent_document::DOMNamespace, Child, Element};
+use crate::{persistent_document::DOMNamespace, Child, ProjectedElement};
 use layout::input::{Offset, PaintPathCommand, PaintPathVerb};
 use layout::paint_input::{
     SvgClipGeometry, SvgClipLength, SvgClipPathChild, SvgClipPathGraph, SvgClipPathUnits,
@@ -14,11 +14,11 @@ use std::sync::Arc;
 // ID indexing and tree traversal never clone style/attributes for the arena.
 struct ResourceElements<'a> {
     document: &'a crate::Document,
-    cache: std::cell::OnceCell<HashMap<usize, std::cell::OnceCell<Box<Element>>>>,
+    cache: std::cell::OnceCell<HashMap<usize, std::cell::OnceCell<Box<ProjectedElement>>>>,
 }
 impl std::ops::Index<usize> for ResourceElements<'_> {
-    type Output = Element;
-    fn index(&self, index: usize) -> &Element {
+    type Output = ProjectedElement;
+    fn index(&self, index: usize) -> &ProjectedElement {
         self.cache.get_or_init(|| {
             // Chromium ID/type/style lookups borrow DOM directly. Allocate
             // adapter projection slots only when graph construction actually
@@ -192,14 +192,14 @@ impl<'a> GraphDocument<'a> {
     }
 }
 
-fn attr<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
+fn attr<'a>(element: &'a ProjectedElement, name: &str) -> Option<&'a str> {
     element
         .attributes
         .iter()
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.as_str())
 }
-fn number(element: &Element, name: &str, default: f64) -> f64 {
+fn number(element: &ProjectedElement, name: &str, default: f64) -> f64 {
     attr(element, name)
         .and_then(|value| value.parse().ok())
         .filter(|v: &f64| v.is_finite())
@@ -218,7 +218,7 @@ fn numbers(value: &str) -> Result<Vec<f64>, String> {
         .collect()
 }
 
-fn svg_length(element: &Element, name: &str, default: f64) -> Result<SvgClipLength, String> {
+fn svg_length(element: &ProjectedElement, name: &str, default: f64) -> Result<SvgClipLength, String> {
     let Some(raw) = attr(element, name) else {
         return Ok(SvgClipLength {
             value: default,
@@ -344,7 +344,7 @@ fn computed_shape_geometry(
     })
 }
 
-fn shape_geometry(element: &Element) -> Result<Option<SvgClipGeometry>, String> {
+fn shape_geometry(element: &ProjectedElement) -> Result<Option<SvgClipGeometry>, String> {
     Ok(match element.tag.as_str() {
         "circle" => Some(SvgClipGeometry::kCircle {
             cx: svg_length(element, "cx", 0.0)?,
@@ -413,7 +413,7 @@ fn multiply(a: SvgClipTransform, b: SvgClipTransform) -> SvgClipTransform {
         ],
     }
 }
-fn transform(element: &Element) -> Result<SvgClipTransform, String> {
+fn transform(element: &ProjectedElement) -> Result<SvgClipTransform, String> {
     if let Some(error) = attr(element, "data-computed-clip-transform-error") {
         return Err(error.to_owned());
     }
@@ -566,7 +566,7 @@ fn computed_css_transform(
         height[13] - zero[13],
     ))
 }
-fn style_value<'a>(element: &'a Element, name: &str) -> Option<&'a str> {
+fn style_value<'a>(element: &'a ProjectedElement, name: &str) -> Option<&'a str> {
     let computed_name = match name {
         "clip-rule" => Some("data-computed-clip-rule"),
         "display" => Some("data-computed-display"),
@@ -659,7 +659,7 @@ fn ellipse(cx: f64, cy: f64, rx: f64, ry: f64) -> Vec<PaintPathCommand> {
     });
     out
 }
-fn rect_path(element: &Element) -> Vec<PaintPathCommand> {
+fn rect_path(element: &ProjectedElement) -> Vec<PaintPathCommand> {
     let x = number(element, "x", 0.0);
     let y = number(element, "y", 0.0);
     let width = number(element, "width", 0.0).max(0.0);
@@ -726,7 +726,7 @@ fn rect_path(element: &Element) -> Vec<PaintPathCommand> {
     });
     out
 }
-fn shape_commands(element: &Element) -> Result<Vec<PaintPathCommand>, String> {
+fn shape_commands(element: &ProjectedElement) -> Result<Vec<PaintPathCommand>, String> {
     let numeric_attributes: &[&str] = match element.tag.as_str() {
         "circle" => &["cx", "cy", "r"],
         "ellipse" => &["cx", "cy", "rx", "ry"],
@@ -801,7 +801,7 @@ fn find_id(document: &GraphDocument<'_>, reference: usize, id: &str) -> Option<u
         ))
         .copied()
 }
-fn length_list(element: &Element, name: &str) -> Result<Vec<SvgClipLength>, String> {
+fn length_list(element: &ProjectedElement, name: &str) -> Result<Vec<SvgClipLength>, String> {
     attr(element, name)
         .unwrap_or("")
         .split(|c: char| c.is_ascii_whitespace() || c == ',')
@@ -809,7 +809,7 @@ fn length_list(element: &Element, name: &str) -> Result<Vec<SvgClipLength>, Stri
         .map(svg_length_token)
         .collect()
 }
-fn number_list(element: &Element, name: &str) -> Result<Vec<f64>, String> {
+fn number_list(element: &ProjectedElement, name: &str) -> Result<Vec<f64>, String> {
     numbers(attr(element, name).unwrap_or(""))
 }
 fn normalize_svg_text(text: &str, preserve: bool) -> String {
@@ -822,7 +822,7 @@ fn normalize_svg_text(text: &str, preserve: bool) -> String {
 fn text_path(
     document: &GraphDocument<'_>,
     reference: usize,
-    element: &Element,
+    element: &ProjectedElement,
 ) -> Result<Option<SvgClipTextPath>, String> {
     if element.tag != "textPath" {
         return Ok(None);
@@ -862,7 +862,7 @@ fn text_path(
 fn text_semantics(
     document: &GraphDocument<'_>,
     reference: usize,
-    element: &Element,
+    element: &ProjectedElement,
     text: String,
 ) -> Result<SvgClipText, String> {
     let font_families = attr(element, "data-computed-font-family")
@@ -1131,7 +1131,7 @@ fn raw_resource_display_suppressed(document: &ResourceDocument<'_>, index: usize
     false
 }
 
-fn project_resource_element(document: &crate::Document, index: usize) -> Element {
+fn project_resource_element(document: &crate::Document, index: usize) -> ProjectedElement {
     use crate::persistent_document::DOMNodeType;
     let _trace = browser_tracing::span("dom", "SVGResource.ProjectElement");
     let node = document.Node(index);
@@ -1246,7 +1246,7 @@ fn project_resource_element(document: &crate::Document, index: usize) -> Element
             _ => None,
         })
         .collect();
-    Element {
+    ProjectedElement {
         tag: node.Name().to_owned(),
         namespace: node.Namespace(),
         id: node.FindAttribute("id").map(|a| a.value.clone()),

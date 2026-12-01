@@ -47,7 +47,7 @@ pub(super) trait LayoutNodeView {
         .Fallback()
     }
 }
-impl LayoutNodeView for Element {
+impl LayoutNodeView for ProjectedElement {
     fn node_name(&self) -> &str {
         &self.tag
     }
@@ -1095,8 +1095,8 @@ pub(super) fn svg_clip_resource_binding(
 mod svg_text_path_tests {
     use super::*;
 
-    fn svg_element(tag: &str, attributes: Vec<(&str, &str)>, children: Vec<Child>) -> Element {
-        Element {
+    fn svg_element(tag: &str, attributes: Vec<(&str, &str)>, children: Vec<Child>) -> ProjectedElement {
+        ProjectedElement {
             tag: tag.to_owned(),
             namespace: DOMNamespace::kSVG,
             id: None,

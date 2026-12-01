@@ -141,24 +141,10 @@ static NEXT_STYLE_IMAGE_REFERENCE_REVISION: AtomicU64 = AtomicU64::new(1);
 
 // A C++ DOMNode* can name a document node in a different Document arena.
 // Arena indices alone cannot carry that identity across Rust documents.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct DOMOwnerHandle {
-    arena_id: u64,
-    node_id: u64,
-}
-
-impl DOMOwnerHandle {
-    // Identity adapter for source uses of OwnerDocumentNode()->Id().
-    // The arena component remains part of handle equality and adoption.
-    pub fn Id(self) -> u64 {
-        self.node_id
-    }
-    /// Opaque identity for source pointer-equality checks across documents.
-    /// Node Id alone can be equal in distinct canonical arenas.
-    pub fn Identity(self) -> u128 {
-        ((self.arena_id as u128) << 64) | self.node_id as u128
-    }
-}
+// `DOMOwnerHandle` is the old name of the one node handle `crate::Node`;
+// engines move to `dom::Node` one by one (crates/dom/README.md), then this
+// alias goes.
+pub use crate::node_handle::Node as DOMOwnerHandle;
 
 // cpp: dom/document.h:19-27
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1979,6 +1965,11 @@ impl PersistentDocument {
     }
     pub fn Root(&self) -> usize {
         self.root
+    }
+    /// The process-unique identity of this Document arena: the owner half of
+    /// every `crate::Node` handle it allocates.
+    pub fn ArenaId(&self) -> u64 {
+        self.arena_id
     }
     // Identity adapter for C++ &Document::Root(), which is distinct from
     // Root().OwnerDocumentNode(): a document node has no owner document.

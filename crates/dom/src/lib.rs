@@ -29,6 +29,8 @@ pub mod native_execution_context_lifetime;
 pub mod node_references;
 pub mod node_iterator;
 pub use node_iterator::DOMNodeIteratorHandle;
+pub mod node_handle;
+pub use node_handle::{Element, Node};
 pub mod node_removal_observer;
 pub mod persistent_document;
 pub mod popup_state;
@@ -53,8 +55,13 @@ pub struct VideoFrameMetadata {
     pub height: u32,
 }
 
+/// An owned copy of one element's attributes (plus `data-computed-*` style
+/// values) made by `layout_mapping::svg_clip_path_graph` for the SVG
+/// clip-path/mask resource graph, which then reparses it. It is a second
+/// model of the live element and is to be deleted (crates/dom/README.md,
+/// "Node handles"); it is not Blink's Element, which is [`Element`].
 #[derive(Clone, Debug)]
-pub struct Element {
+pub struct ProjectedElement {
     pub tag: String,
     pub namespace: persistent_document::DOMNamespace,
     pub id: Option<String>,
