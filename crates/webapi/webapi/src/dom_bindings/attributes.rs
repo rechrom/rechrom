@@ -322,9 +322,11 @@ impl DOMJavaScriptBindings {
         webapi_dom::geometry_wrappers::ElementScrollAttribute(&self.document, host.read_metric.as_mut(), host.write_scroll.as_mut(), receiver, interface, member, setter)
     }
 
+    /// The generated bootstrap's brand check (`__domHasInterface(value,
+    /// interface)`).
     pub(super) fn AttributeCall(
         &mut self,
-        receiver: HostObjectId,
+        _receiver: HostObjectId,
         operation: &str,
         arguments: &[HostValue],
     ) -> HostResult {
@@ -337,32 +339,41 @@ impl DOMJavaScriptBindings {
             };
             return Self::value(HostValue::Boolean(implements));
         }
-        let [HostValue::String(interface), HostValue::String(member), rest @ ..] = arguments else {
-            return Self::type_error("Invalid native attribute invocation");
-        };
+        Self::type_error("Invalid native attribute invocation")
+    }
+
+    /// A generated attribute setter's member function (Blink's generated
+    /// AttributeSetCallback): `interface`'s attribute `member` of
+    /// `receiver`, with the converted value and the [CEReactions] flag
+    /// first in `rest`.
+    pub(super) fn AttributeSetter(
+        &mut self,
+        receiver: HostObjectId,
+        interface: &str,
+        member: &str,
+        rest: &[HostValue],
+    ) -> HostResult {
         if !self.ImplementsDOMInterface(receiver, interface) {
             return Self::type_error("Illegal invocation");
         }
         // An Attr's Node setters (nodeValue / textContent set its value).
         if interface == "Node" {
-            let member = member.clone();
-            if let Some(result) = self.AttrNodeMember(receiver, IDLOperation::Set, &member, rest) {
+            if let Some(result) = self.AttrNodeMember(receiver, IDLOperation::Set, member, rest) {
                 return result;
             }
         }
         // DocumentOrShadowRoot.adoptedStyleSheets' setter: the converted
         // sequence crosses as its length, the [CEReactions] flag, then the
         // sheets (`emit_js`'s sequence-typed attribute wire).
-        if member == "adoptedStyleSheets" && matches!(interface.as_str(), "Document" | "ShadowRoot") {
+        if member == "adoptedStyleSheets" && matches!(interface, "Document" | "ShadowRoot") {
             let sheets = rest.get(2..).unwrap_or(&[]).to_vec();
             return self.SetAdoptedStyleSheets(receiver, &sheets);
         }
         // Setters of the generated events-area interfaces
         // (Event.returnValue / cancelBubble).
         if GeneratedBindings().Area(interface) == Some(IDLArea::Events) {
-            let member = member.clone();
             return self
-                .DispatchEventsMember(receiver, IDLOperation::Set, &member, rest)
+                .DispatchEventsMember(receiver, IDLOperation::Set, member, rest)
                 .unwrap_or_else(|| Self::type_error("Native attribute is not implemented"));
         }
         if let Some(result) =

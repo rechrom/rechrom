@@ -54,26 +54,37 @@ mod tests {
             &mut self,
             call: &HostCall<'_>,
         ) -> Option<javascript::javascript_runtime::HostContinuation> {
-            if call.operation == HostOperation::kCall && call.member == "__domInvoke" {
-                if let [HostValue::Object(_), HostValue::String(member), arguments @ ..] =
-                    call.arguments
-                {
-                    if member == "__domCreateGetter" {
-                        return Some(dom_bindings::DOMJavaScriptBindings::PrepareGetter(
-                            arguments,
-                        ));
-                    }
-                }
+            if call.operation == HostOperation::kCall && call.member == "__domCreateGetter" {
+                return Some(dom_bindings::DOMJavaScriptBindings::PrepareGetter(
+                    call.arguments,
+                ));
             }
             None
         }
 
         fn GlobalNames(&self) -> Vec<String> {
             vec![
-                "__domInvoke".into(),
+                "__domHasInterface".into(),
+                "__domCreateGetter".into(),
+                "__fetchStart".into(),
+                "__htmlConstruct".into(),
                 "performance".into(),
                 "location".into(),
             ]
+        }
+
+        // The runtime's `__idlMember`: the realm's registration entries.
+        fn BindingMember(
+            &self,
+            interface: &str,
+            member: u32,
+            kind: javascript::javascript_runtime::HostBindingKind,
+        ) -> Option<javascript::javascript_runtime::HostBindingMember> {
+            webapi_bindings::binding_member::BindingMemberOf(
+                dom_bindings::RealmInterface(interface)?,
+                member,
+                kind,
+            )
         }
 
         // The runtime's `__idlInstall` / `__idlRegister`.
@@ -130,16 +141,14 @@ mod tests {
                 };
             }
             if call.operation == HostOperation::kCall {
-                match call.member {
-                    "__domInvoke" => panic!("bootstrap must not invoke a DOM method"),
-                    _ => {
-                        return HostResult {
-                            handled: false,
-                            ..Default::default()
-                        };
-                    }
-                }
-                return HostResult::default();
+                assert!(
+                    call.binding.is_none(),
+                    "bootstrap must not call a generated member"
+                );
+                return HostResult {
+                    handled: false,
+                    ..Default::default()
+                };
             }
             HostResult {
                 handled: false,

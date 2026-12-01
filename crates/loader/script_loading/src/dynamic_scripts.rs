@@ -643,6 +643,19 @@ impl javascript::javascript_runtime::JavaScriptHostBindings for DynamicScriptHos
             function,
         );
     }
+    fn BindingMember(
+        &self,
+        interface: &str,
+        member: u32,
+        kind: javascript::javascript_runtime::HostBindingKind,
+    ) -> Option<javascript::javascript_runtime::HostBindingMember> {
+        javascript::javascript_runtime::JavaScriptHostBindings::BindingMember(
+            &*self.window.borrow(),
+            interface,
+            member,
+            kind,
+        )
+    }
 }
 #[cfg(test)]
 mod tests;

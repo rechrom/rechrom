@@ -21,26 +21,11 @@ impl DOMJavaScriptBindings {
             .GetDocument()
             .HasCustomElementDefinitions();
         // CEReactions is an attribute of the selected IDL accessor, not of the
-        // general host setter bridge (checked/indeterminate/data have no scope).
-        let has_reaction_scope = member != "__domAttributeSet" || {
-            let arguments = if call.receiver == 0 && call.member == "__domInvoke" {
-                &call.arguments[2..]
-            } else {
-                call.arguments
-            };
-            // The selected setter's [CEReactions] from the realm's
-            // registry (the generated IDLMemberEntry); the generated
-            // setter's own flag for a member the registry does not hold
-            // (an unmerged mixin's).
-            match (arguments.first(), arguments.get(1)) {
-                (Some(HostValue::String(interface)), Some(HostValue::String(attribute)))
-                    if GeneratedInterfaces().FindMember(interface, attribute).is_some() =>
-                {
-                    GeneratedInterfaces().CEReactions(interface, attribute)
-                }
-                _ => matches!(arguments.get(3), Some(HostValue::Boolean(true))),
-            }
-        };
+        // general host setter bridge (checked/indeterminate/data have no scope):
+        // the setter member function's own registration entry.
+        let has_reaction_scope = member != "__domAttributeSet"
+            || webapi_bindings::binding_member::BindingMemberRef::Of(call)
+                .is_some_and(|binding| binding.CEReactions());
         let reactions = (custom_elements_active && has_reaction_scope)
             .then(|| self.CustomElementReactionInvoker());
         let custom_elements = self.window_store.CustomElementRegistry();

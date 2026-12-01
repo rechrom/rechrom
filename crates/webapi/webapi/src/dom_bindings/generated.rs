@@ -77,6 +77,38 @@ pub(crate) fn GeneratedBindings() -> &'static GeneratedBindingTable {
     })
 }
 
+/// The registration entry of `interface` among every interface the realm's
+/// generated bootstrap installs (each area's `INTERFACES`, in
+/// `crate::DOMBootstrapSource`'s order; Blink's WrapperTypeInfo of a
+/// generated callback): the entry a member function names.
+pub(crate) fn RealmInterface(interface: &str) -> Option<&'static IDLInterfaceEntry> {
+    static TABLE: std::sync::OnceLock<HashMap<&'static str, &'static IDLInterfaceEntry>> =
+        std::sync::OnceLock::new();
+    TABLE
+        .get_or_init(|| {
+            let mut table = HashMap::new();
+            for entries in [
+                webapi_events::bindings::INTERFACES,
+                webapi_dom::bindings::INTERFACES,
+                webapi_css::bindings::INTERFACES,
+                webapi_html::bindings::INTERFACES,
+                webapi_window::bindings::INTERFACES,
+                webapi_webgpu::bindings::INTERFACES,
+                webapi_fetch::bindings::INTERFACES,
+                webapi_canvas::bindings::INTERFACES,
+                webapi_webgl::bindings::INTERFACES,
+                webapi_animation::bindings::INTERFACES,
+            ] {
+                for &entry in entries {
+                    table.entry(entry.name).or_insert(entry);
+                }
+            }
+            table
+        })
+        .get(interface)
+        .copied()
+}
+
 /// Whether node `index` implements the registered interface `interface`
 /// (the area's own receiver check).
 pub(crate) fn NodeImplements(interface: &str, document: &dom::Document, index: usize) -> bool {
@@ -243,17 +275,16 @@ impl DOMJavaScriptBindings {
 }
 
 impl DOMJavaScriptBindings {
-    /// The constructor of a generated interface (`new Text(data)`), called
-    /// by its generated interface object with the converted arguments.
-    /// [CallWith=Document]: the window's document creates the object.
-    pub(super) fn IDLConstruct(&mut self, arguments: &[HostValue]) -> HostResult {
-        let [HostValue::String(interface), rest @ ..] = arguments else {
-            return Self::type_error("Illegal constructor");
-        };
+    /// The constructor of generated interface `interface` (`new
+    /// Text(data)`, or a legacy factory function's name: `Image`), called
+    /// by its constructor member function with the converted arguments
+    /// `rest`. [CallWith=Document]: the window's document creates the
+    /// object.
+    pub(super) fn IDLConstruct(&mut self, interface: &str, rest: &[HostValue]) -> HostResult {
         // The events area's constructors (Event::Create, CustomEvent,
         // UIEvent, MouseEvent, EventTarget::Create).
         if GeneratedBindings().Area(interface) == Some(IDLArea::Events) {
-            let interface = interface.clone();
+            let interface = interface.to_owned();
             return webapi_events::bindings::Dispatch(
                 &interface,
                 self,
@@ -271,7 +302,7 @@ impl DOMJavaScriptBindings {
             document.Node(document.Root()).Id()
         };
         // [LegacyFactoryFunction] Image() / Audio() (webapi_html).
-        if matches!(interface.as_str(), "Image" | "Audio") {
+        if matches!(interface, "Image" | "Audio") {
             let operation = {
                 let owner = self.document.borrow();
                 let document = owner.GetDocument();
