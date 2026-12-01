@@ -3006,6 +3006,10 @@ impl PageState {
                     resources.ReferrerPolicyReadHandle(),
                 )
             }),
+            observer_targets: Some(Rc::new(local_frame_intersection::FrameObserverTargets {
+                domain: Rc::downgrade(state.local_frames.get().unwrap()),
+                frame: state.local_frames.get().unwrap().root,
+            })),
             read_font_loading: Some(Box::new(move || {
                 fonts
                     .resources
@@ -5850,7 +5854,16 @@ impl Page {
         trace.set("loading", self.loader_engine.IsLoading() as u8 as f64);
         let prologue_trace = browser_tracing::span("lifecycle", "Page.TaskTurnPrologue");
         self.state.RunTextOverflowLayoutInvalidationTasks();
-        self.state.local_frames.get().unwrap().RunIntersectionTask();
+        {
+            // IntersectionObserverController::DeliverNotifications posted on
+            // kInternalIntersectionObserver: the root Window's callbacks run
+            // in its invocation.
+            let domain = self.state.local_frames.get().unwrap().clone();
+            match &mut self.scripts {
+                Some(scripts) => scripts.RunIntersectionTask(&domain),
+                None => domain.RunIntersectionTask(),
+            }
+        }
         self.state.local_frames.get().unwrap().RunFormStateTask();
         self.RunGestureTimeouts()?;
         if self.begin_frame.source.is_none() {
@@ -7143,6 +7156,7 @@ impl Page {
             self.ScheduleDueIntersectionObservation();
             return Ok(());
         }
+        self.RunResizeObserverSteps()?;
         // LocalFrameView::RunPaintLifecyclePhase pushes the artifact of every
         // lifecycle update that painted, also outside BeginMainFrame.
         let artifact = self.CurrentPaintArtifact().map(|artifact| Arc::clone(&artifact));
@@ -7156,6 +7170,43 @@ impl Page {
         }
         let _trace = browser_tracing::span("lifecycle", "Page.UpdateIntersections");
         self.state.local_frames.get().unwrap().UpdateIntersections()
+    }
+
+    /// LocalFrameView::UpdateLifecyclePhasesInternal's ResizeObserver loop
+    /// (local_frame_view.cc:2563-2610, 2636-2639): after the lifecycle,
+    /// the root Window's NotifyResizeObservers delivers the observations
+    /// deeper than the last delivered depth; a delivery may dirty style or
+    /// layout, so the lifecycle runs again until nothing is delivered (the
+    /// depth limit ends it, reporting the loop-limit error once and
+    /// scheduling the next frame). Then the limit is cleared. The re-run
+    /// lifecycle also paints (Blink repeats style, layout and pre-paint
+    /// only).
+    fn RunResizeObserverSteps(&mut self) -> io::Result<()> {
+        if self.scripts.is_none() {
+            return Ok(());
+        }
+        let _trace = browser_tracing::span("lifecycle", "Page.NotifyResizeObservers");
+        loop {
+            let steps = self.scripts.as_mut().unwrap().NotifyResizeObservers();
+            match steps {
+                webapi::dom_bindings::ResizeObserverSteps::Delivered => {
+                    self.UpdateFrameIfNeededInternal()?;
+                }
+                webapi::dom_bindings::ResizeObserverSteps::LoopLimit => {
+                    // LocalFrameView::ScheduleAnimation.
+                    self.state.dirty.set(true);
+                    self.state.scroll_only.set(false);
+                    self.state.animation_begin_frame_requested.set(true);
+                    self.RequestBeginFrameIfNeeded();
+                    break;
+                }
+                webapi::dom_bindings::ResizeObserverSteps::Settled => break,
+            }
+        }
+        if let Some(scripts) = self.scripts.as_ref() {
+            scripts.ClearResizeObserverLimit();
+        }
+        Ok(())
     }
 
     /// IntersectionObserverController::ScheduleIntersectionObserverForDocument

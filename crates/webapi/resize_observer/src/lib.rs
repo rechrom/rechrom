@@ -254,6 +254,14 @@ impl ResizeObserver {
     pub fn HasPendingActivity(&self) -> bool {
         !self.active.borrow().is_empty()
     }
+    /// Whether an Element's ResizeObserverData still holds an observation
+    /// of this observer (and so traces it: resize_observer.cc:166-170).
+    pub fn HasObservations(&self) -> bool {
+        self.observations
+            .borrow()
+            .iter()
+            .any(|o| o.strong_count() != 0)
+    }
     pub fn SkippedObservations(&self) -> bool {
         self.skipped.get()
     }

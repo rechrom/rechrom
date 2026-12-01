@@ -282,42 +282,47 @@ impl PageScripts {
     }
     pub(super) fn DidPaint(&mut self) {
         self.owners.interaction.DidPaint();
-        // Chromium gathers intersection and resize observations from committed
-        // post-layout geometry.  The JS helpers only queue observer delivery,
-        // so callbacks remain a later task and cannot re-enter this paint.
-        // cpp: third_party/blink/renderer/core/frame/local_frame_view.cc:1618-1623,2246-2250
-        //      Without an IntersectionObserverController or a
-        //      ResizeObserverController, the post-lifecycle steps do nothing.
-        let controllers = self
-            .owners
-            .web_api
-            .DOMBindings()
-            .try_borrow()
-            .map_or(
-                webapi::dom_bindings::ScriptObserverControllers {
-                    intersection: true,
-                    resize: true,
-                },
-                |bindings| bindings.ScriptObserverControllers(),
-            );
-        let source = match (controllers.intersection, controllers.resize) {
-            (false, false) => return,
-            (true, false) => "globalThis.__browserUpdateIntersectionObservations?.()",
-            (false, true) => "globalThis.__browserUpdateResizeObservations?.()",
-            (true, true) => "globalThis.__browserUpdateIntersectionObservations?.();globalThis.__browserUpdateResizeObservations?.()",
-        };
-        let _trace = browser_tracing::span("lifecycle", "Page.UpdateScriptObservations");
-        let result = self
-            .script
-            .borrow_mut()
-            .EvaluateRaw(source, "browser:observer-update");
-        if let Some(error) = result.exception {
-            self.owners
-                .state
-                .client
-                .borrow_mut()
-                .DidReportScriptError(&error);
+    }
+    /// LocalFrameView::RunResizeObserverSteps -> NotifyResizeObservers
+    /// (local_frame_view.cc:2242-2280, 2744-2763) for the root Window: the
+    /// callbacks run in this Window's invocation, followed by the
+    /// microtask checkpoint.
+    pub(super) fn NotifyResizeObservers(&mut self) -> webapi::dom_bindings::ResizeObserverSteps {
+        let realm = self.script.borrow().Realm().clone();
+        let owners = self.owners.clone();
+        let mut steps = webapi::dom_bindings::ResizeObserverSteps::Settled;
+        let mut script = self.script.borrow_mut();
+        let _ = script.RuntimeMut().WithHostRuntime(&realm, &mut |runtime| {
+            steps = owners.web_api.NotifyResizeObservers(runtime);
+        });
+        drop(script);
+        if steps == webapi::dom_bindings::ResizeObserverSteps::Delivered {
+            self.Checkpoint();
         }
+        steps
+    }
+    /// LocalFrameView::ClearResizeObserverLimit for the root Window.
+    pub(super) fn ClearResizeObserverLimit(&self) {
+        self.owners.web_api.ClearResizeObserverLimit();
+    }
+    /// One IntersectionObserverController task of the frame domain
+    /// (kInternalIntersectionObserver): the root Window's observer
+    /// callbacks it delivers run in this Window's invocation, followed by
+    /// the microtask checkpoint.
+    pub(super) fn RunIntersectionTask(&mut self, domain: &super::local_frame::LocalFrameDomain) {
+        if !domain.HasIntersectionTask() {
+            return;
+        }
+        let realm = self.script.borrow().Realm().clone();
+        let owners = self.owners.clone();
+        let mut script = self.script.borrow_mut();
+        let _ = script.RuntimeMut().WithHostRuntime(&realm, &mut |runtime| {
+            owners
+                .web_api
+                .WithObserverRuntime(runtime, || domain.RunIntersectionTask());
+        });
+        drop(script);
+        self.Checkpoint();
     }
     /// Dispatch the CSSOM View per-frame scroll event queue before rAF.
     /// Blink's Document::EnqueueScrollEventForNode stores these events in the

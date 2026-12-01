@@ -30,3 +30,29 @@ pub type ReadUsedMetric = Box<dyn FnMut(HostObjectId, &str) -> Option<f64>>;
 /// Element::setScrollLeft / setScrollTop: the Page routes the new offset
 /// through the element's scrollable area.
 pub type WriteElementScroll = Box<dyn FnMut(HostObjectId, LayoutOffset)>;
+
+/// The Page's observer targets of this Window's Document (`observers`):
+/// the canonical layout-backed target an Element (or the Document, as an
+/// explicit root) keeps for its observations (Element::
+/// EnsureIntersectionObserverData / EnsureResizeObserverData) and the
+/// Document's IntersectionObserverController environment (Document::
+/// EnsureIntersectionObserverController: the Page's clock, task posting and
+/// post-lifecycle update). Layout is read by the targets, never copied.
+pub trait ObserverTargets {
+    /// The IntersectionObserver target of node `node` (an Element, or the
+    /// Document for an explicit root); `None` for any other node.
+    fn IntersectionTarget(
+        &self,
+        node: HostObjectId,
+    ) -> Option<std::rc::Rc<dyn intersection_observer::IntersectionObserverTarget>>;
+    /// The Document's IntersectionObserver environment, creating its
+    /// controller on first use.
+    fn IntersectionEnvironment(
+        &self,
+    ) -> Option<std::rc::Rc<dyn intersection_observer::IntersectionObserverEnvironment>>;
+    /// The ResizeObserver target of Element `node`.
+    fn ResizeTarget(
+        &self,
+        node: HostObjectId,
+    ) -> Option<std::rc::Rc<dyn resize_observer::ResizeObserverTarget>>;
+}

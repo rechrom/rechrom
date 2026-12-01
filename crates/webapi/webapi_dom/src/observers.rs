@@ -4,22 +4,36 @@
 //! core/intersection_observer and core/resize_observer at 6c1d401f), over
 //! the native value roots `intersection_observer` and `resize_observer`.
 //!
-//! Prepared, not routed: window_webidl.js still answers both observers in
-//! script (`__browserUpdateIntersectionObservations` /
-//! `__browserUpdateResizeObservations`).
+//! The observers, entries and sizes are wrappers of the Window's store
+//! (their Element arguments are node wrappers, whose ids are node ids),
+//! which the facade lends as [`ObserverHost`] with this area's per-Window
+//! state, [`WindowObservers`]: the Page's observer targets door
+//! (`doors::ObserverTargets`: the canonical layout-backed target of an
+//! Element and the Document's IntersectionObserverController environment),
+//! the Window's ResizeObserverController (ResizeObserverController::From
+//! the window supplement, created by the first ResizeObserver) and the
+//! runtime of the rendering step that is delivering.
 //!
-//! The observers are wrappers of the Document's store (their arguments are
-//! Element wrappers, whose ids are node ids). Everything that needs the
-//! Page crosses [`ObserverHost`]: an Element's canonical observer target
-//! (Element::EnsureIntersectionObserverData / ResizeObserverData through
-//! the Page's layout-backed adapter, like `browser::page::
-//! local_frame_intersection`), the Document's controllers and environment,
-//! the wrapper store, and the callback invocation (V8IntersectionObserver
-//! Callback / V8ResizeObserverCallback::InvokeAndReportException), which
-//! the facade runs when the native controllers deliver.
-//! DOMRectReadOnly is a bootstrap script class, so the rect attributes are
-//! host members: the facade builds them from the entry's native rects.
+//! Delivery follows Blink:
+//! - IntersectionObserver (V8IntersectionObserverDelegate::
+//!   GetDeliveryBehavior is kPostTaskToDeliver, bindings/core/v8/
+//!   v8_intersection_observer_delegate.h:33-35): the Document's controller
+//!   computes after the lifecycle (LocalFrameView::RunPostLifecycleSteps,
+//!   the Page's `UpdateIntersections`) and posts
+//!   IntersectionObserverController::DeliverNotifications
+//!   (intersection_observer_controller.cc:93-127), which invokes each
+//!   observer's callback with (entries, observer).
+//! - ResizeObserver: LocalFrameView::NotifyResizeObservers
+//!   (local_frame_view.cc:2242-2280) in the rendering steps
+//!   ([`NotifyResizeObservers`], called by the Page with its runtime), with
+//!   the depth limit and the loop-limit error.
+//!
+//! A callback runs with the runtime of the delivering step when the Page
+//! lent one ([`WindowObservers::WithRuntime`]); otherwise (a child frame's
+//! intersection task) it runs in a task of the Window's host task queue.
 
+use crate::doors::ObserverTargets;
+use crate::geometry::DOMRectNative;
 use crate::idl::{
     self, IntersectionObserverEntryImpl, IntersectionObserverImpl, ResizeObserverEntryImpl,
     ResizeObserverImpl, ResizeObserverSizeImpl,
@@ -28,10 +42,11 @@ use foundation::{gfx::RectF, Length};
 use intersection_observer::{
     DeliveryBehavior, IntersectionObserver as NativeIntersectionObserver,
     IntersectionObserverDelegate, IntersectionObserverEntry as NativeIntersectionEntry,
-    IntersectionObserverEnvironment, IntersectionObserverParams, IntersectionObserverTarget,
-    MarginTarget, ObserverOptionsError,
+    IntersectionObserverParams, IntersectionObserverTarget, MarginTarget, ObserverOptionsError,
 };
-use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue, JavaScriptFunction};
+use javascript::javascript_runtime::{
+    HostObjectRef, HostResult, HostValue, JavaScriptFunction, JavaScriptHostRuntime,
+};
 use resize_observer::{
     ResizeObserver as NativeResizeObserver, ResizeObserverBoxOptions as NativeBox,
     ResizeObserverController, ResizeObserverDelegate, ResizeObserverEntry as NativeResizeEntry,
@@ -39,32 +54,113 @@ use resize_observer::{
 };
 use std::{
     any::Any,
-    cell::Cell,
+    cell::{Cell, RefCell},
+    ptr::NonNull,
     rc::{Rc, Weak},
     time::Duration,
 };
 use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
 
-/// What the observer bindings need from the facade and the Page.
+/// The Window's wrapper store as the observer bindings borrow it.
 pub trait ObserverHost {
-    /// The canonical IntersectionObserver target of Element (or Document,
-    /// for an explicit root) wrapper `node`; `None` when it is not one.
-    fn IntersectionTarget(&self, node: u64) -> Option<Rc<dyn IntersectionObserverTarget>>;
-    /// The Document's IntersectionObserver environment (controller, clock,
-    /// task posting).
-    fn IntersectionEnvironment(&self) -> Option<Rc<dyn IntersectionObserverEnvironment>>;
-    /// The canonical ResizeObserver target of Element wrapper `node`.
-    fn ResizeTarget(&self, node: u64) -> Option<Rc<dyn ResizeObserverTarget>>;
-    /// The Document's ResizeObserverController.
-    fn ResizeController(&self) -> Option<Rc<ResizeObserverController>>;
-    /// The wrapper of `object` in the Document's store (one per identity).
-    fn Wrap(&self, object: Rc<dyn Any>) -> u64;
+    /// This area's state of the Window.
+    fn ObserverState(&self) -> &WindowObservers;
+    /// The wrapper of `object` as an `interface` object (one per native
+    /// identity).
+    fn Wrap(&self, interface: &'static str, object: Rc<dyn Any>) -> u64;
     /// The native object of wrapper `id`.
     fn Native(&self, id: u64) -> Option<Rc<dyn Any>>;
-    /// Invoke an observer callback with `(entries, observer)` and `this` =
-    /// the observer, reporting its exception (the entries are wrapped by the
-    /// host).
-    fn InvokeObserverCallback(&self, callback: &JavaScriptFunction, observer: u64, entries: Vec<Rc<dyn Any>>);
+    /// The DOMRectReadOnly wrapper of `rect` (one per native).
+    fn WrapRect(&self, rect: Rc<DOMRectNative>) -> u64;
+    /// Root (or release) observer wrapper `observer` while it observes: the
+    /// observed Elements' observation data trace their observer
+    /// (ElementIntersectionObserverData / ResizeObserverData).
+    fn SetObserving(&self, observer: u64, observing: bool);
+    /// `value` (holding wrapper references) in the Window's namespace.
+    fn ScriptValue(&self, value: HostValue) -> HostValue;
+    /// One task with the realm runtime on the Window's host task queue.
+    fn PostTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool;
+    /// ExecutionContext::IsContextDestroyed.
+    fn IsContextDestroyed(&self) -> bool;
+}
+
+/// This area's per-Window observer state in the Window's store.
+#[derive(Default)]
+pub struct WindowObservers {
+    targets: RefCell<Option<Rc<dyn ObserverTargets>>>,
+    /// ResizeObserverController::From(window): created by the first
+    /// ResizeObserver (ResizeObserver::Create, resize_observer.cc:24-34).
+    resize: RefCell<Option<Rc<ResizeObserverController>>>,
+    /// The runtime lent by the rendering step that is delivering
+    /// ([`Self::WithRuntime`]); taken while a callback uses it.
+    runtime: Cell<Option<NonNull<dyn JavaScriptHostRuntime>>>,
+}
+
+impl WindowObservers {
+    /// Bind the Page's observer targets door.
+    pub fn BindTargets(&self, targets: Option<Rc<dyn ObserverTargets>>) {
+        *self.targets.borrow_mut() = targets;
+    }
+    fn Targets(&self) -> IDLResult<Rc<dyn ObserverTargets>> {
+        self.targets.borrow().clone().ok_or(IDLException::NotImplemented)
+    }
+    /// ResizeObserverController::FromIfExists.
+    pub fn ResizeControllerIfExists(&self) -> Option<Rc<ResizeObserverController>> {
+        self.resize.borrow().clone()
+    }
+    fn EnsureResizeController(&self) -> Rc<ResizeObserverController> {
+        self.resize
+            .borrow_mut()
+            .get_or_insert_with(|| Rc::new(ResizeObserverController::default()))
+            .clone()
+    }
+    /// Run `deliver` (a rendering step's observer delivery) with `runtime`
+    /// lent to the callbacks it invokes.
+    pub fn WithRuntime<R>(&self, runtime: &mut dyn JavaScriptHostRuntime, deliver: impl FnOnce() -> R) -> R {
+        struct Restore<'a> {
+            slot: &'a Cell<Option<NonNull<dyn JavaScriptHostRuntime>>>,
+            previous: Option<NonNull<dyn JavaScriptHostRuntime>>,
+        }
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                self.slot.set(self.previous);
+            }
+        }
+        let lent: NonNull<dyn JavaScriptHostRuntime + '_> = NonNull::from(runtime);
+        // SAFETY: the pointer is only dereferenced by `TryRun` while this
+        // call's `deliver` runs (the guard below restores the slot before
+        // `runtime`'s borrow ends), and `TryRun` takes it out of the slot
+        // while using it, so no two `&mut` exist at once.
+        let lent: NonNull<dyn JavaScriptHostRuntime> = unsafe { std::mem::transmute(lent) };
+        let _restore = Restore {
+            slot: &self.runtime,
+            previous: self.runtime.replace(Some(lent)),
+        };
+        deliver()
+    }
+    /// Run `callback` with the lent runtime; it is handed back when no
+    /// runtime is lent (or the lent one is in use).
+    fn TryRun<F: FnOnce(&mut dyn JavaScriptHostRuntime)>(&self, callback: F) -> Option<F> {
+        let Some(mut lent) = self.runtime.take() else {
+            return Some(callback);
+        };
+        struct Return<'a> {
+            slot: &'a Cell<Option<NonNull<dyn JavaScriptHostRuntime>>>,
+            lent: NonNull<dyn JavaScriptHostRuntime>,
+        }
+        impl Drop for Return<'_> {
+            fn drop(&mut self) {
+                self.slot.set(Some(self.lent));
+            }
+        }
+        let _return = Return {
+            slot: &self.runtime,
+            lent,
+        };
+        // SAFETY: see `WithRuntime`; the slot is empty while it is used.
+        callback(unsafe { lent.as_mut() });
+        None
+    }
 }
 
 fn Illegal() -> IDLException {
@@ -76,6 +172,44 @@ fn NativeOf<T: Any>(host: &dyn ObserverHost, id: u64) -> IDLResult<Rc<T>> {
         .ok_or_else(Illegal)?
         .downcast::<T>()
         .map_err(|_| Illegal())
+}
+
+/// V8IntersectionObserverCallback / V8ResizeObserverCallback::
+/// InvokeAndReportException: `callback` with (entries, observer) and `this`
+/// the observer, an exception reported; with the lent runtime, else in a
+/// task of the Window.
+fn InvokeObserverCallback(
+    host: &Rc<dyn ObserverHost>,
+    callback: JavaScriptFunction,
+    observer: u64,
+    entries: Vec<u64>,
+) {
+    let owner = Rc::downgrade(host);
+    let invoke = move |runtime: &mut dyn JavaScriptHostRuntime| {
+        let Some(host) = owner.upgrade() else {
+            return;
+        };
+        if host.IsContextDestroyed() {
+            return;
+        }
+        let this = host.ScriptValue(HostValue::Object(HostObjectRef { id: observer }));
+        let entries = host.ScriptValue(HostValue::Array(
+            entries
+                .into_iter()
+                .map(|id| HostValue::Object(HostObjectRef { id }))
+                .collect(),
+        ));
+        let result = runtime.CallValue(&HostValue::JavaScriptFunction(callback), &this, &[entries, this.clone()]);
+        if let Some(thrown) = result.thrown {
+            runtime.ReportException(&thrown);
+        } else if let Some(exception) = result.exception {
+            let error = runtime.NewError(exception.kind, &exception.message);
+            runtime.ReportException(&error);
+        }
+    };
+    if let Some(invoke) = host.ObserverState().TryRun(invoke) {
+        host.PostTask(Box::new(invoke));
+    }
 }
 
 // ------------------------------------------------------------ Intersection
@@ -204,8 +338,9 @@ pub fn StringifyMargin(margin: &[Length]) -> String {
         .join(" ")
 }
 
-/// V8IntersectionObserverDelegate (intersection_observer.cc:39-76): hands
-/// the delivered entries to the facade's callback invocation.
+/// V8IntersectionObserverDelegate (bindings/core/v8/
+/// v8_intersection_observer_delegate.h): hands the delivered entries to
+/// the callback.
 struct ScriptIntersectionObserverDelegate {
     callback: JavaScriptFunction,
     host: Weak<dyn ObserverHost>,
@@ -220,9 +355,14 @@ impl IntersectionObserverDelegate for ScriptIntersectionObserverDelegate {
         };
         let entries = entries
             .iter()
-            .map(|entry| Rc::new(ScriptIntersectionObserverEntry(entry.clone())) as Rc<dyn Any>)
+            .map(|entry| {
+                host.Wrap(
+                    "IntersectionObserverEntry",
+                    Rc::new(ScriptIntersectionObserverEntry(entry.clone())) as Rc<dyn Any>,
+                )
+            })
             .collect();
-        host.InvokeObserverCallback(&self.callback, self.wrapper.get(), entries);
+        InvokeObserverCallback(&host, self.callback.clone(), self.wrapper.get(), entries);
     }
 }
 
@@ -236,7 +376,7 @@ impl ScriptIntersectionObserver {
     pub fn Native(&self) -> &Rc<NativeIntersectionObserver> {
         &self.native
     }
-    /// The retained callback (the wrapper traces it).
+    /// The retained callback.
     pub fn Callback(&self) -> &JavaScriptFunction {
         &self.delegate.callback
     }
@@ -246,20 +386,33 @@ impl ScriptIntersectionObserver {
 pub struct ScriptIntersectionObserverEntry(pub NativeIntersectionEntry);
 
 impl ScriptIntersectionObserverEntry {
-    /// boundingClientRect (intersection_observer_entry.cc:19-21).
+    /// boundingClientRect (intersection_observer_entry.cc:18-20).
     pub fn BoundingClientRect(&self) -> RectF {
         self.0.geometry.target_rect
     }
-    /// rootBounds (:23-27): only when the geometry reports it.
+    /// rootBounds (:22-26): only when the geometry reports it.
     pub fn RootBounds(&self) -> Option<RectF> {
         self.0
             .geometry
             .should_report_root_bounds
             .then_some(self.0.geometry.root_rect)
     }
-    /// intersectionRect (:29-31).
+    /// intersectionRect (:28-30).
     pub fn IntersectionRect(&self) -> RectF {
         self.0.geometry.intersection_rect
+    }
+}
+
+/// DOMRectReadOnly::FromRectF: a new DOMRectReadOnly per call.
+fn NewRect(host: &dyn ObserverHost, rect: RectF) -> HostObjectRef {
+    HostObjectRef {
+        id: host.WrapRect(Rc::new(DOMRectNative::new(
+            rect.x() as f64,
+            rect.y() as f64,
+            rect.width() as f64,
+            rect.height() as f64,
+            false,
+        ))),
     }
 }
 
@@ -277,12 +430,21 @@ impl IntersectionObserverBinding<'_> {
     fn Entry(&self) -> IDLResult<Rc<ScriptIntersectionObserverEntry>> {
         NativeOf(self.host.as_ref(), self.receiver)
     }
-    fn Target(&self, target: HostObjectRef) -> IDLResult<Rc<dyn IntersectionObserverTarget>> {
-        self.host.IntersectionTarget(target.id).ok_or_else(|| {
-            IDLException::TypeError(
-                "Failed to execute 'observe' on 'IntersectionObserver': parameter 1 is not of type 'Element'.".into(),
-            )
-        })
+    fn Target(&self, target: HostObjectRef, operation: &str) -> IDLResult<Rc<dyn IntersectionObserverTarget>> {
+        self.host
+            .ObserverState()
+            .Targets()?
+            .IntersectionTarget(target.id)
+            .ok_or_else(|| {
+                IDLException::TypeError(format!(
+                    "Failed to execute '{operation}' on 'IntersectionObserver': parameter 1 is not of type 'Element'."
+                ))
+            })
+    }
+    /// The observing root of the wrapper follows the native observations.
+    fn UpdateObserving(&self, observer: &ScriptIntersectionObserver) {
+        self.host
+            .SetObserving(self.receiver, observer.native.HasObservations());
     }
 }
 
@@ -307,16 +469,16 @@ impl IntersectionObserverImpl for IntersectionObserverBinding<'_> {
         let margin = ParseMargin(&options.rootMargin.ToText(), "root")?;
         let scroll_margin = ParseMargin(&options.scrollMargin.ToText(), "scroll")?;
         let thresholds = ParseThresholds(&options.threshold)?;
+        let targets = self.host.ObserverState().Targets()?;
         let root = match &options.root {
             HostValue::Object(root) => Some(
-                self.host
+                targets
                     .IntersectionTarget(root.id)
                     .ok_or(IDLException::NotImplemented)?,
             ),
             _ => None,
         };
-        let environment = self
-            .host
+        let environment = targets
             .IntersectionEnvironment()
             .ok_or(IDLException::NotImplemented)?;
         let delegate = Rc::new(ScriptIntersectionObserverDelegate {
@@ -329,8 +491,9 @@ impl IntersectionObserverImpl for IntersectionObserverBinding<'_> {
             margin_target: MarginTarget::Root,
             scroll_margin,
             thresholds,
-            // V8IntersectionObserverDelegate::GetDeliveryBehavior.
-            behavior: DeliveryBehavior::PostLifecycle,
+            // V8IntersectionObserverDelegate::GetDeliveryBehavior
+            // (v8_intersection_observer_delegate.h:33-35).
+            behavior: DeliveryBehavior::PostTask,
             delay,
             track_visibility: options.trackVisibility,
             internal: false,
@@ -358,7 +521,7 @@ impl IntersectionObserverImpl for IntersectionObserverBinding<'_> {
             native,
             delegate: delegate.clone(),
         });
-        let id = self.host.Wrap(observer as Rc<dyn Any>);
+        let id = self.host.Wrap("IntersectionObserver", observer as Rc<dyn Any>);
         delegate.wrapper.set(id);
         Ok(HostObjectRef { id })
     }
@@ -391,20 +554,24 @@ impl IntersectionObserverImpl for IntersectionObserverBinding<'_> {
     /// IntersectionObserver::observe (intersection_observer.cc:366-389).
     fn observe(&mut self, target: HostObjectRef) -> IDLResult<()> {
         let observer = self.Observer()?;
-        let target = self.Target(target)?;
+        let target = self.Target(target, "observe")?;
         observer.native.Observe(target);
+        self.UpdateObserving(&observer);
         Ok(())
     }
     /// IntersectionObserver::unobserve (:391-409).
     fn unobserve(&mut self, target: HostObjectRef) -> IDLResult<()> {
         let observer = self.Observer()?;
-        let target = self.Target(target)?;
+        let target = self.Target(target, "unobserve")?;
         observer.native.Unobserve(target.as_ref());
+        self.UpdateObserving(&observer);
         Ok(())
     }
     /// IntersectionObserver::disconnect (:411-422).
     fn disconnect(&mut self) -> IDLResult<()> {
-        self.Observer()?.native.Disconnect();
+        let observer = self.Observer()?;
+        observer.native.Disconnect();
+        self.UpdateObserving(&observer);
         Ok(())
     }
     /// IntersectionObserver::takeRecords (:424-431).
@@ -415,9 +582,10 @@ impl IntersectionObserverImpl for IntersectionObserverBinding<'_> {
             .TakeRecords()
             .into_iter()
             .map(|entry| HostObjectRef {
-                id: self
-                    .host
-                    .Wrap(Rc::new(ScriptIntersectionObserverEntry(entry)) as Rc<dyn Any>),
+                id: self.host.Wrap(
+                    "IntersectionObserverEntry",
+                    Rc::new(ScriptIntersectionObserverEntry(entry)) as Rc<dyn Any>,
+                ),
             })
             .collect())
     }
@@ -428,6 +596,19 @@ impl IntersectionObserverImpl for IntersectionObserverBinding<'_> {
 impl IntersectionObserverEntryImpl for IntersectionObserverBinding<'_> {
     fn time(&self) -> IDLResult<f64> {
         Ok(self.Entry()?.0.timestamp)
+    }
+    /// rootBounds (intersection_observer_entry.cc:22-26).
+    fn rootBounds(&self) -> IDLResult<Option<HostObjectRef>> {
+        let entry = self.Entry()?;
+        Ok(entry.RootBounds().map(|rect| NewRect(self.host.as_ref(), rect)))
+    }
+    /// boundingClientRect (intersection_observer_entry.cc:18-20).
+    fn boundingClientRect(&self) -> IDLResult<HostObjectRef> {
+        Ok(NewRect(self.host.as_ref(), self.Entry()?.BoundingClientRect()))
+    }
+    /// intersectionRect (intersection_observer_entry.cc:28-30).
+    fn intersectionRect(&self) -> IDLResult<HostObjectRef> {
+        Ok(NewRect(self.host.as_ref(), self.Entry()?.IntersectionRect()))
     }
     fn isIntersecting(&self) -> IDLResult<bool> {
         Ok(self.Entry()?.0.geometry.IsIntersecting())
@@ -447,8 +628,9 @@ impl IntersectionObserverEntryImpl for IntersectionObserverBinding<'_> {
 
 // ------------------------------------------------------------------ Resize
 
-/// V8 ResizeObserver delegate (resize_observer.cc: V8ResizeObserverCallback
-/// invoked from ResizeObserver::DeliverObservations).
+/// The V8 ResizeObserver delegate (resize_observer.cc: the
+/// V8ResizeObserverCallback invoked from ResizeObserver::
+/// DeliverObservations).
 struct ScriptResizeObserverDelegate {
     callback: JavaScriptFunction,
     host: Weak<dyn ObserverHost>,
@@ -462,9 +644,14 @@ impl ResizeObserverDelegate for ScriptResizeObserverDelegate {
         };
         let entries = entries
             .iter()
-            .map(|entry| ScriptResizeObserverEntry::new(entry.clone()) as Rc<dyn Any>)
+            .map(|entry| {
+                host.Wrap(
+                    "ResizeObserverEntry",
+                    ScriptResizeObserverEntry::new(entry.clone()) as Rc<dyn Any>,
+                )
+            })
             .collect();
-        host.InvokeObserverCallback(&self.callback, self.wrapper.get(), entries);
+        InvokeObserverCallback(&host, self.callback.clone(), self.wrapper.get(), entries);
     }
 }
 
@@ -486,11 +673,13 @@ impl ScriptResizeObserver {
 /// ResizeObserverSize (resize_observer_size.h).
 pub struct ScriptResizeObserverSize(pub resize_observer::ResizeObserverSize);
 
-/// ResizeObserverEntry (resize_observer_entry.cc:20-90): the target, its
-/// content rect and the three box sizes, each a one-element frozen array of
-/// one ResizeObserverSize object per entry.
+/// ResizeObserverEntry (resize_observer_entry.cc:20-115): the target, its
+/// content rect (one DOMRectReadOnly, `content_rect_`) and the three box
+/// sizes, each a one-element frozen array of one ResizeObserverSize per
+/// entry.
 pub struct ScriptResizeObserverEntry {
     pub native: NativeResizeEntry,
+    content_rect: Rc<DOMRectNative>,
     content_box_size: Rc<ScriptResizeObserverSize>,
     border_box_size: Rc<ScriptResizeObserverSize>,
     device_pixel_content_box_size: Rc<ScriptResizeObserverSize>,
@@ -499,8 +688,10 @@ pub struct ScriptResizeObserverEntry {
 impl ScriptResizeObserverEntry {
     pub fn new(native: NativeResizeEntry) -> Rc<Self> {
         let geometry = native.geometry;
+        let [x, y, width, height] = geometry.content_rect;
         Rc::new(Self {
             native,
+            content_rect: Rc::new(DOMRectNative::new(x, y, width, height, false)),
             content_box_size: Rc::new(ScriptResizeObserverSize(geometry.content_box)),
             border_box_size: Rc::new(ScriptResizeObserverSize(geometry.border_box)),
             device_pixel_content_box_size: Rc::new(ScriptResizeObserverSize(
@@ -508,9 +699,17 @@ impl ScriptResizeObserverEntry {
             )),
         })
     }
-    /// contentRect: x, y, width, height (the facade's DOMRectReadOnly).
-    pub fn ContentRect(&self) -> [f64; 4] {
-        self.native.geometry.content_rect
+    /// ResizeObserverEntry::Trace (resize_observer_entry.cc:110-116): the
+    /// content rect and the three sizes its wrapper keeps alive.
+    pub fn TracedChildren(&self) -> (Rc<DOMRectNative>, [Rc<ScriptResizeObserverSize>; 3]) {
+        (
+            self.content_rect.clone(),
+            [
+                self.content_box_size.clone(),
+                self.border_box_size.clone(),
+                self.device_pixel_content_box_size.clone(),
+            ],
+        )
     }
 }
 
@@ -530,28 +729,38 @@ impl ResizeObserverBinding<'_> {
     fn Size(&self) -> IDLResult<Rc<ScriptResizeObserverSize>> {
         NativeOf(self.host.as_ref(), self.receiver)
     }
-    fn Target(&self, target: HostObjectRef) -> IDLResult<Rc<dyn ResizeObserverTarget>> {
-        self.host.ResizeTarget(target.id).ok_or_else(|| {
-            IDLException::TypeError(
-                "Failed to execute 'observe' on 'ResizeObserver': parameter 1 is not of type 'Element'.".into(),
-            )
-        })
+    fn Target(&self, target: HostObjectRef, operation: &str) -> IDLResult<Rc<dyn ResizeObserverTarget>> {
+        self.host
+            .ObserverState()
+            .Targets()?
+            .ResizeTarget(target.id)
+            .ok_or_else(|| {
+                IDLException::TypeError(format!(
+                    "Failed to execute '{operation}' on 'ResizeObserver': parameter 1 is not of type 'Element'."
+                ))
+            })
     }
     fn WrapSize(&self, size: &Rc<ScriptResizeObserverSize>) -> Vec<HostObjectRef> {
         vec![HostObjectRef {
-            id: self.host.Wrap(size.clone() as Rc<dyn Any>),
+            id: self.host.Wrap("ResizeObserverSize", size.clone() as Rc<dyn Any>),
         }]
+    }
+    fn Observe(&self, target: HostObjectRef, observed_box: NativeBox) -> IDLResult<()> {
+        let observer = self.Observer()?;
+        let target = self.Target(target, "observe")?;
+        observer.native.Observe(target, observed_box);
+        self.host
+            .SetObserving(self.receiver, observer.native.HasObservations());
+        Ok(())
     }
 }
 
 // cpp: third_party/blink/renderer/core/resize_observer/resize_observer.cc
 impl ResizeObserverImpl for ResizeObserverBinding<'_> {
-    /// ResizeObserver::Create (resize_observer.cc:24-34).
+    /// ResizeObserver::Create (resize_observer.cc:24-34): the Window's
+    /// ResizeObserverController (created on first use).
     fn Constructor(&mut self, callback: JavaScriptFunction) -> IDLResult<HostObjectRef> {
-        let controller = self
-            .host
-            .ResizeController()
-            .ok_or(IDLException::NotImplemented)?;
+        let controller = self.host.ObserverState().EnsureResizeController();
         let delegate = Rc::new(ScriptResizeObserverDelegate {
             callback,
             host: Rc::downgrade(self.host),
@@ -563,37 +772,35 @@ impl ResizeObserverImpl for ResizeObserverBinding<'_> {
             native,
             delegate: delegate.clone(),
         });
-        let id = self.host.Wrap(observer as Rc<dyn Any>);
+        let id = self.host.Wrap("ResizeObserver", observer as Rc<dyn Any>);
         delegate.wrapper.set(id);
         Ok(HostObjectRef { id })
     }
     /// observe(target, options) (resize_observer.cc:72-84).
     fn observe(&mut self, target: HostObjectRef, options: idl::ResizeObserverOptions) -> IDLResult<()> {
-        let observer = self.Observer()?;
-        let target = self.Target(target)?;
         let observed_box = match options.r#box {
             idl::ResizeObserverBoxOptions::BorderBox => NativeBox::BorderBox,
             idl::ResizeObserverBoxOptions::ContentBox => NativeBox::ContentBox,
             idl::ResizeObserverBoxOptions::DevicePixelContentBox => NativeBox::DevicePixelContentBox,
         };
-        observer.native.Observe(target, observed_box);
-        Ok(())
+        self.Observe(target, observed_box)
     }
     /// observe(target) (resize_observer.cc:86-88): the content box.
     fn observe_1(&mut self, target: HostObjectRef) -> IDLResult<()> {
-        let observer = self.Observer()?;
-        let target = self.Target(target)?;
-        observer.native.Observe(target, NativeBox::ContentBox);
-        Ok(())
+        self.Observe(target, NativeBox::ContentBox)
     }
     fn unobserve(&mut self, target: HostObjectRef) -> IDLResult<()> {
         let observer = self.Observer()?;
-        let target = self.Target(target)?;
+        let target = self.Target(target, "unobserve")?;
         observer.native.Unobserve(target.as_ref());
+        self.host
+            .SetObserving(self.receiver, observer.native.HasObservations());
         Ok(())
     }
     fn disconnect(&mut self) -> IDLResult<()> {
-        self.Observer()?.native.Disconnect();
+        let observer = self.Observer()?;
+        observer.native.Disconnect();
+        self.host.SetObserving(self.receiver, false);
         Ok(())
     }
 }
@@ -603,6 +810,12 @@ impl ResizeObserverEntryImpl for ResizeObserverBinding<'_> {
     fn target(&self) -> IDLResult<HostObjectRef> {
         Ok(HostObjectRef {
             id: self.Entry()?.native.target.NodeId(),
+        })
+    }
+    /// contentRect: the entry's one `content_rect_`.
+    fn contentRect(&self) -> IDLResult<HostObjectRef> {
+        Ok(HostObjectRef {
+            id: self.host.WrapRect(self.Entry()?.content_rect.clone()),
         })
     }
     fn contentBoxSize(&self) -> IDLResult<Vec<HostObjectRef>> {
@@ -626,33 +839,79 @@ impl ResizeObserverSizeImpl for ResizeObserverBinding<'_> {
     }
 }
 
-/// The generated observer interfaces of this module.
-pub fn IsObserverInterface(interface: &str) -> bool {
-    matches!(
-        interface,
-        "IntersectionObserver"
-            | "IntersectionObserverEntry"
-            | "ResizeObserver"
-            | "ResizeObserverEntry"
-            | "ResizeObserverSize"
-    )
+/// What [`NotifyResizeObservers`] did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResizeObserverSteps {
+    /// No controller or nothing to deliver: the lifecycle is done.
+    Settled,
+    /// Observations were delivered; callbacks may have dirtied style or
+    /// layout, so the lifecycle runs again.
+    Delivered,
+    /// The depth limit left observations undelivered: the loop-limit error
+    /// was reported, and the next frame must be scheduled
+    /// (LocalFrameView::ScheduleAnimation).
+    LoopLimit,
 }
 
-/// Whether wrapper `object`'s native implements `interface`.
-pub fn ObserverImplements(object: &Rc<dyn Any>, interface: &str) -> bool {
-    match interface {
-        "IntersectionObserver" => object.is::<ScriptIntersectionObserver>(),
-        "IntersectionObserverEntry" => object.is::<ScriptIntersectionObserverEntry>(),
-        "ResizeObserver" => object.is::<ScriptResizeObserver>(),
-        "ResizeObserverEntry" => object.is::<ScriptResizeObserverEntry>(),
-        "ResizeObserverSize" => object.is::<ScriptResizeObserverSize>(),
-        _ => false,
+/// LocalFrameView::NotifyResizeObservers (local_frame_view.cc:2242-2280)
+/// for this Window, after style, layout and pre-paint: gather the
+/// observations deeper than the last delivered depth; deliver them with
+/// `runtime` lent to the callbacks, or, when only shallower ones changed,
+/// report "ResizeObserver loop completed with undelivered notifications."
+/// once per lifecycle. The Page calls it until it settles, re-running the
+/// lifecycle after each delivery, then [`ClearResizeObserverLimit`]. The
+/// error is reported through the realm's error channel (Rechrom has no
+/// Window ErrorEvent dispatch for reported script errors).
+pub fn NotifyResizeObservers(
+    host: &dyn ObserverHost,
+    runtime: &mut dyn JavaScriptHostRuntime,
+) -> ResizeObserverSteps {
+    let state = host.ObserverState();
+    let Some(controller) = state.ResizeControllerIfExists() else {
+        return ResizeObserverSteps::Settled;
+    };
+    if host.IsContextDestroyed() {
+        return ResizeObserverSteps::Settled;
+    }
+    let min_depth = controller.GatherObservations();
+    if min_depth != ResizeObserverController::DEPTH_BOTTOM {
+        state.WithRuntime(runtime, || controller.DeliverObservations());
+        return ResizeObserverSteps::Delivered;
+    }
+    if controller.SkippedObservations() && !controller.IsLoopLimitErrorDispatched() {
+        controller.ClearObservations();
+        let error = HostValue::String(
+            "ResizeObserver loop completed with undelivered notifications.".into(),
+        );
+        runtime.ReportException(&error);
+        controller.SetLoopLimitErrorDispatched(true);
+        return ResizeObserverSteps::LoopLimit;
+    }
+    // The lifecycle is past kPrePaintClean here: nothing to re-run.
+    ResizeObserverSteps::Settled
+}
+
+/// LocalFrameView::ClearResizeObserverLimit (local_frame_view.cc:
+/// 2765-2772): once the lifecycle loop exits, the next lifecycle may
+/// deliver at any depth again.
+pub fn ClearResizeObserverLimit(host: &dyn ObserverHost) {
+    if let Some(controller) = host.ObserverState().ResizeControllerIfExists() {
+        controller.ClearMinDepth();
+        controller.SetLoopLimitErrorDispatched(false);
     }
 }
 
+/// The generated observer interfaces of this module.
+pub const OBSERVER_INTERFACES: &[&str] = &[
+    "IntersectionObserver",
+    "IntersectionObserverEntry",
+    "ResizeObserver",
+    "ResizeObserverEntry",
+    "ResizeObserverSize",
+];
+
 /// Dispatch `member` of the observer `interface` on wrapper `receiver` (0
-/// for a constructor). `None` when the interface binds no such member
-/// natively (the rect attributes are host members).
+/// for a constructor).
 pub fn DispatchObserver(
     host: &Rc<dyn ObserverHost>,
     interface: &str,

@@ -88,6 +88,10 @@ pub(super) struct WindowWrapperStore {
     fetch: WindowFetchState,
     // The Window's GPU, created on the first navigator.gpu read (`gpu`).
     gpu: webapi_webgpu::window_gpu::WindowGPUState,
+    // The DOM area's observers: the Page's targets door, the Window's
+    // ResizeObserverController and the delivering step's runtime
+    // (`webapi_dom::observers`).
+    pub(super) observers: webapi_dom::observers::WindowObservers,
     trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
     close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
 }
@@ -131,6 +135,7 @@ impl WindowWrapperStore {
             window: Default::default(),
             fetch: Default::default(),
             gpu: Default::default(),
+            observers: Default::default(),
             trusted_types: Default::default(),
             close_watcher_host: Default::default(),
         });
@@ -229,6 +234,11 @@ impl WindowWrapperStore {
                 | "DOMImplementation"
                 | "StaticRange"
                 | "Selection"
+                | "IntersectionObserver"
+                | "IntersectionObserverEntry"
+                | "ResizeObserver"
+                | "ResizeObserverEntry"
+                | "ResizeObserverSize"
                 | "MessageChannel"
                 | "MessagePort"
                 | "MessageEvent"
@@ -364,11 +374,16 @@ impl WindowWrapperStore {
         self.document.clone()
     }
     pub(super) fn NativeValue(&self, id: u64) -> HostValue {
+        self.NamespaceValue(HostValue::Object(HostObjectRef { id }))
+    }
+    /// `value`, whose object references are wrappers of this store, in the
+    /// Window's namespace.
+    pub(super) fn NamespaceValue(&self, value: HostValue) -> HostValue {
         self.namespace
             .borrow()
             .Upgrade()
             .expect("original native Window namespace")
-            .Wrap(HostValue::Object(HostObjectRef { id }))
+            .Wrap(value)
     }
     pub(super) fn BindCurrentEvent(&self, slot: Rc<RefCell<Option<HostValue>>>) {
         *self.current_event.borrow_mut() = slot;

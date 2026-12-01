@@ -25,6 +25,11 @@ const DOM_OBJECT_INTERFACES: &[&str] = &[
     "DOMImplementation",
     "StaticRange",
     "Selection",
+    "IntersectionObserver",
+    "IntersectionObserverEntry",
+    "ResizeObserver",
+    "ResizeObserverEntry",
+    "ResizeObserverSize",
 ];
 
 /// Root reason of a MutationObserver with registrations: Blink's
@@ -52,6 +57,24 @@ impl ScriptNativeObject for NativeDOMObject {
     fn ScriptInterfaceName(&self) -> &'static str {
         self.interface
     }
+    /// A ResizeObserverEntry traces its content rect and sizes.
+    fn VisitNativeObjects(&self, visit: &mut dyn FnMut(Rc<dyn ScriptNativeObject>)) {
+        if let Some(entry) = self
+            .object
+            .downcast_ref::<webapi_dom::observers::ScriptResizeObserverEntry>()
+        {
+            let (rect, sizes) = entry.TracedChildren();
+            visit(Rc::new(super::geometry_wrappers::NativeGeometry(
+                webapi_dom::geometry::GeometryObject::Rect(rect),
+            )));
+            for size in sizes {
+                visit(Rc::new(NativeDOMObject {
+                    interface: "ResizeObserverSize",
+                    object: size,
+                }));
+            }
+        }
+    }
 }
 
 impl DOMWrapperStore for window_store::WindowWrapperStore {
@@ -64,6 +87,50 @@ impl DOMWrapperStore for window_store::WindowWrapperStore {
     fn Native(&self, id: u64) -> Option<Rc<dyn Any>> {
         self.NativeFromValue::<NativeDOMObject>(&HostValue::Object(HostObjectRef { id }))
             .map(|native| native.object.clone())
+    }
+}
+
+/// The Window store as the DOM area's observers borrow it
+/// (`webapi_dom::observers`): their wrappers are NativeDOMObjects, their
+/// rects geometry wrappers; an observing observer's wrapper is rooted as an
+/// observing MutationObserver's.
+impl webapi_dom::observers::ObserverHost for window_store::WindowWrapperStore {
+    fn ObserverState(&self) -> &webapi_dom::observers::WindowObservers {
+        &self.observers
+    }
+    fn Wrap(&self, interface: &'static str, object: Rc<dyn Any>) -> u64 {
+        let native: Rc<dyn ScriptNativeObject> = Rc::new(NativeDOMObject { interface, object });
+        let id = NativeWrapperStore::EnsureObject(self, native.clone());
+        if interface == "ResizeObserverEntry" {
+            NativeWrapperStore::Trace(self, native);
+        }
+        id
+    }
+    fn Native(&self, id: u64) -> Option<Rc<dyn Any>> {
+        DOMWrapperStore::Native(self, id)
+    }
+    fn WrapRect(&self, rect: Rc<webapi_dom::geometry::DOMRectNative>) -> u64 {
+        webapi_dom::geometry::GeometryWrappers::GeometryWrapper(
+            self,
+            webapi_dom::geometry::GeometryObject::Rect(rect),
+        )
+        .id
+    }
+    fn SetObserving(&self, observer: u64, observing: bool) {
+        self.PublishChange(javascript::javascript_runtime::HostObjectTraceChange::Root {
+            id: observer,
+            reason: OBSERVING_ROOT_REASON,
+            rooted: observing,
+        });
+    }
+    fn ScriptValue(&self, value: HostValue) -> HostValue {
+        self.NamespaceValue(value)
+    }
+    fn PostTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool {
+        self.PostWindowTask(task)
+    }
+    fn IsContextDestroyed(&self) -> bool {
+        webapi_bindings::wrapper_store::NativeObjectStore::IsContextDestroyed(self)
     }
 }
 
@@ -231,6 +298,14 @@ impl DOMJavaScriptBindings {
                 }
                 Some(result)
             }
+            // IntersectionObserver / ResizeObserver and their entries
+            // (`webapi_dom::observers`).
+            _ if webapi_dom::observers::OBSERVER_INTERFACES.contains(&interface) => {
+                let host: Rc<dyn webapi_dom::observers::ObserverHost> = self.native_store.clone();
+                webapi_dom::observers::DispatchObserver(
+                    &host, interface, receiver, operation, member, arguments,
+                )
+            }
             "XMLSerializer" | "DOMImplementation" => {
                 let dom_operation = {
                     let owner = self.document.borrow();
@@ -280,7 +355,14 @@ impl DOMJavaScriptBindings {
     /// The generated constructors of this module's interfaces
     /// (`__idlConstruct`). `None` for another interface.
     pub(super) fn ConstructDOMObject(&self, interface: &str, arguments: &[HostValue]) -> Option<HostResult> {
-        if !matches!(interface, "MutationObserver" | "XMLSerializer" | "StaticRange") {
+        if !matches!(
+            interface,
+            "MutationObserver"
+                | "XMLSerializer"
+                | "StaticRange"
+                | "IntersectionObserver"
+                | "ResizeObserver"
+        ) {
             return None;
         }
         Some(

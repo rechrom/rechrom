@@ -250,13 +250,10 @@ fn main() {
                 ],
                 host: &[],
             },
-            // Wave B2, prepared (`observers`, core/intersection_observer and
-            // core/resize_observer over the native value roots).
-            // window_webidl.js still replaces the IntersectionObserver(Entry)
-            // and ResizeObserver(Entry) classes; ResizeObserverSize has no
-            // global property until they are routed (its .idl's
-            // [RuntimeEnabled] adaptation). DOMRectReadOnly is a bootstrap script class, so the
-            // rect attributes are host members.
+            // Wave B2 group 6 (`observers`, core/intersection_observer and
+            // core/resize_observer over the native value roots): wrappers
+            // of the Window's store, the rect attributes DOMRectReadOnly
+            // wrappers of `geometry`.
             Binding {
                 interface: "IntersectionObserver",
                 native: &[
@@ -267,8 +264,11 @@ fn main() {
             },
             Binding {
                 interface: "IntersectionObserverEntry",
-                native: &["time", "isIntersecting", "isVisible", "intersectionRatio", "target"],
-                host: &["rootBounds", "boundingClientRect", "intersectionRect"],
+                native: &[
+                    "time", "rootBounds", "boundingClientRect", "intersectionRect",
+                    "isIntersecting", "isVisible", "intersectionRatio", "target",
+                ],
+                host: &[],
             },
             Binding {
                 interface: "ResizeObserver",
@@ -277,8 +277,11 @@ fn main() {
             },
             Binding {
                 interface: "ResizeObserverEntry",
-                native: &["target", "contentBoxSize", "borderBoxSize", "devicePixelContentBoxSize"],
-                host: &["contentRect"],
+                native: &[
+                    "target", "contentRect", "contentBoxSize", "borderBoxSize",
+                    "devicePixelContentBoxSize",
+                ],
+                host: &[],
             },
             Binding {
                 interface: "ResizeObserverSize",

@@ -54,10 +54,14 @@ pub use interaction::event::{EventListenerInvocation, EventListenerResult, Event
 pub use services::{
     CloseWatcherHost, DOMBindingsHost, DOMSelectionHost, DOMWindowViewConverter,
     DOMWindowViewProjector, DocumentFocusState, FrameProperty, FramePropertyGetter,
-    ScriptObserverControllers, TextControlSelectionHost,
+    TextControlSelectionHost,
 };
 mod viewport_scroll;
 pub use viewport_scroll::{ViewportScrollBehavior, ViewportScrollState};
+// The Page's observer targets door and the ResizeObserver step result
+// (`webapi_dom::observers`).
+pub use webapi_dom::doors::ObserverTargets;
+pub use webapi_dom::observers::ResizeObserverSteps;
 // MutationObserverAgentData lives in the DOM area (Blink core/dom).
 pub use webapi_dom::mutation_observers::DOMNativeMutationObservers;
 // Native DOM interface implementations (Blink core/dom) live in the
@@ -356,6 +360,7 @@ impl DOMJavaScriptBindings {
             host.event_clock = Some(Rc::new(services::StandaloneEventClock::new()));
         }
         let event_clock = host.event_clock.clone();
+        let observer_targets = host.observer_targets.clone();
         let services = services::DOMServices::new(host);
         let native_record_classes = Rc::new(RefCell::new(HashMap::new()));
         let host_graph = Rc::new(DOMHostGraph::new(
@@ -400,6 +405,8 @@ impl DOMJavaScriptBindings {
             }),
         );
         assert!(host_graph.window_store.set(native_store.clone()).is_ok());
+        webapi_dom::observers::ObserverHost::ObserverState(&*native_store)
+            .BindTargets(observer_targets);
         let mutation_observer_host: Rc<dyn webapi_dom::mutation_observers::ScriptMutationObserverHost> =
             Rc::new(dom_objects::MutationObserverScriptHost {
                 store: native_store.clone(),
@@ -727,6 +734,10 @@ impl DOMJavaScriptBindings {
         self.native_mutation_observers.BindRuntime(realm);
     }
 
+    /// The Window store as the DOM area's observers borrow it.
+    pub(crate) fn ObserverHost(&self) -> Rc<dyn webapi_dom::observers::ObserverHost> {
+        self.native_store.clone()
+    }
     pub fn NativeMutationObservers(&self) -> Rc<DOMNativeMutationObservers> {
         self.native_mutation_observers.clone()
     }

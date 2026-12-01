@@ -285,6 +285,35 @@ impl WebApiEngine {
         ));
     }
 
+    /// LocalFrameView::NotifyResizeObservers for this Window
+    /// (`webapi_dom::observers::NotifyResizeObservers`), its callbacks
+    /// running in `runtime`. The Page re-runs the lifecycle after a
+    /// delivery and calls [`Self::ClearResizeObserverLimit`] once settled.
+    pub fn NotifyResizeObservers(
+        &self,
+        runtime: &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
+    ) -> crate::dom_bindings::ResizeObserverSteps {
+        let host = self.dom.borrow().ObserverHost();
+        webapi_dom::observers::NotifyResizeObservers(&*host, runtime)
+    }
+
+    /// LocalFrameView::ClearResizeObserverLimit for this Window.
+    pub fn ClearResizeObserverLimit(&self) {
+        let host = self.dom.borrow().ObserverHost();
+        webapi_dom::observers::ClearResizeObserverLimit(&*host);
+    }
+
+    /// Run `deliver` (the Document's IntersectionObserverController task)
+    /// with `runtime` lent to the observer callbacks it invokes.
+    pub fn WithObserverRuntime<R>(
+        &self,
+        runtime: &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
+        deliver: impl FnOnce() -> R,
+    ) -> R {
+        let host = self.dom.borrow().ObserverHost();
+        host.ObserverState().WithRuntime(runtime, deliver)
+    }
+
     pub fn EventListenerInterest(&self) -> DOMEventListenerInterest {
         self.dom.borrow().EventListenerInterest()
     }

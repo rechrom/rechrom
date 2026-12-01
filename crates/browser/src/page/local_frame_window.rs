@@ -840,6 +840,10 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 );
             }
         })),
+        observer_targets: Some(Rc::new(super::local_frame_intersection::FrameObserverTargets {
+            domain: frame.domain.clone(),
+            frame: frame.state.Identity(),
+        })),
         read_frame: Some(FrameReader(domain, runtime.document.clone())),
         event_clock: Some(
             frame

@@ -135,6 +135,37 @@ impl IntersectionObserverTarget for FrameIntersectionTarget {
         &self,
         root: Option<&dyn IntersectionObserverTarget>,
         params: &IntersectionObserverParams,
+        flags: u32,
+        root_geometry: &mut Option<RootGeometry>,
+        cache: &mut CachedRects,
+    ) -> Result<IntersectionGeometry, RequiredIntersectionMechanism> {
+        let result = self.ComputeNativeGeometry(root, params, flags, root_geometry, cache);
+        match result {
+            // A script observer's geometry over a mechanism this translation
+            // does not provide yet (cross-frame implicit roots, precise
+            // clip-path / mask clips, SVG replaced-content transforms,
+            // visibility hit tests) is an uncomputed, non-intersecting
+            // geometry for that observation, not a Page failure; internal
+            // observers (lazy frames) keep requiring the mechanism.
+            Err(required) if !params.internal => {
+                browser_tracing::instant_with_text(
+                    "lifecycle",
+                    "IntersectionObserver.RequiredMechanism",
+                    &format!("{required:?}"),
+                    &[],
+                );
+                cache.valid = false;
+                Ok(IntersectionGeometry::default())
+            }
+            result => result,
+        }
+    }
+}
+impl FrameIntersectionTarget {
+    fn ComputeNativeGeometry(
+        &self,
+        root: Option<&dyn IntersectionObserverTarget>,
+        params: &IntersectionObserverParams,
         mut flags: u32,
         root_geometry: &mut Option<RootGeometry>,
         cache: &mut CachedRects,
@@ -245,7 +276,33 @@ impl LocalFrameDomain {
         if doc.NodeHandle(index) != owner {
             return Err(FrameOwnerLoadError::WrongOwnerDocument);
         }
-        if doc.IntersectionController(doc.RootHandle()).is_none() {
+        self.EnsureIntersectionController(frame, document, doc)?;
+        if let Some(target) = doc.IntersectionObserverTarget(index) {
+            return Ok(target);
+        }
+        let target: Rc<dyn IntersectionObserverTarget> = Rc::new(FrameIntersectionTarget {
+            document: Rc::downgrade(document),
+            domain: Rc::downgrade(self),
+            frame,
+            owner,
+            data: doc.EnsureIntersectionObserverData(index),
+        });
+        doc.SetIntersectionObserverTarget(index, target.clone());
+        Ok(target)
+    }
+    /// Document::EnsureIntersectionObserverController: the Document's one
+    /// controller over the frame's clock, task posting and post-lifecycle
+    /// update.
+    pub(super) fn EnsureIntersectionController(
+        self: &Rc<Self>,
+        frame: u64,
+        document: &Rc<DocumentEngine>,
+        doc: &dom::Document,
+    ) -> Result<Rc<IntersectionObserverController>, FrameOwnerLoadError> {
+        if let Some(controller) = doc.IntersectionController(doc.RootHandle()) {
+            return Ok(controller);
+        }
+        {
             let page = self
                 .page
                 .upgrade()
@@ -271,20 +328,9 @@ impl LocalFrameDomain {
                 .controller
                 .set(Rc::downgrade(&controller))
                 .is_ok());
-            doc.SetIntersectionController(doc.RootHandle(), controller);
+            doc.SetIntersectionController(doc.RootHandle(), controller.clone());
+            Ok(controller)
         }
-        if let Some(target) = doc.IntersectionObserverTarget(index) {
-            return Ok(target);
-        }
-        let target: Rc<dyn IntersectionObserverTarget> = Rc::new(FrameIntersectionTarget {
-            document: Rc::downgrade(document),
-            domain: Rc::downgrade(self),
-            frame,
-            owner,
-            data: doc.EnsureIntersectionObserverData(index),
-        });
-        doc.SetIntersectionObserverTarget(index, target.clone());
-        Ok(target)
     }
     pub(super) fn ObserveLazyFrame(
         self: &Rc<Self>,
@@ -313,6 +359,9 @@ impl LocalFrameDomain {
         .map_err(|_| FrameOwnerLoadError::LazyLoadObserver)?;
         observer.Observe(target);
         Ok(Rc::new(LazyFrameSubscription(observer)))
+    }
+    pub(super) fn HasIntersectionTask(&self) -> bool {
+        !self.intersection_tasks.borrow().is_empty()
     }
     pub(super) fn RunIntersectionTask(&self) {
         let next = self.intersection_tasks.borrow_mut().pop_front();
@@ -379,5 +428,162 @@ impl LocalFrameDomain {
             )));
         }
         Ok(())
+    }
+}
+
+/// The observer targets door of one frame's Window bindings
+/// (`webapi::dom_bindings::ObserverTargets`): Element::
+/// EnsureIntersectionObserverData / EnsureResizeObserverData's canonical
+/// targets over this frame's Document and resident Layout, and Document::
+/// EnsureIntersectionObserverController's environment.
+pub(super) struct FrameObserverTargets {
+    pub(super) domain: Weak<LocalFrameDomain>,
+    pub(super) frame: u64,
+}
+impl FrameObserverTargets {
+    /// The frame's live Document and node `node`'s arena index, when the
+    /// node is an Element (or, with `document_root`, the Document).
+    fn Node(
+        &self,
+        node: u64,
+        document_root: bool,
+    ) -> Option<(Rc<LocalFrameDomain>, Rc<DocumentEngine>, usize)> {
+        let domain = self.domain.upgrade()?;
+        let document = domain.Document(self.frame)?;
+        let index = {
+            let dom = document.borrow();
+            let doc = dom.GetDocument();
+            let index = doc.FindNodeById(node)?;
+            match doc.Node(index).Type() {
+                dom::DOMNodeType::kElement => index,
+                dom::DOMNodeType::kDocument if document_root && index == doc.Root() => index,
+                _ => return None,
+            }
+        };
+        Some((domain, document, index))
+    }
+}
+impl webapi::dom_bindings::ObserverTargets for FrameObserverTargets {
+    fn IntersectionTarget(&self, node: u64) -> Option<Rc<dyn IntersectionObserverTarget>> {
+        let (domain, document, index) = self.Node(node, true)?;
+        let dom = document.borrow();
+        let doc = dom.GetDocument();
+        let owner = doc.NodeHandle(index);
+        domain
+            .EnsureIntersectionTarget(self.frame, &document, doc, owner)
+            .ok()
+    }
+    fn IntersectionEnvironment(&self) -> Option<Rc<dyn IntersectionObserverEnvironment>> {
+        let domain = self.domain.upgrade()?;
+        let document = domain.Document(self.frame)?;
+        let dom = document.borrow();
+        let doc = dom.GetDocument();
+        domain
+            .EnsureIntersectionController(self.frame, &document, doc)
+            .ok()
+            .map(|controller| controller.Environment())
+    }
+    fn ResizeTarget(&self, node: u64) -> Option<Rc<dyn resize_observer::ResizeObserverTarget>> {
+        let (domain, document, index) = self.Node(node, false)?;
+        let dom = document.borrow();
+        let doc = dom.GetDocument();
+        if let Some(target) = doc.ResizeObserverTarget(index) {
+            return Some(target);
+        }
+        let target: Rc<dyn resize_observer::ResizeObserverTarget> = Rc::new(FrameResizeTarget {
+            document: Rc::downgrade(&document),
+            domain: Rc::downgrade(&domain),
+            frame: self.frame,
+            owner: doc.NodeHandle(index),
+            data: doc.EnsureResizeObserverData(index),
+        });
+        doc.SetResizeObserverTarget(index, target.clone());
+        Some(target)
+    }
+}
+
+/// An Element's ResizeObserver target (resize_observation.cc): the
+/// Element's observation data and its geometry read from the frame's
+/// resident LayoutObject (resize_observer_utilities.cc through
+/// `LayoutNode::ResizeObserverGeometry`).
+struct FrameResizeTarget {
+    document: Weak<DocumentEngine>,
+    domain: Weak<LocalFrameDomain>,
+    frame: u64,
+    owner: DOMOwnerHandle,
+    data: Rc<resize_observer::ResizeObserverData>,
+}
+impl FrameResizeTarget {
+    fn Index(&self, doc: &dom::Document) -> Option<usize> {
+        doc.FindNodeById(self.owner.Id())
+            .filter(|&index| doc.NodeHandle(index) == self.owner)
+    }
+}
+impl resize_observer::ResizeObserverTarget for FrameResizeTarget {
+    fn Data(&self) -> Rc<resize_observer::ResizeObserverData> {
+        self.data.clone()
+    }
+    fn Geometry(&self) -> resize_observer::ResizeObserverGeometry {
+        let (Some(domain), Some(document)) = (self.domain.upgrade(), self.document.upgrade()) else {
+            return Default::default();
+        };
+        let svg_graphics = {
+            let dom = document.borrow();
+            let doc = dom.GetDocument();
+            match self.Index(doc) {
+                Some(index) => doc.Node(index).IsSVGGraphicsElement(),
+                None => return Default::default(),
+            }
+        };
+        domain
+            .WithLayout(self.frame, |layout| {
+                layout
+                    .CurrentLayoutNode(self.owner.Id())
+                    .map(|node| node.ResizeObserverGeometry(svg_graphics).0)
+            })
+            .flatten()
+            .unwrap_or_default()
+    }
+    /// ResizeObservation::TargetDepth (resize_observation.cc:113-121).
+    fn TargetDepth(&self) -> usize {
+        self.document.upgrade().map_or(0, |document| {
+            let dom = document.borrow();
+            let doc = dom.GetDocument();
+            self.Index(doc)
+                .map_or(0, |index| doc.ResizeObserverTargetDepth(index))
+        })
+    }
+    fn IsInLockedSubtree(&self) -> bool {
+        self.document.upgrade().is_some_and(|document| {
+            let dom = document.borrow();
+            let doc = dom.GetDocument();
+            self.Index(doc)
+                .is_some_and(|index| doc.ResizeObserverIsInLockedSubtree(index))
+        })
+    }
+    /// Only consulted by delegates that skip non-atomic inlines
+    /// (SkipNonAtomicInlineObservations); script observers do not.
+    fn IsNonAtomicInline(&self) -> bool {
+        false
+    }
+    fn IsContextDestroyed(&self) -> bool {
+        !self
+            .document
+            .upgrade()
+            .is_some_and(|d| d.borrow().GetDocument().IsActive())
+    }
+    /// ResizeObserver::observe's ScheduleAnimation: the next lifecycle
+    /// gathers the new observation.
+    fn ScheduleAnimation(&self) {
+        if let Some(domain) = self.domain.upgrade() {
+            domain.dirty.set(true);
+            if let Some(page) = domain.page.upgrade() {
+                page.dirty.set(true);
+                page.scroll_only.set(false);
+            }
+        }
+    }
+    fn NodeId(&self) -> u64 {
+        self.owner.Id()
     }
 }

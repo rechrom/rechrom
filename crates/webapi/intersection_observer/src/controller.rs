@@ -81,7 +81,9 @@ pub struct IntersectionObserverController {
     environment: Rc<dyn IntersectionObserverEnvironment>,
     explicit: RefCell<HashMap<usize, Rc<IntersectionObserver>>>,
     implicit: RefCell<HashMap<usize, (Rc<IntersectionObserver>, Vec<Rc<IntersectionObservation>>)>>,
-    pending: RefCell<HashMap<usize, Rc<IntersectionObserver>>>,
+    // `pending_intersection_observers_` is a HeapLinkedHashSet: delivery
+    // follows scheduling order (intersection_observer_controller.cc:103-127).
+    pending: RefCell<Vec<Rc<IntersectionObserver>>>,
     needs_occlusion_tracking: Cell<bool>,
     has_active_observations: Cell<bool>,
 }
@@ -91,7 +93,7 @@ impl IntersectionObserverController {
             environment,
             explicit: RefCell::new(HashMap::new()),
             implicit: RefCell::new(HashMap::new()),
-            pending: RefCell::new(HashMap::new()),
+            pending: RefCell::new(Vec::new()),
             needs_occlusion_tracking: Cell::new(false),
             has_active_observations: Cell::new(false),
         })
@@ -101,7 +103,12 @@ impl IntersectionObserverController {
     }
     pub fn ScheduleForDelivery(self: &Rc<Self>, observer: Rc<IntersectionObserver>) {
         let behavior = observer.params.behavior;
-        self.pending.borrow_mut().insert(observer.id(), observer);
+        {
+            let mut pending = self.pending.borrow_mut();
+            if !pending.iter().any(|o| o.id() == observer.id()) {
+                pending.push(observer);
+            }
+        }
         if behavior == DeliveryBehavior::PostTask {
             let weak = Rc::downgrade(self);
             self.environment.PostTask(Box::new(move || {
@@ -119,12 +126,12 @@ impl IntersectionObserverController {
         let invoked = self
             .pending
             .borrow()
-            .values()
+            .iter()
             .filter(|o| o.params.behavior == behavior)
             .cloned()
             .collect::<Vec<_>>();
         for observer in invoked {
-            self.pending.borrow_mut().remove(&observer.id());
+            self.pending.borrow_mut().retain(|o| o.id() != observer.id());
             observer.Deliver();
         }
     }
@@ -286,7 +293,7 @@ impl Drop for IntersectionObserverController {
         for (observer, _) in self.implicit.get_mut().values() {
             observer.ClearActive();
         }
-        for observer in self.pending.get_mut().values() {
+        for observer in self.pending.get_mut().iter() {
             observer.ClearActive();
         }
     }
