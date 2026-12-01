@@ -16,6 +16,7 @@ use interaction::dispatch::core::dom::events::{
 };
 use javascript::javascript_runtime::{HostObjectTraceChange, HostValue};
 use std::{any::Any, cell::RefCell, rc::Rc};
+use webapi_bindings::wrapper_store::NativeObjectStore;
 
 /// Wrapper identity and tracing (DOMDataStore, ScriptWrappable::Trace).
 pub trait NativeWrapperStore {
@@ -35,6 +36,35 @@ pub trait NativeWrapperStore {
     fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>>;
     /// The wrapper id bound to a native object identity, if any.
     fn WrapperId(&self, identity: usize) -> Option<u64>;
+}
+
+// Every Window store (`webapi_bindings::wrapper_store`) is the fetch area's
+// wrapper store.
+impl<T: NativeObjectStore<Native = dyn ScriptNativeObject>> NativeWrapperStore for T {
+    fn Allocate(&self) -> u64 {
+        NativeObjectStore::Allocate(self)
+    }
+    fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>) {
+        NativeObjectStore::StoreAt(self, id, object)
+    }
+    fn EnsureObject(&self, object: Rc<dyn ScriptNativeObject>) -> u64 {
+        NativeObjectStore::EnsureObject(self, object)
+    }
+    fn Trace(&self, object: Rc<dyn ScriptNativeObject>) {
+        NativeObjectStore::Trace(self, object)
+    }
+    fn PublishChange(&self, change: HostObjectTraceChange) {
+        NativeObjectStore::Publish(self, vec![change])
+    }
+    fn NativeValue(&self, id: u64) -> HostValue {
+        NativeObjectStore::NativeValue(self, id)
+    }
+    fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
+        NativeObjectStore::ScriptObject(self, id)
+    }
+    fn WrapperId(&self, identity: usize) -> Option<u64> {
+        NativeObjectStore::WrapperId(self, identity)
+    }
 }
 
 /// Native events and event targets bound to wrappers.

@@ -42,6 +42,23 @@ pub fn EntryScriptValue(store: &dyn FetchBindingsHost, value: EntryValue) -> Hos
     }
 }
 
+/// FormData::Entry::Trace: the File objects of `object`'s entries, when it
+/// is a FormData (moved from the facade's Window store).
+pub fn EntryFileObjects(
+    object: &dyn interaction::dispatch::bindings::script_invocation::ScriptNativeObject,
+    natives: &mut Vec<Rc<dyn interaction::dispatch::bindings::script_invocation::ScriptNativeObject>>,
+) {
+    if let Some(data) = object.AsAny().downcast_ref::<FormDataObject>() {
+        data.Read(|data| {
+            for entry in data.Entries() {
+                if let EntryValue::File(file) = &entry.value {
+                    natives.push(Blob::FromFile(file.clone()));
+                }
+            }
+        });
+    }
+}
+
 /// FormData::Entry(name, blob, filename) as a File value: a File keeps its
 /// data owner unless a filename renames it; any other Blob becomes a File
 /// named `filename`, or "blob" (form_data.cc:369-397).

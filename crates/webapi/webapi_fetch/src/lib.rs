@@ -24,6 +24,7 @@
 //! area (crates/webapi/README.md).
 #![allow(non_snake_case)]
 
+pub mod abort_context;
 pub mod abort_signal;
 pub mod bindings;
 pub mod blob;
