@@ -2,7 +2,7 @@ use crate::persistent_document::DOMNamespace;
 use crate::svg_path_parser::ParseSVGPathDefault;
 #[cfg(test)]
 use crate::Child;
-use crate::Element;
+use crate::ProjectedElement;
 use font_engine::text::implementation::character_break_iterator::LengthOfGraphemeCluster;
 use font_engine::text::implementation::unicode_category::Category;
 use foundation::{unicode, StringView};
