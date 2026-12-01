@@ -7,5 +7,6 @@ edition = "2021"
 animation = { path = "../animation" }
 cssom = { path = "../cssom" }
 dom = { path = "../dom" }
+foundation = { path = "../foundation" }
 html = { path = "html" }
 layout = { path = "../layout/layout" }

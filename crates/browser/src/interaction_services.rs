@@ -869,6 +869,8 @@ impl PageInteraction {
 }
 
 // cpp: browser/browser.cc:985-1001
+// The standalone frame owner has no resident LayoutObject, so no element has
+// a native appearance to repaint (Node::InvalidateIfHasEffectiveAppearance).
 fn ApplyInteractionStateMutation(
     document: &Rc<RefCell<DOM>>,
     bindings: &std::rc::Weak<RefCell<DOMJavaScriptBindings>>,
@@ -877,45 +879,23 @@ fn ApplyInteractionStateMutation(
     styles_resolved: &Cell<bool>,
     mutation: InteractionStateMutation,
 ) {
-    {
-        let owner = document.borrow();
-        for id in [
-            mutation.state.focused_node_id,
-            mutation.state.focus_visible_node_id,
-            mutation.state.hovered_node_id,
-            mutation.state.pressed_node_id,
-            mutation.state.multi_select_focused_option_id,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if owner.GetDocument().FindNodeById(id).is_none() {
-                dom::error::invalid_argument("interaction state references a missing DOM node");
-            }
-        }
+    let invalidation = document.borrow_mut().SetUserInteractionState(
+        &mut state.borrow_mut(),
+        mutation.state,
+        &|_| false,
+    );
+    if invalidation.is_empty() {
+        return;
     }
-    if *state.borrow() != mutation.state {
-        *state.borrow_mut() = mutation.state;
-        if let Some(bindings) = bindings.upgrade() {
-            bindings
-                .borrow_mut()
-                .SetFocusedNode(mutation.state.focused_node_id);
-        }
-        // User-action selectors and native control paint both consume this
-        // snapshot. The next lifecycle republishes it to StyleEngine before
-        // resolving the dirty document.
-        document
+    if let Some(bindings) = bindings.upgrade() {
+        bindings
             .borrow_mut()
-            .GetDocumentMut()
-            .StyleStateMut()
-            .impact
-            .Merge(dom::style_state::StyleUpdateImpact {
-                paint: true,
-                ..Default::default()
-            });
-        styles_resolved.set(false);
-        dirty.set(true);
+            .SetFocusedNode(mutation.state.focused_node_id);
     }
+    if invalidation.style {
+        styles_resolved.set(false);
+    }
+    dirty.set(dirty.get() || invalidation.needs_lifecycle());
 }
 
 #[cfg(test)]

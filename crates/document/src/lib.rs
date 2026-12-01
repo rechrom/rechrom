@@ -21,9 +21,9 @@ use std::{
 // (`dom::document_mutation`) so script bindings reach them without this
 // assembly-tier owner; re-exported for the Page callers that name them here.
 pub use dom::document_mutation::{
-    ConnectedSubtreeRequest, DocumentEffects, LayoutMutation, ResourceRequest, ScrollEffect,
-    StyleMutation,
+    ConnectedSubtreeRequest, DocumentEffects, ResourceRequest, ScrollEffect,
 };
+use foundation::LifecycleInvalidation;
 
 /// Owns one resident DOM/CSSOM arena. Clone only the explicit `Handle` when an
 /// existing parser or Web API requires a shared arena reference.
@@ -108,24 +108,31 @@ impl DocumentEngine {
                         ),
                     }
                 }
+                // Element::SetNeedsAnimationStyleRecalc: an element style
+                // change that connects no style sheet owner and changes no
+                // image request.
+                let invalidation = LifecycleInvalidation::STYLE;
+                dom::document_mutation::ScheduleDocumentLifecycle(dom.GetDocument(), invalidation);
                 DocumentEffects {
-                    style: Some(StyleMutation::Recalculate),
-                    layout: None,
+                    invalidation,
                     resource: Vec::new(),
                 }
             }
             animation::DocumentMutation::SetPropertyFlags(flags) => {
-                let changed = self
-                    .dom
-                    .borrow_mut()
-                    .GetDocumentMut()
-                    .SetAnimationPropertyFlags(
-                        flags
-                            .into_iter()
-                            .map(|flags| (flags.node_id, flags.transform, flags.opacity)),
-                    );
+                let mut dom = self.dom.borrow_mut();
+                let changed = dom.GetDocumentMut().SetAnimationPropertyFlags(
+                    flags
+                        .into_iter()
+                        .map(|flags| (flags.node_id, flags.transform, flags.opacity)),
+                );
+                let invalidation = if changed {
+                    LifecycleInvalidation::STYLE
+                } else {
+                    LifecycleInvalidation::NONE
+                };
+                dom::document_mutation::ScheduleDocumentLifecycle(dom.GetDocument(), invalidation);
                 DocumentEffects {
-                    style: changed.then_some(StyleMutation::Recalculate),
+                    invalidation,
                     ..Default::default()
                 }
             }
@@ -208,8 +215,8 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(effects.style, Some(StyleMutation::Recalculate));
-        assert_eq!(effects.layout, None);
+        assert_eq!(effects.invalidation.style, true);
+        assert!(!effects.invalidation.layout);
         assert_eq!(
             effects.resource,
             vec![
@@ -241,8 +248,8 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(effects.style, Some(StyleMutation::Recalculate));
-        assert_eq!(effects.layout, Some(LayoutMutation::InvalidateGeometry));
+        assert_eq!(effects.invalidation.style, true);
+        assert_eq!(effects.invalidation.layout, true);
         assert_eq!(
             effects.resource,
             vec![ResourceRequest::DiscoverConnectedSubtree(
@@ -267,7 +274,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(moved.layout, Some(LayoutMutation::InvalidateGeometry));
+        assert_eq!(moved.invalidation.layout, true);
         let geometry = engine.borrow().GetMeasurementGeometryRevision();
         let detached = engine
             .ApplyDOMMutation(&DOMMutation {
@@ -277,8 +284,8 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(detached.style, None);
-        assert_eq!(detached.layout, None);
+        assert!(!detached.invalidation.style);
+        assert!(!detached.invalidation.layout);
         assert_eq!(engine.borrow().GetMeasurementGeometryRevision(), geometry);
         let attached = engine
             .ApplyDOMMutation(&DOMMutation {
@@ -288,8 +295,8 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(attached.style, Some(StyleMutation::Recalculate));
-        assert_eq!(attached.layout, Some(LayoutMutation::InvalidateGeometry));
+        assert_eq!(attached.invalidation.style, true);
+        assert_eq!(attached.invalidation.layout, true);
         assert!(engine.borrow().GetMeasurementGeometryRevision() > geometry);
         // A style element has no layout subtree. Its CSS invalidation still
         // reaches StyleEngine; Document must preserve query geometry meanwhile.
@@ -319,8 +326,8 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(stylesheet.style, Some(StyleMutation::Recalculate));
-        assert_eq!(stylesheet.layout, None);
+        assert_eq!(stylesheet.invalidation.style, true);
+        assert!(!stylesheet.invalidation.layout);
         assert_eq!(engine.borrow().GetMeasurementGeometryRevision(), geometry);
         // Option text also feeds a rendered select even without option style.
         let option = engine
@@ -331,7 +338,7 @@ mod tests {
                 ..Default::default()
             })
             .unwrap();
-        assert_eq!(option.layout, Some(LayoutMutation::InvalidateGeometry));
+        assert_eq!(option.invalidation.layout, true);
         assert!(engine.borrow().GetMeasurementGeometryRevision() > geometry);
         let textarea_id = {
             let mut owner = engine.borrow_mut();
@@ -349,19 +356,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            engine.ApplyDOMMutation(&value).unwrap().layout,
-            Some(LayoutMutation::InvalidateGeometry)
+            engine.ApplyDOMMutation(&value).unwrap().invalidation.layout,
+            true
         );
         let geometry = engine.borrow().GetMeasurementGeometryRevision();
-        assert_eq!(engine.ApplyDOMMutation(&value).unwrap().layout, None);
+        assert!(!engine.ApplyDOMMutation(&value).unwrap().invalidation.layout);
         assert_eq!(engine.borrow().GetMeasurementGeometryRevision(), geometry);
         let changed = DOMMutation {
             value: "different value".into(),
             ..value
         };
         assert_eq!(
-            engine.ApplyDOMMutation(&changed).unwrap().layout,
-            Some(LayoutMutation::InvalidateGeometry)
+            engine.ApplyDOMMutation(&changed).unwrap().invalidation.layout,
+            true
         );
         assert!(engine.borrow().GetMeasurementGeometryRevision() > geometry);
     }

@@ -19,9 +19,7 @@ use compositor_values::begin_frame::{BeginFrameArgs, BeginFrameArgsType, BeginFr
 use compositor_values::color4f::Color4f as CompositorColor4f;
 use compositor_values::input_to_impl::{InputToImpl, ScrollPhase};
 use scroll_animation::{TimeDelta as CompositorTimeDelta, TimeTicks as CompositorTimeTicks};
-use document::{
-    DocumentEffects, DocumentEngine, LayoutMutation as DocumentLayoutMutation, ResourceRequest,
-};
+use document::{DocumentEngine, ResourceRequest};
 use document_loader::DocumentLoadBudget;
 use document_resources::{DocumentResourceFetcher, DocumentResourceFetcherClient};
 use dom::{
@@ -29,6 +27,7 @@ use dom::{
     UserInteractionState, DOM,
 };
 use foundation::content_security_policy::CSPRequestPolicy;
+use foundation::LifecycleInvalidation;
 use image_decoder::image_decoder::ImageDecoder;
 use image_resource::DocumentImageDecoder;
 pub use interaction::cursor::Cursor;
@@ -2384,6 +2383,41 @@ impl PageState {
         dirty.Insert(resources);
         self.resource_references_dirty.set(dirty);
     }
+    /// Merge an owner's `LifecycleInvalidation` into Page's lifecycle flags
+    /// (crates/browser/README.md, "Page flags and LifecycleInvalidation").
+    /// The owner has already marked its own dirty state and scheduled its
+    /// Document lifecycle (Document::ScheduleLayoutTreeUpdate); Page only
+    /// records which of its phases must run.
+    fn ApplyInvalidation(&self, invalidation: LifecycleInvalidation) {
+        if invalidation.layout {
+            self.layout_revision.set(None);
+        }
+        if invalidation.style {
+            self.styles_resolved.set(false);
+            let mut resources = ResourceReferenceDirty::STYLE_ONLY;
+            if invalidation.active_style_sheets {
+                resources.0 |= ResourceReferenceDirty::STYLE_SHEETS;
+            }
+            if invalidation.image_sources {
+                resources.0 |= ResourceReferenceDirty::IMAGES;
+            }
+            self.MarkResourceReferencesDirty(resources);
+        }
+        if invalidation.paint_resources {
+            self.paint_resources_dirty.set(true);
+        }
+        if invalidation.animation_frame {
+            self.animation_begin_frame_requested.set(true);
+        }
+        if invalidation.invalidates_retained_paint() {
+            self.scroll_only.set(false);
+        } else if invalidation.scroll_offset && !self.dirty.get() {
+            self.scroll_only.set(true);
+        }
+        if invalidation.needs_lifecycle() {
+            self.dirty.set(true);
+        }
+    }
     // cpp: browser/browser.cc:947-981
     fn TryApplyDOMMutation(
         &self,
@@ -2423,20 +2457,7 @@ impl PageState {
             let _trace = browser_tracing::span("dom", "Page.DrainAttributeLifecycle");
             dom::attribute_lifecycle::DrainAttributeLifecycle(&self.document.Handle());
         }
-        // InlineCSSStyleDeclaration::DidMutate -> Element::
-        // InvalidateStyleAttribute (inline_css_style_declaration.cc:36-55,
-        // element.cc:13195-13203) only marks the element for a local style
-        // recalc; Document also classifies it as reaching no ParseAttribute
-        // resource hook. The declaration's images are requested by that
-        // element's style resolution, so no document-wide walk is admitted.
-        let resources = if m.mutation_type == DOMMutationType::kSetAttribute
-            && m.inline_style.is_some()
-        {
-            ResourceReferenceDirty::STYLE_ONLY
-        } else {
-            ResourceReferenceDirty::ALL
-        };
-        self.ApplyDocumentLifecycleEffectsWithResources(&effect, resources);
+        self.ApplyInvalidation(effect.invalidation);
         self.DrainPopupLifecycleWithoutScript();
         // A changed image request cancels its queued event, even if src later
         // changes back to the same URL before the event task runs.
@@ -2528,31 +2549,10 @@ impl PageState {
             .unwrap_or_else(|error| std::panic::panic_any(error));
     }
 
-    fn ApplyDocumentLifecycleEffectsWithResources(
-        &self,
-        effects: &DocumentEffects,
-        resources: ResourceReferenceDirty,
-    ) {
-        // Blink leaves detailed dirty nodes on Document. The effect only admits
-        // the relevant lifecycle engines. Attribute changes keep committed
-        // geometry until computed-style diffing proves layout changed.
-        if effects.layout == Some(DocumentLayoutMutation::InvalidateGeometry) {
-            self.InvalidateLayoutOutput();
-        }
-        if effects.style.is_some() {
-            self.InvalidateStylePreservingGeometryWithResources(resources);
-        }
-    }
     fn ApplyAnimationOutput(&self, output: animation::AnimationOutput) {
         for mutation in output.document {
             let effects = self.document.ApplyAnimationMutation(mutation);
-            // Animation/transition samples are element style changes
-            // (Element::SetNeedsAnimationStyleRecalc); they connect no
-            // stylesheet owner and change no element image request.
-            self.ApplyDocumentLifecycleEffectsWithResources(
-                &effects,
-                ResourceReferenceDirty::STYLE_ONLY,
-            );
+            self.ApplyInvalidation(effects.invalidation);
         }
         for mutation in output.paint {
             self.paint_engine
@@ -2893,20 +2893,10 @@ impl PageState {
                 // of referenced @font-face/image resources. CSSOM owns rule
                 // invalidation; Page owns lifecycle and resource discovery.
                 // The parser lends this exact Document under its existing
-                // mutable arena borrow. Schedule against that owner directly;
-                // re-borrowing PageState::document here would violate the
-                // same-document handoff contract.
-                if effects.layout == Some(DocumentLayoutMutation::InvalidateGeometry) {
-                    state.layout_revision.set(None);
-                    document.Lifecycle().ScheduleLayout();
-                }
-                if effects.style.is_some() {
-                    document.Lifecycle().ScheduleVisualUpdate();
-                    state.styles_resolved.set(false);
-                    state.MarkResourceReferencesDirty(ResourceReferenceDirty::ALL);
-                    state.scroll_only.set(false);
-                    state.dirty.set(true);
-                }
+                // mutable arena borrow; the Document scheduled its own
+                // lifecycle, and merging the flags never re-borrows
+                // PageState::document.
+                state.ApplyInvalidation(effects.invalidation);
             }
         }));
         let lazy_state = Rc::downgrade(self);
@@ -3899,81 +3889,25 @@ impl PageState {
             }
             PageMutation::ResourceMutation(m) => self.ApplyResourceMutation(m),
             PageMutation::InteractionStateMutation(m) => {
-                let previous = *self.interaction.borrow();
-                if previous != m.state {
-                    let selector_state_changed = previous.focused_node_id
-                        != m.state.focused_node_id
-                        || previous.focus_visible_node_id != m.state.focus_visible_node_id
-                        || previous.hovered_node_id != m.state.hovered_node_id
-                        || previous.pressed_node_id != m.state.pressed_node_id
-                        || previous.multi_select_focused_option_id
-                            != m.state.multi_select_focused_option_id;
-                    let needs_paint = {
-                        let owner = self.document.borrow();
-                        let layout = self.layout_engine.borrow();
-                        let document = owner.GetDocument();
-                        if !::interaction::ValidateInteractionState(document, m.state) {
-                            dom::error::invalid_argument(
-                                "interaction state references a missing DOM node",
-                            );
-                        }
-                        let appearance = |id| layout.HasEffectiveAppearance(id);
-                        let facts = ::interaction::InteractionStateDocumentWithAppearance::new(
-                            document,
-                            &appearance,
-                        );
-                        ::interaction::InteractionStateNeedsPaint(&facts, previous, m.state)
-                    };
-                    *self.interaction.borrow_mut() = m.state;
+                // Document::SetFocusedElement / SetHoverElement /
+                // SetActiveElement: the Document records selector and paint
+                // invalidation; the geometry stays a stale-paint candidate.
+                let invalidation = {
+                    let layout = self.layout_engine.borrow();
+                    self.document.borrow_mut().SetUserInteractionState(
+                        &mut self.interaction.borrow_mut(),
+                        m.state,
+                        &|id| layout.HasEffectiveAppearance(id),
+                    )
+                };
+                if !invalidation.is_empty() {
                     if let Some(bindings) = self.bindings.borrow().upgrade() {
                         bindings
                             .borrow_mut()
                             .SetFocusedNode(m.state.focused_node_id);
                     }
-                    if selector_state_changed {
-                        // User-action selectors and
-                        // :-internal-multi-select-focus consume this snapshot.
-                        // The StyleEngine setter below turns the state change
-                        // into selector invalidation at the next lifecycle.
-                        self.styles_resolved.set(false);
-                        self.scroll_only.set(false);
-                        self.dirty.set(true);
-                    }
-                    if needs_paint {
-                        let mut owner = self.document.borrow_mut();
-                        owner.InvalidatePaint();
-                        owner
-                            .GetDocumentMut()
-                            .StyleStateMut()
-                            .paint_style_nodes
-                            .extend(
-                                [
-                                    previous.hovered_node_id,
-                                    m.state.hovered_node_id,
-                                    previous.pressed_node_id,
-                                    m.state.pressed_node_id,
-                                    previous.focus_visible_node_id,
-                                    m.state.focus_visible_node_id,
-                                    previous.focused_node_id,
-                                    m.state.focused_node_id,
-                                    previous.multi_select_focused_option_id,
-                                    m.state.multi_select_focused_option_id,
-                                ]
-                                .into_iter()
-                                .flatten(),
-                            );
-                        drop(owner);
-                        // Focus/hover/pressed state changes native appearance
-                        // and focus/caret paint, but not box geometry. Preserve
-                        // the last geometry as a stale-paint candidate so a
-                        // synchronous getBoundingClientRect() in the input
-                        // listener does not force a duplicate full layout.
-                        // UpdateFrameIfNeeded still rejects it for PaintCurrent
-                        // and exports the new interaction paint state.
-                        self.scroll_only.set(false);
-                        self.dirty.set(true);
-                    }
                 }
+                self.ApplyInvalidation(invalidation);
             }
             PageMutation::CSSOMMutation(m) => {
                 self.resources

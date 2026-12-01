@@ -44,6 +44,12 @@ Line numbers below are at commit 107e2f9f.
 | `animation_begin_frame_requested` | BeginFrame request without lifecycle | `animation_frame` | PageAnimator::ScheduleVisualUpdate |
 | `resource_references_dirty` (`ResourceReferenceDirty::{STYLE_SHEETS, IMAGES}`, page.rs:676) | document resource discovery walks | `active_style_sheets`, `image_sources` (qualify `style`) | StyleEngine::SetNeedsActiveStyleUpdate, ImageLoader::UpdateFromElement |
 
+`PageState::ApplyInvalidation` (page.rs) is the merge. The two
+`DocumentLifecycle` rewinds in the first rows are the Document's own
+scheduling (Document::ScheduleLayoutTreeUpdate), done by the DOM owner before
+it returns (`dom::document_mutation::ScheduleDocumentLifecycle`); Page sets
+only its flags.
+
 Not fields, because they are owner state Page should stop holding:
 `scroll_updates` / `scroll_event_targets` / `compositor_scroll_updates`
 (the ScrollableArea's pending offsets and scroll-event targets),
@@ -75,6 +81,16 @@ memory cache and font catalog that Layout reads).
   takes a `PaintMutation`).
 
 ### (B3) DOM and interaction state
+
+Done in R1: `dom::DocumentEffects` carries a `LifecycleInvalidation`
+(the `StyleMutation` / `LayoutMutation` effect enums are gone) and the DOM
+mutation, style sheet receiver and animation sample paths merge it through
+`ApplyInvalidation`; the interaction-state arm and its interaction_services.rs
+copy call `DOM::SetUserInteractionState` (dom/src/user_interaction_state.rs),
+which validates, replaces the state, records `paint_style_nodes` and returns
+the invalidation. Still open in this table: the resource requests the DOM
+path routes (image loader, connected subtree), the parser, drag, caret,
+selection, focus and layout-task rows.
 
 | Site | Writes today | Blink owner / method | Target engine and typed method | Invalidation |
 |---|---|---|---|---|

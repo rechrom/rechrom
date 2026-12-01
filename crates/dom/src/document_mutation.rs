@@ -14,18 +14,9 @@ use crate::{
     DOM,
 };
 use cssom::CSSStyleSheet;
+use foundation::LifecycleInvalidation;
 use layout::input::Offset;
 use std::{cell::RefCell, rc::Rc};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StyleMutation {
-    Recalculate,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LayoutMutation {
-    InvalidateGeometry,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConnectedSubtreeRequest {
@@ -52,14 +43,32 @@ pub enum ResourceRequest {
 /// Cross-engine work produced by one document mutation.
 ///
 /// The detailed selector invalidation set and accumulated style impact remain
-/// resident in the Document, matching Blink's Node/Document dirty bits. These
-/// fields only tell the owner which lifecycle engines need an opportunity to
-/// consume that state and which resource discovery work must be routed.
+/// resident in the Document, matching Blink's Node/Document dirty bits, and
+/// the Document has already scheduled its own lifecycle
+/// (`ScheduleDocumentLifecycle`). `invalidation` is only the lifecycle
+/// summary Page merges; `resource` is the resource discovery work Page
+/// routes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DocumentEffects {
-    pub style: Option<StyleMutation>,
-    pub layout: Option<LayoutMutation>,
+    pub invalidation: LifecycleInvalidation,
     pub resource: Vec<ResourceRequest>,
+}
+
+/// The Document's own scheduling for an invalidation it recorded:
+/// LayoutObject::SetNeedsLayout -> LocalFrameView::ScheduleRelayout
+/// (lifecycle at most kStyleClean), then Node::SetNeedsStyleRecalc ->
+/// Document::ScheduleLayoutTreeUpdate (lifecycle kVisualUpdatePending;
+/// core/dom/document.cc, core/dom/document_lifecycle.h).
+pub fn ScheduleDocumentLifecycle(
+    document: &PersistentDocument,
+    invalidation: LifecycleInvalidation,
+) {
+    if invalidation.layout {
+        document.Lifecycle().ScheduleLayout();
+    }
+    if invalidation.style {
+        document.Lifecycle().ScheduleVisualUpdate();
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,10 +87,14 @@ pub fn AppendStyleSheetTo(
     sheet: CSSStyleSheet,
 ) -> DocumentEffects {
     document.AppendStyleSheet(sheet);
+    // StyleEngine::SetNeedsActiveStyleUpdate (style_engine.cc): a connected
+    // sheet can change the active sheets and the referenced @font-face/image
+    // resources. Active-sheet diffing decides whether computed geometry
+    // changed, so layout is not invalidated here.
+    let invalidation = LifecycleInvalidation::STYLE_AND_RESOURCES;
+    ScheduleDocumentLifecycle(document, invalidation);
     DocumentEffects {
-        style: Some(StyleMutation::Recalculate),
-        // Active-sheet diffing decides whether computed geometry changed.
-        layout: None,
+        invalidation,
         resource: Vec::new(),
     }
 }
@@ -320,20 +333,34 @@ pub fn ApplyDOMMutationInTurn(
             image_request: true,
         })
     }));
-    Ok(DocumentEffects {
+    // InlineCSSStyleDeclaration::DidMutate -> Element::
+    // InvalidateStyleAttribute (inline_css_style_declaration.cc:36-55,
+    // element.cc:13195-13203) only marks the element for a local style
+    // recalc and reaches no ParseAttribute resource hook: it connects no
+    // style sheet owner and changes no image request. The declaration's
+    // images are requested by that element's own style resolution.
+    let inline_style_only = mutation.mutation_type == DOMMutationType::kSetAttribute
+        && mutation.inline_style.is_some();
+    let invalidation = LifecycleInvalidation {
         // The Document has already recorded the precise dirty nodes. This
         // is a lifecycle admission signal, not a duplicate invalidation.
-        style: affects_active_tree.then_some(StyleMutation::Recalculate),
+        style: affects_active_tree,
         // Attribute mutations retain geometry until computed-style diffing
         // proves layout changed. Tree/text geometry facts belong to DOM:
         // head/hidden edits retain geometry until the actual CSS diff,
         // while moves and rendered semantic owners already revoke it.
         // Control-value setters also own their native early-return-on-equal
         // check; do not turn that no-op into an unconditional layout flush.
-        layout: (affects_active_tree
+        layout: affects_active_tree
             && !attribute_mutation
-            && (!geometry_recorded_by_dom || geometry_changed))
-            .then_some(LayoutMutation::InvalidateGeometry),
+            && (!geometry_recorded_by_dom || geometry_changed),
+        active_style_sheets: affects_active_tree && !inline_style_only,
+        image_sources: affects_active_tree && !inline_style_only,
+        ..LifecycleInvalidation::NONE
+    };
+    ScheduleDocumentLifecycle(owner.borrow().GetDocument(), invalidation);
+    Ok(DocumentEffects {
+        invalidation,
         resource,
     })
 }
