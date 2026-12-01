@@ -23,7 +23,7 @@ use dom::dom_mutation::DOMMutationEmitter;
 use dom::persistent_document::DOMNodeType;
 use dom::DOM;
 use javascript::javascript_runtime::{
-    HostCall, HostContinuation, HostObjectRef, HostObjectTraceChange, HostOperation, HostResult,
+    HostCall, HostContinuation, HostObjectRef, HostObjectTraceChange, HostResult,
     HostValue, JavaScriptFunction, JavaScriptHostRuntime, JavaScriptValue,
 };
 use webapi_bindings::host_result::{type_error, unhandled, value};
@@ -409,10 +409,12 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         call: &HostCall<'_>,
         local: &dyn Fn(&HostValue) -> Option<u64>,
     ) -> Option<HostContinuation> {
-        if call.receiver != 0 || call.operation != HostOperation::kCall || call.member != "__domInvoke" {
-            return None;
-        }
-        let [value, HostValue::String(member), rest @ ..] = call.arguments else {
+        let Some(webapi_bindings::wrapper_store::GeneratedCall::Operation {
+            receiver: value,
+            member,
+            arguments: rest,
+        }) = webapi_bindings::wrapper_store::GeneratedCall::Read(call)
+        else {
             return None;
         };
         if member.starts_with("__") {
@@ -425,7 +427,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         }
         let owner = self.document.clone();
         let store = self.store.clone();
-        let member = member.clone();
+        let member = member.to_owned();
         let arguments = rest.to_vec();
         Some(Box::new(move |runtime| {
             let mut filter = ScriptNodeFilter {

@@ -1,0 +1,694 @@
+//! The bindings' JavaScriptHostBindings invocation (moved from the
+//! member-name router, `host_router.rs`, group 13a): the continuation of a
+//! host call that needs the realm runtime or must run after every host and
+//! document borrow is released (`PrepareHostInvocation`: the Window store
+//! members, the fetch / navigation / Trusted Types members, DataTransfer,
+//! custom elements, frames, the focus / click / validation / submit doors,
+//! the scoped mutation), and the synchronous invocation (`InvokeHost`),
+//! which selects property interception (`host_properties`) or a host call
+//! (`member_calls`). A generated member's call names its member as a typed
+//! registration entry (`HostCall::binding`) with the receiver first.
+use super::*;
+use webapi_bindings::binding_member::BindingMemberRef;
+use webapi_bindings::wrapper_store::GeneratedCall;
+
+impl DOMJavaScriptBindings {
+    pub(super) fn PrepareHostInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        // A FileList / DataTransferItemList wrapper's indexed reads; its
+        // other property reads resolve the generated prototype members.
+        if call.operation == HostOperation::kGet {
+            let member = if call.symbol == HostSymbol::kNone { call.member } else { "" };
+            if let Some(get) = webapi_events::data_transfer::PrepareInputIndexedGet(
+                &self.native_store,
+                call.receiver,
+                member,
+            ) {
+                return Some(get);
+            }
+        }
+        // Reads never dispatch JS or emit a mutation through this seam. Leave
+        // their receiver validation to get(), instead of looking up every DOM
+        // Proxy receiver once here and again in the actual property read.
+        if call.symbol != HostSymbol::kNone || call.operation == HostOperation::kGet {
+            return None;
+        }
+        // Window.localStorage / sessionStorage (window_local_storage.idl,
+        // window_session_storage.idl: host members of the generated Window):
+        // the Window store's areas, whose first read creates the
+        // named-property wrapper.
+        if call.receiver == 0 && call.operation == HostOperation::kCall && call.member == "__domAttributeGetter" {
+            if let [HostValue::Object(HostObjectRef { id: 0 }), HostValue::String(interface), HostValue::String(member), ..] =
+                call.arguments
+            {
+                // LocalDOMWindow::history() and the Window's Navigation
+                // (window.idl host members): the fetch area's wrappers in
+                // the Window store, read with the script invocation.
+                if interface == "Window" && member == "history" {
+                    return self.native_store.Prepare(0, "__navigationHistoryWindow", &[]);
+                }
+                if interface == "Window" && member == "navigation" {
+                    return self.native_store.Prepare(0, "__navigationWindow", &[]);
+                }
+                // LocalDOMWindow::customElements: the Window's registry.
+                if interface == "Window" && member == "customElements" {
+                    return Some(self.PrepareCustomElementsGetter());
+                }
+                // WindowOrWorkerGlobalScope::trustedTypes
+                // (window_or_worker_global_scope_trusted_types.idl): the
+                // Window's TrustedTypePolicyFactory (the fetch area's).
+                if interface == "Window" && member == "trustedTypes" {
+                    let document = {
+                        let owner = self.document.borrow();
+                        owner.GetDocument().Node(owner.GetDocument().Root()).Id()
+                    };
+                    return self.native_store.Prepare(document, "__trustedTypesFactory", &[]);
+                }
+                if interface == "Window" && matches!(member.as_str(), "localStorage" | "sessionStorage") {
+                    let owner = self.window_store.clone();
+                    let local = member == "localStorage";
+                    let prototype = self.prototypes.get("Storage").cloned();
+                    return Some(Box::new(move |runtime| owner.StorageWrapper(local, prototype, runtime)));
+                }
+            }
+        }
+        // ElementCSSInlineStyle::style (element_css_inline_style.idl, a host
+        // member of the generated HTMLElement / SVGElement / MathMLElement):
+        // the element's one InlineCSSStyleDeclaration.
+        if call.receiver == 0 && call.operation == HostOperation::kCall && call.member == "__domAttributeGetter" {
+            if let [HostValue::Object(HostObjectRef { id: element }), HostValue::String(interface), HostValue::String(member), ..] =
+                call.arguments
+            {
+                if member == "style"
+                    && matches!(interface.as_str(), "HTMLElement" | "SVGElement" | "MathMLElement")
+                {
+                    if !self.ImplementsDOMInterface(*element, interface) {
+                        return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                    }
+                    return Some(self.PrepareStyleDeclaration(CSSWrapperKey::InlineStyle(*element)));
+                }
+                // HTMLOrSVGOrMathMLElement::dataset: the element's
+                // DOMStringMap (`dataset`).
+                if member == "dataset"
+                    && matches!(interface.as_str(), "HTMLElement" | "SVGElement" | "MathMLElement")
+                {
+                    if !self.ImplementsDOMInterface(*element, interface) {
+                        return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                    }
+                    return Some(self.PrepareDataset(*element));
+                }
+            }
+        }
+        // The generated members on the Window store's wrappers, routed to
+        // their areas: Storage, IdleDeadline and the Performance family
+        // (webapi_window), the GPU (webapi_webgpu).
+        let local = |value: &HostValue| self.LocalHostObject(value);
+        let store = &self.window_store;
+        if let Some(continuation) = window_members::PrepareStorageMember(store, call, &local)
+            .or_else(|| window_members::PrepareIdleDeadlineMember(store, call, &local))
+            .or_else(|| window_members::PreparePerformanceMember(store, call, &local))
+            .or_else(|| webapi_webgpu::window_gpu::PrepareGPUMember(store, call, &local))
+            .or_else(|| self.PrepareAnimationMember(call, &local))
+        {
+            return Some(continuation);
+        }
+        // The [HTMLConstructor] of the generated HTML element interfaces
+        // (the Web IDL runtime's constructHTMLElement: the realm's
+        // `__htmlConstruct` host function).
+        if call.receiver == 0
+            && call.operation == HostOperation::kCall
+            && call.binding.is_none()
+            && call.member == "__htmlConstruct"
+        {
+            return Some(self.PrepareHTMLConstructor(call.arguments));
+        }
+        // The generated Window's fetch() host member.
+        if let Some(GeneratedCall::Operation {
+            receiver: HostValue::Object(HostObjectRef { id: 0 }),
+            member,
+            arguments,
+        }) = GeneratedCall::Read(call)
+        {
+            if member == "fetch" {
+                return Some(self.PrepareWindowFetch(arguments));
+            }
+            // Window::getComputedStyle (local_dom_window.cc): the
+            // element's CSSComputedStyleDeclaration. The generated
+            // binding checked the Element argument.
+            if member == "getComputedStyle" {
+                // The Element crossed from the realm global host's
+                // namespace (a retained reference of this one).
+                let Some(element) = arguments.first().and_then(|value| self.LocalHostObject(value))
+                else {
+                    return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                };
+                return Some(self.PrepareStyleDeclaration(CSSWrapperKey::ComputedStyle(element)));
+            }
+            if member == "matchMedia" {
+                let owner = self.window_store.clone();
+                let arguments = arguments.to_vec();
+                return Some(Box::new(move |_| owner.MatchMedia(&arguments)));
+            }
+        }
+        // WebGLRenderingContextBase getParameter / readPixels (generated
+        // host members): typed-array results and the destination view need
+        // the realm runtime (`webapi_webgl::bindings::PrepareContextMember`).
+        if let Some(GeneratedCall::Operation {
+            receiver: value,
+            member,
+            arguments: rest,
+        }) = GeneratedCall::Read(call)
+        {
+            if let Some(id) = self.LocalHostObject(value).filter(|id| self.webgl_contexts.Contains(*id)) {
+                if let Some(continuation) =
+                    webapi_webgl::bindings::PrepareContextMember(&self.webgl_contexts, id, member, rest)
+                {
+                    return Some(continuation);
+                }
+            }
+        }
+        // HTMLElement.innerText's setter and HTMLOptionsCollection's
+        // mutators (`webapi_html::html_element_text`, `options_collection`):
+        // several DOM mutations, each applied before the next is computed.
+        let options_root = |id: HostObjectId| {
+            self.collections
+                .borrow()
+                .get(&id)
+                .filter(|collection| collection.kind == "options")
+                .map(|collection| collection.root)
+        };
+        let realm = webapi_html::text_and_options_members::TextAndOptionsRealm {
+            document: &self.document,
+            emit: &self.emit_mutation,
+            options_root: &options_root,
+            local: &|value| self.LocalHostObject(value),
+            is_html_element: &|id| self.ImplementsDOMInterface(id, "HTMLElement"),
+        };
+        if let Some(continuation) =
+            webapi_html::text_and_options_members::PrepareTextAndOptionsMember(&realm, call)
+        {
+            return Some(continuation);
+        }
+        // FontFaceSet.ready (a host member: the Document's ready property)
+        // and the CSS area's promise-returning operations
+        // (CSSStyleSheet.replace, FontFaceSet.load), whose value the area
+        // answers and whose promise is ToResolvedPromise in the realm.
+        match webapi_bindings::wrapper_store::GeneratedCall::Read(call) {
+            Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
+                receiver,
+                interface: "FontFaceSet",
+                member: "ready",
+            }) => {
+                if let Some(continuation) =
+                    self.LocalHostObject(receiver).and_then(|id| self.PrepareFontFaceSetReady(id))
+                {
+                    return Some(continuation);
+                }
+            }
+            Some(webapi_bindings::wrapper_store::GeneratedCall::Operation {
+                receiver,
+                member: member @ ("replace" | "load"),
+                arguments,
+            }) => {
+                if let Some(id) = self.LocalHostObject(receiver).filter(|id| self.CSSReceiverOf(*id).is_some()) {
+                    let mut result = self
+                        .DispatchCSS(id, IDLOperation::Call, member, arguments)
+                        .unwrap_or_else(Self::unhandled);
+                    // The DOMException a member raised is thrown, which the
+                    // generated promise wrapper turns into a rejection.
+                    if let HostValue::Record(fields) = &result.value {
+                        if let [(name_key, name), (message_key, message)] = fields.as_slice() {
+                            if name_key == "exceptionName" && message_key == "message" {
+                                let thrown =
+                                    self.CreateNativeDOMExceptionValues(name.clone(), message.clone());
+                                result = HostResult {
+                                    thrown: Some(thrown),
+                                    ..Default::default()
+                                };
+                            }
+                        }
+                    }
+                    return Some(Box::new(move |runtime| {
+                        webapi_bindings::host_result::ToResolvedPromise(result, runtime)
+                    }));
+                }
+            }
+            _ => {}
+        }
+        // The fetch area's generated members (AbortController, AbortSignal,
+        // Trusted Types) run with the script invocation.
+        if let Some(continuation) = self.PrepareFetchMember(call) {
+            return Some(continuation);
+        }
+        // The generated Event attributes of a NavigateEvent read its native
+        // event's base (the fetch area's `__navigationEventBase`).
+        if let Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
+            receiver,
+            interface: "Event",
+            member,
+        }) = webapi_bindings::wrapper_store::GeneratedCall::Read(call)
+        {
+            if matches!(
+                member,
+                "type" | "bubbles" | "cancelable" | "composed" | "isTrusted" | "defaultPrevented"
+                    | "timeStamp"
+            ) {
+                if let Some(id) = self.LocalHostObject(receiver) {
+                    if self.native_record_classes.borrow().get(&id) == Some(&"NavigateEvent") {
+                        return self.native_store.Prepare(
+                            id,
+                            "__navigationEventBase",
+                            &[HostValue::String(member.into())],
+                        );
+                    }
+                }
+            }
+        }
+        // The generated DataTransfer family (webapi_events data_transfer),
+        // DataTransfer.setDragImage over the Page's doors.
+        if let Some(webapi_bindings::wrapper_store::GeneratedCall::Operation {
+            receiver,
+            member: "setDragImage",
+            arguments,
+        }) = webapi_bindings::wrapper_store::GeneratedCall::Read(call)
+        {
+            if let Some(id) = self.LocalHostObject(receiver) {
+                if webapi_events::data_transfer::DataTransferInterfaceOf(&*self.native_store, id)
+                    == Some("DataTransfer")
+                {
+                    let result = self.SetInputDataTransferDragImage(id, arguments);
+                    return Some(Box::new(move |_| result));
+                }
+            }
+        }
+        if let Some(continuation) = webapi_events::data_transfer::PrepareDataTransferMember(
+            &self.native_store,
+            call,
+            &|value| self.LocalHostObject(value),
+        ) {
+            return Some(continuation);
+        }
+        // The generated CustomElementRegistry (webapi_html
+        // custom_element_registry.idl).
+        if let Some(continuation) = self.PrepareCustomElementRegistryMember(call) {
+            return Some(continuation);
+        }
+        // The generated CloseWatcher (webapi_html close_watcher.idl).
+        if let Some(continuation) = webapi_html::close_watcher::PrepareCloseWatcherMember(
+            &self.native_store,
+            call,
+            &|value| self.LocalHostObject(value),
+        ) {
+            return Some(continuation);
+        }
+        // The Window's generated History and MediaQueryLists (webapi_window
+        // history.idl, media_query_list.idl).
+        let local = |value: &HostValue| self.LocalHostObject(value);
+        if let Some(continuation) =
+            window_members::PrepareHistoryMember(&self.window_store, call, &local).or_else(|| {
+                window_members::PrepareMediaQueryListMember(&self.window_store, call, &local)
+            })
+        {
+            return Some(continuation);
+        }
+        // TreeWalker / NodeIterator traversals run the NodeFilter.
+        if let Some(continuation) = self.PrepareTraversalMember(call) {
+            return Some(continuation);
+        }
+        // Ordinary properties are resolved by the JavaScript engine. Do not
+        // prepare a native mutation until an installed IDL setter is selected.
+        if call.operation == HostOperation::kSet && self.UsesOrdinaryNodeProperties(call.receiver) {
+            return None;
+        }
+        // A generated member function's call: its receiver (the first
+        // argument), its host member (`BindingMemberRef::HostMember`) and
+        // the arguments after the receiver; a raw host call's own.
+        let binding = BindingMemberRef::Of(call);
+        let (id, member, member_arguments) = if let Some(binding) = &binding {
+            if let [HostValue::Object(o), rest @ ..] = call.arguments {
+                (o.id, binding.HostMember(), rest)
+            } else {
+                return None;
+            }
+        } else {
+            (call.receiver, call.member, call.arguments)
+        };
+        // A named CSSStyleDeclaration write (V8CSSStyleDeclaration's
+        // NamedPropertySetterCallback -> AnonymousNamedSetter) is none of the
+        // special operations below: go straight to its receiver check and
+        // mutation scope.
+        let named_style_write =
+            call.operation == HostOperation::kCall
+                && member == NAMED_SETTER
+                && self.css_wrappers.borrow().Key(id).is_some();
+        'operations: {
+        if named_style_write {
+            break 'operations;
+        }
+        if call.operation == HostOperation::kCall {
+            let arguments = member_arguments;
+            if let Some(continuation) = self.PrepareRangeSelection(id, member, arguments) {
+                return Some(continuation);
+            }
+            if let Some(continuation) = self.PrepareElementScroll(id, member, arguments) {
+                return Some(continuation);
+            }
+            if let Some(continuation) = self.PrepareFullscreen(id, member) {
+                return Some(continuation);
+            }
+            if let Some(continuation) = self.PrepareEditorCommand(id, member, arguments) {
+                return Some(continuation);
+            }
+        }
+        // HTMLFrameOwnerElement::contentWindow / contentDocument (host
+        // members of the generated HTMLIFrameElement). Release the bindings
+        // and DOM borrows before lazily initializing the child's
+        // LocalWindowProxy (which can execute binding bootstrap).
+        let frame_member = match webapi_bindings::wrapper_store::GeneratedCall::Read(call) {
+            Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
+                receiver: HostValue::Object(object),
+                interface: "HTMLIFrameElement",
+                member: member @ ("contentWindow" | "contentDocument"),
+            }) => Some((object.id, member)),
+            _ => None,
+        };
+        if let Some((id, member)) = frame_member {
+            let valid = self.node(id).is_some_and(|index| {
+                self.document
+                    .borrow()
+                    .GetDocument()
+                    .Node(index)
+                    .IsHTMLElement("iframe")
+            });
+            if !valid {
+                return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+            }
+            let property = if member == "contentWindow" {
+                FrameProperty::ContentWindow
+            } else {
+                FrameProperty::ContentDocument
+            };
+            let getter = self.services.host.read_frame.clone();
+            return Some(Box::new(move |runtime| {
+                getter.as_ref().map_or_else(
+                    || Self::value(HostValue::Null(JavaScriptNull)),
+                    |getter| getter(id, property, runtime),
+                )
+            }));
+        }
+        if call.operation == HostOperation::kCall
+            && (member.starts_with("__abort")
+                || member.starts_with("__navigation")
+                || member.starts_with("__trustedTypes")
+                || (member.starts_with("__inputDataTransfer")
+                    && member != "__inputDataTransferSetDragImage")
+                || member == "__eventTargetCreate"
+                || member == "__fetchStart")
+        {
+            let args = member_arguments;
+            return self.native_store.Prepare(id, member, args);
+        }
+        // The generated DOMException constructor (webapi_dom
+        // dom_exception.idl): DOMException::Create's native record, with
+        // the current VM stack captured on it.
+        if id == 0
+            && call.operation == HostOperation::kCall
+            && member == "__idlConstruct"
+            && binding.is_some_and(|binding| binding.ConstructedInterface() == "DOMException")
+        {
+            return Some(self.PrepareDOMExceptionConstructor(member_arguments));
+        }
+        if call.operation == HostOperation::kCall && member == "__domCreateGetter" {
+            let arguments = member_arguments;
+            return Some(Self::PrepareGetter(arguments));
+        }
+        // This internal getter only reads the tree. Validate its receiver in
+        // call(), without a second node lookup or preparing a mutation emitter.
+        if call.operation == HostOperation::kCall
+            && matches!(
+                member,
+                "__sibling" | "__domHasInterface" | "__domAttributeGetter"
+            )
+        {
+            return None;
+        }
+        // cpp: webapi/dom_bindings.cc:634-653
+        // Synthetic dispatch can call back into this host. Prepare under the
+        // host borrow, then enter Interaction on the active runtime after it
+        // has been released (including Window's delegating host borrow).
+        if call.operation == HostOperation::kCall && member == "dispatchEvent" {
+            let arguments = member_arguments;
+            // The generated EventTarget.dispatchEvent passes the checked
+            // Event alone (`webapi_events::bindings`).
+            if let [event] = arguments {
+                return Some(webapi_events::realm_events::PrepareGeneratedDispatch(&*self, id, event));
+            }
+            return Some(webapi_events::realm_events::PrepareSyntheticDispatch(&*self, id, arguments));
+        }
+        }
+        // ElementInternals.checkValidity / reportValidity validate the
+        // form-associated target element (element_internals.cc) through
+        // the same FormValidationHandler continuation as a listed element.
+        let internals_target = if call.operation == HostOperation::kCall
+            && matches!(member, "checkValidity" | "reportValidity")
+        {
+            self.InternalsTarget(id)
+        } else {
+            None
+        };
+        if let Some(target) = internals_target {
+            if let Err(error) =
+                webapi_html::element_internals::RequireFormAssociated(&self.document, target)
+            {
+                return Some(Box::new(move |_| webapi_dom::dom_exception::ThrowDOMException(&error)));
+            }
+        }
+        let id = internals_target.unwrap_or(id);
+        // Preserve call routing: collections/bound events/invalid objects must
+        // go through Invoke; source Node(receiver) precedes focus/blur.
+        // cpp: webapi/dom_bindings.cc:773-774
+        if self.node(id).is_none() {
+            return None;
+        }
+        // Attribute writes only need the two-phase continuation when applying
+        // the mutation can reenter JavaScript. Blink similarly skips mutation
+        // observer record delivery when no observer has attribute interest.
+        // Keep image request attributes on the scoped path because a cached
+        // resource may synchronously dispatch its completion event.
+        if call.operation == HostOperation::kCall
+            && matches!(member, "setAttribute" | "removeAttribute")
+            && !self
+                .document
+                .borrow()
+                .GetDocument()
+                .HasMutationObserversOfType(dom::mutation_observers::MutationType::Attributes)
+            && !self
+                .document
+                .borrow()
+                .GetDocument()
+                .HasCustomElementDefinitions()
+        {
+            let arguments = member_arguments;
+            let resource_request = arguments.first().is_some_and(|value| {
+                matches!(value, HostValue::String(name) if matches!(name.to_ascii_lowercase().as_str(), "src" | "srcset" | "sizes" | "referrerpolicy"))
+            });
+            if !resource_request {
+                return None;
+            }
+        }
+        // cpp: webapi/dom_bindings.cc:818-821
+        // Copy callback out of bindings
+        //
+        // caller executes only after host/window/DOM borrows are released.
+        if call.operation == HostOperation::kCall && matches!(member, "focus" | "blur") {
+            let handler = self.change_focus.clone();
+            let focus = member == "focus";
+            return Some(Box::new(move |runtime| {
+                if let Some(handler) = handler {
+                    handler(id, focus, runtime);
+                }
+                HostResult::default()
+            }));
+        }
+        // HTMLElement::click (a host member of the generated HTMLElement):
+        // the Page's simulated click from script.
+        if call.operation == HostOperation::kCall && member == "click" {
+            if !self.ImplementsDOMInterface(id, "HTMLElement") {
+                return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+            }
+            let handler = self.simulated_click.clone();
+            return Some(Box::new(move |runtime| {
+                if let Some(handler) = handler {
+                    handler(id, runtime);
+                }
+                HostResult::default()
+            }));
+        }
+        if call.operation == HostOperation::kCall
+            && matches!(member, "checkValidity" | "reportValidity")
+        {
+            if !webapi_html::form_validation::IsValidationTarget(&self.document, id) {
+                return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+            }
+            let handler = self.services.host.validate_form.clone();
+            let report = member == "reportValidity";
+            return Some(Box::new(move |runtime| match handler {
+                Some(handler) => match handler(id, report, runtime) {
+                    Ok(value) => Self::value(HostValue::Boolean(value)),
+                    Err(error) => {
+                        Self::type_error(&format!("Form validation service required: {error:?}"))
+                    }
+                },
+                None => Self::type_error("Native validation dispatcher required"),
+            }));
+        }
+        if call.operation == HostOperation::kCall && matches!(member, "submit" | "requestSubmit") {
+            let arguments = member_arguments;
+            let submitter = arguments.first().and_then(|value| {
+                if let HostValue::Object(object) = value {
+                    Some(object.id)
+                } else {
+                    None
+                }
+            });
+            // HTMLFormElement::requestSubmit's submitter checks
+            // (html_form_element.cc).
+            if member == "requestSubmit" {
+                let checked = {
+                    let owner = self.document.borrow();
+                    webapi_html::form_controls::CheckSubmitter(owner.GetDocument(), id, submitter)
+                };
+                if let Err(error) = checked {
+                    return Some(Box::new(move |_| error));
+                }
+            }
+            let handler = self.services.host.submit_form.clone();
+            let dispatch_event = member == "requestSubmit";
+            return Some(Box::new(move |runtime| {
+                if let Some(handler) = handler {
+                    handler(id, submitter, dispatch_event, runtime);
+                }
+                HostResult::default()
+            }));
+        }
+        self.PrepareScopedMutation(call, member)
+    }
+
+    pub(super) fn InvokeHostWithRuntime(
+        &mut self,
+        call: &HostCall<'_>,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        struct WorldScope {
+            slot: Rc<RefCell<Option<Rc<style::ProductionCSSDOMWrapperWorld>>>>,
+            previous: Option<Rc<style::ProductionCSSDOMWrapperWorld>>,
+        }
+        impl Drop for WorldScope {
+            fn drop(&mut self) {
+                *self.slot.borrow_mut() = self.previous.take();
+            }
+        }
+        struct CallbackScope {
+            slot: Rc<RefCell<Option<javascript::javascript_runtime::JavaScriptCallbackContext>>>,
+            previous: Option<javascript::javascript_runtime::JavaScriptCallbackContext>,
+        }
+        impl Drop for CallbackScope {
+            fn drop(&mut self) {
+                *self.slot.borrow_mut() = self.previous.take();
+            }
+        }
+        let callback_context = runtime.CallbackContext();
+        let world_id = callback_context.WorldId();
+        let slot = self.callback_context.clone();
+        let previous = slot.borrow_mut().replace(callback_context);
+        let _callback_scope = CallbackScope { slot, previous };
+        let slot = self.cssom_world.clone();
+        // This binding is installed only for the actual main-world ScriptState;
+        // no isolated-world constructor is admitted by BindRuntime.
+        let identity = runtime.RealmIdentity();
+        let world = match &self.cssom_world_value {
+            Some(world) if world.identity == identity && world.world_id == world_id => {
+                world.clone()
+            }
+            _ => {
+                let world = Rc::new(style::ProductionCSSDOMWrapperWorld { identity, world_id });
+                self.cssom_world_value = Some(world.clone());
+                world
+            }
+        };
+        let previous = slot.borrow_mut().replace(world);
+        let _scope = WorldScope { slot, previous };
+        self.Invoke(call)
+    }
+    pub(super) fn InvokeHost(&mut self, call: &HostCall<'_>) -> HostResult {
+        if self.DocumentHostObjectId() == Some(call.receiver)
+            && call.operation == HostOperation::kGet
+            && matches!(
+                call.member,
+                "URL" | "documentURI" | "domain" | "location" | "cookie"
+            )
+        {
+            // An old Document remains in its original namespace after the
+            // Window's current Document changes. Its URL and detached-Window
+            // state must not be read from the new Window's equal native id.
+            return self.get(call.receiver, call.member);
+        }
+        // Blink installs regular IDL attributes/methods on interface prototypes.
+        // The wrapper's existing Reflect path must select the own/inherited
+        // descriptor and carry the actual ECMAScript receiver. Only genuine
+        // exotic records, collections, bound events and globals use projection.
+        if matches!(call.operation, HostOperation::kGet | HostOperation::kSet)
+            && (self.UsesOrdinaryNodeProperties(call.receiver))
+        {
+            return Self::unhandled();
+        }
+        if call.symbol != HostSymbol::kNone {
+            if call.operation == HostOperation::kGet
+                && call.symbol == HostSymbol::kIterator
+                && (self.collections.borrow().contains_key(&call.receiver)
+                    || self.iterators.borrow().contains_key(&call.receiver))
+            {
+                return Self::value(HostValue::Method(HostMethodRef {
+                    receiver: call.receiver,
+                    name: "@@iterator".into(),
+                }));
+            }
+            return Self::unhandled();
+        }
+        // CSSRuleList's host property path (its indexed getter); a CSS
+        // wrapper takes no host-intercepted writes.
+        if matches!(call.operation, HostOperation::kGet | HostOperation::kSet)
+            && self.css_wrappers.borrow().Key(call.receiver).is_some()
+        {
+            return if call.operation == HostOperation::kGet {
+                self.CSSPropertyGet(call.receiver, call.member)
+            } else {
+                Self::unhandled()
+            };
+        }
+        match call.operation {
+            HostOperation::kGet => {
+                // A bound Event's members: the generated events-area
+                // attributes first, then the wrapper's dispatch state.
+                if self.services.IsEvent(call.receiver) {
+                    if let Some(result) = self.DispatchEventsMember(
+                        call.receiver,
+                        IDLOperation::Get,
+                        call.member,
+                        &[],
+                    ) {
+                        return result;
+                    }
+                }
+                self.get(call.receiver, call.member)
+            }
+            HostOperation::kSet => self.set(call.receiver, call.member, call.arguments),
+            // A generated member function's typed call, or a raw host
+            // member.
+            HostOperation::kCall => match BindingMemberRef::Of(call) {
+                Some(binding) => self.CallBindingMember(&binding, call.arguments),
+                None => self.call(call.receiver, call.member, call.arguments, None),
+            },
+            HostOperation::kConstruct => Self::type_error("DOM constructors are not installed yet"),
+        }
+    }
+}

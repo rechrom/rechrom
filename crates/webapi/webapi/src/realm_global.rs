@@ -106,6 +106,7 @@ impl WindowJavaScriptBindings {
             member: "document",
             symbol: HostSymbol::kNone,
             arguments: &[],
+            binding: None,
         });
         let mut scope = WindowGlobalScope::new(user_agent, performance_timing);
         scope.document_id = if let HostValue::Object(o) = document.value {
@@ -336,6 +337,7 @@ impl WindowJavaScriptBindings {
                 member,
                 symbol: HostSymbol::kNone,
                 arguments: &arguments,
+                binding: None,
             };
             let window = self.window_dom.clone();
             let mut window = window.borrow_mut();
@@ -389,6 +391,23 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         member: &str,
     ) -> javascript::javascript_runtime::HostArgumentPolicy {
         self.dom.borrow().ArgumentPolicy(receiver, member)
+    }
+    fn BindingArgumentPolicy(
+        &self,
+        receiver: HostObjectId,
+        member: HostBindingMember,
+    ) -> javascript::javascript_runtime::HostArgumentPolicy {
+        self.dom.borrow().BindingArgumentPolicy(receiver, member)
+    }
+    // The generated bootstrap's member functions name the realm's
+    // registration entries, which the DOM bindings hold.
+    fn BindingMember(
+        &self,
+        interface: &str,
+        member: u32,
+        kind: HostBindingKind,
+    ) -> Option<HostBindingMember> {
+        self.dom.borrow().BindingMember(interface, member, kind)
     }
     fn ObjectTraceSource(
         &self,

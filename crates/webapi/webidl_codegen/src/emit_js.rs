@@ -5,18 +5,22 @@
 //!
 //! The output is spliced into the realm's DOM bootstrap
 //! (`webapi_bindings::bootstrap`) and uses that bootstrap's IDL runtime
-//! (`invoke`, `install`, `hasInterface`, `requireInterface` and the `idl*`
-//! helpers). Per interface it declares the interface object as a class in
-//! the bootstrap's scope (the hand-written remainder extends it), installs
-//! constants, attributes (native getters created by the host,
-//! `__domAttributeSet` setters), operations (brand check, argument count,
-//! the ECMAScript conversions that may call author code, overload
-//! resolution, the host call and DOMException rethrow) and the
-//! constructor, and registers the prototype with the host.
+//! (`idlMember`, `install`, `hasInterface`, `requireInterface` and the
+//! `idl*` helpers). Per interface it declares the interface object as a
+//! class in the bootstrap's scope (the hand-written remainder extends it),
+//! installs constants, attributes (native getters created by the host,
+//! setters over the attribute's member function), operations (brand check,
+//! argument count, the ECMAScript conversions that may call author code,
+//! overload resolution, the member function call and DOMException
+//! rethrow) and the constructor, and registers the prototype with the
+//! host. Every host call is one member's own native function
+//! (`idlMember(interface, index, kind)`, created once at installation:
+//! Blink's generated per-member V8 callbacks), called with its receiver
+//! first; no member name crosses per call.
 
 use std::fmt::Write as _;
 
-use crate::emit::{Bound, Emitter, Escape, Required, Wire};
+use crate::emit::{Bound, Emitter, Escape, MemberTarget, Required, Wire};
 use crate::model::{Argument, ExtAttr, Has, IdentValue, IdlType, Interface, Kind, Member, Model, Operation};
 
 pub fn EmitJS(model: &Model, options: &crate::emit::Options) -> String {
@@ -135,6 +139,14 @@ impl Emitter<'_> {
                 member: "constructor",
                 constructor: true,
             };
+            // The constructor's member function (Blink's generated
+            // ConstructorCallback): one native function, called with the
+            // global object as its receiver.
+            let _ = writeln!(
+                out,
+                "const {name}$construct = idlMember({q}, {}, IDL_CONSTRUCTOR);",
+                Self::MemberIndex(interface, MemberTarget::Constructor)
+            );
             let _ = writeln!(
                 out,
                 "class {name}{extends} {{\n  constructor({}) {{",
@@ -142,7 +154,7 @@ impl Emitter<'_> {
             );
             let call = |wire: &str| {
                 format!(
-                    "const object = idlRaise(invoke(globalThis, '__idlConstruct', {q}{wire}));\n    if (new.target !== {name}) Object.setPrototypeOf(object, new.target.prototype);\n    return object;"
+                    "const object = idlRaise({name}$construct(globalThis{wire}));\n    if (new.target !== {name}) Object.setPrototypeOf(object, new.target.prototype);\n    return object;"
                 )
             };
             self.OperationBodyJS(&installed, &site, &call, out);
@@ -180,7 +192,7 @@ impl Emitter<'_> {
         // V8<Interface>::InstallLegacyFactoryFunction): a constructor-only
         // global function whose `prototype` is this interface's prototype
         // object (writable, enumerable and configurable false); its call
-        // crosses as `__idlConstruct` with the function's name.
+        // is the interface's legacy factory member function.
         if let Some(factory) = interface
             .factory
             .as_ref()
@@ -195,12 +207,12 @@ impl Emitter<'_> {
             };
             let _ = writeln!(
                 out,
-                "{{\nconst F = function {function}({}) {{\n  if (new.target === undefined) throw new TypeError(\"Failed to construct '{function}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.\");",
+                "{{\nconst FM = idlMember({q}, 0, IDL_FACTORY);\nconst F = function {function}({}) {{\n  if (new.target === undefined) throw new TypeError(\"Failed to construct '{function}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.\");",
                 Params(factory.args.len())
             );
             let call = |wire: &str| {
                 format!(
-                    "const object = idlRaise(invoke(globalThis, '__idlConstruct', {fq}{wire}));\n    if (new.target !== F) Object.setPrototypeOf(object, new.target.prototype);\n    return object;"
+                    "const object = idlRaise(FM(globalThis{wire}));\n    if (new.target !== F) Object.setPrototypeOf(object, new.target.prototype);\n    return object;"
                 )
             };
             self.OperationBodyJS(&[factory], &site, &call, out);
@@ -247,12 +259,14 @@ impl Emitter<'_> {
             if Self::IsEventHandler(attribute) {
                 // Blink's event handler IDL attributes (bind_gen
                 // attribute.py, `is_event_handler`): the receiver's
-                // attribute event listener for the name minus `on`.
+                // attribute event listener for the name minus `on`, through
+                // the attribute's two member functions.
                 if self.EventHandlerBound(name, attribute) {
                     let _ = writeln!(
                         out,
-                        "idlEventHandler({member_target}, {q}, {}, {}, {is_global});",
+                        "idlEventHandler({member_target}, {q}, {}, {}, {}, {is_global});",
                         Quote(&attribute.name),
+                        Self::MemberIndex(interface, MemberTarget::Attribute(&attribute.name)),
                         Has(&attribute.ext, "LegacyLenientThis")
                     );
                 }
@@ -261,14 +275,17 @@ impl Emitter<'_> {
             if self.MemberBound(name, &attribute.name).is_none() {
                 continue;
             }
+            // The attribute's index in the registration entry: its member
+            // functions' (`idlMember`).
+            let index = Self::MemberIndex(interface, MemberTarget::Attribute(&attribute.name));
             // A static attribute (Web IDL 3.7.6) is an accessor of the
-            // interface object; its getter crosses as `__idlStatic` with
-            // the interface and name, like a static operation. A
-            // FrozenArray value is frozen, and a [SameObject] one is
-            // returned again on later reads (Blink caches it per world).
+            // interface object; its getter is a static member function, like
+            // a static operation's. A FrozenArray value is frozen, and a
+            // [SameObject] one is returned again on later reads (Blink
+            // caches it per world).
             if attribute.is_static {
                 let member_q = Quote(&attribute.name);
-                let mut value = format!("invoke(globalThis, '__idlStatic', {q}, {member_q})");
+                let mut value = "M(globalThis)".to_string();
                 if crate::emit::RaisesOn(&attribute.ext, "Getter") {
                     value = format!("idlRaise({value})");
                 }
@@ -280,7 +297,7 @@ impl Emitter<'_> {
                 } else {
                     format!("Object.defineProperty({name}, {member_q}, {{get: function() {{ return {value}; }}, enumerable: true, configurable: true}});")
                 };
-                let _ = writeln!(out, "{{ {body} }}");
+                let _ = writeln!(out, "{{ const M = idlMember({q}, {index}, IDL_STATIC); {body} }}");
                 continue;
             }
             let member_q = Quote(&attribute.name);
@@ -289,6 +306,9 @@ impl Emitter<'_> {
             let mut check = String::new();
             receiver_check(&mut check);
             let this = if is_global { "globalThis" } else { "this" };
+            // Whether the setter calls the attribute's setter member
+            // function `S` (Blink's generated AttributeSetCallback).
+            let mut setter_member = false;
             let setter = if let Some(forward) = IdentValue(&attribute.ext, "PutForwards") {
                 format!(
                     "function(value) {{\n{check}  const target = {this}[{member_q}];\n  if (target === null || (typeof target !== 'object' && typeof target !== 'function')) throw new TypeError('Illegal invocation');\n  Reflect.set(target, {}, value);\n}}",
@@ -336,26 +356,31 @@ impl Emitter<'_> {
                         Quote(&format!("{prefix} cannot be converted to a sequence."))
                     ));
                     format!(
-                        "invoke({this}, '__domAttributeSet', {q}, {member_q}, items.length, {}, ...items)",
+                        "S({this}, items.length, {}, ...items)",
                         Has(&attribute.ext, "CEReactions")
                     )
                 } else {
-                    format!(
-                        "invoke({this}, '__domAttributeSet', {q}, {member_q}, {value}, {})",
-                        Has(&attribute.ext, "CEReactions")
-                    )
+                    format!("S({this}, {value}, {})", Has(&attribute.ext, "CEReactions"))
                 };
                 let call = if crate::emit::RaisesOn(&attribute.ext, "Setter") {
                     format!("idlRaise({call})")
                 } else {
                     call
                 };
+                setter_member = true;
                 format!("function(value) {{\n  {check}\n{statements}  {call};\n}}")
             };
-            let _ = writeln!(
-                out,
-                "idlAttribute({member_target}, {q}, {member_q}, {lenient}, {setter}, {unforgeable});"
-            );
+            if setter_member {
+                let _ = writeln!(
+                    out,
+                    "{{ const S = idlMember({q}, {index}, IDL_SETTER);\nidlAttribute({member_target}, {q}, {member_q}, {lenient}, {setter}, {unforgeable}); }}"
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "idlAttribute({member_target}, {q}, {member_q}, {lenient}, {setter}, {unforgeable});"
+                );
+            }
         }
         for (op_name, group) in &operations {
             if self.MemberBound(name, op_name).is_none() {
@@ -377,18 +402,14 @@ impl Emitter<'_> {
             };
             let raises = installed.iter().any(|o| Has(&o.ext, "RaisesException"));
             let op_q = Quote(op_name);
-            // A static operation has no platform object receiver: it crosses
-            // as `__idlStatic` with its interface and name (Blink installs
-            // it on the interface object's template); `static <name>` when a
-            // regular operation shares the name (`Emitter::DispatchKey`).
-            let callee = if is_static {
-                let key = Self::DispatchKey(&operations, op_name, true);
-                format!("globalThis, '__idlStatic', {q}, {}", Quote(&key))
-            } else if is_global {
-                format!("globalThis, {op_q}")
-            } else {
-                format!("this, {op_q}")
-            };
+            // The operation's member function `M` (Blink's generated
+            // OperationCallback), called with its receiver first. A static
+            // operation has no platform object receiver (Blink installs it
+            // on the interface object's template): its member function is
+            // a static one, called with the global object.
+            let index = Self::MemberIndex(interface, MemberTarget::Operation(op_name, is_static));
+            let kind = if is_static { "IDL_STATIC" } else { "IDL_OPERATION" };
+            let callee = if is_static || is_global { "M(globalThis" } else { "M(this" };
             // A typed-array return value (TextEncoder.encode's Uint8Array)
             // crosses as its bytes (`HostValue::Bytes`, an ArrayBuffer);
             // the wrapper returns the declared view over that buffer, as
@@ -403,7 +424,7 @@ impl Emitter<'_> {
                 _ => None,
             };
             let call = |wire: &str| {
-                let call = format!("invoke({callee}{wire})");
+                let call = format!("{callee}{wire})");
                 let call = if raises { format!("idlRaise({call})") } else { call };
                 match view {
                     Some(view) => format!("return new {view}({call});"),
@@ -420,7 +441,7 @@ impl Emitter<'_> {
             let target = if is_static { name.as_str() } else { member_target };
             let _ = writeln!(
                 out,
-                "idlOperation({target}, {op_q}, {length}, function({}) {{\n{body}}}, {});",
+                "{{ const M = idlMember({q}, {index}, {kind});\nidlOperation({target}, {op_q}, {length}, function({}) {{\n{body}}}, {}); }}",
                 Params(max),
                 installed.iter().any(|o| Has(&o.ext, "LegacyUnforgeable"))
             );
@@ -433,7 +454,7 @@ impl Emitter<'_> {
         if has_stringifier && self.MemberBound(name, "toString").is_some() {
             let _ = writeln!(
                 out,
-                "idlOperation(P, 'toString', 0, function() {{\n    requireInterface(this, {q});\n    return invoke(this, 'toString');\n}}, false);"
+                "{{ const M = idlMember({q}, 0, IDL_STRINGIFIER);\nidlOperation(P, 'toString', 0, function() {{\n    requireInterface(this, {q});\n    return M(this);\n}}, false); }}"
             );
         }
         // Web IDL 3.7.9 iterable declarations: a value iterator over an
@@ -481,8 +502,8 @@ impl Emitter<'_> {
 
     /// The bound operations of namespace `interface` (Web IDL 3.13.1:
     /// writable, enumerable, configurable properties of the namespace
-    /// object): each crosses as `__idlStatic` with the namespace and the
-    /// operation name, like a static operation.
+    /// object): each calls its static member function, like a static
+    /// operation.
     fn StaticMembersJS(&self, interface: &Interface, operations: &[(String, Vec<&Operation>)], out: &mut String) {
         let name = &interface.name;
         let q = Quote(name);
@@ -508,9 +529,9 @@ impl Emitter<'_> {
                 constructor: false,
             };
             let raises = installed.iter().any(|o| Has(&o.ext, "RaisesException"));
-            let callee = format!("globalThis, '__idlStatic', {q}, {}", Quote(op_name));
+            let index = Self::MemberIndex(interface, MemberTarget::Operation(op_name, group[0].is_static));
             let call = |wire: &str| {
-                let call = format!("invoke({callee}{wire})");
+                let call = format!("M(globalThis{wire})");
                 let call = if raises { format!("idlRaise({call})") } else { call };
                 format!("return {call};")
             };
@@ -519,7 +540,7 @@ impl Emitter<'_> {
             let body = PromiseBody(matches!(installed[0].ret, IdlType::Promise(_)), body);
             let _ = writeln!(
                 out,
-                "idlOperation({name}, {}, {length}, function({}) {{\n{body}}}, false);",
+                "{{ const M = idlMember({q}, {index}, IDL_STATIC);\nidlOperation({name}, {}, {length}, function({}) {{\n{body}}}, false); }}",
                 Quote(op_name),
                 Params(max)
             );

@@ -8,7 +8,8 @@ use dom::dom_mutation::{DOMMutation, DOMMutationEmitter, DOMMutationType};
 use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use dom::DOM;
 use javascript::javascript_runtime::{
-    HostCall, HostContinuation, HostFunctionBinding, HostMethodRef, HostObjectId, HostObjectRef,
+    HostBindingKind, HostBindingMember, HostCall, HostContinuation, HostFunctionBinding,
+    HostMethodRef, HostObjectId, HostObjectRef,
     HostOperation, HostResult, HostSymbol, HostValue, JavaScriptExceptionKind, JavaScriptFunction,
     JavaScriptHostBindings, JavaScriptHostObjectNamespace, JavaScriptHostRuntime, JavaScriptNull,
     JavaScriptRealm, JavaScriptValue, WeakJavaScriptHostObjectNamespace, WeakJavaScriptRealm,
@@ -83,9 +84,24 @@ use webapi_html::forms::IsFormControl as is_control;
 // lives in the `webapi_css` area package.
 use webapi_css::css_style_declaration::InlineStyleProperty;
 
+/// The realm's host functions the generated bootstrap's runtime
+/// (idl_runtime.js) captures: the brand check (`hasInterface`), native
+/// getter creation (`idlAttribute`), fetch()'s load of its Request and the
+/// [HTMLConstructor] step. A generated member's own call is its member
+/// function (`__idlMember`, `member_calls`), never one of these.
+const HOST_FUNCTIONS: &[&str] = &[
+    "__domHasInterface",
+    "__domCreateGetter",
+    "__fetchStart",
+    "__htmlConstruct",
+];
+
 const GLOBAL_NAMES: &[&str] = &[
     "document",
-    "__domInvoke",
+    "__domHasInterface",
+    "__domCreateGetter",
+    "__fetchStart",
+    "__htmlConstruct",
     "__domInstall",
     "__domWrap",
     "window",
@@ -255,18 +271,26 @@ impl DOMJavaScriptBindings {
 
 // The bindings' remaining modules: the embedder API, the generated
 // registry and constructors, the host tables, the DOMException records, the
-// prototype selection and the member-name router.
+// prototype selection, the host-intercepted properties, the host calls
+// (the generated member functions' typed calls) and the invocation.
 mod collection_table;
 mod dom_exception_records;
 mod embedder;
 mod generated;
-mod host_router;
+mod host_properties;
+mod invocation;
+mod member_calls;
 mod prototypes;
 use generated::{
     DispatchGeneratedMember, GeneratedBindings, GeneratedInterfaces, GeneratedOperation, IDLArea,
     NodeImplements,
 };
-use host_router::{CollectionDispatchInterface, CollectionInterfaceName, is_event_handler, is_method};
+/// The realm's registration entry of an interface (the entry a generated
+/// member function names).
+pub(crate) use generated::RealmInterface;
+use host_properties::{
+    CollectionDispatchInterface, CollectionInterfaceName, is_event_handler, is_method,
+};
 
 impl Drop for DOMJavaScriptBindings {
     fn drop(&mut self) {
@@ -307,7 +331,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
     }
     fn ArgumentPolicy(
         &self,
-        receiver: HostObjectId,
+        _receiver: HostObjectId,
         member: &str,
     ) -> javascript::javascript_runtime::HostArgumentPolicy {
         use javascript::javascript_runtime::HostArgumentPolicy as P;
@@ -316,13 +340,33 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             member if member.starts_with("__trustedTypes") => P::NativeIdentity,
             "__navigationCreateNavigateEvent" => P::NativeIdentity,
             member if member.starts_with("__navigation") => P::Identity,
-            "__domInvoke" if receiver == 0 => P::Forwarded {
-                receiver: 0,
-                member: 1,
-                arguments: 2,
-            },
             _ => P::Values,
         }
+    }
+    /// A generated member function's arguments: its host member's policy
+    /// (Document.execCommand's value keeps its native identity).
+    fn BindingArgumentPolicy(
+        &self,
+        receiver: HostObjectId,
+        member: HostBindingMember,
+    ) -> javascript::javascript_runtime::HostArgumentPolicy {
+        webapi_bindings::binding_member::BindingMemberRef::From(member).map_or(
+            javascript::javascript_runtime::HostArgumentPolicy::Values,
+            |binding| self.ArgumentPolicy(receiver, binding.HostMember()),
+        )
+    }
+    /// The generated bootstrap's member function of `interface`'s member
+    /// at `member` (javascript's `__idlMember`): the realm's registration
+    /// entry of the interface (`generated::RealmInterface`), validated
+    /// against the member's kind.
+    fn BindingMember(
+        &self,
+        interface: &str,
+        member: u32,
+        kind: HostBindingKind,
+    ) -> Option<HostBindingMember> {
+        let entry = generated::RealmInterface(interface)?;
+        webapi_bindings::binding_member::BindingMemberOf(entry, member, kind)
     }
     fn ObjectTraceSource(
         &self,
@@ -369,9 +413,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         GLOBAL_NAMES.iter().map(|name| (*name).into()).collect()
     }
 
-    // The member-name router (`host_router`): the hand-written remainder of
-    // the original host protocol, each arm listed in crates/webapi/README.md
-    // with what replaces it.
+    // The invocation (`invocation`): a generated member function's typed
+    // call (`member_calls`) or a host-intercepted property
+    // (`host_properties`), each remaining hand-written arm listed in
+    // crates/webapi/README.md with what replaces it.
     fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
         self.PrepareHostInvocation(call)
     }

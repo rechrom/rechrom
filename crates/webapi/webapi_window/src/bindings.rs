@@ -7,9 +7,9 @@
 //! plugin / MIME type arrays (`window_objects`), ordinary platform objects
 //! of the realm global host whose prototypes are the generated interface
 //! objects. The facade's Window bindings recognise a generated member call
-//! on one of them (`__domAttributeGetter`, `__domAttributeSet`, an
-//! operation through `__domInvoke`, the `__domHasInterface` brand check)
-//! and call `Dispatch` with the Window state the members read
+//! on one of them (`__domAttributeGetter`, a setter or operation member
+//! function's typed call, the `__domHasInterface` brand check) and call
+//! `Dispatch` with the Window state the members read
 //! ([`WindowObjects`]).
 
 use javascript::javascript_runtime::{HostObjectId, HostResult, HostValue};

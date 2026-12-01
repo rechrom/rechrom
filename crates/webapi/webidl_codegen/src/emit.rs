@@ -72,6 +72,15 @@ impl Default for Options {
     }
 }
 
+/// A member of an interface's registration entry (`Emitter::MemberIndex`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum MemberTarget<'a> {
+    Attribute(&'a str),
+    /// An operation group by identifier and static-ness.
+    Operation(&'a str, bool),
+    Constructor,
+}
+
 /// How an interface member is bound.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Bound {
@@ -887,7 +896,8 @@ impl Emitter<'_> {
 
     /// The member name a static operation group dispatches under: its
     /// identifier, or `static <identifier>` when a regular operation shares
-    /// it (the wrapper's `__idlStatic` call names the same key).
+    /// it (the registration entry's `dispatch_name`, which the static
+    /// member function's call dispatches under).
     pub(crate) fn DispatchKey(operations: &[(String, Vec<&Operation>)], name: &str, is_static: bool) -> String {
         let shared = operations
             .iter()
@@ -1014,7 +1024,7 @@ impl Emitter<'_> {
                     }
                     let _ = writeln!(
                         entries,
-                        "        R::IDLMemberEntry {{ name: \"{}\", kind: R::IDLMemberKind::Attribute {{ readonly: {}, lenient_this: {}, replaceable: {}, put_forwards: {} }}, is_static: {}, ce_reactions: {}, raises_exception: {}, unforgeable: {}, special: None, stringifier: {} }},",
+                        "        R::IDLMemberEntry {{ name: \"{0}\", dispatch_name: \"{0}\", kind: R::IDLMemberKind::Attribute {{ readonly: {1}, lenient_this: {2}, replaceable: {3}, put_forwards: {4} }}, is_static: {5}, ce_reactions: {6}, raises_exception: {7}, unforgeable: {8}, special: None, stringifier: {9} }},",
                         attribute.name,
                         attribute.readonly,
                         Has(&attribute.ext, "LegacyLenientThis"),
@@ -1038,7 +1048,7 @@ impl Emitter<'_> {
                     };
                     let _ = writeln!(
                         entries,
-                        "        R::IDLMemberEntry {{ name: \"{}\", kind: R::IDLMemberKind::Constant({value}), is_static: true, ce_reactions: false, raises_exception: false, unforgeable: false, special: None, stringifier: false }},",
+                        "        R::IDLMemberEntry {{ name: \"{0}\", dispatch_name: \"{0}\", kind: R::IDLMemberKind::Constant({value}), is_static: true, ce_reactions: false, raises_exception: false, unforgeable: false, special: None, stringifier: false }},",
                         constant.name
                     );
                 }
@@ -1073,9 +1083,10 @@ impl Emitter<'_> {
                     (Special::Deleter, _) => "Some(R::IDLSpecial::NamedDeleter)",
                 }
             });
+            let dispatch_name = Self::DispatchKey(&operations, op_name, first.is_static);
             let _ = writeln!(
                 entries,
-                "        R::IDLMemberEntry {{ name: \"{op_name}\", kind: R::IDLMemberKind::Operation {{ length: {} }}, is_static: {}, ce_reactions: {}, raises_exception: {}, unforgeable: {}, special: {}, stringifier: {} }},",
+                "        R::IDLMemberEntry {{ name: \"{op_name}\", dispatch_name: \"{dispatch_name}\", kind: R::IDLMemberKind::Operation {{ length: {} }}, is_static: {}, ce_reactions: {}, raises_exception: {}, unforgeable: {}, special: {}, stringifier: {} }},",
                 installed.iter().map(|o| Required(&o.args)).min().unwrap_or(0),
                 first.is_static,
                 group.iter().any(|o| Has(&o.ext, "CEReactions")),
@@ -1113,7 +1124,7 @@ impl Emitter<'_> {
             }
             let _ = writeln!(
                 entries,
-                "        R::IDLMemberEntry {{ name: \"constructor\", kind: R::IDLMemberKind::Constructor {{ length: {} }}, is_static: true, ce_reactions: {}, raises_exception: {}, unforgeable: false, special: None, stringifier: false }},",
+                "        R::IDLMemberEntry {{ name: \"constructor\", dispatch_name: \"constructor\", kind: R::IDLMemberKind::Constructor {{ length: {} }}, is_static: true, ce_reactions: {}, raises_exception: {}, unforgeable: false, special: None, stringifier: false }},",
                 installed.iter().map(|o| Required(&o.args)).min().unwrap_or(0),
                 constructors.iter().any(|o| Has(&o.ext, "CEReactions")),
                 constructors.iter().any(|o| Has(&o.ext, "RaisesException")),
@@ -1154,7 +1165,7 @@ impl Emitter<'_> {
         }
         let _ = writeln!(
             out,
-            "/// Registration entry of IDL interface {name}.\n{ALLOW}\npub static {name}_INTERFACE: R::IDLInterfaceEntry = R::IDLInterfaceEntry {{\n    name: \"{name}\",\n    inherits: {},\n    includes: &[{}],\n    unresolved_includes: &[{}],\n    exposed: &[{}],\n    is_callback_interface: false,\n    no_interface_object: {},\n    stringifier: {},\n    iterable: {},\n    members: &[\n{entries}    ],\n}};\n",
+            "/// Registration entry of IDL interface {name}.\n{ALLOW}\npub static {name}_INTERFACE: R::IDLInterfaceEntry = R::IDLInterfaceEntry {{\n    name: \"{name}\",\n    inherits: {},\n    includes: &[{}],\n    unresolved_includes: &[{}],\n    exposed: &[{}],\n    is_callback_interface: false,\n    no_interface_object: {},\n    stringifier: {},\n    iterable: {},\n    legacy_factory_function: {},\n    members: &[\n{entries}    ],\n}};\n",
             interface
                 .inherits
                 .as_ref()
@@ -1170,7 +1181,45 @@ impl Emitter<'_> {
                     _ => false,
                 }),
             iterable.map_or("None".into(), |i| format!("Some(R::IDLIterable::{i})")),
+            interface
+                .factory
+                .as_ref()
+                .map_or("None".into(), |f| format!("Some(\"{}\")", f.name)),
         );
+    }
+
+    /// The index of a member in its interface's registration entry
+    /// (`<Name>_INTERFACE.members`, the order `Interface` writes them:
+    /// attributes and constants in declaration order, then the operation
+    /// groups, then the constructor): the member function's index the
+    /// generated bootstrap passes to `__idlMember`.
+    pub(crate) fn MemberIndex(interface: &Interface, target: MemberTarget<'_>) -> usize {
+        let mut index = 0;
+        for member in &interface.members {
+            match member {
+                Member::Attribute(attribute) => {
+                    if matches!(target, MemberTarget::Attribute(name) if name == attribute.name) {
+                        return index;
+                    }
+                    index += 1;
+                }
+                Member::Constant(_) => index += 1,
+                _ => {}
+            }
+        }
+        let (operations, constructors) = Self::Groups(interface);
+        for (name, group) in &operations {
+            if matches!(target, MemberTarget::Operation(op, is_static) if op == name.as_str() && is_static == group[0].is_static) {
+                return index;
+            }
+            index += 1;
+        }
+        assert!(
+            matches!(target, MemberTarget::Constructor) && !constructors.is_empty(),
+            "webidl_codegen: {} has no member {target:?}",
+            interface.name
+        );
+        index
     }
 
     /// The default getter and setter bodies of a [Reflect] attribute (see

@@ -1458,9 +1458,10 @@ glue that phase B's generated bindings replace:
   area's `WindowGlobalScope`; `window_task_turn.rs`: the Window task turn.
 - `dom_bindings.rs` and `dom_bindings/doors.rs`: the host-object
   namespace host (`DOMJavaScriptBindings::get` / `set` / `call` /
-  `PrepareInvocation`) that routes each string-keyed host call (`__dom*`,
-  `__canvas*`, `__abort*`, `__navigation*`, `__trustedTypes*`,
-  `__fetchStart`, ...) to its area, the DOM mutation emitter,
+  `PrepareInvocation`) that routes each generated member function's typed
+  call (group 13a) and each remaining raw host member (`__dom*`,
+  `__abort*`, `__navigation*`, `__trustedTypes*`, `__fetchStart`, ...)
+  to its area, the DOM mutation emitter,
   `DOMBindingsHost` (which carries the areas' doors from Page) and the
   cross-area wiring (the area ports in `area_ports.rs`: getContext -> WebGL context table, selector queries ->
   static NodeList, FormData construction over the Page's door).
@@ -1863,6 +1864,66 @@ tree went from about 7,730 to 7,440 lines.
   continuation arms (Window store members, fetch / navigation / Trusted
   Types members, DataTransfer, custom elements, frames, focus / click /
   validation / submit doors, the scoped mutation).
+
+### Group 13a: per-member functions replace `__domInvoke`
+
+Behaviour-neutral by intent (written without a local build, verified at
+merge). `host_router.rs` (1,550 lines) and the `__domInvoke(receiver,
+member, ...)` string entry are deleted.
+
+- Member functions (Blink's generated per-member V8 callbacks, each
+  installed with its own function template, idl_member_installer.cc):
+  the realm runtime's `__idlMember(interface, index, kind)` asks the
+  global host once, at installation (`JavaScriptHostBindings::
+  BindingMember`), and creates a native function whose every call is one
+  host call carrying the typed member (`HostCall::binding`:
+  `HostBindingMember` = the interface's registration entry as an opaque
+  `&'static dyn Any`, the member's index in it and a `HostBindingKind`:
+  setter, operation, static, constructor, legacy factory function,
+  stringifier, iterable step, EventHandler getter / setter) with the
+  receiver as its first argument. The receiver selects the wrapper's
+  namespace and the member's argument policy (`BindingArgumentPolicy`);
+  the forwarded argument policy is gone. javascript names no webapi crate.
+- webidl_codegen emits `idlMember(interface, index, IDL_*)` once per
+  member (index = `Emitter::MemberIndex`, the member's position in
+  `<Name>_INTERFACE.members`) and calls it as `M(this, ...wire)`; the
+  constructor is `<Name>$construct`, a [LegacyFactoryFunction] `FM`.
+  `IDLMemberEntry::dispatch_name` (`static <name>` for Response.json) and
+  `IDLInterfaceEntry::legacy_factory_function` are new registration
+  fields. idl_runtime.js has no `invoke`: EventHandler accessors and the
+  iterable step are member functions too; the brand check, getter
+  creation, fetch()'s load and the [HTMLConstructor] step are the realm's
+  own host functions (`__domHasInterface`, `__domCreateGetter`,
+  `__fetchStart`, `__htmlConstruct`; `dom_bindings::HOST_FUNCTIONS`).
+- `webapi_bindings::binding_member` resolves a typed call
+  (`BindingMemberRef`: entry, member entry, kind, dispatch name, the
+  host member it stands for, event type, [CEReactions]);
+  `GeneratedCall::Read` decodes it, so every area reading generated calls
+  (Window global and Window-owned objects, fetch, WebGPU, traversals,
+  DataTransfer, custom elements, CloseWatcher, animation, ...) reads the
+  typed member. The realm's entries span every bootstrap area
+  (`generated::RealmInterface`).
+- The facade answers a typed call on the receiver its first argument
+  names (`member_calls::CallBindingMember`): a setter through
+  `AttributeSetter` with its interface and attribute from the entry, a
+  constructor through `IDLConstruct(interface, arguments)`, a static
+  member with its interface and dispatch name, an EventHandler accessor
+  with the attribute's event type; [CEReactions] of a setter is its own
+  entry's (`mutation_scope`). The router's remainder is split by concern:
+  `host_properties.rs` (host-intercepted properties of exotic and
+  pre-bootstrap receivers), `member_calls.rs` (host calls),
+  `invocation.rs` (PrepareInvocation continuations and Invoke).
+- Behaviour edges: page script sees the four host functions as global
+  names instead of `__domInvoke`; with `BROWSER_PROFILE_DOM_CALLS` a
+  generated member call traces once (no outer `__domInvoke` span).
+- Left: the native getter (`__domCreateGetter` -> `__domAttributeGetter`
+  with the interface and member captured as strings; group 13b reworks
+  `NativeAttributeGetter`), the area `Dispatch<Name>` functions and the
+  facade's member-keyed arms, which still match the registry's static
+  member names (`BindingMemberRef::HostMember`) rather than an index,
+  the facade-answered host members of each area's `host` lists, and
+  everything `host_router.rs` listed above outside the `__domInvoke` path
+  (now in `host_properties.rs` / `invocation.rs`).
 
 ## Phase B plan (behaviour -> Blink, per area)
 

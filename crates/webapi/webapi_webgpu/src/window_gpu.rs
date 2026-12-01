@@ -112,9 +112,6 @@ pub fn PrepareGPUMember<S: WindowGPU>(
     call: &HostCall<'_>,
     local: &dyn Fn(&HostValue) -> Option<u64>,
 ) -> Option<HostContinuation> {
-    if call.member != "__domInvoke" {
-        return None;
-    }
     let Some(GeneratedCall::Operation {
         receiver,
         member,

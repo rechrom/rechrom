@@ -12,9 +12,9 @@
 //!
 //! [`GeneratedCall`] reads one host call of the generated bootstrap
 //! (`webidl_codegen`'s `emit_js`): an attribute getter
-//! (`__domAttributeGetter`), and through `__domInvoke` a constructor
-//! (`__idlConstruct`), a static member (`__idlStatic`), an attribute setter
-//! (`__domAttributeSet`) or an operation.
+//! (`__domAttributeGetter`), or a typed member function's call
+//! (`binding_member`): a constructor, a static member, an attribute setter
+//! or an operation.
 
 use javascript::javascript_runtime::{
     HostCall, HostObjectRef, HostObjectTraceChange as C, HostOperation, HostValue,
@@ -348,26 +348,28 @@ pub enum GeneratedCall<'a> {
         interface: &'a str,
         member: &'a str,
     },
-    /// `__domInvoke(receiver, "__domAttributeSet", interface, member,
-    /// value, ...)`.
+    /// An attribute setter's member function: `(receiver, value, ...)`.
     Setter {
         receiver: &'a HostValue,
         interface: &'a str,
         member: &'a str,
         value: &'a HostValue,
     },
-    /// `__domInvoke(_, "__idlConstruct", interface, arguments...)`.
+    /// A constructor's (or legacy factory function's) member function:
+    /// `(global, arguments...)`.
     Construct {
         interface: &'a str,
         arguments: &'a [HostValue],
     },
-    /// `__domInvoke(_, "__idlStatic", interface, member, arguments...)`.
+    /// A static member's (or namespace operation's) member function:
+    /// `(global, arguments...)`, under its `Dispatch<Name>` key.
     Static {
         interface: &'a str,
         member: &'a str,
         arguments: &'a [HostValue],
     },
-    /// `__domInvoke(receiver, member, arguments...)`.
+    /// An operation's (the stringifier's, the iterable step's) member
+    /// function: `(receiver, arguments...)`.
     Operation {
         receiver: &'a HostValue,
         member: &'a str,
@@ -377,15 +379,56 @@ pub enum GeneratedCall<'a> {
 
 impl<'a> GeneratedCall<'a> {
     /// The generated call `call` carries: a global `kCall` of
-    /// `__domAttributeGetter` or `__domInvoke` with its receiver first.
+    /// `__domAttributeGetter`, or a typed binding member call
+    /// (`binding_member`) with its receiver first. An EventHandler
+    /// attribute's accessors are no generated call of these kinds.
     pub fn Read(call: &HostCall<'a>) -> Option<Self> {
         if call.receiver != 0 || call.operation != HostOperation::kCall {
             return None;
         }
+        if let Some(binding) = crate::binding_member::BindingMemberRef::Of(call) {
+            return Self::FromBinding(&binding, call.arguments);
+        }
         Self::FromWire(call.member, call.arguments)
     }
 
-    /// The generated call of host member `member` with `arguments`.
+    /// The generated call of typed binding member `binding` with
+    /// `arguments` (the receiver first).
+    pub fn FromBinding(
+        binding: &crate::binding_member::BindingMemberRef,
+        arguments: &'a [HostValue],
+    ) -> Option<Self> {
+        use javascript::javascript_runtime::HostBindingKind as K;
+        let [receiver, rest @ ..] = arguments else {
+            return None;
+        };
+        Some(match binding.kind {
+            K::Setter => Self::Setter {
+                receiver,
+                interface: binding.interface.name,
+                member: binding.member?.name,
+                value: rest.first()?,
+            },
+            K::Operation | K::Stringifier | K::Iterate => Self::Operation {
+                receiver,
+                member: binding.DispatchName(),
+                arguments: rest,
+            },
+            K::Static => Self::Static {
+                interface: binding.interface.name,
+                member: binding.DispatchName(),
+                arguments: rest,
+            },
+            K::Constructor | K::LegacyFactoryFunction => Self::Construct {
+                interface: binding.ConstructedInterface(),
+                arguments: rest,
+            },
+            K::EventHandlerGetter | K::EventHandlerSetter => return None,
+        })
+    }
+
+    /// The generated call of host member `member` with `arguments`: a
+    /// native attribute getter (`__domAttributeGetter`).
     pub fn FromWire(member: &'a str, arguments: &'a [HostValue]) -> Option<Self> {
         match (member, arguments) {
             (
@@ -396,38 +439,6 @@ impl<'a> GeneratedCall<'a> {
                 interface,
                 member,
             }),
-            ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), rest @ ..])
-                if kind == "__idlConstruct" =>
-            {
-                Some(Self::Construct {
-                    interface,
-                    arguments: rest,
-                })
-            }
-            (
-                "__domInvoke",
-                [_, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), rest @ ..],
-            ) if kind == "__idlStatic" => Some(Self::Static {
-                interface,
-                member,
-                arguments: rest,
-            }),
-            (
-                "__domInvoke",
-                [receiver, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), value, ..],
-            ) if kind == "__domAttributeSet" => Some(Self::Setter {
-                receiver,
-                interface,
-                member,
-                value,
-            }),
-            ("__domInvoke", [receiver, HostValue::String(member), rest @ ..]) => {
-                Some(Self::Operation {
-                    receiver,
-                    member,
-                    arguments: rest,
-                })
-            }
             _ => None,
         }
     }
