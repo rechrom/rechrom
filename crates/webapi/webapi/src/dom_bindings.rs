@@ -2303,7 +2303,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             return Some(continuation);
         }
         // The generated CloseWatcher (webapi_html close_watcher.idl).
-        if let Some(continuation) = self.PrepareCloseWatcherMember(call) {
+        if let Some(continuation) = webapi_html::close_watcher::PrepareCloseWatcherMember(
+            &self.native_store,
+            call,
+            &|value| self.LocalHostObject(value),
+        ) {
             return Some(continuation);
         }
         // The Window's generated History and MediaQueryLists (webapi_window

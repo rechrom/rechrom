@@ -9,31 +9,6 @@ impl WindowWrapperStore {
     pub(in crate::dom_bindings) fn BindCloseWatcherHost(&self, host: services::CloseWatcherHost) {
         *self.close_watcher_host.borrow_mut() = Some(host);
     }
-    /// One generated CloseWatcher member (`webapi_html::close_watcher::
-    /// DispatchCloseWatcher`) on wrapper `receiver` (0 for the
-    /// constructor), with the document's CloseWatcher stack door and the
-    /// current runtime.
-    pub(in crate::dom_bindings) fn DispatchCloseWatcherGenerated(
-        &self,
-        receiver: u64,
-        operation: webapi_bindings::idl::IDLOperation,
-        member: &str,
-        args: &[HostValue],
-        runtime: &mut dyn JavaScriptHostRuntime,
-    ) -> HostResult {
-        let host = self.close_watcher_host.borrow().clone();
-        let mut binding = webapi_html::close_watcher::CloseWatcherBinding {
-            bindings: self,
-            host,
-            receiver,
-            runtime,
-        };
-        webapi_html::close_watcher::DispatchCloseWatcher(&mut binding, operation, member, args)
-            .filter(|result| result.handled)
-            .unwrap_or_else(|| {
-                HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation")
-            })
-    }
 }
 
 // The wrapper store lent to the HTML area's CloseWatcher bindings. Each
@@ -75,6 +50,9 @@ impl webapi_html::close_watcher::CloseWatcherBindings for WindowWrapperStore {
                 bindings.Trace(native);
             }
         })
+    }
+    fn Host(&self) -> Option<services::CloseWatcherHost> {
+        self.close_watcher_host.borrow().clone()
     }
     fn CloseWatcher(&self, id: u64) -> Option<Rc<NativeCloseWatcher>> {
         self.NativeFromValue::<NativeCloseWatcher>(&HostValue::Object(HostObjectRef { id }))

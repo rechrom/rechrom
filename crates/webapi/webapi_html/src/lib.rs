@@ -25,10 +25,12 @@
 
 pub mod bindings;
 pub mod close_watcher;
+pub mod custom_element_reactions;
 pub mod custom_element_registry;
 pub mod details_element;
 pub mod dialog;
 pub mod dialog_element;
+pub mod element_internals;
 pub mod doors;
 pub mod form_data;
 pub mod form_validation;

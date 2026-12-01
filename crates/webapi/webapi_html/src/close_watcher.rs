@@ -47,6 +47,8 @@ pub trait CloseWatcherBindings {
     fn UnrootOnDestroy(&self, id: u64, native: Weak<NativeCloseWatcher>) -> Rc<dyn Fn()>;
     /// The native CloseWatcher bound to the wrapper `id`.
     fn CloseWatcher(&self, id: u64) -> Option<Rc<NativeCloseWatcher>>;
+    /// The document's CloseWatcher stack door, once the Page bound it.
+    fn Host(&self) -> Option<CloseWatcherHost>;
 }
 
 struct DestroyOnAbortAlgorithm {
@@ -200,6 +202,73 @@ pub fn DispatchCloseWatcher(
     arguments: &[HostValue],
 ) -> Option<HostResult> {
     crate::idl::DispatchCloseWatcher(binding, operation, member, arguments)
+}
+
+/// One generated CloseWatcher member on wrapper `receiver` (0 for the
+/// constructor), with the document's CloseWatcher stack door and the
+/// current runtime.
+pub fn DispatchCloseWatcherGenerated(
+    bindings: &dyn CloseWatcherBindings,
+    receiver: u64,
+    operation: webapi_bindings::idl::IDLOperation,
+    member: &str,
+    args: &[HostValue],
+    runtime: &mut dyn JavaScriptHostRuntime,
+) -> HostResult {
+    let host = bindings.Host();
+    let mut binding = CloseWatcherBinding {
+        bindings,
+        host,
+        receiver,
+        runtime,
+    };
+    DispatchCloseWatcher(&mut binding, operation, member, args)
+        .filter(|result| result.handled)
+        .unwrap_or_else(|| {
+            HostResult::Failure(
+                javascript::javascript_runtime::JavaScriptExceptionKind::kTypeError,
+                "Illegal invocation",
+            )
+        })
+}
+
+/// The generated CloseWatcher (close_watcher.idl): its constructor
+/// (`__idlConstruct`) and operations on a CloseWatcher wrapper of the
+/// store, prepared as a continuation (requestClose and close run the
+/// cancel / close listeners). `local` resolves a receiver to its wrapper
+/// id in the store's namespace.
+pub fn PrepareCloseWatcherMember<S: CloseWatcherBindings + 'static>(
+    store: &Rc<S>,
+    call: &javascript::javascript_runtime::HostCall<'_>,
+    local: &dyn Fn(&HostValue) -> Option<u64>,
+) -> Option<javascript::javascript_runtime::HostContinuation> {
+    use webapi_bindings::idl::IDLOperation;
+    use webapi_bindings::wrapper_store::GeneratedCall;
+    let (receiver, operation, member, arguments): (u64, IDLOperation, &str, &[HostValue]) =
+        match GeneratedCall::Read(call)? {
+            GeneratedCall::Construct {
+                interface,
+                arguments,
+            } if interface == "CloseWatcher" => {
+                (0, IDLOperation::Construct, "constructor", arguments)
+            }
+            GeneratedCall::Operation {
+                receiver,
+                member,
+                arguments,
+            } if matches!(member, "requestClose" | "close" | "destroy") => {
+                let id = local(receiver)?;
+                store.CloseWatcher(id)?;
+                (id, IDLOperation::Call, member, arguments)
+            }
+            _ => return None,
+        };
+    let owner = store.clone();
+    let member = member.to_owned();
+    let arguments = arguments.to_vec();
+    Some(Box::new(move |runtime| {
+        DispatchCloseWatcherGenerated(&*owner, receiver, operation, &member, &arguments, runtime)
+    }))
 }
 
 /// The unroot half of [`CloseWatcherBindings::UnrootOnDestroy`]: the trace
