@@ -341,6 +341,11 @@ impl Emitter<'_> {
             if self.MemberBound(name, op_name).is_none() {
                 continue;
             }
+            // An unnamed indexed getter (model.rs `RechromUnnamed`) has no
+            // operation of its own; the host's indexed reads call it.
+            if group.iter().all(|o| Has(&o.ext, "RechromUnnamed")) {
+                continue;
+            }
             let installed = self.Installed(group);
             let is_static = installed[0].is_static;
             let length = installed.iter().map(|o| Required(&o.args)).min().unwrap_or(0);

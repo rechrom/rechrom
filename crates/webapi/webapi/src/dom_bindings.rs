@@ -2027,8 +2027,6 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         match member {
             "execCommand" => P::NativeIdentity,
             member if member.starts_with("__trustedTypes") => P::NativeIdentity,
-            "__inputDataTransferTypesRemember" => P::Identity,
-            "__inputEventConvertView" => P::Identity,
             "__navigationCreateNavigateEvent" => P::NativeIdentity,
             member if member.starts_with("__navigation") => P::Identity,
             "__domInvoke" if receiver == 0 => P::Forwarded {
@@ -2046,11 +2044,14 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
     }
 
     fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        if call.symbol == HostSymbol::kNone && call.operation == HostOperation::kGet {
+        // A FileList / DataTransferItemList wrapper's indexed reads; its
+        // other property reads resolve the generated prototype members.
+        if call.operation == HostOperation::kGet {
+            let member = if call.symbol == HostSymbol::kNone { call.member } else { "" };
             if let Some(get) = webapi_events::data_transfer::PrepareInputIndexedGet(
                 &self.native_store,
                 call.receiver,
-                call.member,
+                member,
             ) {
                 return Some(get);
             }
@@ -2156,6 +2157,30 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         if let Some(continuation) = self.PrepareFetchMember(call) {
             return Some(continuation);
         }
+        // The generated DataTransfer family (webapi_events data_transfer),
+        // DataTransfer.setDragImage over the Page's doors.
+        if let Some(webapi_bindings::wrapper_store::GeneratedCall::Operation {
+            receiver,
+            member: "setDragImage",
+            arguments,
+        }) = webapi_bindings::wrapper_store::GeneratedCall::Read(call)
+        {
+            if let Some(id) = self.LocalHostObject(receiver) {
+                if webapi_events::data_transfer::DataTransferInterfaceOf(&*self.native_store, id)
+                    == Some("DataTransfer")
+                {
+                    let result = self.SetInputDataTransferDragImage(id, arguments);
+                    return Some(Box::new(move |_| result));
+                }
+            }
+        }
+        if let Some(continuation) = webapi_events::data_transfer::PrepareDataTransferMember(
+            &self.native_store,
+            call,
+            &|value| self.LocalHostObject(value),
+        ) {
+            return Some(continuation);
+        }
         // The generated CustomElementRegistry (webapi_html
         // custom_element_registry.idl).
         if let Some(continuation) = self.PrepareCustomElementRegistryMember(call) {
@@ -2228,36 +2253,6 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             if let Some(continuation) = self.PrepareEditorCommand(id, member, arguments) {
                 return Some(continuation);
             }
-        }
-        if call.operation == HostOperation::kCall && member == "__inputEventConvertView" {
-            let arguments = if call.receiver == 0 && call.member == "__domInvoke" {
-                &call.arguments[2..]
-            } else {
-                call.arguments
-            };
-            let view = arguments.first().cloned().unwrap_or_default();
-            let current = self
-                .services
-                .host
-                .resolve_event_target
-                .as_ref()
-                .and_then(|resolve| resolve(0))
-                .and_then(|target| target.AsAbstractView())
-                .unwrap_or_else(|| self.ListenerTarget(0) as _);
-            let convert = self.services.host.convert_window_view.clone();
-            let bindings = self.native_store.clone();
-            return Some(Box::new(move |runtime| {
-                let global = runtime.GlobalObject();
-                let owner = if runtime.IsSameObject(&view, &global) {
-                    Some(current)
-                } else {
-                    convert.as_ref().and_then(|convert| convert(&view, runtime))
-                };
-                match owner {
-                    Some(owner) => Self::value(bindings.BindInputView(owner, view)),
-                    None => Self::type_error("UIEvent view requires a Window"),
-                }
-            }));
         }
         // HTMLFrameOwnerElement::contentWindow / contentDocument (host
         // members of the generated HTMLIFrameElement). Release the bindings

@@ -112,6 +112,20 @@ impl EventBindingHost for DOMJavaScriptBindings {
     fn TimeStampContext(&self) -> Option<Rc<dyn EventTimeStampContext>> {
         self.EventTimeStampContext()
     }
+    fn StaticRangeValue(&self, range: dom::DOMStaticRange) -> HostObjectRef {
+        webapi_dom::static_range::CreateStaticRange(&*self.native_store, range)
+    }
+    fn StaticRangeBoundaries(&self, range: HostObjectRef) -> Option<dom::DOMStaticRange> {
+        webapi_dom::wrappers::NativeOf::<webapi_dom::static_range::StaticRangeOwner>(
+            &*self.native_store,
+            range.id,
+        )
+        .ok()
+        .map(|owner| owner.range.clone())
+    }
+    fn DataTransferInterface(&self, receiver: HostObjectId) -> Option<&'static str> {
+        webapi_events::data_transfer::DataTransferInterfaceOf(&*self.native_store, receiver)
+    }
 }
 
 impl DOMJavaScriptBindings {

@@ -765,14 +765,38 @@ fn InterfaceMembers(members: &[InterfaceMember<'_>], file: &str, owner: &str) ->
                 }));
             }
             InterfaceMember::Operation(o) => {
-                let Some(identifier) = o.identifier else {
-                    panic!(
+                // Rechrom adaptation: an unnamed indexed getter whose
+                // [ImplementedAs] names its implementation (Blink's
+                // DataTransferItemList `[ImplementedAs=item] getter
+                // DataTransferItem (unsigned long index)`) is bound under
+                // that name for the host's indexed property reads and
+                // installs no member (`RechromUnnamed`).
+                let unnamed_name = if o.identifier.is_none()
+                    && matches!(o.special, Some(WSpecial::Getter(_)))
+                {
+                    let probe =
+                        Ext(&o.attributes, Position::Member, file, &format!("{owner}.<getter>"));
+                    match Find(&probe, "ImplementedAs").map(|a| &a.value) {
+                        Some(ExtValue::Ident(name)) => Some(name.clone()),
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
+                let identifier_name = match (o.identifier, &unnamed_name) {
+                    (Some(identifier), _) => identifier.0.to_owned(),
+                    (None, Some(name)) => name.clone(),
+                    (None, None) => panic!(
                         "webidl_codegen: {file}: unnamed special operation on {owner} is not supported"
-                    );
+                    ),
                 };
                 // Web IDL 2.2: a leading underscore escapes a keyword-like
                 // identifier (AbortSignal `_any`) and is not part of it.
-                let name = identifier.0.strip_prefix('_').unwrap_or(identifier.0);
+                let name = identifier_name
+                    .strip_prefix('_')
+                    .unwrap_or(&identifier_name)
+                    .to_owned();
+                let name = name.as_str();
                 let qualified = format!("{owner}.{name}");
                 let special = o.special.map(|special| match special {
                     WSpecial::Getter(_) => Special::Getter,
@@ -787,6 +811,13 @@ fn InterfaceMembers(members: &[InterfaceMember<'_>], file: &str, owner: &str) ->
                     Some(StringifierOrStatic::Static(_)) => (true, false),
                     Some(StringifierOrStatic::Stringifier(_)) => (false, true),
                 };
+                let mut ext = Ext(&o.attributes, Position::Member, file, &qualified);
+                if unnamed_name.is_some() {
+                    ext.push(ExtAttr {
+                        name: "RechromUnnamed".into(),
+                        value: ExtValue::None,
+                    });
+                }
                 lowered.push(Member::Operation(Operation {
                     name: name.into(),
                     ret: ReturnTypeOf(&o.return_type, file, &qualified),
@@ -794,7 +825,7 @@ fn InterfaceMembers(members: &[InterfaceMember<'_>], file: &str, owner: &str) ->
                     is_static,
                     stringifier,
                     special,
-                    ext: Ext(&o.attributes, Position::Member, file, &qualified),
+                    ext,
                 }));
             }
             InterfaceMember::Iterable(iterable) => {

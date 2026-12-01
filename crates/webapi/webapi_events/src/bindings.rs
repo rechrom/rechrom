@@ -44,6 +44,15 @@ pub trait EventBindingHost: ScriptEventHost {
     /// Event::timeStamp (event.cc:376-394; WindowPerformance). `None`
     /// before the Window binds its performance (timeStamp is then 0).
     fn TimeStampContext(&self) -> Option<Rc<dyn EventTimeStampContext>>;
+    /// StaticRange::Create of `range` (static_range.cc:20-27): a new
+    /// StaticRange wrapper of the DOM area (InputEvent.getTargetRanges).
+    fn StaticRangeValue(&self, range: dom::DOMStaticRange) -> HostObjectRef;
+    /// The boundaries of StaticRange wrapper `range` (InputEventInit's
+    /// targetRanges); `None` when it is no StaticRange.
+    fn StaticRangeBoundaries(&self, range: HostObjectRef) -> Option<dom::DOMStaticRange>;
+    /// The DataTransfer-family interface (`data_transfer::
+    /// DATA_TRANSFER_INTERFACES`) wrapper `receiver` implements.
+    fn DataTransferInterface(&self, receiver: HostObjectId) -> Option<&'static str>;
 }
 
 /// The resolved listener options of addEventListener
@@ -102,6 +111,10 @@ pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
     if interface == "CustomEvent" {
         return host.CustomEventDetail(receiver).is_some();
     }
+    // The DataTransfer family: native objects of the Window store.
+    if crate::data_transfer::DATA_TRANSFER_INTERFACES.contains(&interface) {
+        return host.DataTransferInterface(receiver) == Some(interface);
+    }
     let Some(native) = host.NativeEvent(receiver) else {
         return false;
     };
@@ -155,6 +168,7 @@ pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
             idl::DispatchPageTransitionEvent(&mut binding, operation, member, arguments)
         }
         "HashChangeEvent" => idl::DispatchHashChangeEvent(&mut binding, operation, member, arguments),
+        "InputEvent" => idl::DispatchInputEvent(&mut binding, operation, member, arguments),
         _ => None,
     }
 }

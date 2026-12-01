@@ -3144,6 +3144,16 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             },
         }
     }
+    fn CreateFrozenArray(&mut self, values: &[HostValue]) -> HostResult {
+        let result = (|| {
+            let _roots = SynchronizeHostGraph(self.context, self.state)?;
+            let array = to_js_value(self.context, self.state, &HostValue::Array(values.to_vec()))?;
+            let object = array.as_object().cloned().expect("array value");
+            self.context.freeze(&object)?;
+            Ok(array)
+        })();
+        script_result(result)
+    }
     fn SetPrototype(&mut self, value: &HostValue, prototype: &HostValue) -> HostResult {
         let result = (|| {
             let _roots = SynchronizeHostGraph(self.context, self.state)?;

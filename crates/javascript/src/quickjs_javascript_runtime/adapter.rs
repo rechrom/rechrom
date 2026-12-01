@@ -1311,6 +1311,13 @@ impl Context {
         assert_eq!(JS_IsException(set), 0);
         (*callbacks).intrinsics.insert("WeakMap.set", set);
         JS_FreeValue(ctx, prototype);
+        // Web IDL "create a frozen array" freezes with the realm's original
+        // Object.freeze.
+        let object = JS_GetPropertyStr(ctx, global, c"Object".as_ptr());
+        let freeze = JS_GetPropertyStr(ctx, object, c"freeze".as_ptr());
+        assert_eq!(JS_IsException(freeze), 0);
+        (*callbacks).intrinsics.insert("Object.freeze", freeze);
+        JS_FreeValue(ctx, object);
         JS_FreeValue(ctx, global);
         let mut context = Self {
             well_known: WellKnown {
@@ -1511,6 +1518,13 @@ impl Context {
         value.is_object()
             && !value.owned().is_some_and(|v| v.owner.rt != self.owner.rt)
             && unsafe { JS_GetClassID(value.raw()) == self.data().proxy_class }
+    }
+    /// SetIntegrityLevel(frozen) through the realm's original Object.freeze.
+    pub fn freeze(&mut self, object: &JsObject) -> JsResult<()> {
+        let freeze = self.data().intrinsics["Object.freeze"];
+        let freeze = unsafe { Value::take(&self.owner, JS_DupValue(self.owner.ctx, freeze)) };
+        self.call(freeze, Value::Undefined, &[Value::Object(object.clone())])?;
+        Ok(())
     }
     /// ECMAScript IsConstructor: no author code runs.
     pub fn is_constructor(&self, value: &Value) -> bool {

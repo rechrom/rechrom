@@ -7,9 +7,9 @@
 // `native` members are implemented by this area (`script_event_binding`,
 // `event_target_binding`). Members in neither list are not exposed
 // yet (EventTarget.when: no Observable; UIEvent.pseudoTarget: runtime
-// feature off). InputEvent stays hand-written: its StaticRange is a script
-// object, so InputEventInit.targetRanges and getTargetRanges cannot cross
-// as generated interface values yet.
+// feature off). InputEvent reads its StaticRanges through the facade's
+// EventBindingHost (the DOM area's wrappers); the DataTransfer family
+// (`data_transfer`) runs over the Window store.
 use webidl_codegen::Binding;
 
 fn main() {
@@ -84,6 +84,46 @@ fn main() {
         Binding {
             interface: "HashChangeEvent",
             native: &["constructor", "oldURL", "newURL"],
+            host: &[],
+        },
+        // Group 8: InputEvent (`script_event_binding`) and the DataTransfer
+        // family over the Window store (`data_transfer`). DataTransfer.types
+        // (a cached frozen array) and setDragImage (the Page's doors) are
+        // facade host members.
+        Binding {
+            interface: "InputEvent",
+            native: &[
+                "constructor", "data", "isComposing", "inputType", "dataTransfer",
+                "getTargetRanges",
+            ],
+            host: &[],
+        },
+        Binding {
+            interface: "DataTransfer",
+            native: &[
+                "constructor", "dropEffect", "effectAllowed", "items", "getData", "setData",
+                "clearData", "files",
+            ],
+            host: &["types", "setDragImage"],
+        },
+        Binding {
+            interface: "DataTransferItemList",
+            native: &["length", "item", "add", "remove", "clear"],
+            host: &[],
+        },
+        Binding {
+            interface: "DataTransferItem",
+            native: &["kind", "type", "getAsString", "getAsFile"],
+            host: &[],
+        },
+        Binding {
+            interface: "FileList",
+            native: &["item", "length"],
+            host: &[],
+        },
+        Binding {
+            interface: "InputDeviceCapabilities",
+            native: &["constructor", "firesTouchEvents"],
             host: &[],
         },
     ]);

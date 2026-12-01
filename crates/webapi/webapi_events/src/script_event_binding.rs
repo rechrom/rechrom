@@ -6,9 +6,10 @@
 //! (`BoundEvents`); constructors read their `*Init` dictionaries through the
 //! generated readers.
 //!
-//! Not bound (build.rs): UIEvent.pseudoTarget (runtime feature off) and InputEvent (its
-//! StaticRange is a script object; `input_event` keeps the hand-written
-//! interface).
+//! InputEvent (input_event.idl) reads its DataTransfer and its target
+//! ranges' StaticRanges through `EventBindingHost` (the Window store and
+//! the DOM area's StaticRange wrappers). Not bound (build.rs):
+//! UIEvent.pseudoTarget (runtime feature off).
 
 use interaction::dispatch::core::{
     dom::events::{
@@ -478,6 +479,119 @@ impl<H: EventBindingHost + ?Sized> idl::UIEventImpl for ScriptEventBinding<'_, H
         let now = WithEventClock(&*self.host, |clock| clock.Now());
         let event = EventRef::new(UIEvent::WithInitializer(kind.ToText(), &native_init, now));
         Ok(self.Bind(event, &native_init))
+    }
+}
+
+// cpp: third_party/blink/renderer/core/events/input_event.{h,cc}
+impl<H: EventBindingHost + ?Sized> idl::InputEventImpl for ScriptEventBinding<'_, H> {
+    // input_event.h:89
+    fn data(&self) -> IDLResult<Option<DOMString>> {
+        let native = self.Native()?;
+        let owner = native.borrow();
+        let input = owner.AsInputEvent().ok_or(IDLException::NotImplemented)?;
+        Ok(input.dataUTF16().map(DOMString::Units))
+    }
+    // input_event.h:93
+    fn isComposing(&self) -> IDLResult<bool> {
+        let native = self.Native()?;
+        let owner = native.borrow();
+        Ok(owner.AsInputEvent().ok_or(IDLException::NotImplemented)?.isComposing())
+    }
+    // input_event.cc:150-153
+    fn inputType(&self) -> IDLResult<DOMString> {
+        let native = self.Native()?;
+        let owner = native.borrow();
+        Ok(DOMString::Text(
+            owner.AsInputEvent().ok_or(IDLException::NotImplemented)?.inputType().into(),
+        ))
+    }
+    // input_event.h:91: the canonical DataTransfer wrapper.
+    fn dataTransfer(&self) -> IDLResult<Option<HostObjectRef>> {
+        let native = self.Native()?;
+        let transfer = {
+            let owner = native.borrow();
+            owner.AsInputEvent().ok_or(IDLException::NotImplemented)?.dataTransfer()
+        };
+        match transfer {
+            None => Ok(None),
+            Some(transfer) => {
+                Self::ObjectValue(self.host.EventDataTransferValue(self.receiver, transfer))
+            }
+        }
+    }
+    // input_event.cc:155-166: a new StaticRange of each target range.
+    fn getTargetRanges(&mut self) -> IDLResult<Vec<HostObjectRef>> {
+        let native = self.Native()?;
+        let ranges = {
+            let owner = native.borrow();
+            owner
+                .AsInputEvent()
+                .ok_or(IDLException::NotImplemented)?
+                .getTargetRanges()
+        };
+        let identity = self.host.Document().borrow().GetDocument().RootHandle().Identity();
+        let mut result = Vec::with_capacity(ranges.len());
+        for range in ranges {
+            let Some(range) = range.Snapshot().filter(|range| range.document == identity) else {
+                return Err(IDLException::TypeError(
+                    "InputEvent range document is no longer accessible".into(),
+                ));
+            };
+            result.push(self.host.StaticRangeValue(dom::DOMStaticRange {
+                start: dom::DOMBoundaryPoint {
+                    node_id: range.start_container,
+                    offset: range.start_offset as usize,
+                },
+                end: dom::DOMBoundaryPoint {
+                    node_id: range.end_container,
+                    offset: range.end_offset as usize,
+                },
+            }));
+        }
+        Ok(result)
+    }
+    // input_event.cc:121-142 InputEvent::Create(type, InputEventInit)
+    fn Constructor(&mut self, kind: DOMString, init: idl::InputEventInit) -> IDLResult<HostObjectRef> {
+        let view = self.View(init.view, "InputEvent view requires a nullable Window")?;
+        let source_capabilities = self.Capabilities(
+            init.sourceCapabilities,
+            "InputEvent sourceCapabilities requires InputDeviceCapabilities",
+        )?;
+        let data_transfer = match init.dataTransfer.flatten() {
+            None => None,
+            Some(object) => Some(
+                self.host
+                    .DataTransferFromValue(&HostValue::Object(object))
+                    .ok_or_else(|| {
+                        IDLException::TypeError("InputEvent dataTransfer requires a DataTransfer".into())
+                    })?,
+            ),
+        };
+        let mut target_ranges = Vec::with_capacity(init.targetRanges.len());
+        for range in init.targetRanges {
+            target_ranges.push(self.host.StaticRangeBoundaries(range).ok_or_else(|| {
+                IDLException::TypeError("InputEvent targetRanges requires StaticRanges".into())
+            })?);
+        }
+        let data = init.data.flatten().map(|data| match data.Units() {
+            Some(units) => units,
+            None => data.ToText().encode_utf16().collect::<Vec<_>>().into(),
+        });
+        let init = crate::input_event::ScriptInputEventInit {
+            bubbles: init.bubbles,
+            cancelable: init.cancelable,
+            composed: init.composed,
+            view,
+            detail: init.detail,
+            source_capabilities,
+            input_type: init.inputType.ToText(),
+            data,
+            data_transfer,
+            is_composing: init.isComposing,
+            target_ranges,
+        };
+        crate::input_event::ConstructInputEvent(&mut *self.host, kind.ToText(), init)
+            .map_err(IDLException::TypeError)
     }
 }
 

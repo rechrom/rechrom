@@ -950,6 +950,9 @@ pub trait JavaScriptHostRuntime {
     /// OrdinarySetPrototypeOf(`value`, `prototype`) of an object or host
     /// wrapper; `prototype` is an object or null.
     fn SetPrototype(&mut self, value: &HostValue, prototype: &HostValue) -> HostResult;
+    /// Web IDL "create a frozen array" (3.2.36): a new Array of `values`,
+    /// frozen with SetIntegrityLevel(frozen).
+    fn CreateFrozenArray(&mut self, values: &[HostValue]) -> HostResult;
     // The current context is already executing a host continuation. Source
     // Page::Checkpoint must drain/report without borrowing its realm again.
     fn PerformMicrotaskCheckpoint(&mut self) -> Vec<JavaScriptException>;

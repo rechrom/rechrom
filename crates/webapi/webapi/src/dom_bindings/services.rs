@@ -745,9 +745,6 @@ impl DOMJavaScriptBindings {
         member: &str,
         arguments: &[HostValue],
     ) -> Option<HostResult> {
-        if let Some(result) = self.CallInputEventService(receiver, member, arguments) {
-            return Some(result);
-        }
         // document.createEvent's uninitialized Event (the generated Event
         // interfaces construct through `__idlConstruct`).
         if member == "__eventCreate" && receiver == 0 {

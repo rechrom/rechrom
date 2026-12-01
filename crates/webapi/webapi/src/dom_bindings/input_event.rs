@@ -1,28 +1,14 @@
-//! InputEvent services of the realm. The InputEvent constructor, attributes,
-//! target ranges and initUIEvent live in the events area
-//! (`webapi_events::input_event`, reached through this realm's
-//! `ScriptEventHost`, see script_event.rs), as does DataTransfer.setDragImage
-//! (`webapi_events::data_transfer`), lent the Page doors here.
-//! Chromium core/events/input_event.cc:121-142;
-//! core/clipboard/data_transfer.cc:408-426.
+//! DataTransfer.setDragImage, a host member of the generated DataTransfer
+//! (`webapi_events::data_transfer`), lent the Page doors here. The
+//! InputEvent and the rest of the DataTransfer family are generated
+//! bindings of the events area. Chromium core/clipboard/
+//! data_transfer.cc:408-426.
 use super::*;
 
 impl DOMJavaScriptBindings {
-    pub(super) fn CallInputEventService(
-        &mut self,
-        receiver: HostObjectId,
-        member: &str,
-        arguments: &[HostValue],
-    ) -> Option<HostResult> {
-        if member == "__inputDataTransferSetDragImage" {
-            return Some(self.SetInputDataTransferDragImage(receiver, arguments));
-        }
-        webapi_events::input_event::CallInputEventService(self, receiver, member, arguments)
-    }
-
     /// DataTransfer.setDragImage (`webapi_events::data_transfer::SetDragImage`)
     /// over the Page's zoom, image-resource and event-target doors.
-    fn SetInputDataTransferDragImage(
+    pub(super) fn SetInputDataTransferDragImage(
         &mut self,
         receiver: HostObjectId,
         arguments: &[HostValue],

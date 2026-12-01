@@ -623,10 +623,15 @@ pub fn PrepareInputIndexedGet<S: WindowDataTransfer>(
     if !store.IsInputIndexedObject(receiver) {
         return None;
     }
-    let index = member
+    let Some(index) = member
         .parse::<u32>()
         .ok()
-        .filter(|index| *index != u32::MAX && index.to_string() == member)?;
+        .filter(|index| *index != u32::MAX && index.to_string() == member)
+    else {
+        // Not an array index: the ordinary lookup finds the generated
+        // prototype members.
+        return Some(Box::new(|_| webapi_bindings::host_result::unhandled()));
+    };
     let owner = store.clone();
     Some(Box::new(move |runtime| {
         owner.InvokeInputDataTransfer(
@@ -745,4 +750,410 @@ pub fn SetDragImage(
         });
     }
     HostResult::default()
+}
+
+// ---- The generated DataTransfer family (idl/data_transfer.idl,
+// data_transfer_item_list.idl, data_transfer_item.idl, file_list.idl,
+// input_device_capabilities.idl) ----
+
+use crate::idl;
+use javascript::javascript_runtime::{HostCall, JavaScriptFunction};
+use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
+use webapi_bindings::wrapper_store::GeneratedCall;
+
+/// The interfaces of the DataTransfer family.
+pub const DATA_TRANSFER_INTERFACES: [&str; 5] = [
+    "DataTransfer",
+    "DataTransferItemList",
+    "DataTransferItem",
+    "FileList",
+    "InputDeviceCapabilities",
+];
+
+/// The DataTransfer-family interface of wrapper `receiver`'s native object
+/// (`None` for any other wrapper).
+pub fn DataTransferInterfaceOf<S: DataTransferStore>(store: &S, receiver: u64) -> Option<&'static str> {
+    let native = store.ScriptObject(receiver)?;
+    let any = native.AsAny();
+    if any.is::<NativeInputDataTransfer>() {
+        Some("DataTransfer")
+    } else if any.is::<NativeInputDataTransferList>() {
+        Some("DataTransferItemList")
+    } else if any.is::<NativeInputDataTransferItem>() {
+        Some("DataTransferItem")
+    } else if any.is::<NativeInputFileList>() {
+        Some("FileList")
+    } else if any.is::<NativeInputCapabilities>() {
+        Some("InputDeviceCapabilities")
+    } else {
+        None
+    }
+}
+
+/// The wrapper id of a store value (a wrapper of this store, possibly
+/// tagged with the store's namespace) as an interface-typed IDL value.
+fn ObjectRef(value: HostValue) -> IDLResult<Option<HostObjectRef>> {
+    match value {
+        HostValue::Object(object) => Ok(Some(object)),
+        HostValue::Retained(_, inner) => ObjectRef(*inner),
+        HostValue::Null(_) | HostValue::Undefined(_) => Ok(None),
+        _ => Err(IDLException::NotImplemented),
+    }
+}
+
+fn Units(value: foundation::String) -> DOMString {
+    DOMString::Units(
+        (0..value.length())
+            .map(|index| value.CodeUnitAt(index))
+            .collect::<Vec<_>>()
+            .into(),
+    )
+}
+
+/// The receiver of one generated DataTransfer-family member: wrapper
+/// `receiver` of the Window store (0 for a constructor).
+pub struct DataTransferBinding<'a, S: WindowDataTransfer> {
+    pub store: &'a S,
+    pub receiver: u64,
+}
+
+impl<S: WindowDataTransfer> DataTransferBinding<'_, S> {
+    fn Native<T: Any>(&self) -> IDLResult<Rc<T>> {
+        NativeFromValue::<T>(self.store, &Receiver(self.receiver))
+            .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))
+    }
+    fn Transfer(&self) -> IDLResult<DataTransferRef> {
+        Ok(self.Native::<NativeInputDataTransfer>()?.transfer.clone())
+    }
+    fn ItemValue(&self, item: Option<Rc<DataTransferItem>>) -> IDLResult<Option<HostObjectRef>> {
+        ObjectRef(self.store.InputItemValue(item))
+    }
+    fn FileValue(&self, file: Option<Arc<File>>) -> IDLResult<Option<HostObjectRef>> {
+        ObjectRef(self.store.InputFileValue(file).value)
+    }
+    fn ListChanged(
+        &self,
+        list: Rc<NativeInputDataTransferList>,
+        changed: Result<Option<Rc<DataTransferItem>>, DataTransferItemListError>,
+    ) -> IDLResult<Option<Rc<DataTransferItem>>> {
+        self.store.Trace(list);
+        changed.map_err(|error| match error {
+            DataTransferItemListError::InvalidState => {
+                IDLException::DOM("InvalidStateError", "The list is not writable.")
+            }
+            DataTransferItemListError::NotSupported(kind) => IDLException::DOM(
+                "NotSupportedError",
+                format!("An item already exists for type '{kind}'."),
+            ),
+        })
+    }
+}
+
+// cpp: third_party/blink/renderer/core/clipboard/data_transfer.cc
+impl<S: WindowDataTransfer> idl::DataTransferImpl for DataTransferBinding<'_, S> {
+    /// data_transfer.cc:281-287: a writable copy/paste DataTransfer whose
+    /// dropEffect and effectAllowed are "none".
+    fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
+        let native = self.store.InputTransferNative(
+            interaction::dispatch::core::clipboard::data_transfer::DataTransfer::Create(),
+        );
+        let id = self.store.EnsureObject(native.clone());
+        self.store.Trace(native);
+        Ok(HostObjectRef { id })
+    }
+    fn dropEffect(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Transfer()?.dropEffect().into()))
+    }
+    fn setDropEffect(&mut self, value: DOMString) -> IDLResult<()> {
+        self.Transfer()?.setDropEffect(&value.ToText());
+        Ok(())
+    }
+    fn effectAllowed(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(self.Transfer()?.effectAllowed()))
+    }
+    fn setEffectAllowed(&mut self, value: DOMString) -> IDLResult<()> {
+        self.Transfer()?.setEffectAllowed(&value.ToText());
+        Ok(())
+    }
+    /// [SameObject] items (data_transfer.cc:271-273).
+    fn items(&self) -> IDLResult<HostObjectRef> {
+        let items = self.Transfer()?.items();
+        ObjectRef(self.store.InputTransferItemsValue(items))?.ok_or(IDLException::NotImplemented)
+    }
+    /// data_transfer.cc:315-327.
+    fn getData(&mut self, format: DOMString) -> IDLResult<DOMString> {
+        Ok(Units(self.Transfer()?.getData(&format.ToText())))
+    }
+    /// data_transfer.cc:329-334.
+    fn setData(&mut self, format: DOMString, data: DOMString) -> IDLResult<()> {
+        let transfer = self.Transfer()?;
+        let format = format.ToText();
+        match data.Units() {
+            Some(units) => transfer.setDataUTF16(&format, &units),
+            None => transfer.setData(&format, &data.ToText()),
+        }
+        Ok(())
+    }
+    /// data_transfer.cc:289-300.
+    fn clearData(&mut self, format: Option<DOMString>) -> IDLResult<()> {
+        let format = format.map(|format| format.ToText());
+        self.Transfer()?.clearData(format.as_deref());
+        Ok(())
+    }
+    /// [SameObject] files (data_transfer.cc:336-347).
+    fn files(&self) -> IDLResult<HostObjectRef> {
+        let files = self.Transfer()?.files();
+        ObjectRef(self.store.InputTransferFilesValue(files))?.ok_or(IDLException::NotImplemented)
+    }
+}
+
+// cpp: third_party/blink/renderer/core/clipboard/data_transfer_item_list.cc
+impl<S: WindowDataTransfer> idl::DataTransferItemListImpl for DataTransferBinding<'_, S> {
+    fn length(&self) -> IDLResult<u32> {
+        Ok(self.Native::<NativeInputDataTransferList>()?.0.length())
+    }
+    /// The indexed getter (data_transfer_item_list.cc:40-49); a missing
+    /// index is no property.
+    fn item(&mut self, index: u32) -> IDLResult<HostObjectRef> {
+        let item = self.Native::<NativeInputDataTransferList>()?.0.item(index);
+        self.ItemValue(item)?.ok_or(IDLException::NotImplemented)
+    }
+    /// data_transfer_item_list.cc:59-73.
+    fn add(&mut self, data: DOMString, kind: DOMString) -> IDLResult<Option<HostObjectRef>> {
+        let list = self.Native::<NativeInputDataTransferList>()?;
+        let data: Vec<u16> = match data.Units() {
+            Some(units) => units.to_vec(),
+            None => data.ToText().encode_utf16().collect(),
+        };
+        let changed = list.0.addUTF16(&data, &kind.ToText());
+        let item = self.ListChanged(list, changed)?;
+        self.ItemValue(item)
+    }
+    /// data_transfer_item_list.cc:75-84.
+    fn add_1(&mut self, file: HostObjectRef) -> IDLResult<Option<HostObjectRef>> {
+        let list = self.Native::<NativeInputDataTransferList>()?;
+        let file = self
+            .store
+            .FileFromValue(&HostValue::Object(file))
+            .ok_or_else(|| {
+                IDLException::TypeError(
+                    "Failed to execute 'add' on 'DataTransferItemList': parameter 1 is not of type 'File'.".into(),
+                )
+            })?;
+        let changed = Ok(list.0.addFile(file));
+        let item = self.ListChanged(list, changed)?;
+        self.ItemValue(item)
+    }
+    /// data_transfer_item_list.cc:51-57.
+    fn deleteItem(&mut self, index: u32) -> IDLResult<()> {
+        let list = self.Native::<NativeInputDataTransferList>()?;
+        let changed = list.0.deleteItem(index).map(|_| None);
+        self.ListChanged(list, changed).map(|_| ())
+    }
+    /// data_transfer_item_list.cc:86-90.
+    fn clear(&mut self) -> IDLResult<()> {
+        let list = self.Native::<NativeInputDataTransferList>()?;
+        list.0.clear();
+        self.ListChanged(list, Ok(None)).map(|_| ())
+    }
+}
+
+// cpp: third_party/blink/renderer/core/clipboard/data_transfer_item.cc
+impl<S: WindowDataTransfer> idl::DataTransferItemImpl for DataTransferBinding<'_, S> {
+    fn kind(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(
+            self.Native::<NativeInputDataTransferItem>()?.0.kind().into(),
+        ))
+    }
+    fn r#type(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(
+            self.Native::<NativeInputDataTransferItem>()?.0.type_().into(),
+        ))
+    }
+    /// data_transfer_item.cc:64-88: the callback runs in a task with the
+    /// string; no callback or no string does nothing.
+    fn getAsString(&mut self, callback: Option<JavaScriptFunction>) -> IDLResult<()> {
+        let item = self.Native::<NativeInputDataTransferItem>()?;
+        let Some(callback) = callback else {
+            return Ok(());
+        };
+        let Some(text) = item.0.GetAsStringForTask() else {
+            return Ok(());
+        };
+        let text = HostValue::String16(
+            (0..text.length())
+                .map(|i| text.CodeUnitAt(i))
+                .collect::<Vec<_>>()
+                .into(),
+        );
+        let owner = self.store.WeakSelf();
+        let posted = self.store.PostTask(Box::new(move |runtime| {
+            if owner.upgrade().is_none_or(|owner| owner.IsContextDestroyed()) {
+                return;
+            }
+            let called = runtime.CallValue(
+                &HostValue::JavaScriptFunction(callback),
+                &HostValue::Null(JavaScriptNull),
+                &[text],
+            );
+            if let Some(error) = called.thrown {
+                runtime.ReportException(&error);
+            }
+        }));
+        if !posted {
+            return Err(IDLException::TypeError(
+                "DataTransferItem callback task runner is unavailable".into(),
+            ));
+        }
+        Ok(())
+    }
+    /// data_transfer_item.cc:90-99.
+    fn getAsFile(&mut self) -> IDLResult<Option<HostObjectRef>> {
+        let file = self.Native::<NativeInputDataTransferItem>()?.0.getAsFile();
+        self.FileValue(file)
+    }
+}
+
+// cpp: third_party/blink/renderer/core/fileapi/file_list.cc
+impl<S: WindowDataTransfer> idl::FileListImpl for DataTransferBinding<'_, S> {
+    /// file_list.cc:39-43.
+    fn item(&mut self, index: u32) -> IDLResult<Option<HostObjectRef>> {
+        let file = self.Native::<NativeInputFileList>()?.0.item(index);
+        self.FileValue(file)
+    }
+    fn length(&self) -> IDLResult<u32> {
+        Ok(self.Native::<NativeInputFileList>()?.0.length())
+    }
+}
+
+// cpp: third_party/blink/renderer/core/input/input_device_capabilities.cc
+impl<S: WindowDataTransfer> idl::InputDeviceCapabilitiesImpl for DataTransferBinding<'_, S> {
+    /// input_device_capabilities.cc:11-17.
+    fn Constructor(&mut self, init: idl::InputDeviceCapabilitiesInit) -> IDLResult<HostObjectRef> {
+        let capabilities = interaction::dispatch::core::input::input_device_capabilities::InputDeviceCapabilities::Create(init.firesTouchEvents);
+        ObjectRef(self.store.InputNativeValue(Rc::new(NativeInputCapabilities(capabilities))))?
+            .ok_or(IDLException::NotImplemented)
+    }
+    fn firesTouchEvents(&self) -> IDLResult<bool> {
+        Ok(self.Native::<NativeInputCapabilities>()?.0.firesTouchEvents())
+    }
+}
+
+/// Dispatch one generated DataTransfer-family member of `interface` on
+/// wrapper `receiver` (0 for a constructor).
+pub fn DispatchDataTransfer<S: WindowDataTransfer>(
+    store: &S,
+    interface: &str,
+    receiver: u64,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    let mut binding = DataTransferBinding { store, receiver };
+    match interface {
+        "DataTransfer" => idl::DispatchDataTransfer(&mut binding, operation, member, arguments),
+        "DataTransferItemList" => {
+            idl::DispatchDataTransferItemList(&mut binding, operation, member, arguments)
+        }
+        "DataTransferItem" => idl::DispatchDataTransferItem(&mut binding, operation, member, arguments),
+        "FileList" => idl::DispatchFileList(&mut binding, operation, member, arguments),
+        "InputDeviceCapabilities" => {
+            idl::DispatchInputDeviceCapabilities(&mut binding, operation, member, arguments)
+        }
+        _ => None,
+    }
+}
+
+/// DataTransfer.types ([CachedAttribute=hasDataStoreItemListChanged]
+/// FrozenArray<DOMString>, data_transfer.cc:304-313): the frozen array of
+/// the last read while the item list is unchanged, else a new one.
+fn DataTransferTypes<S: WindowDataTransfer>(
+    store: &S,
+    receiver: u64,
+    runtime: &mut dyn JavaScriptHostRuntime,
+) -> HostResult {
+    let Some(native) = NativeFromValue::<NativeInputDataTransfer>(store, &Receiver(receiver)) else {
+        return InvalidInputDataTransfer();
+    };
+    if !native.transfer.hasDataStoreItemListChanged() {
+        if let Some(types) = native.types.borrow().as_ref() {
+            return HostResult {
+                value: store.HostValueOf(types),
+                ..Default::default()
+            };
+        }
+    }
+    let values: Vec<HostValue> = native
+        .transfer
+        .types()
+        .into_iter()
+        .map(HostValue::String)
+        .collect();
+    let types = runtime.CreateFrozenArray(&values);
+    if types.thrown.is_some() || types.exception.is_some() {
+        return types;
+    }
+    *native.types.borrow_mut() = Some(store.ScriptValue(types.value.clone()));
+    store.Trace(native);
+    types
+}
+
+/// The generated DataTransfer-family members (constructors, attributes and
+/// operations of a DataTransfer, DataTransferItemList, DataTransferItem,
+/// FileList or InputDeviceCapabilities wrapper of the store), prepared as
+/// a continuation. `local` resolves a receiver to its wrapper id in the
+/// store's namespace. DataTransfer.setDragImage stays the facade's (the
+/// Page doors).
+pub fn PrepareDataTransferMember<S: WindowDataTransfer + 'static>(
+    store: &Rc<S>,
+    call: &HostCall<'_>,
+    local: &dyn Fn(&HostValue) -> Option<u64>,
+) -> Option<HostContinuation> {
+    let interface_of = |value: &HostValue| -> Option<(u64, &'static str)> {
+        let id = local(value)?;
+        Some((id, DataTransferInterfaceOf(&**store, id)?))
+    };
+    let (receiver, interface, operation, member, arguments): (u64, &'static str, IDLOperation, &str, Vec<HostValue>) =
+        match GeneratedCall::Read(call)? {
+            GeneratedCall::Construct { interface, arguments }
+                if matches!(interface, "DataTransfer" | "InputDeviceCapabilities") =>
+            {
+                let interface = if interface == "DataTransfer" { "DataTransfer" } else { "InputDeviceCapabilities" };
+                (0, interface, IDLOperation::Construct, "constructor", arguments.to_vec())
+            }
+            GeneratedCall::Getter { receiver, interface, member }
+                if DATA_TRANSFER_INTERFACES.contains(&interface) =>
+            {
+                let (id, actual) = interface_of(receiver)?;
+                if actual != interface {
+                    return None;
+                }
+                if interface == "DataTransfer" && member == "types" {
+                    let owner = store.clone();
+                    return Some(Box::new(move |runtime| DataTransferTypes(&*owner, id, runtime)));
+                }
+                (id, actual, IDLOperation::Get, member, Vec::new())
+            }
+            GeneratedCall::Setter { receiver, interface, member, value }
+                if interface == "DataTransfer" =>
+            {
+                let (id, actual) = interface_of(receiver)?;
+                if actual != interface {
+                    return None;
+                }
+                (id, actual, IDLOperation::Set, member, vec![value.clone()])
+            }
+            GeneratedCall::Operation { receiver, member, arguments } if member != "setDragImage" => {
+                let (id, actual) = interface_of(receiver)?;
+                (id, actual, IDLOperation::Call, member, arguments.to_vec())
+            }
+            _ => return None,
+        };
+    let owner = store.clone();
+    let member = member.to_owned();
+    Some(Box::new(move |_| {
+        DispatchDataTransfer(&*owner, interface, receiver, operation, &member, &arguments)
+            .filter(|result| result.handled)
+            .unwrap_or_else(InvalidInputDataTransfer)
+    }))
 }
