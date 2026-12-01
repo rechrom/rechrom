@@ -1,0 +1,578 @@
+//! The Page- and WebApiEngine-facing API of the DOM bindings: construction
+//! (the Window wrapper store, the host graph, the observers), door binding,
+//! the Window store hand-offs and the listener-registration queries.
+use super::*;
+
+impl DOMJavaScriptBindings {
+    pub fn HasPointerRawUpdateEventHandlers(&self) -> bool {
+        self.event_handler_registry
+            .HasPointerRawUpdateEventHandlers()
+    }
+    pub fn SetCanvasDirtyHandler(&mut self, handler: CanvasDirtyHandler) {
+        self.canvas_dirty = Some(handler);
+    }
+
+    pub(super) fn NotifyCanvasDirty(&self, context_id: HostObjectId) {
+        if let (Some(handler), Some(dom_node_id)) = (
+            self.canvas_dirty.as_ref(),
+            self.webgl_contexts.CanvasFor(context_id),
+        ) {
+            handler(dom_node_id);
+        }
+    }
+
+    /// Publish immutable front-buffer snapshots at the Page lifecycle boundary.
+    /// Cross-origin texture/image uploads will flip `origin_clean` when those
+    /// WebGL entry points are added; the current vertical slice accepts only
+    /// same-document shader/buffer input and is therefore origin-clean.
+    pub fn SnapshotCanvasPaintResources(&self) -> Vec<canvas::CanvasPaintResource> {
+        self.document
+            .borrow()
+            .GetDocument()
+            .SnapshotCanvasPaintResources()
+    }
+
+    pub fn MemoryDiagnostics(&self) -> DOMHostMemoryDiagnostics {
+        let records = self.records.borrow();
+        let listeners = self.listeners.borrow();
+        let (events, event_identities) = self.services.MemoryCounts();
+        DOMHostMemoryDiagnostics {
+            collections: self.collections.borrow().len(),
+            iterators: self.iterators.borrow().len(),
+            result_records: records.len(),
+            record_fields: records.values().map(HashMap::len).sum(),
+            listener_targets: listeners
+                .values()
+                .filter(|target| target.HasEventListeners())
+                .count(),
+            listener_entries: listeners
+                .values()
+                .map(|target| {
+                    target
+                        .EventTypes()
+                        .iter()
+                        .map(|kind| target.NumberOfEventListeners(kind))
+                        .sum::<usize>()
+                })
+                .sum(),
+            events,
+            event_identities,
+        }
+    }
+    /// EventListenerProperties::blocking_event_listeners analogue used when
+    /// deciding whether wheel input may run on the compositor thread.
+    pub fn HasBlockingListener(&self, kind: &str) -> bool {
+        if kind == "wheel" {
+            return self.event_handler_registry.HasBlockingWheelEventHandlers();
+        }
+        self.listeners
+            .borrow()
+            .values()
+            .any(|target| event_listeners::HasBlockingListener(target, kind))
+    }
+
+    /// Targets whose active listeners can cancel this event. Geometry belongs
+    /// to Page/PrePaint; bindings expose identities only.
+    pub fn BlockingListenerTargets(&self, kind: &str) -> Vec<HostObjectId> {
+        self.listeners
+            .borrow()
+            .iter()
+            .filter_map(|(id, target)| {
+                (if kind == "wheel" {
+                    self.event_handler_registry
+                        .HasBlockingWheelHandler(&target.AsEventTargetRef())
+                } else {
+                    event_listeners::HasBlockingListener(target, kind)
+                })
+                .then_some(*id)
+            })
+            .collect()
+    }
+    pub fn SetBlockingWheelInvalidation(&self, emit: Rc<dyn Fn(Option<u64>)>) {
+        self.event_handler_registry
+            .SetBlockingWheelInvalidation(emit);
+    }
+
+    // cpp: webapi/dom_bindings.cc:236-240
+    pub fn new(document: Rc<RefCell<DOM>>, emit_mutation: DOMMutationEmitter) -> Self {
+        Self::WithHost(document, emit_mutation, DOMBindingsHost::default())
+    }
+    pub fn WithHost(
+        document: Rc<RefCell<DOM>>,
+        mut emit_mutation: DOMMutationEmitter,
+        mut host: DOMBindingsHost,
+    ) -> Self {
+        // This is the script binding mutation entry. Frame-owner hooks retain
+        // its explicit InContext fact through released-borrow notification
+        // drains; parser/host mutations enter DOM without this scope.
+        let mutation_document = Rc::downgrade(&document);
+        let emit_mutation: DOMMutationEmitter = Box::new(move |mutation| {
+            let _context = mutation_document.upgrade().map(|document| {
+                document
+                    .borrow()
+                    .GetDocument()
+                    .EnterFrameOwnerCreationContext(
+                        dom::frame_owner_loading::FrameOwnerCreationContext::Script,
+                    )
+            });
+            emit_mutation(mutation);
+        });
+        // Binding this Document to its Window supplies Document constructor's
+        // dom_window_ branch (document.cc:1010), on the canonical owner.
+        document
+            .borrow()
+            .GetDocument()
+            .SetReadyState(dom::document_parser_lifecycle::DocumentReadyState::Loading);
+        let collections = Rc::new(RefCell::new(HashMap::new()));
+        let live_collection_ids = Rc::new(RefCell::new(HashMap::new()));
+        let iterators = Rc::new(RefCell::new(HashMap::new()));
+        let records = Rc::new(RefCell::new(HashMap::new()));
+        let listeners = Rc::new(RefCell::new(HashMap::new()));
+        if host.event_clock.is_none() {
+            host.event_clock = Some(Rc::new(doors::StandaloneEventClock::new()));
+        }
+        let event_clock = host.event_clock.clone();
+        let observer_targets = host.observer_targets.clone();
+        let services = doors::DOMServices::new(host);
+        let native_record_classes = Rc::new(RefCell::new(HashMap::new()));
+        let host_graph = Rc::new(DOMHostGraph::new(
+            document.clone(),
+            collections.clone(),
+            live_collection_ids.clone(),
+            iterators.clone(),
+            records.clone(),
+            native_record_classes.clone(),
+            listeners.clone(),
+            services.events.clone(),
+        ));
+        let native_mutation_observers =
+            DOMNativeMutationObservers::new(&document, host_graph.clone());
+        let next_collection_id = Rc::new(Cell::new(1 << 62));
+        let current_event = Rc::new(RefCell::new(None));
+        let exception_ids = next_collection_id.clone();
+        let exception_classes = native_record_classes.clone();
+        let exception_records = records.clone();
+        let exception_graph = Rc::downgrade(&host_graph);
+        let native_store = window_store::WindowWrapperStore::new(
+            &document,
+            &host_graph,
+            next_collection_id.clone(),
+            native_record_classes.clone(),
+            listeners.clone(),
+            services.events.clone(),
+            current_event.clone(),
+            services.event_state.clone(),
+            event_clock,
+            Rc::new(move |name, message| {
+                Self::CreateDOMExceptionRecord(
+                    &exception_ids,
+                    &exception_classes,
+                    &exception_records,
+                    &exception_graph
+                        .upgrade()
+                        .expect("live DOMException binding graph"),
+                    HostValue::String(name.into()),
+                    HostValue::String(message.into()),
+                )
+            }),
+        );
+        assert!(host_graph.window_store.set(native_store.clone()).is_ok());
+        webapi_dom::observers::ObserverHost::ObserverState(&*native_store)
+            .BindTargets(observer_targets);
+        let mutation_observer_host: Rc<dyn webapi_dom::mutation_observers::ScriptMutationObserverHost> =
+            Rc::new(dom_objects::MutationObserverScriptHost {
+                store: native_store.clone(),
+            });
+        native_mutation_observers.BindScriptObserverHost(&mutation_observer_host);
+        let form_validation_state = Rc::new(interaction::input_type::DefaultActionState::default());
+        form_validation_state
+            .SetValidationPatternEngine(crate::form_validation::CreateValidationPatternEngine());
+        interaction::default_actions_unit::form_validation::InstallStandaloneInputValueSanitizer(
+            &document,
+            form_validation_state.clone(),
+        );
+        let captured_mutation = Rc::new(RefCell::new(None));
+        let capture = captured_mutation.clone();
+        let capturing_emit_mutation: DOMMutationEmitter = Box::new(move |m: &DOMMutation| {
+            assert!(
+                capture.borrow().is_none(),
+                "a DOM host invocation emits one mutation"
+            );
+            *capture.borrow_mut() = Some(m.clone());
+        });
+        Self {
+            captured_mutation,
+            capturing_emit_mutation: Rc::new(RefCell::new(capturing_emit_mutation)),
+            cssom_world_value: None,
+            form_validation_state,
+            native_mutation_observers,
+            native_document_owner: None,
+            object_namespace: Default::default(),
+            services,
+            document,
+            emit_mutation: Rc::new(RefCell::new(emit_mutation)),
+            scoped_emit_mutation: None,
+            prototypes: HashMap::new(),
+            method_wrappers: HashMap::new(),
+            runtime_realm: WeakJavaScriptRealm::default(),
+            current_event,
+            callback_context: Default::default(),
+            cssom_world: Default::default(),
+            css_wrappers: Default::default(),
+            current_script: 0,
+            focused_node: None,
+            write_document: RefCell::new(None),
+            change_focus: None,
+            simulated_click: None,
+            pointer_capture: None,
+            collections,
+            live_collection_ids,
+            iterators,
+            records,
+            native_record_classes,
+            token_lists: Default::default(),
+            validity_states: Default::default(),
+            datasets: Default::default(),
+            dataset_wrappers: Default::default(),
+            element_internals: Default::default(),
+            dom_implementations: Default::default(),
+            attr_nodes: Default::default(),
+            font_face_sets: Default::default(),
+            selection_object: Rc::new(dom_objects::SelectionOwner),
+            _mutation_observer_host: mutation_observer_host,
+            task_attribution_tracker: Default::default(),
+            host_graph,
+            next_collection_id,
+            window_store: native_store.clone(),
+            native_store,
+            listeners,
+            event_handler_registry: Rc::new(EventHandlerRegistryTargets::default()),
+            next_listener_slot: Cell::new(1 << 61),
+            custom_element_backup_queued: Default::default(),
+            selector_service: Rc::new(RefCell::new(Default::default())),
+            webgl_contexts: webapi_webgl::context_table::WebGLContexts::new(),
+            canvas_dirty: None,
+        }
+    }
+
+    pub(super) fn NewListenerSlot(&self) -> u64 {
+        let slot = self.next_listener_slot.get();
+        assert!(slot < 1 << 62, "listener reference slots exhausted");
+        self.next_listener_slot.set(slot + 1);
+        slot
+    }
+    pub(super) fn StoreListenerCallback(
+        &self,
+        target: HostObjectId,
+        slot: u64,
+        callback: &JavaScriptFunction,
+    ) -> ListenerCallback {
+        self.host_graph
+            .ListenerReference(target, slot, Some(callback.clone()));
+        ListenerCallback::Traced(callback.Downgrade())
+    }
+    pub(super) fn RemoveListenerReference(&self, listener: &Listener) {
+        if matches!(listener.callback, ListenerCallback::Traced(_)) {
+            self.host_graph
+                .ListenerReference(listener.target, listener.reference_slot, None);
+        }
+    }
+
+    // cpp: webapi/dom_bindings.h:33
+    // scoped runtime is a Rust reborrow adapter.
+    pub fn BindFormValidationState(
+        &mut self,
+        state: Rc<interaction::input_type::DefaultActionState>,
+    ) {
+        self.form_validation_state = state;
+    }
+    pub fn SetFormValidationHandler(&mut self, handler: Option<doors::FormValidationHandler>) {
+        self.services.host.validate_form = handler;
+    }
+    pub fn SetDocumentEditorCommandHandler(
+        &mut self,
+        handler: Option<doors::DocumentEditorCommandHandler>,
+    ) {
+        self.services.host.document_editor_command = handler;
+    }
+    pub fn SetDocumentEditorCommandExecutor(
+        &mut self,
+        handler: Option<doors::DocumentEditorCommandExecutor>,
+    ) {
+        self.services.host.execute_document_editor_command = handler;
+    }
+    pub fn SetDOMSelectionHost(&mut self, host: Option<doors::DOMSelectionHost>) {
+        self.services.host.selection = host;
+    }
+    pub fn SetTextControlSelectionHost(
+        &mut self,
+        host: Option<doors::TextControlSelectionHost>,
+    ) {
+        self.services.host.text_control_selection = host;
+    }
+    pub fn SetFocusChangeHandler(&mut self, handler: Option<FocusChangeHandler>) {
+        self.change_focus = handler;
+    }
+
+    /// HTMLElement::click's DispatchSimulatedClick door.
+    pub fn SetSimulatedClickHandler(&mut self, handler: Option<webapi_html::doors::SimulatedClickHandler>) {
+        self.simulated_click = handler;
+    }
+    pub fn SetDOMEventTargetResolver(&mut self, resolver: doors::DOMEventTargetResolver) {
+        self.services.host.resolve_event_target = Some(resolver);
+    }
+
+    pub fn SetPointerCaptureHandler(&mut self, handler: Option<PointerCaptureHandler>) {
+        self.pointer_capture = handler;
+    }
+
+    pub fn SetScopedMutationEmitter(&mut self, emitter: ScopedDOMMutationEmitter) {
+        let document = Rc::downgrade(&self.document);
+        self.scoped_emit_mutation = Some(Rc::new(move |mutation, runtime| {
+            let _context = document.upgrade().map(|document| {
+                document
+                    .borrow()
+                    .GetDocument()
+                    .EnterFrameOwnerCreationContext(
+                        dom::frame_owner_loading::FrameOwnerCreationContext::Script,
+                    )
+            });
+            emitter(mutation, runtime)
+        }));
+    }
+
+    pub fn BindNativeDocumentOwner(&mut self, owner: Rc<dyn NativeDOMDocumentOwner>) {
+        assert!(
+            self.native_document_owner.is_none(),
+            "one native owner for this Window binding"
+        );
+        assert_eq!(
+            owner.DocumentIdentity(),
+            self.document.borrow().GetDocument().RootHandle()
+        );
+        self.native_document_owner = Some(owner);
+    }
+
+    pub fn DisassociateWindowDocument(&mut self) {
+        let id = self
+            .document
+            .borrow()
+            .GetDocument()
+            .Node(self.document.borrow().GetDocument().Root())
+            .Id();
+        self.host_graph.SetRoot(id, 0, false);
+    }
+    /// Lend the Window's request loader to its wrapper store: native
+    /// XMLHttpRequests start their loads there (ThreadableLoader).
+    pub fn BindXMLHttpRequestLoader(
+        &self,
+        loader: Rc<RefCell<webapi_fetch::xml_http_request::XMLHttpRequestLoader>>,
+    ) {
+        self.window_store.BindXMLHttpRequestLoader(loader);
+    }
+    /// The Window networking task's hand-off of a native XMLHttpRequest
+    /// completion to its request, in the Window's wrapper store.
+    pub fn XMLHttpRequestCompletion(&self) -> window_store::XMLHttpRequestCompletion {
+        self.window_store.XMLHttpRequestCompletion()
+    }
+    pub(crate) fn DocumentURLForWindow(&self) -> String {
+        self.document
+            .borrow()
+            .GetDocument()
+            .DocumentURL()
+            .to_owned()
+    }
+    pub fn BindHostObjectNamespace(&mut self, namespace: &JavaScriptHostObjectNamespace) {
+        assert!(
+            self.object_namespace.Upgrade().is_none(),
+            "one namespace for these original bindings"
+        );
+        self.object_namespace = namespace.Downgrade();
+        self.native_store.BindNamespace(namespace);
+        self.native_mutation_observers
+            .BindHostObjectNamespace(namespace);
+    }
+    pub fn HostObjectNamespace(&self) -> Option<JavaScriptHostObjectNamespace> {
+        self.object_namespace.Upgrade()
+    }
+    /// The generated Window's `fetch` host member
+    /// (window_or_worker_global_scope_fetch.idl): GlobalFetch::fetch in the
+    /// Window's wrapper store, once the bindings borrow is released.
+    pub(crate) fn PrepareWindowFetch(&self, arguments: &[HostValue]) -> HostContinuation {
+        let owner = self.window_store.clone();
+        let arguments = arguments.to_vec();
+        Box::new(move |runtime| owner.Fetch(&arguments, runtime))
+    }
+    /// Page changed a media value: the Window's MediaQueryMatcher
+    /// re-evaluates its lists and queues their change events.
+    pub fn MediaFeaturesChanged(&self, viewport: webapi_window::viewport::WindowViewport) {
+        self.window_store.MediaFeaturesChanged(viewport);
+    }
+    pub fn HasPendingMediaQueryChanges(&self) -> bool {
+        self.window_store.HasPendingMediaQueryChanges()
+    }
+    /// The queued MediaQueryList change events' dispatch, run before the
+    /// next animation frame's callbacks without this bindings borrow.
+    pub fn MediaQueryChangeDispatch(&self) -> Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)> {
+        let owner = self.window_store.clone();
+        Box::new(move |runtime| owner.DispatchMediaQueryChanges(runtime))
+    }
+    /// Whether wrapper `receiver` is an IdleDeadline of the Window's store.
+    pub(super) fn IdleDeadlineImplements(&self, receiver: HostObjectId) -> bool {
+        window_members::IdleDeadlineImplements(&*self.window_store, receiver)
+    }
+    /// An IdleDeadline wrapper of the Window's store, for a
+    /// requestIdleCallback invocation.
+    pub fn WrapIdleDeadline(
+        &self,
+        deadline: webapi_window::scripted_idle_task_controller::IdleDeadline,
+    ) -> HostValue {
+        self.window_store.WrapNative(Rc::new(deadline))
+    }
+    /// The Window's clock and time origin for its Performance
+    /// (`webapi_window::performance`, in the Window's wrapper store).
+    pub(crate) fn BindPerformance(&self, timing: Rc<webapi_window::performance::WindowPerformanceTiming>) {
+        self.window_store.BindPerformance(timing);
+    }
+    /// The task runner of the Performance observer delivery task
+    /// (TaskType::kPerformanceTimeline: the Window's task source).
+    pub(crate) fn BindPerformanceTimelineTaskRunner(
+        &self,
+        runner: window_store::PerformanceTimelineTaskRunner,
+    ) {
+        self.window_store.BindPerformanceTimelineTaskRunner(runner);
+    }
+    /// `window.performance` (DOMWindowPerformance::performance): the
+    /// Window store's Performance wrapper, read by the realm global host.
+    /// The realm's interface prototype objects by interface name (the
+    /// generated bootstrap's `install` registry), read by the realm global
+    /// host for the Window-owned platform objects.
+    pub(crate) fn InterfacePrototypeSource(
+        this: &Rc<RefCell<Self>>,
+    ) -> Rc<dyn Fn(&str) -> Option<HostValue>> {
+        let owner = Rc::downgrade(this);
+        Rc::new(move |name| {
+            let owner = owner.upgrade()?;
+            let owner = owner.try_borrow().ok()?;
+            owner.prototypes.get(name).cloned().map(HostValue::JavaScriptValue)
+        })
+    }
+    pub(crate) fn PerformanceWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
+        let owner = Rc::downgrade(&self.window_store);
+        Rc::new(move || owner.upgrade()?.PerformanceWrapper())
+    }
+    /// WindowPerformance's ready Event Timing entries, reported to the
+    /// Window store's timeline.
+    pub(crate) fn EventTimingReporter(&self) -> Rc<dyn Fn(HostValue)> {
+        let owner = Rc::downgrade(&self.window_store);
+        Rc::new(move |record| {
+            if let Some(owner) = owner.upgrade() {
+                owner.ReportEventTiming(&record);
+            }
+        })
+    }
+    /// `navigator.gpu` (NavigatorGPU, webapi_window navigator_gpu.idl): the
+    /// Window store's GPU wrapper, read by the realm global host.
+    pub(crate) fn GPUWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
+        let owner = Rc::downgrade(&self.window_store);
+        Rc::new(move || owner.upgrade()?.GPUWrapper())
+    }
+    /// Whether wrapper `receiver` is the Window store's GPU.
+    pub(super) fn GPUImplements(&self, receiver: HostObjectId) -> bool {
+        self.window_store.GPUOf(receiver).is_some()
+    }
+    /// Whether wrapper `receiver` of the Window's store implements the
+    /// Performance-family `interface`.
+    pub(super) fn PerformanceObjectImplements(&self, receiver: HostObjectId, interface: &str) -> bool {
+        window_members::PerformanceObjectImplements(&*self.window_store, receiver, interface)
+    }
+    /// Whether wrapper `receiver` is one of the Window's Storage areas.
+    pub(super) fn StorageImplements(&self, receiver: HostObjectId) -> bool {
+        self.window_store.StorageOf(receiver).is_some()
+    }
+    /// Whether wrapper `receiver` is one of the Window's MediaQueryLists.
+    pub(super) fn MediaQueryListImplements(&self, receiver: HostObjectId) -> bool {
+        self.window_store.MediaQueryListOf(receiver).is_some()
+    }
+    /// Reusing an existing Context keeps its installed, original IDL objects;
+    /// it does not evaluate bootstrap or consult replaceable author globals.
+    pub fn CopyWindowIDLBindingsForReuse(&mut self, previous: &Self) {
+        self.window_store = previous.window_store.clone();
+        let window_target = previous.ListenerTarget(0);
+        self.listeners.borrow_mut().insert(0, window_target);
+        self.current_event = previous.current_event.clone();
+        self.native_store
+            .BindCurrentEvent(self.current_event.clone());
+        if let Some(callback) = previous.method_wrappers.get("__callEventHandler") {
+            self.native_store.BindHandlerWrapper(callback);
+        }
+        for name in ["__jsonParse", "__jsonStringify"] {
+            if let Some(callback) = previous.method_wrappers.get(name) {
+                self.native_store.BindScriptJSON(name, callback);
+            }
+        }
+        assert!(self.prototypes.is_empty() && self.method_wrappers.is_empty());
+        self.prototypes = previous.prototypes.clone();
+        self.method_wrappers = previous.method_wrappers.clone();
+        if let Some(delivery) = self.method_wrappers.get("__deliverMutationObserver") {
+            // The retained IDL wrapper table owns this callback. The observer
+            // keeps only its weak identity, as in the initial installation.
+            self.native_mutation_observers.BindScriptDelivery(delivery);
+        }
+        *self.services.event_state.borrow_mut() = previous.services.event_state.borrow().clone();
+    }
+
+    // cpp: webapi/dom_bindings.h:50
+    // The caller supplies a full or current-context runtime during delivery.
+    // Retain only the source binding's validity, avoiding a host/realm cycle.
+    pub fn BindRuntime(&mut self, realm: &JavaScriptRealm) {
+        self.runtime_realm = realm.Downgrade();
+        self.native_store.BindRuntime(realm);
+        self.native_mutation_observers.BindRuntime(realm);
+    }
+
+    /// The Window store as the DOM area's observers borrow it.
+    pub(crate) fn ObserverHost(&self) -> Rc<dyn webapi_dom::observers::ObserverHost> {
+        self.native_store.clone()
+    }
+    pub fn NativeMutationObservers(&self) -> Rc<DOMNativeMutationObservers> {
+        self.native_mutation_observers.clone()
+    }
+
+    pub fn SetReadyState(&mut self, state: String) {
+        use dom::document_parser_lifecycle::DocumentReadyState as S;
+        let state = match state.as_str() {
+            "loading" => S::Loading,
+            "interactive" => S::Interactive,
+            "complete" => S::Complete,
+            _ => panic!("source Document ready state"),
+        };
+        self.document.borrow().GetDocument().SetReadyState(state);
+    }
+
+    pub fn SetCurrentScript(&mut self, id: HostObjectId) {
+        if self.current_script != id {
+            self.host_graph.SetRoot(self.current_script, 5, false);
+            self.host_graph.SetRoot(id, 5, true);
+        }
+        self.current_script = id;
+    }
+
+    // cpp: webapi/dom_bindings.h:58
+    pub fn SetFocusedNode(&mut self, id: Option<u64>) {
+        if self.focused_node != id {
+            if let Some(old) = self.focused_node {
+                self.host_graph.SetRoot(old, 3, false);
+            }
+            if let Some(id) = id {
+                self.host_graph.SetRoot(id, 3, true);
+            }
+        }
+        self.focused_node = id;
+    }
+
+    // Rust callback adapter for DOMBindingsHost::write_document.
+    pub fn SetDocumentWriteHandler(&mut self, handler: Box<dyn FnMut(&str) -> bool>) {
+        *self.write_document.get_mut() = Some(handler);
+    }
+}

@@ -118,3 +118,92 @@ impl DOMJavaScriptBindings {
         webapi_css::computed_style::ComputedStyleNamedProperty(&self.document, element_id, element, member, arguments, &exception, host.update_style.as_mut(), host.read_metric.as_mut())
     }
 }
+
+impl DOMJavaScriptBindings {
+    /// V8CSSStyleDeclaration's named/indexed property callbacks. The CSS area
+    /// (`webapi_css::css_style_declaration`) resolves the call; the setter
+    /// and getter re-enter this dispatch as Blink's interceptors call
+    /// SetPropertyInternal / getPropertyValue.
+    pub(super) fn CallCSSStyleDeclaration(
+        &mut self,
+        declaration: HostObjectId,
+        member: &str,
+        arguments: &[HostValue],
+    ) -> HostResult {
+        // The interceptor's holder is the declaration wrapper; its element
+        // is the inline declaration's owner (`css_wrappers`).
+        let key = self.css_wrappers.borrow().Key(declaration);
+        let receiver = match key {
+            Some(CSSWrapperKey::InlineStyle(element)) => element,
+            Some(CSSWrapperKey::ComputedStyle(element)) => {
+                return self.CallComputedStyleNamedProperty(element, member, arguments);
+            }
+            _ => return Self::type_error("Illegal invocation"),
+        };
+        let owner = self.document.borrow();
+        let call = webapi_css::css_style_declaration::ResolveNamedPropertyCall(
+            owner.GetDocument(),
+            receiver,
+            member,
+            arguments,
+        );
+        drop(owner);
+        match call {
+            webapi_css::css_style_declaration::NamedPropertyCall::Done(result) => result,
+            webapi_css::css_style_declaration::NamedPropertyCall::Set(property, value) => self
+                .SetInlineStyleDeclaration(
+                    receiver,
+                    InlineStyleProperty::Resolved(&*property),
+                    value,
+                    "",
+                ),
+            // AnonymousNamedGetter -> getPropertyValue (the CSS area's).
+            webapi_css::css_style_declaration::NamedPropertyCall::Get(property) => {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                let Some(index) = document.FindNodeById(receiver) else {
+                    return Self::type_error("host object no longer exists");
+                };
+                Self::value(HostValue::String(
+                    webapi_css::css_style_declaration::GetPropertyValue(
+                        document,
+                        index,
+                        &property.name,
+                        self.services.host.cssom_document.as_ref(),
+                        &self.cssom_world,
+                    ),
+                ))
+            }
+        }
+    }
+    /// AbstractPropertySetCSSStyleDeclaration::SetPropertyInternal in the CSS
+    /// area; this branch emits the InlineStyleChanged mutation it returns.
+    pub(super) fn SetInlineStyleDeclaration(
+        &self,
+        receiver: HostObjectId,
+        property: InlineStyleProperty<'_>,
+        value: &str,
+        priority: &str,
+    ) -> HostResult {
+        let owner = self.document.borrow();
+        let document = owner.GetDocument();
+        let Some(index) = document.FindNodeById(receiver) else {
+            return Self::type_error("host object no longer exists");
+        };
+        let mutation = webapi_css::css_style_declaration::SetPropertyInternal(
+            document,
+            receiver,
+            index,
+            property,
+            value,
+            priority,
+            self.services.host.cssom_document.as_ref(),
+            &self.cssom_world,
+        );
+        drop(owner);
+        if let Some(mutation) = mutation {
+            self.EmitOwnedMutation(mutation);
+        }
+        HostResult::default()
+    }
+}
