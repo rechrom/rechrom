@@ -1,0 +1,21 @@
+// Copyright 2019 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/modules/webgpu/
+// navigator_gpu.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. It lives in
+// the window area because Navigator does (an area names no other area);
+// `gpu` is a host member the facade answers with the Window store's one GPU
+// (GPU::gpu's Navigator supplement, webapi_webgpu). `WorkerNavigator
+// includes NavigatorGPU;` is commented out: there is no WorkerNavigator.
+// [SecureContext] is metadata for the generator (not enforced).
+
+// https://gpuweb.github.io/gpuweb/#navigator-gpu
+
+[
+    ImplementedAs=GPU
+] interface mixin NavigatorGPU {
+    [SameObject, SecureContext] readonly attribute GPU gpu;
+};
+Navigator includes NavigatorGPU;
+// WorkerNavigator includes NavigatorGPU;

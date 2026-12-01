@@ -82,6 +82,8 @@ pub struct WindowJavaScriptBindings {
     // `window.performance`: the Window store's Performance wrapper (bound
     // by WebApiEngine; `None` until the store's namespace exists).
     performance_wrapper: Option<Rc<dyn Fn() -> Option<HostValue>>>,
+    // `navigator.gpu`: the Window store's GPU wrapper (bound likewise).
+    gpu_wrapper: Option<Rc<dyn Fn() -> Option<HostValue>>>,
     // One id space for timers and animation frame callbacks.
     next_timer: u64,
     timers: WindowTimers,
@@ -168,6 +170,7 @@ impl WindowJavaScriptBindings {
             viewport: WindowViewport::default(),
             performance_timing,
             performance_wrapper: None,
+            gpu_wrapper: None,
             next_timer: 1,
             timers: WindowTimers::new(),
             animation: ScriptedAnimationController::new(),
@@ -634,6 +637,38 @@ impl WindowJavaScriptBindings {
     pub(crate) fn SetPerformanceWrapper(&mut self, wrapper: Rc<dyn Fn() -> Option<HostValue>>) {
         self.performance_wrapper = Some(wrapper);
     }
+    /// `navigator.gpu`: the Window store's GPU wrapper.
+    pub(crate) fn SetGPUWrapper(&mut self, wrapper: Rc<dyn Fn() -> Option<HostValue>>) {
+        self.gpu_wrapper = Some(wrapper);
+    }
+    /// NavigatorGPU's `gpu` host member (navigator_gpu.idl, a mixin of the
+    /// generated Navigator) on the Window-owned NAVIGATOR object.
+    fn IsNavigatorGPUGetter(call: &HostCall<'_>) -> bool {
+        if call.receiver != 0
+            || call.operation != HostOperation::kCall
+            || call.member != "__domAttributeGetter"
+        {
+            return false;
+        }
+        let [receiver, HostValue::String(interface), HostValue::String(member), ..] = call.arguments
+        else {
+            return false;
+        };
+        let mut receiver = receiver;
+        while let HostValue::Retained(_, inner) = receiver {
+            receiver = inner;
+        }
+        matches!(receiver, HostValue::Object(object) if object.id == NAVIGATOR)
+            && interface == "Navigator"
+            && member == "gpu"
+    }
+    /// GPU::gpu (gpu.cc:136-143): the Window's one GPU wrapper.
+    fn NavigatorGPU(&self) -> HostResult {
+        self.gpu_wrapper
+            .as_ref()
+            .and_then(|wrapper| wrapper())
+            .map_or_else(|| value(HostValue::Null(JavaScriptNull)), value)
+    }
 
     // cpp: webapi/window_bindings.cc:102-359
     fn invoke(
@@ -641,6 +676,10 @@ impl WindowJavaScriptBindings {
         call: &HostCall<'_>,
         mut runtime: Option<&mut dyn JavaScriptHostRuntime>,
     ) -> HostResult {
+        // Navigator.gpu: the Window store's GPU.
+        if Self::IsNavigatorGPUGetter(call) {
+            return self.NavigatorGPU();
+        }
         // A generated member of a Window-owned platform object without a
         // prepared continuation (a direct host call): navigate in place.
         if let Some(operation) = self.DispatchWindowObject(call) {
@@ -886,6 +925,10 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     }
 
     fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        // Navigator.gpu runs in invoke() (no script).
+        if Self::IsNavigatorGPUGetter(call) {
+            return None;
+        }
         // The generated members of Location, Navigator, Screen and the
         // plugin arrays run here; Location::SetLocation's navigation request
         // leaves through the door once Window's borrow is released.

@@ -830,6 +830,38 @@ impl DOMJavaScriptBindings {
             owner.DispatchPerformanceGenerated(interface, receiver, operation, &member, &arguments, runtime)
         }))
     }
+    /// `navigator.gpu` (NavigatorGPU, webapi_window navigator_gpu.idl): the
+    /// Window store's GPU wrapper, read by the realm global host.
+    pub(crate) fn GPUWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
+        let owner = Rc::downgrade(&self.window_native_bindings);
+        Rc::new(move || owner.upgrade()?.GPUWrapper())
+    }
+    /// The generated GPU operations (webapi_webgpu gpu.idl) on the Window
+    /// store's GPU, prepared as a continuation with the realm runtime
+    /// (requestAdapter returns a promise).
+    fn PrepareGPUMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        if call.receiver != 0 || call.operation != HostOperation::kCall || call.member != "__domInvoke" {
+            return None;
+        }
+        let [value, HostValue::String(member), rest @ ..] = call.arguments else {
+            return None;
+        };
+        if member.starts_with("__") || !webapi_webgpu::bindings::DeclaresMember(member) {
+            return None;
+        }
+        let id = self.LocalHostObject(value)?;
+        self.window_native_bindings.GPUOf(id)?;
+        let owner = self.window_native_bindings.clone();
+        let member = member.clone();
+        let arguments = rest.to_vec();
+        Some(Box::new(move |runtime| {
+            owner.DispatchGPUGenerated(id, IDLOperation::Call, &member, &arguments, runtime)
+        }))
+    }
+    /// Whether wrapper `receiver` is the Window store's GPU.
+    pub(super) fn GPUImplements(&self, receiver: HostObjectId) -> bool {
+        self.window_native_bindings.GPUOf(receiver).is_some()
+    }
     /// Whether wrapper `receiver` of the Window's store implements the
     /// Performance-family `interface`.
     pub(super) fn PerformanceObjectImplements(&self, receiver: HostObjectId, interface: &str) -> bool {
@@ -2458,6 +2490,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         }
         // The Window's Performance family (webapi_window performance*.idl).
         if let Some(continuation) = self.PreparePerformanceMember(call) {
+            return Some(continuation);
+        }
+        // The Window's GPU (webapi_webgpu gpu.idl).
+        if let Some(continuation) = self.PrepareGPUMember(call) {
             return Some(continuation);
         }
         // The generated Window's fetch() host member.

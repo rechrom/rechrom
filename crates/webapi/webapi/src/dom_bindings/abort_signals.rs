@@ -26,6 +26,7 @@ mod body;
 mod close_watcher;
 mod fetch;
 mod form_data;
+mod gpu;
 mod input_event_data_transfer;
 mod media_query_list;
 mod messaging;
@@ -86,6 +87,8 @@ pub(super) struct AbortBindings {
     performance_timing: std::cell::OnceCell<Rc<webapi_window::performance::WindowPerformanceTiming>>,
     performance_task: std::cell::OnceCell<performance::PerformanceTimelineTaskRunner>,
     performance_observers_rooted: RefCell<HashSet<u64>>,
+    // The Window's GPU, created on the first navigator.gpu read (`gpu`).
+    gpu: RefCell<Option<Rc<webapi_webgpu::GPU>>>,
     // fetch(): the bootstrap's initial Request constructor, the loads in
     // flight by loader id and the aborts the current invocation settles
     // (`fetch`).
@@ -154,6 +157,7 @@ impl AbortBindings {
             performance_timing: Default::default(),
             performance_task: Default::default(),
             performance_observers_rooted: Default::default(),
+            gpu: Default::default(),
             fetch_request: Default::default(),
             fetches: Default::default(),
             fetch_aborts: Default::default(),
@@ -265,6 +269,7 @@ impl AbortBindings {
                 | "PerformanceEventTiming"
                 | "PerformanceObserver"
                 | "PerformanceObserverEntryList"
+                | "GPU"
         ) {
             self.classes
                 .borrow_mut()
@@ -780,6 +785,7 @@ impl AbortBindings {
             return;
         }
         self.PerformanceContextDestroyed();
+        self.GPUContextDestroyed();
         // ExecutionContext teardown destroys registered watchers without
         // firing close, releasing their AbortSignal and traced wrapper roots.
         if let Some(host) = self.close_watcher_host.borrow_mut().take() {

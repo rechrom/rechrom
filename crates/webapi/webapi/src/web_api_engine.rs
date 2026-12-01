@@ -120,6 +120,9 @@ impl WebApiEngine {
         WindowJavaScriptBindings::BindPerformanceEffects(&window, report);
         let wrapper = dom.borrow().PerformanceWrapperSource();
         window.borrow_mut().SetPerformanceWrapper(wrapper);
+        // navigator.gpu: the Window store's GPU (webapi_webgpu).
+        let gpu = dom.borrow().GPUWrapperSource();
+        window.borrow_mut().SetGPUWrapper(gpu);
         Self::ConnectAbortTaskRunner(&dom, &window);
         // The Window's loader is the native XMLHttpRequests' ThreadableLoader;
         // its networking task hands their completions back to the Window's

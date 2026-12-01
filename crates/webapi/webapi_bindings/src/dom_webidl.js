@@ -53,9 +53,10 @@ class HTMLElement extends Element {
 }
 // The generated HTMLElement subclasses of the html area.
 /*@webidl-generated:html@*/
-// The Window-owned platform objects' interfaces (webapi_window) and the
-// fetch area's (webapi_fetch).
+// The Window-owned platform objects' interfaces (webapi_window), GPU
+// (webapi_webgpu, Navigator.gpu) and the fetch area's (webapi_fetch).
 /*@webidl-generated:window@*/
+/*@webidl-generated:webgpu@*/
 /*@webidl-generated:fetch@*/
 // fetch() invokes the initial value of Request as constructor with its
 // input and init (global_fetch.cc:79-85); the facade starts the load of

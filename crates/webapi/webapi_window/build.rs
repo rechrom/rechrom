@@ -71,7 +71,9 @@ fn main() {
                 "onLine", "plugins", "mimeTypes", "javaEnabled", "pdfViewerEnabled",
                 "maxTouchPoints",
             ],
-            host: &[],
+            // NavigatorGPU (navigator_gpu.idl): the facade answers the
+            // Window store's GPU (webapi_webgpu).
+            host: &["gpu"],
         },
         Binding {
             interface: "PluginArray",

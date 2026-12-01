@@ -2,10 +2,13 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Rechrom: copied verbatim from Chromium third_party/blink/renderer/modules/webgpu/
-// gpu.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15 as documentation
-// only. webapi_webgpu has no build.rs: nothing is generated from this file
-// and navigator.gpu stays unexposed (crates/webapi/webapi_webgpu/src/lib.rs).
+// Rechrom: copied from Chromium third_party/blink/renderer/modules/webgpu/
+// gpu.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen binding (webapi_webgpu::bindings): requestAdapter and
+// getPreferredCanvasFormat are native. wgslLanguageFeatures is commented
+// out: WGSLLanguageFeatures is a setlike, which the generator does not
+// support (wgsl_language_features.idl is not copied). [SecureContext] is
+// metadata for the generator (not enforced, as for Crypto.randomUUID).
 
 // https://gpuweb.github.io/gpuweb/
 
@@ -35,5 +38,5 @@ typedef unsigned long GPUFlagsConstant;
       CallWith=ScriptState
     ] Promise<GPUAdapter?> requestAdapter(optional GPURequestAdapterOptions options = {});
     GPUTextureFormat getPreferredCanvasFormat();
-    [SameObject] readonly attribute WGSLLanguageFeatures wgslLanguageFeatures;
+    // [SameObject] readonly attribute WGSLLanguageFeatures wgslLanguageFeatures;
 };

@@ -5447,6 +5447,12 @@ dependencies = [
 [[package]]
 name = "webapi_webgpu"
 version = "0.0.1"
+dependencies = [
+ "interaction",
+ "javascript",
+ "webapi_bindings",
+ "webidl_codegen",
+]
 
 [[package]]
 name = "webapi_window"

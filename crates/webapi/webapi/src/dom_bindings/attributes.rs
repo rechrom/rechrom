@@ -113,6 +113,10 @@ impl DOMJavaScriptBindings {
         if webapi_window::performance::PERFORMANCE_INTERFACES.contains(&interface) {
             return self.PerformanceObjectImplements(receiver, interface);
         }
+        // The Window's GPU (webapi_webgpu gpu.idl).
+        if interface == "GPU" {
+            return self.GPUImplements(receiver);
+        }
         // The Window's Storage areas (webapi_window storage.idl).
         if interface == "Storage" {
             return self.StorageImplements(receiver);
