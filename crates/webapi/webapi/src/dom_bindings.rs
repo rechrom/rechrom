@@ -1588,7 +1588,7 @@ impl DOMJavaScriptBindings {
             DispatchGeneratedMember(self, document, index, receiver, IDLOperation::Call, member, arguments)
         {
             drop(owner);
-            return self.RunGenerated(receiver, operation);
+            return self.RunGeneratedCall(receiver, operation);
         }
         // Node / Element / Document / ShadowRoot setters and methods live in
         // the DOM area; the mutation (if any) goes through the same emitter
@@ -1604,27 +1604,15 @@ impl DOMJavaScriptBindings {
 }
 
 impl DOMJavaScriptBindings {
-    /// The host members of the generated interfaces answered with the
-    /// realm's doors: Document.createEvent,
-    /// the animation script's sample, a bound Event's methods
-    /// (`webapi_events::realm_events`) and Element.getClientRects /
-    /// getBoundingClientRect.
+    /// The host members answered with the realm's doors: the animation
+    /// script's sample and a bound Event's methods
+    /// (`webapi_events::realm_events`).
     fn CallDOMService(
         &mut self,
         receiver: HostObjectId,
         member: &str,
         arguments: &[HostValue],
     ) -> Option<HostResult> {
-        // Document.createEvent (document.idl, a host member of the
-        // generated Document).
-        if member == "createEvent" && self.IsDocumentNode(receiver) {
-            let event_type = match arguments.first() {
-                Some(HostValue::String(text)) => text.clone(),
-                Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
-                _ => String::new(),
-            };
-            return Some(webapi_events::bindings::CreateEventForDocument(self, &event_type));
-        }
         // cpp: webapi/dom_bindings.cc:562-569
         if member == "animationSample" {
             return Some(webapi_css::animation_sample::Sample(
@@ -1640,14 +1628,6 @@ impl DOMJavaScriptBindings {
         }
         if let Some(result) = webapi_events::realm_events::CallBoundEvent(&*self, receiver, member) {
             return Some(result);
-        }
-        // Element.getClientRects / getBoundingClientRect (generated host
-        // members of Element; `geometry_wrappers`).
-        if matches!(member, "getClientRects" | "getBoundingClientRect") {
-            if self.node(receiver).is_none() {
-                return Some(Self::type_error("Illegal invocation"));
-            }
-            return self.ElementGeometryCall(receiver, member);
         }
         None
     }
@@ -2743,8 +2723,8 @@ impl DOMJavaScriptBindings {
                 pointer_id,
                 element,
             }) => self.RunPointerCapture(operation, pointer_id, element),
-            GeneratedOperation::Dom(webapi_dom::bindings::NodeOperation::Document(request)) => {
-                self.RunDocumentRequest(receiver, request)
+            GeneratedOperation::Dom(webapi_dom::bindings::NodeOperation::Deferred(request)) => {
+                self.RunNodeRequest(receiver, request)
             }
             GeneratedOperation::Html(HTMLOperation::Done(result)) => result,
             GeneratedOperation::Canvas(webapi_canvas::bindings::CanvasOperation::Done(result)) => {

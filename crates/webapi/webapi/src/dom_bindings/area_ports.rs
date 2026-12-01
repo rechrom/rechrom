@@ -3,7 +3,7 @@
 //! DOM area's `NodeBindingHost` (the Page's focus door, the paint_skia
 //! path value service and the CSS area's SelectorQuery, which the DOM area
 //! may not name, the facade's live collection table and the Window store's
-//! token lists, DOMImplementation and DOMSelection; its `DocumentRequest`s
+//! token lists, DOMImplementation and DOMSelection; its `NodeRequest`s
 //! run here once the document borrow is released), the canvas area's
 //! `CanvasRenderingContextFactories` (the webgl area's context table) and
 //! the Page's pointer capture door a generated Element member defers to.
@@ -172,19 +172,51 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
 }
 
 impl DOMJavaScriptBindings {
+    /// Finish a generated operation of a node receiver with the mutable
+    /// host: Document::createEvent's EventFactory (the events area's, over
+    /// this host's event table) and Element::getClientRects /
+    /// getBoundingClientRect's geometry door (`geometry_wrappers`); every
+    /// other operation as `RunGenerated`.
+    pub(super) fn RunGeneratedCall(
+        &mut self,
+        receiver: HostObjectId,
+        operation: GeneratedOperation,
+    ) -> HostResult {
+        use webapi_dom::bindings::NodeOperation;
+        use webapi_dom::node_binding::NodeRequest;
+        match operation {
+            GeneratedOperation::Dom(NodeOperation::Deferred(NodeRequest::CreateEvent {
+                event_type,
+            })) => webapi_events::bindings::CreateEventForDocument(self, &event_type),
+            GeneratedOperation::Dom(NodeOperation::Deferred(NodeRequest::ClientRects {
+                bounding,
+            })) => self
+                .ElementGeometryCall(
+                    receiver,
+                    if bounding {
+                        "getBoundingClientRect"
+                    } else {
+                        "getClientRects"
+                    },
+                )
+                .unwrap_or_else(|| Self::type_error("Illegal invocation")),
+            operation => self.RunGenerated(receiver, operation),
+        }
+    }
+
     /// A Document member's request (`webapi_dom::node_binding::
-    /// DocumentRequest`), run once the document borrow is released:
+    /// NodeRequest`), run once the document borrow is released:
     /// Range::Create, TreeWalker / NodeIterator::Create in the Window's
     /// store, and Document::write through the Page's parser door.
-    pub(super) fn RunDocumentRequest(
+    pub(super) fn RunNodeRequest(
         &self,
         document: HostObjectId,
-        request: webapi_dom::node_binding::DocumentRequest,
+        request: webapi_dom::node_binding::NodeRequest,
     ) -> HostResult {
-        use webapi_dom::node_binding::DocumentRequest;
+        use webapi_dom::node_binding::NodeRequest;
         match request {
-            DocumentRequest::CreateRange => self.CreateRange(document),
-            DocumentRequest::CreateTraversal {
+            NodeRequest::CreateRange => self.CreateRange(document),
+            NodeRequest::CreateTraversal {
                 tree_walker,
                 root,
                 what_to_show,
@@ -201,7 +233,12 @@ impl DOMJavaScriptBindings {
                     filter.map_or(HostValue::Null(JavaScriptNull), HostValue::JavaScriptFunction),
                 ],
             ),
-            DocumentRequest::Write { text, newline } => {
+            // Operations only: run by `RunGeneratedCall`, which holds the
+            // mutable host they need.
+            NodeRequest::CreateEvent { .. } | NodeRequest::ClientRects { .. } => {
+                Self::type_error("Illegal invocation")
+            }
+            NodeRequest::Write { text, newline } => {
                 let mut write = self.write_document.borrow_mut();
                 webapi_dom::document::DocumentWrite(
                     &self.document,

@@ -119,10 +119,18 @@ pub enum LiveCollectionKind {
     Anchors,
 }
 
-/// A Document member whose work runs with the document borrow released:
-/// it creates a live object in the Window's store or runs the parser.
-/// `bindings::Dispatch` returns it as `NodeOperation::Document`.
-pub enum DocumentRequest {
+/// A node member whose work runs with the document borrow released and
+/// the facade's mutable host: it creates a live object in the Window's
+/// store, runs the parser, creates an Event or reads the Page's geometry.
+/// `bindings::Dispatch` returns it as `NodeOperation::Deferred`.
+pub enum NodeRequest {
+    /// Document::createEvent (document.cc -> EventFactory, the events
+    /// area's): the event interface's uninitialized Event.
+    CreateEvent { event_type: String },
+    /// Element::getClientRects / getBoundingClientRect (element.cc): the
+    /// Page's geometry door after the lifecycle update, as the geometry
+    /// area's DOMRectList / DOMRect wrapper.
+    ClientRects { bounding: bool },
     /// Document::createRange (document.cc): a new live Range at the
     /// document's start.
     CreateRange,
@@ -206,8 +214,8 @@ pub struct NodeBinding<'a> {
     /// Page's pointer capture door once the document borrow is released.
     pub(crate) pointer_capture: Option<(crate::doors::PointerCaptureOperation, i32)>,
     /// A Document member's request the facade runs once the document
-    /// borrow is released (`DocumentRequest`).
-    pub(crate) document_request: Option<DocumentRequest>,
+    /// borrow is released (`NodeRequest`).
+    pub(crate) node_request: Option<NodeRequest>,
     /// The mutation a setter or method asked for.
     pub(crate) mutation: Option<DOMMutation>,
     /// The mutation's DOM-engine exception becomes a thrown exception
@@ -250,7 +258,7 @@ impl<'a> NodeBinding<'a> {
             receiver,
             host,
             pointer_capture: None,
-            document_request: None,
+            node_request: None,
             mutation: None,
             catch_dom_exception: false,
         }
@@ -1053,6 +1061,16 @@ impl ElementImpl for NodeBinding<'_> {
     fn classList(&self) -> IDLResult<HostObjectRef> {
         HostObjectRef::FromValue(FromHostResult(self.host.ClassList(self.receiver))?)
     }
+    // Element::getClientRects / getBoundingClientRect (element.cc): the
+    // facade reads the Page's geometry door with the borrow released.
+    fn getClientRects(&mut self) -> IDLResult<HostObjectRef> {
+        self.node_request = Some(NodeRequest::ClientRects { bounding: false });
+        Ok(HostObjectRef { id: 0 })
+    }
+    fn GetBoundingClientRectForBinding(&mut self) -> IDLResult<HostObjectRef> {
+        self.node_request = Some(NodeRequest::ClientRects { bounding: true });
+        Ok(HostObjectRef { id: 0 })
+    }
     parent_node_queries!();
     elements_collections!();
     // Element::matches / closest (element.cc over SelectorQuery).
@@ -1587,7 +1605,7 @@ impl DocumentImpl for NodeBinding<'_> {
     // Document::createRange (document.cc): Range::Create(*this), made by
     // the facade with the document borrow released.
     fn createRange(&mut self) -> IDLResult<HostObjectRef> {
-        self.document_request = Some(DocumentRequest::CreateRange);
+        self.node_request = Some(NodeRequest::CreateRange);
         Ok(HostObjectRef { id: 0 })
     }
     // Document::createTreeWalker / createNodeIterator (document.cc ->
@@ -1598,7 +1616,7 @@ impl DocumentImpl for NodeBinding<'_> {
         whatToShow: u32,
         filter: Option<javascript::javascript_runtime::JavaScriptFunction>,
     ) -> IDLResult<HostObjectRef> {
-        self.document_request = Some(DocumentRequest::CreateTraversal {
+        self.node_request = Some(NodeRequest::CreateTraversal {
             tree_walker: false,
             root,
             what_to_show: whatToShow,
@@ -1612,7 +1630,7 @@ impl DocumentImpl for NodeBinding<'_> {
         whatToShow: u32,
         filter: Option<javascript::javascript_runtime::JavaScriptFunction>,
     ) -> IDLResult<HostObjectRef> {
-        self.document_request = Some(DocumentRequest::CreateTraversal {
+        self.node_request = Some(NodeRequest::CreateTraversal {
             tree_walker: true,
             root,
             what_to_show: whatToShow,
@@ -1624,14 +1642,22 @@ impl DocumentImpl for NodeBinding<'_> {
     // DOMString... text): the facade runs the parser's insertion with the
     // document borrow released.
     fn write(&mut self, text: Vec<DOMString>) -> IDLResult<()> {
-        self.document_request = Some(DocumentRequest::Write {
+        self.node_request = Some(NodeRequest::Write {
             text: text.into_iter().map(IntoIDLValue::IntoIDLValue).collect(),
             newline: false,
         });
         Ok(())
     }
+    // Document::createEvent (document.cc): EventFactory in the events
+    // area, run by the facade.
+    fn createEvent(&mut self, eventType: DOMString) -> IDLResult<HostObjectRef> {
+        self.node_request = Some(NodeRequest::CreateEvent {
+            event_type: eventType.ToText(),
+        });
+        Ok(HostObjectRef { id: 0 })
+    }
     fn writeln(&mut self, text: Vec<DOMString>) -> IDLResult<()> {
-        self.document_request = Some(DocumentRequest::Write {
+        self.node_request = Some(NodeRequest::Write {
             text: text.into_iter().map(IntoIDLValue::IntoIDLValue).collect(),
             newline: true,
         });

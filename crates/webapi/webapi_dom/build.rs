@@ -49,11 +49,14 @@ fn main() {
                 // The cached children HTMLCollection and the class
                 // DOMTokenList through `NodeBindingHost`.
                 "children", "classList",
+                // getClientRects / getBoundingClientRect: a
+                // `node_binding::NodeRequest` (the Page's geometry door).
+                "getClientRects", "getBoundingClientRect",
             ],
             host: &[
                 "scrollTop", "scrollLeft",
                 "scrollWidth", "scrollHeight", "clientTop", "clientLeft", "clientWidth",
-                "clientHeight", "getClientRects", "getBoundingClientRect",
+                "clientHeight",
                 // Element.scroll / scrollTo / scrollBy (Promise<ScrollResult>):
                 // the facade runs `geometry::ScrollElementBox` (or the
                 // viewport's scroll for the scrolling element) with the
@@ -148,11 +151,12 @@ fn main() {
                 // executing script, the DOMImplementation and the
                 // DOMSelection through `NodeBindingHost`; createRange,
                 // the traversals and write / writeln as a
-                // `node_binding::DocumentRequest` the facade runs with the
+                // `node_binding::NodeRequest` the facade runs with the
                 // document borrow released.
                 "children", "images", "embeds", "plugins", "links", "forms", "scripts",
                 "anchors", "activeElement", "currentScript", "implementation", "getSelection",
                 "createRange", "createTreeWalker", "createNodeIterator", "write", "writeln",
+                "createEvent",
             ],
             host: &[
                 "fullscreenElement", "fullscreenEnabled", "fullscreen",
@@ -162,9 +166,6 @@ fn main() {
                 // document_fullscreen.idl (Promise<undefined>; see
                 // Element.requestFullscreen).
                 "exitFullscreen",
-                // Document::createEvent: the events area's EventFactory
-                // (webapi_events::bindings::CreateEventForDocument).
-                "createEvent",
                 // Document::execCommand: the Page's editor command door
                 // after the value's Trusted Types check.
                 "execCommand",
