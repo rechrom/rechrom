@@ -10,21 +10,24 @@ Object.setPrototypeOf(navigator, Navigator.prototype);
 Object.setPrototypeOf(screen, Screen.prototype);
 Object.setPrototypeOf(navigator.plugins, PluginArray.prototype);
 Object.setPrototypeOf(navigator.mimeTypes, MimeTypeArray.prototype);
-// performance.idl: the Window's Performance is an ordinary platform object
-// whose operations and attributes live on Performance.prototype
-// (window_performance.cc). The Window host supplies their native values.
+// performance.idl is generated (webapi_window `performance`): the Window's
+// Performance is a wrapper of the Window store. Performance::now is the
+// realm global host's native number operation (V8Performance::
+// NowOperationCallback: no host dispatch), installed as the operation.
+Object.defineProperty(Performance.prototype, 'now',
+    {value: __performanceNow, writable: true, enumerable: true, configurable: true});
+// Performance.timing ([SameObject] PerformanceTiming): the Window-owned
+// PERFORMANCE_TIMING object; the generated timeOrigin getter is the
+// receiver check.
 {
-  const now = __performanceNow, timeOrigin = __performanceTimeOrigin, timing = __performanceTiming;
-  function Performance() { throw new TypeError('Illegal constructor'); }
-  Object.defineProperties(Performance.prototype, {
-    now: {value: now, writable: true, enumerable: true, configurable: true},
-    timeOrigin: {get() { return timeOrigin(); }, enumerable: true, configurable: true},
-    timing: {get() { return timing(); }, enumerable: true, configurable: true},
-    [Symbol.toStringTag]: {value: 'Performance', configurable: true},
-  });
-  Object.setPrototypeOf(performance, Performance.prototype);
-  Object.defineProperty(globalThis, 'Performance', {value: Performance, writable: true, configurable: true});
+  const timing = __performanceTiming;
+  const checkReceiver = Object.getOwnPropertyDescriptor(Performance.prototype, 'timeOrigin').get;
+  const {get} = Object.getOwnPropertyDescriptor({
+    get timing() { checkReceiver.call(this); return timing(); }
+  }, 'timing');
+  Object.defineProperty(Performance.prototype, 'timing', {get, enumerable: true, configurable: true});
 }
+Object.setPrototypeOf(performance, Performance.prototype);
 // Window CSSOM View, LocalDOMWindow::scrollTo/scrollBy. Native viewport state
 // and writes use the same scroll owner as input and Element scrolling.
 const scrollInvoke = __domInvoke, queueScrollCompletion = __queueScrollCompletion;
@@ -74,96 +77,9 @@ const randomHex = __randomHex;
 
 // requestIdleCallback / cancelIdleCallback and IdleDeadline are generated
 // (webapi_window `scripted_idle_task_controller`).
-const timeline = [];
-const eventTimingBuffer = [];
-const performanceObservers = new Set();
-let performanceDeliveryQueued = false;
-class PerformanceObserverEntryList {
-  constructor(entries) { this._entries = entries; }
-  getEntries() { return this._entries.slice(); }
-  getEntriesByType(type) { return this._entries.filter(entry => entry.entryType === String(type)); }
-  getEntriesByName(name, type) { return this._entries.filter(entry => entry.name === String(name) && (type === undefined || entry.entryType === String(type))); }
-}
-class PerformanceObserver {
-  constructor(callback) {
-    if (typeof callback !== 'function') throw new TypeError('PerformanceObserver callback must be a function');
-    this._callback = callback; this._types = new Set(); this._records = []; this._durationThreshold = 104;
-  }
-  observe(options = {}) {
-    const types = options.entryTypes !== undefined ? Array.from(options.entryTypes, String) :
-      options.type !== undefined ? [String(options.type)] : [];
-    if (!types.length) throw new TypeError('PerformanceObserver requires type or entryTypes');
-    this._durationThreshold = options.type === 'event' && options.durationThreshold !== undefined
-      ? Math.max(16, Math.round(Number(options.durationThreshold) / 8) * 8) : 104;
-    this._types = new Set(types); performanceObservers.add(this);
-    if (options.buffered) {
-      this._records.push(...timeline.filter(entry => this._types.has(entry.entryType)));
-      if (this._types.has('event')) this._records.push(...eventTimingBuffer.filter(entry => entry.duration >= this._durationThreshold));
-      queuePerformanceDelivery();
-    }
-  }
-  disconnect() { performanceObservers.delete(this); this._records = []; this._types.clear(); }
-  takeRecords() { const records = this._records; this._records = []; return records; }
-}
-PerformanceObserver.supportedEntryTypes = Object.freeze(['mark','measure','resource','navigation','paint','event']);
-globalThis.PerformanceObserver = PerformanceObserver;
-globalThis.PerformanceObserverEntryList = PerformanceObserverEntryList;
-function queuePerformanceDelivery() {
-  if (performanceDeliveryQueued) return;
-  performanceDeliveryQueued = true;
-  queueMicrotask(() => {
-    performanceDeliveryQueued = false;
-    for (const observer of [...performanceObservers]) {
-      const records = observer.takeRecords();
-      if (records.length) observer._callback(new PerformanceObserverEntryList(records), observer);
-    }
-  });
-}
-function addPerformanceEntry(entry) {
-  timeline.push(entry);
-  for (const observer of performanceObservers)
-    if (observer._types.has(entry.entryType)) observer._records.push(entry);
-  queuePerformanceDelivery();
-  return entry;
-}
-class PerformanceEventTiming {
-  constructor() { throw new TypeError('Illegal constructor'); }
-  toJSON() {
-    return {name:this.name, entryType:this.entryType, startTime:this.startTime,
-      duration:this.duration, processingStart:this.processingStart,
-      processingEnd:this.processingEnd, cancelable:this.cancelable,
-      interactionId:this.interactionId};
-  }
-}
-globalThis.PerformanceEventTiming = PerformanceEventTiming;
-__bindEventTiming(entry => {
-  Object.setPrototypeOf(entry, PerformanceEventTiming.prototype);
-  const target = entry.target ? new WeakRef(entry.target) : undefined;
-  Object.defineProperty(entry, 'target', {enumerable:true, configurable:false,
-    get() { const node = target?.deref(); return node?.isConnected ? node : null; }});
-  Object.freeze(entry);
-  // Event Timing's 150-entry buffer is independent of getEntries(), and its
-  // default buffering threshold is 104 ms (Performance.cc).
-  if (entry.duration >= 104 && eventTimingBuffer.length < 150) eventTimingBuffer.push(entry);
-  for (const observer of performanceObservers)
-    if (observer._types.has('event') && entry.duration >= observer._durationThreshold) observer._records.push(entry);
-  queuePerformanceDelivery();
-});
-performance.getEntries = () => timeline.slice();
-performance.getEntriesByType = type => timeline.filter(entry => entry.entryType === String(type));
-performance.getEntriesByName = (name,type) => timeline.filter(entry => entry.name === String(name) && (type === undefined || entry.entryType === type));
-performance.mark = name => addPerformanceEntry({name:String(name), entryType:'mark', startTime:performance.now(), duration:0});
-performance.measure = (name,start,end) => {
-  const resolve = value => typeof value === 'number' ? value : timeline.findLast(e=>e.name===value&&e.entryType==='mark')?.startTime;
-  let a=0,b=performance.now();
-  if (start && typeof start === 'object') {a=start.start===undefined?0:resolve(start.start);b=start.end===undefined?b:resolve(start.end);if(start.duration!==undefined)b=a+Number(start.duration);}
-  else {if(start!==undefined)a=resolve(start);if(end!==undefined)b=resolve(end);}
-  if(a===undefined||b===undefined)throw new DOMException('Mark not found','SyntaxError');
-  return addPerformanceEntry({name:String(name),entryType:'measure',startTime:a,duration:b-a});
-};
-performance.clearMeasures = name => {for(let i=timeline.length-1;i>=0;i--)if(timeline[i].entryType==='measure'&&(name===undefined||timeline[i].name===name))timeline.splice(i,1);};
-performance.clearMarks = name => { for (let i=timeline.length-1;i>=0;i--) if (timeline[i].entryType === 'mark' && (name === undefined || timeline[i].name === name)) timeline.splice(i,1); };
-performance.clearResourceTimings = () => { for (let i=timeline.length-1;i>=0;i--) if (timeline[i].entryType === 'resource') timeline.splice(i,1); };
+// Performance, PerformanceEntry / Mark / Measure / EventTiming and
+// PerformanceObserver(EntryList) are generated (webapi_window `performance`
+// over the Window store's PerformanceTimeline).
 globalThis.CSS = {
   supports(property,value) {
     if (arguments.length === 1) { const match = String(property).match(/^\s*\(?\s*([\w-]+)\s*:\s*(.*?)\s*\)?\s*$/);
@@ -271,11 +187,7 @@ Object.setPrototypeOf(crypto, Crypto.prototype);
 }
 // XMLHttpRequest is generated (webapi_fetch xml_http_request.idl, installed
 // at the DOM bootstrap's fetch marker, with its EventHandler attributes). A
-// finished request's resource timing entry comes through
-// `__xmlHttpRequestResourceTiming`.
-__domWrap('__xmlHttpRequestResourceTiming', function(name, startTime, duration) {
-  timeline.push({name, entryType:'resource', initiatorType:'xmlhttprequest', startTime, duration});
-});
+// finished load reports its resource timing entry natively.
 // Window::getSelection (window.idl, not bound): the document's one
 // generated Selection (webapi_dom selection.idl).
 globalThis.getSelection = function getSelection() { return scrollInvoke(document, '__selectionObject'); };

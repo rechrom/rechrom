@@ -246,8 +246,9 @@ fn main() {
             // Wave B2, prepared (`observers`, core/intersection_observer and
             // core/resize_observer over the native value roots).
             // window_webidl.js still replaces the IntersectionObserver(Entry)
-            // and ResizeObserver(Entry) classes; ResizeObserverSize becomes a
-            // new global. DOMRectReadOnly is a bootstrap script class, so the
+            // and ResizeObserver(Entry) classes; ResizeObserverSize has no
+            // global property until they are routed (its .idl's
+            // [RuntimeEnabled] adaptation). DOMRectReadOnly is a bootstrap script class, so the
             // rect attributes are host members. dom_exception.idl is
             // deliberately not bound (see its header).
             Binding {

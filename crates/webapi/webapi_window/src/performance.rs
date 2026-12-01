@@ -8,14 +8,16 @@
 //! Entries retain their source timing/interaction identity; no EventRef or
 //! native performance model is copied into the JavaScript timeline.
 //!
-//! Wave B2 (prepared, not routed): [`PerformanceTimeline`] (`timeline`) is
-//! Blink's Performance entry owner (performance.cc: the User Timing maps, the
+//! Wave B2 (routed): [`PerformanceTimeline`] (`timeline`) is Blink's
+//! Performance entry owner (performance.cc: the User Timing maps, the
 //! resource and Event Timing buffers, first-input, the registered and
-//! active PerformanceObservers and their delivery task), `entry` holds
-//! PerformanceEntry and its subclasses, `observer` PerformanceObserver and
-//! PerformanceObserverEntryList, and `binding` the generated
-//! `Performance*Impl` traits over them. window_webidl.js still answers
-//! script with its own timeline.
+//! active PerformanceObservers and their delivery task) and the native
+//! object of `window.performance` in the facade's Window store; `entry`
+//! holds PerformanceEntry and its subclasses, `observer`
+//! PerformanceObserver and PerformanceObserverEntryList, and `binding` the
+//! generated `Performance*Impl` traits over them. Ready Event Timing
+//! entries reach the timeline through [`BindEventTimingEffects`]'s record
+//! ([`ReportEventTimingRecord`]).
 mod binding;
 mod entry;
 mod observer;

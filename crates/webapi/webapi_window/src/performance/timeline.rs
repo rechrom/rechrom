@@ -11,9 +11,13 @@ use super::observer::{
     PerformanceObserver, PerformanceObserverDelivery, PerformanceObserverEntryList,
     PerformanceObserverType, DEFAULT_DURATION_THRESHOLD,
 };
-use interaction::dispatch::bindings::script_invocation::{ScriptInvocation, Value};
+use interaction::dispatch::bindings::script_invocation::{
+    ScriptInvocation, ScriptNativeObject, Value,
+};
+use interaction::dispatch::core::dom::events::event_target::EventTarget;
 use std::{
-    cell::{Cell, RefCell},
+    any::Any,
+    cell::{Cell, OnceCell, RefCell},
     collections::HashMap,
     rc::Rc,
 };
@@ -126,6 +130,15 @@ pub struct PerformanceTimeline {
     delivery_task_requested: Cell<bool>,
     /// PerformanceEntry `index_seq` (performance_entry.cc:42-44).
     next_index: Cell<u64>,
+    /// Performance is an EventTarget (performance.h:110); its target is
+    /// bound when the Window store first wraps the timeline.
+    event_target: OnceCell<Rc<EventTarget>>,
+    /// Entries that entered / left the buffers since the last
+    /// [`Self::TakeTraceChanges`]: Performance::Trace traces its buffers
+    /// (performance.cc:1418-1433), so their wrappers live as long as the
+    /// Performance's; the facade publishes the edges incrementally.
+    trace_added: RefCell<Vec<Rc<PerformanceEntry>>>,
+    trace_removed: RefCell<Vec<Rc<PerformanceEntry>>>,
 }
 
 impl Default for PerformanceTimeline {
@@ -195,7 +208,43 @@ impl PerformanceTimeline {
             observer_filter_options: Cell::new(entry_type::kInvalid),
             delivery_task_requested: Cell::new(false),
             next_index: Cell::new(0),
+            event_target: OnceCell::new(),
+            trace_added: RefCell::new(Vec::new()),
+            trace_removed: RefCell::new(Vec::new()),
         }
+    }
+
+    /// The buffered entries' changes since the last call: (entered, left).
+    pub fn TakeTraceChanges(&self) -> (Vec<Rc<PerformanceEntry>>, Vec<Rc<PerformanceEntry>>) {
+        (
+            std::mem::take(&mut *self.trace_added.borrow_mut()),
+            std::mem::take(&mut *self.trace_removed.borrow_mut()),
+        )
+    }
+    /// Every buffered entry (the edges of a newly created wrapper).
+    pub fn BufferedEntries(&self) -> Vec<Rc<PerformanceEntry>> {
+        let mut entries = self.resource_timing_buffer.borrow().clone();
+        entries.extend(self.event_timing_buffer.borrow().iter().cloned());
+        entries.extend(self.first_input_timing.borrow().iter().cloned());
+        entries.extend(self.marks_buffer.borrow().iter().cloned());
+        entries.extend(self.measures_buffer.borrow().iter().cloned());
+        entries
+    }
+    fn Retained(&self, entry: &Rc<PerformanceEntry>) {
+        self.trace_added.borrow_mut().push(entry.clone());
+    }
+
+    /// Bind the EventTarget of the Window's Performance wrapper (once).
+    pub fn BindEventTarget(&self, target: Rc<EventTarget>) {
+        let _ = self.event_target.set(target);
+    }
+    pub fn HasEventTarget(&self) -> bool {
+        self.event_target.get().is_some()
+    }
+    /// The registered observers (Performance::observers_), whose wrappers
+    /// stay alive while registered (PerformanceObserver::HasPendingActivity).
+    pub fn RegisteredObservers(&self) -> Vec<Rc<PerformanceObserver>> {
+        self.observers.borrow().clone()
     }
 
     /// A new entry of this timeline, with its creation index.
@@ -295,7 +344,8 @@ impl PerformanceTimeline {
 
     /// Performance::clearResourceTimings (performance.cc:624-626).
     pub fn ClearResourceTimings(&self) {
-        self.resource_timing_buffer.borrow_mut().clear();
+        let removed = std::mem::take(&mut *self.resource_timing_buffer.borrow_mut());
+        self.trace_removed.borrow_mut().extend(removed);
     }
 
     /// Performance::setResourceTimingBufferSize (performance.cc:628-630).
@@ -320,6 +370,7 @@ impl PerformanceTimeline {
         let has_room = self.resource_timing_buffer.borrow().len()
             < self.resource_timing_buffer_size_limit.get();
         if has_room {
+            self.Retained(&entry);
             InsertEntryIntoSortedBuffer(&mut self.resource_timing_buffer.borrow_mut(), entry);
         } else {
             self.CountDropped(entry_type::kResource);
@@ -341,6 +392,7 @@ impl PerformanceTimeline {
             let has_room = self.event_timing_buffer.borrow().len()
                 < self.event_timing_buffer_max_size.get();
             if has_room {
+                self.Retained(&entry);
                 InsertEntryIntoSortedBuffer(&mut self.event_timing_buffer.borrow_mut(), entry);
             } else {
                 self.CountDropped(entry_type::kEvent);
@@ -360,6 +412,7 @@ impl PerformanceTimeline {
         if self.HasObserverFor(entry_type::kFirstInput) {
             self.NotifyObserversOfEntry(&first_input);
         }
+        self.Retained(&first_input);
         *self.first_input_timing.borrow_mut() = Some(first_input);
     }
     pub fn HasFirstInputTiming(&self) -> bool {
@@ -398,17 +451,20 @@ impl PerformanceTimeline {
     /// UserTiming::ClearPerformanceEntries (performance_user_timing.cc:
     /// 357-378).
     fn ClearPerformanceEntries(
+        &self,
         map: &RefCell<HashMap<String, Vec<Rc<PerformanceEntry>>>>,
         buffer: &RefCell<Vec<Rc<PerformanceEntry>>>,
         name: Option<&str>,
     ) {
         let Some(name) = name else {
             map.borrow_mut().clear();
-            buffer.borrow_mut().clear();
+            let removed = std::mem::take(&mut *buffer.borrow_mut());
+            self.trace_removed.borrow_mut().extend(removed);
             return;
         };
-        if map.borrow_mut().remove(name).is_some() {
+        if let Some(removed) = map.borrow_mut().remove(name) {
             buffer.borrow_mut().retain(|entry| entry.name() != name);
+            self.trace_removed.borrow_mut().extend(removed);
         }
     }
 
@@ -479,18 +535,19 @@ impl PerformanceTimeline {
     ) -> Result<Rc<PerformanceEntry>, PerformanceError> {
         let entry = self.CreateMark(invocation, name, start_time, detail, now)?;
         Self::InsertPerformanceEntry(&self.marks_map, &self.marks_buffer, &entry);
+        self.Retained(&entry);
         self.NotifyObserversOfEntry(&entry);
         Ok(entry)
     }
 
     /// Performance::clearMarks (performance.cc:1075-1077).
     pub fn ClearMarks(&self, name: Option<&str>) {
-        Self::ClearPerformanceEntries(&self.marks_map, &self.marks_buffer, name);
+        self.ClearPerformanceEntries(&self.marks_map, &self.marks_buffer, name);
     }
 
     /// Performance::clearMeasures (performance.cc:1204-1206).
     pub fn ClearMeasures(&self, name: Option<&str>) {
-        Self::ClearPerformanceEntries(&self.measures_map, &self.measures_buffer, name);
+        self.ClearPerformanceEntries(&self.measures_map, &self.measures_buffer, name);
     }
 
     /// UserTiming::FindExistingMarkStartTime (performance_user_timing.cc:
@@ -582,6 +639,7 @@ impl PerformanceTimeline {
             PerformanceEntryKind::Measure(detail),
         );
         Self::InsertPerformanceEntry(&self.measures_map, &self.measures_buffer, &entry);
+        self.Retained(&entry);
         self.NotifyObserversOfEntry(&entry);
         Ok(entry)
     }
@@ -824,5 +882,19 @@ impl PerformanceTimeline {
         self.UnregisterPerformanceObserver(observer);
         observer.is_registered.set(false);
         observer.filter_options.set(entry_type::kInvalid);
+    }
+}
+
+/// The Window's Performance object (performance.h:110, an EventTarget):
+/// the timeline is the native object of `window.performance`.
+impl ScriptNativeObject for PerformanceTimeline {
+    fn AsAny(&self) -> &dyn Any {
+        self
+    }
+    fn ScriptInterfaceName(&self) -> &'static str {
+        "Performance"
+    }
+    fn EventTarget(&self) -> Option<Rc<EventTarget>> {
+        self.event_target.get().cloned()
     }
 }

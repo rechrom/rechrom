@@ -4,9 +4,10 @@
 //! performance_observer_entry_list.idl and their dictionaries) over the
 //! Window's [`PerformanceTimeline`] (Chromium core/timing at 6c1d401f).
 //!
-//! Prepared, not routed. The receiver is the Window-owned PERFORMANCE
-//! object (Performance) or a wrapper of the Window's store (an entry, an
-//! observer, an entry list; 0 for a constructor). The members run in the
+//! Routed by the facade (`dom_bindings/abort_signals/performance.rs`). The
+//! receiver is a wrapper of the Window's store (the timeline itself for
+//! Performance, an entry, an observer, an entry list; 0 for a constructor
+//! or a static member). The members run in the
 //! facade's script invocation ([CallWith=ScriptState]: User Timing details
 //! are serialized and deserialized per world), with the Window's script
 //! value conversion (`HistoryScriptValues`, the facade's
@@ -40,6 +41,9 @@ pub trait PerformanceWrapperStore {
     /// Publish `object`'s trace edges (a retained callback, deserialized
     /// details, queued entries).
     fn Trace(&self, object: Rc<dyn ScriptNativeObject>);
+    /// The wrapper of `object` as a value of the store's namespace (a
+    /// callback argument outside any host call).
+    fn WrapValue(&self, object: Rc<dyn ScriptNativeObject>) -> HostValue;
 }
 
 /// The generated interfaces this module binds.
@@ -61,10 +65,43 @@ pub fn PerformanceImplements(object: &Rc<dyn ScriptNativeObject>, interface: &st
         return entry.Implements(interface);
     }
     match interface {
+        "Performance" => any.is::<PerformanceTimeline>(),
         "PerformanceObserver" => any.is::<PerformanceObserver>(),
         "PerformanceObserverEntryList" => any.is::<PerformanceObserverEntryList>(),
         _ => false,
     }
+}
+
+/// The most derived generated interface declaring operation `member` of
+/// `object` (PerformanceEventTiming and PerformanceEntry both declare
+/// toJSON; marks and measures inherit PerformanceEntry's).
+pub fn PerformanceOperationInterface(
+    object: &Rc<dyn ScriptNativeObject>,
+    member: &str,
+) -> Option<&'static str> {
+    let any: &dyn Any = object.AsAny();
+    let interface = if let Some(entry) = any.downcast_ref::<PerformanceEntry>() {
+        if member == "toJSON" && entry.InterfaceName() == "PerformanceEventTiming" {
+            "PerformanceEventTiming"
+        } else {
+            "PerformanceEntry"
+        }
+    } else if any.is::<PerformanceTimeline>() {
+        "Performance"
+    } else if any.is::<PerformanceObserver>() {
+        "PerformanceObserver"
+    } else if any.is::<PerformanceObserverEntryList>() {
+        "PerformanceObserverEntryList"
+    } else {
+        return None;
+    };
+    // Inherited members (EventTarget's on Performance) belong to their own
+    // interface's bindings.
+    crate::idl::INTERFACES
+        .iter()
+        .find(|entry| entry.name == interface)
+        .and_then(|entry| entry.Member(member))
+        .map(|_| interface)
 }
 
 /// The receiver of one generated Performance-family member.
@@ -173,11 +210,11 @@ impl PerformanceBinding<'_> {
 }
 
 // cpp: third_party/blink/renderer/core/timing/performance.cc
+// Performance::now (performance.cc:1354-1356) is not a generated member:
+// the Window bootstrap installs the realm global host's native number
+// operation (`__performanceNow`, V8Performance::NowOperationCallback with no
+// host dispatch) as Performance.prototype.now.
 impl idl::PerformanceImpl for PerformanceBinding<'_> {
-    /// Performance::now (performance.cc:1354-1356).
-    fn now(&mut self) -> IDLResult<f64> {
-        Ok(self.timing.Now())
-    }
     /// Performance::timeOrigin (performance.cc:350-357).
     fn timeOrigin(&self) -> IDLResult<f64> {
         Ok(self.timing.TimeOrigin())
@@ -493,8 +530,8 @@ impl idl::PerformanceObserverEntryListImpl for PerformanceBinding<'_> {
 }
 
 /// Dispatch `member` of the generated Performance-family `interface` (the
-/// most derived declaring interface the receiver implements; Performance
-/// for the Window-owned PERFORMANCE object). `None` when the interface binds
+/// most derived declaring interface the receiver implements:
+/// `PerformanceOperationInterface`). `None` when the interface binds
 /// no such member natively.
 pub fn DispatchPerformance(
     binding: &mut PerformanceBinding<'_>,
@@ -531,12 +568,10 @@ pub fn PerformanceObserverCallbackArguments(
     values: &dyn HistoryScriptValues,
     delivery: &PerformanceObserverDelivery,
 ) -> (HostValue, HostValue, [HostValue; 3]) {
-    let observer = HostValue::Object(HostObjectRef {
-        id: store.EnsureObject(delivery.observer.clone() as Rc<dyn ScriptNativeObject>),
-    });
-    let entries = HostValue::Object(HostObjectRef {
-        id: store.EnsureObject(delivery.entries.clone() as Rc<dyn ScriptNativeObject>),
-    });
+    let observer = store.WrapValue(delivery.observer.clone() as Rc<dyn ScriptNativeObject>);
+    let entries = delivery.entries.clone() as Rc<dyn ScriptNativeObject>;
+    store.Trace(entries.clone());
+    let entries = store.WrapValue(entries);
     let mut options = Vec::new();
     if let Some(dropped) = delivery.dropped_entries_count {
         options.push(("droppedEntriesCount".to_string(), HostValue::Number(dropped as f64)));

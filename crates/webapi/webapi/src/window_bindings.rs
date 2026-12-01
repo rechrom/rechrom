@@ -26,7 +26,7 @@ use webapi_window::scripted_idle_task_controller::{
 use webapi_window::timers::{Timer, WindowTimers};
 use webapi_window::viewport::WindowViewport;
 use webapi_window::window_objects::{
-    CRYPTO, LOCATION, NAVIGATOR, PERFORMANCE, PERFORMANCE_TIMING, SCREEN,
+    CRYPTO, LOCATION, NAVIGATOR, PERFORMANCE_TIMING, SCREEN,
 };
 use xhr_transport::*;
 
@@ -46,10 +46,8 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "structuredClone",
     "reportError",
     "__queueScrollCompletion",
-    "__bindEventTiming",
     "__randomHex",
     "__performanceNow",
-    "__performanceTimeOrigin",
     "__performanceTiming",
 ];
 
@@ -81,7 +79,9 @@ pub struct WindowJavaScriptBindings {
     location_navigator: Option<LocationNavigator>,
     viewport: WindowViewport,
     performance_timing: Rc<WindowPerformanceTiming>,
-    event_timing_callback: Option<JavaScriptFunction>,
+    // `window.performance`: the Window store's Performance wrapper (bound
+    // by WebApiEngine; `None` until the store's namespace exists).
+    performance_wrapper: Option<Rc<dyn Fn() -> Option<HostValue>>>,
     // One id space for timers and animation frame callbacks.
     next_timer: u64,
     timers: WindowTimers,
@@ -109,7 +109,7 @@ pub type IdleDeadlineWrapper = Rc<dyn Fn(IdleDeadline) -> HostValue>;
 
 // HostResult builders and argument readers live in the bindings runtime
 // package (`webapi_bindings`).
-use webapi_bindings::arguments::{function_arg, milliseconds, text_arg};
+use webapi_bindings::arguments::{milliseconds, text_arg};
 use webapi_bindings::host_result::{
     method, number, object, string, type_error as error, unhandled, value,
 };
@@ -167,7 +167,7 @@ impl WindowJavaScriptBindings {
             location_navigator: None,
             viewport: WindowViewport::default(),
             performance_timing,
-            event_timing_callback: None,
+            performance_wrapper: None,
             next_timer: 1,
             timers: WindowTimers::new(),
             animation: ScriptedAnimationController::new(),
@@ -267,7 +267,7 @@ impl WindowJavaScriptBindings {
             // CloseWatcher and PopStateEvent / ErrorEvent /
             // NavigationCurrentEntryChangeEvent were Window supplement members.
             "__idlConstruct" => {
-                matches!(arguments.first(), Some(HostValue::String(interface)) if matches!(interface.as_str(), "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent"))
+                matches!(arguments.first(), Some(HostValue::String(interface)) if matches!(interface.as_str(), "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent" | "PerformanceMark" | "PerformanceObserver"))
             }
             "__idlStatic" => true,
             "__domHasInterface" => arguments
@@ -298,7 +298,6 @@ impl WindowJavaScriptBindings {
         self.task_registration_flusher = None;
         self.location_navigator = None;
         self.animation_tick = None;
-        self.event_timing_callback = None;
         self.idle.ContextDestroyed();
     }
     pub fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
@@ -619,40 +618,21 @@ impl WindowJavaScriptBindings {
         self.location.SetURL(input);
     }
 
-    /// WindowPerformance's ready Event Timing entries are delivered to the
-    /// bound `__bindEventTiming` callback as tasks on this Window's task
-    /// source; other effects are traced by the Window area.
-    pub(crate) fn BindPerformanceEffects(window: &Rc<RefCell<Self>>) {
+    /// WindowPerformance's ready Event Timing entries are reported to the
+    /// Window store's PerformanceTimeline by `report`
+    /// (WindowPerformance::ReportEventTimings, window_performance.cc:
+    /// 1230-1284); other effects are traced by the Window area.
+    pub(crate) fn BindPerformanceEffects(window: &Rc<RefCell<Self>>, report: Rc<dyn Fn(HostValue)>) {
         let timing = window.borrow().performance_timing.clone();
-        let window = Rc::downgrade(window);
-        webapi_window::performance::BindEventTimingEffects(
-            &timing,
-            Rc::new(move |record| {
-                let Some(window) = window.upgrade() else {
-                    return;
-                };
-                let (callback, errors) = {
-                    let window = window.borrow();
-                    (
-                        window.event_timing_callback.clone(),
-                        window.posted_message_errors.clone(),
-                    )
-                };
-                let Some(callback) = callback else {
-                    return;
-                };
-                window.borrow_mut().EnqueueTaskWithRuntime(
-                    Box::new(move |runtime, realm| {
-                        let result =
-                            runtime.Call(realm, &callback, &HostValue::default(), &[record]);
-                        if let Some(error) = result.exception {
-                            errors.borrow_mut().push(error);
-                        }
-                    }),
-                    None,
-                );
-            }),
-        );
+        webapi_window::performance::BindEventTimingEffects(&timing, report);
+    }
+    /// The Window's clock and time origin.
+    pub fn PerformanceTiming(&self) -> Rc<WindowPerformanceTiming> {
+        self.performance_timing.clone()
+    }
+    /// `window.performance`: the Window store's Performance wrapper.
+    pub(crate) fn SetPerformanceWrapper(&mut self, wrapper: Rc<dyn Fn() -> Option<HostValue>>) {
+        self.performance_wrapper = Some(wrapper);
     }
 
     // cpp: webapi/window_bindings.cc:102-359
@@ -679,16 +659,17 @@ impl WindowJavaScriptBindings {
         let receiver = call.receiver;
         let name = call.member;
         let args = call.arguments;
-        if receiver == 0 && name == "__bindEventTiming" {
+        // Performance.timing (performance.idl `[SameObject] readonly
+        // attribute PerformanceTiming timing`): the Window bootstrap's
+        // accessor reads the Window-owned PERFORMANCE_TIMING object through
+        // this global method (its result belongs to the global namespace,
+        // which a member of the Window store's Performance cannot name).
+        if receiver == 0 && name == "__performanceTiming" {
             if call.operation == HostOperation::kGet {
                 return method(0, name);
             }
             if call.operation == HostOperation::kCall {
-                let Some(callback) = function_arg(args, 0) else {
-                    return error("Event Timing requires a callback");
-                };
-                self.event_timing_callback = Some(callback);
-                return HostResult::default();
+                return object(PERFORMANCE_TIMING);
             }
         }
         if receiver == 0 && name == "__queueScrollCompletion" {
@@ -785,12 +766,16 @@ impl WindowJavaScriptBindings {
                     "navigator" => return object(NAVIGATOR),
                     "screen" => return object(SCREEN),
                     "crypto" => return object(CRYPTO),
-                    "performance" => return object(PERFORMANCE),
-                    // Native operations of the ordinary Performance wrapper,
-                    // read once by the Window bootstrap (performance.idl).
-                    "__performanceNow" => return method(PERFORMANCE, "now"),
-                    "__performanceTimeOrigin" => return method(PERFORMANCE, "timeOrigin"),
-                    "__performanceTiming" => return method(PERFORMANCE, "timing"),
+                    // DOMWindowPerformance::performance: the Window store's
+                    // Performance wrapper (unanswered until the store's
+                    // namespace exists, so the realm does not cache it).
+                    "performance" => {
+                        return self
+                            .performance_wrapper
+                            .as_ref()
+                            .and_then(|wrapper| wrapper())
+                            .map_or_else(unhandled, value);
+                    }
                     _ => {}
                 }
             }
@@ -812,14 +797,6 @@ impl WindowJavaScriptBindings {
                     }
                     _ => {}
                 }
-            }
-            if receiver == PERFORMANCE {
-                return match name {
-                    "now" => method(receiver, name),
-                    "timeOrigin" => number(self.performance_timing.TimeOrigin()),
-                    "timing" => object(PERFORMANCE_TIMING),
-                    _ => unhandled(),
-                };
             }
             if receiver == PERFORMANCE_TIMING {
                 return number(self.performance_timing.TimeOrigin());
@@ -845,17 +822,6 @@ impl WindowJavaScriptBindings {
                     symbol: HostSymbol::kNone,
                     arguments: args,
                 });
-            }
-        }
-        if call.operation == HostOperation::kCall {
-            if receiver == PERFORMANCE && name == "now" {
-                return number(self.performance_timing.Now());
-            }
-            if receiver == PERFORMANCE && name == "timeOrigin" {
-                return number(self.performance_timing.TimeOrigin());
-            }
-            if receiver == PERFORMANCE && name == "timing" {
-                return object(PERFORMANCE_TIMING);
             }
         }
         if webapi_window::window_objects::ALL.contains(&receiver) {
@@ -968,7 +934,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         }
         if call.symbol == HostSymbol::kNone
             && call.operation == HostOperation::kCall
-            && (call.receiver == PERFORMANCE || Self::WindowGlobalCall(call).is_some())
+            && Self::WindowGlobalCall(call).is_some()
         {
             return None;
         }
@@ -989,7 +955,8 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     // `Screen screen` and window_performance.idl `Performance performance`:
     // each getter returns the LocalDOMWindow's one member object
     // (navigator_, screen_, DOMWindowPerformance::performance_), answered
-    // by invoke() as the fixed NAVIGATOR/SCREEN/PERFORMANCE objects.
+    // by invoke() as the fixed NAVIGATOR/SCREEN objects and the Window
+    // store's Performance wrapper.
     fn IsGlobalSameObjectAttribute(&self, name: &str) -> bool {
         matches!(name, "performance" | "navigator" | "screen" | "crypto")
     }
@@ -1026,21 +993,18 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
     fn UsesOrdinaryProperties(&self, id: u64) -> bool {
         // Window still supplies Document's location/URL/cookie/domain access
         // through property interception. Its other DOM wrappers use the
-        // already installed ordinary IDL descriptors supplied by DOM.
-        // Performance (performance.idl) is an ordinary platform object:
-        // its members live on Performance.prototype, installed by the Window
-        // bootstrap, so reading performance.now is a property load.
-        // Location, Navigator, Screen and the plugin arrays are ordinary
-        // platform objects of the generated Window-area interfaces.
-        id == PERFORMANCE
-            || webapi_window::bindings::GENERATED_RECEIVERS.contains(&id)
+        // already installed ordinary IDL descriptors supplied by DOM (the
+        // Window store's Performance among them: reading performance.now is
+        // a property load). Location, Navigator, Screen and the plugin
+        // arrays are ordinary platform objects of the generated Window-area
+        // interfaces.
+        webapi_window::bindings::GENERATED_RECEIVERS.contains(&id)
             || (id != self.document_id && self.dom.borrow().UsesOrdinaryProperties(id))
     }
     fn PrototypeFor(&mut self, id: u64) -> HostResult {
-        // The Window bootstrap gives Performance and the generated
-        // Window-area objects their prototypes; no DOM interface owns these
-        // ids.
-        if id == PERFORMANCE || webapi_window::bindings::GENERATED_RECEIVERS.contains(&id) {
+        // The Window bootstrap gives the generated Window-area objects
+        // their prototypes; no DOM interface owns these ids.
+        if webapi_window::bindings::GENERATED_RECEIVERS.contains(&id) {
             return unhandled();
         }
         self.dom.borrow_mut().PrototypeFor(id)

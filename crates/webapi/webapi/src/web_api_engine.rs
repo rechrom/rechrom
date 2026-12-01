@@ -113,7 +113,13 @@ impl WebApiEngine {
             ),
         ));
         let navigation_effects = emit_effect.clone();
-        WindowJavaScriptBindings::BindPerformanceEffects(&window);
+        // The Window's Performance lives in its wrapper store: the clock,
+        // the Event Timing feed and the realm global's `performance`.
+        dom.borrow().BindPerformance(window.borrow().PerformanceTiming());
+        let report = dom.borrow().EventTimingReporter();
+        WindowJavaScriptBindings::BindPerformanceEffects(&window, report);
+        let wrapper = dom.borrow().PerformanceWrapperSource();
+        window.borrow_mut().SetPerformanceWrapper(wrapper);
         Self::ConnectAbortTaskRunner(&dom, &window);
         // The Window's loader is the native XMLHttpRequests' ThreadableLoader;
         // its networking task hands their completions back to the Window's
@@ -217,6 +223,25 @@ impl WebApiEngine {
         // Window's host task source, like the former `__queueTask`.
         dom.borrow().BindPostedMessageTaskRunner(Rc::new(move |callback| {
             let Some(window) = posted.upgrade() else {
+                return;
+            };
+            let mut callback = Some(callback);
+            window.borrow_mut().EnqueueTaskWithRuntime(
+                Box::new(move |runtime, realm| {
+                    let _ = runtime.WithHostRuntime(realm, &mut |runtime| {
+                        if let Some(callback) = callback.take() {
+                            callback(runtime);
+                        }
+                    });
+                }),
+                None,
+            );
+        }));
+        // Performance's observer delivery task (TaskType::
+        // kPerformanceTimeline): the Window's host task source.
+        let timeline = Rc::downgrade(window);
+        dom.borrow().BindPerformanceTimelineTaskRunner(Rc::new(move |callback| {
+            let Some(window) = timeline.upgrade() else {
                 return;
             };
             let mut callback = Some(callback);

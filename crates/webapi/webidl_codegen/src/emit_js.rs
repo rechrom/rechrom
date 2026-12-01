@@ -179,7 +179,29 @@ impl Emitter<'_> {
                 }
                 continue;
             }
-            if self.MemberBound(name, &attribute.name).is_none() || attribute.is_static {
+            if self.MemberBound(name, &attribute.name).is_none() {
+                continue;
+            }
+            // A static attribute (Web IDL 3.7.6) is an accessor of the
+            // interface object; its getter crosses as `__idlStatic` with
+            // the interface and name, like a static operation. A
+            // FrozenArray value is frozen, and a [SameObject] one is
+            // returned again on later reads (Blink caches it per world).
+            if attribute.is_static {
+                let member_q = Quote(&attribute.name);
+                let mut value = format!("invoke(globalThis, '__idlStatic', {q}, {member_q})");
+                if crate::emit::RaisesOn(&attribute.ext, "Getter") {
+                    value = format!("idlRaise({value})");
+                }
+                if matches!(self.Unalias(&attribute.ty.ty), IdlType::FrozenArray(_)) {
+                    value = format!("Object.freeze({value})");
+                }
+                let body = if Has(&attribute.ext, "SameObject") {
+                    format!("let cache; Object.defineProperty({name}, {member_q}, {{get: function() {{ return cache ??= {value}; }}, enumerable: true, configurable: true}});")
+                } else {
+                    format!("Object.defineProperty({name}, {member_q}, {{get: function() {{ return {value}; }}, enumerable: true, configurable: true}});")
+                };
+                let _ = writeln!(out, "{{ {body} }}");
                 continue;
             }
             let member_q = Quote(&attribute.name);

@@ -30,12 +30,14 @@ mod input_event_data_transfer;
 mod media_query_list;
 mod messaging;
 mod navigation;
+mod performance;
 mod storage;
 mod trusted_types;
 mod xml_http_request;
 pub(super) use xml_http_request::XMLHttpRequestCompletion;
 pub(super) use storage::STORAGE_NAMED_MEMBERS;
 pub(super) use messaging::PostedMessageTaskRunner;
+pub(super) use performance::PerformanceTimelineTaskRunner;
 
 // Native script values and the Page timeout task door belong to the fetch
 // area (`webapi_fetch`); the wrapper store below stays in the facade.
@@ -72,12 +74,18 @@ pub(super) struct AbortBindings {
     navigation: webapi_fetch::navigation::NavigationState,
     // The Window's History (LocalDOMWindow::history(), `webapi_window`).
     history: webapi_window::history::HistoryOwner,
-    // The Window's request loader, the bootstrap's XMLHttpRequest script
-    // values and the requests in flight (`xml_http_request`).
+    // The Window's request loader and the requests in flight
+    // (`xml_http_request`).
     xhr_loader:
         std::cell::OnceCell<Rc<RefCell<webapi_fetch::xml_http_request::XMLHttpRequestLoader>>>,
-    xhr_script: xml_http_request::XMLHttpRequestScript,
     xhr_pending: RefCell<HashSet<u64>>,
+    // The Window's Performance (its timeline, clock and delivery task
+    // runner) and the registered observers whose wrappers are rooted
+    // (`performance`).
+    performance: Rc<webapi_window::performance::PerformanceTimeline>,
+    performance_timing: std::cell::OnceCell<Rc<webapi_window::performance::WindowPerformanceTiming>>,
+    performance_task: std::cell::OnceCell<performance::PerformanceTimelineTaskRunner>,
+    performance_observers_rooted: RefCell<HashSet<u64>>,
     // fetch(): the bootstrap's initial Request constructor, the loads in
     // flight by loader id and the aborts the current invocation settles
     // (`fetch`).
@@ -141,8 +149,11 @@ impl AbortBindings {
             navigation: Default::default(),
             history: Default::default(),
             xhr_loader: Default::default(),
-            xhr_script: Default::default(),
             xhr_pending: Default::default(),
+            performance: Default::default(),
+            performance_timing: Default::default(),
+            performance_task: Default::default(),
+            performance_observers_rooted: Default::default(),
             fetch_request: Default::default(),
             fetches: Default::default(),
             fetch_aborts: Default::default(),
@@ -247,6 +258,13 @@ impl AbortBindings {
                 | "MessageEvent"
                 | "Storage"
                 | "IdleDeadline"
+                | "Performance"
+                | "PerformanceEntry"
+                | "PerformanceMark"
+                | "PerformanceMeasure"
+                | "PerformanceEventTiming"
+                | "PerformanceObserver"
+                | "PerformanceObserverEntryList"
         ) {
             self.classes
                 .borrow_mut()
@@ -761,6 +779,7 @@ impl AbortBindings {
         if self.destroyed.replace(true) {
             return;
         }
+        self.PerformanceContextDestroyed();
         // ExecutionContext teardown destroys registered watchers without
         // firing close, releasing their AbortSignal and traced wrapper roots.
         if let Some(host) = self.close_watcher_host.borrow_mut().take() {

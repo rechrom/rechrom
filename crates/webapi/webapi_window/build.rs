@@ -110,21 +110,22 @@ fn main() {
             native: &["randomUUID"],
             host: &[],
         },
-        // Wave B2, prepared (`performance`): the Performance family over the
-        // Window's PerformanceTimeline. window_webidl.js still replaces
-        // Performance, PerformanceObserver(EntryList) and
-        // PerformanceEventTiming; PerformanceEntry / PerformanceMark /
-        // PerformanceMeasure become new globals whose constructor (the
-        // PerformanceMark one) the facade does not route yet. `timing` is a
-        // host member (the Window-owned PERFORMANCE_TIMING object).
+        // Routed (`performance`): the Performance family over the Window's
+        // PerformanceTimeline, the native object of the Window store's
+        // Performance wrapper; entries, observers and entry lists are
+        // wrappers of that store. `now` and `timing` are not bound: the
+        // Window bootstrap installs the realm global host's native number
+        // operation (no host dispatch) as Performance.prototype.now and a
+        // `timing` accessor over the Window-owned PERFORMANCE_TIMING object
+        // (a global-namespace object a member of the store cannot name).
         Binding {
             interface: "Performance",
             native: &[
-                "now", "timeOrigin", "getEntries", "getEntriesByType", "getEntriesByName",
+                "timeOrigin", "getEntries", "getEntriesByType", "getEntriesByName",
                 "clearResourceTimings", "setResourceTimingBufferSize", "mark", "clearMarks",
                 "measure", "clearMeasures", "toJSON",
             ],
-            host: &["timing"],
+            host: &[],
         },
         Binding {
             interface: "PerformanceEntry",

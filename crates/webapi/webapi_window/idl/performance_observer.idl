@@ -5,8 +5,8 @@
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/timing/performance_observer.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // webidl_codegen binding: every member is native (webapi_window::performance);
-// the static supportedEntryTypes gets a trait method but no generated
-// installation (the generator installs no static attribute).
+// the static supportedEntryTypes is an accessor of the interface object
+// whose frozen array the wrapper keeps ([SameObject]).
 
 // https://w3c.github.io/performance-timeline/#dom-performanceobservercallback
 callback PerformanceObserverCallback = void (PerformanceObserverEntryList entries, PerformanceObserver observer, optional PerformanceObserverCallbackOptions options = {});

@@ -27,7 +27,8 @@
 //!   FrameRequestCallbackCollection (requestAnimationFrame).
 //! - `task_queue`: the Window's host task source.
 //! - `performance`: the Window clock, Performance time origin and Event
-//!   Timing records; wave B2 (prepared): the PerformanceTimeline, entries,
+//!   Timing records, and the PerformanceTimeline (the native object of
+//!   `window.performance` in the facade's Window store), entries,
 //!   PerformanceObserver and the generated `Performance*Impl` traits.
 //! - `scripted_idle_task_controller`: requestIdleCallback /
 //!   cancelIdleCallback (generated Window members) and IdleDeadline
@@ -67,20 +68,24 @@ pub mod viewport_scroll;
 /// Host object ids of the Window-owned platform objects (one per Window).
 // cpp: webapi/window_bindings.cc:17-23
 pub mod window_objects {
-    pub const PERFORMANCE: u64 = u64::MAX;
-    pub const LOCATION: u64 = PERFORMANCE - 1;
-    pub const NAVIGATOR: u64 = PERFORMANCE - 2;
-    pub const PERFORMANCE_TIMING: u64 = PERFORMANCE - 3;
-    pub const MIME_TYPES: u64 = PERFORMANCE - 4;
-    pub const PLUGINS: u64 = PERFORMANCE - 5;
-    pub const SCREEN: u64 = PERFORMANCE - 6;
+    /// The top of the id range. Its id was the Window-owned Performance,
+    /// which is now a wrapper of the facade's Window store; it names no
+    /// object.
+    const BASE: u64 = u64::MAX;
+    pub const LOCATION: u64 = BASE - 1;
+    pub const NAVIGATOR: u64 = BASE - 2;
+    /// Performance.timing (PerformanceTiming, its attributes read the time
+    /// origin).
+    pub const PERFORMANCE_TIMING: u64 = BASE - 3;
+    pub const MIME_TYPES: u64 = BASE - 4;
+    pub const PLUGINS: u64 = BASE - 5;
+    pub const SCREEN: u64 = BASE - 6;
     /// GlobalCrypto::crypto (window_or_worker_global_scope_crypto.idl).
-    pub const CRYPTO: u64 = PERFORMANCE - 7;
+    pub const CRYPTO: u64 = BASE - 7;
     /// Every id above, for ownership and unhandled-member checks.
-    pub const ALL: [u64; 8] = [
+    pub const ALL: [u64; 7] = [
         CRYPTO,
         LOCATION,
-        PERFORMANCE,
         PERFORMANCE_TIMING,
         NAVIGATOR,
         MIME_TYPES,

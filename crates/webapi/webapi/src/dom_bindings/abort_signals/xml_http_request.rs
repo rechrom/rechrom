@@ -21,13 +21,6 @@ pub use crate::window_bindings::XMLHttpRequestCompletion;
 // [ActiveScriptWrappable] root reason of a request in flight.
 const PENDING_ACTIVITY_ROOT: u64 = 13;
 
-/// The script value the bootstrap lends for XMLHttpRequest (`__domWrap`):
-/// the resource timing entry.
-#[derive(Default)]
-pub(in crate::dom_bindings) struct XMLHttpRequestScript {
-    resource_timing: RefCell<Option<JavaScriptFunction>>,
-}
-
 impl XMLHttpRequestEventDispatcher for AbortInvocation<'_, '_> {
     /// EventTarget::DispatchEvent of a trusted XMLHttpRequest event at
     /// `target`, with this invocation's listener invoker.
@@ -78,17 +71,6 @@ impl AbortBindings {
             self.xhr_loader.set(loader).is_ok(),
             "one XMLHttpRequest loader per Window"
         );
-    }
-    pub(in crate::dom_bindings) fn BindXMLHttpRequestScript(
-        &self,
-        name: &str,
-        callback: &JavaScriptFunction,
-    ) {
-        let slot = match name {
-            "__xmlHttpRequestResourceTiming" => &self.xhr_script.resource_timing,
-            _ => return,
-        };
-        *slot.borrow_mut() = Some(callback.clone());
     }
     /// The networking task's completion handler over this Window store.
     pub(in crate::dom_bindings) fn XMLHttpRequestCompletion(&self) -> XMLHttpRequestCompletion {
@@ -221,6 +203,11 @@ impl AbortBindings {
         let request = match &completion.client {
             LoaderClient::XMLHttpRequest(client) => client.upgrade(),
             LoaderClient::Fetch => {
+                // fetch()'s PerformanceResourceTiming entry (initiatorType
+                // "fetch").
+                if let NativeResult::Finished(response) = &completion.result {
+                    self.AddResourceTiming(response.final_url.clone(), "fetch", start, end);
+                }
                 return self.CompleteFetch(completion.id, completion.result, runtime);
             }
         };
@@ -241,21 +228,9 @@ impl AbortBindings {
         };
         match completion.result {
             NativeResult::Finished(response) => {
-                let timing = self.xhr_script.resource_timing.borrow().clone();
-                if let Some(timing) = timing {
-                    let result = invoker.runtime.borrow_mut().CallValue(
-                        &HostValue::JavaScriptFunction(timing),
-                        &HostValue::default(),
-                        &[
-                            HostValue::String(response.final_url.clone()),
-                            HostValue::Number(start),
-                            HostValue::Number(end - start),
-                        ],
-                    );
-                    if let Some(thrown) = result.thrown {
-                        invoker.runtime.borrow_mut().ReportException(&thrown);
-                    }
-                }
+                // The load's PerformanceResourceTiming entry
+                // (initiatorType "xmlhttprequest").
+                self.AddResourceTiming(response.final_url.clone(), "xmlhttprequest", start, end);
                 request.DidFinishLoading(&invoker, response);
             }
             NativeResult::Failed(_) => request.DidFail(&invoker, &*loader),

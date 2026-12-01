@@ -737,6 +737,106 @@ impl DOMJavaScriptBindings {
     ) -> HostValue {
         self.window_native_bindings.WrapNative(Rc::new(deadline))
     }
+    /// The Window's clock and time origin for its Performance
+    /// (`webapi_window::performance`, in the Window's wrapper store).
+    pub(crate) fn BindPerformance(&self, timing: Rc<webapi_window::performance::WindowPerformanceTiming>) {
+        self.window_native_bindings.BindPerformance(timing);
+    }
+    /// The task runner of the Performance observer delivery task
+    /// (TaskType::kPerformanceTimeline: the Window's task source).
+    pub(crate) fn BindPerformanceTimelineTaskRunner(
+        &self,
+        runner: abort_signals::PerformanceTimelineTaskRunner,
+    ) {
+        self.window_native_bindings.BindPerformanceTimelineTaskRunner(runner);
+    }
+    /// `window.performance` (DOMWindowPerformance::performance): the
+    /// Window store's Performance wrapper, read by the realm global host.
+    pub(crate) fn PerformanceWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
+        let owner = Rc::downgrade(&self.window_native_bindings);
+        Rc::new(move || owner.upgrade()?.PerformanceWrapper())
+    }
+    /// WindowPerformance's ready Event Timing entries, reported to the
+    /// Window store's timeline.
+    pub(crate) fn EventTimingReporter(&self) -> Rc<dyn Fn(HostValue)> {
+        let owner = Rc::downgrade(&self.window_native_bindings);
+        Rc::new(move |record| {
+            if let Some(owner) = owner.upgrade() {
+                owner.ReportEventTiming(&record);
+            }
+        })
+    }
+    /// The generated Performance-family members (webapi_window
+    /// performance*.idl): getters, operations, the PerformanceMark /
+    /// PerformanceObserver constructors and the static supportedEntryTypes
+    /// on the Window store's Performance, entries, observers and entry
+    /// lists, prepared as a continuation in the script invocation (User
+    /// Timing details serialize and deserialize).
+    fn PreparePerformanceMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        use webapi_window::performance::{
+            PerformanceImplements, PerformanceOperationInterface, PERFORMANCE_INTERFACES,
+        };
+        if call.receiver != 0 || call.operation != HostOperation::kCall {
+            return None;
+        }
+        let store = &self.window_native_bindings;
+        use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
+        let object = |value: &HostValue| -> Option<(HostObjectId, Rc<dyn ScriptNativeObject>)> {
+            let id = self.LocalHostObject(value)?;
+            Some((id, store.ScriptNativeObjectOf(id)?))
+        };
+        let known = |interface: &str| -> Option<&'static str> {
+            PERFORMANCE_INTERFACES.iter().copied().find(|name| *name == interface)
+        };
+        let (receiver, interface, operation, member, arguments): (
+            HostObjectId,
+            &'static str,
+            IDLOperation,
+            &str,
+            &[HostValue],
+        ) = match (call.member, call.arguments) {
+            ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..]) => {
+                let interface = known(interface)?;
+                let (id, object) = object(value)?;
+                if !PerformanceImplements(&object, interface) {
+                    return None;
+                }
+                (id, interface, IDLOperation::Get, member, &[])
+            }
+            ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), rest @ ..])
+                if kind == "__idlConstruct" =>
+            {
+                let interface = known(interface)
+                    .filter(|interface| matches!(*interface, "PerformanceMark" | "PerformanceObserver"))?;
+                (0, interface, IDLOperation::Construct, "constructor", rest)
+            }
+            // A static attribute (PerformanceObserver.supportedEntryTypes).
+            ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), rest @ ..])
+                if kind == "__idlStatic" =>
+            {
+                (0, known(interface)?, IDLOperation::Get, member, rest)
+            }
+            ("__domInvoke", [value, HostValue::String(member), rest @ ..]) if !member.starts_with("__") => {
+                let (id, object) = object(value)?;
+                let interface = PerformanceOperationInterface(&object, member)?;
+                (id, interface, IDLOperation::Call, member, rest)
+            }
+            _ => return None,
+        };
+        let owner = store.clone();
+        let member = member.to_owned();
+        let arguments = arguments.to_vec();
+        Some(Box::new(move |runtime| {
+            owner.DispatchPerformanceGenerated(interface, receiver, operation, &member, &arguments, runtime)
+        }))
+    }
+    /// Whether wrapper `receiver` of the Window's store implements the
+    /// Performance-family `interface`.
+    pub(super) fn PerformanceObjectImplements(&self, receiver: HostObjectId, interface: &str) -> bool {
+        self.window_native_bindings
+            .ScriptNativeObjectOf(receiver)
+            .is_some_and(|object| webapi_window::performance::PerformanceImplements(&object, interface))
+    }
     /// Whether wrapper `receiver` is one of the Window's Storage areas.
     pub(super) fn StorageImplements(&self, receiver: HostObjectId) -> bool {
         self.window_native_bindings.StorageOf(receiver).is_some()
@@ -1639,9 +1739,6 @@ impl DOMJavaScriptBindings {
                             self.window_native_bindings
                                 .BindEventTargetListenerOperation(name, value);
                         }
-                        if name.starts_with("__xmlHttpRequest") {
-                            self.window_native_bindings.BindXMLHttpRequestScript(name, value);
-                        }
                         if name == "__deliverMutationObserver" {
                             self.native_mutation_observers.BindScriptDelivery(value);
                         }
@@ -2357,6 +2454,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         }
         // The generated IdleDeadline members.
         if let Some(continuation) = self.PrepareIdleDeadlineMember(call) {
+            return Some(continuation);
+        }
+        // The Window's Performance family (webapi_window performance*.idl).
+        if let Some(continuation) = self.PreparePerformanceMember(call) {
             return Some(continuation);
         }
         // The generated Window's fetch() host member.

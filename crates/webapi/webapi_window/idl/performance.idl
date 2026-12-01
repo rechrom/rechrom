@@ -31,11 +31,14 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/timing/performance.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// webidl_codegen binding (webapi_window::performance): now, timeOrigin,
-// the Performance Timeline getters, the User Timing members and toJSON are
-// bound natively over the Window's PerformanceTimeline; timing is a host
-// member (the Window-owned PERFORMANCE_TIMING object). Not bound:
-// onresourcetimingbufferfull, navigation, memory, eventCounts (a maplike,
+// webidl_codegen binding (webapi_window::performance): timeOrigin, the
+// Performance Timeline getters, the User Timing members and toJSON are
+// bound natively over the Window's PerformanceTimeline; now (the native
+// number operation, no host dispatch) and timing (the Window-owned
+// PERFORMANCE_TIMING object) are installed by the Window bootstrap;
+// onresourcetimingbufferfull is a generated EventHandler attribute (the
+// event is never fired: no secondary buffer). Not bound:
+// navigation, memory, eventCounts (a maplike,
 // which the generator does not support: event_counts.idl is not copied),
 // interactionCount, bind, getSpeculations and the conditional marks.
 // measureUserAgentSpecificMemory is commented out: its

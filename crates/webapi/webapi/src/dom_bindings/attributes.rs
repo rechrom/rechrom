@@ -108,6 +108,11 @@ impl DOMJavaScriptBindings {
         if interface == "IdleDeadline" {
             return self.IdleDeadlineImplements(receiver);
         }
+        // The Window's Performance, its entries, observers and entry lists
+        // (webapi_window performance*.idl).
+        if webapi_window::performance::PERFORMANCE_INTERFACES.contains(&interface) {
+            return self.PerformanceObjectImplements(receiver, interface);
+        }
         // The Window's Storage areas (webapi_window storage.idl).
         if interface == "Storage" {
             return self.StorageImplements(receiver);
