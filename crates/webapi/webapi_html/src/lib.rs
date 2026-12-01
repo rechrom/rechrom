@@ -23,6 +23,7 @@
 //! `webapi_*` area (crates/webapi/README.md, `tools/crate_ladder`).
 #![allow(non_snake_case)]
 
+pub mod anchor_element;
 pub mod bindings;
 pub mod close_watcher;
 pub mod custom_element_reactions;
@@ -34,10 +35,16 @@ pub mod element_internals;
 pub mod doors;
 pub mod form_data;
 pub mod form_validation;
+pub mod form_controls;
 pub mod forms;
+pub mod html_element;
 pub mod idl;
 pub mod image;
 pub mod image_element;
 pub mod input_element;
+pub mod media_element;
 pub mod option_element;
 pub mod select_element;
+pub mod simple_elements;
+pub mod text_control_selection;
+pub mod validity_state;

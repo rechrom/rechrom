@@ -31,7 +31,8 @@ mod input_event;
 mod script_event;
 mod range_selection;
 mod services;
-mod text_control_selection;
+mod validity_states;
+mod fullscreen;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
 use window_store::{WindowDataTransfer, WindowFetch, WindowGPU, WindowMembers};
@@ -170,6 +171,8 @@ pub struct DOMJavaScriptBindings {
     /// Each element's DOMTokenList per attribute ([SameObject] classList;
     /// Blink keeps it in the element's rare data).
     token_lists: RefCell<HashMap<(HostObjectId, &'static str), Rc<webapi_dom::dom_token_list::DOMTokenListNative>>>,
+    /// Each control's ValidityState (`webapi_html::validity_state`).
+    validity_states: webapi_html::validity_state::ValidityStates,
     /// Each Document's DOMImplementation ([SameObject] implementation).
     dom_implementations: RefCell<HashMap<HostObjectId, Rc<dyn std::any::Any>>>,
     /// The document's DOMSelection ([SameObject] getSelection).
@@ -458,6 +461,7 @@ impl DOMJavaScriptBindings {
             records,
             native_record_classes,
             token_lists: Default::default(),
+            validity_states: Default::default(),
             dom_implementations: Default::default(),
             selection_object: Rc::new(dom_objects::SelectionOwner),
             _mutation_observer_host: mutation_observer_host,
@@ -842,26 +846,14 @@ impl DOMJavaScriptBindings {
         if let Some(collection) = self.collections.borrow().get(&receiver) {
             if member == "item"
                 || (member == "namedItem"
-                    && collection.kind != "snapshot"
-                    && collection.kind != "childNodes"
-                    && collection.kind != "labels"
-                    && collection.kind != "getElementsByName")
+                    && CollectionInterfaceName(&collection.kind) != "NodeList")
             {
-                let class = if matches!(
-                    collection.kind.as_str(),
-                    "snapshot" | "childNodes" | "labels" | "getElementsByName"
-                ) {
-                    "NodeList"
-                } else {
-                    "HTMLCollection"
-                };
-                if self
-                    .method_wrappers
-                    .contains_key(&format!("__{class}_{member}"))
-                {
-                    // DOM-only source wrappers live on the real prototype.
-                    // Preserve Reflect getter/error frames and own/prototype
-                    // overrides; argument coercion runs before host traversal.
+                let class = CollectionInterfaceName(&collection.kind);
+                if self.prototypes.contains_key(class) {
+                    // The generated NodeList / HTMLCollection operations
+                    // live on the real prototype. Preserve Reflect getter
+                    // and error frames and own/prototype overrides;
+                    // argument conversion runs before host traversal.
                     return Self::unhandled();
                 }
                 // Preserve the raw host protocol before bootstrap installation.
@@ -1256,24 +1248,6 @@ impl DOMJavaScriptBindings {
         {
             return result;
         }
-        if member == "__formElements" {
-            let valid = {
-                let owner = self.document.borrow();
-                let document = owner.GetDocument();
-                document
-                    .FindNodeById(receiver)
-                    .is_some_and(|i| document.Node(i).IsHTMLElement("form"))
-            };
-            return if valid {
-                Self::value(HostValue::Object(self.collection(
-                    receiver,
-                    "formControls",
-                    "",
-                )))
-            } else {
-                Self::type_error("Illegal invocation")
-            };
-        }
         if matches!(
             member,
             "querySelector" | "querySelectorAll" | "matches" | "closest"
@@ -1284,6 +1258,9 @@ impl DOMJavaScriptBindings {
             ) {
                 return Self::type_error(&format!("Form validation service required: {error:?}"));
             }
+        }
+        if member == "__validityState" {
+            return self.ValidityStateFor(receiver);
         }
         if member.starts_with("__internals") {
             return self.CallElementInternals(receiver, member, arguments);
@@ -1376,26 +1353,6 @@ impl DOMJavaScriptBindings {
         }
         if matches!(member, "__domHasInterface" | "__domAttributeSet") {
             return self.AttributeCall(receiver, member, arguments);
-        }
-        if member == "__domCollectionBrand" {
-            return self.collections.borrow().get(&receiver).map_or_else(
-                || Self::type_error("Illegal invocation"),
-                |collection| {
-                    Self::value(HostValue::String(
-                        if collection.kind == "options" {
-                            "HTMLOptionsCollection"
-                        } else if matches!(
-                            collection.kind.as_str(),
-                            "snapshot" | "childNodes" | "labels" | "getElementsByName"
-                        ) {
-                            "NodeList"
-                        } else {
-                            "HTMLCollection"
-                        }
-                        .into(),
-                    ))
-                },
-            );
         }
         if let Some(result) = self.CallViewportScroll(receiver, member, arguments) {
             return result;
@@ -1510,13 +1467,7 @@ impl DOMJavaScriptBindings {
                 "hasAttributes"
                 | "getAttributeNames"
                 | "__validateImportNode"
-                | "importNode"
-                | "__slotBrand"
-                | "__slotName"
-                | "__setSlotName"
-                | "assignedNodes"
-                | "assignedElements"
-                | "assign" => Self::type_error("Illegal invocation"),
+                | "importNode" => Self::type_error("Illegal invocation"),
                 "__idlConstruct" => self.IDLConstruct(arguments),
                 // The CSS namespace's operations (webapi_css css.idl), then
                 // the geometry interfaces' static fromRect.
@@ -1872,88 +1823,6 @@ impl DOMJavaScriptBindings {
                     self.services.host.emit_style_sheet.as_mut(),
                 )
             }
-            "__slotBrand" | "__slotName" | "__setSlotName" | "assignedNodes"
-            | "assignedElements" | "assign" => {
-                if !node.IsHTMLElement("slot") {
-                    return Self::type_error("HTMLSlotElement method requires a slot receiver");
-                }
-                if member == "__slotBrand" {
-                    return HostResult::default();
-                }
-                if member == "__slotName" {
-                    return Self::value(HostValue::String(
-                        node.FindAttribute("name")
-                            .map_or("", |a| a.value.as_str())
-                            .into(),
-                    ));
-                }
-                if member == "__setSlotName" {
-                    let Some(HostValue::String(value)) = arguments.first() else {
-                        return Self::type_error("slot name requires a DOMString");
-                    };
-                    let mutation = DOMMutation {
-                        mutation_type: DOMMutationType::kSetAttribute,
-                        target_node_id: receiver,
-                        name: "name".into(),
-                        value: value.clone(),
-                        ..Default::default()
-                    };
-                    drop(owner);
-                    (self.emit_mutation.borrow_mut())(&mutation);
-                    return HostResult::default();
-                }
-                if member == "assign" {
-                    // Web IDL converts the entire variadic union before any mutation.
-                    let mut node_ids = Vec::with_capacity(arguments.len());
-                    for argument in arguments {
-                        let HostValue::Object(object) = argument else {
-                            return Self::type_error("assign accepts only Element or Text nodes");
-                        };
-                        let Some(child) = document.FindNodeById(object.id) else {
-                            return Self::type_error("assign accepts only Element or Text nodes");
-                        };
-                        if !matches!(
-                            document.Node(child).Type(),
-                            DOMNodeType::kElement | DOMNodeType::kText
-                        ) {
-                            return Self::type_error("assign accepts only Element or Text nodes");
-                        }
-                        node_ids.push(object.id);
-                    }
-                    let mutation = DOMMutation {
-                        mutation_type: DOMMutationType::kAssignSlotNodes,
-                        target_node_id: receiver,
-                        node_ids,
-                        ..Default::default()
-                    };
-                    drop(owner);
-                    (self.emit_mutation.borrow_mut())(&mutation);
-                    return HostResult::default();
-                }
-                let nodes = if matches!(arguments.first(), Some(HostValue::Boolean(true))) {
-                    document.FlattenedAssignedNodes(index)
-                } else {
-                    document.AssignedNodes(index)
-                };
-                let nodes: Vec<_> = nodes
-                    .into_iter()
-                    .filter(|&child| {
-                        member != "assignedElements"
-                            || document.Node(child).Type() == DOMNodeType::kElement
-                    })
-                    .collect();
-                let mut fields = Vec::with_capacity(nodes.len() + 1);
-                fields.push(("length".into(), HostValue::Number(nodes.len() as f64)));
-                fields.extend(nodes.into_iter().enumerate().map(|(position, child)| {
-                    (
-                        position.to_string(),
-                        HostValue::Object(HostObjectRef {
-                            id: document.Node(child).Id(),
-                        }),
-                    )
-                }));
-                Self::value(HostValue::Record(fields))
-            }
             // NamedNodeMap: webapi_dom builds the Attr records; the facade
             // owns their record wrapper ids.
             "attributeList" => {
@@ -2097,37 +1966,6 @@ impl DOMJavaScriptBindings {
                 })) {
                     if let Some(error) = payload.downcast_ref::<dom::error::DOMException>() {
                         return Self::popup_error(error);
-                    }
-                    std::panic::resume_unwind(payload);
-                }
-                HostResult::default()
-            }
-            // cpp: fullscreen/element_fullscreen.idl;
-            //      fullscreen/document_fullscreen.idl. The DOM host owns the
-            // document fullscreen stack; platform/window presentation stays
-            // outside this platform-neutral lifecycle.
-            "requestFullscreen" | "exitFullscreen" => {
-                if member == "requestFullscreen" && node.Type() != DOMNodeType::kElement {
-                    return Self::type_error("requestFullscreen requires an element receiver");
-                }
-                if member == "exitFullscreen" && node.Type() != DOMNodeType::kDocument {
-                    return Self::type_error("exitFullscreen requires a document receiver");
-                }
-                let mutation = DOMMutation {
-                    mutation_type: if member == "requestFullscreen" {
-                        DOMMutationType::kRequestFullscreen
-                    } else {
-                        DOMMutationType::kExitFullscreen
-                    },
-                    target_node_id: receiver,
-                    ..Default::default()
-                };
-                drop(owner);
-                if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    (self.emit_mutation.borrow_mut())(&mutation)
-                })) {
-                    if let Some(error) = payload.downcast_ref::<dom::error::DOMException>() {
-                        return Self::type_error(error.message);
                     }
                     std::panic::resume_unwind(payload);
                 }
@@ -2372,7 +2210,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             if let Some(continuation) = self.PrepareElementScroll(id, member, arguments) {
                 return Some(continuation);
             }
-            if let Some(continuation) = self.PrepareTextControlSelection(id, member, arguments) {
+            if let Some(continuation) = self.PrepareFullscreen(id, member) {
                 return Some(continuation);
             }
             if let Some(continuation) = self.PrepareEditorCommand(id, member, arguments) {
@@ -2409,12 +2247,19 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 }
             }));
         }
-        if call.operation == HostOperation::kCall
-            && matches!(member, "__frameContentWindow" | "__frameContentDocument")
-        {
-            // HTMLFrameOwnerElement::contentWindow/contentDocument. Release
-            // the bindings and DOM borrows before lazily initializing the
-            // child's LocalWindowProxy (which can execute binding bootstrap).
+        // HTMLFrameOwnerElement::contentWindow / contentDocument (host
+        // members of the generated HTMLIFrameElement). Release the bindings
+        // and DOM borrows before lazily initializing the child's
+        // LocalWindowProxy (which can execute binding bootstrap).
+        let frame_member = match webapi_bindings::wrapper_store::GeneratedCall::Read(call) {
+            Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
+                receiver: HostValue::Object(object),
+                interface: "HTMLIFrameElement",
+                member: member @ ("contentWindow" | "contentDocument"),
+            }) => Some((object.id, member)),
+            _ => None,
+        };
+        if let Some((id, member)) = frame_member {
             let valid = self.node(id).is_some_and(|index| {
                 self.document
                     .borrow()
@@ -2425,7 +2270,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             if !valid {
                 return Some(Box::new(|_| Self::type_error("Illegal invocation")));
             }
-            let property = if member == "__frameContentWindow" {
+            let property = if member == "contentWindow" {
                 FrameProperty::ContentWindow
             } else {
                 FrameProperty::ContentDocument
@@ -2606,6 +2451,17 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     None
                 }
             });
+            // HTMLFormElement::requestSubmit's submitter checks
+            // (html_form_element.cc).
+            if member == "requestSubmit" {
+                let checked = {
+                    let owner = self.document.borrow();
+                    webapi_html::form_controls::CheckSubmitter(owner.GetDocument(), id, submitter)
+                };
+                if let Err(error) = checked {
+                    return Some(Box::new(move |_| error));
+                }
+            }
             let handler = self.services.host.submit_form.clone();
             let dispatch_event = member == "requestSubmit";
             return Some(Box::new(move |runtime| {
@@ -2698,7 +2554,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     | "setAttribute"
                     | "setAttributeNS"
                     | "removeAttribute"
-                    | "__setSlotName"
+                    | "togglePopover"
                     | "assign"
                     | "showModal"
                     | "close"
@@ -2746,10 +2602,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 | "close"
                 | "showPopover"
                 | "hidePopover"
+                | "togglePopover"
         );
         let popup_method = matches!(
             member,
-            "showModal" | "close" | "showPopover" | "hidePopover"
+            "showModal" | "close" | "showPopover" | "hidePopover" | "togglePopover"
         );
         let document = self.document.clone();
         let reaction_document = {
@@ -2994,16 +2851,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 });
         }
         if let Some(collection) = self.collections.borrow().get(&id) {
-            let name = if collection.kind == "options" {
-                "HTMLOptionsCollection"
-            } else if matches!(
-                collection.kind.as_str(),
-                "snapshot" | "childNodes" | "labels" | "getElementsByName"
-            ) {
-                "NodeList"
-            } else {
-                "HTMLCollection"
-            };
+            let name = CollectionInterfaceName(&collection.kind);
             return self
                 .prototypes
                 .get(name)
@@ -3256,6 +3104,27 @@ impl DOMJavaScriptBindings {
                     catch_dom_exception: popup_exceptions,
                 },
             ),
+            // Image() / Audio(): the new element and its attributes.
+            GeneratedOperation::Html(HTMLOperation::MutateAll { mutations, result }) => {
+                for mutation in &mutations {
+                    (self.emit_mutation.borrow_mut())(mutation);
+                }
+                result
+            }
+            // TextControlElement selection through Interaction's retained
+            // selection owner (the Page's TextControlSelectionHost door).
+            GeneratedOperation::Html(HTMLOperation::TextSelection(request)) => {
+                let host = self.services.host.text_control_selection.clone();
+                webapi_html::text_control_selection::Run(
+                    request,
+                    receiver,
+                    &|id| host.as_ref().and_then(|host| (host.read)(id)),
+                    &|id, start, end, backward| {
+                        host.as_ref()
+                            .is_some_and(|host| (host.write)(id, start, end, backward))
+                    },
+                )
+            }
             GeneratedOperation::Html(HTMLOperation::FormValidation { member, arguments }) => {
                 let emit = self.emit_mutation.clone();
                 webapi_html::form_validation::CallFormValidation(
@@ -3307,6 +3176,24 @@ impl DOMJavaScriptBindings {
         };
         if interface == "Range" {
             return self.CreateRange(root);
+        }
+        // [LegacyFactoryFunction] Image() / Audio() (webapi_html).
+        if matches!(interface.as_str(), "Image" | "Audio") {
+            let operation = {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                webapi_html::bindings::ConstructFactory(
+                    interface,
+                    document,
+                    document.Root(),
+                    root,
+                    rest,
+                )
+            };
+            return match operation {
+                Some(operation) => self.RunGenerated(root, GeneratedOperation::Html(operation)),
+                None => Self::type_error("Illegal constructor"),
+            };
         }
         if let Some(result) =
             self.ConstructGeometry(interface, IDLOperation::Construct, "constructor", rest)
@@ -3371,6 +3258,17 @@ fn is_method(node_type: DOMNodeType, member: &str) -> bool {
         return node_type == DOMNodeType::kElement;
     }
     false
+}
+
+/// The interface of a live collection of `kind`: the static and live
+/// NodeLists (selector snapshots, childNodes, labels, getElementsByName),
+/// HTMLSelectElement.options' HTMLOptionsCollection, or an HTMLCollection.
+fn CollectionInterfaceName(kind: &str) -> &'static str {
+    match kind {
+        "options" => "HTMLOptionsCollection",
+        "snapshot" | "childNodes" | "labels" | "getElementsByName" => "NodeList",
+        _ => "HTMLCollection",
+    }
 }
 
 // cpp: webapi/dom_bindings.cc:189-197

@@ -6,7 +6,7 @@
 //! and, for a member a registered interface declares, calls `Dispatch` with
 //! the declaring interface the receiver implements.
 
-use dom::persistent_document::DOMNodeType;
+use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use dom::{DOMRangeHandle, Document};
 use javascript::javascript_runtime::{HostResult, HostValue};
 use webapi_bindings::idl::IDLOperation;
@@ -38,9 +38,34 @@ pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
         // area).
         "ShadowRoot" => document.ShadowHost(index).is_some(),
         "Document" => node.Type() == DOMNodeType::kDocument,
+        // core/svg: every SVG-namespace element is an SVGElement; the
+        // graphics and geometry interfaces by tag (svg_tag_names.json5's
+        // interfaces).
+        "SVGElement" => IsElementIn(node, DOMNamespace::kSVG),
+        "SVGGraphicsElement" => {
+            IsElementIn(node, DOMNamespace::kSVG)
+                && (SVG_GEOMETRY.contains(&node.Name()) || SVG_GRAPHICS.contains(&node.Name()))
+        }
+        "SVGGeometryElement" => {
+            IsElementIn(node, DOMNamespace::kSVG) && SVG_GEOMETRY.contains(&node.Name())
+        }
+        "SVGPathElement" => IsElementIn(node, DOMNamespace::kSVG) && node.Name() == "path",
+        // core/mathml: every MathML-namespace element.
+        "MathMLElement" => IsElementIn(node, DOMNamespace::kMathML),
         _ => false,
     }
 }
+
+fn IsElementIn(node: &dom::persistent_document::DOMNode, namespace: DOMNamespace) -> bool {
+    node.Type() == DOMNodeType::kElement && node.Namespace() == namespace
+}
+
+/// The SVGGeometryElement tags (svg_tag_names.json5).
+const SVG_GEOMETRY: &[&str] = &["circle", "ellipse", "line", "path", "polygon", "polyline", "rect"];
+/// The other SVGGraphicsElement tags.
+const SVG_GRAPHICS: &[&str] = &[
+    "a", "foreignObject", "g", "image", "svg", "switch", "text", "textPath", "tspan", "use",
+];
 
 fn Finish(binding: NodeBinding<'_>, result: Option<HostResult>) -> Option<DOMOperation> {
     let result = result?;

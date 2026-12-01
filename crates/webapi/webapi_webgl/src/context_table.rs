@@ -125,7 +125,12 @@ impl WebGLContexts {
     /// receiver and argument brand checks); `None` when `id` is no WebGL
     /// wrapper.
     pub fn Implements(&self, id: HostObjectId, interface: &str) -> Option<bool> {
-        self.WrapperInterfaceName(id).map(|name| name == interface)
+        // Every WebGL object interface inherits WebGLObject
+        // (webgl_object.idl); the contexts do not.
+        self.WrapperInterfaceName(id).map(|name| {
+            name == interface
+                || (interface == "WebGLObject" && !name.ends_with("RenderingContext"))
+        })
     }
 
     /// The context whose wrapper id is `id`.

@@ -22,8 +22,8 @@
 // html_image_element.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15 with
 // webidl_codegen adaptations:
 // - the interface's `LegacyFactoryFunction_CallWith=Document` (after the
-//   Image(...) factory) is dropped: it configures the Image() factory, which
-//   the bootstrap installs, and the generator has no entry for it;
+//   Image(...) factory) is dropped: it configures the Image() factory, whose
+//   document is always the Window's, and the generator has no entry for it;
 // - every `ReflectOnly=(...)` list is dropped (weedle2 cannot parse a string
 //   list and the generator has no ReflectOnly entry). The original members:
 //   [CEReactions, Reflect, ReflectOnly=("anonymous","use-credentials"), ReflectEmpty="anonymous", ReflectInvalid="anonymous"] attribute DOMString? crossOrigin;

@@ -129,6 +129,9 @@ fn main() {
             native: webgl2.leak(),
             host: BASE_HOST,
         },
+        // WebGLObject (webgl_object.idl): the object interfaces' parent,
+        // an interface object without members.
+        object("WebGLObject"),
         object("WebGLBuffer"),
         object("WebGLProgram"),
         object("WebGLShader"),

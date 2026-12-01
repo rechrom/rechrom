@@ -1,0 +1,16 @@
+// Copyright 2019 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/html/html_or_svg_or_mathml_element.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// Only the members Rechrom binds are kept (webapi_html build.rs); the
+// file's other members are not exposed yet.
+
+// https://html.spec.whatwg.org/C/#htmlorsvgelement
+interface mixin HTMLOrSVGOrMathMLElement {
+  [CEReactions] attribute DOMString nonce;
+  [CEReactions, Reflect] attribute boolean autofocus;
+  [ImplementedAs=focusForBindings] void focus(optional FocusOptions options = {});
+  void blur();
+};

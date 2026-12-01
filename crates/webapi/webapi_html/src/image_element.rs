@@ -1,17 +1,24 @@
 //! HTMLImageElement (Blink core/html/html_image_element.cc) behind the
 //! generated `HTMLImageElementImpl` (idl/html_image_element.idl).
 //!
-//! Bound here: the plain [Reflect] attributes and the image-loader reads of
-//! `image` (complete, naturalWidth / naturalHeight, currentSrc). [URL]
-//! reflection needs the document's base URL resolution, the
+//! Bound here: the [Reflect] attributes (src through the generated [URL]
+//! reflection), the image-loader reads of `image` (complete, naturalWidth /
+//! naturalHeight, currentSrc) and the Image() legacy factory function. The
 //! limited-to-known-values attributes (crossOrigin, referrerPolicy,
-//! decoding, fetchPriority, loading) their ReflectOnly tables, and width /
-//! height / x / y layout; they keep their hand-written paths.
+//! decoding, fetchPriority, loading) and width / height / x / y layout are
+//! not exposed yet.
 
+use javascript::javascript_runtime::HostObjectRef;
 use webapi_bindings::idl::{DOMString, IDLResult};
 
-use crate::bindings::{reflect_boolean, reflect_string, HTMLElementBinding};
-use crate::idl::HTMLImageElementImpl;
+use crate::bindings::{reflect_boolean, reflect_string, CreateElementWithAttributes, HTMLElementBinding};
+use crate::idl::{HTMLAudioElementImpl, HTMLImageElementImpl};
+
+// Element::SetUnsignedIntegralAttribute's value (a value above
+// 2147483647 sets the default, 0).
+fn UnsignedAttribute(value: u32) -> DOMString {
+    DOMString::Text(if value > i32::MAX as u32 { 0 } else { value }.to_string())
+}
 
 impl HTMLImageElementImpl for HTMLElementBinding<'_> {
     reflect_string! {
@@ -40,5 +47,32 @@ impl HTMLImageElementImpl for HTMLElementBinding<'_> {
     }
     fn currentSrc(&self) -> IDLResult<DOMString> {
         Ok(DOMString::Text(self.document.ImageCurrentSrc(self.index)))
+    }
+
+    // cpp: html_image_element.cc:153-175 CreateForJSConstructor: a new
+    // <img> in the Window's document, setWidth / setHeight
+    // (html_image_element.cc:859-861: SetUnsignedIntegralAttribute) for
+    // the given dimensions.
+    fn Image(&mut self, width: Option<u32>, height: Option<u32>) -> IDLResult<HostObjectRef> {
+        let mut attributes = Vec::new();
+        if let Some(width) = width {
+            attributes.push(("width", UnsignedAttribute(width)));
+        }
+        if let Some(height) = height {
+            attributes.push(("height", UnsignedAttribute(height)));
+        }
+        CreateElementWithAttributes(self, "img", &attributes)
+    }
+}
+
+impl HTMLAudioElementImpl for HTMLElementBinding<'_> {
+    // cpp: core/html/media/html_audio_element.cc CreateForJSConstructor: a
+    // new <audio> with preload="auto", and src when given.
+    fn Audio(&mut self, src: Option<DOMString>) -> IDLResult<HostObjectRef> {
+        let mut attributes = vec![("preload", DOMString::Text("auto".into()))];
+        if let Some(src) = src {
+            attributes.push(("src", src));
+        }
+        CreateElementWithAttributes(self, "audio", &attributes)
     }
 }

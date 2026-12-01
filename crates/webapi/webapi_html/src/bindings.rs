@@ -6,30 +6,40 @@
 //! interface the receiver implements.
 //!
 //! One binding type, [`HTMLElementBinding`], implements every generated
-//! `<Name>Impl` trait of the area; the per-interface modules
-//! (`input_element`, `option_element`, `select_element`, `dialog_element`,
-//! `details_element`, `image_element`) hold those impls. The binding reads
-//! the live document under the facade's read borrow. Work that must run
-//! after that borrow is released is recorded as one pending operation and
-//! returned as an [`HTMLOperation`]:
+//! `<Name>Impl` trait of the area's elements (and `R::Reflection`, over
+//! which the generated [Reflect] attributes are answered); the
+//! per-interface modules (`html_element`, `input_element`,
+//! `option_element`, `select_element`, `text_area_element`,
+//! `button_element`, `form_element`, `dialog_element`, `details_element`,
+//! `image_element`, `anchor_element`, `media_element`, `simple_elements`)
+//! hold those impls. The binding reads the live document under the
+//! facade's read borrow. Work that must run after that borrow is released
+//! is recorded as one pending operation and returned as an
+//! [`HTMLOperation`]:
 //!
-//! - a `DOMMutation` (a setter or method of Blink core/html that mutates the
-//!   element), which the facade emits;
+//! - `DOMMutation`s (a setter or method of Blink core/html that mutates the
+//!   document), which the facade emits;
 //! - a constraint-validation read or `setCustomValidity`
 //!   (`form_validation::CallFormValidation`, which borrows the DOM owner
 //!   mutably);
 //! - `checkValidity()` / `reportValidity()`, which run the facade's
-//!   `FormValidationHandler` door continuation.
+//!   `FormValidationHandler` door continuation;
+//! - a TextControlElement selection read or write
+//!   (`text_control_selection`), through the facade's Interaction door.
 //!
 //! A member whose native code is not in this area yet answers
 //! `IDLException::NotImplemented`; `Dispatch` then returns `None` so the
 //! caller keeps its hand-written path for it.
 
+use std::rc::Rc;
+
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use dom::persistent_document::DOMNode;
+use dom::persistent_document::{DOMNamespace, DOMNode, DOMNodeType};
 use dom::Document;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue};
-use webapi_bindings::idl::{DOMString, IDLOperation, IDLResult};
+use webapi_bindings::idl::{DOMString, IDLOperation, IDLResult, Reflection};
+
+use crate::text_control_selection::SelectionRequest;
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
@@ -47,6 +57,12 @@ pub enum HTMLOperation {
         /// (`DOMJavaScriptBindings::popup_error`).
         popup_exceptions: bool,
     },
+    /// Emit `mutations` in order, then return `result` (the legacy factory
+    /// functions: the new element and its attributes).
+    MutateAll {
+        mutations: Vec<DOMMutation>,
+        result: HostResult,
+    },
     /// ListedElement validity reads and `setCustomValidity`: the result of
     /// `form_validation::CallFormValidation(document, state, emit,
     /// receiver, member, &arguments)`.
@@ -59,6 +75,9 @@ pub enum HTMLOperation {
     /// `FormValidationHandler` door continuation, whose boolean is the
     /// result.
     CheckValidity { report: bool },
+    /// A TextControlElement selection member:
+    /// `text_control_selection::Run(request, receiver, door)`.
+    TextSelection(SelectionRequest),
 }
 
 /// Work a trait method recorded for after the document borrow.
@@ -67,6 +86,7 @@ pub(crate) enum Pending {
         mutation: DOMMutation,
         popup_exceptions: bool,
     },
+    Mutations(Vec<DOMMutation>),
     FormValidation {
         member: &'static str,
         arguments: Vec<HostValue>,
@@ -74,6 +94,7 @@ pub(crate) enum Pending {
     CheckValidity {
         report: bool,
     },
+    TextSelection(SelectionRequest),
 }
 
 /// The native side of every generated HTML interface for one receiver.
@@ -109,7 +130,7 @@ impl<'a> HTMLElementBinding<'a> {
         }
     }
 
-    fn Record(&self, pending: Pending) {
+    pub(crate) fn Record(&self, pending: Pending) {
         let previous = self.pending.replace(Some(pending));
         debug_assert!(previous.is_none(), "one member recorded two operations");
     }
@@ -161,6 +182,12 @@ impl<'a> HTMLElementBinding<'a> {
         })
     }
 
+    /// A TextControlElement selection member, answered through the
+    /// facade's selection door after the document borrow.
+    pub(crate) fn DeferSelection<T>(&self, request: SelectionRequest) -> IDLResult<T> {
+        self.Defer(Pending::TextSelection(request))
+    }
+
     // Reflected content attributes (Blink bind_gen's [Reflect] getters and
     // setters: Element::FastHasAttribute / FastGetAttribute /
     // SetBooleanAttribute / setAttribute). `name` is the lowercase content
@@ -181,12 +208,7 @@ impl<'a> HTMLElementBinding<'a> {
         if self.Node().AttributeValueUTF16(name).is_none() {
             return Ok(());
         }
-        self.Mutate(DOMMutation {
-            mutation_type: DOMMutationType::kRemoveAttribute,
-            target_node_id: self.receiver,
-            name: name.into(),
-            ..Default::default()
-        })
+        self.RemoveAttribute(name)
     }
 
     pub(crate) fn ReflectString(&self, name: &str) -> IDLResult<DOMString> {
@@ -203,10 +225,93 @@ impl<'a> HTMLElementBinding<'a> {
     /// Element::setAttribute(name, value) for a no-namespace attribute, in
     /// the shape of `webapi_dom`'s setAttribute mutation.
     pub(crate) fn SetAttribute(&self, name: &str, value: DOMString) -> IDLResult<()> {
+        self.Mutate(SetAttributeMutation(self.receiver, name, &value))
+    }
+
+    /// Element::removeAttribute(name) for a no-namespace attribute.
+    pub(crate) fn RemoveAttribute(&self, name: &str) -> IDLResult<()> {
         self.Mutate(DOMMutation {
-            mutation_type: DOMMutationType::kSetAttribute,
+            mutation_type: DOMMutationType::kRemoveAttribute,
             target_node_id: self.receiver,
             name: name.into(),
+            ..Default::default()
+        })
+    }
+
+    /// The content attribute's value as text, `None` when absent.
+    pub(crate) fn AttributeText(&self, name: &str) -> Option<String> {
+        self.Node()
+            .AttributeValueUTF16(name)
+            .map(|value| String::from_utf16_lossy(&value))
+    }
+
+    /// A [Reflect] attribute limited to known values (Blink bind_gen
+    /// attribute.py's ReflectOnly / ReflectMissing / ReflectInvalid /
+    /// ReflectEmpty): a missing attribute answers `missing`, an empty one
+    /// `empty` (when given), a keyword (ASCII case-insensitively) its
+    /// canonical spelling, any other value `invalid`.
+    pub(crate) fn ReflectEnumerated(
+        &self,
+        name: &str,
+        keywords: &[&'static str],
+        missing: Option<&'static str>,
+        invalid: &'static str,
+        empty: Option<&'static str>,
+    ) -> Option<DOMString> {
+        let Some(value) = self.AttributeText(name) else {
+            return missing.map(|missing| DOMString::Text(missing.into()));
+        };
+        if value.is_empty() {
+            if let Some(empty) = empty {
+                return Some(DOMString::Text(empty.into()));
+            }
+        }
+        let keyword = keywords
+            .iter()
+            .find(|keyword| keyword.eq_ignore_ascii_case(&value))
+            .copied()
+            .unwrap_or(invalid);
+        Some(DOMString::Text(keyword.into()))
+    }
+
+    /// The setter of a nullable reflected attribute: null removes it.
+    pub(crate) fn SetReflectNullable(&self, name: &str, value: Option<DOMString>) -> IDLResult<()> {
+        match value {
+            Some(value) => self.SetAttribute(name, value),
+            None if self.Node().AttributeValueUTF16(name).is_none() => Ok(()),
+            None => self.RemoveAttribute(name),
+        }
+    }
+
+    /// Document::CompleteURL of `value` stripped of leading and trailing
+    /// HTML whitespace (the completed URL, or the value itself when it does
+    /// not parse).
+    pub(crate) fn CompleteURL(&self, value: &[u16]) -> DOMString {
+        let value = webapi_bindings::idl::StripHTMLSpaces(value);
+        let text: String = char::decode_utf16(value.iter().copied())
+            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect();
+        DOMString::Text(self.document.CompleteURLValue(&text).AsStr().into())
+    }
+
+    /// The child text content of the receiver (its Text children's data,
+    /// in order; Node::ChildTextContent).
+    pub(crate) fn ChildTextContent(&self) -> DOMString {
+        let mut text: Vec<u16> = Vec::new();
+        for &child in self.Node().Children() {
+            if self.document.Node(child).Type() == DOMNodeType::kText {
+                text.extend_from_slice(self.document.CharacterDataUTF16Slice(child));
+            }
+        }
+        DOMString::FromUnits(&text)
+    }
+
+    /// Node::setTextContent on the receiver (the DOM area's textContent
+    /// setter mutation).
+    pub(crate) fn SetTextContent(&self, value: DOMString) -> IDLResult<()> {
+        self.Mutate(DOMMutation {
+            mutation_type: DOMMutationType::kSetTextContent,
+            target_node_id: self.receiver,
             value: value.ToText(),
             utf16_value: value.Units(),
             ..Default::default()
@@ -224,15 +329,49 @@ impl<'a> HTMLElementBinding<'a> {
                 result,
                 popup_exceptions,
             },
+            Some(Pending::Mutations(mutations)) => HTMLOperation::MutateAll { mutations, result },
             Some(Pending::FormValidation { member, arguments }) => {
                 HTMLOperation::FormValidation { member, arguments }
             }
             Some(Pending::CheckValidity { report }) => HTMLOperation::CheckValidity { report },
+            Some(Pending::TextSelection(request)) => HTMLOperation::TextSelection(request),
             // IDLException::NotImplemented: the hand-written path keeps the
             // member.
             None if !result.handled => return None,
             None => HTMLOperation::Done(result),
         })
+    }
+}
+
+/// Element::setAttribute(name, value) on `receiver` (no namespace).
+pub(crate) fn SetAttributeMutation(receiver: u64, name: &str, value: &DOMString) -> DOMMutation {
+    DOMMutation {
+        mutation_type: DOMMutationType::kSetAttribute,
+        target_node_id: receiver,
+        name: name.into(),
+        value: value.ToText(),
+        utf16_value: value.Units(),
+        ..Default::default()
+    }
+}
+
+impl Reflection for HTMLElementBinding<'_> {
+    fn ReflectedAttribute(&self, name: &str) -> Option<Rc<[u16]>> {
+        self.Node().AttributeValueUTF16(name)
+    }
+    fn SetReflectedAttribute(&self, name: &str, value: Option<DOMString>) -> IDLResult<()> {
+        match value {
+            Some(value) => self.SetAttribute(name, value),
+            None => self.RemoveAttribute(name),
+        }
+    }
+    // cpp: core/dom/element.cc Element::GetURLAttribute ->
+    // Document::CompleteURL (a null value completes to the empty KURL).
+    fn ReflectedURL(&self, name: &str) -> IDLResult<DOMString> {
+        Ok(self
+            .Node()
+            .AttributeValueUTF16(name)
+            .map_or_else(DOMString::default, |value| self.CompleteURL(&value)))
     }
 }
 
@@ -265,12 +404,39 @@ pub(crate) use reflect_string;
 pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
     let node = document.Node(index);
     match interface {
+        "HTMLElement" => {
+            node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kHTML
+        }
         "HTMLInputElement" => node.IsHTMLElement("input"),
         "HTMLOptionElement" => node.IsHTMLElement("option"),
         "HTMLSelectElement" => node.IsHTMLElement("select"),
+        "HTMLTextAreaElement" => node.IsHTMLElement("textarea"),
+        "HTMLButtonElement" => node.IsHTMLElement("button"),
+        "HTMLFormElement" => node.IsHTMLElement("form"),
+        "HTMLLabelElement" => node.IsHTMLElement("label"),
         "HTMLDialogElement" => node.IsHTMLElement("dialog"),
         "HTMLDetailsElement" => node.IsHTMLElement("details"),
         "HTMLImageElement" => node.IsHTMLElement("img"),
+        // html_tag_names.json5: pre, listing and xmp are HTMLPreElement.
+        "HTMLPreElement" => ["pre", "listing", "xmp"]
+            .iter()
+            .any(|name| node.IsHTMLElement(name)),
+        "HTMLScriptElement" => node.IsHTMLElement("script"),
+        "HTMLStyleElement" => node.IsHTMLElement("style"),
+        "HTMLLinkElement" => node.IsHTMLElement("link"),
+        "HTMLMetaElement" => node.IsHTMLElement("meta"),
+        "HTMLIFrameElement" => node.IsHTMLElement("iframe"),
+        "HTMLTemplateElement" => node.IsHTMLElement("template"),
+        "HTMLSlotElement" => node.IsHTMLElement("slot"),
+        "HTMLHeadingElement" => ["h1", "h2", "h3", "h4", "h5", "h6"]
+            .iter()
+            .any(|name| node.IsHTMLElement(name)),
+        "HTMLDivElement" => node.IsHTMLElement("div"),
+        "HTMLLIElement" => node.IsHTMLElement("li"),
+        "HTMLAnchorElement" => node.IsHTMLElement("a"),
+        "HTMLMediaElement" => node.IsHTMLElement("video") || node.IsHTMLElement("audio"),
+        "HTMLVideoElement" => node.IsHTMLElement("video"),
+        "HTMLAudioElement" => node.IsHTMLElement("audio"),
         _ => false,
     }
 }
@@ -290,26 +456,99 @@ pub fn Dispatch(
 ) -> Option<HTMLOperation> {
     use crate::idl;
     let mut binding = HTMLElementBinding::new(document, index, receiver);
+    let b = &mut binding;
     let result = match interface {
-        "HTMLInputElement" => {
-            idl::DispatchHTMLInputElement(&mut binding, operation, member, arguments)?
+        "HTMLElement" => idl::DispatchHTMLElement(b, operation, member, arguments)?,
+        "HTMLInputElement" => idl::DispatchHTMLInputElement(b, operation, member, arguments)?,
+        "HTMLOptionElement" => idl::DispatchHTMLOptionElement(b, operation, member, arguments)?,
+        "HTMLSelectElement" => idl::DispatchHTMLSelectElement(b, operation, member, arguments)?,
+        "HTMLTextAreaElement" => {
+            idl::DispatchHTMLTextAreaElement(b, operation, member, arguments)?
         }
-        "HTMLOptionElement" => {
-            idl::DispatchHTMLOptionElement(&mut binding, operation, member, arguments)?
-        }
-        "HTMLSelectElement" => {
-            idl::DispatchHTMLSelectElement(&mut binding, operation, member, arguments)?
-        }
-        "HTMLDialogElement" => {
-            idl::DispatchHTMLDialogElement(&mut binding, operation, member, arguments)?
-        }
+        "HTMLButtonElement" => idl::DispatchHTMLButtonElement(b, operation, member, arguments)?,
+        "HTMLFormElement" => idl::DispatchHTMLFormElement(b, operation, member, arguments)?,
+        "HTMLLabelElement" => idl::DispatchHTMLLabelElement(b, operation, member, arguments)?,
+        "HTMLDialogElement" => idl::DispatchHTMLDialogElement(b, operation, member, arguments)?,
         "HTMLDetailsElement" => {
-            idl::DispatchHTMLDetailsElement(&mut binding, operation, member, arguments)?
+            idl::DispatchHTMLDetailsElement(b, operation, member, arguments)?
         }
-        "HTMLImageElement" => {
-            idl::DispatchHTMLImageElement(&mut binding, operation, member, arguments)?
+        "HTMLImageElement" => idl::DispatchHTMLImageElement(b, operation, member, arguments)?,
+        "HTMLPreElement" => idl::DispatchHTMLPreElement(b, operation, member, arguments)?,
+        "HTMLScriptElement" => idl::DispatchHTMLScriptElement(b, operation, member, arguments)?,
+        "HTMLStyleElement" => idl::DispatchHTMLStyleElement(b, operation, member, arguments)?,
+        "HTMLLinkElement" => idl::DispatchHTMLLinkElement(b, operation, member, arguments)?,
+        "HTMLMetaElement" => idl::DispatchHTMLMetaElement(b, operation, member, arguments)?,
+        "HTMLIFrameElement" => idl::DispatchHTMLIFrameElement(b, operation, member, arguments)?,
+        "HTMLTemplateElement" => {
+            idl::DispatchHTMLTemplateElement(b, operation, member, arguments)?
         }
+        "HTMLSlotElement" => idl::DispatchHTMLSlotElement(b, operation, member, arguments)?,
+        "HTMLHeadingElement" => {
+            idl::DispatchHTMLHeadingElement(b, operation, member, arguments)?
+        }
+        "HTMLDivElement" => idl::DispatchHTMLDivElement(b, operation, member, arguments)?,
+        "HTMLLIElement" => idl::DispatchHTMLLIElement(b, operation, member, arguments)?,
+        "HTMLAnchorElement" => idl::DispatchHTMLAnchorElement(b, operation, member, arguments)?,
+        "HTMLMediaElement" => idl::DispatchHTMLMediaElement(b, operation, member, arguments)?,
+        "HTMLVideoElement" => idl::DispatchHTMLVideoElement(b, operation, member, arguments)?,
         _ => return None,
     };
     binding.Finish(result)
+}
+
+/// The legacy factory functions of this area ([LegacyFactoryFunction]:
+/// `new Image(width, height)`, `new Audio(src)`), constructed in the
+/// Window's document (node `root`, wrapper id `root_id`). `None` for any
+/// other name.
+pub fn ConstructFactory(
+    function: &str,
+    document: &Document,
+    root: usize,
+    root_id: u64,
+    arguments: &[HostValue],
+) -> Option<HTMLOperation> {
+    use crate::idl;
+    let mut binding = HTMLElementBinding::new(document, root, root_id);
+    let result = match function {
+        "Image" => idl::DispatchHTMLImageElement(
+            &mut binding,
+            IDLOperation::Construct,
+            function,
+            arguments,
+        )?,
+        "Audio" => idl::DispatchHTMLAudioElement(
+            &mut binding,
+            IDLOperation::Construct,
+            function,
+            arguments,
+        )?,
+        _ => return None,
+    };
+    binding.Finish(result)
+}
+
+/// Document::CreateRawElement of an HTML `local_name` in the binding's
+/// document (the receiver is the Window's document node), with its
+/// content attributes set in order: the mutations of a legacy factory
+/// function, and the new element's wrapper.
+pub(crate) fn CreateElementWithAttributes(
+    binding: &HTMLElementBinding<'_>,
+    local_name: &str,
+    attributes: &[(&str, DOMString)],
+) -> IDLResult<HostObjectRef> {
+    let id = binding.document.NextNodeId();
+    let mut mutations = vec![DOMMutation {
+        mutation_type: DOMMutationType::kCreateElement,
+        target_node_id: binding.receiver,
+        child_node_id: id,
+        name: local_name.into(),
+        ..Default::default()
+    }];
+    mutations.extend(
+        attributes
+            .iter()
+            .map(|(name, value)| SetAttributeMutation(id, name, value)),
+    );
+    binding.Record(Pending::Mutations(mutations));
+    Ok(HostObjectRef { id })
 }

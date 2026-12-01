@@ -1,0 +1,60 @@
+/*
+ * Copyright (C) 2006, 2010 Apple Inc. All rights reserved.
+ * Copyright (C) 2006 Samuel Weinig <sam.weinig@gmail.com>
+ * Copyright (C) 2011 Google Inc. All rights reserved.
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Library General Public
+ * License as published by the Free Software Foundation; either
+ * version 2 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Library General Public License for more details.
+ *
+ * You should have received a copy of the GNU Library General Public License
+ * along with this library; see the file COPYING.LIB.  If not, write to
+ * the Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor,
+ * Boston, MA 02110-1301, USA.
+ */
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/html/html_link_element.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// Only the members Rechrom binds are kept (webapi_html build.rs); the
+// file's other members are not exposed yet.
+// webidl_codegen adaptation: the `ReflectOnly` lists on crossOrigin, as,
+// referrerPolicy and fetchPriority are dropped (their keyword sets are in the
+// implementation). The original lines:
+//   [CEReactions, Reflect, ReflectOnly=("anonymous","use-credentials"), ReflectEmpty="anonymous", ReflectInvalid="anonymous"] attribute DOMString? crossOrigin;
+//   [Reflect, ReflectOnly=("script","style","image", "track", "font", "fetch")] attribute DOMString as;
+//   [CEReactions, Reflect, ReflectOnly=("","no-referrer","origin","no-referrer-when-downgrade","origin-when-cross-origin","unsafe-url","same-origin","strict-origin","strict-origin-when-cross-origin"), ReflectMissing="", ReflectInvalid=""] attribute DOMString referrerPolicy;
+//   [CEReactions, MeasureAs=PriorityHints, Reflect, ReflectOnly=("low", "auto", "high"), ReflectMissing="auto", ReflectInvalid="auto"] attribute DOMString fetchPriority;
+
+// https://html.spec.whatwg.org/C/#the-link-element
+[
+    Exposed=Window
+] interface HTMLLinkElement : HTMLElement {
+    [HTMLConstructor] constructor();
+    [Reflect, Measure] attribute boolean disabled;
+    [Reflect, URL] attribute USVString href;
+    [CEReactions, Reflect, ReflectEmpty="anonymous", ReflectInvalid="anonymous"] attribute DOMString? crossOrigin;
+    [CEReactions, Reflect] attribute DOMString rel;
+    [CEReactions, Reflect] attribute DOMString media;
+    [CEReactions, Reflect] attribute DOMString hreflang;
+    [CEReactions, Reflect] attribute DOMString type;
+    [Reflect, ReflectInvalid=""] attribute DOMString as;
+    [CEReactions, Reflect, ReflectMissing="", ReflectInvalid=""] attribute DOMString referrerPolicy;
+    [CEReactions, MeasureAs=PriorityHints, Reflect, ReflectMissing="auto", ReflectInvalid="auto"] attribute DOMString fetchPriority;
+    [CEReactions, Reflect] attribute DOMString imageSrcset;
+    [CEReactions, Reflect] attribute DOMString imageSizes;
+
+    // obsolete members
+    // https://html.spec.whatwg.org/C/#HTMLLinkElement-partial
+    [CEReactions, Reflect] attribute DOMString charset;
+    [CEReactions, Reflect] attribute DOMString rev;
+    [CEReactions, Reflect] attribute DOMString target;
+
+    // https://w3c.github.io/webappsec-subresource-integrity/#HTMLLinkElement
+    [Reflect] attribute DOMString integrity;
+};

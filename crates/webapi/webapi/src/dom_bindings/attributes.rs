@@ -52,6 +52,16 @@ impl DOMJavaScriptBindings {
         if let Some(result) = self.ElementScrollAttribute(receiver, interface, member, None) {
             return result;
         }
+        if let Some(result) = self.HTMLHostAttribute(receiver, interface, member) {
+            return result;
+        }
+        // The generated ValidityState's flags (`validity_states`).
+        if interface == "ValidityState" {
+            let member = member.clone();
+            return self
+                .DispatchValidityState(receiver, IDLOperation::Get, &member, &[])
+                .unwrap_or_else(|| Self::type_error("Illegal invocation"));
+        }
         // Attributes of the generated CSS interfaces (`css_wrappers`), then
         // of the generated events-area interfaces.
         let result = match self.DispatchCSS(receiver, IDLOperation::Get, member, &[]) {
@@ -95,6 +105,18 @@ impl DOMJavaScriptBindings {
         }
         if interface == "DOMTokenList" {
             return self.IsTokenList(receiver);
+        }
+        if interface == "ValidityState" {
+            return self.IsValidityState(receiver);
+        }
+        // NodeList / HTMLCollection / HTMLOptionsCollection (generated, host
+        // members): a live collection of the facade's table.
+        if matches!(interface, "NodeList" | "HTMLCollection" | "HTMLOptionsCollection") {
+            return self.collections.borrow().get(&receiver).is_some_and(|collection| {
+                let name = CollectionInterfaceName(&collection.kind);
+                name == interface
+                    || (interface == "HTMLCollection" && name == "HTMLOptionsCollection")
+            });
         }
         // TreeWalker, NodeIterator, MutationObserver, MutationRecord,
         // XMLSerializer, DOMImplementation, StaticRange and Selection
@@ -185,6 +207,48 @@ impl DOMJavaScriptBindings {
                 matches!(node.Name(), "pre" | "listing" | "xmp") && node.IsHTMLElement(node.Name())
             }
             _ => false,
+        }
+    }
+
+    /// The host attributes of the generated HTML interfaces (webapi_html
+    /// build.rs `host` lists) that the facade answers: HTMLElement's CSSOM
+    /// View offsets (the Layout metric door), the listed elements'
+    /// ValidityState, HTMLFormElement's elements / length (the
+    /// form-controls collection), HTMLIFrameElement.sandbox (the element's
+    /// DOMTokenList over `sandbox`).
+    fn HTMLHostAttribute(
+        &mut self,
+        receiver: HostObjectId,
+        interface: &str,
+        member: &str,
+    ) -> Option<HostResult> {
+        match (interface, member) {
+            // html_element.cc offsetTopForBinding ... offsetHeightForBinding.
+            ("HTMLElement", "offsetTop" | "offsetLeft" | "offsetWidth" | "offsetHeight") => {
+                self.CallDOMService(receiver, "metric", &[HostValue::String(member.into())])
+            }
+            (
+                "HTMLInputElement" | "HTMLSelectElement" | "HTMLTextAreaElement"
+                | "HTMLButtonElement",
+                "validity",
+            ) => Some(self.ValidityStateFor(receiver)),
+            // HTMLFormElement::elements ([SameObject]
+            // HTMLFormControlsCollection) and length (its length).
+            ("HTMLFormElement", "elements") => Some(Self::value(HostValue::Object(
+                self.collection(receiver, "formControls", ""),
+            ))),
+            ("HTMLFormElement", "length") => {
+                let collection = self.collection(receiver, "formControls", "");
+                let length = {
+                    let collections = self.collections.borrow();
+                    collections
+                        .get(&collection.id)
+                        .map_or(0, |collection| self.collection_nodes(collection).len())
+                };
+                Some(Self::value(HostValue::Number(length as f64)))
+            }
+            ("HTMLIFrameElement", "sandbox") => Some(self.TokenListFor(receiver, "sandbox")),
+            _ => None,
         }
     }
 

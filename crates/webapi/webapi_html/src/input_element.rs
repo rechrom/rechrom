@@ -14,6 +14,36 @@ use webapi_bindings::idl::{DOMString, HostObjectRef, IDLException, IDLResult};
 
 use crate::bindings::{reflect_boolean, reflect_string, HTMLElementBinding, Pending};
 use crate::idl::HTMLInputElementImpl;
+use crate::text_control_selection::{SelectionField, SelectionRequest};
+
+// InputType::FormControlTypeAsString (core/html/forms/*_input_type.cc,
+// mojom FormControlType) of the DOM owner's input type.
+fn FormControlType(input_type: Option<DOMInputType>) -> &'static str {
+    match input_type.unwrap_or(DOMInputType::kText) {
+        DOMInputType::kButton => "button",
+        DOMInputType::kColor => "color",
+        DOMInputType::kFile => "file",
+        DOMInputType::kHidden => "hidden",
+        DOMInputType::kImage => "image",
+        DOMInputType::kNumber => "number",
+        DOMInputType::kRange => "range",
+        DOMInputType::kReset => "reset",
+        DOMInputType::kSubmit => "submit",
+        DOMInputType::kRadio => "radio",
+        DOMInputType::kCheckbox => "checkbox",
+        DOMInputType::kDate => "date",
+        DOMInputType::kDateTimeLocal => "datetime-local",
+        DOMInputType::kMonth => "month",
+        DOMInputType::kTime => "time",
+        DOMInputType::kWeek => "week",
+        DOMInputType::kEmail => "email",
+        DOMInputType::kPassword => "password",
+        DOMInputType::kSearch => "search",
+        DOMInputType::kTelephone => "tel",
+        DOMInputType::kURL => "url",
+        DOMInputType::kText => "text",
+    }
+}
 
 #[allow(unused_variables)]
 impl HTMLInputElementImpl for HTMLElementBinding<'_> {
@@ -94,6 +124,85 @@ impl HTMLInputElementImpl for HTMLElementBinding<'_> {
             value: value.ToText(),
             utf16_value: value.Units(),
             ..Default::default()
+        })
+    }
+
+    // HTMLInputElement::type (html_input_element.cc): the input type's
+    // FormControlType; setType sets the content attribute.
+    fn r#type(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::Text(
+            FormControlType(self.document.InputType(self.index)).into(),
+        ))
+    }
+    fn setType(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetAttribute("type", value)
+    }
+
+    // HTMLFormControlElement's form submission attributes
+    // (`form_controls`).
+    fn formAction(&self) -> IDLResult<DOMString> {
+        self.FormAction()
+    }
+    fn setFormAction(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetAttribute("formaction", value)
+    }
+    fn formEnctype(&self) -> IDLResult<DOMString> {
+        self.FormEnctype()
+    }
+    fn setFormEnctype(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetAttribute("formenctype", value)
+    }
+    fn formMethod(&self) -> IDLResult<DOMString> {
+        self.FormMethod()
+    }
+    fn setFormMethod(&mut self, value: DOMString) -> IDLResult<()> {
+        self.SetAttribute("formmethod", value)
+    }
+
+    // cpp: html_input_element.cc:725-787 the selection members: null for a
+    // type without the selection API, an InvalidStateError from its
+    // setters (`text_control_selection`, through Interaction's selection
+    // owner).
+    fn select(&mut self) -> IDLResult<()> {
+        self.DeferSelection(SelectionRequest::Select)
+    }
+    fn selectionStartForBinding(&self) -> IDLResult<Option<u32>> {
+        self.DeferSelection(SelectionRequest::Get {
+            field: SelectionField::Start,
+            nullable: true,
+        })
+    }
+    fn setSelectionStartForBinding(&mut self, value: Option<u32>) -> IDLResult<()> {
+        self.DeferSelection(SelectionRequest::SetStart(value.unwrap_or(0)))
+    }
+    fn selectionEndForBinding(&self) -> IDLResult<Option<u32>> {
+        self.DeferSelection(SelectionRequest::Get {
+            field: SelectionField::End,
+            nullable: true,
+        })
+    }
+    fn setSelectionEndForBinding(&mut self, value: Option<u32>) -> IDLResult<()> {
+        self.DeferSelection(SelectionRequest::SetEnd(value.unwrap_or(0)))
+    }
+    fn selectionDirectionForBinding(&self) -> IDLResult<Option<DOMString>> {
+        self.DeferSelection(SelectionRequest::Get {
+            field: SelectionField::Direction,
+            nullable: true,
+        })
+    }
+    fn setSelectionDirectionForBinding(&mut self, value: Option<DOMString>) -> IDLResult<()> {
+        self.DeferSelection(SelectionRequest::SetDirection(value.unwrap_or_default()))
+    }
+    fn setSelectionRangeForBinding(
+        &mut self,
+        start: u32,
+        end: u32,
+        direction: Option<DOMString>,
+    ) -> IDLResult<()> {
+        self.DeferSelection(SelectionRequest::SetRange {
+            start,
+            end,
+            direction,
         })
     }
 

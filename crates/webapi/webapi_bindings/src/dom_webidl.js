@@ -48,10 +48,9 @@ Object.defineProperties(MouseEvent.prototype, {
 });
 /*@webidl-generated:dom@*/
 /*@webidl-generated:css@*/
-class HTMLElement extends Element {
-  constructor() { return constructHTMLElement(new.target, HTMLElement, ''); }
-}
-// The generated HTMLElement subclasses of the html area.
+// The html area's generated interfaces: HTMLElement (with its
+// GlobalEventHandlers attributes) and its subclasses, ValidityState, the
+// Image() / Audio() legacy factory functions.
 /*@webidl-generated:html@*/
 // The Window-owned platform objects' interfaces (webapi_window), GPU
 // (webapi_webgpu, Navigator.gpu) and the fetch area's (webapi_fetch).
@@ -62,41 +61,7 @@ class HTMLElement extends Element {
 // input and init (global_fetch.cc:79-85); the facade starts the load of
 // that Request (`__fetchStart`) and returns its promise.
 wrap('__fetchRequest',function(input,init){return invoke(globalThis,'__fetchStart',new Request(input,init));});
-class SVGElement extends Element {}
-class SVGGeometryElement extends SVGElement {}
-class SVGPathElement extends SVGGeometryElement {}
-class MathMLElement extends Element {}
-class HTMLTextAreaElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLTextAreaElement, 'textarea'); }}
-class HTMLButtonElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLButtonElement, 'button'); }}
-class HTMLFormElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLFormElement, 'form'); }}
-class HTMLLabelElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLLabelElement, 'label'); }}
-class HTMLPreElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLPreElement, 'pre'); }}
-class HTMLScriptElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLScriptElement, 'script'); }}
-class HTMLStyleElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLStyleElement, 'style'); }}
-class HTMLLinkElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLLinkElement, 'link'); }}
-class HTMLMetaElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLMetaElement, 'meta'); }}
-class HTMLIFrameElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLIFrameElement, 'iframe'); }
-  get contentWindow() { return invoke(this, '__frameContentWindow'); }
-  get contentDocument() { return invoke(this, '__frameContentDocument'); }
-}
-for (const member of ['contentWindow', 'contentDocument']) {
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, member);
-  Object.defineProperty(HTMLIFrameElement.prototype, member, {...descriptor, enumerable:true});
-}
 /*@webidl-generated:canvas@*/
-// WebGLObject (webgl_object.idl is not copied): the WebGL object interfaces
-// extend it, but Rechrom gives it no interface object yet.
-class WebGLObject { constructor() { throw new TypeError('Illegal constructor'); } }
 /*@webidl-generated:webgl@*/
 // Not bound by the generated WebGL interfaces: getParameter (its VIEWPORT /
 // SCISSOR_BOX and ALIASED_*_RANGE results are Int32Array / Float32Array,
@@ -122,76 +87,25 @@ Object.defineProperty(WebGL2RenderingContext.prototype, 'drawBuffers', {configur
   requireInterface(this, 'WebGL2RenderingContext');
   invoke(this,'drawBuffers',Number(buffers[0]));
 }});
-class HTMLTemplateElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLTemplateElement, 'template'); }}
-// Blink HTMLSlotElement IDL: identity and assignment remain native DOM state.
-class HTMLSlotElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLSlotElement, 'slot'); }
-  get name() { return invoke(this, '__slotName'); }
-  set name(value) {
-    invoke(this, '__slotBrand');
-    if (typeof value === 'symbol') throw new TypeError('Cannot convert a Symbol to DOMString');
-    invoke(this, '__setSlotName', String(value));
-  }
-  assignedNodes(options = {}) {
-    invoke(this, '__slotBrand');
-    return Array.from(invoke(this, 'assignedNodes', slotFlattenOption(options)));
-  }
-  assignedElements(options = {}) {
-    invoke(this, '__slotBrand');
-    return Array.from(invoke(this, 'assignedElements', slotFlattenOption(options)));
-  }
-  assign(...nodes) { invoke(this, 'assign', ...nodes); }
-}
-for (const member of ['name', 'assignedNodes', 'assignedElements', 'assign']) {
-  const descriptor = Object.getOwnPropertyDescriptor(HTMLSlotElement.prototype, member);
-  Object.defineProperty(HTMLSlotElement.prototype, member, {...descriptor, enumerable:true});
-}
-function slotFlattenOption(options) {
-  if (options == null) return false;
-  if (typeof options !== 'object' && typeof options !== 'function')
-    throw new TypeError('AssignedNodesOptions must be a dictionary');
-  return !!options.flatten;
-}
-class HTMLHeadingElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLHeadingElement, 'h1'); }}
-// cpp: third_party/blink/renderer/core/html/html_div_element.idl
-class HTMLDivElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLDivElement, 'div'); }}
-// cpp: third_party/blink/renderer/core/html/html_li_element.{idl,cc}
-class HTMLLIElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLLIElement, 'li'); }}
-class HTMLAnchorElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLAnchorElement, 'a'); }
-  get href() { const value=this.getAttribute('href'); if(value===null)return ''; try{return new URL(value,document.URL).href;}catch{return value;} }
-  set href(value) { this.setAttribute('href',String(value)); }
-  get protocol() { try{return new URL(this.href).protocol;}catch{return ':';} }
-  get host() { try{return new URL(this.href).host;}catch{return '';} }
-  get hostname() { try{return new URL(this.href).hostname;}catch{return '';} }
-  get port() { try{return new URL(this.href).port;}catch{return '';} }
-  get pathname() { try{return new URL(this.href).pathname;}catch{return '';} }
-  get search() { try{return new URL(this.href).search;}catch{return '';} }
-  get hash() { try{return new URL(this.href).hash;}catch{return '';} }
-  get origin() { try{return new URL(this.href).origin;}catch{return '';} }
-}
-class HTMLMediaElement extends HTMLElement {
-  constructor() { return constructHTMLElement(new.target, HTMLMediaElement, 'media'); }
-  // No media decoder is supplied by this host yet. Unsupported formats must
-  // report the empty string so the site's own fallback can run.
-  canPlayType(type) { String(type); return ''; }
-  load() {}
-  pause() { this._paused=true; }
-  play() { this._paused=false; return Promise.resolve(); }
-  get paused() { return this._paused!==false; }
-  get ended() { return false; }
-  get readyState() { return 0; }
-  get networkState() { return 0; }
-  get duration() { return NaN; }
-}
-class HTMLVideoElement extends HTMLMediaElement {
-  constructor() { return constructHTMLElement(new.target, HTMLVideoElement, 'video'); }}
-class HTMLAudioElement extends HTMLMediaElement {
-  constructor() { return constructHTMLElement(new.target, HTMLAudioElement, 'audio'); }}
+// HTMLMediaElement is generated (webapi_html media_element); Rechrom has no
+// media pipeline, and play / pause / paused stay script: play() resolves and
+// clears the paused flag, pause() sets it.
+const mediaPaused = new WeakMap();
+Object.defineProperties(HTMLMediaElement.prototype, {
+  paused: {configurable:true, enumerable:true, get() {
+    requireInterface(this, 'HTMLMediaElement');
+    return mediaPaused.get(this) !== false;
+  }},
+  play: {configurable:true, enumerable:true, writable:true, value: function play() {
+    try { requireInterface(this, 'HTMLMediaElement'); } catch (error) { return Promise.reject(error); }
+    mediaPaused.set(this, false);
+    return Promise.resolve();
+  }},
+  pause: {configurable:true, enumerable:true, writable:true, value: function pause() {
+    requireInterface(this, 'HTMLMediaElement');
+    mediaPaused.set(this, true);
+  }},
+});
 Document.prototype.createEvent = function(type) {
   String(type);
   const event = invoke(globalThis, '__eventCreate', 'Uninitialized', '');
@@ -273,9 +187,7 @@ class ElementInternals {
   get validationMessage() {const target=internalsTarget(this);internalsInvoke(target,'__internalsBrand');return invoke(target,'__controlValidity','validationMessage');}
   get validity() {
     const target=internalsTarget(this);internalsInvoke(target,'__internalsBrand');
-    let validity=controlValidities.get(target);
-    if(!validity){validity=Object.create(ValidityState.prototype);validityControls.set(validity,target);controlValidities.set(target,validity);}
-    return validity;
+    return invoke(target,'__validityState');
   }
   get states() {
     internalsTarget(this);
@@ -316,17 +228,7 @@ class CustomStateSet {
 }
 Object.defineProperty(CustomStateSet.prototype,Symbol.toStringTag,{value:'CustomStateSet',configurable:true});
 Object.defineProperty(globalThis,'CustomStateSet',{value:CustomStateSet,writable:true,configurable:true});
-class NodeList { constructor() { throw new TypeError('Illegal constructor'); } }
-class HTMLCollection { constructor() { throw new TypeError('Illegal constructor'); } }
-class HTMLOptionsCollection extends HTMLCollection {}
-for (const [name, cls] of Object.entries({HTMLElement, SVGElement,
-    SVGGeometryElement, SVGPathElement, MathMLElement,
-    HTMLTextAreaElement, HTMLButtonElement, HTMLFormElement,
-    HTMLLabelElement, HTMLPreElement,
-    HTMLScriptElement, HTMLStyleElement, HTMLLinkElement,
-    HTMLMetaElement, HTMLIFrameElement, HTMLTemplateElement, HTMLSlotElement,
-    HTMLHeadingElement, HTMLDivElement, HTMLLIElement, HTMLAnchorElement, HTMLMediaElement, HTMLVideoElement, HTMLAudioElement,
-    ShadowRoot, ElementInternals, NodeList, HTMLCollection, HTMLOptionsCollection})) {
+for (const [name, cls] of Object.entries({ShadowRoot, ElementInternals})) {
   Object.defineProperty(globalThis, name, {value:cls, writable:true, configurable:true});
   Object.defineProperty(cls.prototype, Symbol.toStringTag, {value:name, configurable:true});
   install(name, cls.prototype);
@@ -670,66 +572,19 @@ Object.defineProperty(ProcessingInstruction.prototype, 'sheet', {configurable:tr
 nativeAttribute(ShadowRoot, 'innerHTML', nullToEmptyString, {reactions:true});
 for (const member of ['activeElement','fullscreenEnabled','fullscreen','fullscreenElement'])
   nativeAttribute(Document, member);
-nativeAttribute(HTMLTemplateElement, 'content');
-nativeAttribute(HTMLTextAreaElement, 'value', nullToEmptyString, {reactions:true});
-function textControlUnsignedLong(value) {
-  let number = Number(value);
-  if (!Number.isFinite(number) || number === 0) return 0;
-  number = Math.trunc(number);
-  number %= 4294967296;
-  return number < 0 ? number + 4294967296 : number;
-}
-function textControlSnapshot(control, interfaceName) {
-  requireInterface(control, interfaceName);
-  return invoke(control, '__textControlSelectionSnapshot');
-}
-for (const cls of [HTMLInputElement, HTMLTextAreaElement]) {
-  Object.defineProperties(cls.prototype, {
-    selectionStart: {configurable:true, enumerable:true,
-      get() { return textControlSnapshot(this, cls.name)?.start ?? null; },
-      set(value) {
-        const snapshot = textControlSnapshot(this, cls.name);
-        const start = textControlUnsignedLong(value);
-        invoke(this, '__textControlSetSelectionRange', start,
-               Math.max(start, snapshot?.end ?? 0), snapshot?.direction ?? 'none');
-      }},
-    selectionEnd: {configurable:true, enumerable:true,
-      get() { return textControlSnapshot(this, cls.name)?.end ?? null; },
-      set(value) {
-        const snapshot = textControlSnapshot(this, cls.name);
-        const end = textControlUnsignedLong(value);
-        invoke(this, '__textControlSetSelectionRange', Math.min(end, snapshot?.start ?? 0),
-               end, snapshot?.direction ?? 'none');
-      }},
-    selectionDirection: {configurable:true, enumerable:true,
-      get() { return textControlSnapshot(this, cls.name)?.direction ?? null; },
-      set(value) {
-        const snapshot = textControlSnapshot(this, cls.name);
-        const direction = value == null ? 'none' : attributeDOMString(value);
-        invoke(this, '__textControlSetSelectionRange', snapshot?.start ?? 0,
-               snapshot?.end ?? 0, direction);
-      }}
+// Fullscreen's change and error events (fullscreen.cc:522-542 FireEvent:
+// bubbles and composed, at the element when it is connected, else at its
+// document), fired by the facade's Window task before it settles
+// requestFullscreen / exitFullscreen's promise.
+{
+  const dispatch = EventTarget.prototype.dispatchEvent, FullscreenEvent = Event;
+  const connected = Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected').get;
+  const ownerDocument = Object.getOwnPropertyDescriptor(Node.prototype, 'ownerDocument').get;
+  wrap('__fireFullscreenEvent', function(element, type) {
+    const target = Reflect.apply(connected, element, []) ? element : Reflect.apply(ownerDocument, element, []);
+    Reflect.apply(dispatch, target, [new FullscreenEvent(type, {bubbles: true, composed: true})]);
   });
-  cls.prototype.setSelectionRange = function(start, end, direction = null) {
-    requireInterface(this, cls.name);
-    if (arguments.length < 2)
-      throw new attributeTypeError('setSelectionRange requires 2 arguments');
-    invoke(this, '__textControlSetSelectionRange', textControlUnsignedLong(start),
-           textControlUnsignedLong(end),
-           direction == null ? 'none' : attributeDOMString(direction));
-  };
-  cls.prototype.select = function() {
-    requireInterface(this, cls.name);
-    invoke(this, '__textControlSetSelectionRange', 0, 4294967295, 'none');
-  };
 }
-for (const cls of [HTMLElement, SVGElement, MathMLElement, Document])
-  for (const member of ['onload','onerror','onabort','oninput','onchange','onclick','onkeydown','onkeyup',
-                        'onkeypress','onfocus','onblur','onsubmit','onreset','onmousedown','onmouseup','onmousemove'])
-    nativeAttribute(cls, member, value => value);
-for (const cls of [Element, Document])
-  for (const member of ['onfullscreenchange','onfullscreenerror']) nativeAttribute(cls, member, value => value);
-SVGGeometryElement.prototype.getTotalLength=function(){return invoke(this,'getTotalLength');};
 globalThis.__domUpgradeCustomElement=function(element,constructor){
   customElementConstructionStack.push({element, constructor});
   try {
@@ -740,90 +595,12 @@ globalThis.__domUpgradeCustomElement=function(element,constructor){
 };
 const elementInternals=new WeakMap();
 function popupMethodResult(result){if(result&&result.exceptionName)throw new DOMException(result.message,result.exceptionName);}
-HTMLElement.prototype.showPopover=function(options={}){const source=options?.source??null;if(source!==null&&!hasInterface(source,'Element'))throw new TypeError('source requires an Element');popupMethodResult(invoke(this,'showPopover',source));};
-HTMLElement.prototype.hidePopover=function(){popupMethodResult(invoke(this,'hidePopover'));};
-Element.prototype.requestFullscreen=function(options={}) {
-  if(options!==null && typeof options!=='object')throw new TypeError('FullscreenOptions must be an object');
-  try {
-    invoke(this,'requestFullscreen');
-    this.ownerDocument.dispatchEvent(new Event('fullscreenchange'));
-    return Promise.resolve();
-  } catch(error) {
-    this.ownerDocument.dispatchEvent(new Event('fullscreenerror'));
-    return Promise.reject(error);
-  }
-};
-Document.prototype.exitFullscreen=function() {
-  try {
-    invoke(this,'exitFullscreen');
-    this.dispatchEvent(new Event('fullscreenchange'));
-    return Promise.resolve();
-  } catch(error) {
-    this.dispatchEvent(new Event('fullscreenerror'));
-    return Promise.reject(error);
-  }
-};
 HTMLElement.prototype.attachInternals=function() {
   requireInterface(this,'HTMLElement');internalsInvoke(this,'__internalsAttach');
   const internals=Object.create(ElementInternals.prototype);
   internalsTargets.set(internals,this);
   elementInternals.set(this,internals); return internals;
 };
-function Image(width,height) {
-  const image=document.createElement('img');
-  if(width!==undefined)image.width=Number(width);
-  if(height!==undefined)image.height=Number(height);
-  return image;
-}
-Image.prototype=HTMLImageElement.prototype;
-Object.defineProperty(Image.prototype,'constructor',{value:Image,writable:true,configurable:true});
-globalThis.Image=Image;
-HTMLElement.prototype.focus = function() { invoke(this, 'focus'); };
-HTMLElement.prototype.blur = function() { invoke(this, 'blur'); };
-const validityControls = new WeakMap(), controlValidities = new WeakMap();
-class ValidityState {
-  constructor() { throw new TypeError('Illegal constructor'); }
-}
-for (const property of ['valueMissing','typeMismatch','patternMismatch','tooLong','tooShort','rangeUnderflow','rangeOverflow','stepMismatch','badInput','customError','valid'])
-  Object.defineProperty(ValidityState.prototype,property,{enumerable:true,configurable:true,get(){
-    const control=validityControls.get(this);
-    if(!control)throw new TypeError('Illegal invocation');
-    return invoke(control,'__controlValidity',property);
-  }});
-Object.defineProperty(ValidityState.prototype,Symbol.toStringTag,{value:'ValidityState',configurable:true});
-Object.defineProperty(globalThis,'ValidityState',{value:ValidityState,writable:true,configurable:true});
-for (const [prototype, expected] of [[HTMLInputElement.prototype,'input'], [HTMLTextAreaElement.prototype,'textarea'],
-                         [HTMLButtonElement.prototype,'button'], [HTMLSelectElement.prototype,'select']]) {
-  Object.defineProperty(prototype,'validity',{enumerable:true,configurable:true,get(){
-    invoke(this,'__validityBrand',expected);
-    let validity=controlValidities.get(this);
-    if(!validity){validity=Object.create(ValidityState.prototype);validityControls.set(validity,this);controlValidities.set(this,validity);}
-    return validity;
-  }});
-  // HTMLInputElement / HTMLSelectElement bind the rest (generated).
-  if (expected === 'input' || expected === 'select') continue;
-  for(const property of ['willValidate','validationMessage'])
-    Object.defineProperty(prototype,property,{enumerable:true,configurable:true,get(){invoke(this,'__validityBrand',expected);return invoke(this,'__controlValidity',property);}});
-  prototype.checkValidity=function(){invoke(this,'__validityBrand',expected);return invoke(this,'checkValidity');};
-  prototype.reportValidity=function(){invoke(this,'__validityBrand',expected);return invoke(this,'reportValidity');};
-  prototype.setCustomValidity=function(message){
-    invoke(this,'__validityBrand',expected);
-    if(arguments.length===0)throw new attributeTypeError('1 argument required');
-    if(typeof message==='symbol')throw new attributeTypeError('Cannot convert a Symbol value to a string');
-    invoke(this,'setCustomValidity',attributeString(message));
-  };
-}
-for (const prototype of [HTMLTextAreaElement.prototype, HTMLButtonElement.prototype])
-  Object.defineProperty(prototype,'form',{get(){const owner=this.getAttribute('form');return owner!==null?(this.ownerDocument.getElementById(owner) instanceof HTMLFormElement?this.ownerDocument.getElementById(owner):null):this.closest('form');}});
-Object.defineProperty(HTMLFormElement.prototype,'elements',{get(){return invoke(this,'__formElements');}});
-HTMLFormElement.prototype.checkValidity=function(){invoke(this,'__validityBrand','form');return invoke(this,'checkValidity');};
-HTMLFormElement.prototype.reportValidity=function(){invoke(this,'__validityBrand','form');return invoke(this,'reportValidity');};
-HTMLFormElement.prototype.requestSubmit=function(submitter=null){
-  if(submitter!==null && !((submitter instanceof HTMLButtonElement && !['button','reset'].includes((submitter.getAttribute('type')||'').toLowerCase())) || (submitter instanceof HTMLInputElement && ['submit','image'].includes((submitter.getAttribute('type')||'').toLowerCase()))))throw new TypeError('Submitter must be a submit button');
-  if(submitter!==null && submitter.form!==this)throw new DOMException('Submitter does not belong to this form','NotFoundError');
-  invoke(this,'requestSubmit',submitter);
-};
-HTMLFormElement.prototype.submit=function(){invoke(this,'submit');};
 // The Trusted Types interfaces are generated (webapi_fetch, `fetch` marker).
 // execCommand's union conversion keeps this DOMString helper.
 function trustedTypesString(value) {
@@ -1103,31 +880,6 @@ Object.defineProperty(Element.prototype, 'style', {get: inlineStyleGetter,
     if (style === null || (typeof style !== 'object' && typeof style !== 'function')) throw new TypeError('Illegal invocation');
     Reflect.set(style, 'cssText', value);
   }});
-for (const property of ['name','type','src','href','rel','as','title','alt','nonce','dir','lang','action','method','target','enctype','placeholder','autocomplete'])
-  Object.defineProperty(HTMLElement.prototype, property, {get() { return this.getAttribute(property) || ''; }, set(value) { this.setAttribute(property, String(value)); }});
-for (const [property,attribute] of [['acceptCharset','accept-charset']])
-  Object.defineProperty(HTMLFormElement.prototype,property,{get(){return this.getAttribute(attribute)||'';},set(value){this.setAttribute(attribute,String(value));}});
-Object.defineProperty(HTMLFormElement.prototype,'action',{get(){
-  const document=this.ownerDocument, raw=this.getAttribute('action');
-  if(!raw)return document.URL;
-  const base=document.querySelector('base[href]')?.getAttribute('href');
-  try{return new URL(raw,base?new URL(base,document.URL).href:document.URL).href;}catch{return raw;}
-},set(value){this.setAttribute('action',String(value));}});
-for (const [property,allowed,fallback] of [['method',['get','post','dialog'],'get'],['enctype',['application/x-www-form-urlencoded','multipart/form-data','text/plain'],'application/x-www-form-urlencoded']])
-  Object.defineProperty(HTMLFormElement.prototype,property,{get(){const value=(this.getAttribute(property)||'').toLowerCase();return allowed.includes(value)?value:fallback;},set(value){this.setAttribute(property,String(value));}});
-for (const prototype of [HTMLInputElement.prototype,HTMLButtonElement.prototype])
-  for (const [property,attribute] of [['formAction','formaction'],['formMethod','formmethod'],['formTarget','formtarget'],['formEnctype','formenctype']])
-    if (prototype !== HTMLInputElement.prototype || property !== 'formTarget') Object.defineProperty(prototype,property,{get(){return this.getAttribute(attribute)||'';},set(value){this.setAttribute(attribute,String(value));}});
-for (const [prototype,property,attribute] of [[HTMLFormElement.prototype,'noValidate','novalidate'],[HTMLButtonElement.prototype,'formNoValidate','formnovalidate']])
-  Object.defineProperty(prototype,property,{get(){return this.hasAttribute(attribute);},set(value){if(value)this.setAttribute(attribute,'');else this.removeAttribute(attribute);}});
-for (const property of ['hidden','disabled','multiple','required','autofocus'])
-  Object.defineProperty(HTMLElement.prototype, property, {get() { return this.hasAttribute(property); }, set(value) { if (value) this.setAttribute(property, ''); else this.removeAttribute(property); }});
-// HTMLIFrameElement.sandbox (html_iframe_element.idl is not bound): the
-// element's native DOMTokenList over `sandbox` ([PutForwards=value]).
-Object.defineProperty(HTMLIFrameElement.prototype, 'sandbox', {configurable:true, enumerable:true,
-  get() { return invoke(this, '__domTokenListSandbox'); },
-  set(value) { Reflect.set(invoke(this, '__domTokenListSandbox'), 'value', value); }
-});
 // Window::getComputedStyle (local_dom_window.cc): the element's
 // CSSComputedStyleDeclaration, a native wrapper with the named-property
 // interceptor.
@@ -1142,8 +894,6 @@ globalThis.getComputedStyle = function getComputedStyle(element, pseudoElement) 
   }
   return declaration;
 };
-for (const property of ['offsetWidth','offsetHeight','offsetLeft','offsetTop'])
-  Object.defineProperty(HTMLElement.prototype,property,{get(){return invoke(this,'metric',property);}});
 wrap('addEventListener', EventTarget.prototype.addEventListener);
 wrap('removeEventListener', EventTarget.prototype.removeEventListener);
 wrap('dispatchEvent', EventTarget.prototype.dispatchEvent);
@@ -1151,55 +901,5 @@ for (const name of ['addEventListener','removeEventListener','dispatchEvent']) {
   const method = EventTarget.prototype[name];
   wrap('__window_' + name,(...args)=>method.call(globalThis,...args));
 }
-// DOM-only browser semantic repair, before NodeList.prototype.forEach.
-// It intentionally replaces the previous per-get host method identity with
-// standard per-interface prototype identity, separate from cache performance.
-const collectionString = String, collectionTypeError = TypeError;
-function collectionReceiver(receiver, expected) {
-  const brand = invoke(receiver, '__domCollectionBrand');
-  if (brand !== expected && !(expected === 'HTMLCollection' && brand === 'HTMLOptionsCollection'))
-    throw new collectionTypeError('Illegal invocation');
-}
-function collectionArgumentCount(count, method, expected) {
-  if (!count) throw new collectionTypeError("Failed to execute '" + method + "' on '" + expected + "': 1 argument required");
-}
-function collectionDOMString(value) {
-  if (typeof value === 'symbol') throw new collectionTypeError('Cannot convert a Symbol value to a string');
-  return collectionString(value);
-}
-const nodeListMethods = {
-  item(index) {
-    collectionReceiver(this, 'NodeList');
-    collectionArgumentCount(arguments.length, 'item', 'NodeList');
-    // Unary + is ToNumber, including throwing for BigInt and Symbol. >>>0
-    // performs unsigned-long truncation/modulo after that single coercion.
-    return invoke(this, 'item', (+index) >>> 0);
-  }
-};
-const htmlCollectionMethods = {
-  item(index) {
-    collectionReceiver(this, 'HTMLCollection');
-    collectionArgumentCount(arguments.length, 'item', 'HTMLCollection');
-    return invoke(this, 'item', (+index) >>> 0);
-  },
-  namedItem(name) {
-    collectionReceiver(this, 'HTMLCollection');
-    collectionArgumentCount(arguments.length, 'namedItem', 'HTMLCollection');
-    return invoke(this, 'namedItem', collectionDOMString(name));
-  }
-};
-Object.defineProperty(NodeList.prototype, 'item', {value:nodeListMethods.item, writable:true, configurable:true, enumerable:true});
-Object.defineProperty(HTMLCollection.prototype, 'item', {value:htmlCollectionMethods.item, writable:true, configurable:true, enumerable:true});
-Object.defineProperty(HTMLCollection.prototype, 'namedItem', {value:htmlCollectionMethods.namedItem, writable:true, configurable:true, enumerable:true});
-// Mark completed DOM-only installation. Actual reads use the original Reflect
-// path so standard own/prototype replacement and getter exceptions still work.
-wrap('__NodeList_item', nodeListMethods.item);
-wrap('__HTMLCollection_item', htmlCollectionMethods.item);
-wrap('__HTMLCollection_namedItem', htmlCollectionMethods.namedItem);
-
-NodeList.prototype.forEach = Array.prototype.forEach;
-NodeList.prototype.entries = Array.prototype.entries;
-NodeList.prototype.keys = Array.prototype.keys;
-NodeList.prototype.values = Array.prototype.values;
 })()
 const fontFaceSetDocuments = new WeakMap(), fontFaceSetReady = new WeakMap();

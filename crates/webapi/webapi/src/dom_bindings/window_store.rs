@@ -226,6 +226,7 @@ impl WindowWrapperStore {
                 | "DOMRect"
                 | "DOMRectList"
                 | "DOMTokenList"
+                | "ValidityState"
                 | "TreeWalker"
                 | "NodeIterator"
                 | "MutationObserver"

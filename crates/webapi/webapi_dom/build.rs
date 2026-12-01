@@ -49,6 +49,10 @@ fn main() {
                 // viewport's scroll for the scrolling element) with the
                 // realm runtime's promise.
                 "scroll", "scrollTo", "scrollBy",
+                // element_fullscreen.idl (Promise<undefined>): the facade
+                // runs the DOM owner's fullscreen stack and settles the
+                // promise with the change event in a Window task.
+                "requestFullscreen",
             ],
         },
         // `dom_token_list`: a wrapper of the Window's store over the
@@ -135,7 +139,55 @@ fn main() {
                 "queryCommandValue",
                 // DocumentOrShadowRoot::getSelection: the document's Selection.
                 "getSelection",
+                // document_fullscreen.idl (Promise<undefined>; see
+                // Element.requestFullscreen).
+                "exitFullscreen",
             ],
+        },
+        // NodeList and HTMLCollection (node_list.idl, html_collection.idl):
+        // host members answered by the facade's live collection table
+        // (length and the indexed and named getters); NodeList's value
+        // iterator and HTMLCollection's @@iterator are %Array.prototype%'s.
+        Binding {
+            interface: "NodeList",
+            native: &[],
+            host: &["item", "length", "iterable"],
+        },
+        Binding {
+            interface: "HTMLCollection",
+            native: &[],
+            host: &["length", "item", "namedItem"],
+        },
+        // core/svg and core/mathml element interfaces: the
+        // GlobalEventHandlers / DocumentAndElementEventHandlers attributes
+        // (generated EventHandler attributes) and HTMLOrSVGOrMathMLElement's
+        // focus / blur (host: the Page's focus door).
+        Binding {
+            interface: "SVGElement",
+            native: &[],
+            host: &["focus", "blur"],
+        },
+        Binding {
+            interface: "SVGGraphicsElement",
+            native: &[],
+            host: &[],
+        },
+        // getTotalLength: the facade's path length over the paint_skia
+        // value root, which an area may not name.
+        Binding {
+            interface: "SVGGeometryElement",
+            native: &[],
+            host: &["getTotalLength"],
+        },
+        Binding {
+            interface: "SVGPathElement",
+            native: &[],
+            host: &[],
+        },
+        Binding {
+            interface: "MathMLElement",
+            native: &[],
+            host: &["focus", "blur"],
         },
         Binding {
             interface: "AbstractRange",

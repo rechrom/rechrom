@@ -1,0 +1,26 @@
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/fullscreen/element_fullscreen.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+
+// https://fullscreen.spec.whatwg.org/#api
+
+[
+    ImplementedAs=ElementFullscreen
+] partial interface Element {
+    [CallWith=ScriptState, RaisesException] Promise<undefined> requestFullscreen(optional FullscreenOptions options = {});
+
+    attribute EventHandler onfullscreenchange;
+    attribute EventHandler onfullscreenerror;
+
+    // Mozilla version
+    [LogActivity, LogAllWorlds, MeasureAs=PrefixedElementRequestFullScreen, ImplementedAs=webkitRequestFullscreen] void webkitRequestFullScreen(optional FullscreenOptions options = {});
+
+    // W3C version
+    [LogActivity, LogAllWorlds, MeasureAs=PrefixedElementRequestFullscreen] void webkitRequestFullscreen(optional FullscreenOptions options = {});
+
+    attribute EventHandler onwebkitfullscreenchange;
+    attribute EventHandler onwebkitfullscreenerror;
+};

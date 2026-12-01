@@ -168,6 +168,16 @@ pub fn CallFormValidation(
     value(HostValue::Boolean(result))
 }
 
+/// Whether `id` has a ValidityState: a listed form control or a
+/// form-associated custom element (ListedElement::validity,
+/// ElementInternals::validity).
+pub fn IsValidityControl(document: &Rc<RefCell<DOM>>, id: u64) -> bool {
+    let owner = document.borrow();
+    let d = owner.GetDocument();
+    d.FindNodeById(id)
+        .is_some_and(|i| d.FormControlClass(i).is_some() || d.ElementInternalsTargetIsFormAssociated(i))
+}
+
 /// Whether `id` may receive checkValidity / reportValidity: a listed form
 /// control, a form-associated custom element or an HTMLFormElement.
 pub fn IsValidationTarget(document: &Rc<RefCell<DOM>>, id: u64) -> bool {
