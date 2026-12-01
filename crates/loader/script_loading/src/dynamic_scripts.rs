@@ -14,7 +14,7 @@ use std::{
 };
 use url_loader::{RequestDestination, URLLoader, URLRequest};
 use webapi::dom_bindings::{DOMJavaScriptBindings, EventListenerInvocation, EventPhase};
-use webapi::window_bindings::WindowJavaScriptBindings;
+use webapi::realm_global::WindowJavaScriptBindings;
 
 // Preparation reserves a script while its resource is still loading. Execution
 // is claimed separately, shared by parser and dynamic queues, before entering

@@ -93,7 +93,7 @@ impl PageWindowScriptFactory {
         state: &Rc<PageState>,
         document: &Rc<document::DocumentEngine>,
         host: DOMBindingsHost,
-        timing: Rc<webapi::window_bindings::WindowPerformanceTiming>,
+        timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) -> WebApiEngine {
         let effects = self.Effects(state, document);
         WebApiEngine::WithPerformanceTiming(

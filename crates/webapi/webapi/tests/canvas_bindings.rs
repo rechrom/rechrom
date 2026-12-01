@@ -3,7 +3,7 @@ use javascript::{
     javascript_runtime::JavaScriptRuntime, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
 };
 use std::{cell::RefCell, rc::Rc};
-use webapi::{dom_bindings::DOMJavaScriptBindings, window_bindings::WindowJavaScriptBindings};
+use webapi::{dom_bindings::DOMJavaScriptBindings, realm_global::WindowJavaScriptBindings};
 
 struct NoNetwork;
 impl xhr_transport::XMLHttpRequestTransport for NoNetwork {

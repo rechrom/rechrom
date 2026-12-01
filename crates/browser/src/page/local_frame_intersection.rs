@@ -16,7 +16,7 @@ struct FrameIntersectionEnvironment {
     frame: u64,
     document: Weak<DocumentEngine>,
     identity: u128,
-    clock: Rc<webapi::window_bindings::WindowPerformanceTiming>,
+    clock: Rc<webapi::realm_global::WindowPerformanceTiming>,
     controller: OnceCell<Weak<IntersectionObserverController>>,
     needs_occlusion_tracking: Cell<bool>,
 }

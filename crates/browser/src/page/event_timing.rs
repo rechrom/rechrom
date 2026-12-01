@@ -104,7 +104,7 @@ impl PageState {
         self: &Rc<Self>,
         frame: u64,
         document: &Rc<DocumentEngine>,
-        timing: &webapi::window_bindings::WindowPerformanceTiming,
+        timing: &webapi::realm_global::WindowPerformanceTiming,
     ) {
         let environment = Rc::new(WindowEventTimingEnvironment {
             page: Rc::downgrade(self),

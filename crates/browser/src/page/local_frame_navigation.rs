@@ -554,7 +554,7 @@ impl LocalFrameDomain {
 impl LocalFrame {
     pub(super) fn WindowPerformanceTiming(
         &self,
-    ) -> Option<Rc<webapi::window_bindings::WindowPerformanceTiming>> {
+    ) -> Option<Rc<webapi::realm_global::WindowPerformanceTiming>> {
         Some(self.window_performance_timing.borrow().clone())
     }
     pub(super) fn MarkNavigationDirty(&self) {

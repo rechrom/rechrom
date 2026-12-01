@@ -2,7 +2,8 @@
 
 pub mod dom_bindings;
 pub mod web_api_engine;
-pub mod window_bindings;
+pub mod realm_global;
+mod window_task_turn;
 
 // The bootstrap WebIDL sources live in the bindings runtime package
 // (`webapi_bindings::bootstrap`); their public paths stay here for Page, the

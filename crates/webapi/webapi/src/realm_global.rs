@@ -1,0 +1,455 @@
+#![allow(non_snake_case)]
+
+//! The realm global host of one Window (`JavaScriptHostBindings` of the
+//! realm's global object; Blink's V8Window bindings over LocalDOMWindow).
+//!
+//! It holds the Window area's `WindowGlobalScope` (LocalDOMWindow's own
+//! state and the dispatch of a global host call to the generated Window
+//! members, the Window-owned platform objects and the realm's fixed
+//! globals, `webapi_window::window_global`) and the cross-area pieces only
+//! the facade can join: the Window's loader (`webapi_fetch`), the current
+//! Document's bindings and the Window's own wrapper store (the DOM
+//! bindings, which hold the realm's generated registry). A call the
+//! Window does not answer is the Document's (or, for the Window's
+//! supplement members, its wrapper store's). The Window's task turn is
+//! `window_task_turn`.
+
+use foundation::begin_frame::BeginFrameSource;
+use javascript::javascript_runtime::*;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+use webapi_window::doors::{AnimationTick, LocationNavigator, TaskRegistrationFlusher, WindowDocument};
+use webapi_window::scripted_idle_task_controller::IdleDeadline;
+use webapi_window::task_queue::{RuntimeTask, RuntimeTaskReady};
+use webapi_window::viewport::WindowViewport;
+use webapi_window::window_calls;
+use webapi_window::window_global::{self, WindowGlobalScope, WindowPreparation};
+use xhr_transport::XMLHttpRequestTransport;
+
+// The Window area's native members keep their facade paths for Page, the
+// loader and tests.
+pub use webapi_window::doors::LocationNavigation;
+pub use webapi_window::performance::WindowPerformanceTiming;
+
+// XMLHttpRequest / fetch() loading lives in the fetch area
+// (`webapi_fetch::xml_http_request`); the Window keeps its networking task.
+use webapi_fetch::xml_http_request::XMLHttpRequestLoader;
+
+/// The networking task's hand-off of a loader completion to the Window's
+/// wrapper store (`webapi_fetch::window_fetch`).
+pub use webapi_fetch::window_fetch::XMLHttpRequestCompletion;
+
+/// Wraps an IdleDeadline in the Window's wrapper store.
+pub type IdleDeadlineWrapper = Rc<dyn Fn(IdleDeadline) -> HostValue>;
+
+pub struct WindowJavaScriptBindings {
+    /// LocalDOMWindow's own state and members (the Window area).
+    pub(crate) scope: WindowGlobalScope,
+    /// The current Document's bindings and their namespace.
+    dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+    dom_namespace: WeakJavaScriptHostObjectNamespace,
+    /// The Window's own wrapper store (the first Document's bindings, kept
+    /// across Window reuse) and its namespace.
+    window_dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+    window_namespace: WeakJavaScriptHostObjectNamespace,
+    // Shared with the Window wrapper store, whose native XMLHttpRequests
+    // start their loads here (`XMLHttpRequestLoaderHost`).
+    pub(crate) xhr: Rc<RefCell<XMLHttpRequestLoader>>,
+    pub(crate) xhr_completion: Option<XMLHttpRequestCompletion>,
+    globals: Vec<String>,
+    // Exceptions raised by posted-message callbacks are reported at the end
+    // of their task, just like timer and network callback exceptions.  The
+    // callback itself runs after releasing Window's borrow, so retain the
+    // task-owned exception queue separately from the host-task vector.
+    pub(crate) posted_message_errors: Rc<RefCell<Vec<JavaScriptException>>>,
+    pub(crate) next_task_source: usize,
+    pub(crate) animation_tick: Option<AnimationTick>,
+    // Releases the Window host borrow before registering Page's deferred Rust
+    // ownership adapters. Source EnqueueTask itself remains synchronous.
+    pub(crate) task_registration_flusher: Option<TaskRegistrationFlusher>,
+    // The wrapper store's IdleDeadline wrapping (bound by WebApiEngine).
+    pub(crate) idle_deadline_wrapper: Option<IdleDeadlineWrapper>,
+}
+
+impl WindowJavaScriptBindings {
+    // cpp: webapi/window_bindings.cc:35-64
+    pub fn new(
+        dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+        xhr_transport: Box<dyn XMLHttpRequestTransport>,
+        user_agent: String,
+        animation_tick: Option<Box<dyn FnMut(f64)>>,
+    ) -> Self {
+        Self::WithPerformanceTiming(
+            dom,
+            xhr_transport,
+            user_agent,
+            animation_tick,
+            Rc::new(WindowPerformanceTiming::new()),
+        )
+    }
+    pub fn WithPerformanceTiming(
+        dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+        xhr_transport: Box<dyn XMLHttpRequestTransport>,
+        user_agent: String,
+        animation_tick: Option<Box<dyn FnMut(f64)>>,
+        performance_timing: Rc<WindowPerformanceTiming>,
+    ) -> Self {
+        let mut globals = dom.borrow().GlobalNames();
+        for &name in window_global::WINDOW_GLOBAL_NAMES {
+            globals.push(name.into());
+        }
+        let document = dom.borrow_mut().Invoke(&HostCall {
+            receiver: 0,
+            operation: HostOperation::kGet,
+            member: "document",
+            symbol: HostSymbol::kNone,
+            arguments: &[],
+        });
+        let mut scope = WindowGlobalScope::new(user_agent, performance_timing);
+        scope.document_id = if let HostValue::Object(o) = document.value {
+            o.id
+        } else {
+            0
+        };
+        Self {
+            scope,
+            window_dom: dom.clone(),
+            window_namespace: Default::default(),
+            dom,
+            dom_namespace: Default::default(),
+            xhr: Rc::new(RefCell::new(XMLHttpRequestLoader::new(xhr_transport))),
+            xhr_completion: None,
+            globals,
+            posted_message_errors: Rc::new(RefCell::new(Vec::new())),
+            next_task_source: 0,
+            animation_tick: animation_tick.map(|f| Rc::new(RefCell::new(f))),
+            task_registration_flusher: None,
+            idle_deadline_wrapper: None,
+        }
+    }
+    /// LocalDOMWindow's own state (read-only): its Location, timers,
+    /// animation frame callbacks, idle callbacks and task source.
+    pub fn Global(&self) -> &WindowGlobalScope {
+        &self.scope
+    }
+    /// The Window's current Document (bound by WebApiEngine).
+    pub(crate) fn BindDocument(&mut self, document: Rc<dyn WindowDocument>) {
+        self.scope.document = Some(document);
+    }
+    pub fn SetIdleDeadlineWrapper(&mut self, wrapper: IdleDeadlineWrapper) {
+        self.idle_deadline_wrapper = Some(wrapper);
+    }
+
+    // Rust lifetime adapter: during InvokeWithRuntime the engine reborrows its
+    // active realm, instead of Window retaining an aliased runtime pointer.
+    pub fn BindRuntime(&mut self, realm: &JavaScriptRealm) {
+        self.scope.bound_realm = Some(realm.Downgrade());
+    }
+    /// Freeze this Document's native wrapper owner before installing WebIDL.
+    /// ClearForReuse replaces this association, never the original namespace.
+    pub fn BindInitialDocumentNamespace(&mut self, namespace: &JavaScriptHostObjectNamespace) {
+        assert!(self.dom_namespace.Upgrade().is_none());
+        self.dom_namespace = namespace.Downgrade();
+        self.window_namespace = namespace.Downgrade();
+    }
+    /// ClearForReuse keeps this Window's tasks, native objects and realm.
+    /// The new DOM has a separate namespace and never replaces old wrappers.
+    pub fn InstallDocumentForReuse(
+        &mut self,
+        dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+        document: Rc<dyn WindowDocument>,
+        namespace: &JavaScriptHostObjectNamespace,
+        url: String,
+    ) {
+        self.scope.document = Some(document);
+        self.scope.document_id = dom
+            .borrow()
+            .DocumentHostObjectId()
+            .expect("Document native owner");
+        self.dom = dom;
+        self.dom_namespace = namespace.Downgrade();
+        self.SetURL(url);
+    }
+    /// Whether a Window-global host call runs in the Window's own bindings
+    /// (`webapi_window::window_calls::IsWindowSupplementCall`).
+    fn IsWindowSupplementCall(&self, call: &HostCall<'_>) -> bool {
+        window_calls::IsWindowSupplementCall(call, &self.window_namespace)
+    }
+    fn InvocationDOM(&self, call: &HostCall<'_>) -> Rc<RefCell<dyn JavaScriptHostBindings>> {
+        if self.IsWindowSupplementCall(call) {
+            self.window_dom.clone()
+        } else {
+            self.dom.clone()
+        }
+    }
+    pub fn SetAnimationTick(&mut self, callback: Box<dyn FnMut(f64)>) {
+        self.animation_tick = Some(Rc::new(RefCell::new(callback)));
+    }
+    /// LocalDOMWindow::FrameDestroyed / ExecutionContext destruction stops
+    /// this Window's task sources. Keepalive resources live in ResourceFetcher,
+    /// independently of these non-keepalive XMLHttpRequest operations.
+    pub fn ResetForNewWindow(&mut self) {
+        self.scope.ResetForNewWindow();
+        self.xhr.borrow_mut().Clear();
+        self.task_registration_flusher = None;
+        self.animation_tick = None;
+    }
+    pub fn SetBeginFrameSource(&mut self, source: Option<Arc<dyn BeginFrameSource>>) {
+        self.scope.animation.SetBeginFrameSource(source);
+    }
+    pub fn HasPendingAnimationFrames(&self) -> bool {
+        self.scope.animation.HasPendingAnimationFrames()
+    }
+    /// The Window's request loader, lent to its wrapper store's native
+    /// XMLHttpRequests (their ThreadableLoader).
+    pub fn XMLHttpRequestLoader(&self) -> Rc<RefCell<XMLHttpRequestLoader>> {
+        self.xhr.clone()
+    }
+    /// The wrapper store's hand-off of a native request's completion,
+    /// run by this Window's networking task.
+    pub fn BindXMLHttpRequestCompletion(&mut self, completion: XMLHttpRequestCompletion) {
+        self.xhr_completion = Some(completion);
+    }
+    /// The Window's media values (viewport and injected preferences).
+    pub fn Viewport(&self) -> &WindowViewport {
+        &self.scope.viewport
+    }
+    pub fn SetViewport(&mut self, width: f64, height: f64, scale: f64) {
+        self.scope.viewport.SetViewport(width, height, scale);
+    }
+    /// Inject a host preference; this binding never queries platform APIs.
+    pub fn SetPreferredColorScheme(&mut self, preference: style::PreferredColorScheme) {
+        self.scope.viewport.preferred_color_scheme = preference;
+    }
+    pub fn SetPrefersReducedMotion(&mut self, preference: bool) {
+        self.scope.viewport.prefers_reduced_motion = preference;
+    }
+    pub fn SetForcedColors(
+        &mut self,
+        forced_colors: style::media_queries::forced_colors::ForcedColors,
+    ) {
+        self.scope.viewport.forced_colors = forced_colors;
+    }
+    pub fn BootstrapSource() -> String {
+        crate::WindowBootstrapSource()
+    }
+    pub fn EnqueueTask(&mut self, task: Box<dyn FnOnce()>, ready: Option<Rc<dyn Fn() -> bool>>) {
+        self.scope.host_tasks.EnqueueTask(task, ready);
+    }
+
+    /// Cancellable native task on the same Window task source. EventHandler
+    /// timers are task-runner timers, so DOMTimer's nesting clamp does not apply.
+    pub fn EnqueueDelayedNativeTask(&mut self, delay: Duration, task: Box<dyn FnOnce()>) -> u64 {
+        self.scope.host_tasks.EnqueueDelayedNativeTask(delay, task)
+    }
+    /// AbortSignal::timeout uses the same Window task source with a
+    /// cancellable callback payload, released synchronously on cancellation.
+    pub(crate) fn EnqueueAbortTimeout(
+        &mut self,
+        delay: Duration,
+        callback: RuntimeTask,
+    ) -> Rc<dyn interaction::default::core::dom::abort_signal::CancellableAbortTask> {
+        self.scope.host_tasks.EnqueueAbortTimeout(delay, callback)
+    }
+    pub fn CancelNativeTask(&mut self, identity: u64) {
+        self.scope.host_tasks.CancelNativeTask(identity);
+    }
+
+    // cpp: webapi/window_bindings.cc:354-360
+    // Same host queue/readiness as EnqueueTask. Explicit runtime reborrowing
+    // replaces C++ Page::Impl's retained JavaScriptRuntime pointer.
+    pub fn EnqueueTaskWithRuntime(
+        &mut self,
+        task: RuntimeTask,
+        ready: Option<Rc<dyn Fn() -> bool>>,
+    ) {
+        self.scope.host_tasks.EnqueueTaskWithRuntime(task, ready);
+    }
+
+    /// Prepare/poll runtime-owned resources before a task becomes runnable.
+    /// Called without a Window borrow. Readiness must not execute page script.
+    pub fn EnqueueTaskWithRuntimeReadiness(&mut self, task: RuntimeTask, ready: RuntimeTaskReady) {
+        self.scope.host_tasks.EnqueueTaskWithRuntimeReadiness(task, ready);
+    }
+
+    pub fn SetTaskRegistrationFlusher(&mut self, flusher: TaskRegistrationFlusher) {
+        self.task_registration_flusher = Some(flusher);
+    }
+
+    pub fn SetLocationNavigator(&mut self, navigator: LocationNavigator) {
+        self.scope.location_navigator = Some(navigator);
+    }
+
+    pub fn SetURL(&mut self, input: String) {
+        self.scope.location.SetURL(input);
+    }
+
+    /// WindowPerformance's ready Event Timing entries are reported to the
+    /// Window store's PerformanceTimeline by `report`
+    /// (WindowPerformance::ReportEventTimings, window_performance.cc:
+    /// 1230-1284); other effects are traced by the Window area.
+    pub(crate) fn BindPerformanceEffects(window: &Rc<RefCell<Self>>, report: Rc<dyn Fn(HostValue)>) {
+        let timing = window.borrow().scope.performance_timing.clone();
+        webapi_window::performance::BindEventTimingEffects(&timing, report);
+    }
+    /// The Window's clock and time origin.
+    pub fn PerformanceTiming(&self) -> Rc<WindowPerformanceTiming> {
+        self.scope.performance_timing.clone()
+    }
+    /// `window.performance`: the Window store's Performance wrapper.
+    pub(crate) fn SetPerformanceWrapper(&mut self, wrapper: window_global::WrapperSource) {
+        self.scope.performance_wrapper = Some(wrapper);
+    }
+    /// `navigator.gpu`: the Window store's GPU wrapper.
+    pub(crate) fn SetGPUWrapper(&mut self, wrapper: window_global::WrapperSource) {
+        self.scope.gpu_wrapper = Some(wrapper);
+    }
+    /// The realm's interface prototype objects (the generated bootstrap's
+    /// registry), for the Window-owned platform objects.
+    pub(crate) fn SetInterfacePrototypes(&mut self, prototypes: window_global::InterfacePrototypes) {
+        self.scope.interface_prototypes = Some(prototypes);
+    }
+    /// `window.getSelection()`: the document's Selection wrapper.
+    pub(crate) fn SetSelectionWrapper(&mut self, wrapper: window_global::WrapperSource) {
+        self.scope.selection_wrapper = Some(wrapper);
+    }
+
+    /// A host call on the realm global: the Window's own members first
+    /// (`WindowGlobalScope::Invoke`), a Window EventHandler attribute read
+    /// through the realm's fixed `on*` global (the Window store's attribute
+    /// event listener, as the generated accessor reads it), then the
+    /// Document's (or the Window store's) bindings.
+    fn invoke(
+        &mut self,
+        call: &HostCall<'_>,
+        mut runtime: Option<&mut dyn JavaScriptHostRuntime>,
+    ) -> HostResult {
+        if let Some(result) = self.scope.Invoke(call, runtime.as_deref_mut()) {
+            return result;
+        }
+        if let Some((member, arguments)) = window_global::WindowEventHandlerAccess(call) {
+            let handler = HostCall {
+                receiver: 0,
+                operation: HostOperation::kCall,
+                member,
+                symbol: HostSymbol::kNone,
+                arguments: &arguments,
+            };
+            let window = self.window_dom.clone();
+            let mut window = window.borrow_mut();
+            return match runtime {
+                Some(runtime) => window.InvokeWithRuntime(&handler, runtime),
+                None => window.Invoke(&handler),
+            };
+        }
+        let bindings = self.InvocationDOM(call);
+        let mut bindings = bindings.borrow_mut();
+        match runtime {
+            Some(runtime) => bindings.InvokeWithRuntime(call, runtime),
+            None => bindings.Invoke(call),
+        }
+    }
+}
+
+impl JavaScriptHostBindings for WindowJavaScriptBindings {
+    fn DocumentHostObjectId(&self) -> Option<HostObjectId> {
+        Some(self.scope.document_id)
+    }
+    fn IsWindowHost(&self) -> bool {
+        true
+    }
+    fn ArgumentNamespace(&self, call: &HostCall<'_>) -> Option<JavaScriptHostObjectNamespace> {
+        // A generated member of a Window-owned object answers with the
+        // Window's own objects (navigator.plugins): its result stays in the
+        // global namespace.
+        if window_global::AnswersInGlobalNamespace(call) {
+            return None;
+        }
+        if self.IsWindowSupplementCall(call) {
+            self.window_namespace.Upgrade()
+        } else {
+            self.dom_namespace.Upgrade()
+        }
+    }
+    fn BindTaskAttributionTracker(
+        &mut self,
+        tracker: Rc<foundation::task_attribution::TaskAttributionTracker>,
+    ) {
+        self.dom.borrow_mut().BindTaskAttributionTracker(tracker);
+    }
+
+    fn OwnsGlobalHostObject(&self, id: HostObjectId) -> bool {
+        webapi_window::window_objects::ALL.contains(&id)
+    }
+    fn ArgumentPolicy(
+        &self,
+        receiver: HostObjectId,
+        member: &str,
+    ) -> javascript::javascript_runtime::HostArgumentPolicy {
+        self.dom.borrow().ArgumentPolicy(receiver, member)
+    }
+    fn ObjectTraceSource(
+        &self,
+    ) -> Option<Rc<dyn javascript::javascript_runtime::HostObjectTraceSource>> {
+        self.dom.borrow().ObjectTraceSource()
+    }
+
+    fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        match self.scope.Prepare(call) {
+            WindowPreparation::Continuation(continuation) => Some(continuation),
+            WindowPreparation::InInvoke => None,
+            WindowPreparation::Document => {
+                self.InvocationDOM(call).borrow_mut().PrepareInvocation(call)
+            }
+        }
+    }
+    fn GlobalNames(&self) -> Vec<String> {
+        self.globals.clone()
+    }
+    fn IsGlobalOperation(&self, name: &str) -> bool {
+        window_global::IsGlobalOperation(name)
+    }
+    fn IsGlobalSameObjectAttribute(&self, name: &str) -> bool {
+        window_global::IsGlobalSameObjectAttribute(name)
+    }
+    // Performance.prototype.now is this native function (`window_global::
+    // PerformanceNow`). The timing owner is fixed for this Window's lifetime.
+    fn GlobalNativeNumberOperation(
+        &self,
+        name: &str,
+    ) -> Option<(&'static str, Rc<dyn Fn() -> f64>)> {
+        if name != "__performanceNow" {
+            return None;
+        }
+        Some(("now", window_global::PerformanceNow(&self.scope.performance_timing)))
+    }
+    fn Invoke(&mut self, call: &HostCall<'_>) -> HostResult {
+        self.invoke(call, None)
+    }
+    fn InvokeWithRuntime(
+        &mut self,
+        call: &HostCall<'_>,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        self.invoke(call, Some(runtime))
+    }
+    fn UsesOrdinaryProperties(&self, id: u64) -> bool {
+        // Window still supplies Document's location/URL/cookie/domain access
+        // through property interception. Its other DOM wrappers use the
+        // already installed ordinary IDL descriptors supplied by DOM (the
+        // Window store's Performance among them: reading performance.now is
+        // a property load). Location, Navigator, Screen and the plugin
+        // arrays are ordinary platform objects of the generated Window-area
+        // interfaces.
+        webapi_window::bindings::GENERATED_RECEIVERS.contains(&id)
+            || (id != self.scope.document_id && self.dom.borrow().UsesOrdinaryProperties(id))
+    }
+    fn PrototypeFor(&mut self, id: u64) -> HostResult {
+        if let Some(result) = self.scope.PrototypeFor(id) {
+            return result;
+        }
+        self.dom.borrow_mut().PrototypeFor(id)
+    }
+}

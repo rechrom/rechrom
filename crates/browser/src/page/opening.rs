@@ -540,7 +540,7 @@ impl PageLoaderHost<'_> {
         let timing = if created.ReusesInitialWindow() {
             previous.window_performance_timing.clone()
         } else {
-            Rc::new(webapi::window_bindings::WindowPerformanceTiming::new())
+            Rc::new(webapi::realm_global::WindowPerformanceTiming::new())
         };
         let state = PageState::ForNewDocument(&previous, document, timing);
         state.InstallDocumentLoaderOwners(owners);

@@ -106,7 +106,7 @@ pub(super) struct LocalFrame {
     >,
     view: std::cell::OnceCell<Rc<LocalFrameView>>,
     pub(super) window_performance_timing:
-        RefCell<Rc<webapi::window_bindings::WindowPerformanceTiming>>,
+        RefCell<Rc<webapi::realm_global::WindowPerformanceTiming>>,
 }
 /// LocalFrame's actual Document, FrameLoader and LocalFrameView owners. The
 /// local root alone owns PaintController/Compositor; children own native Layout.
@@ -1059,7 +1059,7 @@ impl LocalFrameDomain {
             anchor_navigation: Default::default(),
             view: Default::default(),
             window_performance_timing: RefCell::new(Rc::new(
-                webapi::window_bindings::WindowPerformanceTiming::new(),
+                webapi::realm_global::WindowPerformanceTiming::new(),
             )),
         });
         parent_document
@@ -1262,7 +1262,7 @@ impl LocalFrame {
         });
         if !reuse_window {
             *self.window_performance_timing.borrow_mut() =
-                Rc::new(webapi::window_bindings::WindowPerformanceTiming::new());
+                Rc::new(webapi::realm_global::WindowPerformanceTiming::new());
         }
         if let Some(page) = self
             .domain

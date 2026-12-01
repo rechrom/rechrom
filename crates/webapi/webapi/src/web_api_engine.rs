@@ -14,7 +14,7 @@
 
 use crate::{
     dom_bindings::{DOMBindingsHost, DOMEventListenerInterest, DOMJavaScriptBindings},
-    window_bindings::{LocationNavigation, WindowJavaScriptBindings},
+    realm_global::{LocationNavigation, WindowJavaScriptBindings},
 };
 use dom::{dom_mutation::DOMMutation, DOM};
 use foundation::begin_frame::BeginFrameSource;
@@ -83,7 +83,7 @@ impl WebApiEngine {
             xhr,
             user_agent,
             emit_effect,
-            Rc::new(crate::window_bindings::WindowPerformanceTiming::new()),
+            Rc::new(crate::realm_global::WindowPerformanceTiming::new()),
         )
     }
     pub fn WithPerformanceTiming(
@@ -92,7 +92,7 @@ impl WebApiEngine {
         xhr: Box<dyn XMLHttpRequestTransport>,
         user_agent: String,
         emit_effect: Rc<dyn Fn(WebApiEffect)>,
-        performance_timing: Rc<crate::window_bindings::WindowPerformanceTiming>,
+        performance_timing: Rc<crate::realm_global::WindowPerformanceTiming>,
     ) -> Self {
         let dom_effects = emit_effect.clone();
         let dom = Rc::new(RefCell::new(DOMJavaScriptBindings::WithHost(

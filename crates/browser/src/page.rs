@@ -66,7 +66,7 @@ use webapi::{
         DOMBindingsHost, DOMJavaScriptBindings, ViewportScrollBehavior, ViewportScrollState,
     },
     web_api_engine::{WebApiEffect, WebApiEngine, WebApiMutation},
-    window_bindings::WindowJavaScriptBindings,
+    realm_global::WindowJavaScriptBindings,
 };
 
 fn FrameFetchSecurity(document: &Document) -> Arc<document_loader::RawFetchSecurityContext> {
@@ -1084,7 +1084,7 @@ struct PageState {
         RefCell<Vec<layerize::commit::animation::PropertyAnimationMutation>>,
     pending_property_animation_removals: RefCell<BTreeSet<u64>>,
     animation_begin_frame_requested: Cell<bool>,
-    window_performance_timing: Rc<webapi::window_bindings::WindowPerformanceTiming>,
+    window_performance_timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
 }
 impl std::ops::Deref for PageState {
     type Target = PageDomainServices;
@@ -1931,14 +1931,14 @@ impl PageState {
             constraints,
             client,
             None,
-            Rc::new(webapi::window_bindings::WindowPerformanceTiming::new()),
+            Rc::new(webapi::realm_global::WindowPerformanceTiming::new()),
         )
     }
 
     pub(super) fn ForNewDocument(
         previous: &Rc<Self>,
         document: Rc<DocumentEngine>,
-        timing: Rc<webapi::window_bindings::WindowPerformanceTiming>,
+        timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) -> Rc<Self> {
         let mut constraints = previous.constraints.borrow().clone();
         constraints.fonts = previous.platform_fonts.clone();
@@ -1963,7 +1963,7 @@ impl PageState {
         mut constraints: ConstraintSpace,
         client: Rc<RefCell<dyn PageClient>>,
         previous: Option<&Rc<Self>>,
-        window_performance_timing: Rc<webapi::window_bindings::WindowPerformanceTiming>,
+        window_performance_timing: Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) -> Rc<Self> {
         document
             .borrow()
@@ -6898,7 +6898,7 @@ impl Page {
     ) -> (
         Rc<DocumentEngine>,
         Rc<RefCell<WindowJavaScriptBindings>>,
-        Rc<webapi::window_bindings::WindowPerformanceTiming>,
+        Rc<webapi::realm_global::WindowPerformanceTiming>,
     ) {
         (
             self.state.document.clone(),

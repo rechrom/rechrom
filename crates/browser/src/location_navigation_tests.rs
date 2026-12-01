@@ -2,7 +2,7 @@
 use javascript::javascript_runtime::*;
 use javascript::quickjs_javascript_runtime::{JsValue, QuickJsJavaScriptRuntime};
 use std::{cell::RefCell, io, rc::Rc};
-use webapi::{dom_bindings::DOMJavaScriptBindings, window_bindings::WindowJavaScriptBindings};
+use webapi::{dom_bindings::DOMJavaScriptBindings, realm_global::WindowJavaScriptBindings};
 use xhr_transport::*;
 struct MockTransport(Rc<RefCell<Vec<XMLHttpRequestData>>>);
 impl XMLHttpRequestTransport for MockTransport {
