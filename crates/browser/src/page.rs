@@ -2379,41 +2379,6 @@ impl PageState {
         dirty.Insert(resources);
         self.resource_references_dirty.set(dirty);
     }
-    /// Merge an owner's `LifecycleInvalidation` into Page's lifecycle flags
-    /// (crates/browser/README.md, "Page flags and LifecycleInvalidation").
-    /// The owner has already marked its own dirty state and scheduled its
-    /// Document lifecycle (Document::ScheduleLayoutTreeUpdate); Page only
-    /// records which of its phases must run.
-    fn ApplyInvalidation(&self, invalidation: LifecycleInvalidation) {
-        if invalidation.layout {
-            self.layout_revision.set(None);
-        }
-        if invalidation.style {
-            self.styles_resolved.set(false);
-            let mut resources = ResourceReferenceDirty::STYLE_ONLY;
-            if invalidation.active_style_sheets {
-                resources.0 |= ResourceReferenceDirty::STYLE_SHEETS;
-            }
-            if invalidation.image_sources {
-                resources.0 |= ResourceReferenceDirty::IMAGES;
-            }
-            self.MarkResourceReferencesDirty(resources);
-        }
-        if invalidation.paint_resources {
-            self.paint_resources_dirty.set(true);
-        }
-        if invalidation.animation_frame {
-            self.animation_begin_frame_requested.set(true);
-        }
-        if invalidation.invalidates_retained_paint() {
-            self.scroll_only.set(false);
-        } else if invalidation.scroll_offset && !self.dirty.get() {
-            self.scroll_only.set(true);
-        }
-        if invalidation.needs_lifecycle() {
-            self.dirty.set(true);
-        }
-    }
     // cpp: browser/browser.cc:947-981
     fn TryApplyDOMMutation(
         &self,
@@ -3995,22 +3960,25 @@ impl PageState {
 // owner already marked its own dirty state.
 impl PageState {
     fn ApplyInvalidation(&self, invalidation: foundation::LifecycleInvalidation) {
-        if invalidation.style {
-            self.DocumentLifecycle().ScheduleVisualUpdate();
-            self.styles_resolved.set(false);
+        // Layout: drop the committed geometry and schedule layout
+        // (LocalFrameView::ScheduleRelayout); style: ScheduleVisualUpdate plus
+        // the resource references the change may affect, as before the
+        // owners returned this value. Both are idempotent with the owner's own
+        // Document::ScheduleLayoutTreeUpdate.
+        if invalidation.layout {
+            self.InvalidateLayoutOutput();
         }
-        let mut references = ResourceReferenceDirty::default();
+        let mut references = ResourceReferenceDirty::STYLE_ONLY;
         if invalidation.active_style_sheets {
             references.Insert(ResourceReferenceDirty(ResourceReferenceDirty::STYLE_SHEETS));
         }
         if invalidation.image_sources {
             references.Insert(ResourceReferenceDirty(ResourceReferenceDirty::IMAGES));
         }
-        if !references.IsEmpty() {
+        if invalidation.style {
+            self.InvalidateStylePreservingGeometryWithResources(references);
+        } else if !references.IsEmpty() {
             self.MarkResourceReferencesDirty(references);
-        }
-        if invalidation.layout {
-            self.InvalidateLayoutOutput();
         }
         if invalidation.paint_resources {
             self.paint_resources_dirty.set(true);
