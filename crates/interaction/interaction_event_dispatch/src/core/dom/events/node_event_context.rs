@@ -45,6 +45,11 @@ impl NodeEventContext {
     pub fn GetNode(&self) -> dom::Node {
         self.node_
     }
+    /// The same node as its EventTarget object (a Blink Node* is an
+    /// EventTarget; node_event_context.h:47).
+    pub fn NodeTarget(&self) -> EventTargetRef {
+        self.current_target_.clone()
+    }
 
     // Source: node_event_context.h:49-56
     pub fn SetTreeScopeEventContext(&mut self, context: TreeScopeEventContextRef) {

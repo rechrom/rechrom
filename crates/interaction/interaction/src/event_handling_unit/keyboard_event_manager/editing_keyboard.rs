@@ -144,9 +144,9 @@ impl<'listener: 'frame, 'frame> EditorKeyboardContext for Context<'_, 'listener,
     }
     fn IsTextControl(&self, element: &EventTargetRef) -> bool {
         let dispatcher = &self.editor.dispatcher;
-        dispatcher
-            .KeyboardTargets()
-            .NodeId(element)
+        element
+            .ToNode()
+            .map(|node| node.Id())
             .is_some_and(|id| {
                 crate::editing_unit::editing_owners::IsTextControl(
                     &dispatcher.KeyboardTargets().DocumentOwner(),

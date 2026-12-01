@@ -87,7 +87,7 @@ fn EventPathContexts(event: &EventRef) -> Rc<dyn PointerNodeEventContexts> {
             self.0.borrow().NodeEventContexts().len()
         }
         fn GetNode(&self, index: usize) -> EventTargetRef {
-            self.0.borrow().at(index).GetNode()
+            self.0.borrow().at(index).NodeTarget()
         }
     }
     Rc::new(Contexts(event.borrow().BaseEvent().GetEventPath()))
