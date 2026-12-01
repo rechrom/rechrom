@@ -923,6 +923,9 @@ pub trait JavaScriptHostRuntime {
     /// ECMAScript IsConstructor(`value`) (v8::Object::IsConstructor); no
     /// author code runs.
     fn IsConstructor(&mut self, value: &HostValue) -> bool;
+    /// ECMAScript ToBoolean (Web IDL boolean conversion); no author code
+    /// runs.
+    fn ToBoolean(&mut self, value: &HostValue) -> bool;
     /// ECMAScript Construct(`constructor`, `arguments`, `new_target`)
     /// (V8ScriptRunner::CallAsConstructor): the new object, or the thrown
     /// author exception.

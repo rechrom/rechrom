@@ -1031,7 +1031,7 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         if let Some((
             _,
             "fetch" | "matchMedia" | "localStorage" | "sessionStorage" | "getComputedStyle"
-            | "history" | "navigation",
+            | "history" | "navigation" | "customElements",
             _,
         )) = Self::WindowGlobalCall(call)
         {

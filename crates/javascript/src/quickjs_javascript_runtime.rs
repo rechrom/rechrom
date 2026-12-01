@@ -3059,6 +3059,9 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         to_js(self.context, self.state, value)
             .is_ok_and(|value| self.context.is_constructor(&value))
     }
+    fn ToBoolean(&mut self, value: &HostValue) -> bool {
+        to_js(self.context, self.state, value).is_ok_and(|value| value.to_boolean())
+    }
     fn Construct(
         &mut self,
         constructor: &HostValue,

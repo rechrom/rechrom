@@ -278,6 +278,14 @@ function idlObject(value, message) {
   return value;
 }
 function idlThrow(message) { throw new attributeTypeError(message); }
+// [HTMLConstructor] (Blink V8HTMLConstructor::HtmlConstructor,
+// v8_html_constructor.cc:25-167): the generated HTML element interfaces'
+// constructors. The Window's CustomElementRegistry finds NewTarget's
+// definition, takes the element from its construction stack (an upgrade)
+// or creates it (`new`), and sets its prototype.
+function constructHTMLElement(newTarget, activeInterface, tag) {
+  return invoke(globalThis, '__htmlConstruct', newTarget, activeInterface, tag);
+}
 // Web IDL 3.2.27 sequence<T>: iterate the object's @@iterator and convert
 // each value. The converted values cross as the remaining host arguments.
 function idlSequence(value, convert, message) {

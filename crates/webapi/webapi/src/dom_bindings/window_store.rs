@@ -94,6 +94,9 @@ pub(super) struct WindowWrapperStore {
     pub(super) observers: webapi_dom::observers::WindowObservers,
     trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
     close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
+    // The Window's CustomElementRegistry (LocalDOMWindow::custom_elements_;
+    // `webapi_html::custom_element_registry`).
+    custom_elements: Rc<webapi_html::custom_element_registry::NativeCustomElementRegistry>,
 }
 impl WindowWrapperStore {
     pub(super) fn new(
@@ -138,6 +141,7 @@ impl WindowWrapperStore {
             observers: Default::default(),
             trusted_types: Default::default(),
             close_watcher_host: Default::default(),
+            custom_elements: Default::default(),
         });
         let observer: Rc<dyn AbortSignalRegistryObserver> = owner.clone();
         assert!(owner
@@ -255,6 +259,7 @@ impl WindowWrapperStore {
                 | "PerformanceObserver"
                 | "PerformanceObserverEntryList"
                 | "GPU"
+                | "CustomElementRegistry"
         ) {
             self.classes
                 .borrow_mut()
@@ -372,6 +377,26 @@ impl WindowWrapperStore {
         );
         *self.document.borrow_mut() = Rc::downgrade(document);
         *self.current_document_bindings.borrow_mut() = Rc::downgrade(current);
+    }
+    /// The Window's CustomElementRegistry.
+    pub(super) fn CustomElementRegistry(
+        &self,
+    ) -> Rc<webapi_html::custom_element_registry::NativeCustomElementRegistry> {
+        self.custom_elements.clone()
+    }
+    /// LocalDOMWindow::customElements: the registry's wrapper, which the
+    /// Window keeps (its custom_elements_ member).
+    pub(super) fn CustomElementRegistryValue(&self) -> HostResult {
+        let id = self.EnsureObject(self.custom_elements.clone());
+        self.Publish([C::Root {
+            id,
+            reason: webapi_window::window_members::WINDOW_OWNED_ROOT,
+            rooted: !self.destroyed.get(),
+        }]);
+        HostResult {
+            value: self.NativeValue(id),
+            ..Default::default()
+        }
     }
     pub(super) fn NativeContext(&self) -> event_listeners::NativeEventContext {
         self.document.clone()

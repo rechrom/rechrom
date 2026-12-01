@@ -1,24 +1,6 @@
 (function() {
 'use strict';
 /*@idl-runtime@*/
-const customElementConstructionStack=[];
-function constructHTMLElement(newTarget, activeInterface, tag) {
-  const entry = customElementConstructionStack.at(-1);
-  if (!entry || entry.constructor !== newTarget)
-    throw new TypeError('Direct custom element construction is not supported');
-  // HTMLConstructor gets the current new.target.prototype at super(), then
-  // consumes the construction-stack entry. Never use prototype identity as
-  // the native interface brand and never permit another super() to reuse it.
-  let prototype = newTarget.prototype;
-  if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function'))
-    prototype = activeInterface.prototype;
-  if (entry.element === null) throw new TypeError('Custom element already constructed');
-  const element = entry.element;
-  invoke(element, '__htmlConstructionBrand', tag);
-  entry.element = null;
-  Object.setPrototypeOf(element, prototype);
-  return element;
-}
 // The interfaces of the areas on generated bindings (webidl_codegen): their
 // interface objects, members and prototype registration. They extend the
 // interfaces above; the script below extends and completes them.
@@ -148,14 +130,6 @@ Object.defineProperty(Document.prototype, 'fonts', {configurable:true, enumerabl
     Reflect.apply(dispatch, target, [new FullscreenEvent(type, {bubbles: true, composed: true})]);
   });
 }
-globalThis.__domUpgradeCustomElement=function(element,constructor){
-  customElementConstructionStack.push({element, constructor});
-  try {
-    const result=Reflect.construct(constructor,[],constructor);
-    if(result!==element)throw new TypeError('Custom element constructor returned another object');
-  } finally { customElementConstructionStack.pop(); }
-  return element;
-};
 // The Trusted Types interfaces are generated (webapi_fetch, `fetch` marker).
 // execCommand's union conversion keeps this DOMString helper.
 function trustedTypesString(value) {

@@ -140,6 +140,11 @@ impl DOMJavaScriptBindings {
         if interface == "ValidityState" {
             return self.IsValidityState(receiver);
         }
+        // The Window's CustomElementRegistry (webapi_html
+        // custom_element_registry.idl).
+        if interface == "CustomElementRegistry" {
+            return self.IsCustomElementRegistry(receiver);
+        }
         if let Some(implements) = self.ElementInternalsImplements(receiver, interface) {
             return implements;
         }

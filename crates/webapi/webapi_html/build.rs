@@ -513,10 +513,9 @@ fn main() {
             native: &["constructor", "requestClose", "close", "destroy"],
             host: &[],
         },
-        // Wave B2, prepared (`custom_element_registry`, core/html/custom over
-        // dom's definitions and the realm's CustomElementScriptRegistry).
-        // window_webidl.js's CustomElementRegistry class and its
-        // `customElements` instance still answer script.
+        // Group 8, routed (`custom_element_registry`, core/html/custom over
+        // dom's definitions; the Window store's registry keeps the script
+        // half; the facade's `PrepareCustomElementRegistryMember`).
         Binding {
             interface: "CustomElementRegistry",
             native: &[

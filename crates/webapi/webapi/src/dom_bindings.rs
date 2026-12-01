@@ -192,7 +192,10 @@ pub struct DOMJavaScriptBindings {
     listeners: ListenerTargets,
     event_handler_registry: Rc<EventHandlerRegistryTargets>,
     next_listener_slot: Cell<u64>,
-    custom_element_backup_queued: bool,
+    /// The backup element queue's microtask is queued
+    /// (CustomElementReactionStack::EnqueueToBackupQueue); the microtask
+    /// clears it.
+    custom_element_backup_queued: Rc<Cell<bool>>,
     selector_service: Rc<RefCell<style::persistent_selector::PersistentSelectorService>>,
     // The realm's WebGL context wrappers (webapi_webgl area).
     webgl_contexts: webapi_webgl::context_table::WebGLContexts,
@@ -477,7 +480,7 @@ impl DOMJavaScriptBindings {
             listeners,
             event_handler_registry: Rc::new(EventHandlerRegistryTargets::default()),
             next_listener_slot: Cell::new(1 << 61),
-            custom_element_backup_queued: false,
+            custom_element_backup_queued: Default::default(),
             selector_service: Rc::new(RefCell::new(Default::default())),
             webgl_contexts: webapi_webgl::context_table::WebGLContexts::new(),
             canvas_dirty: None,
@@ -1577,9 +1580,6 @@ impl DOMJavaScriptBindings {
                 );
             }
         }
-        if member.starts_with("__ce") {
-            return self.CustomElementCall(receiver, member, arguments);
-        }
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         let Some(index) = document.FindNodeById(receiver) else {
@@ -1714,22 +1714,6 @@ impl DOMJavaScriptBindings {
                     request.context_type,
                     request.attributes,
                 );
-            }
-            "__htmlConstructionBrand" => {
-                let Some(HostValue::String(tag)) = arguments.first() else {
-                    return Self::type_error("Invalid HTML constructor interface");
-                };
-                let compatible = node.Type() == DOMNodeType::kElement
-                    && node.Namespace() == DOMNamespace::kHTML
-                    && if tag.is_empty() {
-                        dom::custom_elements::IsValidCustomElementName(node.Name())
-                    } else {
-                        node.Name() == tag
-                    };
-                if !compatible {
-                    return Self::type_error("Illegal HTML constructor interface");
-                }
-                HostResult::default()
             }
             "getTotalLength"
                 if node.Type() == DOMNodeType::kElement
@@ -2094,6 +2078,10 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 if interface == "Window" && member == "navigation" {
                     return self.native_store.Prepare(0, "__navigationWindow", &[]);
                 }
+                // LocalDOMWindow::customElements: the Window's registry.
+                if interface == "Window" && member == "customElements" {
+                    return Some(self.PrepareCustomElementsGetter());
+                }
                 if interface == "Window" && matches!(member.as_str(), "localStorage" | "sessionStorage") {
                     let owner = self.window_store.clone();
                     let local = member == "localStorage";
@@ -2139,6 +2127,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 if member == "fetch" {
                     return Some(self.PrepareWindowFetch(arguments));
                 }
+                // The [HTMLConstructor] of the generated HTML element
+                // interfaces (the Web IDL runtime's constructHTMLElement).
+                if member == "__htmlConstruct" {
+                    return Some(self.PrepareHTMLConstructor(arguments));
+                }
                 // Window::getComputedStyle (local_dom_window.cc): the
                 // element's CSSComputedStyleDeclaration. The generated
                 // binding checked the Element argument.
@@ -2161,6 +2154,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         // The fetch area's generated members (AbortController, AbortSignal,
         // Trusted Types) run with the script invocation.
         if let Some(continuation) = self.PrepareFetchMember(call) {
+            return Some(continuation);
+        }
+        // The generated CustomElementRegistry (webapi_html
+        // custom_element_registry.idl).
+        if let Some(continuation) = self.PrepareCustomElementRegistryMember(call) {
             return Some(continuation);
         }
         // The generated CloseWatcher (webapi_html close_watcher.idl).
@@ -2336,26 +2334,6 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             };
             return Some(Self::PrepareGetter(arguments));
         }
-        if call.operation == HostOperation::kCall && member == "__ceIsProxy" {
-            let arguments = if call.receiver == 0 && call.member == "__domInvoke" {
-                &call.arguments[2..]
-            } else {
-                call.arguments
-            };
-            let value = arguments.first().cloned().unwrap_or_default();
-            return Some(Box::new(move |runtime| {
-                Self::value(HostValue::Boolean(runtime.IsProxy(&value)))
-            }));
-        }
-        if call.operation == HostOperation::kCall && member == "__ceReportException" {
-            let arguments = if call.receiver == 0 && call.member == "__domInvoke" {
-                &call.arguments[2..]
-            } else {
-                call.arguments
-            };
-            let thrown = arguments.first().cloned().unwrap_or_default();
-            return Some(Box::new(move |runtime| runtime.ReportException(&thrown)));
-        }
         // This internal getter only reads the tree. Validate its receiver in
         // call(), without a second node lookup or preparing a mutation emitter.
         if call.operation == HostOperation::kCall
@@ -2519,12 +2497,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             matches!(arguments.get(3), Some(HostValue::Boolean(true)))
         };
         let reactions = (custom_elements_active && has_reaction_scope)
-            .then(|| {
-                self.method_wrappers
-                    .get("__customElementReactions")
-                    .cloned()
-            })
-            .flatten();
+            .then(|| self.CustomElementReactionInvoker());
         let emitter = match self.scoped_emit_mutation.clone() {
             Some(emitter) => emitter,
             None if reactions.is_some() => {
@@ -2641,12 +2614,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             "showModal" | "close" | "showPopover" | "hidePopover" | "togglePopover"
         );
         let document = self.document.clone();
-        let reaction_document = {
-            let owner = document.borrow();
-            HostValue::Object(HostObjectRef {
-                id: owner.GetDocument().Node(owner.GetDocument().Root()).Id(),
-            })
-        };
+        let member_name = member.to_owned();
         Some(Box::new(move |runtime| {
             if reactions.is_some() {
                 document
@@ -2655,6 +2623,13 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     .PushCustomElementReactionScope();
             }
             let mut outcome = result;
+            // Document::CreateElementForBinding with a definition and the
+            // synchronous custom elements flag unset: the new element's
+            // upgrade reaction (custom_element_definition.cc:200-208), which
+            // this [CEReactions] scope invokes before createElement returns.
+            let created = matches!(member_name.as_str(), "createElement" | "createElementNS")
+                .then(|| mutation.as_ref().map(|mutation| mutation.child_node_id))
+                .flatten();
             if let Some(mutation) = mutation {
                 // Attribution of the binding -> Page mutation route (popup
                 // routing, Page.ApplyDOMMutation, lifecycle drains).
@@ -2685,19 +2660,20 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 }
             }
             dom::attribute_lifecycle::DrainAttributeLifecycle(&document);
-            if let Some(callback) = reactions {
-                let invoked = runtime.Call(&callback, &HostValue::default(), &[reaction_document]);
+            if let Some(invoke) = reactions {
+                if let Some(created) = created {
+                    let mut owner = document.borrow_mut();
+                    let d = owner.GetDocumentMut();
+                    if let Some(index) = d.FindNodeById(created) {
+                        d.EnqueueCustomElementUpgradeSubtree(index);
+                    }
+                }
+                invoke(runtime);
                 let popped = document
                     .borrow_mut()
                     .GetDocumentMut()
                     .PopCustomElementReactionScope();
                 assert!(popped, "CEReactions scope must be drained before pop");
-                if let Some(error) = invoked.exception {
-                    return HostResult {
-                        exception: Some(error),
-                        ..HostResult::default()
-                    };
-                }
             }
             outcome
         }))

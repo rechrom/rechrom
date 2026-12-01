@@ -59,9 +59,11 @@ fn main() {
             // Window store's areas behind Storage's named-property wrapper.
             // getSelection (window.idl): the document's Selection in the DOM
             // bindings' store.
+            // customElements (window.idl): the Window store's
+            // CustomElementRegistry (webapi_html).
             host: &[
                 "fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection",
-                "getComputedStyle", "history", "navigation",
+                "getComputedStyle", "history", "navigation", "customElements",
             ],
         },
         Binding {
