@@ -664,9 +664,9 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   the member ParseGetContext reads); build.rs binds width / height natively
   (`bindings::CanvasElementBinding`; a setter returns
   `CanvasOperation::Mutate` with the content-attribute mutation) and
-  getContext as a `host` member, whose generated wire (`contextId`, the
-  `desynchronized` slot) is the one the facade's getContext arm already
-  reads.
+  getContext natively since the port pass (`CanvasRenderingContextFactories`,
+  the facade's port over the webgl context table; its generated wire is
+  `contextId` and the `desynchronized` slot).
 - `webapi_webgl` (wave R2): the script face of Blink modules/webgl over the
   `webgl` (gpu) engine facade. It holds the realm's WebGL context wrapper
   table and getContext()'s WebGL branch, behind its `webgl_vertical_slice`
@@ -1144,8 +1144,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     node_list, html_collection and the event-handler / focus mixins, so
     Document, SVGElement and MathMLElement get the generated
     GlobalEventHandlers attributes and Element / Document the fullscreen
-    event handlers. getTotalLength stays a facade host member (its path
-    length is paint_skia's, which an area may not name).
+    event handlers. getTotalLength is native over `NodeBindingHost::PathLength` (its path
+    length is paint_skia's, which an area may not name; the facade answers).
     requestFullscreen / exitFullscreen are host members answered by the
     facade's `fullscreen.rs`: the DOM owner's fullscreen stack, then a
     Window task fires `fullscreenchange` (or `fullscreenerror`; bubbles,
@@ -1336,7 +1336,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `DispatchGeneratedMember` -> `webapi_canvas::bindings::Dispatch` as
   `GeneratedOperation::Canvas`, whose `CanvasOperation::Mutate` mutation
   `RunGenerated` emits) and `IDLArea::WebGL` (`Rank` 0, never a node
-  area). getContext stays the facade's host-member arm (the canvas
+  area). getContext is native over the canvas port (the canvas
   request -> WebGL context table wiring). `ImplementsDOMInterface` asks
   `webapi_webgl::bindings::Implements` for context receivers and WebGL
   object arguments; `PrototypeFor` and `UsesOrdinaryProperties` use
@@ -1460,7 +1460,7 @@ glue that phase B's generated bindings replace:
   `__canvas*`, `__abort*`, `__navigation*`, `__trustedTypes*`,
   `__fetchStart`, ...) to its area, the DOM mutation emitter,
   `DOMBindingsHost` (which carries the areas' doors from Page) and the
-  cross-area wiring (getContext -> WebGL context table, selector queries ->
+  cross-area wiring (the area ports in `area_ports.rs`: getContext -> WebGL context table, selector queries ->
   static NodeList, FormData construction over the Page's door).
 - Wrapper and identity state several areas share: the native wrapper
   store, the host graph (`dom_bindings/host_graph.rs`), collection and Attr
@@ -1568,28 +1568,52 @@ What stays in the facade, and why:
   `webapi_html::text_and_options_members`. The scoped mutation and
   [CEReactions] scope of a mutating host call is the facade's
   `dom_bindings/mutation_scope.rs` (cross-cutting plumbing, one focus).
+- Port pass (behaviour-neutral; `dom_bindings.rs` 4,326 -> 4,162 lines,
+  `window_bindings.rs` 1,869 -> 1,840). Cross-area host members now go
+  through generated dispatch into their area's Impl, which reaches the
+  other area through a port (store trait) the facade implements in
+  `dom_bindings/area_ports.rs`:
+  - `webapi_dom::node_binding::NodeBindingHost`: Document.hasFocus (the
+    Page's focus door), SVGGeometryElement.getTotalLength (Path::length
+    over `paint_skia`), ParentNode.querySelector / querySelectorAll,
+    Element.matches / closest (the CSS area's SelectorQuery and the
+    static NodeList) and getElementsByTagName / getElementsByClassName /
+    Document.getElementsByName (the facade's live collection table).
+    Element's pointer capture members record a
+    `doors::PointerCaptureOperation`; `bindings::Dispatch` returns it as
+    `NodeOperation::PointerCapture` and the facade runs the Page's door
+    with the document borrow released.
+  - `webapi_canvas::bindings::CanvasRenderingContextFactories`:
+    HTMLCanvasElement.getContext's factory registry (the webgl area's
+    context table).
+  - `webapi_window::doors::WindowDocument`: the Window's typed handle to
+    its current Document (`dom_bindings/window_document.rs`; bound by
+    WebApiEngine, replaced in InstallDocumentForReuse): the viewport
+    scroll offset and write behind scrollX / scrollY / scrollTo / scrollBy
+    and document.domain. The `viewportScroll*` and `__documentDomain*`
+    string members are gone.
+  - `cargo test -p webapi --no-run` compiles again (stale test APIs
+    replaced; the flattened-style getComputedStyle test deleted).
 - Still hand-written (why the three-file deletion is not done): the
   member-name router itself (`DOMJavaScriptBindings::get` / `set` /
   `call` / `PrepareInvocation`, `WindowJavaScriptBindings::invoke` /
-  `PrepareInvocation`), whose remaining arms are mostly "host" members
-  of the generated interfaces that cross areas (getContext -> WebGL
-  contexts, querySelectorAll -> static NodeList, style -> CSS wrappers,
-  pointer capture over Interaction, SVG getTotalLength over `paint_skia`,
-  which no area may name, the Window store's members). Routing them
-  through generated dispatch needs, per member, a `native` binding whose
-  `<Name>Impl` reaches the other area through a store trait the facade
-  implements, and webidl_codegen support for the patterns the router
-  still emulates: a [CEReactions] / scoped-mutation wrapper around the
-  generated call (today `mutation_scope.rs`' member list), live
-  collections' indexed / named properties and iterators (the
-  `collections` / `iterators` / `records` tables of the original host
-  protocol), and the bootstrap's registration members (`__domWrap`,
-  `__domInstall`, `__domInvoke`). Also left: the live collection
-  members inside `get` / `call`, the Window global's scroll closures
-  (they reach the DOM bindings' viewport scroll doors through
-  `viewportScrollOffset` / `viewportScroll` because the Window holds
-  the current Document's bindings as `dyn JavaScriptHostBindings`), and
-  the facade's unit tests (about 2.4k lines of `src`).
+  `PrepareInvocation`). Its remaining arms: the CSSStyleSheet members
+  and the hand-written bootstrap's `getStyle` / `setStyle` / `hasStyle`
+  (CSS wrappers), dialog / popover's direct-call arm, Document write /
+  createRange / getSelection / createTreeWalker / createNodeIterator,
+  the Range and geometry wrapper fallbacks, event handler attributes,
+  the dataset / Storage / CSSStyleDeclaration named-property callbacks,
+  the Window store's members and the Window global's realm members.
+  Each needs a `native` binding over a port as above, plus
+  webidl_codegen support for the patterns the router still emulates: a
+  [CEReactions] / scoped-mutation wrapper around the generated call
+  (today `mutation_scope.rs`' member list; the registry entries already
+  carry `ce_reactions`), live collections' indexed / named properties
+  and iterators (the `collections` / `iterators` / `records` tables of
+  the original host protocol, and the `children` / `childNodes` /
+  Document collection getters), and generated installation in place of
+  the bootstrap's registration members (`__domWrap`, `__domInstall`,
+  `__domInvoke`).
 
 ## Phase B plan (behaviour -> Blink, per area)
 
