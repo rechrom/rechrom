@@ -1144,14 +1144,6 @@ globalThis.getComputedStyle = function getComputedStyle(element, pseudoElement) 
 };
 for (const property of ['offsetWidth','offsetHeight','offsetLeft','offsetTop'])
   Object.defineProperty(HTMLElement.prototype,property,{get(){return invoke(this,'metric',property);}});
-Element.prototype.scroll = Element.prototype.scrollTo = function(x=0,y=0) {
-  if(x && typeof x==='object') {if(x.left!==undefined)this.scrollLeft=x.left;if(x.top!==undefined)this.scrollTop=x.top;}
-  else {this.scrollLeft=x;this.scrollTop=y;}
-};
-Element.prototype.scrollBy = function(x=0,y=0) {
-  if(x && typeof x==='object') {this.scrollLeft+=Number(x.left??0);this.scrollTop+=Number(x.top??0);}
-  else {this.scrollLeft+=Number(x);this.scrollTop+=Number(y);}
-};
 wrap('addEventListener', EventTarget.prototype.addEventListener);
 wrap('removeEventListener', EventTarget.prototype.removeEventListener);
 wrap('dispatchEvent', EventTarget.prototype.dispatchEvent);

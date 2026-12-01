@@ -141,6 +141,16 @@ impl WindowWrapperStore {
             .is_ok());
         owner
     }
+    /// One task with the realm runtime on the Window's host task queue (the
+    /// zero-delay task of the Page's timeout door); `false` before the door
+    /// is bound.
+    pub(super) fn PostWindowTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool {
+        let Some(schedule) = self.scheduler.get() else {
+            return false;
+        };
+        schedule(0, false, task);
+        true
+    }
     pub(super) fn NativeFromValue<T: Any>(&self, v: &HostValue) -> Option<Rc<T>> {
         match v {
             HostValue::Object(v) => {
@@ -984,11 +994,7 @@ impl DataTransferStore for WindowWrapperStore {
         WindowWrapperStore::FileObject(self, file)
     }
     fn PostTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool {
-        let Some(schedule) = self.scheduler.get() else {
-            return false;
-        };
-        schedule(0, false, task);
-        true
+        self.PostWindowTask(task)
     }
     fn ScriptValue(&self, script: HostValue) -> Value {
         value(script)

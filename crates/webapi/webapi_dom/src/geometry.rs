@@ -403,3 +403,147 @@ pub fn ElementScrollOffset(
         offset.y / zoom
     }))
 }
+
+/// One Element.scroll / scrollTo / scrollBy call (element.idl's
+/// `Promise<ScrollResult>` overloads over ScrollToOptions,
+/// scroll_to_options.idl): the generated bootstrap's selected overload
+/// index, then either the dictionary's members in order (behavior, left,
+/// top; an absent member is undefined) or `(x, y)`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ElementScrollRequest {
+    /// scrollBy (ScrollLayoutBoxBy / ScrollFrameBy).
+    pub relative: bool,
+    pub left: Option<f64>,
+    pub top: Option<f64>,
+    /// The ScrollBehavior enum value ("auto", "instant", "smooth").
+    pub behavior: &'static str,
+}
+
+/// Element::scrollTo(x, y) / scrollBy(x, y) build a ScrollToOptions with
+/// both members (element.cc:2890-2897, 2927-2934); the dictionary overload
+/// keeps its members (ScrollOptions' behavior defaults to "auto"). `None`
+/// for a member that is not one of these operations. An invalid
+/// ScrollBehavior is the dictionary conversion's TypeError.
+pub fn ReadElementScroll(
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<Result<ElementScrollRequest, IDLException>> {
+    let relative = match member {
+        "scroll" | "scrollTo" => false,
+        "scrollBy" => true,
+        _ => return None,
+    };
+    let number = |value: Option<&HostValue>| match value {
+        Some(HostValue::Number(value)) => Some(*value),
+        _ => None,
+    };
+    Some(match arguments {
+        [HostValue::Number(index), rest @ ..] if *index == 1.0 => Ok(ElementScrollRequest {
+            relative,
+            left: Some(number(rest.first()).unwrap_or(f64::NAN)),
+            top: Some(number(rest.get(1)).unwrap_or(f64::NAN)),
+            behavior: "auto",
+        }),
+        [HostValue::Number(_), rest @ ..] => {
+            let behavior = match rest.first() {
+                Some(HostValue::String(value)) => match value.as_str() {
+                    "auto" => Ok("auto"),
+                    "instant" => Ok("instant"),
+                    "smooth" => Ok("smooth"),
+                    other => Err(IDLException::TypeError(format!(
+                        "Failed to execute '{member}' on 'Element': The provided value '{other}' is not a valid enum value of type ScrollBehavior."
+                    ))),
+                },
+                _ => Ok("auto"),
+            };
+            behavior.map(|behavior| ElementScrollRequest {
+                relative,
+                left: number(rest.get(1)),
+                top: number(rest.get(2)),
+                behavior,
+            })
+        }
+        _ => Err(IDLException::TypeError("Illegal invocation".into())),
+    })
+}
+
+/// ScrollableArea::NormalizeNonFiniteScroll (scrollable_area.cc): a
+/// non-finite coordinate scrolls to 0.
+fn NormalizeNonFiniteScroll(value: f64) -> f64 {
+    if value.is_finite() {
+        value
+    } else {
+        0.0
+    }
+}
+
+/// Element::ScrollLayoutBoxTo / ScrollLayoutBoxBy (element.cc:2985-3091)
+/// for an element that is not the scrolling element (the caller routes
+/// that one to the viewport: ScrollFrameTo / ScrollFrameBy, element.cc:
+/// 3093-3170). After the element's layout update (the used-metric door,
+/// Document::UpdateStyleAndLayoutForNode at element.cc:2956-2957), the new
+/// offset is the current one with each present member replaced (scrollTo)
+/// or displaced (scrollBy) in the box's zoomed pixels, clamped to the
+/// scroll range, and written through the Page's scroll door as one
+/// programmatic scroll. A box without a scroll range on either axis has no
+/// scrollable area that can move, so nothing is written. The resolver
+/// settles either way (the caller's).
+pub fn ScrollElementBox(
+    document: &std::cell::RefCell<dom::DOM>,
+    receiver: HostObjectId,
+    node: usize,
+    request: &ElementScrollRequest,
+    mut read_metric: Option<&mut crate::doors::ReadUsedMetric>,
+    write_scroll: Option<&mut crate::doors::WriteElementScroll>,
+) {
+    // InActiveDocument (element.cc:2945-2947).
+    if !document.borrow().GetDocument().IsConnectedToDocument(node) {
+        return;
+    }
+    let mut range = |minimum: &str, maximum: &str| -> Option<(f64, f64)> {
+        let read = read_metric.as_deref_mut()?;
+        let minimum = read(receiver, minimum)?;
+        let maximum = read(receiver, maximum).unwrap_or(minimum).max(minimum);
+        Some((minimum, maximum))
+    };
+    let horizontal = range("minimumScrollLeft", "maximumScrollLeft");
+    let vertical = range("minimumScrollTop", "maximumScrollTop");
+    let scrollable = |range: Option<(f64, f64)>| range.is_some_and(|(min, max)| max > min);
+    if read_metric.is_some() && !scrollable(horizontal) && !scrollable(vertical) {
+        return;
+    }
+    let current = document.borrow().GetDocument().ScrollOffsetFor(node);
+    let zoom = document
+        .borrow()
+        .GetDocument()
+        .ResolvedStyleFor(node)
+        .and_then(|resolved| resolved.ComputedStyle())
+        .map_or(1.0, |style| style.EffectiveZoom() as f64);
+    let axis = |value: Option<f64>, current: f64, range: Option<(f64, f64)>| -> f64 {
+        let target = match value {
+            Some(value) if request.relative => current + NormalizeNonFiniteScroll(value) * zoom,
+            Some(value) => NormalizeNonFiniteScroll(value) * zoom,
+            None => current,
+        };
+        // SetProgrammaticScrollOffset clamps to the scrollable range (the
+        // metrics are in the element's CSS pixels).
+        match range {
+            Some((minimum, maximum)) => target.clamp(minimum * zoom, maximum * zoom),
+            None => target,
+        }
+    };
+    let mut offset = current;
+    offset.x = axis(request.left, current.x, horizontal);
+    offset.y = axis(request.top, current.y, vertical);
+    if offset == current {
+        return;
+    }
+    if let Some(write) = write_scroll {
+        write(receiver, offset)
+    } else {
+        document
+            .borrow_mut()
+            .GetDocumentMut()
+            .SetScrollOffset(node, offset)
+    }
+}

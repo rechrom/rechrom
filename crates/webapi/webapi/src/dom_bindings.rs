@@ -2358,6 +2358,9 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             if let Some(continuation) = self.PrepareRangeSelection(id, member, arguments) {
                 return Some(continuation);
             }
+            if let Some(continuation) = self.PrepareElementScroll(id, member, arguments) {
+                return Some(continuation);
+            }
             if let Some(continuation) = self.PrepareTextControlSelection(id, member, arguments) {
                 return Some(continuation);
             }

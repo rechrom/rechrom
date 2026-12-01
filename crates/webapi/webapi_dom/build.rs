@@ -44,6 +44,11 @@ fn main() {
                 "releasePointerCapture", "hasPointerCapture", "scrollTop", "scrollLeft",
                 "scrollWidth", "scrollHeight", "clientTop", "clientLeft", "clientWidth",
                 "clientHeight", "getClientRects", "getBoundingClientRect", "classList",
+                // Element.scroll / scrollTo / scrollBy (Promise<ScrollResult>):
+                // the facade runs `geometry::ScrollElementBox` (or the
+                // viewport's scroll for the scrolling element) with the
+                // realm runtime's promise.
+                "scroll", "scrollTo", "scrollBy",
             ],
         },
         // `dom_token_list`: a wrapper of the Window's store over the
