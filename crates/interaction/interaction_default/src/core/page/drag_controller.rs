@@ -521,7 +521,7 @@ impl DragController {
         leaf: &'static str,
     ) -> Option<Vec<u16>> {
         let document = context.GetDocument();
-        let id = document.TargetNodeId(node)?;
+        let id = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)?;
         match interaction_editing::core::editing::serializers::selection_markup::CreateMarkup(
             &document.DocumentOwner(),
             id,
@@ -598,7 +598,7 @@ impl DragController {
         hit: &DragHitTestResult,
     ) -> bool {
         let document = context.GetDocument();
-        let richly = document.TargetNodeId(element).filter(|_| {
+        let richly = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(element).filter(|_| {
             document
                 .ReadNode(element, |d, index| {
                     foundation::editable::IsRichlyEditable(
@@ -683,7 +683,7 @@ impl DragController {
                 let rect = hit.ImageRect();
                 let source = state.drag_src.borrow().clone();
                 let document = context.GetDocument();
-                let image = match source.as_ref().and_then(|source| document.TargetNodeId(source)) {
+                let image = match source.as_ref().and_then(|source| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(source)) {
                     Some(id) => client.DragImageForImage(id, (rect.width(), rect.height()))?,
                     None => None,
                 };
@@ -748,7 +748,7 @@ impl DragController {
         let client = context.GetChromeClient();
         let image = match custom.source {
             DragImageSource::Node(node) => {
-                let id = context.GetDocument().TargetNodeId(&node)?;
+                let id = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(&node)?;
                 let Some(client) = client.as_ref() else {
                     context.MissingSourceLeaf("ChromeClient drag image");
                     return None;

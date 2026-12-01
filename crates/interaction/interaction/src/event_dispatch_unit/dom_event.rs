@@ -1,27 +1,8 @@
 //! Node and Window EventTargets over the live DOM owner live in
 //! `interaction_event_dispatch` (`core::dom::events::node_event_targets`);
-//! the facade adds only its node-id resolver.
+//! a node target is its `dom::Node` (`EventTarget::ToNode`).
 
 pub use interaction_event_dispatch::core::dom::events::node_event_targets::*;
-
-
-use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
-
-use crate::event_dispatch_unit::event::EventTargetResolver;
-
-impl EventTargetResolver for DomEventTargets {
-    fn DocumentOwnerIdentity(&self) -> Option<u128> {
-        Some(self.DocumentOwner().borrow().GetDocument().RootHandle().Identity())
-    }
-    fn ResolveTarget(&self, node_id: u64) -> Option<EventTargetRef> {
-        DomEventTargets::ResolveTarget(self, node_id)
-    }
-
-    fn NodeId(&self, target: &EventTargetRef) -> Option<u64> {
-        // No DOM borrow is needed when a listener reads target/currentTarget.
-        self.TargetNodeId(target)
-    }
-}
 
 
 #[cfg(test)]
@@ -51,12 +32,13 @@ mod tests {
         let first = targets.ResolveTarget(id).unwrap();
         let second = targets.ResolveTarget(id).unwrap();
         assert!(Rc::ptr_eq(&first, &second));
-        assert_eq!(targets.NodeId(&first), Some(id));
+        assert_eq!(first.ToNode().map(|node| node.Id()), Some(id));
         let window = targets.ResolveTarget(0).unwrap();
         assert!(Rc::ptr_eq(&window, &targets.ResolveTarget(0).unwrap()));
         assert!(!Rc::ptr_eq(&window, &first));
+        assert_eq!(window.ToNode(), None);
         let other = DomEventTargets::new(Rc::new(RefCell::new(DOM::new())));
-        assert_eq!(other.NodeId(&first), None);
+        assert_eq!(other.ReadNode(&first, |_, index| index), None);
         assert!(!Rc::ptr_eq(&window, &other.ResolveTarget(0).unwrap()));
     }
 
@@ -106,7 +88,7 @@ mod tests {
                 .BaseEvent()
                 .composedPath(true)
                 .iter()
-                .filter_map(|target| targets.NodeId(target))
+                .filter_map(|target| target.ToNode().map(|node| node.Id()))
                 .collect::<Vec<_>>()
         };
         let before = composed_ids();

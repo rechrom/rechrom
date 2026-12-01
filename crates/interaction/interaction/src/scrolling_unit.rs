@@ -205,7 +205,7 @@ impl FrameMouseScrollState {
 impl EventHandlerMouseScrollState for FrameMouseScrollState {
     fn MousePressNode(&self) -> Option<ScrollNodeRef> {
         let target: EventTargetRef = self.mouse.MousePressNode()?;
-        let node_id = self.targets.TargetNodeId(&target)?;
+        let node_id = crate::event_dispatch_unit::dom_event::HostTargetId(&target)?;
         self.owners.LayoutScrollNode(node_id)
     }
 

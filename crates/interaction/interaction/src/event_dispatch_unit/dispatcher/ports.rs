@@ -16,7 +16,7 @@
 
 use super::{DispatchEventResult, DispatchTurn, EventDispatcher as PageEventDispatcher};
 use crate::{
-    event_dispatch_unit::event::{EventProjection, EventTargetResolver},
+    event_dispatch_unit::{dom_event::HostTargetId, event::EventProjection},
     event::{EventListenerInvocation, EventPhase},
     ownership::ReadNode,
     InteractionEffect, InteractionOutput,
@@ -24,7 +24,7 @@ use crate::{
 use interaction_event_dispatch::core::{
     dom::{
         events::{
-            event::{EventRef, EventTargetRef},
+            event::{EventRef, EventTargetKind, EventTargetRef},
             event_dispatch_result::DispatchEventResult as NativeResult,
             event_dispatcher::{
                 DispatchAccessibilityCache, DispatchDocument, DispatchFrameView,
@@ -55,7 +55,12 @@ impl crate::native_interaction::InteractionDOMEvents for PageEventDispatcher<'_,
         event: EventRef,
         target: u64,
     ) -> Result<crate::InteractionResult, crate::native_interaction::InteractionError> {
-        let (result, _) = DispatchNative(self, event, target)?;
+        // `target` is a WebAPI host id (0 is the Window): the u64 seam.
+        let node = self
+            .targets
+            .ResolveTarget(target)
+            .ok_or(crate::native_interaction::InteractionError::UnresolvedTarget(target))?;
+        let (result, _) = DispatchNative(self, event, &node)?;
         Ok(result)
     }
 }
@@ -114,8 +119,10 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
             .last_mut()
             .expect("a Node default action runs inside its EventDispatcher::Dispatch"))
     }
+    /// The u64 host id of a Node/Window target for the default-action and
+    /// interaction state still keyed by id (seam until round B2).
     fn NodeId(&self, target: &EventTargetRef) -> u64 {
-        self.targets.NodeId(target).expect("retained Page target")
+        HostTargetId(target).expect("retained Page target")
     }
     /// The frame's listener invocation for the step EventDispatcher set up on
     /// `event`. Clone the callback before entering it; no listener slot, DOM,
@@ -146,7 +153,7 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
 fn DispatchNative<'listener, 'frame>(
     dispatcher: &PageEventDispatcher<'listener, 'frame>,
     event: EventRef,
-    target: u64,
+    target: &EventTargetRef,
 ) -> Result<
     (crate::InteractionResult, DispatchEventResult),
     crate::native_interaction::InteractionError,
@@ -155,7 +162,6 @@ fn DispatchNative<'listener, 'frame>(
     let result = crate::native_interaction::InteractionDOMDispatch::DispatchWithPorts(
         &projection,
         target,
-        dispatcher.targets.clone(),
         |projection, node| {
             // The DefaultActionsUnit's Node default actions for this
             // dispatch, on its stack as Blink keeps them.
@@ -175,7 +181,7 @@ fn DispatchNative<'listener, 'frame>(
                 observer: Some(dispatcher),
             };
             let native = projection.EventRef();
-            if target == 0 {
+            if node.Kind() == EventTargetKind::Window {
                 dispatcher.DispatchWindowEvent(node, &native);
                 return native.borrow().BaseEvent().PropagationStopped();
             }
@@ -228,9 +234,8 @@ pub(crate) fn DispatchQueued(dispatcher: &PageEventDispatcher<'_, '_>, event: Ev
         .borrow()
         .BaseEvent()
         .RawTarget()
-        .and_then(|target| dispatcher.targets.NodeId(&target))
         .expect("queued event retains its Page target");
-    DispatchCanonical(dispatcher, event, target);
+    DispatchCanonical(dispatcher, event, &target);
 }
 
 /// FormDataEvent retains the mutable native data owner through listener reentry.
@@ -246,13 +251,16 @@ pub(crate) fn DispatchFormData(
     use interaction_event_dispatch::core::dom::events::event::EventInterface;
     // EventTarget::DispatchEvent's internal (non-bindings) trust assignment.
     event.BaseEventMut().SetTrusted(true);
-    DispatchCanonical(dispatcher, EventRef::new(event), target);
+    let Some(target) = dispatcher.targets.ResolveTarget(target) else {
+        return;
+    };
+    DispatchCanonical(dispatcher, EventRef::new(event), &target);
 }
 
 pub(crate) fn DispatchCanonical(
     dispatcher: &PageEventDispatcher<'_, '_>,
     event: EventRef,
-    target: u64,
+    target: &EventTargetRef,
 ) -> NativeResult {
     DispatchCanonicalWithResult(dispatcher, event, target).0
 }
@@ -309,7 +317,7 @@ pub(crate) fn DispatchCloseWatcher(
 pub(crate) fn DispatchCanonicalWithResult(
     dispatcher: &PageEventDispatcher<'_, '_>,
     event: EventRef,
-    target: u64,
+    target: &EventTargetRef,
 ) -> (NativeResult, DispatchEventResult) {
     let Ok((_, result)) = DispatchNative(dispatcher, event.clone(), target) else {
         return (NativeResult::kNotCanceled, DispatchEventResult::default());
@@ -330,13 +338,14 @@ pub(crate) fn DispatchSimulated(
     let Some(node) = dispatcher.targets.ResolveTarget(target) else {
         return Ok(());
     };
+    let target_node = node.clone();
     EventDispatcher::DispatchSimulatedClickWithDispatch(
         node,
         Some(underlying),
         SimulatedClickCreationScope::kFromUserAgent,
         dispatcher,
         dispatcher,
-        &mut |event| DispatchCanonical(dispatcher, event, target),
+        &mut |event| DispatchCanonical(dispatcher, event, &target_node),
     )
 }
 
@@ -353,13 +362,14 @@ pub(crate) fn DispatchSimulatedWithoutUnderlying(
     let Some(node) = dispatcher.targets.ResolveTarget(target) else {
         return Ok(());
     };
+    let target_node = node.clone();
     EventDispatcher::DispatchSimulatedClickWithDispatch(
         node,
         None,
         creation_scope,
         dispatcher,
         dispatcher,
-        &mut |event| DispatchCanonical(dispatcher, event, target),
+        &mut |event| DispatchCanonical(dispatcher, event, &target_node),
     )
 }
 
@@ -387,7 +397,7 @@ pub(crate) fn DispatchDOMActivate(
 /// the Event for this listener invocation: target, currentTarget and phase,
 /// and whether only capture listeners run.
 fn ListenerStep(
-    dispatcher: &PageEventDispatcher<'_, '_>,
+    _dispatcher: &PageEventDispatcher<'_, '_>,
     event: &EventRef,
 ) -> (u64, u64, EventPhase, bool) {
     use interaction_event_dispatch::core::dom::events::event::PhaseType;
@@ -396,7 +406,7 @@ fn ListenerStep(
     let id = |target: Option<EventTargetRef>| {
         target
             .as_ref()
-            .and_then(|target| dispatcher.targets.NodeId(target))
+            .and_then(HostTargetId)
             .unwrap_or(0)
     };
     let phase = match base.eventPhase() {
@@ -459,8 +469,12 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
 /// owners, the turn's resident geometry and the EventHandling default tails
 /// through it, and read the DOM themselves.
 impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'frame> {
+    // The default actions name targets by node id (seam until round B2).
     fn DispatchEvent(&self, target: u64, event: EventRef) -> NativeResult {
-        DispatchCanonical(self, event, target)
+        match self.targets.ResolveTarget(target) {
+            Some(target) => DispatchCanonical(self, event, &target),
+            None => NativeResult::kNotCanceled,
+        }
     }
     fn DispatchScopedEvent(&self, target: u64, event: EventRef) {
         DispatchScoped(self, event, target);
@@ -715,7 +729,7 @@ impl EventDispatchObserver for PageEventDispatcher<'_, '_> {
 }
 impl MouseNestedDispatch for PageEventDispatcher<'_, '_> {
     fn DispatchEvent(&self, node: EventTargetRef, event: MouseEvent) -> NativeResult {
-        DispatchCanonical(self, EventRef::new(event), self.NodeId(&node))
+        DispatchCanonical(self, EventRef::new(event), &node)
     }
     fn Now(&self) -> TimeTicks {
         self.units.event_dispatch.clock.Now()
@@ -740,7 +754,7 @@ fn AccessibilityCoordinates(
     if scope != SimulatedClickCreationScope::kFromAccessibility {
         return Ok(None);
     }
-    let Some(id) = dispatcher.targets.NodeId(node) else {
+    let Some(id) = node.ToNode().map(|node| node.Id()) else {
         return Ok(Some(AccessibilityCoordinates::NoLayoutBox));
     };
     let is_element = ReadNode(&dispatcher.document, id, |_, node, _| {

@@ -505,8 +505,8 @@ impl DragController {
         });
         let source = self.GetDragState().drag_src.borrow().clone();
         let same_document = source.as_ref().is_some_and(|source| {
-            editing.KeyboardTargets().OwnerDocumentHandle(source)
-                == Some(editing.Document().borrow().GetDocument().RootHandle())
+            editing.KeyboardTargets().DocumentArenaId(source)
+                == Some(editing.Document().borrow().GetDocument().ArenaId())
         });
         DragSelectionFacts {
             same_document,

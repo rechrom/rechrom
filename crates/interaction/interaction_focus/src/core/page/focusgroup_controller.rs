@@ -114,7 +114,7 @@ pub fn HandleHomeEndKeyboardEvent(
 }
 fn CurrentTarget(context: &dyn FocusgroupContext, event: &KeyboardEventRef) -> Option<Node> {
     let focused = context.FocusedElement()?;
-    (event.borrow().RawTarget()?.NodeId() == Some(focused.0)).then_some(focused)
+    (event.borrow().RawTarget()?.ToNode().map(|node| node.Id()) == Some(focused.0)).then_some(focused)
 }
 pub fn Advance(context: &dyn FocusgroupContext, initial: Node, direction: D) -> bool {
     if context.V2Enabled() {

@@ -1071,7 +1071,7 @@ impl WheelScrollableTraversal for FrameWheelScrollableTraversal {
         &'a self,
         target: Option<&EventTargetRef>,
     ) -> Box<dyn Iterator<Item = Rc<dyn WheelScrollableArea>> + 'a> {
-        let Some(node_id) = target.and_then(|target| self.targets.TargetNodeId(target)) else {
+        let Some(node_id) = target.and_then(|target| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(target)) else {
             return Box::new(std::iter::empty());
         };
         let owner = self.owner.clone();

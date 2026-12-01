@@ -601,7 +601,7 @@ impl PopupLifecycle<'_> {
             .ok_or(PointerDomError::MissingLifecycleService)
     }
     fn Id(&self, node: &EventTargetRef) -> Option<u64> {
-        self.context.event_targets.TargetNodeId(node)
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)
     }
     fn Open(&self, node: u64) -> bool {
         self.Read(|d| d.FindNodeById(node).is_some_and(|node| d.PopoverOpen(node)))

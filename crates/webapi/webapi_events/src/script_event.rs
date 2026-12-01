@@ -447,7 +447,7 @@ pub fn ScriptUIEventMember<H: ScriptEventHost + ?Sized>(
             "buttons" => Some(HostValue::Number(mouse.buttons() as f64)),
             "relatedTarget" => mouse
                 .relatedTarget()
-                .and_then(|target| target.NodeId())
+                .and_then(|target| target.ToNode().map(|node| node.Id()))
                 .map(|id| HostValue::Object(HostObjectRef { id })),
             _ => None,
         };
@@ -514,7 +514,7 @@ pub fn NativeEventMember<H: ScriptEventHost + ?Sized>(
     // members read the dispatched Event itself.
     let result = match member {
         "submitter" => owner.Submitter().map(|target| {
-            target.NodeId().map_or(HostValue::Null(JavaScriptNull), |id| {
+            target.ToNode().map(|node| node.Id()).map_or(HostValue::Null(JavaScriptNull), |id| {
                 HostValue::Object(HostObjectRef { id })
             })
         }),

@@ -34,7 +34,6 @@ use interaction_scrolling::core::input::scroll_manager::{ScrollManager, ScrollNo
 
 use crate::{
     event_dispatch_unit::dom_event::DomEventTargets,
-    event_dispatch_unit::event::EventTargetResolver,
     interaction_contract::{InteractionDocument, ReadNode},
     event_dispatch_unit::dispatcher::{DispatchEventResult as PageDispatchEventResult, EventDispatcher},
     scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners,
@@ -151,8 +150,7 @@ impl PageKeyboardScrollNodesForPage {
 impl KeyboardScrollNodes for PageKeyboardScrollNodesForPage {
     fn ScrollNode(&self, target: &EventTargetRef) -> ScrollNodeRef {
         self.scroll.KeyboardScrollNode(
-            self.targets
-                .NodeId(target)
+            crate::event_dispatch_unit::dom_event::HostTargetId(target)
                 .expect("keyboard target belongs to the current Page document"),
         )
     }

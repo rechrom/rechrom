@@ -408,22 +408,16 @@ impl<M: ?Sized> MouseWheelEventManager<M> {
 
 // The target's node in the frame's live DOM: a target of another document
 // (or the Window) has none.
-fn NodeIndex(
-    targets: &DomEventTargets,
-    document: &dom::Document,
-    node: &EventTargetRef,
-) -> Option<usize> {
-    if targets.OwnerDocumentHandle(node) != Some(document.RootHandle()) {
-        return None;
-    }
-    document.FindNodeById(targets.TargetNodeId(node)?)
+fn NodeIndex(document: &dom::Document, node: &EventTargetRef) -> Option<usize> {
+    // EventTarget::ToNode, then the node in this Document's arena.
+    node.ToNode()?.Index(document)
 }
 
 // Source: mouse_wheel_event_manager.cc:145 (Node::IsTextNode).
 fn IsTextNode(target_query: &dyn WheelTargetQuery, node: &EventTargetRef) -> bool {
     let owner = target_query.DOM().borrow();
     let document = owner.GetDocument();
-    NodeIndex(target_query.Targets(), document, node).is_some_and(|index| {
+    NodeIndex(document, node).is_some_and(|index| {
         document.Node(index).Type() == dom::persistent_document::DOMNodeType::kText
     })
 }
@@ -437,8 +431,8 @@ fn FlatTreeParent(
     let owner = target_query.DOM().borrow();
     let document = owner.GetDocument();
     let targets = target_query.Targets();
-    let parent = document.FlatTreeParent(NodeIndex(targets, document, node)?)?;
-    targets.TargetFromBorrowedDocument(document, document.Node(parent).Id())
+    let parent = document.FlatTreeParent(NodeIndex(document, node)?)?;
+    Some(targets.Target(document.NodeHandle(parent)))
 }
 
 // Source: mouse_wheel_event_manager.cc:156-157 (Document::documentElement).
@@ -446,7 +440,5 @@ fn DocumentElement(target_query: &dyn WheelTargetQuery) -> Option<EventTargetRef
     let owner = target_query.DOM().borrow();
     let document = owner.GetDocument();
     let element = document.DocumentElement()?;
-    target_query
-        .Targets()
-        .TargetFromBorrowedDocument(document, document.Node(element).Id())
+    Some(target_query.Targets().Target(document.NodeHandle(element)))
 }

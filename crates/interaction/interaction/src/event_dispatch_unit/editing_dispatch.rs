@@ -199,7 +199,7 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
                     .source_input
                     .mouse
                     .MousePressNode()
-                    .and_then(|node| node.NodeId())
+                    .and_then(|node| node.ToNode().map(|node| node.Id()))
                     .map(|node| scroll.KeyboardScrollNode(node)),
                 false,
             ))

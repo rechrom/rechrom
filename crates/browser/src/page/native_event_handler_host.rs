@@ -649,7 +649,7 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
             .get(&self.token)
             .cloned();
         if let Some(client) = client {
-            let node = target.NodeId().expect("pointerdown Node");
+            let node = target.ToNode().expect("pointerdown Node").Id();
             client.WillDispatchPointerDown(self.token, node);
             self.Apply(EventHandlerChromeEffect::WillDispatchPointerDown {
                 frame: self.token,
@@ -671,7 +671,7 @@ impl PageEventHandlerChromeClient for NativeEventHandlerChrome {
             .borrow()
             .get(&self.token)
             .cloned();
-        let node = target.NodeId().expect("mousedown Node");
+        let node = target.ToNode().expect("mousedown Node").Id();
         if let Some(client) = &autofill {
             client.DidDispatchMouseDown(self.token, node);
         }

@@ -289,7 +289,7 @@ impl<S: InvocationStore> ScopedEventListenerInvoker for EventInvocation<'_, '_, 
                     .target()
                     .and_then(|event_target| match event_target.Kind() {
                         EventTargetKind::Window => Some(0),
-                        EventTargetKind::Node => event_target.NodeId(),
+                        EventTargetKind::Node => event_target.ToNode().map(|node| node.Id()),
                         EventTargetKind::Other => None,
                     })
                     .unwrap_or(*target);

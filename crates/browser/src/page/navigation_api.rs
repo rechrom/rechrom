@@ -1299,7 +1299,7 @@ impl NavigationApiEnvironment for NavigationWindowEnvironment {
         source: &EventTargetRef,
     ) -> Option<Rc<interaction::dispatch::core::fileapi::form_data_object::FormDataObject>> {
         let document = self.Document();
-        let node = source.NodeId()?;
+        let node = source.ToNode()?.Id();
         {
             let owner = document.borrow();
             let doc = owner.GetDocument();

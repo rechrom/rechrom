@@ -380,8 +380,7 @@ impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
         !Rc::ptr_eq(frame, &self.frame)
     }
     fn DomNodeId(&self, node: &EventTargetRef) -> i32 {
-        self.document
-            .TargetNodeId(node)
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)
             .and_then(|id| i32::try_from(id).ok())
             .unwrap_or(0)
     }
@@ -407,9 +406,7 @@ impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
         event: &WebPointerEvent,
         node: &EventTargetRef,
     ) -> PointerTouchAction {
-        let id = self
-            .document
-            .TargetNodeId(node)
+        let id = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)
             .expect("touch-action node of the frame Document");
         self.view.EffectiveTouchAction(
             id,
@@ -429,8 +426,7 @@ impl PointerEventEnvironment for FramePointerFrame<'_, '_> {
         &self,
         node: &EventTargetRef,
     ) -> Option<Rc<dyn PointerResizeArea>> {
-        self.document
-            .TargetNodeId(node)
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)
             .and_then(|id| self.view.ScrollControls().EnclosingLayerScrollableArea(id))
     }
     fn ConvertFromRootFrame(&self, _: &Rc<()>, point: PointF) -> PointF {

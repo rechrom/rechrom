@@ -19,7 +19,9 @@ pub type TreeScopeEventContextRef = Rc<RefCell<TreeScopeEventContext>>;
 // copies of DOM nodes. The source Member owners map to Rc handles.
 #[derive(Clone)]
 pub struct NodeEventContext {
-    node_: EventTargetRef,
+    // node_event_context.h:72-73: Member<Node> node_, Member<EventTarget>
+    // current_target_ (the same node's EventTarget object here).
+    node_: dom::Node,
     current_target_: EventTargetRef,
     tree_scope_event_context_: Option<TreeScopeEventContextRef>,
     invocation_target_in_shadow_tree_: bool,
@@ -29,7 +31,7 @@ impl NodeEventContext {
     // Source: node_event_context.h:44; node_event_context.cc:38-45
     pub fn new(entry: &EventPathEntry) -> Self {
         Self {
-            node_: entry.node.clone(),
+            node_: entry.node,
             current_target_: entry.current_target.clone(),
             tree_scope_event_context_: None,
             invocation_target_in_shadow_tree_: entry.invocation_target_in_shadow_tree,
@@ -40,8 +42,8 @@ impl NodeEventContext {
     // Rc/Drop retain and release precisely the three source Member owners.
 
     // Source: node_event_context.h:47
-    pub fn GetNode(&self) -> EventTargetRef {
-        self.node_.clone()
+    pub fn GetNode(&self) -> dom::Node {
+        self.node_
     }
 
     // Source: node_event_context.h:49-56
@@ -90,7 +92,9 @@ impl NodeEventContext {
         }
         // Release every Event/context borrow before listener invocation so a
         // synchronous listener may reenter dispatch with the same Event owner.
-        dispatch.HandleNodeLocalEvents(&self.node_, event);
+        // node_->HandleLocalEvents: the DOM path entry's current target is
+        // node_'s own EventTarget object.
+        dispatch.HandleNodeLocalEvents(&self.current_target_, event);
     }
 }
 

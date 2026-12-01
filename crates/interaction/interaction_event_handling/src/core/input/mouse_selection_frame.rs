@@ -263,7 +263,7 @@ impl MousePressDefaultPort<MouseDefaultEvent<'_>> for FrameMouseDefaults<'_, '_>
     }
     // Document::SetSequentialFocusNavigationStartingPoint (document.cc).
     fn SetSequentialFocusNavigationStartingPoint(&self, n: Option<&EventTargetRef>) {
-        let id = n.and_then(|n| self.document.TargetNodeId(n));
+        let id = n.and_then(|n| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(n));
         interaction_focus::core::dom::document_focus::SetSequentialFocusNavigationStartingPoint(
             self.dispatcher.GetDocumentFocus().DOMOwner(),
             id,
@@ -282,8 +282,7 @@ impl MousePressDefaultPort<MouseDefaultEvent<'_>> for FrameMouseDefaults<'_, '_>
         self.selection.positions.selection.MouseDownMayStartSelect()
     }
     fn HasUserScrollableLayoutBox(&self, n: &EventTargetRef) -> bool {
-        self.document
-            .TargetNodeId(n)
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(n)
             .is_some_and(|id| self.dispatcher.GetDocumentFocus().layout.IsUserScrollable(id))
     }
 }
@@ -319,7 +318,7 @@ impl MouseDraggedDefaultPort<MouseDefaultEvent<'_>> for FrameMouseDefaults<'_, '
         self.document.FlatTreeParent(n)
     }
     fn GetLayoutObject(&self, n: &EventTargetRef) -> Option<MouseDragLayoutRef> {
-        let id = self.document.TargetNodeId(n)?;
+        let id = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(n)?;
         let layout = self.view.as_ref()?.AutoscrollLayoutForNode(id)?;
         Some(Rc::new(FrameDragLayout(layout)))
     }
@@ -456,7 +455,7 @@ pub fn UpdateDragAndDropAutoscroll<'scope>(
 ) {
     WithMouseDefaults(turn, frame, dispatcher, |defaults| {
         let layout = target
-            .and_then(|node| defaults.document.TargetNodeId(node))
+            .and_then(|node| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node))
             .and_then(|id| defaults.view.as_ref()?.AutoscrollLayoutForNode(id));
         AutoscrollController::WithState(defaults, &defaults.page.GetAutoscrollController())
             .UpdateDragAndDrop(layout, event.PositionInRootFrame(), event.TimeStamp());

@@ -58,10 +58,8 @@ impl TreeScopeEventContext {
             .identity
             .clone()
     }
-    pub fn RootNode(&self) -> EventTargetRef {
-        self.snapshot_.TreeScopes()[self.scope_index_]
-            .root_node
-            .clone()
+    pub fn RootNode(&self) -> dom::Node {
+        self.snapshot_.TreeScopes()[self.scope_index_].root_node
     }
 
     // Source: tree_scope_event_context.h:58-62,119-128
@@ -106,7 +104,7 @@ impl TreeScopeEventContext {
                 .borrow()
                 .IsUnclosedTreeOf(self)
             {
-                result.push(context.GetNode());
+                result.push(path.NodeTarget(context.GetNode()));
             }
         }
         if let Some(window) = window {

@@ -948,10 +948,12 @@ pub trait LocalFrameDOMDispatch {
     fn GetDocumentFocus(&self) -> Rc<interaction_focus::core::dom::document_focus::DocumentFocus>;
     /// The EventTarget a node of the frame's Document is dispatched as
     /// (Blink's Node is its own EventTarget); None for another Document's
-    /// node.
+    /// node. Seam to the hit-testing `NodeRef` until round B2 makes it
+    /// `dom::Node`; then it is `DomEventTargets::Target`.
     fn EventTargetForNode(&self, node: &NodeRef) -> Option<EventTargetRef>;
     /// The frame Document's Node an EventTarget names (EventTarget::ToNode),
-    /// rooted in its live LayoutObject when it has one.
+    /// rooted in its live LayoutObject when it has one. Seam to the
+    /// hit-testing `NodeRef` until round B2; then it is `ToNode`.
     fn NodeForEventTarget(&self, target: &EventTargetRef) -> Option<NodeRef>;
     /// Document::HoverElement() (document.h hover_element_).
     fn HoverElement(&self) -> Option<NodeRef>;

@@ -4,7 +4,6 @@
 use super::local_frame::{LocalFrameDomain, LocalFrameView};
 use super::*;
 use foundation::{gfx, LayoutUnit, PhysicalRect, PhysicalSize};
-use interaction::event_dispatch_unit::event::EventTargetResolver;
 use interaction::event_handling_unit::event_handler_frame::{
     PageEventHandlerFrameDomain, PageEventHandlerFrameInputClient, PageEventHandlerSubframe,
 };
@@ -146,10 +145,12 @@ impl NativeEventHandlerFrame {
         let domain = self.domain.upgrade()?;
         let frame = domain.Frame(self.token)?;
         let document = domain.Document(frame.parent)?.Handle();
-        domain
-            .FocusInteraction(frame.parent)?
-            .DOMEventTargets(&document)
-            .ResolveTarget(frame.state.Owner()?.Id())
+        let owner = frame.state.Owner()?;
+        let targets = domain.FocusInteraction(frame.parent)?.DOMEventTargets(&document);
+        // The owner element is a live node of the parent Document; the
+        // element is its own EventTarget.
+        targets.ReadDocument(|document| owner.Index(document))?;
+        Some(targets.Target(owner))
     }
     pub(super) fn NodeFrameIdentity(&self, target: &EventTargetRef) -> Option<Rc<()>> {
         let domain = self.domain.upgrade()?;
@@ -163,10 +164,9 @@ impl NativeEventHandlerFrame {
             let Some(engine) = domain.FocusInteraction(token) else {
                 continue;
             };
-            if engine
-                .DOMEventTargets(&document.Handle())
-                .NodeId(target)
-                .is_some()
+            let targets = engine.DOMEventTargets(&document.Handle());
+            if targets.DocumentArenaId(target)
+                == Some(targets.ReadDocument(|document| document.ArenaId()))
             {
                 return Some(engine.SourceInputOwners().pointer_frame.identity.clone());
             }
@@ -626,7 +626,8 @@ impl PageEventHandlerFrameDomain for NativeEventHandlerFrame {
         NativeEventHandlerFrame::IsDescendantOf(self, identity)
     }
     fn SubframeForTarget(&self, target: &EventTargetRef) -> PageEventHandlerSubframe {
-        let Some(id) = target.NodeId() else {
+        // EventTarget::ToNode; layout output still names nodes by id.
+        let Some(id) = target.ToNode().map(|node| node.Id()) else {
             return PageEventHandlerSubframe::None;
         };
         let domain = self.Domain();

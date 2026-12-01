@@ -1,13 +1,23 @@
+// Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
+// Source: third_party/blink/renderer/core/dom/node.h:1392 (Node::ToNode: a
+// Node is its own EventTarget); core/dom/events/event_target.h:145-148 and
+// event_target.cc:394-408 (EventTarget::ToNode / ToLocalDOMWindow return
+// null for any other target).
 // Rechrom glue, not a Chromium class: Blink's Node and LocalDOMWindow are
-// EventTargets directly. Rechrom's DOM keeps one node arena, so these handles
-// name a (document owner, node id) as the EventTarget, and project the DOM's
-// own event-path values (dom::DOMEventPath, event_path.cc:42-231) into the
+// EventTargets directly. Rechrom's EventTarget is an `Rc<dyn EventTarget>`,
+// so this registry keeps the one target object of each `dom::Node` (the one
+// node handle) and of each Document's Window, and projects the DOM's own
+// event-path values (dom::DOMEventPath, event_path.cc:42-231) into the
 // dispatch EventPath without building a second tree.
 
-//! Retained DOM identities and canonical DOM event-path projections.
+//! Node and Window EventTargets of the live DOM owner, and canonical DOM
+//! event-path projections.
 //!
-//! DOM freezes tree/slot/scope facts. This adapter only replaces its IDs with
-//! stable dispatch handles and keeps that same snapshot alive during reentry.
+//! A node target IS its `dom::Node` (`EventTarget::ToNode`); the registry
+//! only gives each node one target object, so targets compare by pointer as
+//! Blink's `Node*` does. DOM freezes tree/slot/scope facts; the projection
+//! names their nodes with `dom::Node` and keeps that snapshot alive during
+//! reentry.
 
 use std::{
     cell::{Cell, RefCell},
@@ -16,7 +26,7 @@ use std::{
 };
 
 use dom::{
-    persistent_document::{DOMNamespace, DOMNodeType, DOMOwnerHandle},
+    persistent_document::{DOMNamespace, DOMNodeType},
     DOMEventPath, Document,
 };
 use crate::core::dom::events::{
@@ -35,18 +45,15 @@ use crate::core::dom::events::{
 /// The live DOM owner the targets and paths borrow.
 pub type InteractionDocument = Rc<RefCell<dom::DOM>>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct TargetIdentity {
-    owner: DOMOwnerHandle,
-    id: u64,
-}
-
 struct DomEventTarget {
+    self_: Weak<DomEventTarget>,
     // Retain the arena owner, rather than an arena address borrowed across JS.
     _document: Option<InteractionDocument>,
     window_document: Option<Rc<WindowDocumentOwner>>,
     kind: EventTargetKind,
-    identity: TargetIdentity,
+    // Node::ToNode (node.h:1392): the node this target is. None for the
+    // Window (EventTarget::ToNode, event_target.cc:394-396).
+    node: Option<dom::Node>,
     registry: Weak<DomEventTargets>,
 }
 
@@ -59,19 +66,21 @@ impl EventTarget for DomEventTarget {
         if self.kind != EventTargetKind::Window {
             return None;
         }
-        let registry = self.registry.upgrade()?;
-        let view = registry.targets.borrow().get(&self.identity).cloned()?;
+        self.registry.upgrade()?;
+        let view: crate::core::events::ui_event::AbstractViewRef = self.self_.upgrade()?;
         Some(view)
     }
     fn SecurityOriginOwner(&self) -> Option<Rc<dyn foundation::security::SecurityOriginOwner>> {
-        let document = self._document.as_ref()?.borrow();
-        (document.GetDocument().RootHandle() == self.identity.owner).then(|| {
-            document.GetDocument().SecurityContext().Origin().clone()
+        let node = self.node?;
+        let owner = self._document.as_ref()?.borrow();
+        let document = owner.GetDocument();
+        (document.ArenaId() == node.ArenaId()).then(|| {
+            document.SecurityContext().Origin().clone()
                 as Rc<dyn foundation::security::SecurityOriginOwner>
         })
     }
-    fn NodeId(&self) -> Option<u64> {
-        self._document.as_ref().map(|_| self.identity.id)
+    fn ToNode(&self) -> Option<dom::Node> {
+        self.node
     }
     fn Kind(&self) -> EventTargetKind {
         self.kind
@@ -80,43 +89,35 @@ impl EventTarget for DomEventTarget {
         self.pseudo_facts().is_some()
     }
     fn IsConnected(&self) -> bool {
-        let Some(document_owner) = self._document.as_ref() else {
+        let (Some(document_owner), Some(node)) = (self._document.as_ref(), self.node) else {
             return false;
         };
         let owner = document_owner.borrow();
         let document = owner.GetDocument();
-        document.RootHandle() == self.identity.owner
-            && document
-                .FindNodeById(self.identity.id)
-                .is_some_and(|node| document.IsConnectedToDocument(node))
+        node.Index(document)
+            .is_some_and(|index| document.IsConnectedToDocument(index))
     }
     fn HasActivationBehavior(&self) -> bool {
         self.pseudo_facts()
             .is_some_and(|facts| facts.HasActivationBehavior())
     }
     fn CorrespondingElement(&self) -> Option<EventTargetRef> {
-        let id = {
+        let element = {
             let owner = self._document.as_ref()?.borrow();
             let document = owner.GetDocument();
-            if document.RootHandle() != self.identity.owner {
-                return None;
-            }
-            let node = document.FindNodeById(self.identity.id)?;
+            let index = self.node?.Index(document)?;
             document
-                .PseudoElementFacts(node)
-                .map(|p| document.Node(p.originating_element).Id())?
+                .PseudoElementFacts(index)
+                .map(|p| document.NodeHandle(p.originating_element))?
         };
-        Some(self.registry.upgrade()?.target(self.identity.owner, id))
+        Some(self.registry.upgrade()?.Target(element))
     }
 }
 impl DomEventTarget {
     fn pseudo_facts(&self) -> Option<dom::persistent_document::DOMPseudoElementFacts> {
         let owner = self._document.as_ref()?.borrow();
         let document = owner.GetDocument();
-        if document.RootHandle() != self.identity.owner {
-            return None;
-        }
-        document.PseudoElementFacts(document.FindNodeById(self.identity.id)?)
+        document.PseudoElementFacts(self.node?.Index(document)?)
     }
 }
 impl crate::core::dom::events::event::CSSPseudoElement for DomEventTarget {
@@ -145,19 +146,20 @@ impl WindowDocumentOwner {
     }
 }
 
-/// One identity registry for the live DOM owner. Zero names its Window; all
-/// node and scope keys also include the arena identity, so equal IDs in other
-/// documents never alias. Detached targets retain the same handle.
+/// The EventTarget objects of the live DOM owner: one per `dom::Node` and
+/// one Window per Document (keyed by its Document node). `dom::Node` already
+/// names its arena, so equal node ids in other documents never alias.
+/// Detached targets retain the same object.
 pub struct DomEventTargets {
     self_: Weak<Self>,
     document: InteractionDocument,
-    targets: RefCell<HashMap<TargetIdentity, Rc<DomEventTarget>>>,
-    identities: RefCell<HashMap<usize, TargetIdentity>>,
-    scopes: RefCell<HashMap<TargetIdentity, TreeScopeRef>>,
-    documents: RefCell<HashMap<DOMOwnerHandle, DocumentIdentityRef>>,
+    nodes: RefCell<HashMap<dom::Node, Rc<DomEventTarget>>>,
+    windows: RefCell<HashMap<dom::Node, Rc<DomEventTarget>>>,
+    scopes: RefCell<HashMap<dom::Node, TreeScopeRef>>,
+    documents: RefCell<HashMap<dom::Node, DocumentIdentityRef>>,
     reporting_contexts: RefCell<
         HashMap<
-            DOMOwnerHandle,
+            dom::Node,
             Rc<crate::core::frame::reporting_context::ReportingContext>,
         >,
     >,
@@ -165,36 +167,72 @@ pub struct DomEventTargets {
         Rc<crate::core::frame::reporting_context::ConsoleMessageStorage>,
 }
 
+/// The one seam back to `u64` targets, inverse of
+/// [`DomEventTargets::ResolveTarget`]: the WebAPI host id of a Node or
+/// Window target (the node id, 0 for a Window), for the interfaces still
+/// keyed by `u64` (focus/default-action state until round B2, editing until
+/// C1, WebAPI listener and wrapper keys). Code that wants the node calls
+/// `EventTarget::ToNode`.
+pub fn HostTargetId(target: &EventTargetRef) -> Option<u64> {
+    match target.Kind() {
+        EventTargetKind::Window => Some(0),
+        _ => target.ToNode().map(|node| node.Id()),
+    }
+}
+
 fn target_pointer(target: &EventTargetRef) -> usize {
     Rc::as_ptr(target) as *const () as usize
 }
 
 impl DomEventTargets {
-    /// The EventTarget for node `node_id` of the current document (0 names
-    /// the Window), or None when the node is gone.
-    pub fn ResolveTarget(&self, node_id: u64) -> Option<EventTargetRef> {
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        if node_id != 0 && document.FindNodeById(node_id).is_none() {
-            return None;
+    /// The EventTarget a Node is (node.h:1392: Blink's Node is its own
+    /// EventTarget). One object per node, so targets compare by pointer as
+    /// `Node*` does. Reads no DOM state, so it is safe while the Document
+    /// is borrowed.
+    pub fn Target(&self, node: dom::Node) -> EventTargetRef {
+        if let Some(target) = self.nodes.borrow().get(&node) {
+            return target.clone();
         }
-        Some(self.target(document.RootHandle(), node_id))
+        let target = Rc::new_cyclic(|self_: &Weak<DomEventTarget>| DomEventTarget {
+            self_: self_.clone(),
+            _document: Some(self.document.clone()),
+            window_document: None,
+            kind: EventTargetKind::Node,
+            node: Some(node),
+            registry: self.self_.clone(),
+        });
+        self.nodes.borrow_mut().insert(node, target.clone());
+        target
     }
-    /// The one EventTarget handle for node `id` of document `owner`
-    /// (`id` 0 names the Window).
-    pub fn Target(&self, owner: DOMOwnerHandle, id: u64) -> EventTargetRef {
-        self.target(owner, id)
+    /// Seam for node ids still held as `u64` by the focus, hit-testing and
+    /// default-action state (round B2), editing (C1) and WebAPI host ids:
+    /// the EventTarget of node `node_id` of the current document (0 names
+    /// the Window), or None when the node is gone. Code holding a
+    /// `dom::Node` calls [`Self::Target`].
+    pub fn ResolveTarget(&self, node_id: u64) -> Option<EventTargetRef> {
+        let node = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            if node_id == 0 {
+                let window: EventTargetRef = self.window(document.RootHandle());
+                return Some(window);
+            }
+            document.NodeHandle(document.FindNodeById(node_id)?)
+        };
+        Some(self.Target(node))
     }
-    /// The node id a target handle names, without borrowing the DOM.
-    pub fn TargetNodeId(&self, target: &EventTargetRef) -> Option<u64> {
-        self.identity(target).map(|identity| identity.id)
+    /// Document::domWindow(): the current Document's LocalDOMWindow.
+    pub fn DomWindow(&self) -> EventTargetRef {
+        let document = self.document.borrow().GetDocument().RootHandle();
+        let window: EventTargetRef = self.window(document);
+        window
     }
     pub fn new(document: InteractionDocument) -> Rc<Self> {
         Rc::new_cyclic(|self_| Self {
             self_: self_.clone(),
             document,
-            targets: RefCell::new(HashMap::new()),
-            identities: RefCell::new(HashMap::new()),
+            nodes: RefCell::new(HashMap::new()),
+            windows: RefCell::new(HashMap::new()),
             scopes: RefCell::new(HashMap::new()),
             documents: RefCell::new(HashMap::new()),
             reporting_contexts: RefCell::new(HashMap::new()),
@@ -205,21 +243,11 @@ impl DomEventTargets {
     /// LocalDOMWindow::ClearForReuse keeps the Window and gives the new
     /// Document a fresh node/scope registry. No listener or node table is copied.
     pub fn ForWindowReuse(document: InteractionDocument, previous: &Rc<Self>) -> Rc<Self> {
-        let previous_owner = previous.document.borrow().GetDocument().RootHandle();
-        previous.target(previous_owner, 0);
-        let window = previous.targets.borrow()[&TargetIdentity {
-            owner: previous_owner,
-            id: 0,
-        }]
-            .clone();
+        let previous_document = previous.document.borrow().GetDocument().RootHandle();
+        let window = previous.window(previous_document);
         let current = Self::new(document);
-        let owner = current.document.borrow().GetDocument().RootHandle();
-        let identity = TargetIdentity { owner, id: 0 };
-        current
-            .identities
-            .borrow_mut()
-            .insert(Rc::as_ptr(&window) as *const () as usize, identity);
-        current.targets.borrow_mut().insert(identity, window);
+        let current_document = current.document.borrow().GetDocument().RootHandle();
+        current.windows.borrow_mut().insert(current_document, window);
         current
     }
 
@@ -230,6 +258,7 @@ impl DomEventTargets {
 
     /// document.cc:8913-8926. Keyboard and editing commands share this exact
     /// target selection, without a visible-selection query or layout barrier.
+    /// `focused` is the focus state's node id (seam until round B2).
     pub fn EventTargetNodeForDocument(
         &self,
         focused: Option<u64>,
@@ -238,18 +267,16 @@ impl DomEventTargets {
             return Some(target);
         }
         // PluginDocument is absent from the embedding's document kinds.
-        let id = {
+        let node = {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
             let body = (document.DocumentType(document.Root())
                 == dom::persistent_document::DOMDocumentType::kHTML)
                 .then(|| document.BodyElement())
                 .flatten();
-            document
-                .Node(body.or_else(|| document.DocumentElement())?)
-                .Id()
+            document.NodeHandle(body.or_else(|| document.DocumentElement())?)
         };
-        self.ResolveTarget(id)
+        Some(self.Target(node))
     }
 
     /// Publish only after the source Window choice and graph preparation.
@@ -260,42 +287,56 @@ impl DomEventTargets {
     }
 
     pub fn WindowDocument(&self) -> Rc<WindowDocumentOwner> {
-        let owner = self.document.borrow().GetDocument().RootHandle();
-        self.target(owner, 0);
-        self.targets.borrow()[&TargetIdentity { owner, id: 0 }]
+        let document = self.document.borrow().GetDocument().RootHandle();
+        self.window(document)
             .window_document
             .as_ref()
             .expect("Window document owner")
             .clone()
     }
 
-    fn target(&self, owner: DOMOwnerHandle, id: u64) -> EventTargetRef {
-        let identity = TargetIdentity { owner, id };
-        if let Some(target) = self.targets.borrow().get(&identity) {
-            return target.clone();
+    /// The Window of the Document whose node is `document`.
+    fn window(&self, document: dom::Node) -> Rc<DomEventTarget> {
+        if let Some(window) = self.windows.borrow().get(&document) {
+            return window.clone();
         }
-        let target = Rc::new(DomEventTarget {
-            _document: (id != 0).then(|| self.document.clone()),
-            window_document: (id == 0).then(|| {
-                Rc::new(WindowDocumentOwner {
-                    capabilities: Default::default(),
-                    document: RefCell::new(self.document.clone()),
-                    attached: Cell::new(true),
-                })
-            }),
-            identity,
+        let window = Rc::new_cyclic(|self_: &Weak<DomEventTarget>| DomEventTarget {
+            self_: self_.clone(),
+            _document: None,
+            window_document: Some(Rc::new(WindowDocumentOwner {
+                capabilities: Default::default(),
+                document: RefCell::new(self.document.clone()),
+                attached: Cell::new(true),
+            })),
+            kind: EventTargetKind::Window,
+            node: None,
             registry: self.self_.clone(),
-            kind: if id == 0 {
-                EventTargetKind::Window
-            } else {
-                EventTargetKind::Node
-            },
         });
-        self.identities
-            .borrow_mut()
-            .insert(Rc::as_ptr(&target) as *const () as usize, identity);
-        self.targets.borrow_mut().insert(identity, target.clone());
-        target
+        self.windows.borrow_mut().insert(document, window.clone());
+        window
+    }
+
+    /// LocalDOMWindow::document(): the Document node of `target` when it is
+    /// a Window of this registry, else None.
+    pub fn WindowDocumentNode(&self, target: &EventTargetRef) -> Option<dom::Node> {
+        let pointer = target_pointer(target);
+        self.windows
+            .borrow()
+            .iter()
+            .find(|(_, window)| Rc::as_ptr(window) as *const () as usize == pointer)
+            .map(|(document, _)| *document)
+    }
+
+    /// The arena of the Document `target` belongs to (Node::GetDocument, or
+    /// LocalDOMWindow::document() for a Window of this registry); compare
+    /// with `Document::ArenaId`. Reads no DOM state.
+    pub fn DocumentArenaId(&self, target: &EventTargetRef) -> Option<u64> {
+        match target.ToNode() {
+            Some(node) => Some(node.ArenaId()),
+            None => self
+                .WindowDocumentNode(target)
+                .map(|document| document.ArenaId()),
+        }
     }
 
     /// Reads the registry's live Document for one query (Blink reads its
@@ -304,25 +345,31 @@ impl DomEventTargets {
         read(self.document.borrow().GetDocument())
     }
 
-    /// Reads the live Node `target` names (EventTarget::ToNode: Blink's Node
-    /// is its own EventTarget) in the registry's Document: None for a target
-    /// of another Document, the Window or a removed node. Zero names the
-    /// Document node.
+    /// Reads the live Node `target` is (EventTarget::ToNode) in the
+    /// registry's Document: None for a node of another Document, a removed
+    /// node or a non-node target. A Window of this registry reads its
+    /// Document node (LocalDOMWindow::document()).
     pub fn ReadNode<T>(
         &self,
         target: &EventTargetRef,
         read: impl FnOnce(&Document, usize) -> T,
     ) -> Option<T> {
-        let identity = self.identity(target)?;
+        let node = target.ToNode();
+        let window_document = match node {
+            Some(_) => None,
+            None => Some(self.WindowDocumentNode(target)?),
+        };
         let owner = self.document.borrow();
         let document = owner.GetDocument();
-        if identity.owner != document.RootHandle() {
-            return None;
-        }
-        let index = if identity.id == 0 {
-            document.Root()
-        } else {
-            document.FindNodeById(identity.id)?
+        let index = match (node, window_document) {
+            (Some(node), _) => node.Index(document)?,
+            (None, Some(window_document)) => {
+                if window_document.ArenaId() != document.ArenaId() {
+                    return None;
+                }
+                document.Root()
+            }
+            (None, None) => return None,
         };
         Some(read(document, index))
     }
@@ -334,11 +381,10 @@ impl DomEventTargets {
         target: &EventTargetRef,
         read: impl FnOnce(&Document, usize) -> Option<usize>,
     ) -> Option<EventTargetRef> {
-        let identity = self.identity(target)?;
-        let id = self.ReadNode(target, |document, index| {
-            read(document, index).map(|related| document.Node(related).Id())
+        let related = self.ReadNode(target, |document, index| {
+            read(document, index).map(|related| document.NodeHandle(related))
         })??;
-        Some(self.target(identity.owner, id))
+        Some(self.Target(related))
     }
 
     /// Node::parentNode.
@@ -397,31 +443,13 @@ impl DomEventTargets {
         .unwrap_or(false)
     }
 
-    /// Resolves through the same registry while the canonical Document is
-    /// already borrowed by its pre-unlink callback. This must not reborrow the
-    /// InteractionDocument RefCell.
-    pub fn TargetFromBorrowedDocument(
-        &self,
-        document: &Document,
-        id: u64,
-    ) -> Option<EventTargetRef> {
-        if id != 0 && document.FindNodeById(id).is_none() {
-            return None;
-        }
-        Some(self.target(document.RootHandle(), id))
-    }
-
     pub fn InputDeviceCapabilities(
         &self,
         fires_touch: bool,
     ) -> crate::core::events::ui_event::InputDeviceCapabilitiesRef {
-        let owner = self.document.borrow().GetDocument().RootHandle();
-        self.target(owner, 0);
+        let document = self.document.borrow().GetDocument().RootHandle();
         let window = self
-            .targets
-            .borrow()
-            .get(&TargetIdentity { owner, id: 0 })
-            .expect("canonical Window target")
+            .window(document)
             .window_document
             .clone()
             .expect("Window document owner");
@@ -430,13 +458,9 @@ impl DomEventTargets {
 
     /// UIEvent.view is the same Window allocation used as dispatch target.
     pub fn WindowView(&self) -> crate::core::events::ui_event::AbstractViewRef {
-        let owner = self.document.borrow().GetDocument().RootHandle();
-        self.target(owner, 0);
-        self.targets
-            .borrow()
-            .get(&TargetIdentity { owner, id: 0 })
-            .expect("canonical Window target")
-            .clone()
+        let document = self.document.borrow().GetDocument().RootHandle();
+        let view: crate::core::events::ui_event::AbstractViewRef = self.window(document);
+        view
     }
 
     /// The original Window supplement, keyed by its immutable Document owner.
@@ -446,14 +470,11 @@ impl DomEventTargets {
         view: &crate::core::events::ui_event::AbstractViewRef,
     ) -> Option<Rc<crate::core::frame::reporting_context::ReportingContext>> {
         let target: EventTargetRef = view.clone();
-        let identity = self.identity(&target)?;
-        if identity.id != 0 {
-            return None;
-        }
+        let document = self.WindowDocumentNode(&target)?;
         Some(
             self.reporting_contexts
                 .borrow_mut()
-                .entry(identity.owner)
+                .entry(document)
                 .or_insert_with(|| Rc::new(Default::default()))
                 .clone(),
         )
@@ -464,36 +485,27 @@ impl DomEventTargets {
         self.console_storage.clone()
     }
 
-    /// The immutable owning Document identity of this canonical EventTarget.
-    /// A new document may reuse numeric node IDs without becoming this target.
-    pub fn OwnerDocumentHandle(&self, target: &EventTargetRef) -> Option<DOMOwnerHandle> {
-        self.identity(target).map(|identity| identity.owner)
-    }
-
-    /// Node::ownerDocument() projected as the canonical Document EventTarget.
-    /// Document derives from Node in Blink, so this is the existing root-node
-    /// target rather than a synthetic target kind or sentinel identity.
+    /// Node::ownerDocument() as its EventTarget. Document derives from Node
+    /// in Blink, so this is the Document node's own target rather than a
+    /// synthetic target kind or sentinel identity. A Window names its
+    /// Document (LocalDOMWindow::document()).
     pub fn OwnerDocumentTarget(&self, target: &EventTargetRef) -> Option<EventTargetRef> {
-        let identity = self.identity(target)?;
-        Some(self.target(identity.owner, identity.owner.Id()))
+        let document = match target.ToNode() {
+            Some(_) => self.ReadNode(target, |document, _| document.RootHandle())?,
+            None => self.WindowDocumentNode(target)?,
+        };
+        Some(self.Target(document))
     }
 
-    fn identity(&self, target: &EventTargetRef) -> Option<TargetIdentity> {
-        self.identities
-            .borrow()
-            .get(&target_pointer(target))
-            .copied()
-    }
-
-    fn scope(&self, owner: DOMOwnerHandle, root: u64) -> TreeScopeRef {
+    fn scope(&self, root: dom::Node) -> TreeScopeRef {
         self.scopes
             .borrow_mut()
-            .entry(TargetIdentity { owner, id: root })
-            .or_insert_with(|| Rc::new(TargetIdentity { owner, id: root }))
+            .entry(root)
+            .or_insert_with(|| Rc::new(root))
             .clone()
     }
 
-    fn document_identity(&self, owner: DOMOwnerHandle) -> DocumentIdentityRef {
+    fn document_identity(&self, owner: dom::Node) -> DocumentIdentityRef {
         self.documents
             .borrow_mut()
             .entry(owner)
@@ -524,6 +536,11 @@ impl DomEventPaths {
 
     fn concrete_path(&self, path: &EventPathRef) -> DispatchPathRef {
         path.clone()
+    }
+
+    /// The EventTarget `node` is (Blink's implicit Node* -> EventTarget*).
+    pub fn Target(&self, node: dom::Node) -> EventTargetRef {
+        self.0.targets.Target(node)
     }
 }
 
@@ -572,10 +589,14 @@ impl DispatchPathAccess for DomEventPaths {
 }
 
 /// One dispatch's projection of the DOM's event-path values (the snapshot
-/// EventPath reads while listeners mutate the live DOM).
+/// EventPath reads while listeners mutate the live DOM). Its nodes are
+/// `dom::Node`s of the Document `document` names.
 pub struct DomEventPathProjection {
     canonical: DOMEventPath,
-    owner: DOMOwnerHandle,
+    // The Document node of the arena the path was built in.
+    document: dom::Node,
+    target: dom::Node,
+    pseudo_element_target: Option<dom::Node>,
     paths: DomEventPaths,
     entries: Vec<EventPathEntry>,
     scopes: Vec<EventPathScope>,
@@ -584,20 +605,18 @@ pub struct DomEventPathProjection {
 impl DomEventPaths {
     /// The DOM's immutable path values for `node` (event_path.cc:42-151).
     pub fn Snapshot(&self, node: &EventTargetRef, event: Option<&Event>) -> DOMEventPathSnapshotRef {
-        let identity = self
-            .0
-            .targets
-            .identity(node)
-            .expect("dispatch target belongs to the DOM owner");
+        let node = node
+            .ToNode()
+            .expect("dispatch target is a Node of the DOM owner");
         let owner = self.0.targets.document.borrow();
         let document = owner.GetDocument();
         assert_eq!(
-            identity.owner,
-            document.RootHandle(),
+            node.ArenaId(),
+            document.ArenaId(),
             "target arena is current"
         );
-        let index = document
-            .FindNodeById(identity.id)
+        let index = node
+            .Index(document)
             .expect("dispatch node remains retained by DOM");
         // Related-target paths use EventPath(node, nullptr), which crosses the
         // original shadow root. DOM alone owns assigned-slot/host traversal.
@@ -620,20 +639,28 @@ impl DomEventPaths {
                 },
             }),
         );
+        // The DOM path names nodes of this same arena by id.
+        let handle = |id: u64| {
+            document.NodeHandle(
+                document
+                    .FindNodeById(id)
+                    .expect("event path node belongs to the DOM arena"),
+            )
+        };
         let targets = &self.0.targets;
         let scopes = canonical
             .TreeScopes()
             .iter()
             .map(|scope| EventPathScope {
-                identity: targets.scope(identity.owner, scope.root_node_id),
-                root_node: targets.target(identity.owner, scope.root_node_id),
+                identity: targets.scope(handle(scope.root_node_id)),
+                root_node: handle(scope.root_node_id),
                 parent: scope.parent.map(|parent| {
-                    targets.scope(identity.owner, canonical.TreeScopes()[parent].root_node_id)
+                    targets.scope(handle(canonical.TreeScopes()[parent].root_node_id))
                 }),
-                target: scope.target.map(|id| targets.target(identity.owner, id)),
+                target: scope.target.map(|id| targets.Target(handle(id))),
                 is_closed_shadow_root: scope.closed,
                 containing_closed_shadow_tree: scope.containing_closed_tree.map(|closed| {
-                    targets.scope(identity.owner, canonical.TreeScopes()[closed].root_node_id)
+                    targets.scope(handle(canonical.TreeScopes()[closed].root_node_id))
                 }),
                 pre_order: i32::try_from(scope.pre_order).expect("scope order fits i32"),
                 post_order: i32::try_from(scope.post_order).expect("scope order fits i32"),
@@ -646,24 +673,31 @@ impl DomEventPaths {
             .map(|(index, entry)| {
                 let facts = canonical.EntryFacts(index);
                 let scope = &canonical.TreeScopes()[canonical.EntryTreeScope(index)];
-                let node = targets.target(identity.owner, entry.invocation_target);
+                let node = handle(entry.invocation_target);
                 EventPathEntry {
-                    node: node.clone(),
-                    current_target: node,
-                    tree_scope: targets.scope(identity.owner, scope.root_node_id),
+                    node,
+                    current_target: targets.Target(node),
+                    tree_scope: targets.scope(handle(scope.root_node_id)),
                     invocation_target_in_shadow_tree: facts.in_shadow_tree,
                     is_document: facts.is_document,
                     // Only DOM's active document supplies this environment's
                     // Window. Detached documents have no Window.
                     dom_window: (canonical.DocumentTarget() == Some(entry.invocation_target))
-                        .then(|| targets.target(identity.owner, 0)),
+                        .then(|| {
+                            let window: EventTargetRef = targets.window(document.RootHandle());
+                            window
+                        }),
                     is_disabled_form_control: facts.is_disabled_form_control,
                 }
             })
             .collect();
+        let target = handle(canonical.Target());
+        let pseudo_element_target = canonical.PseudoElementTarget().map(|id| handle(id));
         Rc::new(DomEventPathProjection {
+            document: document.RootHandle(),
+            target,
+            pseudo_element_target,
             canonical,
-            owner: identity.owner,
             paths: self.clone(),
             entries,
             scopes,
@@ -674,11 +708,8 @@ impl DomEventPaths {
 }
 
 impl DomEventPathProjection {
-    pub fn Target(&self) -> EventTargetRef {
-        self.paths
-            .0
-            .targets
-            .target(self.owner, self.canonical.Target())
+    pub fn Target(&self) -> dom::Node {
+        self.target
     }
 
     pub fn Entries(&self) -> &[EventPathEntry] {
@@ -691,15 +722,15 @@ impl DomEventPathProjection {
 
     pub fn NodeFacts(&self, target: &EventTargetRef) -> Option<EventPathNodeFacts> {
         let targets = &self.paths.0.targets;
-        let identity = targets.identity(target)?;
-        if identity.owner != self.owner || identity.id == 0 {
+        let node = target.ToNode()?;
+        if node.ArenaId() != self.document.ArenaId() {
             return None;
         }
         if let Some(index) = self
             .canonical
             .Entries()
             .iter()
-            .position(|entry| entry.invocation_target == identity.id)
+            .position(|entry| entry.invocation_target == node.Id())
         {
             let facts = self.canonical.EntryFacts(index);
             return Some(EventPathNodeFacts {
@@ -717,21 +748,15 @@ impl DomEventPathProjection {
         // the canonical related Snapshot supplies all scope traversal/order.
         let owner = targets.document.borrow();
         let document = owner.GetDocument();
-        if document.RootHandle() != self.owner {
-            return None;
-        }
-        let index = document.FindNodeById(identity.id)?;
-        let node = document.Node(index);
+        let index = node.Index(document)?;
+        let dom_node = document.Node(index);
         Some(EventPathNodeFacts {
-            tree_scope: targets.scope(
-                self.owner,
-                document.Node(document.TreeScopeRoot(index)).Id(),
-            ),
+            tree_scope: targets.scope(document.NodeHandle(document.TreeScopeRoot(index))),
             document: targets.document_identity(document.NodeDocumentHandle(index)),
             is_pseudo_element: false, // DOM pseudos are not arena EventTargets.
-            has_parent_node: node.Parent().is_some(),
-            is_svg_element: node.Type() == DOMNodeType::kElement
-                && node.Namespace() == DOMNamespace::kSVG,
+            has_parent_node: dom_node.Parent().is_some(),
+            is_svg_element: dom_node.Type() == DOMNodeType::kElement
+                && dom_node.Namespace() == DOMNamespace::kSVG,
         })
     }
 
@@ -752,16 +777,14 @@ impl DomEventPathProjection {
             .IsInclusiveAncestorTreeScopeOf(ancestor, scope)
     }
 
-    pub fn HasEventListeners(&self, node: &EventTargetRef, event_type: &str) -> bool {
-        self.paths.0.targets.identity(node).is_some_and(|identity| {
-            identity.owner == self.owner && (self.paths.0.listeners)(identity.id, event_type)
-        })
+    pub fn HasEventListeners(&self, node: dom::Node, event_type: &str) -> bool {
+        node.ArenaId() == self.document.ArenaId()
+            && (self.paths.0.listeners)(node.Id(), event_type)
     }
 
     pub fn PseudoElementTarget(&self) -> Option<EventTargetRef> {
-        self.canonical
-            .PseudoElementTarget()
-            .map(|id| self.paths.0.targets.target(self.owner, id))
+        self.pseudo_element_target
+            .map(|node| self.paths.0.targets.Target(node))
     }
 }
 
@@ -770,10 +793,10 @@ impl crate::core::dom::events::event::CSSPseudoElementFactory for DomEventTarget
         &self,
         pseudo: &EventTargetRef,
     ) -> Rc<dyn crate::core::dom::events::event::CSSPseudoElement> {
-        let identity = self.identity(pseudo).expect("canonical pseudo EventTarget");
-        self.targets
+        let node = pseudo.ToNode().expect("canonical pseudo EventTarget");
+        self.nodes
             .borrow()
-            .get(&identity)
+            .get(&node)
             .expect("retained canonical pseudo owner")
             .clone()
     }

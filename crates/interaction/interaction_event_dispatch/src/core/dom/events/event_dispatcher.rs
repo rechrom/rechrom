@@ -529,7 +529,10 @@ impl<'a> EventDispatcher<'a> {
             let size = self.path_.borrow().size();
             let start = if self.node_.IsPseudoElement() { 0 } else { 1 };
             for index in start..size {
-                let node = self.path_.borrow().at(index).GetNode();
+                let node = {
+                    let path = self.path_.borrow();
+                    path.NodeTarget(path.at(index).GetNode())
+                };
                 if self.context_.defaults.HasActivationBehavior(&node) {
                     activation_target = Some(node);
                     break;
@@ -761,7 +764,10 @@ impl<'a> EventDispatcher<'a> {
                 let size = self.path_.borrow().size();
                 let start = if self.node_.IsPseudoElement() { 0 } else { 1 };
                 for index in start..size {
-                    let node = self.path_.borrow().at(index).GetNode();
+                    let node = {
+                    let path = self.path_.borrow();
+                    path.NodeTarget(path.at(index).GetNode())
+                };
                     self.context_
                         .local_events
                         .WithScriptInvocation(&mut |invocation| {

@@ -197,17 +197,6 @@ pub trait EventListenerInterest {
 
 pub type EventListenerInterestRef = std::rc::Rc<dyn EventListenerInterest>;
 
-// Rechrom Adapter port. IDs are WebAPI identities (0 denotes Window), not
-// indices into another tree. ResolveTarget must return the DOM owner's stable
-// handle for every repeated lookup, including detached retained nodes.
-pub trait EventTargetResolver {
-    fn ResolveTarget(&self, node_id: u64) -> Option<EventTargetRef>;
-    fn NodeId(&self, target: &EventTargetRef) -> Option<u64>;
-    fn DocumentOwnerIdentity(&self) -> Option<u128> {
-        None
-    }
-}
-
 /// The dispatch-time view of one Blink Event: its source virtual dispatch
 /// hook and the listener requests applied to it. It holds the EventRef
 /// itself; nothing of the Event is copied.
