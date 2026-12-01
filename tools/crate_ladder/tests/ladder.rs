@@ -281,8 +281,8 @@ const ENGINES: &[Engine] = &[
         // + core/events, `webapi_fetch` core/fetch + core/xmlhttprequest +
         // AbortSignal + the Navigation API + Trusted Types, `webapi_dom`
         // core/dom, `webapi_html` core/html, `webapi_css` core/css, `webapi_canvas` core/html/canvas + modules/canvas over
-        // `canvas`, `webapi_webgl` modules/webgl over `webgl`, and the empty
-        // `webapi_webgpu` reserved for modules/webgpu) name the bindings
+        // `canvas`, `webapi_webgl` modules/webgl over `webgl`, and
+        // `webapi_webgpu` modules/webgpu's NotSupported GPU) name the bindings
         // runtime, roots and the upstream engines below, never the facade or
         // another area (`webapi_areas_never_name_areas`).
         // `webidl_codegen` (Blink bindings/scripts/bind_gen) is the area

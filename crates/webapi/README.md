@@ -46,7 +46,7 @@ crates/webapi/
                           Navigation API / History, Trusted Types
   webapi_canvas/          core/html/canvas + modules/canvas over `canvas`
   webapi_webgl/           modules/webgl over `webgl` (crates/gpu)
-  webapi_webgpu/          modules/webgpu over `webgpu` (empty)
+  webapi_webgpu/          modules/webgpu over `webgpu` (NotSupported GPU)
   value roots:            fileapi, intersection_observer, resize_observer
 
 crates/canvas/            canvas side engine (no script; its README)
@@ -368,8 +368,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   MediaQueryListEvent yet) before the next frame's requestAnimationFrame
   callbacks, and a queued change keeps the frame pending. onchange is a
   generated EventHandler attribute; the bootstrap MediaQueryList class, matchMedia and the realm
-  global's `__mediaQueryMatches` are gone. History and Performance keep
-  their bootstrap classes.
+  global's `__mediaQueryMatches` are gone. History and Performance are
+  routed below (History) and in wave B2 group 3 (Performance).
   History (routed): `idl/history.idl` is bound in full;
   `history::HistoryBinding` implements `HistoryImpl` over interaction's
   History (whose `HistoryEnvironment`, re-exported from `doors`, the Page
@@ -686,27 +686,33 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   hand-written script; `bindings::CallHostMember` answers all six through
   `rendering_context`. The interfaces install whatever the feature; the
   feature still gates context creation.
-- `webapi_webgpu` (wave R2): empty, reserved for Blink modules/webgpu over
-  `crates/gpu/webgpu`. `idl/` holds Chromium's navigator_gpu.idl and
-  gpu.idl as documentation only (no build.rs). NotSupported surface
-  (wave B2 design, not built): at the pinned revision NavigatorGPU has no
-  RuntimeEnabled flag, so Blink exposes `navigator.gpu` in every secure
-  context whether or not a GPU exists ([SecureContext, SameObject];
-  GPU::gpu creates the Navigator supplement). Without a usable Dawn
-  control client GPU::RequestAdapterImpl resolves `requestAdapter()` with
-  null ("Failed to create WebGPU Context Provider" as a console warning)
-  and never rejects. The Rechrom surface is therefore: GPU (Exposed
-  Window, SecureContext) bound with `requestAdapter` resolving null,
-  `getPreferredCanvasFormat` (gpu.cc:403-411: "rgba8unorm" on Android and
-  Linux, "bgra8unorm" on Windows and macOS) and
-  `wgslLanguageFeatures` (an empty WGSLLanguageFeatures setlike);
-  NavigatorGPU.gpu as a webapi_window Navigator member that the facade
-  resolves to the Window's one GPU object (like navigator.plugins), only
-  in secure contexts; the GPUAdapter / GPUDevice interfaces are not
-  exposed until `crates/gpu/webgpu` has an adapter. This needs the
-  GPURequestAdapterOptions, GPUTextureFormat and WGSLLanguageFeatures
-  .idl files and a cross-area include (Navigator lives in webapi_window),
-  so the facade wires `navigator.gpu` to the webgpu area's GPU.
+- `webapi_webgpu` (wave B2, routed): the NotSupported surface of Blink
+  modules/webgpu over `crates/gpu/webgpu` (no backend). At the pinned
+  revision NavigatorGPU has no RuntimeEnabled flag, so Blink exposes
+  `navigator.gpu` whether or not a GPU exists ([SecureContext,
+  SameObject]; GPU::gpu creates the Navigator supplement, gpu.cc:136-143),
+  and without a usable Dawn control client GPU::RequestAdapterImpl
+  resolves `requestAdapter()` with null and never rejects (gpu.cc:250-290,
+  183-221). `idl/` holds Chromium's gpu.idl (wgslLanguageFeatures
+  commented out: WGSLLanguageFeatures is a setlike, which the generator
+  does not support), gpu_request_adapter_options.idl and the
+  GPUTextureFormat enum excerpted from gpu_texture_descriptor.idl; build.rs
+  binds GPU's requestAdapter and getPreferredCanvasFormat natively
+  (`bindings::GPUBinding`: a promise resolved with null from the realm
+  runtime; "rgba8unorm" on Android and Linux, "bgra8unorm" elsewhere,
+  gpu.cc:399-411). The generated GPU interface is installed at the DOM
+  bootstrap's `webgpu` marker. navigator_gpu.idl moved to webapi_window
+  (Navigator lives there; `WorkerNavigator includes` commented out): `gpu`
+  is a host member of the generated Navigator that the Window bindings
+  answer with the Window store's one GPU wrapper (`AbortBindings::
+  GPUWrapper`, [SameObject]); the facade's `PrepareGPUMember` dispatches
+  the generated operations with the realm runtime and `GPUImplements`
+  answers brand checks. [SecureContext] is generator metadata (not
+  enforced, as for Crypto.randomUUID); the console warnings are not
+  reported. GPUAdapter / GPUDevice are not exposed until
+  `crates/gpu/webgpu` has an adapter. Behaviour change (Blink-correct):
+  `navigator.gpu` exists, so WebGPU feature detection finds the API and
+  `requestAdapter()` resolves null.
 - Wave B2 part 2 (routed, see below): the window_webidl.js remainder.
   Events area (`script_event_binding::event_init_events`): ProgressEvent,
   MediaQueryListEvent (interaction's new translated events),
@@ -810,16 +816,13 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   function the generated conversion made (a callback interface object
   reads back as its acceptNode wrapper).
   Wave B2 group 2 (the prepared window remainder below). Routed: the
-  DOMException codes, Storage, messaging and requestIdleCallback (the
-  group 2a-2d entries at the end of this list). Still prepared, not
-  routed (window_webidl.js answers script; the generated interface
-  objects install and the bootstrap classes replace them, except
-  PerformanceEntry / PerformanceMark / PerformanceMeasure /
-  ResizeObserverSize, which are extra globals nothing returns yet):
-  Performance + PerformanceObserver (the timeline must move into the
-  Window store and replace the Window-owned PERFORMANCE object and its
-  `__performanceNow` fast path, the Event Timing and XMLHttpRequest
-  resource timing feeds and a kPerformanceTimeline delivery task),
+  DOMException codes, Storage, messaging, requestIdleCallback (the
+  group 2a-2d entries at the end of this list) and, in group 3, the
+  Performance family (group 3e below). Still prepared, not routed
+  (window_webidl.js answers script; the generated interface objects
+  install and the bootstrap classes replace them; ResizeObserverSize,
+  which nothing returns yet, has no global property through its .idl's
+  [RuntimeEnabled=ResizeObserverRouted] adaptation):
   Intersection / ResizeObserver (`ObserverHost` needs the Page's
   layout-backed targets and the Document's controllers driven from the
   rendering steps) and CustomElementRegistry (the realm half,
@@ -830,7 +833,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     Timing buffers, first-input, dropped counts, PerformanceObserver
     registration and a delivery-task request; PerformanceEntry / Mark /
     Measure / EventTiming, PerformanceObserver(EntryList) and the
-    generated `Performance*Impl` traits over a `PerformanceWrapperStore`);
+    generated `Performance*Impl` traits over a `PerformanceWrapperStore`;
+    routed in group 3e);
     `scripted_idle_task_controller` (requestIdleCallback /
     cancelIdleCallback as generated Window members, IdleDeadline; routed
     in group 2d); `storage` (in-memory localStorage / sessionStorage areas
@@ -896,6 +900,60 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     `timeout` schedules a real timeout task (didTimeout true only then),
     timeRemaining() is the period's remaining time clamped to 100 us,
     IdleDeadline is a branded platform object, ids are Blink's.
+  - Performance (routed, group 3e): the Window-owned PERFORMANCE object
+    is gone. The Window store owns the `PerformanceTimeline`
+    (`AbortBindings::performance`, `abort_signals/performance.rs`), which
+    is the native object of `window.performance` (an EventTarget of the
+    store, created on the realm global host's first `performance` read
+    and cached by the runtime as a same-object attribute). Performance,
+    PerformanceEntry / Mark / Measure / EventTiming and
+    PerformanceObserver(EntryList) are the generated interfaces;
+    entries, observers and entry lists are wrappers of the store (one per
+    native identity), and `PreparePerformanceMember` runs the generated
+    getters, operations, `new PerformanceMark()` / `new
+    PerformanceObserver()` (Window supplement constructors) and the static
+    `PerformanceObserver.supportedEntryTypes` (the generator now installs
+    static attributes: a FrozenArray is frozen, a [SameObject] one cached)
+    in the Window's script invocation through
+    `webapi_window::performance::DispatchPerformance`. `performance.now()`
+    keeps its fast path: window_webidl.js installs the realm global host's
+    native number operation (`__performanceNow`, no host dispatch) as
+    Performance.prototype.now, and a `timing` accessor (receiver-checked
+    by the generated timeOrigin getter) over the realm global host's
+    `__performanceTiming`, the Window-owned PERFORMANCE_TIMING object (its
+    attributes read the time origin; a member of the store cannot name a
+    global-namespace object). The Performance wrapper is rooted for the
+    context's lifetime and references every buffered entry's wrapper
+    (Performance::Trace, published incrementally from the timeline's
+    `TakeTraceChanges`), so a buffered entry keeps its wrapper. WindowPerformance's ready Event
+    Timing entries are reported natively (`EventTimingReporter` ->
+    `ReportEventTimingRecord`: first-input, the 150-entry buffer and the
+    observers), and XMLHttpRequest and fetch() loads add their resource
+    timing entries ("xmlhttprequest" / "fetch") from the networking task.
+    A started delivery timer posts one Performance::
+    DeliverObservationsTimerFired task on the Window's task source
+    (TaskType::kPerformanceTimeline, `BindPerformanceTimelineTaskRunner`),
+    which invokes each active observer's callback with (entries,
+    observer, {droppedEntriesCount}) and `this` the observer, reporting
+    exceptions; a registered observer's wrapper is rooted
+    (HasPendingActivity) until disconnect or teardown. The window_webidl.js
+    timeline, Performance shim, PerformanceObserver / EntryList /
+    EventTiming classes, `__bindEventTiming`, `__performanceTimeOrigin` and
+    `__xmlHttpRequestResourceTiming` are gone.
+    Behaviour changes (Blink-correct): User Timing follows
+    performance_user_timing.cc (mark options with startTime and a
+    structured-cloned detail, measure options and argument validation,
+    PerformanceTiming names, SyntaxError for a missing mark, per-name
+    clears), entries are branded PerformanceMark / PerformanceMeasure /
+    PerformanceEntry objects with toJSON, getEntries merges by start
+    time, observers validate type / entryTypes and deliver in a task (not
+    a microtask) with droppedEntriesCount on the first delivery,
+    supportedEntryTypes is Blink's list, the Event Timing target is the
+    node when it was connected at report time, fetch() loads have
+    resource entries. Not yet: PerformanceResourceTiming's own members
+    (resource entries are plain PerformanceEntry wrappers),
+    PerformanceNavigationTiming / paint entries, the secondary resource
+    buffer and `resourcetimingbufferfull`.
   - Html area: `custom_element_registry` (DefineInternal over dom's
     definitions, the realm half behind `CustomElementScriptRegistry`).
 - The facade routes the canvas and WebGL generated bindings (routed in
