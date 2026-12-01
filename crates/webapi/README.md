@@ -282,11 +282,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   does not set the attribute, replace() follows set replace, errors are
   the DOMException names Blink throws, iteration is the indexed
   %Array.prototype% iterator.
-  Still hand-written over them:
-  Element.attachShadow / shadowRoot / attributes (scroll / scrollTo /
-  scrollBy are generated since wave B2 group 6) /
-  style, HTMLElement.offset*, execCommand, createEvent, createTreeWalker,
-  Range.createContextualFragment, and every interface outside core/dom.
+  (The hand-written members over them at the time, Element.attributes and
+  Range.createContextualFragment among them, were all routed by group 9.)
 - `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on
   the existing host-call glue. `location` (Location attributes,
   Location::SetLocation, History's same-origin URL update), `navigator`
@@ -682,10 +679,9 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `WrapperInterfaceName`, `Implements`) instead of script objects holding
   an engine id. getActiveUniform / getActiveAttrib /
   getShaderPrecisionFormat are `host` members (their WebGLActiveInfo /
-  WebGLShaderPrecisionFormat stay records), getParameter (typed-array
-  results), drawBuffers (a sequence argument) and `__snapshot` stay
-  hand-written script; `bindings::CallHostMember` answers all six through
-  `rendering_context`. The interfaces install whatever the feature; the
+  WebGLShaderPrecisionFormat stay records) and `bindings::CallHostMember`
+  answers them through `rendering_context`; getParameter, readPixels and
+  drawBuffers are routed in group 9 (below). The interfaces install whatever the feature; the
   feature still gates context creation.
 - `webapi_webgpu` (wave B2, routed): the NotSupported surface of Blink
   modules/webgpu over `crates/gpu/webgpu` (no backend). At the pinned
@@ -1323,10 +1319,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `webapi_webgl::bindings::BOOTSTRAP_SOURCE` at `/*@webidl-generated:webgl@*/`
   (since group 7a with the generated WebGLObject the object interfaces
   extend). The hand-written HTMLCanvasElement, the WebGL object
-  and context classes, their helpers and constants are gone; after the
-  webgl marker the script keeps getParameter (Int32Array / Float32Array
-  results) and `__snapshot` on both context prototypes and drawBuffers on
-  WebGL2RenderingContext's, each with `requireInterface`.
+  and context classes, their helpers and constants are gone (the last
+  WebGL script, getParameter / `__snapshot` / drawBuffers, left in group 9).
   `GeneratedBindings` registers `IDLArea::Canvas` (a node area, `Rank` 2
   like Html: `NodeImplements` -> `webapi_canvas::bindings::Implements`,
   `DispatchGeneratedMember` -> `webapi_canvas::bindings::Dispatch` as
@@ -1435,9 +1429,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   (`HostNamedPropertiesBinding::wrapper`), so the generated members and the
   V8CSSStyleDeclaration interceptor share it; the computed declaration's
   named setter throws NoModificationAllowedError. element.style's setter is
-  [PutForwards=cssText]. Still script: CSSStyleSheet.replace and FontFaceSet
-  ready / check / load (promises), CSSStyleRule.selectorText (no
-  css_style_rule.idl yet), document.styleSheets (StyleSheetList); StyleSheet
+  [PutForwards=cssText]. CSSStyleSheet.replace, FontFaceSet ready /
+  check / load and document.styleSheets are routed in group 9; StyleSheet
   href / media / disabled are not exposed; the computed declaration
   enumerates as empty (length 0).
 
@@ -1473,9 +1466,8 @@ glue that phase B's generated bindings replace:
   elements and ElementInternals).
 
 Since group 7b the generated bindings' Web IDL runtime is
-`webapi_bindings/src/idl_runtime.js`; what is still hand-written bootstrap
-script (`pending_webidl.js`, `animation_webidl.js`) is listed under B2
-below.
+`webapi_bindings/src/idl_runtime.js`; the only hand-written API script left
+is `animation_webidl.js` (listed under B2 below).
 
 ## Phase T: the facade keeps routing only
 
@@ -1573,22 +1565,88 @@ so a regression is attributable to one area.
 - **B2**: delete what remains of `dom_webidl.js` and give `webapi_webgpu`
   its NotSupported surface. The facade keeps `WebApiEngine`, the host-trait
   implementation, door injection and cross-area wiring.
-  Status after group 8: B2 is complete except for the members left in
-  `webapi_bindings/src/pending_webidl.js` (its header names why each is too
-  large for the group): WebGL getParameter's typed-array results,
-  drawBuffers and `__snapshot` (no host value carries a typed array);
-  FontFaceSet ready / check / load and document.fonts (the ready promise
-  needs the Page's font-loading signal); Range.createContextualFragment
-  (needs a fragment-parsing mutation with a context element);
-  Element.attributes (NamedNodeMap / Attr not generated);
-  CSSStyleSheet.replace, adoptedStyleSheets (ObservableArray) and
-  document.styleSheets (StyleSheetList not generated). Not implemented
-  (they had no script either): HTMLElement click() / innerText,
-  HTMLOptionsCollection's mutators. Limits: PerformanceTiming reads the time
-  origin for every timestamp (no navigation timing is recorded); reaction
-  exceptions are reported through the realm's error channel, not the
-  Window's error event.
-  - `animation_webidl.js`: Animation / KeyframeEffect (not in B2's list).
+  Status after group 9: B2 is complete; `pending_webidl.js` is deleted
+  (group 9 below). Limits: PerformanceTiming reads the time origin for
+  every timestamp (no navigation timing is recorded); reaction exceptions
+  are reported through the realm's error channel, not the Window's error
+  event.
+  - Still hand-written: `animation_webidl.js` (Animation, KeyframeEffect,
+    document.timeline, Element.animate / getAnimations,
+    Document.getAnimations), the Window bootstrap. Routing it needs a
+    translation of Blink core/animation (TimingCalculations, the Animation
+    play-state machine with its ready / finished promises and events,
+    EffectInput keyframe processing, DocumentTimeline and the per-frame
+    DocumentAnimations update before requestAnimationFrame callbacks) into
+    the CSS area over a Window-store trait and the existing
+    `doors::SampleAnimation`; it is not done yet.
+
+Group 9 (routed, the last pending script):
+
+- WebGL (`webapi_webgl`): getParameter and readPixels are host members the
+  facade prepares with the realm runtime (`bindings::PrepareContextMember`):
+  VIEWPORT / SCISSOR_BOX / ALIASED_*_RANGE answer a new Int32Array /
+  Float32Array through the runtime's new `CreateTypedArray`
+  (webgl_rendering_context_base.cc:8041-8085); readPixels carries the
+  [ViewReference] adaptation and fills the caller's view from the engine's
+  `ReadPixels` (RGBA / UNSIGNED_BYTE from the default framebuffer,
+  5155-5345; the WebGL2 offset overloads are commented out); drawBuffers is
+  native over the engine's `DrawBuffers` (webgl2_rendering_context_base.cc:
+  3330-3383). The non-standard `__snapshot` is gone (tests use readPixels).
+- FontFaceSet (`webapi_css::font_face_set`): check / load resolve the font
+  through the `font` shorthand parser (SyntaxError otherwise; no FontFace
+  objects are reachable, so check answers true and load resolves []);
+  `ready` is a host member over the Document's `FontFaceSetDocument`
+  ReadyProperty, resolved in a Window task when
+  `WebApiEngine::FontFaceSetDidLayout` (the Page's post-layout signal,
+  local_frame_view.cc:1894-1920) finds the load finished and no font
+  loading through `doors::ReadFontLoading`. document.fonts is
+  FontFaceSource's host member (`font_face_source.idl` in webapi_dom): one
+  generic EventTarget per Document bound to the CSS wrapper key, whose
+  prototype is FontFaceSet's. The loading* events are not fired.
+- Range.createContextualFragment (range.cc:1001-1054) is a host member: the
+  DOM area (`range::CreateContextualFragment`) picks the context element and
+  records kCreateFragment plus a kSetInnerHTML whose `source_node_id` names
+  it; the fragment parser parses with that context and pops html / head /
+  body (fragment_parser.cc:285-331).
+- Element.attributes: Chromium's attr.idl and named_node_map.idl are bound
+  natively (`webapi_dom::named_node_map`): one NamedNodeMap per element and
+  one Attr per attribute (`AttrNodes`, held by the facade), detached Attrs
+  keep their value, setNamedItem(NS) / removeNamedItem(NS) with
+  InUseAttributeError / NotFoundError, indexed and named properties through
+  the wrapper's property path, and an Attr's Node members (nodeType 2,
+  nodeName, nodeValue / textContent, ownerDocument). Other Node members and
+  EventTarget are not answered for an Attr.
+- CSSOM: CSSStyleSheet.replace is native (css_style_sheet.cc:556-573; the
+  facade settles ToResolvedPromise, a DOMException rejects); StyleSheetList
+  (style_sheet_list.idl, named getter commented out) is generated for
+  DocumentOrShadowRoot.styleSheets ([SameObject], live, indexed through the
+  host property path); adoptedStyleSheets is spelled FrozenArray in the
+  copied document_or_shadow_root.idl (no ObservableArray): its getter
+  answers a new Array, its setter converts a sequence (webidl_codegen: a
+  sequence-typed attribute setter crosses as length, the [CEReactions]
+  flag, then the elements) and the facade rejects non-sheets (TypeError) and
+  non-constructed sheets (NotAllowedError).
+- HTMLElement (`webapi_html`): click() is a host member run through the
+  Page's `SimulatedClickHandler` door (Interaction's
+  `DispatchSimulatedClickFromScript`, html_element.cc:3689-3695); innerText
+  is a host member whose getter is the Page's `ReadInnerText` door
+  (Interaction's translated ElementInnerTextCollector,
+  `interaction_editing::core::editing::element_inner_text`, over Layout's
+  `InnerTextLayoutFacts` / `ForEachInnerTextRun`) and whose setter is
+  `html_element_text::SetInnerText` (setInnerText / TextToFragment:
+  kSetTextContent, or new <br>s and one replaceChildren kInsertNodes). The
+  TrustedScript member of innerText's union is dropped (it converts
+  through its stringifier). HTMLOptionsCollection's length setter, add,
+  remove and indexed setter run `options_collection` over the owner
+  select (html_select_element.cc:246-288, 565-650).
+- Behaviour changes (Blink-correct): getParameter returns typed arrays from
+  a binding, readPixels exists, drawBuffers validates its buffers;
+  document.fonts is a branded FontFaceSet with check / load / ready per
+  Blink; createContextualFragment parses in the start node's element
+  context; attributes is a live NamedNodeMap of Attr objects;
+  document.styleSheets is a StyleSheetList; replace rejects for
+  non-constructed sheets; click() fires a trusted simulated click (and
+  activation behaviour); innerText reads the rendered text.
 
 ## Rules
 
