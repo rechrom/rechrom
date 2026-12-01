@@ -3920,7 +3920,7 @@ mod tests {
                 },
             );
             let tree = owner.GetDocument();
-            tree.Node(find_element_by_id(tree, tree.Root(), "check").unwrap())
+            tree.Node(tree.FindElementByIdInTreeScope(tree.Root(), "check").unwrap())
                 .Id()
         };
         bindings.borrow_mut().SetFocusedNode(Some(check_id));
@@ -4030,7 +4030,7 @@ mod tests {
             let mut owner = document.borrow_mut();
             let tree = owner.GetDocumentMut();
             let root = tree.Root();
-            let index = find_element_by_id(tree, root, "b").unwrap();
+            let index = tree.FindElementByIdInTreeScope(root, "b").unwrap();
             tree.SetAttribute(
                 index,
                 DOMAttribute {
@@ -4050,7 +4050,7 @@ mod tests {
             let mut owner = document.borrow_mut();
             let tree = owner.GetDocumentMut();
             let root = tree.Root();
-            let a = find_element_by_id(tree, root, "a").unwrap();
+            let a = tree.FindElementByIdInTreeScope(root, "a").unwrap();
             tree.Remove(a);
         }
         assert_eq!(bindings.collection_nodes(&collection).len(), 1);

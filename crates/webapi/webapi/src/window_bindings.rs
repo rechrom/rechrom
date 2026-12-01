@@ -1775,7 +1775,8 @@ mod tests {
             "JSON.stringify(frameLog)==='[\"timer\"]'",
         );
         assert!(ticks.borrow().is_empty());
-        let first_time = window.borrow().start + Duration::from_millis(40);
+        let first_time =
+            window.borrow().performance_timing.MonotonicOrigin() + Duration::from_millis(40);
         WindowJavaScriptBindings::RunAnimationFrameCallbacks(
             &window,
             &mut runtime,

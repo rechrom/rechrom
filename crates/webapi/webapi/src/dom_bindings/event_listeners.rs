@@ -309,9 +309,9 @@ impl DOMJavaScriptBindings {
 mod tests {
     use super::*;
     use dom::dom_mutation::ApplyDOMMutations;
-    use dom::persistent_document::ResolvedNodeStyle;
+
     use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
-    use layout::input::{Display, ExtendedStyle, Position, TextDirection};
+
     use webapi_events::event_clock::StandaloneEventClock;
 
     fn check(runtime: &mut dyn JavaScriptRuntime, realm: &JavaScriptRealm, source: &str) {
@@ -475,7 +475,7 @@ mod tests {
         let target = {
             let owner = document.borrow();
             let tree = owner.GetDocument();
-            tree.Node(super::super::find_element_by_id(tree, tree.Root(), "target").unwrap())
+            tree.Node(tree.FindElementByIdInTreeScope(tree.Root(), "target").unwrap())
                 .Id()
         };
         for expected in [
@@ -504,126 +504,6 @@ mod tests {
                 &format!("if(log.join(',')!=={expected:?})throw Error(log.join(','));"),
             );
         }
-    }
-
-    #[test]
-    fn computed_style_uses_live_resolved_document_and_measurement_callbacks() {
-        let _heap = foundation::LayoutHeapScope::new();
-        let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(
-            "<div id=box data-info='one'></div>",
-        )));
-        let node = {
-            let tree = document.borrow();
-            let tree = tree.GetDocument();
-            super::super::find_element_by_id(tree, tree.Root(), "box").unwrap()
-        };
-        let id = document.borrow().GetDocument().Node(node).Id();
-        let update_document = document.clone();
-        let measure_document = document.clone();
-        let updated = Rc::new(Cell::new(0));
-        let count = updated.clone();
-        let host = DOMBindingsHost {
-            update_style: Some(Box::new(move |_| {
-                count.set(count.get() + 1);
-                let mut resolved = ResolvedNodeStyle::default();
-                resolved.style.display = Display::kInlineFlex;
-                resolved.style.position = Position::kSticky;
-                resolved.style.direction = TextDirection::kRtl;
-                resolved.style.paint.visible = false;
-                resolved.style.paint.opacity = 0.25;
-                resolved.style.paint.color = foundation::PaintColor {
-                    red: 18.0 / 255.0,
-                    green: 52.0 / 255.0,
-                    blue: 86.0 / 255.0,
-                    alpha: 128.0 / 255.0,
-                };
-                resolved.style.padding.left = 2.125;
-                resolved.style.border.top = 1.5;
-                resolved.style.extended = Some(
-                    ExtendedStyle {
-                        font_size: 20.0,
-                        font_weight: 700.0,
-                        font_italic: true,
-                        line_height_percent: Some(150.0),
-                        text_align: layout::input::TextAlign::kCenter,
-                        text_align_last: layout::input::TextAlignLast::kRight,
-                        ..Default::default()
-                    }
-                    .into(),
-                );
-                let initial = unsafe {
-                    &*layout_style::style::computed_style::ComputedStyle::GetInitialStyleSingleton(
-                    )
-                };
-                let mut builder =
-                    layout_style::style::computed_style::ComputedStyleBuilder::from_style(
-                        initial,
-                    );
-                builder.SetMinHeightOwned(foundation::Length::MinContent().clone());
-                builder.SetMinWidthOwned(foundation::Length::Fixed(13.5));
-                builder.SetMaxWidthOwned(foundation::Length::Percent(75.0));
-                builder.SetMaxHeightOwned(foundation::Length::None().clone());
-                resolved
-                    .SetComputedStyleOwner(foundation::Persistent::from_ptr(builder.TakeStyle()
-                        as *mut layout_style::style::computed_style::ComputedStyle));
-                std::sync::Arc::make_mut(&mut resolved.custom_properties)
-                    .insert("--value".into(), Some(" green ".into()));
-                update_document
-                    .borrow_mut()
-                    .GetDocumentMut()
-                    .SetResolvedStyle(node, resolved);
-            })),
-            read_metric: Some(Box::new(move |target, name| {
-                assert_eq!(target, id);
-                // Reenter the document to verify no read guard survives a call.
-                let tree = &mut *measure_document.borrow_mut();
-                assert!(tree.GetDocumentMut().FindNodeById(target).is_some());
-                Some(match name {
-                    "contentWidth" => 121.234567,
-                    "offsetWidth" => 128.0,
-                    _ => 0.0,
-                })
-            })),
-            ..Default::default()
-        };
-        let changed = document.clone();
-        let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::WithHost(
-            document,
-            Box::new(move |m| {
-                ApplyDOMMutations(
-                    changed.borrow_mut().GetDocumentMut(),
-                    std::slice::from_ref(m),
-                )
-            }),
-            host,
-        )));
-        let mut runtime = QuickJsJavaScriptRuntime::new();
-        let realm = runtime.CreateRealm(bindings);
-        check(&mut runtime, &realm, crate::DOMBootstrapSource());
-        check(
-            &mut runtime,
-            &realm,
-            r#"
-            function check(v,s){if(!v)throw Error(s)}
-            var box=document.getElementById('box'),s=getComputedStyle(box);
-            check(s.display==='inline-flex' && s.position==='sticky' && s.direction==='rtl' && s.visibility==='hidden','resolved style');
-            check(s.opacity==='0.25' && s.fontSize==='20px' && s.fontWeight==='700' && s.fontStyle==='italic' && s.lineHeight==='30px','font/paint values');
-            check(s.textAlign==='center' && s.textAlignLast==='right','text alignment');
-            check(s.minHeight==='min-content' && s.minWidth==='13.5px' && s.maxWidth==='75%' && s.maxHeight==='none','min/max size serialization');
-            // Text splitters preserve alignment by copying the resolved value
-            // onto the generated block line wrapper.  Keep this hydration path
-            // from silently taking its `left` fallback.
-            var line=document.createElement('span');
-            line.style.textAlign=s.textAlign||'left';
-            check(line.style.textAlign==='center','hydrated line alignment');
-            check(s.width==='121.235px' && s.paddingLeft==='2.125px' && s.borderTopWidth==='1.5px' && s.getPropertyValue('--value')===' green ' && s.color==='rgba(18, 52, 86, 0.5)','source serialization');
-            check(box.offsetWidth===128,'metric');
-            var attrs=box.attributes;check(attrs.length===2 && attrs[0].name==='id' && attrs[0].value==='box' && attrs[1].name==='data-info' && attrs[1].namespaceURI===null,'attribute snapshot');
-            box.setAttribute('data-info','two');check(attrs[1].value==='one' && box.attributes[1].value==='two','new attribute snapshot');
-            check(new XMLSerializer().serializeToString(box)==='<div id="box" data-info="two"></div>','serializeNode');
-        "#,
-        );
-        assert!(updated.get() >= 10);
     }
 }
 

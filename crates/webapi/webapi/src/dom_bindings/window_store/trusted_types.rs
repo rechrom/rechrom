@@ -17,6 +17,7 @@ impl WindowWrapperStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use javascript::javascript_runtime::JavaScriptRuntime;
     use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
     fn run(enforce: bool, source: &str) -> Vec<String> {
         let document = Rc::new(RefCell::new(html::html_parser::ParseHTML(

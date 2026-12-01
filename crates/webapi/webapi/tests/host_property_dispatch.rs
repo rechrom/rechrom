@@ -40,28 +40,14 @@ fn run_steps(scripts: &[&str]) {
     )));
     // Use the same notification boundary as Page; no JS runs under DOM/host borrows.
     let scoped_document = document.clone();
-    let scoped_bindings = Rc::downgrade(&dom);
+    // MutationObserver records are queued by the DOM owner itself
+    // (MutationObserverAgentData) and delivered at its microtask.
     dom.borrow_mut()
-        .SetScopedMutationEmitter(Rc::new(move |mutation, runtime| {
-            let bindings = scoped_bindings.upgrade().unwrap();
-            let notification = bindings.borrow().PrepareMutationNotification(mutation);
+        .SetScopedMutationEmitter(Rc::new(move |mutation, _runtime| {
             TryApplyDOMMutations(
                 scoped_document.borrow_mut().GetDocumentMut(),
                 std::slice::from_ref(mutation),
             )?;
-            DOMJavaScriptBindings::DeliverMutationNotification(
-                &bindings,
-                notification,
-                &mut |callback, args| {
-                    runtime.Call(
-                        callback,
-                        &javascript::javascript_runtime::HostValue::Object(
-                            javascript::javascript_runtime::HostObjectRef { id: 0 },
-                        ),
-                        args,
-                    );
-                },
-            );
             Ok(())
         }));
     // This bindings-only fixture has no Page. Supply its at-target dispatch
