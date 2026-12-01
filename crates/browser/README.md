@@ -7,12 +7,13 @@ engine's fields.
 
 ## Lifecycle invalidation: dissolving `page_mutation`
 
-`crates/page_mutation` is an umbrella enum (`PageMutation { DOMMutation,
+`crates/page_mutation` was an umbrella enum (`PageMutation { DOMMutation,
 ResourceMutation(8 kinds), InteractionStateMutation, CSSOMMutation,
-ViewportMutation, ScrollMutation, AnimationTick }`) that every producer sends
+ViewportMutation, ScrollMutation, AnimationTick }`) that every producer sent
 back to Page, where `PageState::ApplyMutation` (page.rs:3876) and
-`PageState::ApplyResourceMutation` (page.rs:4067) do each owner's work and
-then set Page's own flags. The agreed replacement:
+`PageState::ApplyResourceMutation` (page.rs:4067) did each owner's work and
+then set Page's own flags. It is deleted (C4, below); the ladder test
+`no_page_mutation_crate` keeps it out. The replacement:
 
 - The owner changes its objects synchronously, in place, through its own
   Blink-named method or small property setter (`SetAttribute`,
@@ -189,9 +190,41 @@ The rows below describe the state before C2.
 | local_frame_scroll.rs:142 blocking-wheel invalidation | `blocking_wheel_registry_dirty`, `InvalidatePaint`, flags | EventHandlerRegistry::DidAdd/RemoveEventHandler -> ScrollingCoordinator | Layout event-registry owner | `paint` |
 | scroll.rs:405 ViewportScaleChanged, page_scale.rs:89 | `web_view_zoom`, `SyncVisualViewportPaintState`, `dirty` | VisualViewport::SetScaleAndLocation -> SetNeedsPaintPropertyUpdate | VisualViewport owner (Page-held `web_view_zoom` stays until it has an engine) | `scroll_offset` |
 | page.rs:4060 AnimationTick arm, layout_output_tests.rs:99/198, tests local_svg_masks.rs:545, svg_clip_resource_lifecycle.rs:226 | `ApplyAnimationMutation(Tick)` -> `ApplyAnimationOutput` (2546): document style batches through `DocumentEngine::ApplyAnimationMutation`, Paint `ApplyAnimationMutation`, `animation_begin_frame_requested` | DocumentAnimations::UpdateAnimationTimingForAnimationFrame -> Element::SetNeedsAnimationStyleRecalc | `animation` engine boundary `Apply(AnimationTick)`; DOM/Paint calls stay its outputs routed by Page | `style` (STYLE_ONLY), `animation_frame` |
-| page.rs:3881 `InvalidatePaintBatch` before every non-animation mutation | `AnimationMutation::InvalidatePaintBatch` | n/a (Rechrom animation paint batch proof) | Page lifecycle: revoke when the merged invalidation `invalidates_retained_paint()` | n/a |
+| page.rs:3881 `InvalidatePaintBatch` before every non-animation mutation | `AnimationMutation::InvalidatePaintBatch` | n/a (Rechrom animation paint batch proof) | C4: one `PageState::EndAnimationPaintBatch`, called where an input arrives | n/a |
 
-### (C4) What remains in Page
+### (C4) Page is a router; `page_mutation` deleted
+
+Done. `crates/page_mutation`, `PageState::ApplyMutation`,
+`PageScripts::ApplyMutation` and the public `Page::Apply(PageMutation)` are
+gone. Each former arm is a typed `PageState` entry that calls its owner and
+merges the returned invalidation: `ApplyDOMMutationWithoutScript`,
+`SetUserInteractionState`, `AddParsedStyleSheet` (CSSOM `emit_style_sheet`),
+`ResizeLayoutViewport`, `SetScrollOffset` (Element.scrollTop writes,
+`LocalFrameScrollOwner::ApplyScroll`, compositor scroll deltas) and
+`TickAnimations`. Public entries named after what they do replace
+`Page::Apply`: `ApplyDOMMutation` (script turn when a runtime exists;
+`kParseDocument` goes to `ParseDocumentSource`), `SetUserInteractionState`,
+`AddParsedStyleSheet`, `SetScrollOffset`, `TickAnimations`, with
+`ResizeViewport` calling `ResizeLayoutViewport`; each ends with
+`FinishInputTask` (custom-element backup reactions, queued tasks,
+`UpdateFrameIfNeeded`).
+
+Ending the animation paint batch is `PageState::EndAnimationPaintBatch`, the
+only caller of `AnimationMutation::InvalidatePaintBatch`. It is Rechrom's
+targeted-paint proof, not a Blink step: every typed input entry except
+`TickAnimations`, the compositor scroll reflection and a local SVG resource
+change call it. As before, a DOM mutation run inside a script turn
+(`PageScripts::ApplyDOMMutation`, `TryApplyDOMMutationInTurn`) does not end
+the batch; only the merged invalidation revokes the retained paint there.
+
+Still open: `Page::ResizeViewport` writes `constraints.device_pixel_ratio` /
+`layout_zoom_factor` and the font engine's device scale itself (should be a
+LocalFrameView-owned `SetDeviceScaleFactor`); `SetUserInteractionState` still
+forwards the focused node to the bindings; and the remaining rows of the B3
+and C2 tables (parser, drag, caret, selection, layout tasks, native scroll
+results, scrollbar/pointer invalidation, VisualViewport).
+
+### What remains in Page
 
 - External-input routing: navigation/loader, host input, viewport/DSF,
   BeginFrame, compositor effects (`ApplyCompositorWheelEffects`), resource

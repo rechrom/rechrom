@@ -4,7 +4,6 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::testing::{LayoutObject, LayoutObjectFactoryScope, LayoutInputReplaced};
-use page_mutation::PageMutation;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -239,13 +238,13 @@ fn lazy_auto_sizes_reselects_from_the_rendered_content_width() {
             Some("medium.svg")
         );
 
-        page.Apply(PageMutation::DOMMutation(DOMMutation {
+        page.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kSetAttribute,
             target_node_id: id,
             name: "style".into(),
             value: "width:100px;height:100px".into(),
             ..Default::default()
-        }))
+        })
         .unwrap();
         assert_eq!(
             page.Document().GetDocument().ResponsiveImageAutoSize(index),

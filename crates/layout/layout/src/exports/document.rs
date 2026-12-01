@@ -1,4 +1,4 @@
-//! Layout items named by dom, document, html, document_resources, document_image and page_mutation.
+//! Layout items named by dom, document, html, document_resources and document_image.
 //!
 //! Each submodule feeds the public topic module of the same name in
 //! `lib.rs` (`layout::<topic>::Item`). Seeded from the 2026-11-22 consumer

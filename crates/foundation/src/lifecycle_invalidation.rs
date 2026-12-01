@@ -11,7 +11,7 @@
 //! owners in Rechrom too; this value carries only the facts Page's lifecycle
 //! driver distinguishes (core/dom/document_lifecycle.h's phases) so the
 //! owners never write Page's flags and Page never re-derives an owner's
-//! decision. It replaces the `page_mutation::PageMutation` round trip.
+//! decision. It replaced the deleted `PageMutation` round trip.
 //!
 //! Page's mapping (crates/browser/README.md, "Lifecycle invalidation"):
 //! every non-empty value except a bare `animation_frame` schedules a visual

@@ -590,12 +590,12 @@ fn inherited_paint_only_color_change_repaints_existing_text_child() {
             )
             .unwrap()
             .Succeeded());
-        page.Apply(page_mutation::PageMutation::CSSOMMutation(
+        page.AddParsedStyleSheet(
             document_resources::CSSOMMutation {
                 style_sheet: style::ParseCSS(":root { --nested-color:#000000 }"),
                 base_url: "https://page.test/late.css".into(),
             },
-        ))
+        )
         .unwrap();
         let after = color(&page);
         assert!(page
@@ -661,12 +661,12 @@ fn hydration_replacement_retires_old_text_fragments_before_late_style() {
             String::new(),
             String::new(),
         );
-        page.Apply(page_mutation::PageMutation::CSSOMMutation(
+        page.AddParsedStyleSheet(
             document_resources::CSSOMMutation {
                 style_sheet: late,
                 base_url: "https://page.test/hydrated.css".into(),
             },
-        ))
+        )
         .unwrap();
         let resolved_colors = {
             let owner = page.Document();

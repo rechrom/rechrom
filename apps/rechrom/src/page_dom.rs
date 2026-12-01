@@ -1,7 +1,6 @@
 //! Owner-thread DOM utilities for the Page embedder.
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use page_mutation::PageMutation;
 use std::io;
 pub(crate) fn find_id(page: &Page, name: &str) -> Option<u64> {
     let owner = page.Document();
@@ -69,13 +68,13 @@ pub(crate) fn set_hover_class(page: &mut Page, id: u64, hovered: bool) -> io::Re
         }
         classes.join(" ")
     };
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
         target_node_id: id,
         name: "class".into(),
         value,
         ..Default::default()
-    }))
+    })
 }
 pub(crate) fn element_id(page: &Page, target: u64) -> Option<String> {
     let owner = page.Document();

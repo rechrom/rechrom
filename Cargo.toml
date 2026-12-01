@@ -133,7 +133,6 @@ members = [
     "crates/interaction/interaction_event_handling",
     "crates/interaction/interaction",
     "crates/animation",
-    "crates/page_mutation",
     "crates/browser/url_formatter",
     "crates/browser",
     "apps/rechrom",

@@ -257,7 +257,7 @@ impl InteractionScrollOwner {
                 {
                     return;
                 }
-                page.ApplyMutation(PageMutation::ScrollMutation(mutation));
+                page.SetScrollOffset(mutation);
             }
             Self::Child { .. } => {
                 let Some((frame, runtime)) = self.ChildOwners() else {

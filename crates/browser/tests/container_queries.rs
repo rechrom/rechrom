@@ -2,7 +2,6 @@ mod support;
 use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use page_mutation::PageMutation;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 struct Response(Option<URLResponse>);
@@ -88,13 +87,13 @@ fn content_box_publication_recalculates_rules_before_page_paint() {
             sizes.iter().find(|s| s.node_id == container).unwrap().width,
             240.0
         );
-        page.Apply(PageMutation::DOMMutation(DOMMutation {
+        page.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kSetAttribute,
             target_node_id: container,
             name: "style".into(),
             value: "width:320px".into(),
             ..Default::default()
-        }))
+        })
         .unwrap();
         let frame = page.CurrentFrame().unwrap();
         assert_eq!(fragment(&frame.fragments, target).size.width, 91.0);
@@ -108,13 +107,13 @@ fn content_box_publication_recalculates_rules_before_page_paint() {
                 .width,
             320.0
         );
-        page.Apply(PageMutation::DOMMutation(DOMMutation {
+        page.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kSetAttribute,
             target_node_id: container,
             name: "style".into(),
             value: "width:220px".into(),
             ..Default::default()
-        }))
+        })
         .unwrap();
         let frame = page.CurrentFrame().unwrap();
         assert_eq!(fragment(&frame.fragments, target).size.width, 11.0);

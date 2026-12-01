@@ -6,7 +6,6 @@ use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::persistent_document::DOMNamespace;
 use layout::input::FontFace;
-use page_mutation::PageMutation;
 use paint::paint_engine::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -100,13 +99,13 @@ fn id(page: &Page, name: &str) -> u64 {
 }
 
 fn set_attribute(page: &mut Page, name: &str, attribute: &str, value: &str) {
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
         target_node_id: id(page, name),
         name: attribute.into(),
         value: value.into(),
         ..Default::default()
-    }))
+    })
     .unwrap();
 }
 
@@ -164,12 +163,12 @@ fn pixel(p: &Page, x: usize, y: usize) -> [u8; 4] {
     current_pixels(p)[y * 320 + x].to_ne_bytes()
 }
 fn replace_children(p: &mut Page, name: &str, markup: &str) {
-    p.Apply(PageMutation::DOMMutation(DOMMutation {
+    p.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetInnerHTML,
         target_node_id: id(p, name),
         value: markup.into(),
         ..Default::default()
-    }))
+    })
     .unwrap();
 }
 fn instance_root(p: &Page, name: &str) -> Option<u64> {
@@ -263,12 +262,12 @@ fn instance_rules_use_source_scope_but_clone_ancestry_and_host_inheritance() {
             "host-only style retains instance identity"
         );
         assert_eq!(pixel(&p, 15, 15), [128, 0, 128, 255]);
-        p.Apply(PageMutation::DOMMutation(DOMMutation {
+        p.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kSetTextContent,
             target_node_id: id(&p, "sheet"),
             value: ".shape{fill:orange}".into(),
             ..Default::default()
-        }))
+        })
         .unwrap();
         assert_eq!(pixel(&p, 15, 15), [255, 165, 0, 255]);
         assert_eq!(pixel(&p, 45, 15), [255, 165, 0, 255]);
@@ -503,14 +502,14 @@ fn separate_author_shadow_scopes_choose_local_targets_and_rules() {
             r##"<style>.shape{fill:red}</style><svg width="0" height="0"><defs><rect id="box" width="40" height="40"/></defs></svg><div id="host"></div>"##,
         );
         let shadow_id = p.Document().GetDocument().NextNodeId();
-        p.Apply(PageMutation::DOMMutation(DOMMutation {
+        p.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kAttachShadowRoot,
             target_node_id: id(&p, "host"),
             child_node_id: shadow_id,
             value: "open".into(),
             name: "named".into(),
             ..Default::default()
-        }))
+        })
         .unwrap();
         // Build an HTML context inside the shadow scope using namespace-aware
         // DOM mutation. ShadowRoot.innerHTML's separate parser-context defect
@@ -521,22 +520,22 @@ fn separate_author_shadow_scopes_choose_local_targets_and_rules() {
             let doc = owner.GetDocument();
             doc.Node(doc.Root()).Id()
         };
-        p.Apply(PageMutation::DOMMutation(DOMMutation {
+        p.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kCreateElement,
             target_node_id: document_id,
             child_node_id: wrapper_id,
             name: "div".into(),
             ..Default::default()
-        }))
+        })
         .unwrap();
-        p.Apply(PageMutation::DOMMutation(DOMMutation {
+        p.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kAppendChild,
             target_node_id: shadow_id,
             child_node_id: wrapper_id,
             ..Default::default()
-        }))
+        })
         .unwrap();
-        p.Apply(PageMutation::DOMMutation(DOMMutation{mutation_type:DOMMutationType::kSetInnerHTML,target_node_id:wrapper_id,value:r##"<style>.shape{fill:blue}</style><svg width="100" height="80"><defs><rect id="box" class="shape" width="10" height="10"/></defs><use id="shadowuse" href="#box" x="10" y="10"/></svg>"##.into(),..Default::default()})).unwrap();
+        p.ApplyDOMMutation(DOMMutation{mutation_type:DOMMutationType::kSetInnerHTML,target_node_id:wrapper_id,value:r##"<style>.shape{fill:blue}</style><svg width="100" height="80"><defs><rect id="box" class="shape" width="10" height="10"/></defs><use id="shadowuse" href="#box" x="10" y="10"/></svg>"##.into(),..Default::default()}).unwrap();
         assert_eq!(pixel(&p, 15, 15), [0, 0, 255, 255]);
         assert_eq!(
             pixel(&p, 25, 15),

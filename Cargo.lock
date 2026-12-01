@@ -285,7 +285,6 @@ dependencies = [
  "layout_style",
  "loader",
  "navigation_history",
- "page_mutation",
  "paint",
  "paint_skia",
  "raster",
@@ -3376,16 +3375,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "page_mutation"
-version = "0.0.1"
-dependencies = [
- "animation",
- "document",
- "document_resources",
- "dom",
-]
-
-[[package]]
 name = "paint"
 version = "0.0.1"
 dependencies = [
@@ -3962,7 +3951,6 @@ dependencies = [
  "libc",
  "navigation_history",
  "net_filename",
- "page_mutation",
  "paint",
  "png",
  "raw-window-handle",

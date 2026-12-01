@@ -8,7 +8,6 @@ use browser::page::{Page, ScriptEnvironment};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use javascript::quickjs_javascript_runtime::QuickJsJavaScriptRuntime;
 use layout::paint::FragmentPaintData;
-use page_mutation::PageMutation;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -226,21 +225,21 @@ fn attribute_mutations_schedule_and_rearm_backup_reactions_at_microtask_checkpoi
         );
         let host_id = id(&page, "host");
         for value in ["first", "second", "second"] {
-            page.Apply(PageMutation::DOMMutation(DOMMutation {
+            page.ApplyDOMMutation(DOMMutation {
                 mutation_type: DOMMutationType::kSetAttribute,
                 target_node_id: host_id,
                 name: "data-state".into(),
                 value: value.into(),
                 ..Default::default()
-            }))
+            })
             .unwrap();
         }
-        page.Apply(PageMutation::DOMMutation(DOMMutation {
+        page.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kRemoveAttribute,
             target_node_id: host_id,
             name: "data-state".into(),
             ..Default::default()
-        }))
+        })
         .unwrap();
         evaluate(
             &mut page,
@@ -263,13 +262,13 @@ fn attribute_mutations_schedule_and_rearm_backup_reactions_at_microtask_checkpoi
                   'already queued backup reactions run before subsequently queued promise job');
         "#,
         );
-        page.Apply(PageMutation::DOMMutation(DOMMutation {
+        page.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kSetAttribute,
             target_node_id: host_id,
             name: "data-state".into(),
             value: "again".into(),
             ..Default::default()
-        }))
+        })
         .unwrap();
         evaluate(
             &mut page,

@@ -7,7 +7,6 @@ use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::UserInteractionState;
 use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, fragment::LayoutResultHandle, testing::{LayoutBox, LayoutObject, LayoutObjectFactoryScope}, input::FontFace};
 use dom::InteractionStateMutation;
-use page_mutation::PageMutation;
 use paint::paint_engine::{DisplayItemType, PaintRect};
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -124,13 +123,13 @@ fn find_fragment(handle: &LayoutResultHandle, wanted: u64) -> Option<&FragmentPa
 }
 
 fn set_attribute(page: &mut Page, name: &str, attribute: &str, value: &str) {
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
         target_node_id: id(page, name),
         name: attribute.into(),
         value: value.into(),
         ..Default::default()
-    }))
+    })
     .unwrap();
 }
 
@@ -160,7 +159,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
-        page.Apply(PageMutation::InteractionStateMutation(
+        page.SetUserInteractionState(
             InteractionStateMutation {
                 state: UserInteractionState {
                     focused_node_id: Some(area),
@@ -168,7 +167,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
                     ..Default::default()
                 },
             },
-        ))
+        )
         .unwrap();
 
         let owner = page.Document();
@@ -335,9 +334,9 @@ fn focused_area_records_clipped_image_area_focus_path() {
             item.node_id == second_image && item.r#type == DisplayItemType::kStrokePath
         }));
 
-        page.Apply(PageMutation::InteractionStateMutation(
+        page.SetUserInteractionState(
             InteractionStateMutation::default(),
-        ))
+        )
         .unwrap();
         assert!(!page
             .CurrentPaintArtifact()
@@ -347,7 +346,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
         let empty_area = id(&page, "empty-area");
-        page.Apply(PageMutation::InteractionStateMutation(
+        page.SetUserInteractionState(
             InteractionStateMutation {
                 state: UserInteractionState {
                     focused_node_id: Some(empty_area),
@@ -355,7 +354,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
                     ..Default::default()
                 },
             },
-        ))
+        )
         .unwrap();
         let image_input = unsafe {
             &*native(&page, "image")

@@ -290,10 +290,7 @@ impl Page {
             self.processed_compositor_scroll_sequence = sequence;
             return Ok(target);
         };
-        // A scroll input, like every non-tick input, ends the targeted
-        // animation paint batch.
-        self.state
-            .ApplyAnimationMutation(animation::AnimationMutation::InvalidatePaintBatch);
+        self.state.EndAnimationPaintBatch();
         // DidCompositorScroll has already committed the resident native area;
         // the document's ScrollableArea owner takes the offset and queues the
         // compositor acknowledgement for the retained fragment/property state.
@@ -599,15 +596,13 @@ impl Page {
             x: accumulated.x.clamp(range.minimum.x, range.maximum.x),
             y: accumulated.y.clamp(range.minimum.y, range.maximum.y),
         };
-        let mutation = PageMutation::ScrollMutation(document::ScrollMutation {
+        self.state.SetScrollOffset(document::ScrollMutation {
             target_node_id,
             offset,
             scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor,
         });
-        if let Some(scripts) = &mut self.scripts {
-            scripts.ApplyMutation(mutation)?;
-        } else {
-            self.state.ApplyMutation(mutation);
+        if let Some(scripts) = &self.scripts {
+            scripts.FinishInputTask();
         }
         self.processed_compositor_scroll_sequence = sequence;
         self.RequestBeginFrameIfNeeded();

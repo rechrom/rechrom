@@ -129,7 +129,7 @@ impl PageWindowScriptFactory {
             match effect {
                 WebApiEffect::DocumentMutation(mutation) => {
                     if let Some(page) = active {
-                        page.ApplyMutation(PageMutation::DOMMutation(mutation));
+                        page.ApplyDOMMutationWithoutScript(&mutation);
                     } else {
                         original
                             .ApplyDOMMutation(&mutation)
