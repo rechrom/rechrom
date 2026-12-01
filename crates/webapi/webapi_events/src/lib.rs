@@ -16,6 +16,7 @@
 
 pub mod bindings;
 pub mod bound_events;
+pub mod data_transfer;
 pub mod event_clock;
 pub mod event_listener_invocation;
 pub mod event_listeners;

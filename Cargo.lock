@@ -5399,6 +5399,7 @@ name = "webapi_events"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "foundation",
  "interaction",
  "javascript",
  "webapi_bindings",

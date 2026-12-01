@@ -34,7 +34,7 @@ mod services;
 mod text_control_selection;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
-use window_store::{WindowFetch, WindowGPU, WindowMembers};
+use window_store::{WindowDataTransfer, WindowFetch, WindowGPU, WindowMembers};
 use webapi_window::window_members;
 mod event_listeners;
 use event_listeners::{Listener, ListenerCallback, ListenerTargets};
@@ -2240,10 +2240,11 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
 
     fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
         if call.symbol == HostSymbol::kNone && call.operation == HostOperation::kGet {
-            if let Some(get) = self
-                .native_store
-                .PrepareInputIndexedGet(call.receiver, call.member)
-            {
+            if let Some(get) = webapi_events::data_transfer::PrepareInputIndexedGet(
+                &self.native_store,
+                call.receiver,
+                call.member,
+            ) {
                 return Some(get);
             }
         }

@@ -29,7 +29,6 @@ use std::{any::Any, collections::HashSet, rc::Weak};
 
 mod close_watcher;
 mod form_data;
-mod input_event_data_transfer;
 mod navigation;
 mod trusted_types;
 // The Window area's members (`webapi_window::window_members`): History,
@@ -41,6 +40,9 @@ use webapi_window::window_members::{WindowAreaState, WindowAreaStore};
 // The Window's GPU (`webapi_webgpu::window_gpu`).
 pub(super) use webapi_webgpu::window_gpu::WindowGPU;
 use webapi_bindings::wrapper_store::NativeObjectStore;
+// InputEvent's DataTransfer family (`webapi_events::data_transfer`).
+pub(super) use webapi_events::data_transfer::WindowDataTransfer;
+use webapi_events::data_transfer::DataTransferStore;
 // The fetch area's Window members (`webapi_fetch::window_fetch`): fetch(),
 // the body interfaces, XMLHttpRequest and messaging.
 pub(super) use webapi_fetch::window_fetch::{
@@ -953,6 +955,46 @@ impl NativeObjectStore for WindowWrapperStore {
     }
     fn Exception(&self, name: &str, message: &str) -> HostValue {
         (self.exception)(name, message)
+    }
+}
+// InputEvent's DataTransfer family (`webapi_events::data_transfer`).
+impl DataTransferStore for WindowWrapperStore {
+    fn WeakSelf(&self) -> Weak<Self> {
+        self.self_.clone()
+    }
+    fn ForeignBinding(&self, identity: usize) -> Option<WeakJavaScriptValue> {
+        self.foreign_bindings.borrow().get(&identity).cloned()
+    }
+    fn RememberForeignBinding(&self, identity: usize, binding: WeakJavaScriptValue) {
+        self.foreign_bindings.borrow_mut().insert(identity, binding);
+    }
+    fn FileValue(&self, file: std::sync::Arc<interaction::dispatch::core::fileapi::file::File>) -> HostValue {
+        self.FormValue(interaction::dispatch::core::fileapi::form_data::EntryValue::File(file))
+    }
+    fn FileFromValue(
+        &self,
+        value: &HostValue,
+    ) -> Option<std::sync::Arc<interaction::dispatch::core::fileapi::file::File>> {
+        self.InputFileFromValue(value)
+    }
+    fn FileObject(
+        &self,
+        file: std::sync::Arc<interaction::dispatch::core::fileapi::file::File>,
+    ) -> Rc<dyn ScriptNativeObject> {
+        WindowWrapperStore::FileObject(self, file)
+    }
+    fn PostTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool {
+        let Some(schedule) = self.scheduler.get() else {
+            return false;
+        };
+        schedule(0, false, task);
+        true
+    }
+    fn ScriptValue(&self, script: HostValue) -> Value {
+        value(script)
+    }
+    fn HostValueOf(&self, script: &Value) -> HostValue {
+        host(script)
     }
 }
 // The Window's GPU (`webapi_webgpu::window_gpu`).

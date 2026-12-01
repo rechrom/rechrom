@@ -1,8 +1,8 @@
 //! InputEvent services of the realm. The InputEvent constructor, attributes,
 //! target ranges and initUIEvent live in the events area
 //! (`webapi_events::input_event`, reached through this realm's
-//! `ScriptEventHost`, see script_event.rs); DataTransfer.setDragImage stays
-//! with the DataTransfer bindings here.
+//! `ScriptEventHost`, see script_event.rs), as does DataTransfer.setDragImage
+//! (`webapi_events::data_transfer`), lent the Page doors here.
 //! Chromium core/events/input_event.cc:121-142;
 //! core/clipboard/data_transfer.cc:408-426.
 use super::*;
@@ -20,6 +20,8 @@ impl DOMJavaScriptBindings {
         webapi_events::input_event::CallInputEventService(self, receiver, member, arguments)
     }
 
+    /// DataTransfer.setDragImage (`webapi_events::data_transfer::SetDragImage`)
+    /// over the Page's zoom, image-resource and event-target doors.
     fn SetInputDataTransferDragImage(
         &mut self,
         receiver: HostObjectId,
@@ -31,99 +33,16 @@ impl DOMJavaScriptBindings {
         else {
             return Self::type_error("Illegal DataTransfer invocation");
         };
-        let [HostValue::Object(image), HostValue::Number(x), HostValue::Number(y)] = arguments
-        else {
-            return Self::type_error("DataTransfer drag image requires an Element and coordinates");
+        let host = &self.services.host;
+        let graph = &self.host_graph;
+        let services = webapi_events::data_transfer::DragImageServices {
+            document: &self.document,
+            read_layout_zoom: host.read_layout_zoom.as_deref(),
+            retain_drag_image: host.retain_drag_image.as_deref(),
+            resolve_event_target: host.resolve_event_target.as_deref(),
+            publish: &|change| graph.Publish([change]),
         };
-        let (is_element, detached_image) = {
-            let document = self.document.borrow();
-            let document = document.GetDocument();
-            match document.FindNodeById(image.id) {
-                Some(i) if document.Node(i).Type() == DOMNodeType::kElement => (
-                    true,
-                    (document.Node(i).IsHTMLElement("img") && !document.IsConnectedToDocument(i))
-                        .then(|| {
-                            document
-                                .ExistingHTMLImageLoader(i)
-                                .and_then(|loader| loader.GetContent())
-                        }),
-                ),
-                _ => (false, None),
-            }
-        };
-        if !is_element {
-            return Self::type_error("DataTransfer drag image requires an Element");
-        }
-        // data_transfer.cc:408-426. Copy/paste DataTransfer ignores drag images.
-        // HTMLImageElement::CachedImage reads its resident ImageLoader rather
-        // than a LayoutImage, which a detached image does not have.
-        if transfer.IsForDragAndDrop() && transfer.CanWriteData() {
-            let Some(zoom) = self
-                .services
-                .host
-                .read_layout_zoom
-                .as_ref()
-                .map(|read| read())
-            else {
-                return HostResult::Failure(
-                    JavaScriptExceptionKind::kRuntimeError,
-                    "DataTransfer image Frame zoom is unavailable",
-                );
-            };
-            let location = foundation::gfx::ScaleToRoundedPointUniform(
-                foundation::gfx::Point::new(*x as i32, *y as i32),
-                zoom,
-            );
-            let location = (location.x(), location.y());
-            if let Some(content) = detached_image {
-                let resource = match content {
-                    Some(content) => {
-                        let Some(retain) = self.services.host.retain_drag_image.as_ref() else {
-                            return HostResult::Failure(
-                                JavaScriptExceptionKind::kRuntimeError,
-                                "DataTransfer image resource producer is unavailable",
-                            );
-                        };
-                        Some(retain(content))
-                    }
-                    None => None,
-                };
-                if let Some(resource) = resource {
-                    transfer.SetDragImageResource(resource, location);
-                } else {
-                    transfer.ClearDragImage();
-                }
-                self.host_graph.Publish([
-                    javascript::javascript_runtime::HostObjectTraceChange::Reference {
-                        owner: receiver,
-                        slot: u64::MAX - 9,
-                        target: None,
-                    },
-                ]);
-                return HostResult::default();
-            }
-            let Some(target) = self
-                .services
-                .host
-                .resolve_event_target
-                .as_ref()
-                .and_then(|resolve| resolve(image.id))
-            else {
-                return HostResult::Failure(
-                    JavaScriptExceptionKind::kRuntimeError,
-                    "DataTransfer drag image target is unavailable",
-                );
-            };
-            transfer.SetDragImageElement(target, location);
-            self.host_graph.Publish([
-                javascript::javascript_runtime::HostObjectTraceChange::Reference {
-                    owner: receiver,
-                    slot: u64::MAX - 9,
-                    target: Some(image.id),
-                },
-            ]);
-        }
-        HostResult::default()
+        webapi_events::data_transfer::SetDragImage(&services, &transfer, receiver, arguments)
     }
 }
 
