@@ -436,6 +436,7 @@ impl WindowWrapperStore {
             // LocalDOMWindow::history().
             return HostResult {
                 value: self
+                    .window
                     .history
                     .Current()
                     .map(|history| host(&i.NativeObjectValue(history)))
@@ -444,46 +445,6 @@ impl WindowWrapperStore {
             };
         }
         self.navigation.Invoke(self, &i, receiver, member, args)
-    }
-    /// The History bound to wrapper `receiver` of this Window's store.
-    pub(in crate::dom_bindings) fn HistoryOf(
-        &self,
-        receiver: u64,
-    ) -> Option<Rc<interaction::default::core::frame::history::History>> {
-        self.NativeObject(receiver)?.downcast().ok()
-    }
-    /// One generated History member (`webapi_window::bindings::
-    /// DispatchHistory`, history.idl) on wrapper `receiver`, in this
-    /// Window's current script invocation ([CallWith=ScriptState]). The
-    /// History is traced after the call (its per-world state cache).
-    pub(in crate::dom_bindings) fn DispatchHistoryGenerated(
-        &self,
-        receiver: u64,
-        operation: webapi_bindings::idl::IDLOperation,
-        member: &str,
-        args: &[HostValue],
-        runtime: &mut dyn JavaScriptHostRuntime,
-    ) -> HostResult {
-        struct Values;
-        impl webapi_window::history::HistoryScriptValues for Values {
-            fn Value(&self, argument: HostValue) -> Value {
-                value(argument)
-            }
-            fn Host(&self, script: &Value) -> HostValue {
-                host(script)
-            }
-        }
-        let Some(history) = self.HistoryOf(receiver) else {
-            return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation");
-        };
-        let i = self.NavigationInvocation(runtime);
-        let result = webapi_window::bindings::DispatchHistory(
-            &history, &i, &Values, operation, member, args,
-        );
-        self.Trace(history);
-        result.filter(|result| result.handled).unwrap_or_else(|| {
-            HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation")
-        })
     }
 }
 
@@ -522,15 +483,7 @@ impl DOMJavaScriptBindings {
         history: Rc<interaction::default::core::frame::history::History>,
     ) {
         // The Window's History wrapper is rooted for the context's lifetime.
-        let owner = &*self.window_store;
-        let id = owner.EnsureObject(history.clone());
-        owner.history.Install(history.clone());
-        owner.Publish([C::Root {
-            id,
-            reason: 9,
-            rooted: true,
-        }]);
-        owner.Trace(history);
+        self.window_store.InstallHistory(history);
     }
     pub fn RunNavigationInvocation(
         bindings: &Rc<RefCell<Self>>,

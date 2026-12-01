@@ -31,13 +31,14 @@ mod close_watcher;
 mod form_data;
 mod gpu;
 mod input_event_data_transfer;
-mod media_query_list;
 mod navigation;
-mod performance;
-mod storage;
 mod trusted_types;
-pub(super) use storage::STORAGE_NAMED_MEMBERS;
-pub(super) use performance::PerformanceTimelineTaskRunner;
+// The Window area's members (`webapi_window::window_members`): History,
+// Performance, Storage and MediaQueryList.
+pub(super) use webapi_window::window_members::{
+    PerformanceTimelineTaskRunner, WindowMembers, STORAGE_NAMED_MEMBERS,
+};
+use webapi_window::window_members::{WindowAreaState, WindowAreaStore};
 // The fetch area's Window members (`webapi_fetch::window_fetch`): fetch(),
 // the body interfaces, XMLHttpRequest and messaging.
 pub(super) use webapi_fetch::window_fetch::{
@@ -75,33 +76,16 @@ pub(super) struct WindowWrapperStore {
     // The Window's Navigation owner and Trusted Types factories
     // (fetch area, `webapi_fetch`).
     navigation: webapi_fetch::navigation::NavigationState,
-    // The Window's History (LocalDOMWindow::history(), `webapi_window`).
-    history: webapi_window::history::HistoryOwner,
+    // The Window area's state: History, Performance, Storage and the
+    // MediaQueryLists (`webapi_window::window_members`).
+    window: WindowAreaState,
     // The fetch area's state: fetch() loads, XMLHttpRequests, ports and the
     // realm's JSON (`webapi_fetch::window_fetch`).
     fetch: WindowFetchState,
-    // The Window's Performance (its timeline, clock and delivery task
-    // runner) and the registered observers whose wrappers are rooted
-    // (`performance`).
-    performance: Rc<webapi_window::performance::PerformanceTimeline>,
-    performance_timing: std::cell::OnceCell<Rc<webapi_window::performance::WindowPerformanceTiming>>,
-    performance_task: std::cell::OnceCell<performance::PerformanceTimelineTaskRunner>,
-    performance_observers_rooted: RefCell<HashSet<u64>>,
     // The Window's GPU, created on the first navigator.gpu read (`gpu`).
     gpu: RefCell<Option<Rc<webapi_webgpu::GPU>>>,
-    // The Window's MediaQueryMatcher, the media values it evaluates, the
-    // lists whose change event the next animation frame dispatches and
-    // EventTarget's initial add / removeEventListener (`media_query_list`).
-    media_viewport: RefCell<webapi_window::viewport::WindowViewport>,
-    media_matcher: webapi_window::media_query_list::MediaQueryMatcher,
-    media_changes: RefCell<Vec<Rc<webapi_window::media_query_list::MediaQueryList>>>,
-    event_target_operations: RefCell<(Option<JavaScriptFunction>, Option<JavaScriptFunction>)>,
     trusted_types: webapi_fetch::trusted_types::TrustedTypesState,
     close_watcher_host: RefCell<Option<services::CloseWatcherHost>>,
-    // The Window's localStorage / sessionStorage areas and the ids whose
-    // named-property wrapper exists (`storage`).
-    storage: webapi_window::storage::WindowStorage,
-    storage_wrappers: RefCell<HashSet<u64>>,
 }
 impl WindowWrapperStore {
     pub(super) fn new(
@@ -140,21 +124,11 @@ impl WindowWrapperStore {
             destroyed: false.into(),
             form_data_constructor: Default::default(),
             navigation: Default::default(),
-            history: Default::default(),
+            window: Default::default(),
             fetch: Default::default(),
-            performance: Default::default(),
-            performance_timing: Default::default(),
-            performance_task: Default::default(),
-            performance_observers_rooted: Default::default(),
             gpu: Default::default(),
-            media_viewport: Default::default(),
-            media_matcher: Default::default(),
-            media_changes: Default::default(),
-            event_target_operations: Default::default(),
             trusted_types: Default::default(),
             close_watcher_host: Default::default(),
-            storage: Default::default(),
-            storage_wrappers: Default::default(),
         });
         let observer: Rc<dyn AbortSignalRegistryObserver> = owner.clone();
         assert!(owner
@@ -426,6 +400,10 @@ impl WindowWrapperStore {
         let object = self.objects.borrow().get(&id)?.clone();
         Some(object)
     }
+    /// The native object of wrapper `id`.
+    pub(super) fn ScriptNativeObjectOf(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
+        self.objects.borrow().get(&id).cloned()
+    }
     pub(super) fn SignalFromValue(&self, value: &HostValue) -> Option<Rc<AbortSignal>> {
         if let HostValue::Object(value) = value {
             return self.Signal(value.id);
@@ -582,7 +560,7 @@ impl WindowWrapperStore {
             // retain script values: the Window's navigation script
             // invocation, with the Window's History for PopStateEvent.state.
             let i = self.NavigationInvocation(runtime);
-            let history = self.history.Current();
+            let history = self.window.history.Current();
             webapi_fetch::bindings::DispatchNavigationEvent(
                 &self.navigation,
                 self,
@@ -744,19 +722,11 @@ impl WindowWrapperStore {
         self.trusted_types.ContextDestroyed(self);
         // ExecutionContext teardown releases the History and Navigation
         // roots.
-        if let Some(history) = self.history.ContextDestroyed() {
-            if let Some(&id) = self.identities.borrow().get(&history.ScriptIdentity()) {
-                self.Publish([C::Root {
-                    id,
-                    reason: 9,
-                    rooted: false,
-                }]);
-            }
-        }
+        self.HistoryContextDestroyed();
         self.navigation.ContextDestroyed(self);
         self.XMLHttpRequestContextDestroyed();
         self.FetchContextDestroyed();
-        self.media_changes.borrow_mut().clear();
+        self.MediaQueryContextDestroyed();
         if self.destroyed.replace(true) {
             return;
         }
@@ -905,7 +875,7 @@ impl WindowFetchStore for WindowWrapperStore {
         )
     }
     fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64) {
-        WindowWrapperStore::AddResourceTiming(self, name, initiator_type, start, end)
+        WindowMembers::AddResourceTiming(self, name, initiator_type, start, end)
     }
     /// FormData(optional HTMLFormElement form, optional HTMLElement?
     /// submitter) (form_data.cc:85-120): an empty entry list, or the form's
@@ -948,6 +918,98 @@ impl WindowFetchStore for WindowWrapperStore {
             }
             Err(error) => webapi_html::form_data::ConstructionFailure(error, &*self.exception),
         }
+    }
+}
+// The Window area's members (`webapi_window::window_members`).
+impl WindowAreaStore for WindowWrapperStore {
+    fn WindowState(&self) -> &WindowAreaState {
+        &self.window
+    }
+    fn WeakSelf(&self) -> Weak<Self> {
+        self.self_.clone()
+    }
+    fn Allocate(&self) -> u64 {
+        WindowWrapperStore::Allocate(self)
+    }
+    fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>) {
+        WindowWrapperStore::StoreAt(self, id, object)
+    }
+    fn EnsureObject(&self, object: Rc<dyn ScriptNativeObject>) -> u64 {
+        WindowWrapperStore::EnsureObject(self, object)
+    }
+    fn Trace(&self, object: Rc<dyn ScriptNativeObject>) {
+        WindowWrapperStore::Trace(self, object)
+    }
+    fn Publish(&self, changes: Vec<C>) {
+        WindowWrapperStore::Publish(self, changes)
+    }
+    fn NativeValue(&self, id: u64) -> HostValue {
+        WindowWrapperStore::NativeValue(self, id)
+    }
+    fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
+        self.objects.borrow().get(&id).cloned()
+    }
+    fn WrapperId(&self, identity: usize) -> Option<u64> {
+        self.identities.borrow().get(&identity).copied()
+    }
+    fn IsContextDestroyed(&self) -> bool {
+        self.destroyed.get()
+    }
+    fn HasNamespace(&self) -> bool {
+        self.namespace.borrow().Upgrade().is_some()
+    }
+    fn Clock(&self) -> Option<Rc<dyn EventClock>> {
+        self.clock.clone()
+    }
+    fn CreateEventTarget(&self, id: u64) -> Rc<EventTarget> {
+        event_listeners::CreateGenericTarget(self.document.clone(), self.graph.clone(), id)
+            .EventTarget()
+            .expect("a generic EventTarget")
+    }
+    fn Exception(&self, name: &str, message: &str) -> HostValue {
+        (self.exception)(name, message)
+    }
+    fn ScriptValues(&self) -> &dyn webapi_window::history::HistoryScriptValues {
+        &ScriptValues
+    }
+    fn WithEventInvocation(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        callback: &mut dyn FnMut(&dyn ScopedEventListenerInvoker),
+    ) {
+        let invocation = AbortInvocation {
+            owner: self,
+            runtime: RefCell::new(runtime),
+            native_events: RefCell::new(Vec::new()),
+            synthetic: None,
+        };
+        callback(&invocation);
+    }
+    fn WithScriptInvocation(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        callback: &mut dyn FnMut(&dyn interaction::dispatch::bindings::script_invocation::ScriptInvocation),
+    ) {
+        let invocation = self.NavigationInvocation(runtime);
+        callback(&invocation);
+    }
+    fn CreateMediaQueryListEvent(
+        &self,
+        clock: &dyn EventClock,
+        media: String,
+        matches: bool,
+    ) -> EventRef {
+        webapi_events::script_event_binding::CreateMediaQueryListEvent(clock, media, matches)
+    }
+}
+/// The Window's script value conversion (`webapi_fetch::script_value`).
+struct ScriptValues;
+impl webapi_window::history::HistoryScriptValues for ScriptValues {
+    fn Value(&self, argument: HostValue) -> Value {
+        value(argument)
+    }
+    fn Host(&self, script: &Value) -> HostValue {
+        host(script)
     }
 }
 impl WindowEventInvocation for AbortInvocation<'_, '_> {

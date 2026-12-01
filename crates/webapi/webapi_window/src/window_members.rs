@@ -1,0 +1,809 @@
+//! The Window area's members over the Window's wrapper store: History
+//! (LocalDOMWindow::history()), Performance (core/timing), the Web Storage
+//! areas (modules/storage) and the MediaQueryLists (core/css
+//! media_query_matcher / media_query_list).
+//!
+//! The facade owns the store (wrapper identities, trace graph, script
+//! invocations) and lends it as [`WindowAreaStore`]; the per-API state is
+//! [`WindowAreaState`], held by the store, and the per-API logic is
+//! [`WindowMembers`], implemented for every store.
+//!
+//! Performance (Chromium third_party/blink/renderer/core/timing at
+//! 6c1d401f): the PerformanceTimeline is the native object of
+//! `window.performance` (DOMWindowPerformance::performance), its entries,
+//! PerformanceObservers and PerformanceObserverEntryLists are wrappers of
+//! the store, and the generated members run in the Window's script
+//! invocation ([CallWith=ScriptState]: User Timing details serialize and
+//! deserialize). The Event Timing and resource timing feeds report here,
+//! and the observer delivery timer (Performance::deliver_observations_timer_,
+//! a zero-delay TaskType::kPerformanceTimeline task, performance.cc:
+//! 1277-1284) is a task posted on the Window's task source.
+//!
+//! Storage: Window.localStorage / sessionStorage (DOMWindowStorage, host
+//! members of the generated Window), the generated Storage members and the
+//! named-property interceptor of a Storage wrapper (V8Storage's
+//! NamedPropertyHandlerConfiguration -> StorageArea::AnonymousNamedGetter /
+//! AnonymousNamedSetter / NamedPropertyQuery, Chromium
+//! modules/storage/storage_area.cc:129-175 at 6c1d401f).
+//!
+//! MediaQueryList: matchMedia (MediaQueryMatcher::MatchMedia, a host member
+//! of the generated Window), the generated MediaQueryList members, the
+//! deprecated addListener / removeListener, and the `change` events
+//! MediaQueryMatcher::MediaFeaturesChanged queues after Page's viewport /
+//! preference mutations. Blink enqueues them as unique animation-frame
+//! events (Document::EnqueueUniqueAnimationFrameEvent), dispatched before
+//! the next frame's requestAnimationFrame callbacks, as trusted `change`
+//! MediaQueryListEvents.
+
+use crate::history::{HistoryOwner, HistoryScriptValues};
+use crate::media_query_list::{
+    DispatchMediaQueryList, MediaQueryList, MediaQueryListStore, MediaQueryMatcher,
+};
+use crate::performance::{
+    DispatchPerformance, PerformanceBinding, PerformanceEntry, PerformanceObserverCallbackArguments,
+    PerformanceTimeline, PerformanceTimingAttributes, PerformanceWrapperStore,
+    ReportEventTimingRecord, WindowPerformanceTiming,
+};
+use crate::storage::{DispatchStorage, StorageArea, WindowStorage};
+use crate::viewport::WindowViewport;
+use interaction::default::core::frame::history::History;
+use interaction::dispatch::bindings::script_invocation::{ScriptInvocation, ScriptNativeObject};
+use interaction::dispatch::core::dom::events::event::{EventClock, EventRef, EventTargetRef};
+use interaction::dispatch::core::dom::events::event_target::{EventTarget, ScopedEventListenerInvoker};
+use javascript::javascript_runtime::{
+    HostNamedPropertiesBinding, HostNamedSetterConversion, HostObjectTraceChange as C, HostResult,
+    HostValue, JavaScriptExceptionKind, JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull,
+    JavaScriptValue,
+};
+use std::any::Any;
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashSet;
+use std::rc::{Rc, Weak};
+use webapi_bindings::idl::IDLOperation;
+
+/// [ActiveScriptWrappable] root reason of a registered PerformanceObserver
+/// (PerformanceObserver::HasPendingActivity, performance_observer.cc:
+/// 390-392), as XMLHttpRequest's.
+const PENDING_ACTIVITY_ROOT: u64 = 13;
+/// The host graph root reason of a Window-owned wrapper (the History's).
+pub const WINDOW_OWNED_ROOT: u64 = 9;
+
+/// The named-property callbacks of a Storage wrapper.
+pub const STORAGE_NAMED_MEMBERS: [&str; 3] =
+    ["__storageNamedGet", "__storageNamedSet", "__storageNamedQuery"];
+
+/// Posts one task on the Window's task source (TaskType::
+/// kPerformanceTimeline).
+pub type PerformanceTimelineTaskRunner =
+    Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>)>;
+
+/// The Window area's per-Window state in the Window's wrapper store.
+#[derive(Default)]
+pub struct WindowAreaState {
+    /// The Window's History (LocalDOMWindow::history()).
+    pub history: HistoryOwner,
+    /// The Window's Performance (its timeline, clock and delivery task
+    /// runner) and the registered observers whose wrappers are rooted.
+    performance: Rc<PerformanceTimeline>,
+    performance_timing: OnceCell<Rc<WindowPerformanceTiming>>,
+    performance_task: OnceCell<PerformanceTimelineTaskRunner>,
+    performance_observers_rooted: RefCell<HashSet<u64>>,
+    /// The Window's MediaQueryMatcher, the media values it evaluates, the
+    /// lists whose change event the next animation frame dispatches and
+    /// EventTarget's initial add / removeEventListener.
+    media_viewport: RefCell<WindowViewport>,
+    media_matcher: MediaQueryMatcher,
+    media_changes: RefCell<Vec<Rc<MediaQueryList>>>,
+    event_target_operations: RefCell<(Option<JavaScriptFunction>, Option<JavaScriptFunction>)>,
+    /// The Window's localStorage / sessionStorage areas and the ids whose
+    /// named-property wrapper exists.
+    storage: WindowStorage,
+    storage_wrappers: RefCell<HashSet<u64>>,
+}
+
+/// The Window's wrapper store as the Window area's members borrow it.
+pub trait WindowAreaStore: 'static {
+    /// The Window area's state of this Window.
+    fn WindowState(&self) -> &WindowAreaState;
+    /// This store, weakly (tasks outlive the call).
+    fn WeakSelf(&self) -> Weak<Self>
+    where
+        Self: Sized;
+    /// A fresh host object id.
+    fn Allocate(&self) -> u64;
+    /// Bind `object` to the wrapper `id`.
+    fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>);
+    /// The wrapper id of `object`, binding a new one if it has none.
+    fn EnsureObject(&self, object: Rc<dyn ScriptNativeObject>) -> u64;
+    /// Publish `object`'s trace edges (and its native children's).
+    fn Trace(&self, object: Rc<dyn ScriptNativeObject>);
+    /// Publish trace-graph changes.
+    fn Publish(&self, changes: Vec<C>);
+    /// The script value of the wrapper `id` in the Window's namespace.
+    fn NativeValue(&self, id: u64) -> HostValue;
+    /// The native object bound to the wrapper `id`.
+    fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>>;
+    /// The wrapper id bound to a native object identity, if any.
+    fn WrapperId(&self, identity: usize) -> Option<u64>;
+    /// ExecutionContext::IsContextDestroyed.
+    fn IsContextDestroyed(&self) -> bool;
+    /// Whether the store's host object namespace exists yet.
+    fn HasNamespace(&self) -> bool;
+    /// The embedding's event clock, once bound.
+    fn Clock(&self) -> Option<Rc<dyn EventClock>>;
+    /// A generic EventTarget of this realm for the native object bound at
+    /// `id` (EventTarget::Create's target).
+    fn CreateEventTarget(&self, id: u64) -> Rc<EventTarget>;
+    /// The DOMException factory (name, message).
+    fn Exception(&self, name: &str, message: &str) -> HostValue;
+    /// The Window's script value conversion.
+    fn ScriptValues(&self) -> &dyn HistoryScriptValues;
+    /// Run `callback` with the Window's listener invoker over `runtime`.
+    fn WithEventInvocation(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        callback: &mut dyn FnMut(&dyn ScopedEventListenerInvoker),
+    );
+    /// Run `callback` with the Window's script invocation over `runtime`.
+    fn WithScriptInvocation(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        callback: &mut dyn FnMut(&dyn ScriptInvocation),
+    );
+    /// A trusted MediaQueryListEvent (the events area's).
+    fn CreateMediaQueryListEvent(
+        &self,
+        clock: &dyn EventClock,
+        media: String,
+        matches: bool,
+    ) -> EventRef;
+}
+
+impl<S: WindowAreaStore> PerformanceWrapperStore for S {
+    fn EnsureObject(&self, object: Rc<dyn ScriptNativeObject>) -> u64 {
+        WindowAreaStore::EnsureObject(self, object)
+    }
+    fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
+        WindowAreaStore::ScriptObject(self, id)
+    }
+    fn Trace(&self, object: Rc<dyn ScriptNativeObject>) {
+        WindowAreaStore::Trace(self, object)
+    }
+    fn WrapValue(&self, object: Rc<dyn ScriptNativeObject>) -> HostValue {
+        let id = WindowAreaStore::EnsureObject(self, object);
+        self.NativeValue(id)
+    }
+}
+
+impl<S: WindowAreaStore> MediaQueryListStore for S {
+    fn Allocate(&self) -> u64 {
+        WindowAreaStore::Allocate(self)
+    }
+    fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>) {
+        WindowAreaStore::StoreAt(self, id, object)
+    }
+    fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
+        WindowAreaStore::ScriptObject(self, id)
+    }
+    fn CreateEventTarget(&self, id: u64) -> Rc<EventTarget> {
+        WindowAreaStore::CreateEventTarget(self, id)
+    }
+}
+
+/// PerformanceTiming's named attributes as the Window exposes them today:
+/// `performance.timing` is the Window-owned PERFORMANCE_TIMING object whose
+/// every attribute reads the time origin (no navigation timing is
+/// recorded), so a measure() naming one starts at 0.
+struct WindowTimingAttributes(u64);
+impl PerformanceTimingAttributes for WindowTimingAttributes {
+    fn GetNamedAttribute(&self, _name: &str) -> u64 {
+        self.0
+    }
+    fn navigationStart(&self) -> u64 {
+        self.0
+    }
+}
+
+fn IllegalInvocation() -> HostResult {
+    HostResult::Failure(JavaScriptExceptionKind::kTypeError, "Illegal invocation")
+}
+
+fn Native<T: Any>(store: &impl WindowAreaStore, id: u64) -> Option<Rc<T>> {
+    let object: Rc<dyn Any> = WindowAreaStore::ScriptObject(store, id)?;
+    object.downcast().ok()
+}
+
+/// The Window area's members, for every Window store.
+pub trait WindowMembers: WindowAreaStore + Sized {
+    // ---- History ----
+
+    /// LocalDOMWindow::history: install the Window's History; its wrapper
+    /// is rooted for the context's lifetime.
+    fn InstallHistory(&self, history: Rc<History>) {
+        let id = WindowAreaStore::EnsureObject(self, history.clone());
+        self.WindowState().history.Install(history.clone());
+        self.Publish(vec![C::Root {
+            id,
+            reason: WINDOW_OWNED_ROOT,
+            rooted: true,
+        }]);
+        WindowAreaStore::Trace(self, history);
+    }
+
+    /// The History bound to wrapper `receiver` of this Window's store.
+    fn HistoryOf(&self, receiver: u64) -> Option<Rc<History>> {
+        Native::<History>(self, receiver)
+    }
+
+    /// One generated History member (`bindings::DispatchHistory`,
+    /// history.idl) on wrapper `receiver`, in this Window's current script
+    /// invocation ([CallWith=ScriptState]). The History is traced after the
+    /// call (its per-world state cache).
+    fn DispatchHistoryGenerated(
+        &self,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        let Some(history) = self.HistoryOf(receiver) else {
+            return IllegalInvocation();
+        };
+        let mut result = None;
+        self.WithScriptInvocation(runtime, &mut |invocation| {
+            result = crate::bindings::DispatchHistory(
+                &history,
+                invocation,
+                self.ScriptValues(),
+                operation,
+                member,
+                args,
+            );
+        });
+        WindowAreaStore::Trace(self, history);
+        result
+            .filter(|result| result.handled)
+            .unwrap_or_else(IllegalInvocation)
+    }
+
+    /// ExecutionContext teardown releases the History's root.
+    fn HistoryContextDestroyed(&self) {
+        if let Some(history) = self.WindowState().history.ContextDestroyed() {
+            if let Some(id) = self.WrapperId(history.ScriptIdentity()) {
+                self.Publish(vec![C::Root {
+                    id,
+                    reason: WINDOW_OWNED_ROOT,
+                    rooted: false,
+                }]);
+            }
+        }
+    }
+
+    // ---- Performance ----
+
+    /// The Window's clock and time origin, and the task runner of its
+    /// observer delivery task (bound once by the engine).
+    fn BindPerformance(&self, timing: Rc<WindowPerformanceTiming>) {
+        let _ = self.WindowState().performance_timing.set(timing);
+    }
+    fn BindPerformanceTimelineTaskRunner(&self, runner: PerformanceTimelineTaskRunner) {
+        let _ = self.WindowState().performance_task.set(runner);
+    }
+
+    /// DOMWindowPerformance::performance (window_performance.cc): the
+    /// Window's one Performance, an EventTarget of this store. `None` until
+    /// the store's namespace exists (realm installation reads every global
+    /// once before the namespace is bound) and after teardown.
+    fn PerformanceWrapper(&self) -> Option<HostValue> {
+        if self.IsContextDestroyed() || !self.HasNamespace() {
+            return None;
+        }
+        let timeline = self.WindowState().performance.clone();
+        if !timeline.HasEventTarget() {
+            let id = WindowAreaStore::Allocate(self);
+            let target = WindowAreaStore::CreateEventTarget(self, id);
+            timeline.BindEventTarget(target);
+            WindowAreaStore::StoreAt(self, id, timeline.clone());
+            // DOMWindowPerformance::performance_ is traced by the Window:
+            // the wrapper is a root for the context's lifetime.
+            self.Publish(vec![C::Root {
+                id,
+                reason: WINDOW_OWNED_ROOT,
+                rooted: true,
+            }]);
+            // The entries buffered before the wrapper existed.
+            let _ = timeline.TakeTraceChanges();
+            let entries = timeline.BufferedEntries();
+            self.PublishEntryEdges(id, &entries, true);
+        }
+        Some(self.WrapValue(timeline))
+    }
+
+    /// Performance::Trace (performance.cc:1418-1433): the Performance
+    /// wrapper `owner` references each buffered entry's wrapper, one edge
+    /// per entry (slot: the entry's id), so an entry keeps its wrapper (and
+    /// expandos) while buffered.
+    fn PublishEntryEdges(&self, owner: u64, entries: &[Rc<PerformanceEntry>], retained: bool) {
+        let changes: Vec<C> = entries
+            .iter()
+            .filter_map(|entry| {
+                let entry = entry.clone() as Rc<dyn ScriptNativeObject>;
+                let id = if retained {
+                    WindowAreaStore::EnsureObject(self, entry)
+                } else {
+                    self.WrapperId(entry.ScriptIdentity())?
+                };
+                Some(C::Reference {
+                    owner,
+                    slot: id,
+                    target: retained.then_some(id),
+                })
+            })
+            .collect();
+        if !changes.is_empty() {
+            self.Publish(changes);
+        }
+    }
+
+    /// One generated Performance-family member (`performance::
+    /// DispatchPerformance`) on wrapper `receiver` (0 for a constructor or
+    /// a static member), in this Window's script invocation. Returned
+    /// entries, observers and lists are this store's wrappers.
+    fn DispatchPerformanceGenerated(
+        &self,
+        interface: &'static str,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        let Some(timing) = self.WindowState().performance_timing.get().cloned() else {
+            return IllegalInvocation();
+        };
+        if self.IsContextDestroyed() {
+            return HostResult::Failure(
+                JavaScriptExceptionKind::kRuntimeError,
+                "the Window execution context is destroyed",
+            );
+        }
+        let attributes = WindowTimingAttributes(timing.TimeOrigin() as u64);
+        let mut result = None;
+        self.WithScriptInvocation(runtime, &mut |invocation| {
+            let mut binding = PerformanceBinding {
+                timing: &timing,
+                timeline: &self.WindowState().performance,
+                store: self,
+                invocation,
+                values: self.ScriptValues(),
+                timing_attributes: Some(&attributes),
+                receiver,
+            };
+            result = DispatchPerformance(&mut binding, interface, operation, member, args);
+        });
+        self.UpdatePerformanceActivity();
+        let mut result = result
+            .filter(|result| result.handled)
+            .unwrap_or_else(IllegalInvocation);
+        result.value = self.RetainStoreObjects(std::mem::take(&mut result.value));
+        result
+    }
+
+    /// This store's objects in `value` as values of its namespace (the
+    /// generated wire names them by id).
+    fn RetainStoreObjects(&self, value: HostValue) -> HostValue {
+        match value {
+            HostValue::Object(object)
+                if WindowAreaStore::ScriptObject(self, object.id).is_some() =>
+            {
+                self.NativeValue(object.id)
+            }
+            HostValue::Array(items) => HostValue::Array(
+                items
+                    .into_iter()
+                    .map(|item| self.RetainStoreObjects(item))
+                    .collect(),
+            ),
+            value => value,
+        }
+    }
+
+    /// WindowPerformance::ReportEventTimings for one ready entry
+    /// (window_performance.cc:1230-1284): first-input and the Event Timing
+    /// buffer and observers.
+    fn ReportEventTiming(&self, record: &HostValue) {
+        if self.IsContextDestroyed() {
+            return;
+        }
+        ReportEventTimingRecord(&self.WindowState().performance, record);
+        self.UpdatePerformanceActivity();
+    }
+
+    /// Performance::AddResourceTiming (performance.cc:641-669) for a
+    /// finished XMLHttpRequest / fetch() load.
+    fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64) {
+        if self.IsContextDestroyed() {
+            return;
+        }
+        self.WindowState().performance.AddResourceTiming(
+            name,
+            initiator_type.into(),
+            start,
+            end - start,
+        );
+        self.UpdatePerformanceActivity();
+    }
+
+    /// After a timeline change: a registered observer's wrapper is a root
+    /// (PerformanceObserver::HasPendingActivity), and a started delivery
+    /// timer posts its task.
+    fn UpdatePerformanceActivity(&self) {
+        let state = self.WindowState();
+        let destroyed = self.IsContextDestroyed();
+        let (added, removed) = state.performance.TakeTraceChanges();
+        let owner = self.WrapperId(ScriptNativeObject::ScriptIdentity(&*state.performance));
+        if let (Some(owner), false) = (owner, destroyed) {
+            self.PublishEntryEdges(owner, &added, true);
+            self.PublishEntryEdges(owner, &removed, false);
+        }
+        let registered: HashSet<u64> = if destroyed {
+            HashSet::new()
+        } else {
+            state
+                .performance
+                .RegisteredObservers()
+                .iter()
+                .filter_map(|observer| self.WrapperId(observer.ScriptIdentity()))
+                .collect()
+        };
+        let changes: Vec<C> = {
+            let mut rooted = state.performance_observers_rooted.borrow_mut();
+            let mut changes: Vec<C> = rooted
+                .difference(&registered)
+                .map(|&id| C::Root {
+                    id,
+                    reason: PENDING_ACTIVITY_ROOT,
+                    rooted: false,
+                })
+                .collect();
+            changes.extend(registered.difference(&rooted).map(|&id| C::Root {
+                id,
+                reason: PENDING_ACTIVITY_ROOT,
+                rooted: true,
+            }));
+            *rooted = registered;
+            changes
+        };
+        if !changes.is_empty() {
+            self.Publish(changes);
+        }
+        if state.performance.TakeDeliveryTaskRequest() && !destroyed {
+            self.PostPerformanceDelivery();
+        }
+    }
+
+    fn PostPerformanceDelivery(&self) {
+        let Some(post) = self.WindowState().performance_task.get().cloned() else {
+            return;
+        };
+        let owner = self.WeakSelf();
+        post(Box::new(move |runtime| {
+            let Some(owner) = owner.upgrade() else {
+                return;
+            };
+            if owner.IsContextDestroyed() {
+                return;
+            }
+            owner.DeliverPerformanceObservations(runtime);
+        }));
+    }
+
+    /// Performance::DeliverObservationsTimerFired (performance.cc:
+    /// 1295-1307): each active observer's callback is invoked with its
+    /// entry list, the observer and the callback options, `this` being the
+    /// observer (V8PerformanceObserverCallback::InvokeAndReportException).
+    fn DeliverPerformanceObservations(&self, runtime: &mut dyn JavaScriptHostRuntime) {
+        let deliveries = self.WindowState().performance.DeliverObservationsTimerFired();
+        for delivery in &deliveries {
+            if self.IsContextDestroyed() {
+                break;
+            }
+            let (callback, this, arguments) =
+                PerformanceObserverCallbackArguments(self, self.ScriptValues(), delivery);
+            let result = runtime.CallValue(&callback, &this, &arguments);
+            if let Some(thrown) = result.thrown {
+                runtime.ReportException(&thrown);
+            }
+        }
+        self.UpdatePerformanceActivity();
+    }
+
+    /// ExecutionContext teardown: the observers' and the Performance
+    /// wrapper's roots are released.
+    fn PerformanceContextDestroyed(&self) {
+        self.UpdatePerformanceActivity();
+        let owner =
+            self.WrapperId(ScriptNativeObject::ScriptIdentity(&*self.WindowState().performance));
+        if let Some(id) = owner {
+            self.Publish(vec![C::Root {
+                id,
+                reason: WINDOW_OWNED_ROOT,
+                rooted: false,
+            }]);
+        }
+    }
+
+    // ---- Storage ----
+
+    /// The Storage area bound to wrapper `id`.
+    fn StorageOf(&self, id: u64) -> Option<Rc<StorageArea>> {
+        Native::<StorageArea>(self, id)
+    }
+
+    /// DOMWindowStorage::localStorage / sessionStorage: the Window's one
+    /// area of each kind. Its wrapper is a platform object with Storage's
+    /// named-property interceptor, created on the first read; later reads
+    /// return the same wrapper.
+    fn StorageWrapper(
+        &self,
+        local: bool,
+        prototype: Option<JavaScriptValue>,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        if self.IsContextDestroyed() {
+            return HostResult::default();
+        }
+        let state = self.WindowState();
+        let area = if local {
+            state.storage.local.clone()
+        } else {
+            state.storage.session.clone()
+        };
+        let id = WindowAreaStore::EnsureObject(self, area);
+        if state.storage_wrappers.borrow().contains(&id) {
+            return HostResult {
+                value: self.NativeValue(id),
+                ..Default::default()
+            };
+        }
+        let binding = HostNamedPropertiesBinding {
+            wrapper: true,
+            holder: self.NativeValue(id),
+            prototype: prototype
+                .map(HostValue::JavaScriptValue)
+                .unwrap_or(HostValue::Null(JavaScriptNull)),
+            getter: STORAGE_NAMED_MEMBERS[0].into(),
+            setter: STORAGE_NAMED_MEMBERS[1].into(),
+            query: STORAGE_NAMED_MEMBERS[2].into(),
+            // V8Storage::NamedPropertySetterCallback converts the value
+            // with NativeValueTraits<IDLString>.
+            setter_conversion: HostNamedSetterConversion::DOMString,
+        };
+        let result = runtime.CreateNamedPropertiesObject(&binding);
+        if result.thrown.is_none() && result.exception.is_none() {
+            state.storage_wrappers.borrow_mut().insert(id);
+        }
+        result
+    }
+
+    /// One generated Storage member on wrapper `receiver`.
+    fn DispatchStorageGenerated(
+        &self,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+    ) -> HostResult {
+        let Some(area) = self.StorageOf(receiver) else {
+            return IllegalInvocation();
+        };
+        match DispatchStorage(&area, operation, member, args) {
+            Some(result) if result.handled => result,
+            _ => IllegalInvocation(),
+        }
+    }
+
+    /// The named-property callbacks (storage_area.cc:129-175): a read of a
+    /// stored key returns its value (other names fall through to the
+    /// ordinary lookup), a write stores the converted value, the query
+    /// answers NamedPropertyQuery.
+    fn StorageNamedProperty(&self, receiver: u64, member: &str, args: &[HostValue]) -> HostResult {
+        let Some(area) = self.StorageOf(receiver) else {
+            return IllegalInvocation();
+        };
+        let units = |value: Option<&HostValue>| -> Option<Vec<u16>> {
+            match value? {
+                HostValue::String(text) => Some(text.encode_utf16().collect()),
+                HostValue::String16(units) => Some(units.to_vec()),
+                _ => None,
+            }
+        };
+        let Some(name) = units(args.first()) else {
+            return HostResult {
+                handled: false,
+                ..Default::default()
+            };
+        };
+        match member {
+            "__storageNamedQuery" => HostResult {
+                value: HostValue::Boolean(area.NamedPropertyQuery(&name)),
+                ..Default::default()
+            },
+            "__storageNamedSet" => {
+                let Some(value) = units(args.get(1)) else {
+                    return HostResult::Failure(
+                        JavaScriptExceptionKind::kTypeError,
+                        "Storage value must be a string",
+                    );
+                };
+                if !area.SetItem(name.clone(), value) {
+                    return HostResult {
+                        thrown: Some(self.Exception(
+                            "QuotaExceededError",
+                            &format!(
+                                "Setting the value of '{}' exceeded the quota.",
+                                String::from_utf16_lossy(&name)
+                            ),
+                        )),
+                        ..Default::default()
+                    };
+                }
+                HostResult::default()
+            }
+            _ => match area.GetItem(&name) {
+                Some(value) => HostResult {
+                    value: HostValue::String16(value.into()),
+                    ..Default::default()
+                },
+                None => HostResult {
+                    handled: false,
+                    ..Default::default()
+                },
+            },
+        }
+    }
+
+    // ---- MediaQueryList ----
+
+    /// The bootstrap's capture of EventTarget's initial addEventListener /
+    /// removeEventListener.
+    fn BindEventTargetListenerOperation(&self, name: &str, callback: &JavaScriptFunction) {
+        let mut operations = self.WindowState().event_target_operations.borrow_mut();
+        match name {
+            "__eventTargetAddListener" => operations.0 = Some(callback.clone()),
+            "__eventTargetRemoveListener" => operations.1 = Some(callback.clone()),
+            _ => {}
+        }
+    }
+
+    /// The MediaQueryList bound to wrapper `id`.
+    fn MediaQueryListOf(&self, id: u64) -> Option<Rc<MediaQueryList>> {
+        Native::<MediaQueryList>(self, id)
+    }
+
+    /// LocalDOMWindow::matchMedia (local_dom_window.cc): a new list from
+    /// the Window's MediaQueryMatcher.
+    fn MatchMedia(&self, args: &[HostValue]) -> HostResult {
+        if self.IsContextDestroyed() {
+            return HostResult::Failure(
+                JavaScriptExceptionKind::kRuntimeError,
+                "the Window execution context is destroyed",
+            );
+        }
+        let query = match args.first() {
+            Some(HostValue::String(text)) => text.clone(),
+            Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
+            _ => String::new(),
+        };
+        let state = self.WindowState();
+        let viewport = state.media_viewport.borrow().clone();
+        let list = state.media_matcher.MatchMedia(self, &viewport, &query);
+        HostResult {
+            value: self.NativeValue(list.id),
+            ..Default::default()
+        }
+    }
+
+    /// One generated MediaQueryList member on wrapper `receiver`.
+    /// addListener / removeListener (addDeprecatedListener /
+    /// removeDeprecatedListener, media_query_list.cc:53-59) add or remove a
+    /// `change` listener; a null listener does nothing.
+    fn DispatchMediaQueryListGenerated(
+        &self,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        if self.MediaQueryListOf(receiver).is_none() {
+            return IllegalInvocation();
+        }
+        let state = self.WindowState();
+        if operation == IDLOperation::Call && matches!(member, "addListener" | "removeListener") {
+            let listener = args.first().cloned().unwrap_or_default();
+            if matches!(listener, HostValue::Null(_) | HostValue::Undefined(_)) {
+                return HostResult::default();
+            }
+            let operations = state.event_target_operations.borrow().clone();
+            let function = if member == "addListener" {
+                operations.0
+            } else {
+                operations.1
+            };
+            let Some(function) = function else {
+                return HostResult::Failure(
+                    JavaScriptExceptionKind::kRuntimeError,
+                    "EventTarget listener operations are unavailable",
+                );
+            };
+            let result = runtime.CallValue(
+                &HostValue::JavaScriptFunction(function),
+                &self.NativeValue(receiver),
+                &[HostValue::String("change".into()), listener],
+            );
+            if result.thrown.is_some() || result.exception.is_some() {
+                return result;
+            }
+            return HostResult::default();
+        }
+        let viewport = state.media_viewport.borrow().clone();
+        DispatchMediaQueryList(self, &viewport, receiver, operation, member, args)
+            .filter(|result| result.handled)
+            .unwrap_or_else(IllegalInvocation)
+    }
+
+    /// Page changed a media value (viewport size, scale or a preference):
+    /// MediaQueryMatcher::MediaFeaturesChanged re-evaluates the lists and
+    /// queues the change events of those whose result changed.
+    fn MediaFeaturesChanged(&self, viewport: WindowViewport) {
+        let state = self.WindowState();
+        *state.media_viewport.borrow_mut() = viewport.clone();
+        let changed = state.media_matcher.MediaFeaturesChanged(&viewport);
+        let mut queued = state.media_changes.borrow_mut();
+        for list in changed {
+            // EnqueueUniqueAnimationFrameEvent: one event per list.
+            if !queued.iter().any(|queued| Rc::ptr_eq(queued, &list)) {
+                queued.push(list);
+            }
+        }
+    }
+
+    fn HasPendingMediaQueryChanges(&self) -> bool {
+        !self.WindowState().media_changes.borrow().is_empty()
+    }
+
+    /// ExecutionContext teardown drops the queued change events.
+    fn MediaQueryContextDestroyed(&self) {
+        self.WindowState().media_changes.borrow_mut().clear();
+    }
+
+    /// Dispatch the queued `change` events (ScriptedAnimationController's
+    /// DispatchEvents, before the frame's animation frame callbacks).
+    fn DispatchMediaQueryChanges(&self, runtime: &mut dyn JavaScriptHostRuntime) {
+        let lists = std::mem::take(&mut *self.WindowState().media_changes.borrow_mut());
+        let Some(clock) = self.Clock() else {
+            return;
+        };
+        if self.IsContextDestroyed() {
+            return;
+        }
+        self.WithEventInvocation(runtime, &mut |invoker| {
+            for list in &lists {
+                let target = list.Target().clone();
+                if target.GetExecutionContext().is_none() {
+                    continue;
+                }
+                // MediaQueryMatcher::MediaFeaturesChanged: a trusted
+                // MediaQueryListEvent carrying the list's media and matches.
+                let event =
+                    self.CreateMediaQueryListEvent(clock.as_ref(), list.Media(), list.Matches());
+                let current: EventTargetRef = target.clone();
+                target.DispatchEventInternalWithTarget(&event, current, Some(invoker));
+            }
+        });
+    }
+}
+
+impl<S: WindowAreaStore> WindowMembers for S {}
