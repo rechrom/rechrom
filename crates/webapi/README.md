@@ -1842,7 +1842,8 @@ tree went from about 7,730 to 7,440 lines.
 - Wrapper interface names are the areas' tables
   (`webapi_dom::bindings::WrapperInterfaceName` over
   `webapi_html::bindings::InterfaceName`, html_tag_names.json5); the
-  collection iterator step is `webapi_dom::collections::CollectionIterator::Next`.
+  collection iterator step was `webapi_dom::collections::CollectionIterator::Next`
+  (removed in group 13b).
 - The rest moved unchanged into focused modules: `host_router.rs` (the
   router still to replace), `embedder.rs` (construction, door binding,
   Window store hand-offs), `generated.rs` (registry, area selection,
@@ -1863,6 +1864,39 @@ tree went from about 7,730 to 7,440 lines.
   continuation arms (Window store members, fetch / navigation / Trusted
   Types members, DataTransfer, custom elements, frames, focus / click /
   validation / submit doors, the scoped mutation).
+
+### Group 13b: collection iterators and native attribute getters
+
+Behaviour-neutral by intent (written without a local build, verified at
+merge).
+
+- Iterable declarations were already generated (webidl_codegen
+  `idlIterable` / `idlArrayIterable`, the `<Name>Impl::iterationItem`
+  source behind `__idlIterate`; Web IDL 3.7.9, Blink bind_gen
+  `make_iterable`): pair iterators (Headers, FormData, URLSearchParams)
+  and value iterators without an indexed getter (CustomStateSet, whose
+  setlike is spelled as an iterable) get
+  entries / keys / values / forEach / @@iterator and a "<Name> Iterator"
+  prototype; a value iterator over an indexed getter (NodeList,
+  DOMTokenList) and an interface with only an indexed getter
+  (HTMLCollection, DOMRectList, NamedNodeMap) get %Array.prototype%'s.
+  The router no longer answers a collection's Symbol.iterator before that
+  prototype: its iterator arms, the iterator table and host-graph edge,
+  the `{done, value}` result records and
+  `webapi_dom::collections::CollectionIterator` are gone;
+  %ArrayIteratorPrototype%.next reads the live `length` and indices.
+- `NativeAttributeGetter` no longer falls back to the router `get`: after
+  the CSS and events areas it calls `GeneratedAttributeGetter` (the live
+  collection's generated getters, the node's most derived generated
+  interface, then the DOM area's Range / geometry / DOMTokenList /
+  platform-object wrappers). DocumentFullscreen's `fullscreenElement` /
+  `fullscreenEnabled` / `fullscreen` and HTMLTemplateElement's `content`,
+  which only the router's member-name getters answered, are generated
+  getters of the DOM and HTML areas. A bound Event's member the generated
+  getter declines (a cross-realm UIEvent.view) is still read through
+  `webapi_events::realm_events::GetBoundEvent`, the events area's
+  projection, until the generated `Window?` type can carry another
+  realm's WindowProxy.
 
 ## Phase B plan (behaviour -> Blink, per area)
 
