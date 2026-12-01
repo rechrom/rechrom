@@ -83,7 +83,7 @@ fn emits_character_data_trait_dispatch_and_entry() {
         "inherits: Some(\"Node\"),",
         "unresolved_includes: &[\"ChildNode\", \"NonDocumentTypeChildNode\"],",
         "exposed: &[\"Window\"],",
-        "name: \"substringData\", kind: R::IDLMemberKind::Operation { length: 2 }",
+        "name: \"substringData\", dispatch_name: \"substringData\", kind: R::IDLMemberKind::Operation { length: 2 }",
         "pub static INTERFACES: &[&R::IDLInterfaceEntry] = &[&CharacterData_INTERFACE];",
     ] {
         assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
@@ -101,7 +101,7 @@ fn emits_text_constructor_defaults_and_implemented_as() {
         "fn splitText(&mut self, offset: u32) -> R::IDLResult<R::HostObjectRef>;",
         "fn assignedSlotForBinding(&self) -> R::IDLResult<Option<R::HostObjectRef>>;",
         "(R::IDLOperation::Construct, _) => Text_construct(imp, arguments),",
-        "name: \"constructor\", kind: R::IDLMemberKind::Constructor { length: 0 }",
+        "name: \"constructor\", dispatch_name: \"constructor\", kind: R::IDLMemberKind::Constructor { length: 0 }",
     ] {
         assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
     }
@@ -176,7 +176,7 @@ fn merges_partials_and_mixins_and_selects_overloads_by_count() {
         "Some(R::HostValue::Number(n)) if *n == 1.0 => Thing_call_go_1(imp, &arguments[1..]),",
         "includes: &[\"ChildNode\"],",
         "unresolved_includes: &[],",
-        "name: \"remove\", kind: R::IDLMemberKind::Operation { length: 0 }, is_static: false, ce_reactions: true, raises_exception: true",
+        "name: \"remove\", dispatch_name: \"remove\", kind: R::IDLMemberKind::Operation { length: 0 }, is_static: false, ce_reactions: true, raises_exception: true",
     ] {
         assert!(code.contains(expected), "missing `{expected}` in:\n{code}");
     }
@@ -204,7 +204,8 @@ fn resolves_same_count_overloads_by_type_in_javascript() {
     for expected in [
         "if (count === 1) { if (hasInterface(arguments[0], 'Node')) index = 0; else if (true) index = 1; }",
         "case 1: {",
-        "invoke(this, 'f', 1, c0)",
+        "const M = idlMember('A', 0, IDL_OPERATION);",
+        "M(this, 1, c0)",
     ] {
         assert!(js.contains(expected), "missing `{expected}` in:\n{js}");
     }
@@ -283,7 +284,7 @@ fn emits_bootstrap_for_window_idl() {
     assert!(js.contains("class Window extends WindowProperties"));
     assert!(js.contains("idlOperation(globalThis, 'setTimeout', 1,"));
     // EventHandler attributes bind to the attribute event listener.
-    assert!(js.contains("idlEventHandler(globalThis, 'Window', 'onsearch', false, true);"));
+    assert!(js.contains("idlEventHandler(globalThis, 'Window', 'onsearch', "));
 }
 
 #[test]
@@ -304,7 +305,8 @@ fn emits_global_interface_members_on_the_global() {
         "idlAttribute(globalThis, 'Window', 'innerWidth', false, function(value) {\n  idlGlobalReceiver(this);\n  Object.defineProperty(globalThis, 'innerWidth'",
         "idlAttribute(globalThis, 'Window', 'window', false, undefined, true);",
         "idlOperation(globalThis, 'requestAnimationFrame', 1, function(a0) {\n    idlGlobalReceiver(this);",
-        "return invoke(globalThis, 'requestAnimationFrame', c0);",
+        "{ const M = idlMember('Window', 2, IDL_OPERATION);\nidlOperation(globalThis, 'requestAnimationFrame'",
+        "return M(globalThis, c0);",
     ] {
         assert!(js.contains(expected), "missing `{expected}` in:\n{js}");
     }
@@ -327,7 +329,8 @@ fn emits_pair_iterable_and_structured_record_arguments() {
         "(v, out) => idlUnionFlat(v, (v, out) => idlSequenceFlat(v, (v, out) => idlSequenceFlat(",
         "idlRecordFlat(v, k => {",
         "if (a0 !== undefined || !true)",
-        "invoke(globalThis, '__idlConstruct', 'Headers', ...c0)",
+        "const Headers$construct = idlMember('Headers', 0, IDL_CONSTRUCTOR);",
+        "Headers$construct(globalThis, ...c0)",
     ] {
         assert!(js.contains(expected), "missing `{expected}` in:\n{js}");
     }
@@ -376,13 +379,15 @@ fn emits_reflected_defaults_and_legacy_factory_functions() {
         "fn decoding(&self) -> R::IDLResult<R::DOMString>;",
         "fn Image(&mut self, width: Option<u32>, height: Option<u32>) -> R::IDLResult<R::HostObjectRef>;",
         "(R::IDLOperation::Construct, \"Image\") => HTMLImageElement_factory(imp, arguments),",
+        "legacy_factory_function: Some(\"Image\"),",
     ] {
         assert!(rust.contains(expected), "missing `{expected}` in:\n{rust}");
     }
     let js = crate::GenerateJS(&sources, &options);
     for expected in [
         "const F = function Image(a0, a1) {",
-        "invoke(globalThis, '__idlConstruct', 'Image'",
+        "const FM = idlMember('HTMLImageElement', 0, IDL_FACTORY);",
+        "idlRaise(FM(globalThis",
         "Object.defineProperty(F, 'prototype', {value: HTMLImageElement.prototype, writable: false, enumerable: false, configurable: false});",
         "Object.defineProperty(globalThis, 'Image', {value: F, writable: true, configurable: true});",
     ] {

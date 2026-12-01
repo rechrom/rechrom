@@ -11,6 +11,7 @@
 #![allow(non_snake_case)]
 
 pub mod arguments;
+pub mod binding_member;
 pub mod bootstrap;
 pub mod dom_exception;
 pub mod host_result;

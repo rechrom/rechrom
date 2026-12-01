@@ -45,6 +45,10 @@ pub enum IDLMemberKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IDLMemberEntry {
     pub name: &'static str,
+    /// The member's key in its interface's generated `Dispatch<Name>`: its
+    /// name, or `static <name>` for a static operation sharing its
+    /// identifier with a regular one (Response.json and Body's json()).
+    pub dispatch_name: &'static str,
     pub kind: IDLMemberKind,
     pub is_static: bool,
     /// [CEReactions]
@@ -81,6 +85,8 @@ pub struct IDLInterfaceEntry {
     pub no_interface_object: bool,
     pub stringifier: bool,
     pub iterable: Option<IDLIterable>,
+    /// [LegacyFactoryFunction=Name] (`Image` of HTMLImageElement).
+    pub legacy_factory_function: Option<&'static str>,
     pub members: &'static [IDLMemberEntry],
 }
 

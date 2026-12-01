@@ -7,8 +7,20 @@
 // (`ComposeDOMBootstrap`), which ends with `idlCompleteBootstrap`.
 // `install` / `wrap` are the realm runtime's native registration functions
 // (javascript's InstallInterfacePrototype / RegisterBindingFunction on the
-// global host); `invoke` is the host-call entry of the generated members.
-const invoke = __domInvoke, install = __idlInstall, wrap = __idlRegister;
+// global host). `idlMember(interface, index, kind)` creates a generated
+// member's own native function (javascript's BindingMember: Blink's
+// generated per-member V8 callbacks), called as `member(receiver, ...)`;
+// the generated members make every host call through one, so no member
+// name crosses per call. The other host entries are the realm's own
+// algorithms: the brand check, native getter creation, the fetch() load
+// and the [HTMLConstructor] step.
+const install = __idlInstall, wrap = __idlRegister, idlMember = __idlMember;
+const hostHasInterface = __domHasInterface, hostCreateGetter = __domCreateGetter;
+const hostFetchStart = __fetchStart, hostHTMLConstruct = __htmlConstruct;
+// `idlMember`'s kinds (javascript's HostBindingKind::FromIndex).
+const IDL_SETTER = 0, IDL_OPERATION = 1, IDL_STATIC = 2, IDL_CONSTRUCTOR = 3,
+  IDL_FACTORY = 4, IDL_STRINGIFIER = 5, IDL_ITERATE = 6, IDL_HANDLER_GET = 7,
+  IDL_HANDLER_SET = 8;
 wrap('__callEventHandler',function(callback,event){if(callback.call(this,event)===false)event.preventDefault();});
 // v8::JSON::Parse / Stringify: the realm's intrinsic JSON functions,
 // captured before author script can replace them (Body.json,
@@ -30,7 +42,7 @@ function hasInterface(receiver, name) {
   if ((typeof receiver !== 'object' || receiver === null) && typeof receiver !== 'function') return false;
   let branded = interfaceBrands.get(name);
   if (branded?.has(receiver)) return true;
-  if (!invoke(globalThis, '__domHasInterface', receiver, name)) return false;
+  if (!hostHasInterface(receiver, name)) return false;
   if (!branded) interfaceBrands.set(name, branded = new WeakSet());
   branded.add(receiver);
   return true;
@@ -44,19 +56,6 @@ function attributeDOMString(value) {
 }
 const nullToEmptyString = value => value === null ? '' : attributeDOMString(value);
 const nullableString = value => value == null ? '' : attributeDOMString(value);
-function nativeAttribute(cls, member, convert, options = {}) {
-  const interfaceName = cls.name;
-  const descriptor = {configurable:true, enumerable:true,
-    get: invoke(globalThis, '__domCreateGetter', interfaceName, member, !!options.lenient)};
-  if (convert) descriptor.set = function(value) {
-    // Web IDL checks the receiver before invoking any user conversion hooks.
-    if (options.lenient && !hasInterface(this, interfaceName)) return;
-    requireInterface(this, interfaceName);
-    invoke(this, '__domAttributeSet', interfaceName, member, convert(value), !!options.reactions);
-  };
-  if (descriptor.set) Object.defineProperty(descriptor.set, 'name', {value:'set ' + member, configurable:true});
-  Object.defineProperty(cls.prototype, member, descriptor);
-}
 // WebIDL runtime of the generated bindings (crates/webapi/webidl_codegen
 // emit_js; Blink platform/bindings/idl_member_installer.cc and the
 // conversion helpers of bindings/core/v8). Called while the generated
@@ -88,7 +87,7 @@ function idlConstants(cls, entries) {
 // created natively without a script hook, so they stay on the prototype.
 function idlAttribute(prototype, interfaceName, member, lenient, setter, unforgeable) {
   const descriptor = {configurable:!unforgeable, enumerable:true,
-    get: invoke(globalThis, '__domCreateGetter', interfaceName, member, lenient)};
+    get: hostCreateGetter(interfaceName, member, lenient)};
   if (setter) {
     Object.defineProperty(setter, 'name', {value:'set ' + member, configurable:true});
     descriptor.set = setter;
@@ -97,23 +96,25 @@ function idlAttribute(prototype, interfaceName, member, lenient, setter, unforge
 }
 // An EventHandler attribute (Blink bind_gen attribute.py `is_event_handler`:
 // EventTarget::GetAttributeEventListener / SetAttributeEventListener with
-// the attribute name minus `on`). The host converts the value (a function
-// installs a JSEventHandler, anything else clears it).
-function idlEventHandler(target, interfaceName, member, lenient, isGlobal) {
-  const type = member.slice(2);
+// the attribute name minus `on`) at registration index `index`: its two
+// member functions. The host converts the value (a function installs a
+// JSEventHandler, anything else clears it).
+function idlEventHandler(target, interfaceName, member, index, lenient, isGlobal) {
+  const getHandler = idlMember(interfaceName, index, IDL_HANDLER_GET);
+  const setHandler = idlMember(interfaceName, index, IDL_HANDLER_SET);
   const get = isGlobal
-    ? function() { idlGlobalReceiver(this); return invoke(globalThis, '__eventTargetHandlerGet', type); }
+    ? function() { idlGlobalReceiver(this); return getHandler(globalThis); }
     : function() {
         if (lenient && !hasInterface(this, interfaceName)) return undefined;
         requireInterface(this, interfaceName);
-        return invoke(this, '__eventTargetHandlerGet', type);
+        return getHandler(this);
       };
   const set = isGlobal
-    ? function(value) { idlGlobalReceiver(this); invoke(globalThis, '__eventTargetHandlerSet', type, value); }
+    ? function(value) { idlGlobalReceiver(this); setHandler(globalThis, value); }
     : function(value) {
         if (lenient && !hasInterface(this, interfaceName)) return;
         requireInterface(this, interfaceName);
-        invoke(this, '__eventTargetHandlerSet', type, value);
+        setHandler(this, value);
       };
   Object.defineProperty(get, 'name', {value:'get ' + member, configurable:true});
   Object.defineProperty(set, 'name', {value:'set ' + member, configurable:true});
@@ -139,6 +140,7 @@ function idlGlobalReceiver(receiver) {
 // Called while the generated installation runs, so it reads only what is
 // already initialized.
 function idlIterable(prototype, name, pair) {
+  const iterate = idlMember(name, 0, IDL_ITERATE);
   const iteratorPrototype = Object.create(Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())));
   const states = new WeakMap();
   const create = (target, kind) => {
@@ -150,7 +152,7 @@ function idlIterable(prototype, name, pair) {
     const state = states.get(this);
     if (state === undefined) throw new TypeError('Illegal invocation');
     if (state.target === null) return {value: undefined, done: true};
-    const item = invoke(state.target, '__idlIterate', state.index);
+    const item = iterate(state.target, state.index);
     if (item == null) { state.target = null; return {value: undefined, done: true}; }
     state.index++;
     if (!pair) return {value: state.kind === 'key' ? state.index - 1 : state.kind === 'entry' ? [state.index - 1, item] : item, done: false};
@@ -172,7 +174,7 @@ function idlIterable(prototype, name, pair) {
     if (typeof callback !== 'function')
       throw new TypeError("Failed to execute 'forEach' on '" + name + "': The callback provided as parameter 1 is not a function.");
     for (let index = 0; ; index++) {
-      const item = invoke(this, '__idlIterate', index);
+      const item = iterate(this, index);
       if (item == null) return;
       if (pair) Reflect.apply(callback, thisArg, [item[1], item[0], this]);
       else Reflect.apply(callback, thisArg, [item, index, this]);
@@ -303,7 +305,7 @@ function idlCompleteBootstrap() {
   // that Request (`__fetchStart`) and returns its promise.
   const InitialRequest = Request;
   wrap('__fetchRequest', function(input, init) {
-    return invoke(globalThis, '__fetchStart', new InitialRequest(input, init));
+    return hostFetchStart(new InitialRequest(input, init));
   });
   // Fullscreen's change and error events (fullscreen.cc:522-542 FireEvent:
   // bubbles and composed, at the element when it is connected, else at its
@@ -328,7 +330,7 @@ function idlCompleteBootstrap() {
 // or creates it (`new`) and answers it with its prototype, set here.
 const idlSetPrototypeOf = Object.setPrototypeOf;
 function constructHTMLElement(newTarget, activeInterface, tag) {
-  const [element, prototype] = invoke(globalThis, '__htmlConstruct', newTarget, activeInterface, tag);
+  const [element, prototype] = hostHTMLConstruct(newTarget, activeInterface, tag);
   idlSetPrototypeOf(element, prototype);
   return element;
 }
