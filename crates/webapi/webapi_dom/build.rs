@@ -13,7 +13,7 @@
 // Members in neither list keep their hand-written bootstrap script or are not exposed yet.
 use webidl_codegen::Binding;
 
-const PARENT_NODE_HOST: &[&str] = &["children", "querySelector", "querySelectorAll"];
+const PARENT_NODE_HOST: &[&str] = &["children"];
 
 fn main() {
     let mut bindings = vec![
@@ -41,10 +41,14 @@ fn main() {
                 // Pointer capture: the request is run by the facade through
                 // the Page's door (`doors::PointerCaptureOperation`).
                 "setPointerCapture", "releasePointerCapture", "hasPointerCapture",
+                // Selector queries and live element collections through
+                // `NodeBindingHost` (the CSS area's SelectorQuery, the
+                // facade's collection table).
+                "querySelector", "querySelectorAll", "closest", "matches",
+                "getElementsByTagName", "getElementsByClassName",
             ],
             host: &[
-                "children", "querySelector", "querySelectorAll", "closest", "matches",
-                "getElementsByTagName", "getElementsByClassName", "scrollTop", "scrollLeft",
+                "children", "scrollTop", "scrollLeft",
                 "scrollWidth", "scrollHeight", "clientTop", "clientLeft", "clientWidth",
                 "clientHeight", "getClientRects", "getBoundingClientRect", "classList",
                 // Element.scroll / scrollTo / scrollBy (Promise<ScrollResult>):
@@ -120,7 +124,8 @@ fn main() {
             interface: "DocumentFragment",
             native: &[
                 "constructor", "getElementById", "firstElementChild", "lastElementChild",
-                "childElementCount", "prepend", "append", "replaceChildren",
+                "childElementCount", "prepend", "append", "replaceChildren", "querySelector",
+                "querySelectorAll",
             ],
             host: PARENT_NODE_HOST,
         },
@@ -132,15 +137,16 @@ fn main() {
                 "createTextNode", "createComment", "importNode", "getElementById",
                 "firstElementChild", "lastElementChild", "childElementCount", "prepend",
                 "append", "replaceChildren",
-                // The FocusController state through `NodeBindingHost`.
-                "hasFocus",
+                // The FocusController state, selector queries and live
+                // element collections through `NodeBindingHost`.
+                "hasFocus", "querySelector", "querySelectorAll", "getElementsByTagName",
+                "getElementsByClassName", "getElementsByName",
             ],
             host: &[
-                "children", "querySelector", "querySelectorAll", "getElementsByTagName",
-                "getElementsByClassName", "currentScript", "createRange",
+                "children", "currentScript", "createRange",
                 "activeElement", "fullscreenElement", "fullscreenEnabled", "fullscreen",
                 "images", "embeds", "plugins", "links", "forms", "scripts", "anchors",
-                "getElementsByName", "write", "writeln", "queryCommandEnabled",
+                "write", "writeln", "queryCommandEnabled",
                 "queryCommandIndeterm", "queryCommandState", "queryCommandSupported",
                 "queryCommandValue",
                 // DocumentOrShadowRoot::getSelection: the document's Selection.

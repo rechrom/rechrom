@@ -1,7 +1,8 @@
 //! The ports the facade implements for the areas' generated members that
 //! reach outside their area (crates/webapi/README.md, store traits): the
-//! DOM area's `NodeBindingHost` (the Page's focus door and the paint_skia
-//! path value service, which no area may name), the canvas area's
+//! DOM area's `NodeBindingHost` (the Page's focus door, the paint_skia
+//! path value service and the CSS area's SelectorQuery, which the DOM area
+//! may not name, and the facade's live collection table), the canvas area's
 //! `CanvasRenderingContextFactories` (the webgl area's context table) and
 //! the Page's pointer capture door a generated Element member defers to.
 use super::*;
@@ -23,6 +24,94 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
     /// value service lives in the paint_skia value root.
     fn PathLength(&self, path: &dom::svg_path_parser::ParsedSVGPath) -> Option<f32> {
         paint_skia::path::PathLength(&path.commands)
+    }
+
+    /// ContainerNode::QuerySelectorAll (container_node.cc): SelectorQuery
+    /// lives in the CSS area (Blink core/css); the static NodeList wrapper
+    /// is the facade's collection table.
+    fn QuerySelectorAll(
+        &self,
+        document: &dom::Document,
+        index: usize,
+        root: HostObjectId,
+        selectors: HostValue,
+    ) -> HostResult {
+        let HostValue::String(selector) = selectors else {
+            return Self::type_error("querySelectorAll requires a selector");
+        };
+        let snapshot = match webapi_css::selector_query::QueryAll(
+            &self.selector_service,
+            self.focused_node,
+            document,
+            index,
+            &selector,
+        ) {
+            Ok(snapshot) => snapshot,
+            Err(error) => return error,
+        };
+        let id = self.allocate_collection_id();
+        let collection = NodeCollection {
+            root,
+            kind: "snapshot".into(),
+            query: selector,
+            snapshot,
+            membership_cache: RefCell::new(None),
+        };
+        self.StoreCollection(id, collection);
+        Self::value(HostValue::Object(HostObjectRef { id }))
+    }
+
+    /// ContainerNode::QuerySelector, Element::matches / closest over the CSS
+    /// area's SelectorQuery.
+    fn QuerySelector(
+        &self,
+        document: &dom::Document,
+        index: usize,
+        query: webapi_dom::node_binding::SelectorQueryOperation,
+        selectors: HostValue,
+    ) -> HostResult {
+        use webapi_dom::node_binding::SelectorQueryOperation;
+        let member = match query {
+            SelectorQueryOperation::QuerySelector => "querySelector",
+            SelectorQueryOperation::Matches => "matches",
+            SelectorQueryOperation::Closest => "closest",
+        };
+        webapi_css::selector_query::QueryOne(
+            &self.selector_service,
+            self.focused_node,
+            document,
+            index,
+            member,
+            std::slice::from_ref(&selectors),
+        )
+    }
+
+    /// ContainerNode::getElementsByTagName / getElementsByClassName and
+    /// Document::getElementsByName: the root's cached live collection
+    /// (NodeListsNodeData), kept in the facade's collection table.
+    fn ElementsCollection(
+        &self,
+        root: HostObjectId,
+        collection: webapi_dom::node_binding::ElementsCollectionKind,
+        query: HostValue,
+    ) -> HostResult {
+        use webapi_dom::node_binding::ElementsCollectionKind;
+        let kind = match collection {
+            ElementsCollectionKind::TagName => "getElementsByTagName",
+            ElementsCollectionKind::ClassName => "getElementsByClassName",
+            ElementsCollectionKind::Name => "getElementsByName",
+        };
+        let query = match (collection, query) {
+            (_, HostValue::String(query)) => query,
+            (ElementsCollectionKind::Name, HostValue::String16(units)) => {
+                String::from_utf16_lossy(&units)
+            }
+            (ElementsCollectionKind::Name, _) => {
+                return Self::type_error("getElementsByName requires a string")
+            }
+            _ => return Self::type_error(&format!("{kind} requires a string")),
+        };
+        Self::value(HostValue::Object(self.collection(root, kind, &query)))
     }
 }
 

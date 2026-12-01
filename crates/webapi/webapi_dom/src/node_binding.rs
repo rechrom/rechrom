@@ -14,8 +14,8 @@
 use dom::dom_mutation::{DOMMutation, DOMMutationType, DOMNodeInsertion, DOMNodeOrString};
 use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use dom::Document;
-use javascript::javascript_runtime::{HostObjectRef, HostValue};
-use webapi_bindings::idl::{DOMString, FromHostResult, IDLException, IDLResult};
+use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue};
+use webapi_bindings::idl::{DOMString, FromHostResult, IDLException, IDLResult, IntoIDLValue};
 
 use crate::idl::*;
 use crate::node::IsCharacterData;
@@ -30,10 +30,56 @@ pub trait NodeBindingHost {
     /// Path::length (platform/geometry/path.cc) of parsed SVG path data,
     /// over the platform path value service; `None` for invalid geometry.
     fn PathLength(&self, path: &dom::svg_path_parser::ParsedSVGPath) -> Option<f32>;
+    /// ContainerNode::QuerySelectorAll (container_node.cc ->
+    /// SelectorQuery::QueryAll, the CSS area's): the static NodeList of
+    /// node `index` (wrapper `root`) for `selectors`, the converted
+    /// DOMString.
+    fn QuerySelectorAll(
+        &self,
+        document: &Document,
+        index: usize,
+        root: u64,
+        selectors: HostValue,
+    ) -> HostResult;
+    /// ContainerNode::QuerySelector, Element::matches and Element::closest
+    /// (SelectorQuery::QueryFirst / Match / Closest).
+    fn QuerySelector(
+        &self,
+        document: &Document,
+        index: usize,
+        query: SelectorQueryOperation,
+        selectors: HostValue,
+    ) -> HostResult;
+    /// ContainerNode::getElementsByTagName / getElementsByClassName and
+    /// Document::getElementsByName: the root's live collection
+    /// (NodeListsNodeData's cached HTMLCollection / NameNodeList, held by
+    /// the facade's collection table).
+    fn ElementsCollection(
+        &self,
+        root: u64,
+        collection: ElementsCollectionKind,
+        query: HostValue,
+    ) -> HostResult;
+}
+
+/// The selector query a ParentNode / Element member runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectorQueryOperation {
+    QuerySelector,
+    Matches,
+    Closest,
+}
+
+/// The live element collection a ContainerNode / Document member returns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElementsCollectionKind {
+    TagName,
+    ClassName,
+    Name,
 }
 
 /// The host of a binding the facade's services do not reach (a generated
-/// constructor): no focus, no path geometry.
+/// constructor): no focus, no path geometry, no selector queries.
 pub struct NoNodeBindingHost;
 
 impl NodeBindingHost for NoNodeBindingHost {
@@ -42,6 +88,32 @@ impl NodeBindingHost for NoNodeBindingHost {
     }
     fn PathLength(&self, _: &dom::svg_path_parser::ParsedSVGPath) -> Option<f32> {
         None
+    }
+    fn QuerySelectorAll(
+        &self,
+        _: &Document,
+        _: usize,
+        _: u64,
+        _: HostValue,
+    ) -> HostResult {
+        webapi_bindings::host_result::type_error("Illegal invocation")
+    }
+    fn QuerySelector(
+        &self,
+        _: &Document,
+        _: usize,
+        _: SelectorQueryOperation,
+        _: HostValue,
+    ) -> HostResult {
+        webapi_bindings::host_result::type_error("Illegal invocation")
+    }
+    fn ElementsCollection(
+        &self,
+        _: u64,
+        _: ElementsCollectionKind,
+        _: HostValue,
+    ) -> HostResult {
+        webapi_bindings::host_result::type_error("Illegal invocation")
     }
 }
 
@@ -799,6 +871,61 @@ macro_rules! parent_node_insertion {
     };
 }
 
+/// The ParentNode selector queries (container_node.cc
+/// ContainerNode::QuerySelector / QuerySelectorAll over SelectorQuery),
+/// answered by the facade's port.
+macro_rules! parent_node_queries {
+    () => {
+        fn querySelector(&mut self, selectors: DOMString) -> IDLResult<Option<HostObjectRef>> {
+            let result = self.host.QuerySelector(
+                self.document,
+                self.index,
+                SelectorQueryOperation::QuerySelector,
+                IntoIDLValue::IntoIDLValue(selectors),
+            );
+            OptionalObject(result)
+        }
+        fn querySelectorAll(&mut self, selectors: DOMString) -> IDLResult<HostObjectRef> {
+            let result = self.host.QuerySelectorAll(
+                self.document,
+                self.index,
+                self.receiver,
+                IntoIDLValue::IntoIDLValue(selectors),
+            );
+            HostObjectRef::FromValue(FromHostResult(result)?)
+        }
+    };
+}
+
+/// ContainerNode::getElementsByTagName / getElementsByClassName
+/// (container_node.cc): the root's live HTMLCollection.
+macro_rules! elements_collections {
+    () => {
+        fn getElementsByTagName(&mut self, qualifiedName: DOMString) -> IDLResult<HostObjectRef> {
+            self.Collection(ElementsCollectionKind::TagName, qualifiedName)
+        }
+        fn getElementsByClassName(&mut self, classNames: DOMString) -> IDLResult<HostObjectRef> {
+            self.Collection(ElementsCollectionKind::ClassName, classNames)
+        }
+    };
+}
+
+impl NodeBinding<'_> {
+    fn Collection(&self, kind: ElementsCollectionKind, query: DOMString) -> IDLResult<HostObjectRef> {
+        let result =
+            self.host.ElementsCollection(self.receiver, kind, IntoIDLValue::IntoIDLValue(query));
+        HostObjectRef::FromValue(FromHostResult(result)?)
+    }
+}
+
+/// An `Element?` answer of the port: the element or null.
+fn OptionalObject(result: HostResult) -> IDLResult<Option<HostObjectRef>> {
+    Ok(match FromHostResult(result)? {
+        HostValue::Object(object) => Some(object),
+        _ => None,
+    })
+}
+
 /// The ChildNode insertion methods (node.cc Node::before / after /
 /// replaceWith).
 macro_rules! child_node_insertion {
@@ -820,6 +947,27 @@ macro_rules! child_node_insertion {
 impl ElementImpl for NodeBinding<'_> {
     parent_node_insertion!();
     child_node_insertion!();
+    parent_node_queries!();
+    elements_collections!();
+    // Element::matches / closest (element.cc over SelectorQuery).
+    fn matches(&mut self, selectors: DOMString) -> IDLResult<bool> {
+        let result = self.host.QuerySelector(
+            self.document,
+            self.index,
+            SelectorQueryOperation::Matches,
+            IntoIDLValue::IntoIDLValue(selectors),
+        );
+        Ok(matches!(FromHostResult(result)?, HostValue::Boolean(true)))
+    }
+    fn closest(&mut self, selectors: DOMString) -> IDLResult<Option<HostObjectRef>> {
+        let result = self.host.QuerySelector(
+            self.document,
+            self.index,
+            SelectorQueryOperation::Closest,
+            IntoIDLValue::IntoIDLValue(selectors),
+        );
+        OptionalObject(result)
+    }
     // Element::setPointerCapture / releasePointerCapture /
     // hasPointerCapture (core/dom/element.cc:10091-10131) ask the frame's
     // PointerEventManager; the facade runs the request through the Page's
@@ -1220,6 +1368,7 @@ impl ProcessingInstructionImpl for NodeBinding<'_> {
 
 impl DocumentFragmentImpl for NodeBinding<'_> {
     parent_node_insertion!();
+    parent_node_queries!();
     fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
         Ok(self.Allocate(DOMMutationType::kCreateFragment, None))
     }
@@ -1269,6 +1418,12 @@ impl NodeBinding<'_> {
 
 impl DocumentImpl for NodeBinding<'_> {
     parent_node_insertion!();
+    parent_node_queries!();
+    elements_collections!();
+    // Document::getElementsByName (document.cc): the live NameNodeList.
+    fn getElementsByName(&mut self, elementName: DOMString) -> IDLResult<HostObjectRef> {
+        self.Collection(ElementsCollectionKind::Name, elementName)
+    }
     // Document::hasFocus (core/dom/document.cc): the frame's
     // FocusController state, read through the facade's port.
     fn hasFocus(&mut self) -> IDLResult<bool> {

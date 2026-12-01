@@ -1773,65 +1773,6 @@ impl DOMJavaScriptBindings {
                     ),
                 ))
             }
-            // cpp: webapi/dom_bindings.cc:922-949
-            "querySelectorAll" => {
-                let Some(HostValue::String(selector)) = arguments.first() else {
-                    return Self::type_error("querySelectorAll requires a selector");
-                };
-                // SelectorQuery lives in the CSS area (Blink core/css); this
-                // branch keeps the static NodeList wrapper.
-                let snapshot = match webapi_css::selector_query::QueryAll(
-                    &self.selector_service,
-                    self.focused_node,
-                    document,
-                    index,
-                    selector,
-                ) {
-                    Ok(snapshot) => snapshot,
-                    Err(error) => return error,
-                };
-                let id = self.allocate_collection_id();
-                let collection = NodeCollection {
-                    root: receiver,
-                    kind: "snapshot".into(),
-                    query: selector.clone(),
-                    snapshot,
-                    membership_cache: RefCell::new(None),
-                };
-                self.StoreCollection(id, collection);
-                Self::value(HostValue::Object(HostObjectRef { id }))
-            }
-            "getElementsByTagName" | "getElementsByClassName" => {
-                let Some(HostValue::String(query)) = arguments.first() else {
-                    return Self::type_error(&format!("{member} requires a string"));
-                };
-                Self::value(HostValue::Object(self.collection(
-                    receiver,
-                    if member == "querySelectorAll" {
-                        "snapshot"
-                    } else {
-                        member
-                    },
-                    query,
-                )))
-            }
-            // Document::getElementsByName: the document's live NameNodeList.
-            "getElementsByName" if node.Type() == DOMNodeType::kDocument => {
-                let name = match arguments.first() {
-                    Some(HostValue::String(name)) => name.clone(),
-                    Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
-                    _ => return Self::type_error("getElementsByName requires a string"),
-                };
-                Self::value(HostValue::Object(self.collection(receiver, member, &name)))
-            }
-            "querySelector" | "matches" | "closest" => webapi_css::selector_query::QueryOne(
-                &self.selector_service,
-                self.focused_node,
-                document,
-                index,
-                member,
-                arguments,
-            ),
             // cpp: html_dialog_element.cc:148-224,552-616;
             //      html_element.cc:1927-1935, Show/HidePopoverInternal.
             // The mutation is built by the HTML area (`webapi_html::dialog`);
