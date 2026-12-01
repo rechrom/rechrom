@@ -305,7 +305,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   sources and the network source (whose loader is
   `webapi_fetch::xml_http_request`), the URL records and
   structuredClone/queueMicrotask/reportError forwarding to the runtime.
-  `webapi::window_bindings::{WindowPerformanceTiming, LocationNavigation}`
+  `webapi::realm_global::{WindowPerformanceTiming, LocationNavigation}`
   and `webapi::dom_bindings::{ViewportScrollState, ViewportScrollBehavior}`
   re-export the area's types.
   Wave B1 (routed): `idl/` holds Chromium's location, navigator (+ the
@@ -1453,9 +1453,9 @@ glue that phase B's generated bindings replace:
 
 - `WebApiEngine` (`web_api_engine.rs`): the per-window owner Page creates,
   `WebApiMutation` intake and `WebApiEffect` emission.
-- `window_bindings.rs`: `WindowJavaScriptBindings`, the realm global host
-  (Window member dispatch, DOM fallback), the Window task turn and the
-  runtime forwarding of structuredClone / queueMicrotask / reportError.
+- `realm_global.rs` (group 12b; formerly `window_bindings.rs`):
+  `WindowJavaScriptBindings`, the realm global host over the Window
+  area's `WindowGlobalScope`; `window_task_turn.rs`: the Window task turn.
 - `dom_bindings.rs` and `dom_bindings/doors.rs`: the host-object
   namespace host (`DOMJavaScriptBindings::get` / `set` / `call` /
   `PrepareInvocation`) that routes each string-keyed host call (`__dom*`,
@@ -1539,7 +1539,7 @@ so no area names another.
 What stays in the facade, and why:
 
 - `WebApiEngine`, the `JavaScriptHostBindings` implementations of the
-  realm global host (`window_bindings.rs`) and of the host-object
+  realm global host (`realm_global.rs`) and of the host-object
   namespace host (`dom_bindings.rs`: `get` / `set` / `call` /
   `PrepareInvocation` and the generated registry), the Window task turn,
   door injection (`dom_bindings/doors.rs`' `DOMBindingsHost`).
@@ -1763,6 +1763,47 @@ bindings' `ScriptEventHost` / `EventBindingHost` / `EventTargetBindingHost`
 delegate. `attributes.rs` remains the generated attribute wire and the
 cross-area brand check (`ImplementsDOMInterface`), which select the area
 for a receiver and so cannot live in one area.
+
+### Group 12b: the Window global's router is gone
+
+`webapi/src/window_bindings.rs` (1,840 lines, about 600 of them tests)
+is deleted; written without a local build, verified at merge.
+
+- `webapi_window::window_global::WindowGlobalScope` is LocalDOMWindow's
+  own state (Location, viewport, DOMTimer, ScriptedAnimationController,
+  ScriptedIdleTaskController, the host task source, the typed
+  `WindowDocument` handle and the Window store's wrapper sources) and
+  answers a host call on the realm global (`Invoke`, `Prepare`): the
+  generated `Dispatch<Name>` of the Window-owned objects, the generated
+  `DispatchWindow` of the [Global] Window, getSelection and navigator.gpu
+  over the store's wrappers, the realm's fixed globals (navigator /
+  screen / crypto / performance / location, structuredClone and
+  reportError per universal_global_scope.cc) and the Document members the
+  Window answers (URL, documentURI, cookie, domain, location) through its
+  Location and `WindowDocument`. A call it does not answer is the
+  Document's or the Window store's (`IsWindowSupplementCall`), whose
+  bindings hold the realm's generated registry.
+- The facade's realm global host is `webapi::realm_global::
+  WindowJavaScriptBindings` (formerly `webapi::window_bindings`): the
+  scope plus the cross-area pieces (the fetch area's loader, the
+  Document's and the Window store's bindings), each host trait method a
+  delegation. The Window task turn is `webapi/src/window_task_turn.rs`.
+- Window event handler attributes: Blink's GlobalEventHandlers and
+  WindowEventHandlers IDL is in `webapi_window/idl`, merged into Window,
+  so the generator's EventHandler rule installs every handler on the
+  realm global as the attribute event listener (window.onmessage,
+  onpopstate, onhashchange, ... are now real attribute listeners, as in
+  Blink). Before the bootstrap replaces them, the realm's fixed `on*`
+  globals map to the same `__eventTargetHandlerGet` / `Set` members
+  (`window_global::WindowEventHandlerAccess`).
+- Tests: the timer test is `webapi_window/tests/window_timers.rs`; the
+  realm tests are `webapi/tests/window_global.rs` (the composed fixture
+  lost its stale `__request` / `__cancelRequest` steps).
+- Left: the forward to the DOM bindings (the realm runtime still
+  installs generated members through the bootstrap's `__dom*` wire, group
+  12a), the Document URL / cookie / domain interception (Document wrapper
+  stays a proxy) and the raw fixed globals (`GlobalNames`), which the
+  runtime installs before any bootstrap.
 
 ## Phase B plan (behaviour -> Blink, per area)
 
