@@ -1473,7 +1473,8 @@ glue that phase B's generated bindings replace:
   (`range_selection.rs`), text-control selection
   (`text_control_selection.rs`; group 7a moved it to `webapi_html`), Document.hasFocus, activeElement and
   currentScript (phase T below moved the DataTransfer family, custom
-  elements and ElementInternals).
+  elements and ElementInternals; group 11a below moved execCommand, the
+  Range wrapper and DOMSelection to `webapi_dom`).
 
 Since group 7b the generated bindings' Web IDL runtime is
 `webapi_bindings/src/idl_runtime.js`; the only hand-written API script left
@@ -1545,10 +1546,9 @@ What stays in the facade, and why:
   `AbortInvocation` / `NavigationInvocation` that run listeners across
   Window reuse), `host_graph.rs`, the listener records
   (`event_listeners.rs`), the collection / iterator / record tables of the
-  original host protocol, and the ScriptNativeObject adapters of
-  `webapi_dom` objects (`dom_objects.rs`, `geometry_wrappers.rs`,
-  `range_selection.rs`, `token_lists.rs`; `webapi_dom` names no
-  `interaction`).
+  original host protocol. (The ScriptNativeObject adapters of `webapi_dom`
+  objects stayed here until group 11a, below, gave `webapi_dom` its
+  `interaction` dependency.)
 - Facade-routing pass (behaviour-neutral; the facade `src` went from
   14.90k to 14.13k lines, tests included): `dom_bindings/services.rs` is
   gone. The realm's Event dispatch is `webapi_events::realm_events` over
@@ -1590,6 +1590,69 @@ What stays in the facade, and why:
   `viewportScrollOffset` / `viewportScroll` because the Window holds
   the current Document's bindings as `dyn JavaScriptHostBindings`), and
   the facade's unit tests (about 2.4k lines of `src`).
+
+### Group 11a: API logic out of the facade
+
+Behaviour-neutral. The facade's per-API modules under
+`webapi/src/dom_bindings/` now hold only one-line handoffs (and the store
+ports a trait impl on a facade type needs); the logic is in the owning
+area, which reaches its upstream engines directly and borrows the facade's
+per-realm state as a small lent struct for one call (`webapi_dom::
+platform_objects::DOMArea`, `webapi_css::css_wrappers::CSSArea`,
+`webapi_html::custom_element_bindings::CustomElementsArea`,
+`webapi_html::internals_bindings::InternalsArea`):
+
+- `webapi_dom` (now naming `interaction`, an upstream engine the area rule
+  already allows): `script_wrappers` (the Window store's
+  ScriptNativeObject adapters NativeDOMObject / NativeGeometry /
+  NativeRange / NativeTokenList / DatasetObject; `DOMWrapperStore` and
+  `GeometryWrappers` hold for every `NativeObjectStore<Native = dyn
+  ScriptNativeObject>`), `platform_objects` (TreeWalker / NodeIterator
+  with the script NodeFilter, MutationObserver delivery host and its
+  observing root, the observers, XMLSerializer / DOMImplementation,
+  NamedNodeMap / Attr, StaticRange, Selection over the FrameSelection
+  door, live Ranges, DOMTokenList, DOMStringMap), `geometry_wrappers`
+  (DOMRect* wrappers, getClientRects, Element's CSSOM View attributes and
+  scroll / scrollTo / scrollBy), `editor_commands` (execCommand /
+  queryCommand*; the editor and selection door types moved to
+  `webapi_dom::doors` and are re-exported by the facade's `doors.rs`),
+  `fullscreen` (requestFullscreen / exitFullscreen: their IDL,
+  element_fullscreen.idl / document_fullscreen.idl, is this area's),
+  `bindings::LegacyNodeImplements` and `document::CreateElementMutation`.
+- `webapi_window::viewport_scroll::CallViewportScroll`: the Window branch
+  of CSSOM View scrolling (Element.scroll on the scrolling element hands
+  its arguments to it through the facade).
+- `webapi_css::css_wrappers`: the declaration interceptors, LinkStyle
+  .sheet, styleSheets / adoptedStyleSheets, document.fonts and FontFaceSet
+  ready / DidLayout, and the most-derived generated CSS dispatch
+  (`CSSWindowStore` is the Window store as the area reaches it).
+- `webapi_html`: `custom_element_bindings` (reaction invoker, the backup
+  queue's microtask, CustomElementRegistry members, [HTMLConstructor]),
+  `internals_bindings` (ElementInternals / CustomStateSet / ValidityState
+  routing) and `html_element_text::InnerText` (innerText's getter).
+- `webapi_events`: `bindings::DispatchMostDerived`,
+  `event_listeners::ResolveListenerOptions`,
+  `data_transfer::SetDragImageOn`.
+- `webapi_fetch::generated_calls`: reading a generated fetch-area call off
+  the bootstrap wire and FormData's constructor arguments.
+- `webapi_bindings`: `IDLRegistry::MostDerivedDeclaring` (the declaring
+  interface selection the css and events areas share) and
+  `native_reference::LocalHostObject`.
+
+Ports kept in the facade, and why: an area never names another, so where
+one API needs two areas the facade passes a closure: `new` of a custom
+element creates it with the DOM area's createElement
+(`CreateElementMutation`), ElementInternals maps DOM exceptions with the
+DOM area's names, execCommand checks its value with the fetch area's
+Trusted Types, Element.scroll on the scrolling element calls the Window
+area's viewport scroll, and the labels collection / static NodeList /
+DOMException records are the facade's tables. The trait impls on the
+facade's types (the store's `ObserverHost`, `CSSWindowStore`, the
+bindings' `ScriptEventHost` / `EventBindingHost` / `EventTargetBindingHost`
+/ `RealmEventHost`) stay in the facade by Rust's coherence rule; they
+delegate. `attributes.rs` remains the generated attribute wire and the
+cross-area brand check (`ImplementsDOMInterface`), which select the area
+for a receiver and so cannot live in one area.
 
 ## Phase B plan (behaviour -> Blink, per area)
 
