@@ -11,7 +11,7 @@ use interaction::focus::core::{
 };
 use interaction::focus_unit::{FocusDocumentEventTarget, FrameFocusEmbedder};
 use interaction::focus::core::page::focus_controller::{
-    FocusController, FocusDispatchScope, FocusDocumentRef, FocusElementRef, FocusFrame,
+    FocusController, FocusDispatchScope, FocusDocumentRef, FocusFrame,
     FocusFrameRef,
 };
 use interaction::default::public::mojom::input::focus_type::FocusType;
@@ -65,7 +65,7 @@ impl FocusFrame for NativeFocusFrame {
     fn HasView(&self) -> bool {
         self.IsAttached() && self.Events().is_some_and(|frame| frame.HasView())
     }
-    fn Owner(&self) -> Option<FocusElementRef> {
+    fn Owner(&self) -> Option<dom::Element> {
         let domain = self.Domain()?;
         let frame = domain.Frame(self.token)?;
         domain
@@ -193,7 +193,7 @@ impl FocusNavigationFrameTree for NativeFocusFrameTree {
     fn Parent(&self) -> Option<FocusFrameRef> {
         self.Frame()?.Parent()
     }
-    fn Owner(&self) -> Option<FocusElementRef> {
+    fn Owner(&self) -> Option<dom::Element> {
         self.Frame()?.Owner()
     }
     fn TraverseNext(&self) -> Option<FocusFrameRef> {
@@ -446,7 +446,7 @@ impl LocalFrameFocusHost for LocalFrameFocusServices {
     fn PageFocusTarget(
         &self,
         node: u64,
-    ) -> Option<(Rc<FocusController>, FocusFrameRef, FocusElementRef)> {
+    ) -> Option<(Rc<FocusController>, FocusFrameRef, dom::Element)> {
         self.Owners()?;
         let (domain, token) = self.Domain()?;
         let controller = domain.FocusControllerOwner()?;

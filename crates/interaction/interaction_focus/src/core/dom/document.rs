@@ -16,9 +16,9 @@ use std::{
     rc::{Rc, Weak},
 };
 
-use dom::{DOMNodeType, UserInteractionState};
+use dom::{DOMNodeType, Element, UserInteractionState};
 
-use super::element::{Element, FocusWithinSnapUpdate};
+use super::element::{StoreElementFocusedState, StoreFocusWithinUpToAncestor};
 use super::focus_params::FocusParams;
 use crate::core::page::focus_controller::{FocusController, FocusDispatchScope, FocusFrameRef};
 use crate::core::page::focus_navigation::{FocusNavigationNode, FocusNavigationTree};
@@ -66,17 +66,30 @@ impl Document {
         self.dom.borrow().GetDocument().RootHandle().Identity()
     }
 
+    /// Node::GetDocument() == this: the node belongs to this Document's arena.
+    pub fn Owns(&self, node: dom::Node) -> bool {
+        self.dom.borrow().GetDocument().ArenaId() == node.ArenaId()
+    }
+
     /// An Element of this document, or None when `id` is not a live element.
-    pub fn ElementForNode(self: &Rc<Self>, id: u64) -> Option<Element> {
+    pub fn ElementForNode(&self, id: u64) -> Option<Element> {
         let owner = self.dom.borrow();
         let document = owner.GetDocument();
-        let index = document.FindNodeById(id)?;
-        (document.Node(index).Type() == DOMNodeType::kElement)
-            .then(|| Element::new(self.clone(), id))
+        document.ElementHandle(document.FindNodeById(id)?)
+    }
+
+    fn ReadElement<T>(
+        &self,
+        element: Element,
+        read: impl FnOnce(&dom::Document, usize) -> T,
+    ) -> Option<T> {
+        let owner = self.dom.borrow();
+        let document = owner.GetDocument();
+        Some(read(document, element.Index(document)?))
     }
 
     // Source: document.h FocusedElement()
-    pub fn FocusedElement(self: &Rc<Self>) -> Option<Element> {
+    pub fn FocusedElement(&self) -> Option<Element> {
         let id = self.state.borrow().focused_node_id?;
         self.ElementForNode(id)
     }
@@ -85,37 +98,139 @@ impl Document {
     // A focused shadow descendant is retargeted to its host in the document's
     // scope; without a focused element, a focused child frame's owner counts
     // (FocusController::FocusedFrameOwnerElement), then body or documentElement.
-    pub fn ActiveElement(self: &Rc<Self>) -> Option<Element> {
+    pub fn ActiveElement(&self) -> Option<Element> {
         let focused = self.FocusedElement().or_else(|| {
             self.Host()
                 .FocusController()?
                 .FocusedFrameOwnerElement(&self.Frame()?)
         });
+        let owner = self.dom.borrow();
+        let document = owner.GetDocument();
         if let Some(focused) = focused {
-            // The frame owner of a focused child frame is in this document.
-            if !Rc::ptr_eq(focused.GetDocument(), self) {
-                return None;
+            // The frame owner of a focused child frame is in this document;
+            // `Index` is None for an element of another Document.
+            let mut index = focused.Index(document)?;
+            while let Some(host) = document.ShadowHost(document.TreeScopeRoot(index)) {
+                index = host;
             }
-            let adjusted = {
-                let owner = self.dom.borrow();
-                let document = owner.GetDocument();
-                let mut index = document.FindNodeById(focused.NodeId())?;
-                while let Some(host) = document.ShadowHost(document.TreeScopeRoot(index)) {
-                    index = host;
-                }
-                document.Node(index).Id()
-            };
-            return self.ElementForNode(adjusted);
+            return document.ElementHandle(index);
         }
-        let body = {
-            let owner = self.dom.borrow();
-            let document = owner.GetDocument();
-            document
-                .BodyElement()
-                .or_else(|| document.DocumentElement())
-                .map(|index| document.Node(index).Id())?
-        };
-        self.ElementForNode(body)
+        document
+            .BodyElement()
+            .or_else(|| document.DocumentElement())
+            .and_then(|index| document.ElementHandle(index))
+    }
+
+    // Element's focus members (element.cc, html_frame_owner_element.h,
+    // editing_utilities.cc), read from this Document's live arena and its
+    // frame. `element` belongs to this Document.
+
+    // Source: html_frame_owner_element.h IsFrameOwnerElement (HTMLFrameOwnerElement
+    // subclasses: iframe, frame, object, embed, fencedframe).
+    pub fn IsFrameOwnerElement(&self, element: Element) -> bool {
+        self.ReadElement(element, |document, index| {
+            let node = document.Node(index);
+            ["iframe", "frame", "object", "embed", "fencedframe"]
+                .iter()
+                .any(|tag| node.IsHTMLElement(*tag))
+        })
+        .unwrap_or(false)
+    }
+    pub fn IsFencedFrameElement(&self, element: Element) -> bool {
+        self.ReadElement(element, |document, index| {
+            document.Node(index).IsHTMLElement("fencedframe")
+        })
+        .unwrap_or(false)
+    }
+    pub fn IsPlugin(&self, element: Element) -> bool {
+        self.ReadElement(element, |document, index| {
+            document.ContextMenuIsPluginElement(index)
+        })
+        .unwrap_or(false)
+    }
+    pub fn IsRootEditableElement(&self, element: Element) -> bool {
+        self.Owns(element.AsNode())
+            && super::element::IsRootEditableElement(&self.dom, element.Id())
+    }
+    pub fn IsEditable(&self, element: Element) -> bool {
+        self.ReadElement(element, |document, index| {
+            document.IsEditableForEditing(index)
+        })
+        .unwrap_or(false)
+    }
+    pub fn HasRootEditableElement(&self, element: Element) -> bool {
+        self.ReadElement(element, |document, _| {
+            foundation::editable::RootEditableElement(
+                &dom::persistent_document::DOMEditableFacts(document),
+                element.Id(),
+                foundation::editable::EditableFeatures::default(),
+            )
+            .is_some()
+        })
+        .unwrap_or(false)
+    }
+    // Source: element.cc Element::Focus.
+    pub fn FocusElement(
+        &self,
+        element: Element,
+        params: &FocusParams,
+        scope: &FocusDispatchScope<'_>,
+    ) {
+        self.Host().Focus(element.Id(), params, scope)
+    }
+    // Source: html_frame_owner_element.h ContentFrame.
+    pub fn ContentFrame(&self, element: Element) -> Option<FocusFrameRef> {
+        self.Host().ContentFrame(element.Id())
+    }
+    // Source: element.cc Element::IsKeyboardFocusable.
+    pub fn IsKeyboardFocusable(&self, element: Element) -> bool {
+        self.Host().IsKeyboardFocusable(element.Id())
+    }
+    pub fn HandleInterestForHoverOrFocus(&self, element: Element, focused: bool) {
+        self.Host()
+            .HandleInterestForHoverOrFocus(element.Id(), focused)
+    }
+    // Source: element.cc Element::SetFocused.
+    pub fn SetElementFocused(&self, element: Element, focused: bool, _focus_type: FocusType) {
+        StoreElementFocusedState(&self.dom, &self.state, element.Id(), focused)
+    }
+    // Source: element.cc Element::SetHasFocusWithinUpToAncestor.
+    pub fn SetHasFocusWithinUpToAncestor(
+        &self,
+        element: Element,
+        focused: bool,
+        need_snap_container_search: bool,
+    ) {
+        let update = StoreFocusWithinUpToAncestor(
+            &self.dom,
+            element.Id(),
+            focused,
+            None,
+            need_snap_container_search,
+        );
+        if need_snap_container_search {
+            self.Host().UpdateFocusDataForSnapAreas(update);
+        }
+    }
+    // Source: element.cc DispatchBlurEvent / DispatchFocusEvent /
+    // DispatchFocusInEvent / DispatchFocusOutEvent.
+    pub fn DispatchElementFocusEvent(
+        &self,
+        element: Element,
+        event_type: &'static str,
+        focus_type: FocusType,
+        scope: &FocusDispatchScope<'_>,
+    ) {
+        scope
+            .focus_events
+            .expect("focus requires a call-scoped canonical dispatcher")
+            .DispatchElementFocusEventInDocument(
+                self.Identity(),
+                element.Id(),
+                event_type,
+                None,
+                focus_type,
+            )
     }
 
     pub fn Frame(&self) -> Option<FocusFrameRef> {
@@ -131,7 +246,7 @@ impl Document {
         scope: &FocusDispatchScope<'_>,
     ) -> bool {
         self.Host()
-            .SetFocusedElement(element.map(|element| element.NodeId()), params, scope)
+            .SetFocusedElement(element.map(Element::Id), params, scope)
     }
     // Source: document.cc:5788-5822 (Document::RemoveFocusedElementOfSubtree).
     // ContainerNode::RemoveChild (container_node.cc:982) and RemoveChildren
@@ -217,7 +332,7 @@ impl Document {
             // element->SetHasFocusWithinUpToAncestor(false, nullptr, false).
             Step::ClearFocusWithin => {
                 if let Some(element) = self.ElementForNode(node) {
-                    element.SetHasFocusWithinUpToAncestor(false, false);
+                    self.SetHasFocusWithinUpToAncestor(element, false, false);
                 }
             }
             // moveBefore keeps focus; the selection UI catches up after layout.

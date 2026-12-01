@@ -36,7 +36,7 @@ use layout_style::style::computed_style_constants::PseudoId;
 use super::{
     focus_controller::{
         FocusController, FocusDispatchScope, FocusDocumentRef, FocusEffectEmitter,
-        FocusElementRef, FocusFrame, FocusFrameRef, FocusPage, FocusPageRef,
+        FocusFrame, FocusFrameRef, FocusPage, FocusPageRef,
     },
     focus_navigation::{FocusNavigationFacts, FocusNavigationNode as Node, FocusgroupSegment},
     focusgroup_controller_utils,
@@ -99,7 +99,7 @@ pub trait FocusNavigationFrameTree {
     fn Frame(&self) -> Option<FocusFrameRef>;
     fn Root(&self) -> Option<FocusFrameRef>;
     fn Parent(&self) -> Option<FocusFrameRef>;
-    fn Owner(&self) -> Option<FocusElementRef>;
+    fn Owner(&self) -> Option<dom::Element>;
     fn TraverseNext(&self) -> Option<FocusFrameRef>;
     fn ContentFrame(&self, owner_node: u64) -> Option<FocusFrameRef>;
     fn Controller(&self) -> Option<Rc<FocusController>>;
@@ -512,7 +512,7 @@ impl PageFocusNavigation {
     pub fn ControllerOwner(&self) -> Rc<FocusController> {
         self.controller.clone()
     }
-    pub fn Element(&self, node: u64) -> Option<FocusElementRef> {
+    pub fn Element(&self, node: u64) -> Option<dom::Element> {
         self.owner.focus_document.ElementForNode(node)
     }
     pub fn Controller(&self) -> &FocusController {
@@ -541,7 +541,7 @@ impl PageFocusNavigation {
         self.owner
             .focus_document
             .ActiveElement()
-            .map(|element| element.NodeId())
+            .map(dom::Element::Id)
     }
     pub fn DocumentHasFocus(&self, page_active: bool, page_focused: bool) -> bool {
         let document = self.owner.focus_document.clone();
@@ -619,7 +619,7 @@ impl FocusFrame for PageFocusNavigationOwner {
     fn HasView(&self) -> bool {
         self.actions.FrameState().has_view
     }
-    fn Owner(&self) -> Option<FocusElementRef> {
+    fn Owner(&self) -> Option<dom::Element> {
         self.frame_tree.as_ref()?.Owner()
     }
     fn Document(&self) -> Option<FocusDocumentRef> {
@@ -932,18 +932,24 @@ impl FocusNavigationTree {
     pub fn FrameOwner(&self) -> Option<Node> {
         None
     }
-    /// The source owner may live in another Document. Keep its retained
-    /// identity instead of interpreting its numeric node id in this tree.
-    pub fn FrameOwnerElement(&self) -> Option<FocusElementRef> {
+    /// The source owner lives in the parent frame's Document; its handle names
+    /// that Document's arena, never a node of this tree.
+    pub fn FrameOwnerElement(&self) -> Option<dom::Element> {
         self.frame_tree.as_ref()?.Owner()
     }
-    pub fn Element(&self, node: Node) -> Option<FocusElementRef> {
+    /// FrameOwnerElement()->GetDocument(): the parent frame's Document.
+    pub fn FrameOwnerDocument(&self) -> Option<FocusDocumentRef> {
+        self.frame_tree.as_ref()?.Parent()?.Document()
+    }
+    pub fn Element(&self, node: Node) -> Option<dom::Element> {
         self.focus_document.ElementForNode(node.0)
     }
     /// The element's node in this tree. An Element of another Document is
     /// never interpreted by its numeric id here.
-    pub fn NodeForElement(&self, element: &FocusElementRef) -> Option<Node> {
-        Rc::ptr_eq(element.GetDocument(), &self.focus_document).then(|| Node(element.NodeId()))
+    pub fn NodeForElement(&self, element: dom::Element) -> Option<Node> {
+        self.focus_document
+            .Owns(element.AsNode())
+            .then(|| Node(element.Id()))
     }
     /// Source focusgroup segment owner provides its retained entry state.
     /// The feature-disabled state is None, not an invented entry element.
