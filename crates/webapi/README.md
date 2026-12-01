@@ -1594,26 +1594,68 @@ What stays in the facade, and why:
     string members are gone.
   - `cargo test -p webapi --no-run` compiles again (stale test APIs
     replaced; the flattened-style getComputedStyle test deleted).
-- Still hand-written (why the three-file deletion is not done): the
+- Group 10b pass (behaviour-neutral by intent; written without a local
+  build, verified at merge; `dom_bindings.rs` 4,162 -> 3,987 lines,
+  `window_bindings.rs` unchanged at 1,840):
+  - `NodeBindingHost` gains `LiveCollection`, `ActiveElement`,
+    `CurrentScript`, `ClassList`, `Implementation` and `Selection`
+    (default bodies for the host without services): Node.childNodes,
+    ParentNode.children, the Document's HTMLCollection attributes,
+    Document.activeElement / currentScript / implementation /
+    getSelection and Element.classList are native.
+  - `node_binding::NodeRequest` (`NodeOperation::Deferred`) carries a
+    node member whose work needs the document borrow released or the
+    facade's mutable host: Document.createRange, createTreeWalker /
+    createNodeIterator, write / writeln (`area_ports::RunNodeRequest`),
+    Document.createEvent and Element.getClientRects /
+    getBoundingClientRect (`area_ports::RunGeneratedCall`).
+  - HTMLSelectElement.options is native in webapi_html, deferred as
+    `HTMLOperation::LiveCollection { kind }` (the facade's collection
+    table).
+  - Live collections: `webapi_dom::collection_binding` implements the
+    generated NodeList (item, length) and HTMLCollection (length, item,
+    namedItem) over the members the facade's collection table computes;
+    an index read is the indexed property interceptor, whose operation
+    `IDLRegistry::SpecialOperation` finds (the `getter` special). The
+    collection objects, their caches and the iterator / record tables
+    stay the facade's.
+  - [CEReactions]: a generated setter's scope comes from
+    `IDLRegistry::CEReactions` (the generated `ce_reactions` flag).
+  - Deleted arms: the internal CSSStyleSheet member names,
+    `getStyle` / `setStyle` / `hasStyle` (the named style getter calls
+    getPropertyValue directly) and dialog / popover's direct-call arm.
+- Still hand-written (why the two-file deletion is not done): the
   member-name router itself (`DOMJavaScriptBindings::get` / `set` /
   `call` / `PrepareInvocation`, `WindowJavaScriptBindings::invoke` /
-  `PrepareInvocation`). Its remaining arms: the CSSStyleSheet members
-  and the hand-written bootstrap's `getStyle` / `setStyle` / `hasStyle`
-  (CSS wrappers), dialog / popover's direct-call arm, Document write /
-  createRange / getSelection / createTreeWalker / createNodeIterator,
-  the Range and geometry wrapper fallbacks, event handler attributes,
-  the dataset / Storage / CSSStyleDeclaration named-property callbacks,
-  the Window store's members and the Window global's realm members.
-  Each needs a `native` binding over a port as above, plus
-  webidl_codegen support for the patterns the router still emulates: a
-  [CEReactions] / scoped-mutation wrapper around the generated call
-  (today `mutation_scope.rs`' member list; the registry entries already
-  carry `ce_reactions`), live collections' indexed / named properties
-  and iterators (the `collections` / `iterators` / `records` tables of
-  the original host protocol, and the `children` / `childNodes` /
-  Document collection getters), and generated installation in place of
-  the bootstrap's registration members (`__domWrap`, `__domInstall`,
-  `__domInvoke`).
+  `PrepareInvocation`). Its remaining arms and what each waits for:
+  - In Group 11a's modules (they call `get` / `call` or hold the
+    objects): the Range constructor / cloneRange /
+    createContextualFragment and the Range, geometry, token list and
+    other DOM object fallbacks (`range_selection`, `geometry_wrappers`,
+    `token_lists`, `dom_objects`), `NativeAttributeGetter`'s fallback to
+    `get` (`attributes`), the dataset and CSSStyleDeclaration
+    named-property callbacks (`dataset`, `css_wrappers`; to become
+    generated named-property interceptors over
+    `IDLRegistry::SpecialOperation`), ElementInternals / ValidityState /
+    fullscreen / editor commands / scroll members.
+  - In Group 11b's `window_store`: the Storage named-property callbacks
+    and the Window store's members (`window_members::Prepare*`).
+  - Event handler attributes (`is_event_handler` in `get` / `set`) for
+    the Window global (receiver 0) and pre-bootstrap receivers; the
+    generated EventHandler attributes already use
+    `__eventTargetHandlerGet` / `Set`.
+  - Collection iterators and result records (`@@iterator` / `next`) and
+    the raw-protocol method references before bootstrap (`is_method`).
+  - webidl_codegen: generated installation in place of the bootstrap's
+    registration members (`__domWrap`, `__domInstall`, `__domInvoke`),
+    which needs the realm runtime (`javascript`) to install generated
+    prototypes itself; the scoped-mutation member list of
+    `mutation_scope.rs` (which members capture their one mutation) is
+    still a list.
+  - The Window global: `WindowJavaScriptBindings::invoke` /
+    `PrepareInvocation` (structuredClone, reportError, navigator /
+    screen / crypto / performance, Document URL / cookie / domain /
+    location, the fallback to the DOM bindings) and its task turn.
 
 ## Phase B plan (behaviour -> Blink, per area)
 
