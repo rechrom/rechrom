@@ -107,8 +107,11 @@ impl IDLRegistry {
                 "WebIDL interface {} is registered twice",
                 entry.name
             );
-            for member in entry.members {
-                let declaring = self.declaring.entry(member.name).or_default();
+            // A stringifier (Web IDL 3.7.11: `stringifier attribute` or a
+            // bare `stringifier`) declares the toString operation.
+            let stringifier = entry.stringifier.then_some("toString");
+            for name in entry.members.iter().map(|member| member.name).chain(stringifier) {
+                let declaring = self.declaring.entry(name).or_default();
                 if !declaring.iter().any(|d| d.name == entry.name) {
                     declaring.push(entry);
                 }

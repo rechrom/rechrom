@@ -12,9 +12,11 @@
 //! the IDL result (or exception) as a `HostResult`.
 
 pub mod convert;
+pub mod reflection;
 pub mod registry;
 
 pub use convert::*;
+pub use reflection::*;
 pub use registry::*;
 
 // The generated code names one runtime path; re-export the host vocabulary

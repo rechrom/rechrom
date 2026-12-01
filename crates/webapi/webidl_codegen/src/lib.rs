@@ -48,16 +48,23 @@ pub fn GenerateJS(sources: &[Source<'_>], options: &Options) -> String {
 /// `$CARGO_MANIFEST_DIR/idl` is bound natively; no bootstrap JavaScript is
 /// generated (the area's interfaces stay hand-written in the bootstrap).
 pub fn GenerateForCrate() {
-    Write(None);
+    Write(None, false);
 }
 
 /// build.rs entry point for an area that installs its interfaces through
 /// the generated bootstrap: only `bindings` are bound (see [`Binding`]).
 pub fn GenerateBindings(bindings: &[Binding]) {
-    Write(Some(bindings.to_vec()));
+    Write(Some(bindings.to_vec()), false);
 }
 
-fn Write(bindings: Option<Vec<Binding>>) {
+/// [`GenerateBindings`] with the [Reflect] default methods (see
+/// [`Options::reflect`]): the area implements `R::Reflection` for its
+/// element receiver.
+pub fn GenerateReflectingBindings(bindings: &[Binding]) {
+    Write(Some(bindings.to_vec()), true);
+}
+
+fn Write(bindings: Option<Vec<Binding>>, reflect: bool) {
     let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
     let out = std::env::var("OUT_DIR").expect("OUT_DIR");
     let directory = std::path::Path::new(&manifest).join("idl");
@@ -89,6 +96,7 @@ fn Write(bindings: Option<Vec<Binding>>) {
     let generate_js = bindings.is_some();
     let options = Options {
         bindings,
+        reflect,
         ..Options::default()
     };
     let model = model::Lower(&sources);

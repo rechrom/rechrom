@@ -207,6 +207,12 @@ pub struct Interface {
     /// A namespace (Web IDL 2.6): no interface object or prototype; its
     /// operations are static members of the namespace object.
     pub namespace: bool,
+    /// [LegacyFactoryFunction=Name(arguments)] (Web IDL 3.7.2; Blink
+    /// bind_gen's legacy factory function): a second constructor-like
+    /// global function (`Image`, `Audio`) whose prototype property is this
+    /// interface's prototype object; the operation's name is the
+    /// function's.
+    pub factory: Option<Operation>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -337,6 +343,7 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
                         includes: Vec::new(),
                         unresolved_includes: Vec::new(),
                         namespace: false,
+                        factory: LegacyFactoryFunction(&d.attributes, file, d.identifier.0),
                     });
                 }
                 Definition::Namespace(d) => {
@@ -350,6 +357,7 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
                         includes: Vec::new(),
                         unresolved_includes: Vec::new(),
                         namespace: true,
+                        factory: None,
                     });
                 }
                 Definition::PartialInterface(d) => {
@@ -573,6 +581,31 @@ fn ArgumentExt(
         }
     }
     argument
+}
+
+/// The interface's [LegacyFactoryFunction=Name(arguments)] as an operation
+/// named `Name` returning the interface.
+fn LegacyFactoryFunction(
+    list: &Option<ExtendedAttributeList<'_>>,
+    file: &str,
+    owner: &str,
+) -> Option<Operation> {
+    list.as_ref()?.body.list.iter().find_map(|attribute| match attribute {
+        ExtendedAttribute::NamedArgList(a) if a.lhs_identifier.0 == "LegacyFactoryFunction" => {
+            let name = a.rhs_identifier.0;
+            let qualified = format!("{owner}.{name}");
+            Some(Operation {
+                name: name.into(),
+                ret: IdlType::Named(owner.into()),
+                args: Arguments(&a.args.body.list, file, &qualified),
+                is_static: true,
+                stringifier: false,
+                special: None,
+                ext: Vec::new(),
+            })
+        }
+        _ => None,
+    })
 }
 
 fn RawExt(list: &Option<ExtendedAttributeList<'_>>) -> Vec<ExtAttr> {

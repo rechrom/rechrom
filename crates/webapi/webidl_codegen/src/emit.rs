@@ -49,6 +49,17 @@ pub struct Options {
     /// The bound interfaces. `None` binds every member of every interface
     /// natively (the generator's own tests).
     pub bindings: Option<Vec<Binding>>,
+    /// [Reflect] (Blink bind_gen attribute.py: a reflected getter and setter
+    /// call Element's FastGetAttribute / setAttribute family directly, not
+    /// an implementation method). With `reflect`, a natively bound
+    /// reflected attribute of type DOMString / USVString (with [URL],
+    /// Element::GetURLAttribute), boolean, long or unsigned long gets
+    /// default trait methods over the runtime's `R::Reflection`, which
+    /// becomes the trait's supertrait and which the area implements once for
+    /// its element receiver. A reflected attribute with an enumerated
+    /// keyword set ([ReflectEmpty] / [ReflectInvalid] / [ReflectMissing])
+    /// stays a required trait method.
+    pub reflect: bool,
 }
 
 impl Default for Options {
@@ -56,6 +67,7 @@ impl Default for Options {
         Self {
             runtime: "::webapi_bindings::idl".into(),
             bindings: None,
+            reflect: false,
         }
     }
 }
@@ -220,6 +232,7 @@ impl Wire {
 pub(crate) struct Emitter<'a> {
     pub(crate) model: &'a Model,
     pub(crate) bindings: Option<&'a [Binding]>,
+    pub(crate) reflect: bool,
     pub(crate) out: String,
 }
 
@@ -227,6 +240,7 @@ pub fn Emit(model: &Model, options: &Options) -> String {
     let mut emitter = Emitter {
         model,
         bindings: options.bindings.as_deref(),
+        reflect: options.reflect,
         out: String::new(),
     };
     emitter.CheckBindings();
@@ -272,6 +286,7 @@ impl Emitter<'_> {
                 let known = match *member {
                     "constructor" => interface.members.iter().any(|m| matches!(m, Member::Constructor(_))),
                     "iterable" => interface.members.iter().any(|m| matches!(m, Member::Iterable { .. })),
+                    name if interface.factory.as_ref().is_some_and(|f| f.name == name) => true,
                     "toString" => interface.members.iter().any(|m| match m {
                         Member::Stringifier => true,
                         Member::Attribute(a) => a.stringifier,
@@ -893,6 +908,8 @@ impl Emitter<'_> {
         let mut helpers = String::new();
         let mut arms = String::new();
         let mut entries = String::new();
+        // A reflected attribute got default methods over `R::Reflection`.
+        let mut reflection = false;
         // Members sharing an [ImplementedAs] target (Document.URL and
         // documentURI -> urlForBinding) share one trait method, as they
         // share one C++ method in Blink.
@@ -951,14 +968,19 @@ impl Emitter<'_> {
                     if native(self, &attribute.name) && !Self::IsEventHandler(attribute) {
                         let (getter, setter) = self.AttributeMethods(&name, attribute);
                         let (res, ext) = self.TypeOf(&attribute.ty.ty, &attribute.ty.ext);
+                        let reflected = self.ReflectedDefaults(attribute, &res);
+                        if reflected.is_some() {
+                            reflection = true;
+                        }
                         if claim(&getter) {
                         let _ = writeln!(
                             trait_methods,
-                            "    /// `{}attribute {} {}`\n    fn {getter}(&self) -> R::IDLResult<{}>;",
+                            "    /// `{}attribute {} {}`\n    fn {getter}(&self) -> R::IDLResult<{}>{}",
                             if attribute.readonly { "readonly " } else { "" },
                             attribute.ty.ty.Display(),
                             attribute.name,
-                            Self::RustType(&res)
+                            Self::RustType(&res),
+                            reflected.as_ref().map_or(";".into(), |(get, _)| format!(" {{ {get} }}"))
                         );
                         }
                         let helper = format!("{name}_get_{}", attribute.name.replace('-', "_"));
@@ -974,8 +996,9 @@ impl Emitter<'_> {
                             if claim(&setter) {
                                 let _ = writeln!(
                                     trait_methods,
-                                    "    fn {setter}(&mut self, value: {}) -> R::IDLResult<()>;",
-                                    Self::RustType(&res)
+                                    "    fn {setter}(&mut self, value: {}) -> R::IDLResult<()>{}",
+                                    Self::RustType(&res),
+                                    reflected.as_ref().map_or(";".into(), |(_, set)| format!(" {{ {set} }}"))
                                 );
                             }
                             let helper = format!("{name}_set_{}", attribute.name.replace('-', "_"));
@@ -1073,6 +1096,14 @@ impl Emitter<'_> {
             let _ = writeln!(arms, "        (R::IDLOperation::Call, \"toString\") => {name}_stringifier(imp),");
         }
 
+        // [LegacyFactoryFunction] (`Image`): bound by naming the function;
+        // its construct call names the function instead of the interface.
+        if let Some(factory) = interface.factory.as_ref().filter(|f| native(self, &f.name)) {
+            let helper = format!("{name}_factory");
+            self.Overloads(&name, &factory.name, &factory.name, &[factory], &helper, true, &mut trait_methods, &mut helpers, &mut claim);
+            let _ = writeln!(arms, "        (R::IDLOperation::Construct, \"{}\") => {helper}(imp, arguments),", factory.name);
+        }
+
         if !constructors.is_empty() {
             let installed = self.Installed(&constructors);
             if native(self, "constructor") {
@@ -1111,8 +1142,9 @@ impl Emitter<'_> {
         } else if bound {
             let _ = writeln!(
                 out,
-                "/// The native implementation of IDL interface {name} ({}).\n{ALLOW}\npub trait {name}Impl {{\n{trait_methods}}}\n",
-                interface.file
+                "/// The native implementation of IDL interface {name} ({}).\n{ALLOW}\npub trait {name}Impl{} {{\n{trait_methods}}}\n",
+                interface.file,
+                if reflection { ": R::Reflection" } else { "" }
             );
             let _ = writeln!(out, "{helpers}");
             let _ = writeln!(
@@ -1139,6 +1171,42 @@ impl Emitter<'_> {
                 }),
             iterable.map_or("None".into(), |i| format!("Some(R::IDLIterable::{i})")),
         );
+    }
+
+    /// The default getter and setter bodies of a [Reflect] attribute (see
+    /// `Options::reflect`): Blink bind_gen's reflected attribute callbacks
+    /// (FastGetAttribute / GetURLAttribute / FastHasAttribute /
+    /// GetIntegralAttribute / GetUnsignedIntegralAttribute and their
+    /// setters) over the content attribute named by [Reflect=name], or the
+    /// lowercase IDL name.
+    fn ReflectedDefaults(&self, attribute: &Attribute, res: &Res) -> Option<(String, String)> {
+        if !self.reflect || !Has(&attribute.ext, "Reflect") {
+            return None;
+        }
+        if ["ReflectEmpty", "ReflectInvalid", "ReflectMissing"]
+            .iter()
+            .any(|keyword| Has(&attribute.ext, keyword))
+        {
+            return None;
+        }
+        // [Reflect=accept_charset] names Blink's html_names::kAcceptCharsetAttr
+        // ("accept-charset"): an underscore spells a hyphen.
+        let content = IdentValue(&attribute.ext, "Reflect")
+            .map(|name| name.replace('_', "-"))
+            .unwrap_or_else(|| attribute.name.to_ascii_lowercase());
+        let content = Escape(&content);
+        let (get, set) = match res {
+            Res::Str(_) if Has(&attribute.ext, "URL") => ("ReflectedURL", "SetReflectedString"),
+            Res::Str(_) => ("ReflectedString", "SetReflectedString"),
+            Res::Bool => ("ReflectedBoolean", "SetReflectedBoolean"),
+            Res::Int("i32", _) => ("ReflectedLong", "SetReflectedLong"),
+            Res::Int("u32", _) => ("ReflectedUnsignedLong", "SetReflectedUnsignedLong"),
+            _ => return None,
+        };
+        Some((
+            format!("R::Reflection::{get}(self, \"{content}\")"),
+            format!("R::Reflection::{set}(self, \"{content}\", value)"),
+        ))
     }
 
     fn AttributeMethods(&self, _interface: &str, attribute: &Attribute) -> (String, String) {

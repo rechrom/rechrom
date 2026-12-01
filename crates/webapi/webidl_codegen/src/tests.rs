@@ -342,3 +342,52 @@ fn emits_pair_iterable_and_structured_record_arguments() {
         assert!(rust.contains(expected), "missing `{expected}` in:\n{rust}");
     }
 }
+
+#[test]
+fn emits_reflected_defaults_and_legacy_factory_functions() {
+    // html_image_element.idl / html_li_element.idl shapes: [Reflect] with
+    // [URL] and a content attribute name, integer reflection, an enumerated
+    // reflection that stays an implementation method, and
+    // [LegacyFactoryFunction].
+    let sources = [Source {
+        file: "html_image_element.idl",
+        text: "[Exposed=Window, LegacyFactoryFunction=Image(optional unsigned long width, optional unsigned long height)]
+               interface HTMLImageElement {
+                   [CEReactions, Reflect, URL] attribute DOMString src;
+                   [CEReactions, Reflect=usemap] attribute DOMString useMap;
+                   [CEReactions, Reflect] attribute boolean isMap;
+                   [CEReactions, Reflect] attribute long hspace;
+                   [CEReactions, Reflect] attribute unsigned long vspace;
+                   [CEReactions, Reflect, ReflectMissing=\"auto\"] attribute DOMString decoding;
+               };",
+    }];
+    let options = Options {
+        reflect: true,
+        ..Options::default()
+    };
+    let rust = Generate(&sources, &options);
+    for expected in [
+        "pub trait HTMLImageElementImpl: R::Reflection {",
+        "fn src(&self) -> R::IDLResult<R::DOMString> { R::Reflection::ReflectedURL(self, \"src\") }",
+        "fn setUseMap(&mut self, value: R::DOMString) -> R::IDLResult<()> { R::Reflection::SetReflectedString(self, \"usemap\", value) }",
+        "{ R::Reflection::ReflectedBoolean(self, \"ismap\") }",
+        "{ R::Reflection::SetReflectedLong(self, \"hspace\", value) }",
+        "{ R::Reflection::ReflectedUnsignedLong(self, \"vspace\") }",
+        "fn decoding(&self) -> R::IDLResult<R::DOMString>;",
+        "fn Image(&mut self, width: Option<u32>, height: Option<u32>) -> R::IDLResult<R::HostObjectRef>;",
+        "(R::IDLOperation::Construct, \"Image\") => HTMLImageElement_factory(imp, arguments),",
+    ] {
+        assert!(rust.contains(expected), "missing `{expected}` in:\n{rust}");
+    }
+    let js = crate::GenerateJS(&sources, &options);
+    for expected in [
+        "const F = function Image(a0, a1) {",
+        "invoke(globalThis, '__idlConstruct', 'Image'",
+        "Object.defineProperty(F, 'prototype', {value: HTMLImageElement.prototype, writable: false, enumerable: false, configurable: false});",
+        "Object.defineProperty(globalThis, 'Image', {value: F, writable: true, configurable: true});",
+    ] {
+        assert!(js.contains(expected), "missing `{expected}` in:\n{js}");
+    }
+    let plain = Generate(&sources, &Options::default());
+    assert!(plain.contains("fn src(&self) -> R::IDLResult<R::DOMString>;"), "{plain}");
+}
