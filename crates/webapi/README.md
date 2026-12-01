@@ -351,8 +351,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   These names left the realm global host's `GlobalNames`. Still on the
   realm global host or the Window bootstrap: window / self / document /
   location / navigator / screen / performance / history / navigation,
-  reportError / structuredClone, scroll / scrollTo / scrollBy,
-  and getComputedStyle. MediaQueryList (routed):
+  reportError / structuredClone and getComputedStyle (scroll / scrollTo /
+  scrollBy and getSelection are routed in group 4). MediaQueryList (routed):
   `idl/media_query_list.idl` (`media_query_list`): MediaQueryList is a
   native EventTarget of the Window's wrapper store (the facade's
   `AbortBindings` implements `MediaQueryListStore`), media / matches are
@@ -438,8 +438,9 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   getTargetRanges cannot cross as interface values), MouseEvent.fromElement
   / toElement (script getters after the marker), document.createEvent and
   the window_webidl.js Event subclasses (MessageEvent constructs through
-  the generated Event constructor with `super()`; FormDataEvent /
-  NavigateEvent create their own native events).
+  the generated Event constructor with `super()`; NavigateEvent creates
+  its own native event; FormDataEvent is generated in the fetch area,
+  group 4).
 - `webapi_fetch` (wave R2): Blink core/fetch, core/xmlhttprequest,
   core/dom/abort_{controller,signal}, the Navigation API and History
   bindings (core/navigation_api, core/frame/history) and Trusted Types.
@@ -728,9 +729,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `WindowGlobalBinding` (`base64`, universal_global_scope.cc); the
   Window's Crypto is the Window-owned CRYPTO object (the realm global
   host's same-object `crypto` attribute) of the generated Crypto, whose
-  randomUUID is native (`crypto`); getRandomValues stays window_webidl.js
-  script on Crypto.prototype (the in-place view fill), with crypto.cc's
-  TypeMismatchError / QuotaExceededError checks. The bootstrap btoa /
+  randomUUID is native (`crypto`); getRandomValues is native since group
+  4 (below). The bootstrap btoa /
   atob and the plain `crypto` object are gone. ProgressEvent,
   MediaQueryListEvent, PageTransitionEvent and HashChangeEvent are routed:
   their generated interface objects construct through the events area,
@@ -742,9 +742,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   window_webidl.js HashChangeEvent class and the `__navigationHashChange*`
   arms are gone). TextEncoder / TextDecoder are routed: wrappers of the
   document store dispatched by `AbortBindings::DispatchGenerated` through
-  `encoding::DispatchEncoding` (no script invocation); encodeInto stays a
-  window_webidl.js method over the native encode (it writes into the
-  caller's view). The generator now returns a typed-array result as the
+  `encoding::DispatchEncoding`; encodeInto is native since group 4
+  (below). The generator now returns a typed-array result as the
   declared view over the returned buffer (`emit_js`: `new Uint8Array(...)`
   for TextEncoder.encode). Behaviour changes (Blink-correct): every
   WHATWG encoding label and the utf-16 / legacy decoders, fatal and
@@ -790,8 +789,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   wrapper store, routes the generated getters / setters / operations /
   constructors, Document.createTreeWalker / createNodeIterator /
   implementation ([SameObject] per Document) and getSelection (the
-  document's one Selection; window.idl's getSelection stays a
-  window_webidl.js function over the `__selectionObject` host member),
+  document's one Selection; window.idl's getSelection is a host member
+  of the generated Window since group 4),
   runs TreeWalker / NodeIterator operations as a continuation whose
   `NodeFilterHost` calls the filter in the current script invocation,
   binds the MutationObserver delivery host (record wrappers, exception
@@ -848,11 +847,11 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     their entries over the value roots, behind an `ObserverHost` the
     facade implements; the DOMRectReadOnly attributes are host members)
     and `dom_exception` (kDOMExceptionEntryTable, legacy codes,
-    DOMException::Create; dom_exception.idl is deliberately unbound).
+    DOMException::Create).
     Routed (group 2a): the facade's native DOMException record takes its
     legacy code from `dom_exception::FindLegacyErrorCode` (its own code
-    table is gone); the window_webidl.js DOMException class stays (its
-    prototype's [[Prototype]] must be %Error.prototype%).
+    table is gone). The interface itself is generated since group 4
+    (below).
   - Storage (routed, group 2b): Window.localStorage / sessionStorage are
     host members of the generated Window (window_local_storage.idl,
     window_session_storage.idl). The facade keeps both `storage` areas in
@@ -954,6 +953,47 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     (resource entries are plain PerformanceEntry wrappers),
     PerformanceNavigationTiming / paint entries, the secondary resource
     buffer and `resourcetimingbufferfull`.
+  - Group 4 (routed): the window_webidl.js DOMException, Crypto.
+    getRandomValues, TextEncoder.encodeInto, CSS, FormDataEvent,
+    getSelection and Window scroll blocks are gone. Generator
+    (`webidl_codegen`): a `namespace` lowers to an interface whose
+    operations are static (`emit_js` installs a namespace object through
+    `idlNamespace`; its operations cross as `__idlStatic`); a member with
+    the Rechrom adaptation [ViewReference] passes its buffer views as the
+    views themselves (`idlBufferView` -> `R::IDLBufferView`), which the
+    implementation reads and fills through the runtime's new
+    `TypedArrayInfo` / `WriteTypedArray`; a promise-returning operation
+    turns its exceptions into a rejected promise (Web IDL 3.7.7,
+    `idlRejected`); DOMException.prototype inherits %Error.prototype%.
+    DOMException (webapi_dom dom_exception.idl, `DOMExceptionImpl` over
+    the facade's native record; the constructor captures the stack) is the
+    realm's interface object, so the DOM bootstrap's own throws construct
+    it. Crypto.getRandomValues (crypto.cc:50-74) and TextEncoder.encodeInto
+    (text_encoder.cc:90-103) are [ViewReference] operations filling the
+    caller's view natively. CSS (webapi_css css.idl, `css_namespace`):
+    supports(property, value) parses into an empty declaration
+    (`style::CSSSupportsPropertyValue`), supports(conditionText) runs
+    CSSSupportsParser over the wrapped condition
+    (`style::CSSSupportsCondition`), escape is SerializeIdentifier.
+    window.getSelection is a host member of the generated Window answered
+    by the realm global host with the document's (rooted) Selection
+    wrapper; Document.getSelection comes from a trimmed
+    document_or_shadow_root.idl. FormDataEvent (webapi_fetch
+    `form_data_event`) constructs interaction's FormDataEvent and traces
+    its FormData. Window scroll / scrollTo / scrollBy (ScrollToOptions,
+    ScrollResult) are `WindowGlobalBinding` members: LocalDOMWindow::
+    scrollTo / scrollBy through the DOM bindings' viewport scroll doors,
+    resolving a ScrollPromiseResolver promise on the Window's host task
+    source. The realm global's `__randomHex` / `__queueScrollCompletion`
+    and the facade's `__createDOMException`, `__domException*`,
+    `cssSupports`, `__selectionObject` and `__formDataEvent*` members are
+    gone. Behaviour changes (Blink-correct): CSS.supports uses the real
+    property and @supports parsers; promise-returning operations reject
+    instead of throwing; scrollTo(number) rejects (ScrollToOptions
+    conversion); document.getSelection exists. Not routed: Element scroll
+    / scrollTo / scrollBy stay dom_webidl.js script (they need an Element
+    ScrollToOptions path and promise over the element scroll door);
+    DOMException is not [Serializable] in structured clone yet.
   - Html area: `custom_element_registry` (DefineInternal over dom's
     definitions, the realm half behind `CustomElementScriptRegistry`).
 - The facade routes the canvas and WebGL generated bindings (routed in
@@ -1057,8 +1097,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   css_style_declaration, css_style_sheet (+ css_style_sheet_init),
   style_sheet, css_rule, css_rule_list and font_face_set .idl files
   (unnamed CSSStyleDeclaration specials and FontFaceSet's setlike
-  commented out; its EventHandler attributes are generated; css.idl waits for namespace
-  support in the generator). `bindings` maps a `CSSReceiver` (inline or
+  commented out; its EventHandler attributes are generated; css.idl's
+  CSS namespace is bound since group 4). `bindings` maps a `CSSReceiver` (inline or
   computed declaration, sheet, rule list, rule, FontFaceSet, the
   CSSStyleSheet constructor) to the generated dispatch, with the facade's
   `CSSWrappers` for returned CSSOM objects and the doors lent as
