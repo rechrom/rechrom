@@ -321,8 +321,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   generated interface objects are installed at the DOM bootstrap's
   `window` marker; the objects are ordinary platform objects
   (`UsesOrdinaryProperties`) whose prototypes `window_webidl.js` sets.
-  The facade's `WindowJavaScriptBindings::DispatchWindowObject`
-  recognises a generated getter, setter, operation or `__domHasInterface`
+  `window_calls::DispatchWindowObject` (called by the facade's Window
+  bindings with the Window state) recognises a generated getter, setter, operation or `__domHasInterface`
   brand check whose receiver is one of them; `PrepareInvocation` runs it
   and hands the navigation to the `LocationNavigator` door after the
   Window borrow is released.
@@ -340,11 +340,11 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   cancelAnimationFrame are installed on the global by the generated
   bootstrap and implemented by `bindings::WindowGlobalBinding` over the
   viewport, DOMTimer and ScriptedAnimationController
-  (`bindings::DispatchWindow`). The facade's
-  `WindowJavaScriptBindings::WindowGlobalCall` recognises their generated
+  (`bindings::DispatchWindow`). `window_calls::WindowGlobalCall`
+  recognises their generated
   getter (`__domAttributeGetter` with interface `Window`) and operation
-  calls (`__domInvoke` with the global as receiver) and runs them in
-  invoke(); the scroll offsets read the DOM bindings' viewport scroll door.
+  calls (`__domInvoke` with the global as receiver); the facade runs them
+  in invoke(); the scroll offsets read the DOM bindings' viewport scroll door.
   These names left the realm global host's `GlobalNames`. Still on the
   realm global host or the Window bootstrap: window / self / document /
   location / navigator / screen / performance / history / navigation,
@@ -399,10 +399,20 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   its two ports: `script_event::ScriptEventHost` (Window view, DataTransfer
   and InputDeviceCapabilities wrappers, dispatch-target resolver, Event
   wrapper ids, host graph) and `event_listeners::ListenerBindingGraph` (the
-  host graph's listener edges and AbortSignal algorithms). The facade keeps
-  the dispatch entry points (`DispatchEventListeners*`,
-  `PrepareSyntheticDispatch`, the binding-state members of `GetBoundEvent`),
-  the event-handler attribute glue and the listener-target table. The
+  host graph's listener edges and AbortSignal algorithms), plus
+  `realm_events::RealmEventHost` (below). Since the facade-routing pass,
+  `realm_events` holds the realm's Event wrapper state (`RealmEvents`:
+  wrapper table, script-dispatched Event in flight, event-state helper,
+  wrapper ids), FireEventListeners' script invocation
+  (`DispatchEventListeners`: binds the dispatched Event, runs each
+  listener the translated EventTarget selects through
+  `FireEventListenersWithInvoker` with every host borrow released),
+  dispatchEventForBindings (`PrepareGeneratedDispatch`,
+  `PrepareSyntheticDispatch`), a bound Event's dispatch-view reads
+  (`GetBoundEvent`) and its preventDefault / stop* (`CallBoundEvent`).
+  The facade keeps the public entry points (`DispatchEventListeners*`,
+  which enter the realm's namespace), the event-handler attribute glue
+  and the listener-target table. The
   DataTransfer / InputDeviceCapabilities wrappers and
   DataTransfer.setDragImage are `webapi_events::data_transfer` (phase T).
   Moved in B1 (`idl/`: Chromium's Event, CustomEvent, UIEvent, MouseEvent,
@@ -422,7 +432,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   `WindowWrapperStore::CreateGenericEventTarget`). The facade registers the area
   (`IDLArea::Events`) and routes `DispatchEventsMember` (most derived
   declaring events interface the receiver implements) ahead of the
-  hand-written members: host reads of a bound Event (then `GetBoundEvent`),
+  hand-written members: host reads of a bound Event (then `realm_events::GetBoundEvent`),
   `__domAttributeGetter` / `__domAttributeSet`, operations in `call` and
   constructors in `__idlConstruct`; the generated dispatchEvent (one
   argument) is prepared as `PrepareGeneratedDispatch` into the existing
@@ -430,7 +440,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   CustomEvent wrapper's prototype is CustomEvent's (`PrototypeFor`). UIEvent
   `view` accepts this realm's global (`ViewFromValue`). On the Window,
   `new EventTarget()` and brand checks of Window-namespace wrappers run in
-  the Window's own bindings (`IsWindowSupplementCall`). Still hand-written:
+  the Window's own bindings (`webapi_window::window_calls::IsWindowSupplementCall`). Still hand-written:
   InputEvent (its StaticRange is a script object, so `targetRanges` and
   getTargetRanges cannot cross as interface values), MouseEvent.fromElement
   / toElement (script getters after the marker), document.createEvent and
@@ -1444,7 +1454,7 @@ glue that phase B's generated bindings replace:
 - `window_bindings.rs`: `WindowJavaScriptBindings`, the realm global host
   (Window member dispatch, DOM fallback), the Window task turn and the
   runtime forwarding of structuredClone / queueMicrotask / reportError.
-- `dom_bindings.rs` and `dom_bindings/services.rs`: the host-object
+- `dom_bindings.rs` and `dom_bindings/doors.rs`: the host-object
   namespace host (`DOMJavaScriptBindings::get` / `set` / `call` /
   `PrepareInvocation`) that routes each string-keyed host call (`__dom*`,
   `__canvas*`, `__abort*`, `__navigation*`, `__trustedTypes*`,
@@ -1528,7 +1538,7 @@ What stays in the facade, and why:
   realm global host (`window_bindings.rs`) and of the host-object
   namespace host (`dom_bindings.rs`: `get` / `set` / `call` /
   `PrepareInvocation` and the generated registry), the Window task turn,
-  door injection (`services.rs`' `DOMBindingsHost`).
+  door injection (`dom_bindings/doors.rs`' `DOMBindingsHost`).
 - The store and its plumbing every area shares: `window_store.rs`
   (wrapper identities, trace publication, the AbortSignal context and its
   timeout task roots, the event and script invocations
@@ -1539,12 +1549,47 @@ What stays in the facade, and why:
   `webapi_dom` objects (`dom_objects.rs`, `geometry_wrappers.rs`,
   `range_selection.rs`, `token_lists.rs`; `webapi_dom` names no
   `interaction`).
-- Not moved yet (logic, candidates for the next pass): the realm's event
-  listener dispatch and synthetic dispatch (`services.rs`
-  `DispatchEventListenersWithCall`, `PrepareSyntheticDispatch`,
-  `GetBoundEvent`), the live collection members inside `get` / `call`,
-  the Window global's scroll closures, and the facade's unit tests
-  (about 2k lines of `src`).
+- Facade-routing pass (behaviour-neutral; the facade `src` went from
+  14.90k to 14.13k lines, tests included): `dom_bindings/services.rs` is
+  gone. The realm's Event dispatch is `webapi_events::realm_events` over
+  the facade's `RealmEventHost` (listener invocation, dispatchEvent for
+  bindings, a bound Event's dispatch view and methods); the doors moved to
+  `dom_bindings/doors.rs` (door injection only); Document.createEvent,
+  document.domain, the animation sample and getClientRects stay host
+  members in `dom_bindings.rs`' `CallDOMService`, and the dead
+  `__fontStatus`, `__eventAttribute`, `computedStyle` and
+  `__domTokenListSandbox` members and the string-keyed `metric` /
+  `scrollOffset` members are gone (`attributes.rs` calls the Layout
+  doors directly). The Window global's call recognisers (generated
+  Window members, Window-owned platform objects, supplement routing,
+  Navigator.gpu, Crypto.getRandomValues) are
+  `webapi_window::window_calls`. innerText's setter and
+  HTMLOptionsCollection's mutators are
+  `webapi_html::text_and_options_members`. The scoped mutation and
+  [CEReactions] scope of a mutating host call is the facade's
+  `dom_bindings/mutation_scope.rs` (cross-cutting plumbing, one focus).
+- Still hand-written (why the three-file deletion is not done): the
+  member-name router itself (`DOMJavaScriptBindings::get` / `set` /
+  `call` / `PrepareInvocation`, `WindowJavaScriptBindings::invoke` /
+  `PrepareInvocation`), whose remaining arms are mostly "host" members
+  of the generated interfaces that cross areas (getContext -> WebGL
+  contexts, querySelectorAll -> static NodeList, style -> CSS wrappers,
+  pointer capture over Interaction, SVG getTotalLength over `paint_skia`,
+  which no area may name, the Window store's members). Routing them
+  through generated dispatch needs, per member, a `native` binding whose
+  `<Name>Impl` reaches the other area through a store trait the facade
+  implements, and webidl_codegen support for the patterns the router
+  still emulates: a [CEReactions] / scoped-mutation wrapper around the
+  generated call (today `mutation_scope.rs`' member list), live
+  collections' indexed / named properties and iterators (the
+  `collections` / `iterators` / `records` tables of the original host
+  protocol), and the bootstrap's registration members (`__domWrap`,
+  `__domInstall`, `__domInvoke`). Also left: the live collection
+  members inside `get` / `call`, the Window global's scroll closures
+  (they reach the DOM bindings' viewport scroll doors through
+  `viewportScrollOffset` / `viewportScroll` because the Window holds
+  the current Document's bindings as `dyn JavaScriptHostBindings`), and
+  the facade's unit tests (about 2.4k lines of `src`).
 
 ## Phase B plan (behaviour -> Blink, per area)
 
