@@ -955,7 +955,7 @@ impl DOMJavaScriptBindings {
                     name: member.into(),
                 }));
             }
-            if matches!(member, "__domInvoke" | "__domInstall" | "__domWrap") {
+            if member == "__domInvoke" {
                 return self.method(0, member);
             }
             if member == "document" {
@@ -1474,50 +1474,6 @@ impl DOMJavaScriptBindings {
                         .unwrap_or_else(|| Self::type_error("Illegal invocation")),
                     _ => Self::type_error("Illegal invocation"),
                 },
-                "__domInstall" => {
-                    if let [HostValue::String(name), HostValue::JavaScriptValue(value), ..] =
-                        arguments
-                    {
-                        self.prototypes.insert(name.clone(), value.clone());
-                        HostResult::default()
-                    } else {
-                        Self::type_error("prototype registration requires name and object")
-                    }
-                }
-                "__domWrap" => {
-                    if let [HostValue::String(name), HostValue::JavaScriptFunction(value), ..] =
-                        arguments
-                    {
-                        self.method_wrappers.insert(name.clone(), value.clone());
-                        if name == "__callEventHandler" {
-                            self.native_store.BindHandlerWrapper(value);
-                        }
-                        if name == "__jsonParse" || name == "__jsonStringify" {
-                            self.native_store.BindScriptJSON(name, value);
-                            if !Rc::ptr_eq(&self.native_store, &self.window_store) {
-                                self.window_store.BindScriptJSON(name, value);
-                            }
-                        }
-                        if name == "__fetchRequest" {
-                            self.window_store.BindFetchRequestConstructor(value);
-                        }
-                        if name == "__eventTargetAddListener"
-                            || name == "__eventTargetRemoveListener"
-                        {
-                            self.window_store
-                                .BindEventTargetListenerOperation(name, value);
-                        }
-                        if name == "__deliverMutationObserver" {
-                            self.native_mutation_observers.BindScriptDelivery(value);
-                        }
-                        if name == "__eventState" {
-                            *self.services.event_state.borrow_mut() = Some(value.clone());
-                        }
-                        HostResult::default()
-                    } else {
-                        Self::type_error("method registration requires name and function")
-                    }
-                }
                 "__domInvoke" => {
                     if let [HostValue::Object(object), HostValue::String(name), rest @ ..] =
                         arguments
@@ -2251,6 +2207,40 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             }));
         }
         self.PrepareScopedMutation(call, member)
+    }
+    /// The generated bootstrap's `install(name, prototype)`
+    /// (javascript's `__idlInstall`): the realm's interface prototype
+    /// objects by interface name, which `PrototypeFor` answers.
+    fn InstallInterfacePrototype(&mut self, name: &str, prototype: JavaScriptValue) {
+        self.prototypes.insert(name.to_owned(), prototype);
+    }
+    /// The generated bootstrap's `wrap(name, function)` (javascript's
+    /// `__idlRegister`): the realm-original functions the host and its
+    /// areas call where Blink calls the C++ method directly.
+    fn RegisterBindingFunction(&mut self, name: &str, value: JavaScriptFunction) {
+        if name == "__callEventHandler" {
+            self.native_store.BindHandlerWrapper(&value);
+        }
+        if name == "__jsonParse" || name == "__jsonStringify" {
+            self.native_store.BindScriptJSON(name, &value);
+            if !Rc::ptr_eq(&self.native_store, &self.window_store) {
+                self.window_store.BindScriptJSON(name, &value);
+            }
+        }
+        if name == "__fetchRequest" {
+            self.window_store.BindFetchRequestConstructor(&value);
+        }
+        if name == "__eventTargetAddListener" || name == "__eventTargetRemoveListener" {
+            self.window_store
+                .BindEventTargetListenerOperation(name, &value);
+        }
+        if name == "__deliverMutationObserver" {
+            self.native_mutation_observers.BindScriptDelivery(&value);
+        }
+        if name == "__eventState" {
+            *self.services.event_state.borrow_mut() = Some(value.clone());
+        }
+        self.method_wrappers.insert(name.to_owned(), value);
     }
     // cpp: webapi/dom_bindings.cc:243-264
     fn GlobalNames(&self) -> Vec<String> {

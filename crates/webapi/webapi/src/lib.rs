@@ -70,11 +70,25 @@ mod tests {
         fn GlobalNames(&self) -> Vec<String> {
             vec![
                 "__domInvoke".into(),
-                "__domInstall".into(),
-                "__domWrap".into(),
                 "performance".into(),
                 "location".into(),
             ]
+        }
+
+        // The runtime's `__idlInstall` / `__idlRegister`.
+        fn InstallInterfacePrototype(
+            &mut self,
+            _name: &str,
+            _prototype: javascript::javascript_runtime::JavaScriptValue,
+        ) {
+            self.installed.set(self.installed.get() + 1);
+        }
+        fn RegisterBindingFunction(
+            &mut self,
+            _name: &str,
+            _function: javascript::javascript_runtime::JavaScriptFunction,
+        ) {
+            self.wrapped.set(self.wrapped.get() + 1);
         }
 
         fn Invoke(&mut self, call: &HostCall<'_>) -> HostResult {
@@ -116,8 +130,6 @@ mod tests {
             }
             if call.operation == HostOperation::kCall {
                 match call.member {
-                    "__domInstall" => self.installed.set(self.installed.get() + 1),
-                    "__domWrap" => self.wrapped.set(self.wrapped.get() + 1),
                     "__domInvoke" => panic!("bootstrap must not invoke a DOM method"),
                     _ => {
                         return HostResult {

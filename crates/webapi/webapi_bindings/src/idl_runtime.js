@@ -5,7 +5,10 @@
 // the ECMAScript-to-IDL conversions the generated members call. At the top
 // of the DOM bootstrap's scope, before every generated installation
 // (`ComposeDOMBootstrap`), which ends with `idlCompleteBootstrap`.
-const invoke = __domInvoke, install = __domInstall, wrap = __domWrap;
+// `install` / `wrap` are the realm runtime's native registration functions
+// (javascript's InstallInterfacePrototype / RegisterBindingFunction on the
+// global host); `invoke` is the host-call entry of the generated members.
+const invoke = __domInvoke, install = __idlInstall, wrap = __idlRegister;
 wrap('__callEventHandler',function(callback,event){if(callback.call(this,event)===false)event.preventDefault();});
 // v8::JSON::Parse / Stringify: the realm's intrinsic JSON functions,
 // captured before author script can replace them (Body.json,
