@@ -6,8 +6,7 @@
 //! [Reflect] attributes are the generated defaults; the limited-to-known-
 //! values reflections (the IDL files' dropped ReflectOnly lists) and the
 //! non-reflected members are here. The iframe's browsing context and
-//! sandbox token list and the template's content are host members of the
-//! facade.
+//! sandbox token list are host members of the facade.
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::persistent_document::DOMNodeType;
@@ -147,6 +146,16 @@ impl HTMLIFrameElementImpl for HTMLElementBinding<'_> {
 }
 
 impl HTMLTemplateElementImpl for HTMLElementBinding<'_> {
+    // html_template_element.cc HTMLTemplateElement::content: the template
+    // contents DocumentFragment (TemplateContentDocumentFragment), which
+    // the DOM creates with the element.
+    fn content(&self) -> IDLResult<HostObjectRef> {
+        let contents = self
+            .document
+            .TemplateContents(self.index)
+            .expect("template has no contents");
+        Ok(self.NodeReference(contents))
+    }
     // [Reflect, ReflectOnly=("open","closed")] shadowRootMode (missing and
     // invalid values read as "").
     fn shadowRootMode(&self) -> IDLResult<DOMString> {
