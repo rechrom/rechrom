@@ -121,8 +121,11 @@ fn main() {
         },
         Binding {
             interface: "HTMLSelectElement",
-            native: select.leak(),
-            host: &["options", "validity", "labels"],
+            // `options`: the element's cached HTMLOptionsCollection, a
+            // deferred `HTMLOperation::LiveCollection` (the facade's live
+            // collection table).
+            native: [select, vec!["options"]].concat().leak(),
+            host: &["validity", "labels"],
         },
         // HTMLSelectElement.options' collection (the facade's live
         // collection table): the length setter, add and remove run

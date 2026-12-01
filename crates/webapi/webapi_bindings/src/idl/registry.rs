@@ -146,6 +146,33 @@ impl IDLRegistry {
         None
     }
 
+    /// The operation along `name`'s registered inheritance chain that
+    /// carries the special keyword `special`: the member the interface's
+    /// indexed / named property interceptor calls (Blink bind_gen
+    /// interface.py installs the V8 indexed / named property handler
+    /// configuration from that operation, e.g. HTMLCollection's
+    /// IndexedPropertyGetterCallback -> item()).
+    pub fn SpecialOperation(&self, name: &str, special: IDLSpecial) -> Option<&'static str> {
+        let mut current = self.Interface(name);
+        while let Some(entry) = current {
+            if let Some(member) =
+                entry.members.iter().find(|member| member.special == Some(special))
+            {
+                return Some(member.name);
+            }
+            current = entry.inherits.and_then(|parent| self.Interface(parent));
+        }
+        None
+    }
+
+    /// Whether `member` of `name` (along its registered inheritance chain)
+    /// is [CEReactions]: its generated callback runs inside a
+    /// CEReactionsScope (custom_element_reaction_stack.cc).
+    pub fn CEReactions(&self, name: &str, member: &str) -> bool {
+        self.FindMember(name, member)
+            .is_some_and(|(_, entry)| entry.ce_reactions)
+    }
+
     /// True when `name` is `ancestor` or inherits from it through
     /// registered interfaces.
     pub fn Inherits(&self, name: &str, ancestor: &str) -> bool {

@@ -60,6 +60,92 @@ pub trait NodeBindingHost {
         collection: ElementsCollectionKind,
         query: HostValue,
     ) -> HostResult;
+    /// Node::childNodes, ParentNode::children and the Document's
+    /// HTMLCollection attributes (node.cc ChildNodes, container_node.cc
+    /// Children, document.cc images / embeds / links / forms / scripts /
+    /// anchors): the root's one cached live collection ([SameObject];
+    /// NodeListsNodeData's ChildNodeList / HTMLCollection, held by the
+    /// facade's collection table). The default is the host without one.
+    fn LiveCollection(&self, root: u64, collection: LiveCollectionKind) -> HostResult {
+        let _ = (root, collection);
+        webapi_bindings::host_result::type_error("Illegal invocation")
+    }
+    /// DocumentOrShadowRoot::activeElement (tree_scope.cc
+    /// TreeScope::AdjustedFocusedElement over the frame's
+    /// FocusController): the focused element's wrapper, `None` when no
+    /// element is focused (the binding then answers the body).
+    fn ActiveElement(&self, document: &Document) -> Option<u64> {
+        let _ = document;
+        None
+    }
+    /// Document::currentScriptForBinding (document.cc): the script element
+    /// the Window's script runner is executing, `None` outside one.
+    fn CurrentScript(&self) -> Option<u64> {
+        None
+    }
+    /// Element::classList (element.cc: the element's [SameObject]
+    /// DOMTokenList over `class`, in its rare data; the wrapper lives in the
+    /// Window's store).
+    fn ClassList(&self, element: u64) -> HostResult {
+        let _ = element;
+        webapi_bindings::host_result::type_error("Illegal invocation")
+    }
+    /// Document::implementation (document.cc: the [SameObject]
+    /// DOMImplementation, a wrapper of the Window's store).
+    fn Implementation(&self, document: u64) -> HostResult {
+        let _ = document;
+        webapi_bindings::host_result::type_error("Illegal invocation")
+    }
+    /// DocumentOrShadowRoot::getSelection (tree_scope.cc
+    /// TreeScope::GetSelection): the document's DOMSelection wrapper.
+    fn Selection(&self) -> HostResult {
+        webapi_bindings::host_result::type_error("Illegal invocation")
+    }
+}
+
+/// The live collection a Node / ParentNode / Document attribute returns
+/// (collection_type.h CollectionType: kNodeChildren, kDocImages,
+/// kDocEmbeds, kDocLinks, kDocForms, kDocScripts, kDocAnchors and the
+/// ChildNodeList).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LiveCollectionKind {
+    ChildNodes,
+    Children,
+    Images,
+    Embeds,
+    Links,
+    Forms,
+    Scripts,
+    Anchors,
+}
+
+/// A node member whose work runs with the document borrow released and
+/// the facade's mutable host: it creates a live object in the Window's
+/// store, runs the parser, creates an Event or reads the Page's geometry.
+/// `bindings::Dispatch` returns it as `NodeOperation::Deferred`.
+pub enum NodeRequest {
+    /// Document::createEvent (document.cc -> EventFactory, the events
+    /// area's): the event interface's uninitialized Event.
+    CreateEvent { event_type: String },
+    /// Element::getClientRects / getBoundingClientRect (element.cc): the
+    /// Page's geometry door after the lifecycle update, as the geometry
+    /// area's DOMRectList / DOMRect wrapper.
+    ClientRects { bounding: bool },
+    /// Document::createRange (document.cc): a new live Range at the
+    /// document's start.
+    CreateRange,
+    /// Document::createTreeWalker / createNodeIterator (document.cc ->
+    /// TreeWalker::Create / NodeIterator::Create).
+    CreateTraversal {
+        tree_walker: bool,
+        root: HostObjectRef,
+        what_to_show: u32,
+        filter: Option<javascript::javascript_runtime::JavaScriptFunction>,
+    },
+    /// Document::write / writeln (document.cc Document::write(isolate,
+    /// text) -> Document::write(String)): the texts, in
+    /// order, for the parser's insertion point.
+    Write { text: Vec<HostValue>, newline: bool },
 }
 
 /// The selector query a ParentNode / Element member runs.
@@ -127,6 +213,9 @@ pub struct NodeBinding<'a> {
     /// hasPointerCapture's request, which the facade runs through the
     /// Page's pointer capture door once the document borrow is released.
     pub(crate) pointer_capture: Option<(crate::doors::PointerCaptureOperation, i32)>,
+    /// A Document member's request the facade runs once the document
+    /// borrow is released (`NodeRequest`).
+    pub(crate) node_request: Option<NodeRequest>,
     /// The mutation a setter or method asked for.
     pub(crate) mutation: Option<DOMMutation>,
     /// The mutation's DOM-engine exception becomes a thrown exception
@@ -169,6 +258,7 @@ impl<'a> NodeBinding<'a> {
             receiver,
             host,
             pointer_capture: None,
+            node_request: None,
             mutation: None,
             catch_dom_exception: false,
         }
@@ -583,6 +673,10 @@ impl FromValue for HostObjectRef {
 // ---------------------------------------------------------------- Node
 
 impl NodeImpl for NodeBinding<'_> {
+    // Node::childNodes (node.cc): the node's cached ChildNodeList.
+    fn childNodes(&self) -> IDLResult<HostObjectRef> {
+        self.LiveCollection(LiveCollectionKind::ChildNodes)
+    }
     // node.h getNodeType().
     fn getNodeType(&self) -> IDLResult<u16> {
         let node = self.Node();
@@ -910,11 +1004,25 @@ macro_rules! elements_collections {
     };
 }
 
+/// ParentNode::children (container_node.cc ContainerNode::Children): the
+/// root's cached HTMLCollection of element children.
+macro_rules! parent_node_children {
+    () => {
+        fn children(&self) -> IDLResult<HostObjectRef> {
+            self.LiveCollection(LiveCollectionKind::Children)
+        }
+    };
+}
+
 impl NodeBinding<'_> {
     fn Collection(&self, kind: ElementsCollectionKind, query: DOMString) -> IDLResult<HostObjectRef> {
         let result =
             self.host.ElementsCollection(self.receiver, kind, IntoIDLValue::IntoIDLValue(query));
         HostObjectRef::FromValue(FromHostResult(result)?)
+    }
+    /// The receiver's cached live collection of `kind`, through the port.
+    fn LiveCollection(&self, kind: LiveCollectionKind) -> IDLResult<HostObjectRef> {
+        HostObjectRef::FromValue(FromHostResult(self.host.LiveCollection(self.receiver, kind))?)
     }
 }
 
@@ -947,6 +1055,22 @@ macro_rules! child_node_insertion {
 impl ElementImpl for NodeBinding<'_> {
     parent_node_insertion!();
     child_node_insertion!();
+    parent_node_children!();
+    // Element::classList (element.cc): the element's [SameObject]
+    // DOMTokenList over `class`, a wrapper of the Window's store.
+    fn classList(&self) -> IDLResult<HostObjectRef> {
+        HostObjectRef::FromValue(FromHostResult(self.host.ClassList(self.receiver))?)
+    }
+    // Element::getClientRects / getBoundingClientRect (element.cc): the
+    // facade reads the Page's geometry door with the borrow released.
+    fn getClientRects(&mut self) -> IDLResult<HostObjectRef> {
+        self.node_request = Some(NodeRequest::ClientRects { bounding: false });
+        Ok(HostObjectRef { id: 0 })
+    }
+    fn GetBoundingClientRectForBinding(&mut self) -> IDLResult<HostObjectRef> {
+        self.node_request = Some(NodeRequest::ClientRects { bounding: true });
+        Ok(HostObjectRef { id: 0 })
+    }
     parent_node_queries!();
     elements_collections!();
     // Element::matches / closest (element.cc over SelectorQuery).
@@ -1369,6 +1493,7 @@ impl ProcessingInstructionImpl for NodeBinding<'_> {
 impl DocumentFragmentImpl for NodeBinding<'_> {
     parent_node_insertion!();
     parent_node_queries!();
+    parent_node_children!();
     fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
         Ok(self.Allocate(DOMMutationType::kCreateFragment, None))
     }
@@ -1428,6 +1553,115 @@ impl DocumentImpl for NodeBinding<'_> {
     // FocusController state, read through the facade's port.
     fn hasFocus(&mut self) -> IDLResult<bool> {
         Ok(self.host.DocumentHasFocus(self.document))
+    }
+    parent_node_children!();
+    // The Document's [SameObject] HTMLCollection attributes (document.cc
+    // Document::images / embeds / links / forms / scripts / anchors;
+    // plugins is [ImplementedAs=embeds]).
+    fn images(&self) -> IDLResult<HostObjectRef> {
+        self.LiveCollection(LiveCollectionKind::Images)
+    }
+    fn embeds(&self) -> IDLResult<HostObjectRef> {
+        self.LiveCollection(LiveCollectionKind::Embeds)
+    }
+    fn links(&self) -> IDLResult<HostObjectRef> {
+        self.LiveCollection(LiveCollectionKind::Links)
+    }
+    fn forms(&self) -> IDLResult<HostObjectRef> {
+        self.LiveCollection(LiveCollectionKind::Forms)
+    }
+    fn scripts(&self) -> IDLResult<HostObjectRef> {
+        self.LiveCollection(LiveCollectionKind::Scripts)
+    }
+    fn anchors(&self) -> IDLResult<HostObjectRef> {
+        self.LiveCollection(LiveCollectionKind::Anchors)
+    }
+    // DocumentOrShadowRoot::activeElement: the focused element, else the
+    // body (tree_scope.cc AdjustedFocusedElement; document.cc
+    // ActiveElement falls back to body()).
+    fn activeElement(&self) -> IDLResult<Option<HostObjectRef>> {
+        match self.host.ActiveElement(self.document) {
+            Some(id) => Ok(Some(HostObjectRef { id })),
+            None => DocumentImpl::body(self),
+        }
+    }
+    // Document::currentScriptForBinding (document.cc): the executing
+    // script element, null outside one.
+    fn currentScriptForBinding(&self) -> IDLResult<HostValue> {
+        Ok(match self.host.CurrentScript() {
+            Some(id) => HostValue::Object(HostObjectRef { id }),
+            None => HostValue::Null(javascript::javascript_runtime::JavaScriptNull),
+        })
+    }
+    // Document::implementation (document.cc): the [SameObject]
+    // DOMImplementation.
+    fn implementation(&self) -> IDLResult<HostObjectRef> {
+        HostObjectRef::FromValue(FromHostResult(self.host.Implementation(self.receiver))?)
+    }
+    // DocumentOrShadowRoot::getSelection (tree_scope.cc GetSelection).
+    fn getSelection(&mut self) -> IDLResult<Option<HostObjectRef>> {
+        OptionalObject(self.host.Selection())
+    }
+    // Document::createRange (document.cc): Range::Create(*this), made by
+    // the facade with the document borrow released.
+    fn createRange(&mut self) -> IDLResult<HostObjectRef> {
+        self.node_request = Some(NodeRequest::CreateRange);
+        Ok(HostObjectRef { id: 0 })
+    }
+    // Document::createTreeWalker / createNodeIterator (document.cc ->
+    // TreeWalker::Create / NodeIterator::Create).
+    fn createNodeIterator(
+        &mut self,
+        root: HostObjectRef,
+        whatToShow: u32,
+        filter: Option<javascript::javascript_runtime::JavaScriptFunction>,
+    ) -> IDLResult<HostObjectRef> {
+        self.node_request = Some(NodeRequest::CreateTraversal {
+            tree_walker: false,
+            root,
+            what_to_show: whatToShow,
+            filter,
+        });
+        Ok(HostObjectRef { id: 0 })
+    }
+    fn createTreeWalker(
+        &mut self,
+        root: HostObjectRef,
+        whatToShow: u32,
+        filter: Option<javascript::javascript_runtime::JavaScriptFunction>,
+    ) -> IDLResult<HostObjectRef> {
+        self.node_request = Some(NodeRequest::CreateTraversal {
+            tree_walker: true,
+            root,
+            what_to_show: whatToShow,
+            filter,
+        });
+        Ok(HostObjectRef { id: 0 })
+    }
+    // Document::write / writeln (document.cc, [CallWith=Isolate]
+    // DOMString... text): the facade runs the parser's insertion with the
+    // document borrow released.
+    fn write(&mut self, text: Vec<DOMString>) -> IDLResult<()> {
+        self.node_request = Some(NodeRequest::Write {
+            text: text.into_iter().map(IntoIDLValue::IntoIDLValue).collect(),
+            newline: false,
+        });
+        Ok(())
+    }
+    // Document::createEvent (document.cc): EventFactory in the events
+    // area, run by the facade.
+    fn createEvent(&mut self, eventType: DOMString) -> IDLResult<HostObjectRef> {
+        self.node_request = Some(NodeRequest::CreateEvent {
+            event_type: eventType.ToText(),
+        });
+        Ok(HostObjectRef { id: 0 })
+    }
+    fn writeln(&mut self, text: Vec<DOMString>) -> IDLResult<()> {
+        self.node_request = Some(NodeRequest::Write {
+            text: text.into_iter().map(IntoIDLValue::IntoIDLValue).collect(),
+            newline: true,
+        });
+        Ok(())
     }
     fn readyState(&self) -> IDLResult<DocumentReadyState> {
         Ok(match self.document.ReadyState().Name() {
