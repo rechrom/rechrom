@@ -28,7 +28,18 @@ impl DOMJavaScriptBindings {
             } else {
                 call.arguments
             };
-            matches!(arguments.get(3), Some(HostValue::Boolean(true)))
+            // The selected setter's [CEReactions] from the realm's
+            // registry (the generated IDLMemberEntry); the generated
+            // setter's own flag for a member the registry does not hold
+            // (an unmerged mixin's).
+            match (arguments.first(), arguments.get(1)) {
+                (Some(HostValue::String(interface)), Some(HostValue::String(attribute)))
+                    if GeneratedInterfaces().FindMember(interface, attribute).is_some() =>
+                {
+                    GeneratedInterfaces().CEReactions(interface, attribute)
+                }
+                _ => matches!(arguments.get(3), Some(HostValue::Boolean(true))),
+            }
         };
         let reactions = (custom_elements_active && has_reaction_scope)
             .then(|| self.CustomElementReactionInvoker());
