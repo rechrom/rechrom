@@ -1181,6 +1181,112 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     still cancel it); HTMLOptionsCollection's length setter, add, remove,
     selectedIndex and indexed setter, labels, click(), innerText,
     tabIndex, dataset and the LinkStyle `sheet` are not generated.
+  - Group 7b (routed): the remaining HTML element interfaces, tabIndex,
+    autocomplete, labels, LinkStyle `sheet`, ElementInternals /
+    CustomStateSet, CSSStyleRule, the inline `style` slot and
+    getComputedStyle, MouseEvent fromElement / toElement, the Window's
+    history / navigation getters and the Window-owned objects' prototypes
+    are generated; the Web IDL runtime moved to `idl_runtime.js`.
+    Generator (`webidl_codegen`): the Rechrom adaptation [CrossAreaUnion]
+    on a union type tells its other areas' interface members apart by their
+    runtime brand (`hasInterface`) and passes them through (ElementInternals'
+    ControlValue: File / FormData); a callback interface with constants
+    gets a legacy callback interface object (Web IDL 3.10: NodeFilter, a
+    non-constructible function with the constants); HTMLConstructor local
+    names for the new interfaces. A [RaisesException] attribute getter's
+    DOMException is now thrown (the facade's AttributeGetter turns the
+    `{exceptionName, message}` record into the realm's DOMException).
+    Html area (`webapi_html`): `idl/` gains html_area_element,
+    html_base_element, html_body_element, html_br_element,
+    html_data_element, html_data_list_element, html_dlist_element,
+    html_embed_element, html_field_set_element, html_font_element,
+    html_head_element, html_hr_element, html_html_element,
+    html_legend_element, html_map_element, html_menu_element,
+    html_meter_element, html_mod_element, html_object_element,
+    html_olist_element, html_opt_group_element, html_output_element,
+    html_paragraph_element, html_param_element, html_picture_element,
+    html_progress_element, html_quote_element, html_source_element,
+    html_span_element, the table element interfaces, html_time_element,
+    html_title_element, html_track_element, html_ulist_element,
+    element_internals, custom_state_set, validity_state_flags and
+    element_css_inline_style (headers name the adaptations); the facade's
+    `PrototypeFor` maps every tag html_tag_names.json5 gives one of these
+    interfaces. `other_elements` implements the non-[Reflect] members
+    (fieldset / object / output constraint validation and form owner,
+    legend.form, base.href over the document's fallback base URL,
+    source.type, ol.start, title.text, track.kind / readyState, col.span,
+    td.colSpan / rowSpan / scope, meter's and progress's clamped doubles
+    with ParseHTMLFloatingPointNumber / SerializeForNumberType, output's
+    value and defaultValue); HTMLAreaElement shares the anchor's URL
+    decomposition (`anchor_element::hyperlink_element_utils!`).
+    HTMLElement.tabIndex is Element::tabIndex with the spec's default
+    (`html_element`), input / select / textarea `autocomplete` is
+    HTMLFormControlElementWithState::IDLExposedAutofillValue
+    (`form_controls`). Host members the facade answers: the labelable
+    elements' `labels` (the live LabelsNodeList), HTMLStyleElement /
+    HTMLLinkElement `sheet` (the owner's sheet in Document::StyleSheets),
+    fieldset / object / output `validity`, HTMLElement.attachInternals and
+    `style`. ElementInternals and CustomStateSet (`element_internals`)
+    are wrappers of the Window's store (`ElementInternalsObjects`, one per
+    target element); setFormValue / form / setValidity are native over the
+    DOM owner's ElementInternals data, validity / labels / states /
+    shadowRoot / willValidate / validationMessage / checkValidity /
+    reportValidity are facade host members over the target element (the
+    form-associated NotSupportedError first). CustomStateSet's setlike is
+    spelled out in the copied IDL (size / has / add / delete / clear and a
+    value iterable; the generator has no setlike yet). The `__internals*`,
+    `__validityState` and `__shadowRootForInternals` host members are gone.
+    Css area: css_style_rule.idl is bound (selectorText, readonly: the
+    projected rule's selector is not mutable from script yet); the facade's
+    `PrepareStyleDeclaration` creates an element's inline or computed
+    declaration's interceptor wrapper once (the runtime keeps it as the
+    id's wrapper, `CSSWrapperTable::MarkInterceptorCreated`) for the
+    generated `style` getter of HTMLElement / SVGElement / MathMLElement
+    ([PutForwards=cssText]) and Window.getComputedStyle (a host member of
+    the generated Window); `__cssStyleDeclarationCreate` /
+    `__cssComputedStyleCreate` are gone. Events area: MouseEvent
+    fromElement / toElement are native (mouse_event.cc; the copied IDL
+    makes them nullable). Dom area: ProcessingInstruction.sheet (null),
+    Document activeElement / fullscreenElement / fullscreenEnabled /
+    fullscreen are generated (host members over the existing getters).
+    Window area: `history` and `navigation` are host members of the
+    generated Window answered by the Window store's navigation entry
+    points; the realm global host's `PrototypeFor` gives Location,
+    Navigator, Screen, PluginArray, MimeTypeArray and Crypto their
+    generated prototypes (`InterfacePrototypeSource`), so the bootstrap's
+    setPrototypeOf calls are gone (Performance already had its prototype
+    from the store). `idl_runtime.js` holds the Web IDL runtime (host entry
+    points, brand checks, installers, conversions) spliced at the DOM
+    bootstrap's `/*@idl-runtime@*/` marker.
+    Behaviour changes (Blink-correct): every parser-created element with
+    its own Blink interface has it (`Object.prototype.toString`,
+    instanceof, the reflections: fieldset.name / disabled, object.data /
+    type / name, source.src / type, embed.src, area.href decomposition, ...;
+    the pre-7a generic name / type / src / href / ... reflections are
+    back on the interfaces that declare them), [URL] reflections complete,
+    tabIndex defaults (0 for focusable controls, -1 otherwise),
+    autocomplete is the IDL-exposed autofill value, `labels` exist, `style`
+    lives on HTMLElement / SVGElement / MathMLElement (not Element),
+    ElementInternals / CustomStateSet are branded platform objects with
+    Blink's NotSupportedError for non-form-associated targets,
+    CSSStyleRule is a generated interface with brand checks, MouseEvent
+    fromElement / toElement follow mouse_event.cc. Found, not fixed (pre-existing; the first reproduces on a Nov 28
+    binary): the hand-written DataTransferItemList / FileList wrappers
+    answer `length` / `add` through the host property path and throw "host
+    object no longer exists" (indexed reads work); a ValidityState wrapper
+    read again after its first wrapper object was dropped within one
+    expression (`i.validity.valid; String(i.validity)`) reports
+    Object.prototype. Limits: output's
+    value-mode flag is not kept (defaultValue reads the text content);
+    getComputedStyle returns one declaration per element (Blink's
+    [NewObject] creates one per call); CustomStateSet entries / keys yield
+    indices (a value iterable, not a setlike); HTMLUnknownElement,
+    HTMLFrameSetElement, HTMLFrameElement, HTMLMarqueeElement and
+    HTMLDirectoryElement are not generated (their tags keep HTMLElement);
+    click(), innerText / outerText, dataset (needs a named-property
+    deleter / enumerator in the runtime), HTMLOptionsCollection's mutators,
+    table / select collections (rows, cells, tBodies, areas, options of
+    datalist) are not generated.
   - Html area: `custom_element_registry` (DefineInternal over dom's
     definitions, the realm half behind `CustomElementScriptRegistry`).
 - The facade routes the canvas and WebGL generated bindings (routed in
@@ -1339,9 +1445,10 @@ glue that phase B's generated bindings replace:
   currentScript (phase T below moved the DataTransfer family, custom
   elements and ElementInternals).
 
-The interfaces themselves are still hand-written bootstrap script
-(`webapi_bindings/src/{dom,window,animation}_webidl.js`) calling those host
-entry points.
+Since group 7b the generated bindings' Web IDL runtime is
+`webapi_bindings/src/idl_runtime.js`; what is still hand-written bootstrap
+script (`dom_webidl.js`, `window_webidl.js`, `animation_webidl.js`) is
+listed under B2 below.
 
 ## Phase T: the facade keeps routing only
 
@@ -1439,6 +1546,32 @@ so a regression is attributable to one area.
 - **B2**: delete what remains of `dom_webidl.js` and give `webapi_webgpu`
   its NotSupported surface. The facade keeps `WebApiEngine`, the host-trait
   implementation, door injection and cross-area wiring.
+  Status after group 7b (B2 is not complete). Still hand-written script:
+  - `window_webidl.js`: CustomElementRegistry / `customElements`, the
+    reaction drain and the createElement / createElementNS upgrade hooks
+    (`custom_element_registry` is prepared; the realm half needs runtime
+    IsConstructor, @@iterator sequence conversion of observedAttributes /
+    disabledFeatures and construction with a native construction stack,
+    and a change to the `javascript` crate rebuilds every engine above
+    it), Performance.prototype.now (the realm global host's native number
+    operation, kept as the fast path) and Performance.timing (a
+    global-namespace object a store member cannot name).
+  - `dom_webidl.js`: the HTMLConstructor construction stack
+    (`constructHTMLElement`, `__domUpgradeCustomElement`, with the custom
+    elements), DataTransfer / DataTransferItemList / DataTransferItem /
+    FileList / InputDeviceCapabilities / InputEvent (`types` needs a
+    cached FrozenArray, InputEventInit.targetRanges StaticRange
+    boundaries, the store values need typed returns), the WebGL
+    getParameter / drawBuffers / `__snapshot` overrides, HTMLMediaElement
+    play / pause / paused (no media pipeline), Document.createEvent,
+    FontFaceSet ready / check / load and `document.fonts` (promises, face
+    matching), `trustedTypes` and execCommand, Range.
+    createContextualFragment, Element.attributes (no NamedNodeMap),
+    CSSStyleSheet.replace, adoptedStyleSheets, document.styleSheets (no
+    StyleSheetList), `dataset` (DOMStringMap needs a named-property
+    deleter / enumerator in the runtime) and the EventTarget / fullscreen
+    host wraps.
+  - `animation_webidl.js`: Animation / KeyframeEffect (not in B2's list).
 
 ## Rules
 
