@@ -221,43 +221,7 @@ impl DOMJavaScriptBindings {
                     |callback| Self::value(HostValue::JavaScriptFunction(callback)),
                 );
         }
-        // cpp: webapi/dom_bindings.cc:701-742
-        if let Some(state) = self.iterators.borrow_mut().get_mut(&receiver) {
-            if member == "@@iterator" {
-                return Self::value(HostValue::Object(HostObjectRef { id: receiver }));
-            }
-            if member == "next" {
-                let collections = self.collections.borrow();
-                let nodes = self.collection_nodes(&collections[&state.collection]);
-                // The iterator step is the DOM area's
-                // (`CollectionIterator::Next`); the result record is this
-                // realm's table.
-                let next = state.Next(&nodes);
-                let done = next.is_none();
-                let value = next.map_or_else(HostValue::default, |id| {
-                    HostValue::Object(HostObjectRef { id })
-                });
-                let id = self.allocate_collection_id();
-                self.StoreRecord(
-                    id,
-                    HashMap::from([
-                        ("done".into(), HostValue::Boolean(done)),
-                        ("value".into(), value),
-                    ]),
-                );
-                return Self::value(HostValue::Object(HostObjectRef { id }));
-            }
-            return Self::type_error("unknown iterator method");
-        }
         if let Some(collection) = self.collections.borrow().get(&receiver) {
-            if member == "@@iterator" {
-                let id = self.allocate_collection_id();
-                self.host_graph.Iterator(id, receiver);
-                self.iterators
-                    .borrow_mut()
-                    .insert(id, CollectionIterator::new(receiver));
-                return Self::value(HostValue::Object(HostObjectRef { id }));
-            }
             // NodeList / HTMLCollection item and namedItem: the generated
             // members over the collection's members (`collection_binding`).
             let nodes = self.collection_nodes(collection);

@@ -10,7 +10,7 @@
 // installed by the generated bootstrap but still answered by the facade's
 // dispatch (focus / blur and form submission through the Page doors, the
 // CSSOM View offsets, the form and options collections, the frame owner's
-// browsing context, the template content, the ValidityState wrappers).
+// browsing context, the ValidityState wrappers).
 // Members in neither list are not exposed yet; members behind a runtime
 // feature Chromium does not ship stay unbound. The [HTMLConstructor]
 // constructors are generated (constructHTMLElement); the GlobalEventHandlers
@@ -231,10 +231,10 @@ fn main() {
         Binding {
             interface: "HTMLTemplateElement",
             native: &[
-                "shadowRootMode", "shadowRootDelegatesFocus", "shadowRootClonable",
+                "content", "shadowRootMode", "shadowRootDelegatesFocus", "shadowRootClonable",
                 "shadowRootSerializable",
             ],
-            host: &["content"],
+            host: &[],
         },
         Binding {
             interface: "HTMLSlotElement",

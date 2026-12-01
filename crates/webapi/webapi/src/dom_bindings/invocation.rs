@@ -642,16 +642,6 @@ impl DOMJavaScriptBindings {
             return Self::unhandled();
         }
         if call.symbol != HostSymbol::kNone {
-            if call.operation == HostOperation::kGet
-                && call.symbol == HostSymbol::kIterator
-                && (self.collections.borrow().contains_key(&call.receiver)
-                    || self.iterators.borrow().contains_key(&call.receiver))
-            {
-                return Self::value(HostValue::Method(HostMethodRef {
-                    receiver: call.receiver,
-                    name: "@@iterator".into(),
-                }));
-            }
             return Self::unhandled();
         }
         // CSSRuleList's host property path (its indexed getter); a CSS

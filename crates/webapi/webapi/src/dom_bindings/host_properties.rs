@@ -52,13 +52,6 @@ impl DOMJavaScriptBindings {
                 .cloned()
                 .map_or_else(Self::unhandled, Self::value);
         }
-        if self.iterators.borrow().contains_key(&receiver) {
-            return if member == "next" {
-                self.method(receiver, member)
-            } else {
-                Self::unhandled()
-            };
-        }
         // cpp: webapi/dom_bindings.cc:278-285
         if is_event_handler(member) {
             return self

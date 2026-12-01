@@ -121,12 +121,13 @@ impl DOMJavaScriptBindings {
                 .unwrap_or_else(|| Self::type_error("Illegal invocation"));
         }
         // Attributes of the generated CSS interfaces (`css_wrappers`), then
-        // of the generated events-area interfaces.
+        // of the generated events-area interfaces, then the generated
+        // getter of the area that owns the receiver.
         let result = match self.DispatchCSS(receiver, IDLOperation::Get, member, &[]) {
             Some(result) => result,
             None => match self.DispatchEventsMember(receiver, IDLOperation::Get, member, &[]) {
                 Some(result) => result,
-                None => self.get(receiver, member),
+                None => self.GeneratedAttributeGetter(receiver, member),
             },
         };
         if result.handled {
@@ -134,6 +135,67 @@ impl DOMJavaScriptBindings {
         } else {
             Self::type_error("Native attribute is not implemented")
         }
+    }
+
+    /// The generated getter of `member` (an installed IDL attribute whose
+    /// interface `receiver` implements) in the area that owns the
+    /// receiver: Blink's generated attribute callback calls the
+    /// receiver's C++ getter (bind_gen attribute.py
+    /// `make_attribute_get_callback_def`), so no member-name routing
+    /// remains here.
+    fn GeneratedAttributeGetter(&mut self, receiver: HostObjectId, member: &str) -> HostResult {
+        // A bound Event whose generated getter declines (UIEvent.view
+        // projecting a WindowProxy of another realm, or a dispatch-state
+        // read of the wrapper): the events area's projection of its
+        // translated Event (`realm_events::GetBoundEvent`).
+        if let Some(result) = webapi_events::realm_events::GetBoundEvent(&*self, receiver, member) {
+            return result;
+        }
+        // NodeList / HTMLCollection / HTMLOptionsCollection: the generated
+        // collection getters over the live collection's current members
+        // (`webapi_dom::collection_binding`; HTMLOptionsCollection's length
+        // is HTMLCollection::length, html_options_collection.h).
+        let collection = {
+            let collections = self.collections.borrow();
+            collections.get(&receiver).map(|collection| {
+                let nodes = self.collection_nodes(collection);
+                let interface = CollectionDispatchInterface(&collection.kind);
+                self.DispatchCollection(interface, &nodes, IDLOperation::Get, member, &[])
+            })
+        };
+        if let Some(result) = collection {
+            return result.unwrap_or_else(Self::unhandled);
+        }
+        // A node: the most derived generated interface that declares the
+        // attribute, in its area (dom, html, canvas).
+        let operation = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            document.FindNodeById(receiver).map(|index| {
+                DispatchGeneratedMember(
+                    &*self,
+                    document,
+                    index,
+                    receiver,
+                    IDLOperation::Get,
+                    member,
+                    &[],
+                )
+            })
+        };
+        match operation {
+            Some(Some(operation)) => return self.RunGenerated(receiver, operation),
+            Some(None) => return Self::unhandled(),
+            None => {}
+        }
+        // The DOM area's other wrappers: live Ranges, the geometry
+        // interfaces, DOMTokenLists and its platform objects
+        // (`dom_objects`).
+        self.DispatchGeneratedRange(receiver, IDLOperation::Get, member, &[])
+            .or_else(|| self.DispatchGeneratedGeometry(receiver, IDLOperation::Get, member, &[]))
+            .or_else(|| self.DispatchGeneratedTokenList(receiver, IDLOperation::Get, member, &[]))
+            .or_else(|| self.DispatchDOMObject(receiver, IDLOperation::Get, member, &[]))
+            .unwrap_or_else(|| Self::type_error("host object no longer exists"))
     }
 
     pub(super) fn UsesOrdinaryNodeProperties(&self, receiver: HostObjectId) -> bool {

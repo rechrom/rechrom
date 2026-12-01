@@ -24,10 +24,6 @@ impl DOMJavaScriptBindings {
         );
         HostObjectRef { id }
     }
-    pub(super) fn StoreRecord(&self, id: HostObjectId, fields: HashMap<String, HostValue>) {
-        self.host_graph.Record(id, &fields);
-        self.records.borrow_mut().insert(id, fields);
-    }
     pub(super) fn allocate_collection_id(&self) -> HostObjectId {
         let id = self.next_collection_id.get();
         self.next_collection_id.set(id + 1);

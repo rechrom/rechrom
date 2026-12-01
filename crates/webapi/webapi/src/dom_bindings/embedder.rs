@@ -38,7 +38,6 @@ impl DOMJavaScriptBindings {
         let (events, event_identities) = self.services.MemoryCounts();
         DOMHostMemoryDiagnostics {
             collections: self.collections.borrow().len(),
-            iterators: self.iterators.borrow().len(),
             result_records: records.len(),
             record_fields: records.values().map(HashMap::len).sum(),
             listener_targets: listeners
@@ -125,7 +124,6 @@ impl DOMJavaScriptBindings {
             .SetReadyState(dom::document_parser_lifecycle::DocumentReadyState::Loading);
         let collections = Rc::new(RefCell::new(HashMap::new()));
         let live_collection_ids = Rc::new(RefCell::new(HashMap::new()));
-        let iterators = Rc::new(RefCell::new(HashMap::new()));
         let records = Rc::new(RefCell::new(HashMap::new()));
         let listeners = Rc::new(RefCell::new(HashMap::new()));
         if host.event_clock.is_none() {
@@ -139,7 +137,6 @@ impl DOMJavaScriptBindings {
             document.clone(),
             collections.clone(),
             live_collection_ids.clone(),
-            iterators.clone(),
             records.clone(),
             native_record_classes.clone(),
             listeners.clone(),
@@ -227,7 +224,6 @@ impl DOMJavaScriptBindings {
             pointer_capture: None,
             collections,
             live_collection_ids,
-            iterators,
             records,
             native_record_classes,
             token_lists: Default::default(),

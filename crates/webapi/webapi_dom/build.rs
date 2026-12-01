@@ -160,9 +160,12 @@ fn main() {
                 "anchors", "activeElement", "currentScript", "implementation", "getSelection",
                 "createRange", "createTreeWalker", "createNodeIterator", "write", "writeln",
                 "createEvent",
+                // DocumentFullscreen's attributes over the Document's
+                // fullscreen element stack (document_fullscreen.idl,
+                // DocumentOrShadowRoot.fullscreenElement).
+                "fullscreenElement", "fullscreenEnabled", "fullscreen",
             ],
             host: &[
-                "fullscreenElement", "fullscreenEnabled", "fullscreen",
                 "queryCommandEnabled",
                 "queryCommandIndeterm", "queryCommandState", "queryCommandSupported",
                 "queryCommandValue",

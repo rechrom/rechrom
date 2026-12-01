@@ -1682,6 +1682,26 @@ impl DocumentImpl for NodeBinding<'_> {
         Ok(self.Reference(self.DocumentElement()))
     }
 
+    // core/fullscreen/document_fullscreen.cc DocumentFullscreen::
+    // fullscreenEnabled (Fullscreen::FullscreenEnabled): no permissions
+    // policy disables fullscreen in this browser.
+    fn fullscreenEnabled(&self) -> IDLResult<bool> {
+        Ok(true)
+    }
+
+    // DocumentFullscreen::fullscreen: whether the Document's top layer
+    // holds a fullscreen element.
+    fn fullscreen(&self) -> IDLResult<bool> {
+        Ok(self.document.HasFullscreenElements())
+    }
+
+    // DocumentFullscreen::fullscreenElement
+    // (Fullscreen::FullscreenElementForBindingFrom): the topmost element of
+    // the fullscreen element stack, null without one.
+    fn fullscreenElement(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(self.Reference(self.document.FullscreenElement()))
+    }
+
     // Documents produced by this browser use the standards-mode scrolling
     // model: the root element owns the viewport scroll offset.
     fn scrollingElement(&self) -> IDLResult<Option<HostObjectRef>> {

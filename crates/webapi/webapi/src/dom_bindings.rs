@@ -73,9 +73,7 @@ pub use webapi_dom::mutation_observers::DOMNativeMutationObservers;
 // Native DOM interface implementations (Blink core/dom) live in the
 // `webapi_dom` area package; the free-function names stay for the dispatch
 // below and its submodules.
-use webapi_dom::collections::{
-    CollectionIterator, CollectionNodes, NodeCollection,
-};
+use webapi_dom::collections::{CollectionNodes, NodeCollection};
 use webapi_dom::node::IsCharacterData as is_character_data;
 // Native HTML interface implementations (Blink core/html) live in the
 // `webapi_html` area package.
@@ -183,7 +181,6 @@ pub struct DOMJavaScriptBindings {
     // cpp: NodeListsNodeData / LiveNodeList collection caching. Index by the
     // actual owner and collection key, never scan every retained collection.
     live_collection_ids: Rc<RefCell<LiveCollectionIds>>,
-    iterators: Rc<RefCell<HashMap<HostObjectId, CollectionIterator>>>,
     records: Rc<RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>>,
     native_record_classes: Rc<RefCell<HashMap<HostObjectId, &'static str>>>,
     /// Each element's DOMTokenList per attribute ([SameObject] classList;
@@ -233,7 +230,6 @@ pub struct DOMJavaScriptBindings {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DOMHostMemoryDiagnostics {
     pub collections: usize,
-    pub iterators: usize,
     pub result_records: usize,
     pub record_fields: usize,
     pub listener_targets: usize,

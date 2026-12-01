@@ -52,37 +52,6 @@ impl CollectionNodes<'_> {
         }
     }
 }
-pub struct CollectionIterator {
-    pub collection: HostObjectId,
-    pub index: usize,
-    pub done: bool,
-}
-
-impl CollectionIterator {
-    /// A collection iterator over `collection`, at its first member.
-    pub fn new(collection: HostObjectId) -> Self {
-        Self {
-            collection,
-            index: 0,
-            done: false,
-        }
-    }
-
-    /// %ArrayIteratorPrototype%.next over the collection's current
-    /// `members` (ECMA-262 23.1.5.2.1: the index past the length finishes
-    /// the iterator for good, so `done` is sticky even when the live
-    /// collection grows again): the next member, or None once done.
-    pub fn Next(&mut self, members: &[HostObjectId]) -> Option<HostObjectId> {
-        self.done = self.done || self.index >= members.len();
-        if self.done {
-            return None;
-        }
-        let id = members[self.index];
-        self.index += 1;
-        Some(id)
-    }
-}
-
 // cpp: webapi/dom_bindings.cc:199-213
 pub fn HasClasses(node: &DOMNode, query: &str) -> bool {
     let Some(classes) = node.FindAttribute("class") else {
