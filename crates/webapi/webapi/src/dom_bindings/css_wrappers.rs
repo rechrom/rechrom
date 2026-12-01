@@ -61,6 +61,10 @@ impl DOMJavaScriptBindings {
             query: "__cssStyleNamedQuery".into(),
             setter_conversion:
                 javascript::javascript_runtime::HostNamedSetterConversion::LegacyNullToEmptyString,
+            // The CSS area answers no deleter and enumerates no property
+            // names yet.
+            deleter: String::new(),
+            enumerator: String::new(),
         };
         Box::new(move |runtime| runtime.CreateNamedPropertiesObject(&binding))
     }

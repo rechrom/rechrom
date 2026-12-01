@@ -168,6 +168,20 @@ pub trait NamedPropertyInterceptor {
     fn get(&self, ctx: &mut Context, name: &JsString) -> JsResult<Option<Value>>;
     fn set(&self, ctx: &mut Context, name: &JsString, value: &Value) -> JsResult<bool>;
     fn query(&self, ctx: &mut Context, name: &JsString) -> JsResult<bool>;
+    /// NamedPropertyDeleterCallback for a visible named property: `None`
+    /// when the interface has no deleter, else whether it deleted.
+    fn delete(&self, _ctx: &mut Context, _name: &JsString) -> JsResult<Option<bool>> {
+        Ok(None)
+    }
+    /// NamedPropertyEnumeratorCallback: the supported property names.
+    fn names(&self, _ctx: &mut Context) -> JsResult<Vec<JsString>> {
+        Ok(Vec::new())
+    }
+    /// Whether a visible named property is writable (the interface has a
+    /// named setter; Web IDL 3.9.5 LegacyPlatformObjectGetOwnProperty).
+    fn writable(&self) -> bool {
+        true
+    }
 }
 // One platform object with a named-property interceptor. The holder (the
 // wrapper whose native object answers the callbacks) is a traced internal
@@ -185,9 +199,9 @@ fn named_properties_class() -> JSClassID {
     })
 }
 static NAMED_PROPERTIES_EXOTIC: JSClassExoticMethods = JSClassExoticMethods {
-    get_own_property: None,
-    get_own_property_names: None,
-    delete_property: None,
+    get_own_property: Some(named_get_own_property),
+    get_own_property_names: Some(named_get_own_property_names),
+    delete_property: Some(named_delete_property),
     define_own_property: None,
     has_property: Some(named_has_property),
     get_property: Some(named_get_property),
@@ -366,6 +380,159 @@ unsafe fn named_has_property(ctx: *mut JSContext, obj: JSValueConst, atom: JSAto
     };
     match interceptor.query(&mut context, &name) {
         Ok(found) => found as i32,
+        Err(error) => {
+            throw_value(ctx, &mut context, error);
+            -1
+        }
+    }
+}
+// Web IDL 3.9.5 LegacyPlatformObjectGetOwnProperty for a named property
+// (V8 NamedPropertyDescriptor via the getter, kNonMasking): QuickJS asks
+// only after the own shape missed. A visible named property is an
+// enumerable, configurable data property, writable when a named setter
+// exists.
+unsafe fn named_get_own_property(
+    ctx: *mut JSContext,
+    desc: *mut JSPropertyDescriptor,
+    obj: JSValueConst,
+    atom: JSAtom,
+) -> i32 {
+    let (inherited, proto) = named_inherited(ctx, obj, atom);
+    JS_FreeValue(ctx, proto);
+    if inherited != 0 {
+        return if inherited < 0 { -1 } else { 0 };
+    }
+    let Some(interceptor) = named_interceptor(obj) else {
+        return 0;
+    };
+    let mut context = Context::borrowed(ctx);
+    let name = match named_key(&context, atom) {
+        Ok(Some(name)) => name,
+        Ok(None) => return 0,
+        Err(()) => return -1,
+    };
+    match interceptor.get(&mut context, &name) {
+        Ok(Some(value)) => match value.checked(&mut context) {
+            Ok(raw) => {
+                if !desc.is_null() {
+                    (*desc).flags = JS_PROP_ENUMERABLE
+                        | JS_PROP_CONFIGURABLE
+                        | if interceptor.writable() { JS_PROP_WRITABLE } else { 0 };
+                    (*desc).value = JS_DupValue(ctx, raw);
+                    (*desc).getter = JS_UNDEFINED;
+                    (*desc).setter = JS_UNDEFINED;
+                }
+                1
+            }
+            Err(error) => {
+                throw_value(ctx, &mut context, error);
+                -1
+            }
+        },
+        Ok(None) => 0,
+        Err(error) => {
+            throw_value(ctx, &mut context, error);
+            -1
+        }
+    }
+}
+// Web IDL 3.9.6 LegacyPlatformObjectOwnPropertyKeys: the supported property
+// names that are visible (not shadowed by the prototype chain); QuickJS
+// appends them after the own shape's keys and asks each one's enumerability
+// through named_get_own_property.
+unsafe fn named_get_own_property_names(
+    ctx: *mut JSContext,
+    ptab: *mut *mut JSPropertyEnum,
+    plen: *mut u32,
+    obj: JSValueConst,
+) -> i32 {
+    *ptab = ptr::null_mut();
+    *plen = 0;
+    let Some(interceptor) = named_interceptor(obj) else {
+        return 0;
+    };
+    let mut context = Context::borrowed(ctx);
+    let names = match interceptor.names(&mut context) {
+        Ok(names) => names,
+        Err(error) => {
+            throw_value(ctx, &mut context, error);
+            return -1;
+        }
+    };
+    let mut atoms = Vec::with_capacity(names.len());
+    for name in &names {
+        let atom = JS_ValueToAtom(ctx, name.0.raw);
+        if atom == quickjs::quickjs_atom::JS_ATOM_NULL {
+            for atom in atoms {
+                JS_FreeAtom(ctx, atom);
+            }
+            return -1;
+        }
+        let (inherited, proto) = named_inherited(ctx, obj, atom);
+        JS_FreeValue(ctx, proto);
+        if inherited != 0 {
+            JS_FreeAtom(ctx, atom);
+            if inherited < 0 {
+                for atom in atoms {
+                    JS_FreeAtom(ctx, atom);
+                }
+                return -1;
+            }
+            continue;
+        }
+        atoms.push(atom);
+    }
+    if atoms.is_empty() {
+        return 0;
+    }
+    let tab = js_malloc(ctx, std::mem::size_of::<JSPropertyEnum>() * atoms.len())
+        .cast::<JSPropertyEnum>();
+    if tab.is_null() {
+        for atom in atoms {
+            JS_FreeAtom(ctx, atom);
+        }
+        return -1;
+    }
+    for (index, atom) in atoms.iter().enumerate() {
+        tab.add(index).write(JSPropertyEnum {
+            is_enumerable: 0,
+            atom: *atom,
+        });
+    }
+    *ptab = tab;
+    *plen = atoms.len() as u32;
+    0
+}
+// Web IDL 3.9.4 LegacyPlatformObject [[Delete]] (V8 NamedPropertyDeleter,
+// kNonMasking): QuickJS asks only after the own shape missed. An inherited
+// or invisible name is an ordinary (successful) deletion; a visible named
+// property runs the deleter, and without one the deletion fails.
+unsafe fn named_delete_property(ctx: *mut JSContext, obj: JSValueConst, atom: JSAtom) -> i32 {
+    let (inherited, proto) = named_inherited(ctx, obj, atom);
+    JS_FreeValue(ctx, proto);
+    if inherited != 0 {
+        return if inherited < 0 { -1 } else { 1 };
+    }
+    let Some(interceptor) = named_interceptor(obj) else {
+        return 1;
+    };
+    let mut context = Context::borrowed(ctx);
+    let name = match named_key(&context, atom) {
+        Ok(Some(name)) => name,
+        Ok(None) => return 1,
+        Err(()) => return -1,
+    };
+    match interceptor.query(&mut context, &name) {
+        Ok(false) => return 1,
+        Ok(true) => {}
+        Err(error) => {
+            throw_value(ctx, &mut context, error);
+            return -1;
+        }
+    }
+    match interceptor.delete(&mut context, &name) {
+        Ok(Some(true)) => 1,
+        Ok(Some(false)) | Ok(None) => 0,
         Err(error) => {
             throw_value(ctx, &mut context, error);
             -1
@@ -1344,6 +1511,31 @@ impl Context {
         value.is_object()
             && !value.owned().is_some_and(|v| v.owner.rt != self.owner.rt)
             && unsafe { JS_GetClassID(value.raw()) == self.data().proxy_class }
+    }
+    /// ECMAScript IsConstructor: no author code runs.
+    pub fn is_constructor(&self, value: &Value) -> bool {
+        if value.owned().is_some_and(|v| v.owner.rt != self.owner.rt) {
+            return false;
+        }
+        unsafe { JS_IsConstructor(self.owner.ctx, value.raw()) != 0 }
+    }
+    /// ECMAScript Construct(function, args, new_target).
+    pub fn construct(&mut self, function: &Value, new_target: &Value, args: &[Value]) -> JsResult<Value> {
+        let f = function.checked(self)?;
+        let new_target = new_target.checked(self)?;
+        let mut raw_args = args
+            .iter()
+            .map(|v| v.checked(self))
+            .collect::<JsResult<Vec<_>>>()?;
+        unsafe {
+            self.accept(JS_CallConstructor2(
+                self.owner.ctx,
+                f,
+                new_target,
+                raw_args.len() as i32,
+                raw_args.as_mut_ptr(),
+            ))
+        }
     }
     pub fn get_property(&mut self, obj: &Value, key: &PropKey) -> JsResult<Value> {
         let raw = obj.checked(self)?;

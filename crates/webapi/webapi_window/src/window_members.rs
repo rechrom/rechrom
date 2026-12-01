@@ -70,9 +70,15 @@ const PENDING_ACTIVITY_ROOT: u64 = 13;
 /// The host graph root reason of a Window-owned wrapper (the History's).
 pub const WINDOW_OWNED_ROOT: u64 = 9;
 
-/// The named-property callbacks of a Storage wrapper.
-pub const STORAGE_NAMED_MEMBERS: [&str; 3] =
-    ["__storageNamedGet", "__storageNamedSet", "__storageNamedQuery"];
+/// The named-property callbacks of a Storage wrapper (getter, setter,
+/// query, deleter, enumerator).
+pub const STORAGE_NAMED_MEMBERS: [&str; 5] = [
+    "__storageNamedGet",
+    "__storageNamedSet",
+    "__storageNamedQuery",
+    "__storageNamedDelete",
+    "__storageNamedKeys",
+];
 
 /// Posts one task on the Window's task source (TaskType::
 /// kPerformanceTimeline).
@@ -559,6 +565,11 @@ pub trait WindowMembers: WindowAreaStore + Sized {
             // V8Storage::NamedPropertySetterCallback converts the value
             // with NativeValueTraits<IDLString>.
             setter_conversion: HostNamedSetterConversion::DOMString,
+            // storage.idl: `deleter void (DOMString name)` and the
+            // supported property names (StorageArea::NamedPropertyDeleter /
+            // NamedPropertyEnumerator, storage_area.cc:139-148, 167-183).
+            deleter: STORAGE_NAMED_MEMBERS[3].into(),
+            enumerator: STORAGE_NAMED_MEMBERS[4].into(),
         };
         let result = runtime.CreateNamedPropertiesObject(&binding);
         if result.thrown.is_none() && result.exception.is_none() {
@@ -592,6 +603,19 @@ pub trait WindowMembers: WindowAreaStore + Sized {
         let Some(area) = self.StorageOf(receiver) else {
             return IllegalInvocation();
         };
+        // StorageArea::NamedPropertyEnumerator: the stored keys, in key
+        // order (storage_area.cc:167-183).
+        if member == "__storageNamedKeys" {
+            return HostResult {
+                value: HostValue::Array(
+                    area.Keys()
+                        .into_iter()
+                        .map(|key| HostValue::String16(key.into()))
+                        .collect(),
+                ),
+                ..Default::default()
+            };
+        }
         let units = |value: Option<&HostValue>| -> Option<Vec<u16>> {
             match value? {
                 HostValue::String(text) => Some(text.encode_utf16().collect()),
@@ -610,6 +634,15 @@ pub trait WindowMembers: WindowAreaStore + Sized {
                 value: HostValue::Boolean(area.NamedPropertyQuery(&name)),
                 ..Default::default()
             },
+            // StorageArea::NamedPropertyDeleter -> removeItem
+            // (storage_area.cc:139-148).
+            "__storageNamedDelete" => {
+                area.RemoveItem(&name);
+                HostResult {
+                    value: HostValue::Boolean(true),
+                    ..Default::default()
+                }
+            }
             "__storageNamedSet" => {
                 let Some(value) = units(args.get(1)) else {
                     return HostResult::Failure(

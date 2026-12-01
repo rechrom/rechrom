@@ -455,6 +455,25 @@ impl HostGraph {
     }
 }
 
+/// Synchronize only the namespaces whose wrapper cells the collector
+/// released since their last synchronization (see `invoke`): their hosts
+/// learn the releases, and retire what they own, before the next host call.
+pub(super) fn SynchronizeReleased(
+    ctx: &mut Context,
+    state: &Rc<RefCell<State>>,
+) -> JsResult<Vec<JsObject>> {
+    let registry = state.borrow().namespaces.clone();
+    let mut roots = Vec::new();
+    let mut index = 0;
+    while let Some(namespace) = host_namespaces::StateAt(&registry, index) {
+        let released = !namespace.borrow().host_graph.released.borrow().is_empty();
+        if released {
+            roots.extend(SynchronizeNamespaceGraph(ctx, &namespace)?);
+        }
+        index += 1;
+    }
+    Ok(roots)
+}
 pub(super) fn SynchronizeHostGraph(
     ctx: &mut Context,
     state: &Rc<RefCell<State>>,

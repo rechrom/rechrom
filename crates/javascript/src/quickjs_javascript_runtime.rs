@@ -572,6 +572,22 @@ fn invoke(
     // PrepareInvocation and its invocation (V8 callback -> Blink method).
     let mut trace = browser_tracing::span("javascript", "HostCall.Dispatch");
     trace.set("operation", call.operation as u8 as f64);
+    // A wrapper the collector freed since the last synchronization names a
+    // native object its host retires on release (DOMDataStore entry removal
+    // when the wrapper dies). Deliver those releases before the host
+    // computes its answer: an owner that still holds the native object
+    // (an element's ValidityState, a DataTransfer's item list) then wraps
+    // it again under a live identity instead of returning an id the
+    // synchronization after the call would retire.
+    let _released_roots = match host_graph::SynchronizeReleased(ctx, state) {
+        Ok(roots) => roots,
+        Err(thrown) => {
+            return HostResult {
+                thrown: Some(HostValue::JavaScriptValue(JavaScriptValue::new_traced(thrown))),
+                ..Default::default()
+            }
+        }
+    };
     let (mut origin, receiver) = receiver_origin.unwrap_or_else(|| (state.clone(), call.receiver));
     let mut host = host_namespaces::ObjectHost(&origin, receiver);
     let policy = host.borrow().ArgumentPolicy(call.receiver, call.member);
@@ -648,6 +664,22 @@ fn invoke(
         host_namespaces::RecordGlobalResult(state, &answer.value);
     }
     answer
+}
+
+/// A script operation's value, or its thrown exception, as a host result.
+fn script_result(result: JsResult<Value>) -> HostResult {
+    match result {
+        Ok(value) => HostResult {
+            value: HostValue::JavaScriptValue(JavaScriptValue::new_traced(value)),
+            ..Default::default()
+        },
+        Err(value) => HostResult {
+            thrown: Some(HostValue::JavaScriptValue(JavaScriptValue::new_traced(
+                value,
+            ))),
+            ..Default::default()
+        },
+    }
 }
 
 fn host_result(
@@ -896,6 +928,8 @@ struct HostNamedProperties {
     setter: String,
     query: String,
     setter_conversion: HostNamedSetterConversion,
+    deleter: String,
+    enumerator: String,
 }
 impl HostNamedProperties {
     fn invoke(
@@ -1023,6 +1057,64 @@ impl NamedPropertyInterceptor for HostNamedProperties {
             return Ok(false);
         };
         self.query_name(ctx, &state, name)
+    }
+    // V8 NamedPropertyDeleterCallback: the host deleter, then the graph sync
+    // after it. `Boolean(false)` is a failed deletion.
+    fn delete(&self, ctx: &mut Context, name: &JsString) -> JsResult<Option<bool>> {
+        if self.deleter.is_empty() {
+            return Ok(None);
+        }
+        let (Some(state), Some(name)) = (self.state.upgrade(), Self::name(name)) else {
+            return Ok(None);
+        };
+        let answer = self.invoke(ctx, &state, &self.deleter, vec![HostValue::String(name)]);
+        let _host_roots = SynchronizeHostGraph(ctx, &state)?;
+        if let Some(thrown) = answer.thrown {
+            return Err(to_js_value(ctx, &state, &thrown)?);
+        }
+        if let Some(e) = answer.exception {
+            return Err(error(ctx, e));
+        }
+        if !answer.handled {
+            return Ok(None);
+        }
+        Ok(Some(!matches!(answer.value, HostValue::Boolean(false))))
+    }
+    // V8 NamedPropertyEnumeratorCallback: the supported property names.
+    fn names(&self, ctx: &mut Context) -> JsResult<Vec<JsString>> {
+        if self.enumerator.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(state) = self.state.upgrade() else {
+            return Ok(Vec::new());
+        };
+        let answer = self.invoke(ctx, &state, &self.enumerator, Vec::new());
+        let _host_roots = SynchronizeHostGraph(ctx, &state)?;
+        if let Some(thrown) = answer.thrown {
+            return Err(to_js_value(ctx, &state, &thrown)?);
+        }
+        if let Some(e) = answer.exception {
+            return Err(error(ctx, e));
+        }
+        // A host namespace tags a non-primitive answer with its origin.
+        let mut value = answer.value;
+        while let HostValue::Retained(_, inner) = value {
+            value = *inner;
+        }
+        let HostValue::Array(names) = value else {
+            return Ok(Vec::new());
+        };
+        Ok(names
+            .iter()
+            .filter_map(|name| match name {
+                HostValue::String(name) => Some(ctx.intern(name)),
+                HostValue::String16(name) => Some(ctx.intern_utf16(name)),
+                _ => None,
+            })
+            .collect())
+    }
+    fn writable(&self) -> bool {
+        !self.setter.is_empty()
     }
 }
 
@@ -2916,6 +3008,8 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                     setter: binding.setter.clone(),
                     query: binding.query.clone(),
                     setter_conversion: binding.setter_conversion,
+                    deleter: binding.deleter.clone(),
+                    enumerator: binding.enumerator.clone(),
                 }),
             )?;
             if binding.wrapper {
@@ -2960,6 +3054,110 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
     }
     fn IsProxy(&mut self, value: &HostValue) -> bool {
         to_js(self.context, self.state, value).is_ok_and(|value| self.context.is_proxy(&value))
+    }
+    fn IsConstructor(&mut self, value: &HostValue) -> bool {
+        to_js(self.context, self.state, value)
+            .is_ok_and(|value| self.context.is_constructor(&value))
+    }
+    fn Construct(
+        &mut self,
+        constructor: &HostValue,
+        arguments: &[HostValue],
+        new_target: &HostValue,
+    ) -> HostResult {
+        let result = (|| {
+            let _roots = SynchronizeHostGraph(self.context, self.state)?;
+            let constructor = to_js_value(self.context, self.state, constructor)?;
+            let new_target = to_js_value(self.context, self.state, new_target)?;
+            let arguments = arguments
+                .iter()
+                .map(|value| to_js_value(self.context, self.state, value))
+                .collect::<JsResult<Vec<_>>>()?;
+            self.context.construct(&constructor, &new_target, &arguments)
+        })();
+        script_result(result)
+    }
+    fn GetPropertyWithKey(&mut self, value: &HostValue, key: &HostValue) -> HostResult {
+        let result = (|| {
+            let _roots = SynchronizeHostGraph(self.context, self.state)?;
+            let value = to_js_value(self.context, self.state, value)?;
+            let key = to_js_value(self.context, self.state, key)?;
+            let key = self.context.to_property_key(&key)?;
+            self.context.get_property(&value, &key)
+        })();
+        script_result(result)
+    }
+    fn WellKnownSymbol(&mut self, symbol: HostSymbol) -> HostValue {
+        match symbol {
+            HostSymbol::kIterator => HostValue::JavaScriptValue(JavaScriptValue::new_traced(
+                Value::Symbol(self.context.well_known.get(WellKnownSymbol::Iterator)),
+            )),
+            HostSymbol::kNone => HostValue::default(),
+        }
+    }
+    // Blink NativeValueTraits<IDLSequence<T>> over ScriptIterator
+    // (bindings/core/v8/script_iterator.cc:182-240 Next: `value` is read
+    // before `done`; the iterator is not closed on a conversion failure).
+    fn IterateSequence(&mut self, value: &HostValue, method: &HostValue) -> HostResult {
+        let result = (|| {
+            let _roots = SynchronizeHostGraph(self.context, self.state)?;
+            let value = to_js_value(self.context, self.state, value)?;
+            let method = to_js_value(self.context, self.state, method)?;
+            let iterator = self.context.call(method, value, &[])?;
+            if !iterator.is_object() {
+                return Err(self.context.type_error("Iterator result is not an object"));
+            }
+            let next_key = PropKey::Str(self.context.intern("next"));
+            let value_key = PropKey::Str(self.context.intern("value"));
+            let done_key = PropKey::Str(self.context.intern("done"));
+            let next = self.context.get_property(&iterator, &next_key)?;
+            let mut items = Vec::new();
+            loop {
+                let step = self.context.call(next.clone(), iterator.clone(), &[])?;
+                if !step.is_object() {
+                    return Err(self
+                        .context
+                        .type_error("Iterator result is not an object"));
+                }
+                let item = self.context.get_property(&step, &value_key)?;
+                let done = self.context.get_property(&step, &done_key)?;
+                if done.to_boolean() {
+                    break;
+                }
+                items.push(HostValue::JavaScriptValue(JavaScriptValue::new_traced(item)));
+            }
+            Ok(items)
+        })();
+        match result {
+            Ok(items) => HostResult {
+                value: HostValue::Array(items),
+                ..Default::default()
+            },
+            Err(value) => HostResult {
+                thrown: Some(HostValue::JavaScriptValue(JavaScriptValue::new_traced(
+                    value,
+                ))),
+                ..Default::default()
+            },
+        }
+    }
+    fn SetPrototype(&mut self, value: &HostValue, prototype: &HostValue) -> HostResult {
+        let result = (|| {
+            let _roots = SynchronizeHostGraph(self.context, self.state)?;
+            let object = to_js_value(self.context, self.state, value)?;
+            let prototype = to_js_value(self.context, self.state, prototype)?;
+            let Some(object) = object.as_object().cloned() else {
+                return Err(self.context.type_error("Object.setPrototypeOf called on non-object"));
+            };
+            let prototype = match prototype {
+                Value::Object(prototype) => Some(prototype),
+                Value::Null => None,
+                _ => return Err(self.context.type_error("Object prototype may only be an Object or null")),
+            };
+            self.context.set_prototype_of(&object, prototype)?;
+            Ok(Value::Object(object))
+        })();
+        script_result(result)
     }
     fn TypedArrayInfo(&mut self, value: &HostValue) -> Option<(&'static str, usize)> {
         let value = to_js(self.context, self.state, value).ok()?;

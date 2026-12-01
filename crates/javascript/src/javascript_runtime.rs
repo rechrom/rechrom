@@ -339,6 +339,15 @@ pub struct HostNamedPropertiesBinding {
     pub setter: String,
     pub query: String,
     pub setter_conversion: HostNamedSetterConversion,
+    /// The named property deleter (V8 NamedPropertyDeleterCallback; Web IDL
+    /// 3.9.4 [[Delete]]), called with the name of a visible named property;
+    /// a `Boolean(false)` answer is a failed deletion. Empty: no deleter, so
+    /// a visible named property cannot be deleted.
+    pub deleter: String,
+    /// The enumerator (V8 NamedPropertyEnumeratorCallback; Web IDL 3.9.6
+    /// [[OwnPropertyKeys]]): answers the supported property names as an
+    /// `Array` of strings. Empty: no named property is enumerated.
+    pub enumerator: String,
 }
 
 #[derive(Clone)]
@@ -911,6 +920,33 @@ pub trait JavaScriptHostRuntime {
     fn ReportException(&mut self, value: &HostValue) -> HostResult;
     /// Host object classification used by Web IDL sequence conversion.
     fn IsProxy(&mut self, value: &HostValue) -> bool;
+    /// ECMAScript IsConstructor(`value`) (v8::Object::IsConstructor); no
+    /// author code runs.
+    fn IsConstructor(&mut self, value: &HostValue) -> bool;
+    /// ECMAScript Construct(`constructor`, `arguments`, `new_target`)
+    /// (V8ScriptRunner::CallAsConstructor): the new object, or the thrown
+    /// author exception.
+    fn Construct(
+        &mut self,
+        constructor: &HostValue,
+        arguments: &[HostValue],
+        new_target: &HostValue,
+    ) -> HostResult;
+    /// Get(`value`, `key`) with a string or symbol key (a symbol crosses as
+    /// a `JavaScriptValue`, for example from `WellKnownSymbol`), running
+    /// author getters.
+    fn GetPropertyWithKey(&mut self, value: &HostValue, key: &HostValue) -> HostResult;
+    /// The realm's well-known symbol (`HostSymbol::kIterator`:
+    /// %Symbol.iterator%) as a `GetPropertyWithKey` key.
+    fn WellKnownSymbol(&mut self, symbol: HostSymbol) -> HostValue;
+    /// Web IDL "create a sequence from an iterable" (3.2.27) over iterator
+    /// method `method` of `value`, as Blink's ScriptIterator runs it (`next`
+    /// read once, each result's `value` read before `done`): an `Array` of
+    /// the iterated values as `JavaScriptValue`s, or the thrown exception.
+    fn IterateSequence(&mut self, value: &HostValue, method: &HostValue) -> HostResult;
+    /// OrdinarySetPrototypeOf(`value`, `prototype`) of an object or host
+    /// wrapper; `prototype` is an object or null.
+    fn SetPrototype(&mut self, value: &HostValue, prototype: &HostValue) -> HostResult;
     // The current context is already executing a host continuation. Source
     // Page::Checkpoint must drain/report without borrowing its realm again.
     fn PerformMicrotaskCheckpoint(&mut self) -> Vec<JavaScriptException>;
