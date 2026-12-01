@@ -36,20 +36,18 @@ pub fn ThrowRangeError(error: dom::DOMRangeError) -> HostResult {
 }
 
 // ---------------------------------------------------------------------------
-// DOMException itself (wave B2, prepared): Chromium core/dom/dom_exception.cc
-// at 6c1d401f (kDOMExceptionEntryTable, DOMException::Create, the legacy
-// code) and idl/dom_exception.idl.
-//
-// The interface is not bound through webidl_codegen: its interface object
-// must stay hand-written (Web IDL 3.14.1: DOMException.prototype's
-// [[Prototype]] is %Error.prototype%, which a generated class cannot
-// express), and a generated `class DOMException` in the DOM bootstrap
-// would shadow the global DOMException that dom_webidl.js's own
-// `new DOMException(...)` calls construct. The facade's native DOMException
-// record reads these values; `DOMExceptionBinding` has the members the
-// generated `DOMExceptionImpl` would declare.
+// DOMException itself (wave B2 group 4, routed): Chromium
+// core/dom/dom_exception.cc at 6c1d401f (kDOMExceptionEntryTable,
+// DOMException::Create, the legacy code) and idl/dom_exception.idl, bound
+// through the generated `DOMExceptionImpl`. The generated interface object
+// is the realm's DOMException (its prototype's [[Prototype]] is
+// %Error.prototype%, Web IDL 3.14.1; emit_js sets it), so the DOM
+// bootstrap's own `new DOMException(...)` (ExceptionState::
+// ThrowDOMException records, `idlRaise`) constructs the generated one. The
+// facade's native DOMException record holds the values.
 
-use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
+use javascript::javascript_runtime::HostObjectRef;
+use webapi_bindings::idl::{DOMString, IDLException, IDLOperation, IDLResult};
 
 /// One kDOMExceptionEntryTable row (dom_exception.cc:41-159): the name,
 /// the legacy code (ToLegacyErrorCode: 0 outside kLegacyErrorCodeMin..Max)
@@ -245,13 +243,15 @@ impl DOMExceptionValues {
     }
 }
 
-/// The members dom_exception.idl declares, as the generated
-/// `DOMExceptionImpl` would: the constructor builds the values the facade
-/// stores in its native DOMException record; the attributes read them.
+/// One generated DOMException member (`DOMExceptionImpl`): the constructor
+/// builds the values and `create` makes the facade's native record of
+/// them; the attributes read the receiver's values.
 pub struct DOMExceptionBinding<'a> {
     /// The receiver's values (`None`: not a DOMException, an illegal
-    /// invocation).
+    /// invocation; a constructor has none).
     pub exception: Option<&'a DOMExceptionValues>,
+    /// DOMException::Create's wrapper (the facade's native record).
+    pub create: Option<&'a dyn Fn(DOMExceptionValues) -> HostObjectRef>,
 }
 
 impl DOMExceptionBinding<'_> {
@@ -259,21 +259,38 @@ impl DOMExceptionBinding<'_> {
         self.exception
             .ok_or_else(|| IDLException::TypeError("Illegal invocation".into()))
     }
+}
+
+// cpp: third_party/blink/renderer/core/dom/dom_exception.cc
+impl crate::idl::DOMExceptionImpl for DOMExceptionBinding<'_> {
     /// `constructor(optional DOMString message = "", optional DOMString
-    /// name = "Error")`.
-    pub fn Constructor(message: DOMString, name: DOMString) -> DOMExceptionValues {
-        DOMExceptionValues::Create(message, name)
+    /// name = "Error")`: DOMException::Create (dom_exception.cc:185-190).
+    fn Constructor(&mut self, message: DOMString, name: DOMString) -> IDLResult<HostObjectRef> {
+        let create = self
+            .create
+            .ok_or_else(|| IDLException::TypeError("Illegal constructor".into()))?;
+        Ok(create(DOMExceptionValues::Create(message, name)))
     }
-    /// `readonly attribute unsigned short code`.
-    pub fn code(&self) -> IDLResult<u16> {
+    /// `readonly attribute unsigned short code` (the legacy code).
+    fn code(&self) -> IDLResult<u16> {
         Ok(self.Exception()?.legacy_code)
     }
     /// `readonly attribute DOMString name`.
-    pub fn name(&self) -> IDLResult<DOMString> {
+    fn name(&self) -> IDLResult<DOMString> {
         Ok(self.Exception()?.name.clone())
     }
     /// `readonly attribute DOMString message`.
-    pub fn message(&self) -> IDLResult<DOMString> {
+    fn message(&self) -> IDLResult<DOMString> {
         Ok(self.Exception()?.message.clone())
     }
+}
+
+/// Dispatch one generated DOMException member.
+pub fn DispatchDOMException(
+    binding: &mut DOMExceptionBinding<'_>,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[javascript::javascript_runtime::HostValue],
+) -> Option<HostResult> {
+    crate::idl::DispatchDOMException(binding, operation, member, arguments)
 }

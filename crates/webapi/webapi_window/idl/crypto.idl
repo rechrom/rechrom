@@ -26,12 +26,18 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// modules/crypto/crypto.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen adaptation: getRandomValues carries [ViewReference] (its
+// view crosses as itself, not as copied bytes: Crypto::getRandomValues
+// fills the caller's view in place and returns it). subtle is not bound.
+
 // https://w3c.github.io/webcrypto/Overview.html#crypto-interface
 
 [
     Exposed=(Window,Worker,SharedStorageWorklet)
 ] interface Crypto {
-    [RaisesException, MeasureAs=CryptoGetRandomValues] ArrayBufferView getRandomValues(ArrayBufferView array);
+    [RaisesException, MeasureAs=CryptoGetRandomValues, ViewReference] ArrayBufferView getRandomValues(ArrayBufferView array);
     // Implementation of crypto.randomUUID() from the standard:
     // https://wicg.github.io/uuid/#extensions-to-the-crypto-interface
     [SecureContext] DOMString randomUUID();

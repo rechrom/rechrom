@@ -9,17 +9,17 @@
 //! TextDecoder keeps its codec between streaming decode() calls
 //! (`codec_`, `do_not_flush_`, `bom_seen_`).
 //!
-//! Not bound: TextEncoder.encodeInto writes into the caller's Uint8Array,
-//! which the generated buffer-source wire copies; [`EncodeInto`] is the
-//! native half (text_encoder.cc EncodeInto: whole code points that fit)
-//! for a bootstrap method that sets the returned bytes into `destination`.
+//! TextEncoder.encodeInto is a [ViewReference] operation: the caller's
+//! Uint8Array crosses as itself and [`EncodeInto`]'s bytes are written
+//! into it through the realm runtime (text_encoder.cc EncodeInto: whole
+//! code points that fit).
 
 use crate::wrapper_store::FetchBindingsHost;
 use encoding_rs::{CoderResult, Decoder, DecoderResult, Encoding, REPLACEMENT, UTF_16BE, UTF_16LE, UTF_8};
 use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
-use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue};
+use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue, JavaScriptHostRuntime};
 use std::{any::Any, cell::RefCell, rc::Rc, sync::Arc};
-use webapi_bindings::idl::{DOMString, IDLBufferSource, IDLException, IDLOperation, IDLResult};
+use webapi_bindings::idl::{DOMString, IDLBufferSource, IDLBufferView, IDLException, IDLOperation, IDLResult};
 
 /// A TextEncoder (stateless: always UTF-8).
 pub struct TextEncoderOwner;
@@ -180,12 +180,15 @@ pub fn EncodeInto(source: &str, available: usize) -> (u64, Vec<u8>) {
 
 /// The receiver of one generated TextEncoder / TextDecoder member: wrapper
 /// `receiver` of the Window's store (0 for a constructor).
-pub struct EncodingBinding<'a> {
+pub struct EncodingBinding<'a, 'r> {
     pub store: &'a dyn FetchBindingsHost,
     pub receiver: u64,
+    /// The realm runtime of the current script invocation (encodeInto
+    /// writes into the caller's view).
+    pub runtime: Option<&'a mut (dyn JavaScriptHostRuntime + 'r)>,
 }
 
-impl EncodingBinding<'_> {
+impl EncodingBinding<'_, '_> {
     fn Decoder(&self) -> IDLResult<Rc<TextDecoderOwner>> {
         let object = self
             .store
@@ -203,7 +206,7 @@ impl EncodingBinding<'_> {
 }
 
 // cpp: third_party/blink/renderer/modules/encoding/text_encoder.cc
-impl crate::idl::TextEncoderImpl for EncodingBinding<'_> {
+impl crate::idl::TextEncoderImpl for EncodingBinding<'_, '_> {
     fn Constructor(&mut self) -> IDLResult<HostObjectRef> {
         Ok(self.Bind(Rc::new(TextEncoderOwner)))
     }
@@ -214,10 +217,35 @@ impl crate::idl::TextEncoderImpl for EncodingBinding<'_> {
     fn encode(&mut self, input: DOMString) -> IDLResult<IDLBufferSource> {
         Ok(Arc::from(input.ToText().into_bytes()))
     }
+    /// text_encoder.cc:90-103 TextEncoder::encodeInto ([ViewReference]):
+    /// TextCodec::EncodeInto writes the UTF-8 bytes of the longest prefix of
+    /// whole code points that fits into `destination` in place; `read` is
+    /// that prefix's length in UTF-16 code units, `written` its bytes.
+    fn encodeInto(
+        &mut self,
+        source: DOMString,
+        destination: IDLBufferView,
+    ) -> IDLResult<crate::idl::TextEncoderEncodeIntoResult> {
+        let Some(runtime) = self.runtime.as_deref_mut() else {
+            return Err(IDLException::TypeError("encodeInto requires a script invocation".into()));
+        };
+        // A detached destination has no bytes to write.
+        let available = runtime
+            .TypedArrayInfo(&destination.0)
+            .map_or(0, |(_, length)| length);
+        let (read, bytes) = EncodeInto(&source.ToText(), available);
+        if !bytes.is_empty() && !runtime.WriteTypedArray(&destination.0, &bytes) {
+            return Err(IDLException::TypeError("The destination is detached.".into()));
+        }
+        Ok(crate::idl::TextEncoderEncodeIntoResult {
+            read: Some(read),
+            written: Some(bytes.len() as u64),
+        })
+    }
 }
 
 // cpp: third_party/blink/renderer/modules/encoding/text_decoder.cc
-impl crate::idl::TextDecoderImpl for EncodingBinding<'_> {
+impl crate::idl::TextDecoderImpl for EncodingBinding<'_, '_> {
     fn Constructor(
         &mut self,
         label: DOMString,
@@ -261,8 +289,13 @@ pub fn DispatchEncoding(
     operation: IDLOperation,
     member: &str,
     arguments: &[HostValue],
+    runtime: Option<&mut dyn JavaScriptHostRuntime>,
 ) -> Option<HostResult> {
-    let mut binding = EncodingBinding { store, receiver };
+    let mut binding = EncodingBinding {
+        store,
+        receiver,
+        runtime,
+    };
     match interface {
         "TextEncoder" => crate::idl::DispatchTextEncoder(&mut binding, operation, member, arguments),
         "TextDecoder" => crate::idl::DispatchTextDecoder(&mut binding, operation, member, arguments),

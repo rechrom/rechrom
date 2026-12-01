@@ -1,34 +1,34 @@
-//! The CSS namespace (Blink core/css/css.idl, dom_window_css.cc):
-//! CSS.supports(property, value), moved from the `cssSupports` arm of
-//! `DOMJavaScriptBindings::call` in crates/webapi/webapi/src/dom_bindings.rs.
-//! CSS.escape and the condition-text form of CSS.supports are the bootstrap
-//! script's.
+//! The CSS namespace (Blink core/css/css.idl, dom_window_css.cc at
+//! 6c1d401f) behind the generated `CSSImpl`: `CSS.supports(property,
+//! value)`, `CSS.supports(conditionText)` and `CSS.escape(ident)`. The
+//! generated bootstrap installs the namespace object; its operations cross
+//! as `__idlStatic` calls the facade dispatches with [`DispatchCSS`].
 
-/// DOMWindowCSS::supports(property, value) over the properties the value
-/// parsers below cover.
-// cpp: webapi/dom_bindings.cc:650-665
-pub fn Supports(property: &str, value: &str) -> bool {
-    !value.is_empty()
-        && match property {
-            "color" | "background-color" | "border-color" => {
-                value == "currentcolor" || css_parser::color_parser::ParseCSSColor(value).is_some()
-            }
-            "width" | "height" | "font-size" | "margin-left" | "padding-left" => {
-                value == "auto"
-                    || css_parser::length_percentage_parser::ParseLengthPercentage(value, 16.0)
-                        .is_some()
-            }
-            "display" => matches!(
-                value,
-                "none"
-                    | "block"
-                    | "inline"
-                    | "flex"
-                    | "grid"
-                    | "inline-block"
-                    | "contents"
-                    | "table"
-            ),
-            _ => false,
-        }
+use javascript::javascript_runtime::{HostResult, HostValue};
+use webapi_bindings::idl::{DOMString, IDLOperation, IDLResult};
+
+/// DOMWindowCSS: the namespace's operations hold no state.
+pub struct DOMWindowCSS;
+
+// cpp: third_party/blink/renderer/core/css/dom_window_css.cc
+impl crate::idl::CSSImpl for DOMWindowCSS {
+    /// dom_window_css.cc:43-74 DOMWindowCSS::supports(property, value).
+    fn supports(&mut self, property: DOMString, value: DOMString) -> IDLResult<bool> {
+        Ok(style::CSSSupportsPropertyValue(&property.ToText(), &value.ToText()))
+    }
+    /// dom_window_css.cc:76-79 DOMWindowCSS::supports(condition_text).
+    fn supports_1(&mut self, condition_text: DOMString) -> IDLResult<bool> {
+        Ok(style::CSSSupportsCondition(&condition_text.ToText()))
+    }
+    /// dom_window_css.cc:81-85 DOMWindowCSS::escape: SerializeIdentifier.
+    fn escape(&mut self, ident: DOMString) -> IDLResult<DOMString> {
+        let ident = foundation::String::from_utf16(&ident.ToUnits());
+        let escaped = style::css_markup::SerializeIdentifier(&ident, false);
+        Ok(DOMString::FromUnits(escaped.Span16().unwrap_or_default()))
+    }
+}
+
+/// Dispatch one generated CSS namespace operation (`__idlStatic`).
+pub fn DispatchCSS(member: &str, arguments: &[HostValue]) -> Option<HostResult> {
+    crate::idl::DispatchCSS(&mut DOMWindowCSS, IDLOperation::Call, member, arguments)
 }

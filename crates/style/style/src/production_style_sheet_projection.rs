@@ -598,6 +598,49 @@ pub fn SetInlineCSSText(
     CSSInlineDeclarationMutation::Changed(RetainLazyInlineProperties(properties, mode))
 }
 
+/// DOMWindowCSS::supports(execution_context, property, value)
+/// (core/css/dom_window_css.cc:43-74 at 6c1d401f): `property` resolves
+/// (case-insensitively; a custom property name as kVariable) and `value`
+/// parses for it into an empty declaration (CSSParser::ParseValue /
+/// ParseValueForCustomProperty, the same parse a style declaration's
+/// setProperty runs; `!important` is a parse error).
+pub fn CSSSupportsPropertyValue(property: &str, value: &str) -> bool {
+    let style = cssom::CSSInlineStyle::new("");
+    !matches!(
+        SetInlineCSSDeclaration(&style, property, value, "", true),
+        None | Some(CSSInlineDeclarationMutation::Unchanged)
+    )
+}
+
+/// DOMWindowCSS::supports(execution_context, condition_text)
+/// (dom_window_css.cc:76-79) -> CSSParser::ParseSupportsCondition
+/// (css_parser.cc): the condition parses as if wrapped in parentheses, the
+/// whole input is consumed, and the result is supported.
+pub fn CSSSupportsCondition(condition: &str) -> bool {
+    use crate::parser::{
+        css_parser_context::{CSSParserContext, SecureContextMode},
+        css_parser_impl::{CSSParserImpl, SupportsResult},
+        css_parser_mode::CSSParserMode,
+        css_parser_token_stream::CSSParserTokenStream,
+        css_supports_parser::CSSSupportsParser,
+        css_tokenizer::CSSTokenizer,
+    };
+    let wrapped = foundation::String::FromUtf8(format!("({condition})").as_bytes());
+    let context = CSSParserContext::<Backend>::FromMode(
+        CSSParserMode::kHTMLStandardMode,
+        SecureContextMode::kInsecureContext,
+        None,
+    );
+    let mut parser = CSSParserImpl::<Backend>::new(Some(&context), None);
+    let mut stream: CSSParserTokenStream<CSSTokenizer> =
+        CSSParserTokenStream::new(foundation::StringView::from(&wrapped), 0);
+    let mut result = CSSSupportsParser::ConsumeSupportsCondition(&mut stream, &mut parser);
+    if !stream.AtEnd() {
+        result = SupportsResult::kParseFailure;
+    }
+    result == SupportsResult::kSupported
+}
+
 /// Keep the computed style declaration owner across CSSOM -> DOM -> Style. Parsing
 /// an edited value must not reparse the current declaration or discard its
 /// typed result at the attribute boundary.

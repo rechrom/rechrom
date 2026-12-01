@@ -123,11 +123,6 @@ impl DOMJavaScriptBindings {
             .unwrap_or_else(|| Self::type_error("Illegal Document invocation"))
     }
 
-    /// Window.getSelection's host member: the document's one Selection.
-    fn SelectionCall(&self, member: &str) -> Option<HostResult> {
-        (member == "__selectionObject").then(|| self.DocumentSelection())
-    }
-
     /// DomSelection::CreateRange: a new live Range wrapper.
     fn NewNativeRangeRef(
         &self,
@@ -150,9 +145,7 @@ impl DOMJavaScriptBindings {
         member: &str,
         arguments: &[HostValue],
     ) -> Option<HostContinuation> {
-        let result = self
-            .RangeCall(receiver, member, arguments)
-            .or_else(|| self.SelectionCall(member))?;
+        let result = self.RangeCall(receiver, member, arguments)?;
         Some(Box::new(move |_| result))
     }
 }

@@ -123,9 +123,11 @@ pub fn Dispatch(
             member,
             arguments,
         )),
-        // The Window's Crypto holds no state of its own (crypto.cc).
+        // The Window's Crypto holds no state of its own (crypto.cc); a
+        // getRandomValues call runs in the facade's script invocation
+        // (`crypto::Crypto` with the runtime).
         CRYPTO => done(crate::crypto::DispatchCrypto(
-            &mut crate::crypto::Crypto,
+            &mut crate::crypto::Crypto { runtime: None },
             operation,
             member,
             arguments,
@@ -149,6 +151,16 @@ pub struct WindowGlobalBinding<'a, 'r> {
     /// LocalDOMWindow::scrollX / scrollY (`true`: the x axis), read after
     /// the Page updated style and layout.
     pub scroll_offset: &'a mut (dyn FnMut(bool) -> f64 + 'a),
+    /// LocalDOMWindow::scrollTo / scrollBy's layout viewport write (the
+    /// Page's viewport scroll doors, `doors::ViewportScrollState`):
+    /// (relative, left, top, behavior). `Err` carries the message of a
+    /// branch this translation does not perform (NotSupportedError).
+    pub scroll_viewport:
+        &'a mut (dyn FnMut(bool, Option<f64>, Option<f64>, &str) -> Result<(), String> + 'a),
+    /// ScrollPromiseResolver::ResolvePromiseIfIdle (scroll_promise_resolver
+    /// .cc:62-87): post the resolution of `resolve` with a ScrollResult
+    /// {interrupted: false} on the Window's DOM manipulation task source.
+    pub post_scroll_resolution: &'a mut (dyn FnMut(JavaScriptFunction) + 'a),
     pub runtime: Option<&'a mut (dyn javascript::javascript_runtime::JavaScriptHostRuntime + 'r)>,
     /// The Window's ScriptedIdleTaskController (requestIdleCallback /
     /// cancelIdleCallback). `None` until the facade owns one: the members
@@ -186,6 +198,45 @@ impl WindowGlobalBinding<'_, '_> {
             self.timers.Remove(handle as u64);
         }
     }
+    /// LocalDOMWindow::scrollTo / scrollBy (local_dom_window.cc:1951-2084):
+    /// a ScrollPromiseResolver's promise, the layout viewport's
+    /// programmatic scroll (absolute, or relative for scrollBy; an absent
+    /// left / top keeps the current offset, scrollBy adds 0) and the
+    /// resolver's settlement once no scroll is active (the instant write
+    /// completes synchronously).
+    fn ScrollViewport(
+        &mut self,
+        relative: bool,
+        left: Option<f64>,
+        top: Option<f64>,
+        behavior: crate::idl::ScrollBehavior,
+    ) -> IDLResult<HostValue> {
+        use crate::idl::ScrollBehavior;
+        let Some(runtime) = self.runtime.as_mut() else {
+            return Err(IDLException::TypeError(
+                "The script context is unavailable.".into(),
+            ));
+        };
+        let capability = runtime.NewPromiseCapability().map_err(|exception| {
+            IDLException::Script(webapi_bindings::idl::ScriptException {
+                thrown: None,
+                exception: Some(exception),
+            })
+        })?;
+        let behavior = match behavior {
+            ScrollBehavior::Auto => "auto",
+            ScrollBehavior::Instant => "instant",
+            ScrollBehavior::Smooth => "smooth",
+        };
+        (self.scroll_viewport)(relative, left, top, behavior).map_err(|message| {
+            IDLException::DOMException {
+                name: "NotSupportedError".into(),
+                message,
+            }
+        })?;
+        (self.post_scroll_resolution)(capability.resolve);
+        Ok(capability.promise)
+    }
 }
 
 impl crate::idl::WindowImpl for WindowGlobalBinding<'_, '_> {
@@ -219,6 +270,29 @@ impl crate::idl::WindowImpl for WindowGlobalBinding<'_, '_> {
     }
     fn pageYOffset(&self) -> IDLResult<f64> {
         Err(IDLException::NotImplemented)
+    }
+    /// LocalDOMWindow::scrollTo(ScrollToOptions) (scroll() is
+    /// [ImplementedAs=scrollTo]; local_dom_window.cc:2018-2084).
+    fn scrollTo(&mut self, options: crate::idl::ScrollToOptions) -> IDLResult<HostValue> {
+        self.ScrollViewport(false, options.left, options.top, options.behavior)
+    }
+    /// LocalDOMWindow::scrollTo(x, y) (local_dom_window.cc:2009-2016).
+    fn scrollTo_1(&mut self, x: f64, y: f64) -> IDLResult<HostValue> {
+        self.ScrollViewport(false, Some(x), Some(y), crate::idl::ScrollBehavior::Auto)
+    }
+    /// LocalDOMWindow::scrollBy(ScrollToOptions) (local_dom_window.cc:
+    /// 1951-2007): an absent left / top adds 0.
+    fn scrollBy(&mut self, options: crate::idl::ScrollToOptions) -> IDLResult<HostValue> {
+        self.ScrollViewport(
+            true,
+            Some(options.left.unwrap_or(0.0)),
+            Some(options.top.unwrap_or(0.0)),
+            options.behavior,
+        )
+    }
+    /// LocalDOMWindow::scrollBy(x, y) (local_dom_window.cc:1942-1949).
+    fn scrollBy_1(&mut self, x: f64, y: f64) -> IDLResult<HostValue> {
+        self.ScrollViewport(true, Some(x), Some(y), crate::idl::ScrollBehavior::Auto)
     }
     /// LocalDOMWindow::requestAnimationFrame ->
     /// ScriptedAnimationController::RegisterFrameCallback.

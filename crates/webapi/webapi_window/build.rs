@@ -46,6 +46,10 @@ fn main() {
                 // the Window's ScriptedIdleTaskController; the facade's
                 // Window task turn runs its idle and timeout tasks.
                 "requestIdleCallback", "cancelIdleCallback",
+                // LocalDOMWindow::scrollTo / scrollBy over the Page's
+                // viewport scroll doors (scroll() is
+                // [ImplementedAs=scrollTo]).
+                "scroll", "scrollTo", "scrollBy",
             ],
             // fetch() (window_or_worker_global_scope_fetch.idl): the facade
             // runs the fetch area's GlobalFetch over the Window's loader.
@@ -53,7 +57,9 @@ fn main() {
             // Window's wrapper store. localStorage / sessionStorage
             // (window_local_storage.idl, window_session_storage.idl): the
             // Window store's areas behind Storage's named-property wrapper.
-            host: &["fetch", "matchMedia", "localStorage", "sessionStorage"],
+            // getSelection (window.idl): the document's Selection in the DOM
+            // bindings' store.
+            host: &["fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection"],
         },
         Binding {
             interface: "Location",
@@ -103,13 +109,13 @@ fn main() {
             host: &["addListener", "removeListener"],
         },
         // The Window's Crypto (`crypto`, the Window-owned CRYPTO object, the
-        // realm global host's same-object `crypto` attribute):
-        // randomUUID is native; getRandomValues (an in-place view fill the
-        // copying buffer-source wire cannot carry) is window_webidl.js
-        // script on the generated prototype. subtle is not exposed.
+        // realm global host's same-object `crypto` attribute): randomUUID
+        // and getRandomValues ([ViewReference]: the caller's view crosses as
+        // itself and is filled in place in the facade's script invocation)
+        // are native. subtle is not exposed.
         Binding {
             interface: "Crypto",
-            native: &["randomUUID"],
+            native: &["randomUUID", "getRandomValues"],
             host: &[],
         },
         // Routed (`performance`): the Performance family over the Window's

@@ -29,12 +29,14 @@
 // webidl_codegen binding ([Global]: members on the realm global): the
 // viewport attributes (innerWidth / innerHeight / outerWidth / outerHeight /
 // devicePixelRatio), the viewport scroll offsets (scrollX / scrollY /
-// pageXOffset / pageYOffset) and requestAnimationFrame /
-// cancelAnimationFrame are bound natively. The indexed getter is commented
-// out (the generator has no unnamed special operations; window[i] has no
-// child frames). Every other member stays answered by the realm global host
-// or the Window bootstrap (window / self / document / location / navigator
-// / screen / history / navigation, scroll(), matchMedia, getComputedStyle,
+// pageXOffset / pageYOffset), scroll / scrollTo / scrollBy (ScrollToOptions,
+// ScrollResult: scroll_to_options.idl, scroll_options.idl,
+// scroll_result.idl) and requestAnimationFrame / cancelAnimationFrame are
+// bound natively; getSelection is a host member. The indexed getter is
+// commented out (the generator has no unnamed special operations;
+// window[i] has no child frames). Every other member stays answered by the
+// realm global host or the Window bootstrap (window / self / document /
+// location / navigator / screen / history / navigation, getComputedStyle,
 // ...).
 
 // https://html.spec.whatwg.org/C/#the-window-object

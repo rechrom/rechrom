@@ -2,18 +2,21 @@
 //! Window's `crypto` (window_or_worker_global_scope_crypto.idl, GlobalCrypto:
 //! one Crypto per global, [SameObject]).
 //!
-//! `randomUUID` is the generated `CryptoImpl` member. `getRandomValues`
-//! fills the caller's ArrayBufferView in place and returns that same view;
-//! the generated buffer-source wire copies the view's bytes, so the member
-//! cannot cross it. [`CheckRandomValuesView`] and [`FillRandomValues`] are
-//! the native halves the facade's host member uses over the realm's typed
-//! array (crypto.cc:50-74); `subtle` (SubtleCrypto) is not exposed.
+//! `randomUUID` and `getRandomValues` are the generated `CryptoImpl`
+//! members. getRandomValues is a [ViewReference] operation: the caller's
+//! view crosses as itself, and the native reads its type and length and
+//! fills it in place through the realm runtime (crypto.cc:50-74).
+//! `subtle` (SubtleCrypto) is not exposed.
 
-use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
+use javascript::javascript_runtime::{HostResult, HostValue, JavaScriptHostRuntime};
+use webapi_bindings::idl::{DOMString, IDLBufferView, IDLException, IDLOperation, IDLResult};
 
-/// The Window's Crypto (GlobalCrypto::crypto creates it once).
-#[derive(Default)]
-pub struct Crypto;
+/// The Window's Crypto (GlobalCrypto::crypto creates it once). It holds no
+/// state of its own; a member call lends the realm runtime when it runs in
+/// a script invocation (getRandomValues writes into the caller's view).
+pub struct Crypto<'a> {
+    pub runtime: Option<&'a mut dyn JavaScriptHostRuntime>,
+}
 
 /// crypto.cc:36-48 IsIntegerArray over the view's type name, then the
 /// 65536-byte quota (crypto.cc:56-71).
@@ -76,21 +79,38 @@ pub fn CreateCanonicalUuidString() -> IDLResult<String> {
 }
 
 // cpp: third_party/blink/renderer/modules/crypto/crypto.cc
-impl crate::idl::CryptoImpl for Crypto {
+impl crate::idl::CryptoImpl for Crypto<'_> {
+    /// crypto.cc:50-74 Crypto::getRandomValues: an integer typed array of at
+    /// most 65536 bytes is filled with random bytes and returned. The
+    /// bootstrap checked it is an ArrayBufferView; any view the runtime does
+    /// not report as a typed array is a DataView (DOMDataView::TypeName).
+    fn getRandomValues(&mut self, array: IDLBufferView) -> IDLResult<IDLBufferView> {
+        let Some(runtime) = self.runtime.as_deref_mut() else {
+            return Err(IDLException::TypeError(
+                "getRandomValues requires a script invocation".into(),
+            ));
+        };
+        let (type_name, byte_length) = runtime.TypedArrayInfo(&array.0).unwrap_or(("DataView", 0));
+        CheckRandomValuesView(type_name, byte_length)?;
+        let mut bytes = vec![0u8; byte_length];
+        FillRandomValues(&mut bytes)?;
+        if !runtime.WriteTypedArray(&array.0, &bytes) {
+            return Err(IDLException::TypeError("The ArrayBufferView is detached.".into()));
+        }
+        Ok(array)
+    }
     /// crypto.cc:77-79 Crypto::randomUUID.
     fn randomUUID(&mut self) -> IDLResult<DOMString> {
         CreateCanonicalUuidString().map(DOMString::Text)
     }
 }
 
-/// Dispatch one generated Crypto member to the Window's Crypto. `None`
-/// when Crypto binds no such member natively (getRandomValues stays the
-/// facade's host member).
+/// Dispatch one generated Crypto member to the Window's Crypto.
 pub fn DispatchCrypto(
-    crypto: &mut Crypto,
-    operation: webapi_bindings::idl::IDLOperation,
+    crypto: &mut Crypto<'_>,
+    operation: IDLOperation,
     member: &str,
-    arguments: &[javascript::javascript_runtime::HostValue],
-) -> Option<javascript::javascript_runtime::HostResult> {
+    arguments: &[HostValue],
+) -> Option<HostResult> {
     crate::idl::DispatchCrypto(crypto, operation, member, arguments)
 }

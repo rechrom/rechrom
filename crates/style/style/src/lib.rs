@@ -171,7 +171,8 @@ pub use style_parser::production_css_execution_context::{
 };
 
 pub use production_style_sheet_projection::{
-    CSSOMPropertyID, SetInlineCSSDeclarationWithContext, SetInlineCSSPropertyWithContext,
+    CSSOMPropertyID, CSSSupportsCondition, CSSSupportsPropertyValue,
+    SetInlineCSSDeclarationWithContext, SetInlineCSSPropertyWithContext,
 };
 
 pub use production_style_sheet_projection::{

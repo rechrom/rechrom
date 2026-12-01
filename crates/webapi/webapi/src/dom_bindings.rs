@@ -1476,31 +1476,6 @@ impl DOMJavaScriptBindings {
                 arguments,
             );
         }
-        if matches!(
-            member,
-            "__domExceptionName" | "__domExceptionMessage" | "__domExceptionCode"
-        ) {
-            if self.native_record_classes.borrow().get(&receiver) != Some(&"DOMException") {
-                return Self::type_error("Illegal invocation");
-            }
-            let field = match member {
-                "__domExceptionName" => "name",
-                "__domExceptionMessage" => "message",
-                _ => "code",
-            };
-            return self.get(receiver, field);
-        }
-        if receiver == 0 && member == "__createDOMException" {
-            let message = match arguments.first() {
-                Some(HostValue::String(s)) => s.as_str(),
-                _ => return Self::type_error("DOMException message conversion required"),
-            };
-            let name = match arguments.get(1) {
-                Some(HostValue::String(s)) => s.as_str(),
-                _ => return Self::type_error("DOMException name conversion required"),
-            };
-            return Self::value(self.CreateNativeDOMException(name, message));
-        }
         if self.webgl_contexts.Contains(receiver) {
             // The generated WebGLRenderingContextBase members
             // (modules/webgl), then the host-answered ones; draw calls mark
@@ -1631,18 +1606,6 @@ impl DOMJavaScriptBindings {
                     |callback| Self::value(HostValue::JavaScriptFunction(callback)),
                 );
         }
-        // cpp: webapi/dom_bindings.cc:650-665
-        if receiver == 0 && member == "cssSupports" {
-            let (Some(HostValue::String(property)), Some(HostValue::String(value))) =
-                (arguments.first(), arguments.get(1))
-            else {
-                return Self::value(HostValue::Boolean(false));
-            };
-            // The CSS namespace lives in the CSS area (Blink core/css).
-            return Self::value(HostValue::Boolean(webapi_css::css_namespace::Supports(
-                property, value,
-            )));
-        }
         // cpp: webapi/dom_bindings.cc:701-742
         if let Some(state) = self.iterators.borrow_mut().get_mut(&receiver) {
             if member == "@@iterator" {
@@ -1731,8 +1694,15 @@ impl DOMJavaScriptBindings {
                 | "assignedElements"
                 | "assign" => Self::type_error("Illegal invocation"),
                 "__idlConstruct" => self.IDLConstruct(arguments),
-                // The geometry interfaces' static fromRect.
+                // The CSS namespace's operations (webapi_css css.idl), then
+                // the geometry interfaces' static fromRect.
                 "__idlStatic" => match arguments {
+                    [HostValue::String(interface), HostValue::String(member), rest @ ..]
+                        if interface == "CSS" =>
+                    {
+                        webapi_css::css_namespace::DispatchCSS(member, rest)
+                            .unwrap_or_else(|| Self::type_error("Illegal invocation"))
+                    }
                     [HostValue::String(interface), HostValue::String(member), rest @ ..] => self
                         .ConstructGeometry(interface, IDLOperation::Call, member, rest)
                         .unwrap_or_else(|| Self::type_error("Illegal invocation")),
@@ -1909,6 +1879,13 @@ impl DOMJavaScriptBindings {
         if member == "createRange" && document.Node(index).Type() == DOMNodeType::kDocument {
             drop(owner);
             return self.CreateRange(receiver);
+        }
+        // DocumentOrShadowRoot::getSelection (document_or_shadow_root.idl, a
+        // host member of the generated Document): the document's
+        // DOMSelection (TreeScope::GetSelection).
+        if member == "getSelection" && document.Node(index).Type() == DOMNodeType::kDocument {
+            drop(owner);
+            return self.DocumentSelection();
         }
         // Document::createTreeWalker / createNodeIterator (generated host
         // members; `dom_objects`).
@@ -2430,7 +2407,6 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         match member {
             "execCommand" => P::NativeIdentity,
             member if member.starts_with("__trustedTypes") => P::NativeIdentity,
-            "__formDataEventCreate" => P::NativeIdentity,
             "__inputDataTransferTypesRemember" => P::Identity,
             "__inputEventConvertView" => P::Identity,
             "__navigationCreateNavigateEvent" => P::NativeIdentity,
@@ -2683,7 +2659,6 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             && (member.starts_with("__abort")
                 || member.starts_with("__navigation")
                 || member.starts_with("__trustedTypes")
-                || member.starts_with("__formData")
                 || (member.starts_with("__inputDataTransfer")
                     && member != "__inputDataTransferSetDragImage")
                 || member == "__eventTargetCreate"
@@ -2696,23 +2671,20 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             };
             return self.native_abort.Prepare(id, member, args);
         }
-        if id == 0 && call.operation == HostOperation::kCall && member == "__createDOMException" {
+        // The generated DOMException constructor (webapi_dom
+        // dom_exception.idl): DOMException::Create's native record, with
+        // the current VM stack captured on it.
+        if id == 0 && call.operation == HostOperation::kCall && member == "__idlConstruct" {
             let arguments = if call.receiver == 0 && call.member == "__domInvoke" {
                 &call.arguments[2..]
             } else {
                 call.arguments
             };
-            let message = arguments.first()?.clone();
-            let name = arguments.get(1)?.clone();
-            if !matches!(&message, HostValue::String(_) | HostValue::String16(_))
-                || !matches!(&name, HostValue::String(_) | HostValue::String16(_))
-            {
-                return None;
+            if let [HostValue::String(interface), rest @ ..] = arguments {
+                if interface == "DOMException" {
+                    return Some(self.PrepareDOMExceptionConstructor(rest));
+                }
             }
-            let value = self.CreateNativeDOMExceptionValues(name.clone(), message.clone());
-            return Some(Box::new(move |runtime| {
-                runtime.CaptureExceptionStack(&value, &name, &message)
-            }));
         }
         if call.operation == HostOperation::kCall && member == "__domCreateGetter" {
             let arguments = if call.receiver == 0 && call.member == "__domInvoke" {
@@ -3667,6 +3639,80 @@ impl DOMJavaScriptBindings {
             },
         );
         HostObjectRef { id }
+    }
+    /// The generated DOMException constructor (`__idlConstruct`): the
+    /// generated dispatch applies the defaults (message "", name "Error")
+    /// and webapi_dom's DOMException::Create makes the native record, whose
+    /// stack the continuation captures.
+    fn PrepareDOMExceptionConstructor(&self, arguments: &[HostValue]) -> HostContinuation {
+        use webapi_dom::dom_exception::{DOMExceptionBinding, DOMExceptionValues};
+        let created = RefCell::new(None);
+        let create = |values: DOMExceptionValues| {
+            let name = Self::DOMStringValue(&values.name);
+            let message = Self::DOMStringValue(&values.message);
+            let value = self.CreateNativeDOMExceptionValues(name.clone(), message.clone());
+            let HostValue::Object(object) = value else {
+                unreachable!("a DOMException record is a host object");
+            };
+            *created.borrow_mut() = Some((value, name, message));
+            object
+        };
+        let result = webapi_dom::dom_exception::DispatchDOMException(
+            &mut DOMExceptionBinding {
+                exception: None,
+                create: Some(&create),
+            },
+            IDLOperation::Construct,
+            "constructor",
+            arguments,
+        )
+        .unwrap_or_else(|| Self::type_error("Illegal constructor"));
+        let created = created.into_inner();
+        Box::new(move |runtime| match created {
+            Some((value, name, message)) => runtime.CaptureExceptionStack(&value, &name, &message),
+            None => result,
+        })
+    }
+    /// A generated DOMException attribute (code / name / message) on
+    /// native DOMException record `receiver`.
+    fn DOMExceptionMember(&self, receiver: HostObjectId, member: &str) -> HostResult {
+        use webapi_dom::dom_exception::{DOMExceptionBinding, DOMExceptionValues};
+        let values = {
+            let records = self.records.borrow();
+            let Some(fields) = records.get(&receiver) else {
+                return Self::type_error("Illegal invocation");
+            };
+            let text = |field: &str| match fields.get(field) {
+                Some(HostValue::String(text)) => webapi_bindings::idl::DOMString::Text(text.clone()),
+                Some(HostValue::String16(units)) => webapi_bindings::idl::DOMString::FromUnits(units),
+                _ => Default::default(),
+            };
+            DOMExceptionValues {
+                legacy_code: match fields.get("code") {
+                    Some(HostValue::Number(code)) => *code as u16,
+                    _ => 0,
+                },
+                name: text("name"),
+                message: text("message"),
+            }
+        };
+        webapi_dom::dom_exception::DispatchDOMException(
+            &mut DOMExceptionBinding {
+                exception: Some(&values),
+                create: None,
+            },
+            IDLOperation::Get,
+            member,
+            &[],
+        )
+        .unwrap_or_else(|| Self::type_error("Native attribute is not implemented"))
+    }
+    /// A DOMString as the host value the native records hold.
+    fn DOMStringValue(value: &webapi_bindings::idl::DOMString) -> HostValue {
+        match value.Units() {
+            Some(units) => HostValue::String16(units),
+            None => HostValue::String(value.ToText()),
+        }
     }
     /// DOMException.cc:192-208,214-217,264-274. Native construction uses the installed
     /// prototype identity, never the replaceable global DOMException function.

@@ -123,6 +123,9 @@ impl WebApiEngine {
         // navigator.gpu: the Window store's GPU (webapi_webgpu).
         let gpu = dom.borrow().GPUWrapperSource();
         window.borrow_mut().SetGPUWrapper(gpu);
+        // window.getSelection: the document's Selection.
+        let selection = dom.borrow().SelectionWrapperSource();
+        window.borrow_mut().SetSelectionWrapper(selection);
         Self::ConnectAbortTaskRunner(&dom, &window);
         // The Window's loader is the native XMLHttpRequests' ThreadableLoader;
         // its networking task hands their completions back to the Window's

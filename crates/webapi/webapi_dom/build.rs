@@ -128,6 +128,8 @@ fn main() {
                 "getElementsByName", "write", "writeln", "queryCommandEnabled",
                 "queryCommandIndeterm", "queryCommandState", "queryCommandSupported",
                 "queryCommandValue",
+                // DocumentOrShadowRoot::getSelection: the document's Selection.
+                "getSelection",
             ],
         },
         Binding {
@@ -249,8 +251,7 @@ fn main() {
             // and ResizeObserver(Entry) classes; ResizeObserverSize has no
             // global property until they are routed (its .idl's
             // [RuntimeEnabled] adaptation). DOMRectReadOnly is a bootstrap script class, so the
-            // rect attributes are host members. dom_exception.idl is
-            // deliberately not bound (see its header).
+            // rect attributes are host members.
             Binding {
                 interface: "IntersectionObserver",
                 native: &[
@@ -277,6 +278,13 @@ fn main() {
             Binding {
                 interface: "ResizeObserverSize",
                 native: &["inlineSize", "blockSize"],
+                host: &[],
+            },
+            // Wave B2 group 4 (`dom_exception`): the realm's DOMException
+            // over the facade's native DOMException record.
+            Binding {
+                interface: "DOMException",
+                native: &["constructor", "code", "name", "message"],
                 host: &[],
             },
         ]);

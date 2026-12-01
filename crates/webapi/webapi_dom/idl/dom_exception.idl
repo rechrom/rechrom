@@ -28,11 +28,12 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/dom/dom_exception.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// webidl_codegen binding: deliberately not bound (no build.rs Binding): the
-// interface object stays hand-written (DOMException.prototype inherits
-// Error.prototype) and a generated class in the DOM bootstrap would shadow
-// the global DOMException its own script constructs. The natives are
-// webapi_dom::dom_exception (DOMExceptionValues, DOMExceptionBinding).
+// webidl_codegen binding: bound in full (build.rs); the generated interface
+// object's prototype inherits Error.prototype (Web IDL 3.14.1, emit_js).
+// The natives are webapi_dom::dom_exception (DOMExceptionValues,
+// DOMExceptionBinding) over the facade's native DOMException record.
+// [Serializable] is metadata: structured clone does not serialize
+// DOMException platform objects yet.
 
 // Web IDL exceptions are defined in prose rather than IDL.
 // https://webidl.spec.whatwg.org/#idl-exceptions

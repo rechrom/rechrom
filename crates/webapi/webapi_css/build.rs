@@ -50,5 +50,12 @@ fn main() {
             native: &["status"],
             host: &[],
         },
+        // The CSS namespace (css.idl, `css_namespace`): its operations
+        // cross as `__idlStatic` calls.
+        Binding {
+            interface: "CSS",
+            native: &["supports", "escape"],
+            host: &[],
+        },
     ]);
 }

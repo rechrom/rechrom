@@ -71,8 +71,6 @@ mod tests {
                 "__domInvoke".into(),
                 "__domInstall".into(),
                 "__domWrap".into(),
-                "__queueScrollCompletion".into(),
-                "__randomHex".into(),
                 "performance".into(),
                 "location".into(),
             ]

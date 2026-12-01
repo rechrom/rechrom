@@ -45,8 +45,6 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
     "crypto",
     "structuredClone",
     "reportError",
-    "__queueScrollCompletion",
-    "__randomHex",
     "__performanceNow",
     "__performanceTiming",
 ];
@@ -84,6 +82,9 @@ pub struct WindowJavaScriptBindings {
     performance_wrapper: Option<Rc<dyn Fn() -> Option<HostValue>>>,
     // `navigator.gpu`: the Window store's GPU wrapper (bound likewise).
     gpu_wrapper: Option<Rc<dyn Fn() -> Option<HostValue>>>,
+    // `window.getSelection()`: the document's Selection wrapper (bound
+    // likewise).
+    selection_wrapper: Option<Rc<dyn Fn() -> Option<HostValue>>>,
     // One id space for timers and animation frame callbacks.
     next_timer: u64,
     timers: WindowTimers,
@@ -171,6 +172,7 @@ impl WindowJavaScriptBindings {
             performance_timing,
             performance_wrapper: None,
             gpu_wrapper: None,
+            selection_wrapper: None,
             next_timer: 1,
             timers: WindowTimers::new(),
             animation: ScriptedAnimationController::new(),
@@ -574,17 +576,71 @@ impl WindowJavaScriptBindings {
                 _ => 0.0,
             }
         };
+        // LocalDOMWindow::scrollTo / scrollBy's write: the DOM bindings'
+        // viewport scroll door (`dom_bindings::viewport_scroll`, over
+        // webapi_window::viewport_scroll), which answers "" once the native
+        // offset changed or the message of an unsupported branch.
+        let dom = self.dom.clone();
+        let mut scroll_viewport = move |relative: bool,
+                                        left: Option<f64>,
+                                        top: Option<f64>,
+                                        behavior: &str|
+              -> Result<(), String> {
+            let coordinate =
+                |value: Option<f64>| value.map_or(HostValue::Undefined(Default::default()), HostValue::Number);
+            let arguments = [
+                HostValue::Object(HostObjectRef { id: 0 }),
+                HostValue::String("viewportScroll".into()),
+                HostValue::Boolean(relative),
+                coordinate(left),
+                coordinate(top),
+                HostValue::String(behavior.into()),
+            ];
+            let result = dom.borrow_mut().Invoke(&HostCall {
+                receiver: 0,
+                operation: HostOperation::kCall,
+                member: "__domInvoke",
+                symbol: HostSymbol::kNone,
+                arguments: &arguments,
+            });
+            match result.value {
+                _ if result.exception.is_some() => Err("Invalid viewport scroll request".into()),
+                HostValue::String(message) if !message.is_empty() => Err(message),
+                _ => Ok(()),
+            }
+        };
         let runtime = runtime.filter(|_| {
             self.bound_realm
                 .as_ref()
                 .is_some_and(|realm| realm.IsValid())
         });
+        // ScrollPromiseResolver::ResolvePromiseIfIdle posts the ScrollResult
+        // to the DOM manipulation task source: the Window's host task queue.
+        let host_tasks = &mut self.host_tasks;
+        let mut post_scroll_resolution = move |resolve: JavaScriptFunction| {
+            host_tasks.EnqueueTaskWithRuntime(
+                Box::new(move |runtime, realm| {
+                    let _ = runtime.Call(
+                        realm,
+                        &resolve,
+                        &HostValue::default(),
+                        &[HostValue::Record(vec![(
+                            "interrupted".into(),
+                            HostValue::Boolean(false),
+                        )])],
+                    );
+                }),
+                None,
+            );
+        };
         let mut binding = webapi_window::bindings::WindowGlobalBinding {
             viewport: &self.viewport,
             timers: &mut self.timers,
             animation: &mut self.animation,
             next_id: &mut self.next_timer,
             scroll_offset: &mut scroll_offset,
+            scroll_viewport: &mut scroll_viewport,
+            post_scroll_resolution: &mut post_scroll_resolution,
             runtime,
             idle: Some(&mut self.idle),
         };
@@ -641,6 +697,10 @@ impl WindowJavaScriptBindings {
     pub(crate) fn SetGPUWrapper(&mut self, wrapper: Rc<dyn Fn() -> Option<HostValue>>) {
         self.gpu_wrapper = Some(wrapper);
     }
+    /// `window.getSelection()`: the document's Selection wrapper.
+    pub(crate) fn SetSelectionWrapper(&mut self, wrapper: Rc<dyn Fn() -> Option<HostValue>>) {
+        self.selection_wrapper = Some(wrapper);
+    }
     /// NavigatorGPU's `gpu` host member (navigator_gpu.idl, a mixin of the
     /// generated Navigator) on the Window-owned NAVIGATOR object.
     fn IsNavigatorGPUGetter(call: &HostCall<'_>) -> bool {
@@ -661,6 +721,26 @@ impl WindowJavaScriptBindings {
         matches!(receiver, HostValue::Object(object) if object.id == NAVIGATOR)
             && interface == "Navigator"
             && member == "gpu"
+    }
+    /// The arguments of a generated Crypto.getRandomValues call on the
+    /// Window-owned CRYPTO object.
+    fn CryptoGetRandomValues<'c>(call: &'c HostCall<'_>) -> Option<&'c [HostValue]> {
+        if call.receiver != 0
+            || call.operation != HostOperation::kCall
+            || call.member != "__domInvoke"
+        {
+            return None;
+        }
+        let [receiver, HostValue::String(member), rest @ ..] = call.arguments else {
+            return None;
+        };
+        let mut receiver = receiver;
+        while let HostValue::Retained(_, inner) = receiver {
+            receiver = inner;
+        }
+        (matches!(receiver, HostValue::Object(object) if object.id == CRYPTO)
+            && member == "getRandomValues")
+            .then_some(rest)
     }
     /// GPU::gpu (gpu.cc:136-143): the Window's one GPU wrapper.
     fn NavigatorGPU(&self) -> HostResult {
@@ -690,6 +770,16 @@ impl WindowJavaScriptBindings {
             }
             return operation.result;
         }
+        // window.getSelection (window.idl, a host member of the generated
+        // Window): LocalDOMWindow::getSelection (local_dom_window.cc:
+        // 1474-1480) answers the document's DOMSelection.
+        if let Some((_, "getSelection", _)) = Self::WindowGlobalCall(call) {
+            return self
+                .selection_wrapper
+                .as_ref()
+                .and_then(|wrapper| wrapper())
+                .map_or_else(|| value(HostValue::Null(JavaScriptNull)), value);
+        }
         if Self::WindowGlobalCall(call).is_some() {
             if let Some(result) = self.DispatchWindowGlobal(call, runtime.as_deref_mut()) {
                 return result;
@@ -710,63 +800,6 @@ impl WindowJavaScriptBindings {
             if call.operation == HostOperation::kCall {
                 return object(PERFORMANCE_TIMING);
             }
-        }
-        if receiver == 0 && name == "__queueScrollCompletion" {
-            if call.operation == HostOperation::kGet {
-                return method(0, name);
-            }
-            if call.operation == HostOperation::kCall {
-                let Some(HostValue::JavaScriptFunction(resolve)) = args.first() else {
-                    return error("Scroll completion requires a resolver");
-                };
-                let resolve = resolve.clone();
-                // ScrollPromiseResolver posts instant completion after the
-                // synchronous native offset write, using the host task source.
-                self.EnqueueTaskWithRuntime(
-                    Box::new(move |runtime, realm| {
-                        let _ = runtime.Call(
-                            realm,
-                            &resolve,
-                            &HostValue::default(),
-                            &[HostValue::Record(vec![(
-                                "interrupted".into(),
-                                HostValue::Boolean(false),
-                            )])],
-                        );
-                    }),
-                    None,
-                );
-                return HostResult::default();
-            }
-        }
-        if receiver == 0 && name == "__randomHex" {
-            if call.operation == HostOperation::kGet {
-                return method(0, name);
-            }
-            if call.operation == HostOperation::kCall && args.len() == 1 {
-                let Some(HostValue::Number(count)) = args.first() else {
-                    return error("invalid random byte count");
-                };
-                if !count.is_finite() || *count < 0.0 || *count > 65536.0 || count.floor() != *count
-                {
-                    return error("invalid random byte count");
-                }
-                let mut bytes = vec![0; *count as usize];
-                if let Err(e) = getrandom::fill(&mut bytes) {
-                    return HostResult::Failure(
-                        JavaScriptExceptionKind::kRuntimeError,
-                        e.to_string(),
-                    );
-                }
-                let mut result = String::with_capacity(bytes.len() * 2);
-                const HEX: &[u8] = b"0123456789abcdef";
-                for byte in bytes {
-                    result.push(HEX[(byte >> 4) as usize] as char);
-                    result.push(HEX[(byte & 15) as usize] as char);
-                }
-                return string(result);
-            }
-            return error("random byte count is required");
         }
         if receiver == 0 && name == "structuredClone" {
             if call.operation == HostOperation::kGet {
@@ -928,6 +961,22 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         // Navigator.gpu runs in invoke() (no script).
         if Self::IsNavigatorGPUGetter(call) {
             return None;
+        }
+        // Crypto.getRandomValues (crypto.idl, [ViewReference]) fills the
+        // caller's view in place through the realm runtime.
+        if let Some(arguments) = Self::CryptoGetRandomValues(call) {
+            let arguments = arguments.to_vec();
+            return Some(Box::new(move |runtime| {
+                webapi_window::crypto::DispatchCrypto(
+                    &mut webapi_window::crypto::Crypto {
+                        runtime: Some(runtime),
+                    },
+                    webapi_bindings::idl::IDLOperation::Call,
+                    "getRandomValues",
+                    &arguments,
+                )
+                .unwrap_or_else(|| error("Illegal invocation"))
+            }));
         }
         // The generated members of Location, Navigator, Screen and the
         // plugin arrays run here; Location::SetLocation's navigation request
@@ -1775,9 +1824,6 @@ mod tests {
             globalThis.TextEncoder=globalThis.TextDecoder=function(){throw Error('author codec called')};
             try{if(new URLSearchParams('q=plain+%E4%B8%AD').get('q')!=='plain 中')throw Error('native form decoder')}
             finally{globalThis.TextEncoder=encoder;globalThis.TextDecoder=decoder;}
-            if(__randomHex(16).length !== 32 || !/^[0-9a-f]*$/.test(__randomHex(4))) throw Error('random');
-            rejected=false; try {__randomHex(0.5)} catch(e) {rejected=e instanceof TypeError}
-            if(!rejected) throw Error('random count');
             var log=[];
             var objectURL = URL.createObjectURL(new Blob(['hello',new Uint8Array([0,255])],{type:'application/octet-stream'}));
             if(!objectURL.startsWith('blob:https://www.example.test/'))throw Error('blob origin');

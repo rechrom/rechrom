@@ -224,13 +224,19 @@ fn main() {
             native: &["constructor", "message", "filename", "lineno", "colno", "error"],
             host: &[],
         },
+        // Wave B2 group 4: FormDataEvent (`form_data_event`, beside
+        // FormData, whose brand its formData member checks).
+        Binding {
+            interface: "FormDataEvent",
+            native: &["constructor", "formData"],
+            host: &[],
+        },
         // `encoding` (modules/encoding over encoding_rs), dispatched by
-        // the facade's store without a script invocation. encodeInto
-        // writes into the caller's view (the buffer wire copies it), so it
-        // stays a window_webidl.js method over the native encode.
+        // the facade's store; encodeInto ([ViewReference]) writes into the
+        // caller's view through the realm runtime.
         Binding {
             interface: "TextEncoder",
-            native: &["constructor", "encoding", "encode"],
+            native: &["constructor", "encoding", "encode", "encodeInto"],
             host: &[],
         },
         Binding {

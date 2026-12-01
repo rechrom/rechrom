@@ -510,7 +510,6 @@ impl AbortBindings {
         if !member.starts_with("__abort")
             && !member.starts_with("__navigation")
             && !member.starts_with("__trustedTypes")
-            && !member.starts_with("__formData")
             && !member.starts_with("__inputDataTransfer")
             && member != "__eventTargetCreate"
             && member != "__fetchStart"
@@ -529,8 +528,6 @@ impl AbortBindings {
                     .Invoke(&*owner, receiver, &member, &args, runtime)
             } else if member.starts_with("__inputDataTransfer") {
                 owner.InvokeInputDataTransfer(receiver, &member, &args, runtime)
-            } else if member.starts_with("__formData") {
-                owner.InvokeFormData(receiver, &member, &args, runtime)
             } else if member.starts_with("__navigation") {
                 owner.InvokeNavigation(receiver, &member, &args, runtime)
             } else {
@@ -574,8 +571,22 @@ impl AbortBindings {
         let result = if interface == "Headers" {
             webapi_fetch::bindings::DispatchHeaders(self, receiver, operation, member, args)
         } else if matches!(interface, "TextEncoder" | "TextDecoder") {
-            // modules/encoding: wrappers of this store, no script invocation.
-            webapi_fetch::encoding::DispatchEncoding(self, interface, receiver, operation, member, args)
+            // modules/encoding: wrappers of this store; encodeInto writes
+            // into the caller's view through the realm runtime.
+            webapi_fetch::encoding::DispatchEncoding(
+                self,
+                interface,
+                receiver,
+                operation,
+                member,
+                args,
+                Some(&mut *runtime),
+            )
+        } else if interface == "FormDataEvent" {
+            // core/html/forms: an Event wrapper of this store.
+            webapi_fetch::form_data_event::DispatchFormDataEvent(
+                self, receiver, operation, member, args,
+            )
         } else if webapi_fetch::messaging::IsMessaging(interface) {
             // core/messaging: postMessage serializes and a MessageEvent's
             // data deserializes in the Window's script invocation.

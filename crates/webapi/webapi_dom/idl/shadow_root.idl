@@ -28,8 +28,8 @@
 // shadow_root.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. One
 // webidl_codegen adaptation: onslotchange (EventHandler) is commented out;
 // it stays a bootstrap accessor like the other areas' EventHandler
-// attributes. `ShadowRoot includes DocumentOrShadowRoot` stays an
-// unresolved include, as Document's.
+// attributes. `ShadowRoot includes DocumentOrShadowRoot` resolves to the
+// trimmed mixin (getSelection, not bound on ShadowRoot).
 
 // https://dom.spec.whatwg.org/#interface-shadowroot
 

@@ -28,169 +28,23 @@ Object.defineProperty(Performance.prototype, 'now',
   Object.defineProperty(Performance.prototype, 'timing', {get, enumerable: true, configurable: true});
 }
 Object.setPrototypeOf(performance, Performance.prototype);
-// Window CSSOM View, LocalDOMWindow::scrollTo/scrollBy. Native viewport state
-// and writes use the same scroll owner as input and Element scrolling.
-const scrollInvoke = __domInvoke, queueScrollCompletion = __queueScrollCompletion;
-const ScrollPromise = Promise;
-function windowScroll(receiver, args, relative) {
-  try {
-    if (receiver != null && receiver !== window && receiver !== globalThis)
-      throw new TypeError('Illegal invocation');
-    let left, top, behavior = 'auto';
-    if (args.length > 1) {
-      left = +args[0]; top = +args[1];
-    } else {
-      const options = args[0];
-      if (options != null && typeof options !== 'object' && typeof options !== 'function')
-        throw new TypeError('Scroll options must be an object');
-      if (options != null) {
-        const requestedBehavior = options.behavior;
-        if (requestedBehavior !== undefined) behavior = `${requestedBehavior}`;
-        if (!['auto','instant','smooth'].includes(behavior))
-          throw new TypeError('Invalid scroll behavior');
-        const requestedLeft = options.left;
-        if (requestedLeft !== undefined) left = +requestedLeft;
-        const requestedTop = options.top;
-        if (requestedTop !== undefined) top = +requestedTop;
-      }
-    }
-    const unsupported = scrollInvoke(window,'viewportScroll',relative,left,top,behavior);
-    if (unsupported) throw new DOMException(unsupported,'NotSupportedError');
-    // The instant source path completes its native offset change synchronously,
-    // then posts ScrollPromiseResolver settlement to the DOM-manipulation queue.
-    return new ScrollPromise(resolve => queueScrollCompletion(resolve));
-  } catch (error) {
-    // The pinned Window IDL is Promise-returning; conversion/receiver errors
-    // become rejections through ExceptionToRejectPromiseScope.
-    return ScrollPromise.reject(error);
-  }
-}
-globalThis.scroll = function scroll() { return windowScroll(this,arguments,false); };
-globalThis.scrollTo = function scrollTo() { return windowScroll(this,arguments,false); };
-globalThis.scrollBy = function scrollBy() { return windowScroll(this,arguments,true); };
-// scrollX / scrollY / pageXOffset / pageYOffset are generated [Global]
-// Window members (webapi_window).
-
-const randomHex = __randomHex;
-// MessageChannel, MessagePort and MessageEvent are generated (webapi_fetch
-// `messaging`, the DOM bootstrap's `fetch` marker).
-
-// requestIdleCallback / cancelIdleCallback and IdleDeadline are generated
-// (webapi_window `scripted_idle_task_controller`).
-// Performance, PerformanceEntry / Mark / Measure / EventTiming and
-// PerformanceObserver(EntryList) are generated (webapi_window `performance`
-// over the Window store's PerformanceTimeline).
-globalThis.CSS = {
-  supports(property,value) {
-    if (arguments.length === 1) { const match = String(property).match(/^\s*\(?\s*([\w-]+)\s*:\s*(.*?)\s*\)?\s*$/);
-      if (!match) return false; property = match[1]; value = match[2]; }
-    return __domInvoke(window, 'cssSupports', String(property), String(value));
-  },
-  escape(value) {
-    const text = String(value); let result = '';
-    for (let i=0;i<text.length;i++) { const code = text.charCodeAt(i), c=text[i];
-      if (code === 0) result += '\ufffd';
-      else if (code <= 31 || code === 127 || (i===0 && code>=48 && code<=57) ||
-               (i===1 && code>=48 && code<=57 && text[0]==='-')) result += '\\' + code.toString(16) + ' ';
-      else if (i===0 && c==='-' && text.length===1) result += '\\-';
-      else if (code>=128 || /[a-zA-Z0-9_-]/.test(c)) result += c;
-      else result += '\\'+c;
-    } return result;
-  }
-};
+// The Window's generated members, routed natively: scroll / scrollTo /
+// scrollBy and getSelection (webapi_window window.idl), the CSS namespace
+// (webapi_css css.idl), DOMException (webapi_dom dom_exception.idl),
+// FormDataEvent (webapi_fetch form_data_event.idl), TextEncoder.encodeInto
+// and Crypto.getRandomValues ([ViewReference]: the caller's view is filled
+// in place).
+const scrollInvoke = __domInvoke;
 // History is generated (webapi_window history.idl, the DOM bootstrap's
 // `window` marker); window.history stays the Window's getter.
 Object.defineProperty(globalThis,'history',{get(){return scrollInvoke(globalThis,'__navigationHistoryWindow');},enumerable:true,configurable:true});
-// TextEncoder / TextDecoder are generated (webapi_fetch `encoding`, the DOM
-// bootstrap's `fetch` marker). encodeInto writes into the caller's
-// Uint8Array, which the copying buffer-source wire cannot carry: it stays
-// script over the native encode (text_encoder.cc EncodeInto: whole code
-// points that fit).
-{
-  const encode = TextEncoder.prototype.encode, isUint8Array = value => value instanceof Uint8Array;
-  Object.defineProperty(TextEncoder.prototype, 'encodeInto', {configurable:true, enumerable:true, writable:true,
-    value: function encodeInto(source, destination) {
-      if (arguments.length < 2) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': 2 arguments required, but only " + arguments.length + " present.");
-      source = String(source);
-      if (!isUint8Array(destination)) throw new TypeError("Failed to execute 'encodeInto' on 'TextEncoder': parameter 2 is not of type 'Uint8Array'.");
-      let read = 0, written = 0;
-      for (const char of source) {
-        const bytes = encode.call(this, char);
-        if (written + bytes.length > destination.length) break;
-        destination.set(bytes, written); written += bytes.length; read += char.length;
-      }
-      if (!source.length) encode.call(this, '');
-      return {read, written};
-    }});
-}
-
-// FormData, Blob and File are generated (webapi_fetch, the DOM bootstrap's
-// `fetch` marker). FormDataEvent stays script over the native FormData.
-function formDataString(value) { if(typeof value==='symbol')throw new TypeError('Cannot convert a Symbol value to a string');return String(value); }
-class FormDataEvent extends Event {
-  constructor(type,options) {
-    if(arguments.length<2||options==null||!('formData' in Object(options)))throw new TypeError('formData is required');
-    const data=options.formData;
-    const event=scrollInvoke(globalThis,'__formDataEventCreate',formDataString(type),data,!!options.bubbles,!!options.cancelable,!!options.composed);
-    if(new.target!==FormDataEvent)Object.setPrototypeOf(event,new.target.prototype);
-    return event;
-  }
-  get formData() { return scrollInvoke(this,'__formDataEventData'); }
-}
-for(const name of ['type','bubbles','cancelable','composed','isTrusted','defaultPrevented','timeStamp'])Object.defineProperty(FormDataEvent.prototype,name,{get(){return scrollInvoke(this,'__eventAttribute',name);},enumerable:true,configurable:true});
-for(const name of ['preventDefault','stopPropagation','stopImmediatePropagation'])Object.defineProperty(FormDataEvent.prototype,name,{value:function(){scrollInvoke(this,name);},writable:true,enumerable:true,configurable:true});
-__domInstall('FormDataEvent',FormDataEvent.prototype);Object.defineProperty(FormDataEvent.prototype,Symbol.toStringTag,{value:'FormDataEvent',configurable:true});globalThis.FormDataEvent=FormDataEvent;
-
-class DOMException extends Error {
-  constructor(message = '', name = 'Error') {
-    const value = scrollInvoke(globalThis, '__createDOMException', String(message), String(name));
-    if (new.target !== DOMException) Object.setPrototypeOf(value, new.target.prototype);
-    return value;
-  }
-  get name() { return scrollInvoke(this, '__domExceptionName'); }
-  get message() { return scrollInvoke(this, '__domExceptionMessage'); }
-  get code() { return scrollInvoke(this, '__domExceptionCode'); }
-}
-// Source DOMException.idl:47-82 (legacy constants).
-for (const [index, name] of ['INDEX_SIZE_ERR', 'DOMSTRING_SIZE_ERR', 'HIERARCHY_REQUEST_ERR', 'WRONG_DOCUMENT_ERR', 'INVALID_CHARACTER_ERR', 'NO_DATA_ALLOWED_ERR', 'NO_MODIFICATION_ALLOWED_ERR', 'NOT_FOUND_ERR', 'NOT_SUPPORTED_ERR', 'INUSE_ATTRIBUTE_ERR', 'INVALID_STATE_ERR', 'SYNTAX_ERR', 'INVALID_MODIFICATION_ERR', 'NAMESPACE_ERR', 'INVALID_ACCESS_ERR', 'VALIDATION_ERR', 'TYPE_MISMATCH_ERR', 'SECURITY_ERR', 'NETWORK_ERR', 'ABORT_ERR', 'URL_MISMATCH_ERR', 'QUOTA_EXCEEDED_ERR', 'TIMEOUT_ERR', 'INVALID_NODE_TYPE_ERR', 'DATA_CLONE_ERR'].entries()) {
-  Object.defineProperty(DOMException, name, {value:index+1, enumerable:true});
-  Object.defineProperty(DOMException.prototype, name, {value:index+1, enumerable:true});
-}
-Object.defineProperty(DOMException.prototype, Symbol.toStringTag, {value:'DOMException', configurable:true});
-__domInstall('DOMException',DOMException.prototype);
-globalThis.DOMException = DOMException;
 // The Window's Crypto (window_or_worker_global_scope_crypto.idl) is a
-// Window-owned platform object of the generated Crypto (randomUUID is
-// native, webapi_window::crypto). getRandomValues fills the caller's view
-// in place, which the generated buffer-source wire (a copy) cannot carry:
-// crypto.cc:50-74's checks and fill stay here over the Window's entropy.
+// Window-owned platform object of the generated Crypto.
 Object.setPrototypeOf(crypto, Crypto.prototype);
-{
-  const typedArrayTag = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), Symbol.toStringTag).get;
-  const integerArrays = ['Int8Array','Uint8Array','Uint8ClampedArray','Int16Array','Uint16Array','Int32Array','Uint32Array','BigInt64Array','BigUint64Array'];
-  Object.defineProperty(Crypto.prototype, 'getRandomValues', {configurable:true, enumerable:true, writable:true,
-    value: function getRandomValues(array) {
-      if (!scrollInvoke(globalThis, '__domHasInterface', this, 'Crypto')) throw new TypeError('Illegal invocation');
-      if (!arguments.length) throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': 1 argument required, but only 0 present.");
-      if (!ArrayBuffer.isView(array)) throw new TypeError("Failed to execute 'getRandomValues' on 'Crypto': parameter 1 is not of type 'ArrayBufferView'.");
-      const type = typedArrayTag.call(array);
-      if (!integerArrays.includes(type))
-        throw new DOMException("The provided ArrayBufferView is of type '" + (type || 'DataView') + "', which is not an integer array type.", 'TypeMismatchError');
-      if (array.byteLength > 65536)
-        throw new DOMException("The ArrayBufferView's byte length (" + array.byteLength + ") exceeds the number of bytes of entropy available via this API (65536).", 'QuotaExceededError');
-      const hex = randomHex(array.byteLength);
-      const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
-      for (let index = 0; index < bytes.length; ++index) bytes[index] = parseInt(hex.slice(index * 2, index * 2 + 2), 16);
-      return array;
-    }});
-  Object.defineProperty(Crypto.prototype.getRandomValues, 'length', {value: 1});
-}
 // XMLHttpRequest is generated (webapi_fetch xml_http_request.idl, installed
 // at the DOM bootstrap's fetch marker, with its EventHandler attributes). A
 // finished load reports its resource timing entry natively.
-// Window::getSelection (window.idl, not bound): the document's one
-// generated Selection (webapi_dom selection.idl).
-globalThis.getSelection = function getSelection() { return scrollInvoke(document, '__selectionObject'); };
+
 
 // Source: Blink CustomElementRegistry / ScriptCustomElementDefinitionBuilder.
 // DOM owns definitions, element states and reaction queues. This realm retains

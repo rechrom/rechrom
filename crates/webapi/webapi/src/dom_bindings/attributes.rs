@@ -46,6 +46,9 @@ impl DOMJavaScriptBindings {
             _ if *lenient => return HostResult::default(),
             _ => return Self::type_error("Illegal invocation"),
         };
+        if interface == "DOMException" {
+            return self.DOMExceptionMember(receiver, member);
+        }
         if let Some(result) = self.ElementScrollAttribute(receiver, interface, member, None) {
             return result;
         }
@@ -72,6 +75,11 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn ImplementsDOMInterface(&self, receiver: HostObjectId, interface: &str) -> bool {
+        // The generated DOMException (webapi_dom dom_exception.idl): a
+        // native DOMException record.
+        if interface == "DOMException" {
+            return self.native_record_classes.borrow().get(&receiver) == Some(&"DOMException");
+        }
         // EventTarget and the Event family (`webapi_events::bindings`).
         if GeneratedBindings().Area(interface) == Some(IDLArea::Events) {
             return webapi_events::bindings::Implements(interface, self, receiver);

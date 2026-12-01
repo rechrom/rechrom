@@ -33,6 +33,7 @@ pub mod doors;
 pub mod dom_url;
 pub mod encoding;
 pub mod form_data;
+pub mod form_data_event;
 pub mod global_fetch;
 pub mod headers;
 pub mod messaging;

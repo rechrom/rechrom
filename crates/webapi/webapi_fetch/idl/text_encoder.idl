@@ -28,11 +28,17 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// modules/encoding/text_encoder.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen adaptation: encodeInto carries [ViewReference] (its
+// destination crosses as itself, not as copied bytes:
+// TextEncoder::encodeInto writes into it in place).
+
 [
     Exposed=(Window,Worker,SharedStorageWorklet,ShadowRealm) // TODO(crbug.com/41480387): This should be Exposed=*
 ] interface TextEncoder {
     [CallWith=ExecutionContext, RaisesException, MeasureAs=TextEncoderConstructor] constructor();
     readonly attribute DOMString encoding;
     [MeasureAs=TextEncoderEncode, RaisesException] Uint8Array encode(optional USVString input = "");
-    [MeasureAs=TextEncoderEncodeInto] TextEncoderEncodeIntoResult encodeInto(USVString source, Uint8Array destination);
+    [MeasureAs=TextEncoderEncodeInto, ViewReference] TextEncoderEncodeIntoResult encodeInto(USVString source, Uint8Array destination);
 };

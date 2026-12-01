@@ -31,6 +31,10 @@ const DOM_OBJECT_INTERFACES: &[&str] = &[
 /// MutationObserverRegistration traces its observer from the observed node.
 const OBSERVING_ROOT_REASON: u64 = 11;
 
+/// Root reason of the document's Selection wrapper (a Window-owned
+/// wrapper's, as History's and the GPU's).
+const SELECTION_ROOT_REASON: u64 = 9;
+
 /// One webapi_dom native owner bound to a wrapper (its identity is the
 /// native's: ScriptWrappable <-> wrapper).
 pub(super) struct NativeDOMObject {
@@ -384,11 +388,36 @@ impl DOMJavaScriptBindings {
         Self::value(HostValue::Object(wrapper))
     }
 
-    /// Window.getSelection / Document.getSelection: the document's one
-    /// Selection (DOMSelection of its TreeScope).
+    /// Document.getSelection: the document's one Selection (DOMSelection of
+    /// its TreeScope).
     pub(super) fn DocumentSelection(&self) -> HostResult {
         let object = self.selection_object.clone();
         Self::value(HostValue::Object(self.native_abort.Wrap("Selection", object)))
+    }
+
+    /// Window.getSelection (window.idl, a host member of the generated
+    /// Window): LocalDOMWindow::getSelection (local_dom_window.cc:1474-1480)
+    /// answers the document's DOMSelection, lent with this store's
+    /// namespace to the realm global host, which reads it in invoke().
+    pub(crate) fn SelectionWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
+        let store = Rc::downgrade(&self.native_abort);
+        let object = self.selection_object.clone();
+        let rooted = Cell::new(false);
+        Rc::new(move || {
+            let store = store.upgrade()?;
+            let wrapper = store.Wrap("Selection", object.clone());
+            // The document's DOMSelection is traced by its TreeScope for
+            // the document's lifetime: root its wrapper once, as the
+            // Window's other owned wrappers (History, GPU).
+            if !rooted.replace(true) {
+                store.PublishChange(javascript::javascript_runtime::HostObjectTraceChange::Root {
+                    id: wrapper.id,
+                    reason: SELECTION_ROOT_REASON,
+                    rooted: true,
+                });
+            }
+            Some(store.NativeValue(wrapper.id))
+        })
     }
 
     /// Whether `interface` is one of this module's interfaces (or a range
