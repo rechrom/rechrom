@@ -16,7 +16,6 @@ html = { path = "../html" }
 image_resource = { path = "../../image_resource" }
 javascript = { path = "../../javascript" }
 layout = { path = "../../layout/layout" }
-page_mutation = { path = "../../page_mutation" }
 resource = { path = "../../loader/resource" }
 style = { path = "../../style/style" }
 style_parser = { path = "../../style/style_parser" }

@@ -12,12 +12,15 @@
 //!   (core/loader/modulescript/module_script_loader.cc).
 //!
 //! These clients need the CSS parser, the Layout resource catalog
-//! (`ConstraintSpace` fonts and images), the JavaScript module compiler and
-//! `page_mutation`, so they sit on the assembly side. They drive the Loader's
-//! request side (`resource::ResourceFetcher`, `document_loader::ResourceLoader`
-//! and `document_loader::font_resource::FontResource`) and hand finished
-//! resources to Page as `page_mutation::ResourceMutation` values; the Loader
-//! packages never name them.
+//! (`ConstraintSpace` fonts and images) and the JavaScript module compiler,
+//! so they sit on the assembly side. They drive the Loader's request side
+//! (`resource::ResourceFetcher`, `document_loader::ResourceLoader` and
+//! `document_loader::font_resource::FontResource`). A finished resource
+//! changes its consuming owner in place (`dom::image_resource`, the font
+//! engine's FontFaceCache, `DOM::FontsNeedUpdate`) and the frame's
+//! `DocumentResourceHost` receives only the resulting
+//! `foundation::LifecycleInvalidation` and the compositor/paint routes; the
+//! Loader packages never name them.
 
 mod css_url_reference;
 mod module_resources;
@@ -26,7 +29,8 @@ mod resource_fetcher;
 pub use css_url_reference::ResolveCSSStyleSheetURLs;
 pub use module_resources::{ModuleLoadError, ModuleResources};
 pub use resource_fetcher::{
-    DocumentResourceFetcher, DocumentResourceFetcherClient, FontFaceSourceInput,
+    DocumentResourceFetcher, DocumentResourceFetcherClient, DocumentResourceHost,
+    FontFaceSourceInput,
     ImageResourceRequestFacts, ImageResourceResponseFacts, RawResourceFetchOptions,
     ResourceCacheValidationSuppressor, ResponsiveImageInput, ResponsiveImageSourceInput,
     StyleSheetImportFailure, StyleSheetImportLoad, StyleSheetImportPoll,

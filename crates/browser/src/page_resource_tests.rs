@@ -1,15 +1,16 @@
 //! Frozen independent source Browser::Open evidence. The URL loader is a
 //! deterministic test transport; parser, CSS, decoding, fonts, layout and paint
 //! are the production Rust implementations.
-use document_resources::{DocumentResourceFetcher, DocumentResourceFetcherClient};
+use document_resources::{
+    DocumentResourceFetcher, DocumentResourceFetcherClient, DocumentResourceHost,
+};
 use dom::DOM;
 use image_decoder::skia_image_decoder::SkiaImageDecoder;
 use javascript::{
     javascript_runtime::JavaScriptRuntime, quickjs_javascript_runtime::QuickJsJavaScriptRuntime,
 };
-use layout::input::{ConstraintSpace, FontFace};
+use layout::input::FontFace;
 use script_loading::script_scheduler::{ScriptLoadClient, ScriptScheduler};
-use page_mutation::ResourceMutation;
 use std::{cell::RefCell, io, path::PathBuf, rc::Rc};
 use url_loader::{RequestDestination, URLLoadOperation, URLLoader, URLRequest, URLResponse};
 use webapi::dom_bindings::DOMJavaScriptBindings;
@@ -85,9 +86,36 @@ impl URLLoader for Loader {
         }))
     }
 }
-struct Client {
+/// The fetcher changes the image and font owners itself; the fixture's host
+/// clears resolved styles on a style invalidation, as Page's lifecycle would
+/// re-resolve them, and records failures.
+struct Host {
     document: Rc<RefCell<DOM>>,
-    constraints: Rc<RefCell<ConstraintSpace>>,
+    trace: Rc<RefCell<Vec<String>>>,
+}
+impl DocumentResourceHost for Host {
+    fn InvalidateLifecycle(&self, invalidation: foundation::LifecycleInvalidation) {
+        if invalidation.style {
+            self.document
+                .borrow_mut()
+                .GetDocumentMut()
+                .ClearResolvedStyles();
+        }
+    }
+    fn PresentVideoFrame(&self, _: u64, _: image_resource::VideoFrameResource) {
+        panic!("source no-script fixture has no video")
+    }
+    fn DocumentImageFrameChanged(&self, _: std::sync::Arc<image_resource::DocumentImageFrame>) {
+        panic!("source no-script fixture has no document images")
+    }
+    fn DidFailResource(&self, url: &str, error: &str) {
+        self.trace
+            .borrow_mut()
+            .push(format!("failure\t{url}\t{error}"));
+    }
+}
+struct Client {
+    host: Host,
     trace: Rc<RefCell<Vec<String>>>,
 }
 impl ScriptLoadClient for Client {
@@ -101,36 +129,8 @@ impl ScriptLoadClient for Client {
     }
 }
 impl DocumentResourceFetcherClient for Client {
-    fn ApplyResourceMutation(&mut self, mutation: ResourceMutation) {
-        match mutation {
-            ResourceMutation::ImageResourceReady(value) => {
-                let mut owner = self.document.borrow_mut();
-                dom::image_resource::AddImageResource(
-                    &mut owner,
-                    &mut self.constraints.borrow_mut(),
-                    value.source,
-                    value.image,
-                );
-                owner.GetDocumentMut().ClearResolvedStyles();
-            }
-            ResourceMutation::FontResourceReady(value) => {
-                self.constraints.borrow_mut().fonts.push(value.font)
-            }
-            ResourceMutation::FontFaceResourceChanged {
-                font: Some(font), ..
-            } => self.constraints.borrow_mut().fonts.push(font),
-            ResourceMutation::FontFaceResourceChanged { font: None, .. } => {
-                panic!("fixture has no font set deletion")
-            }
-            ResourceMutation::ResourceLoadFailed(value) => {
-                self.DidFailResource(&value.url, &value.error)
-            }
-            ResourceMutation::VideoFrameChanged(_)
-            | ResourceMutation::DocumentImageFrameChanged(_)
-            | ResourceMutation::DocumentImageIntrinsicSizeChanged(_) => {
-                panic!("source no-script fixture has no document images")
-            }
-        }
+    fn Host(&self) -> &dyn DocumentResourceHost {
+        &self.host
     }
     fn HasJavaScript(&self) -> bool {
         false
@@ -209,8 +209,10 @@ fn body() {
     script_loading::script_scheduler::test_support::InstallLifecycleDispatcher(&mut scheduler);
     scheduler.InstallResourceFetcher(resources.clone()).unwrap();
     let mut client = Client {
-        document: document.clone(),
-        constraints: constraints.clone(),
+        host: Host {
+            document: document.clone(),
+            trace: trace.clone(),
+        },
         trace: trace.clone(),
     };
     scheduler

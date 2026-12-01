@@ -110,6 +110,19 @@ same owner work with different (partly missing) invalidation. Both copies
 collapse into the owner methods below; the client trait keeps only event
 dispatch.
 
+Status (R1 B4): done. `ResourceMutation` and its payload types are gone from
+`page_mutation`. `DocumentResourceFetcher` calls the owners itself
+(`dom::image_resource::{ImageNotifyFinished, ImageNotifyFailed,
+UpdateImageFrame, ImageSizeChanged, SetCurrentVideoFrame}`,
+`FontEngine::FontFaceCacheChanged` + `DOM::FontsNeedUpdate`, the broken-image
+catalog insert in `PrepareBrokenImageResources`) and reports to the frame's
+one `DocumentResourceHost` (`PageState` for the local root,
+`FrameDocumentLoader` for a child): `InvalidateLifecycle`,
+`PresentVideoFrame`, `DocumentImageFrameChanged`, `DidFailResource`.
+`DocumentResourceFetcherClient` keeps event dispatch plus `Host()`. The
+`FontResourceReady` and font `ResourceLoadFailed` arms had no producer and
+were dropped with Page's `document_fonts` copy.
+
 | Producer | Page site (root / child) | Writes today | Blink owner / method | Target engine and typed method | Invalidation |
 |---|---|---|---|---|---|
 | html_image_loader.rs:773 (broken-image placeholders; `SetPlatformImageResourcePublisher` has no caller) | page.rs:4069 / navigation.rs:1216 | `constraints.PushImage`, `dirty` | ImageResourceContent::CreateLoaded for the UA broken image | resource memory cache: `ResourceFetcher` owns the image list Layout reads (`AddImageResource`) | `visual_update` |

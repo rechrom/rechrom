@@ -1024,7 +1024,6 @@ dependencies = [
  "image_resource",
  "javascript",
  "layout",
- "page_mutation",
  "resource",
  "style",
  "style_parser",
@@ -3380,7 +3379,6 @@ dependencies = [
  "animation",
  "cssom",
  "dom",
- "image_resource",
  "layout",
  "layout_style",
 ]
