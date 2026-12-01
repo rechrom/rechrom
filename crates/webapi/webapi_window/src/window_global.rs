@@ -12,9 +12,9 @@
 //! current Document's bindings (or the Window's own wrapper store), which
 //! hold the realm's generated registry.
 //!
-//! The selection follows the generated bindings: a `__domAttributeGetter` /
-//! `__domAttributeSet` / `__domInvoke` call whose receiver is a
-//! Window-owned platform object runs that object's generated
+//! The selection follows the generated bindings: a native getter
+//! (`__domAttributeGetter`) or a generated member function's call whose
+//! receiver is a Window-owned platform object runs that object's generated
 //! `Dispatch<Name>` (`bindings::Dispatch`), one whose receiver is the global
 //! runs the generated `DispatchWindow` (`bindings::DispatchWindow`), and a
 //! generated Window EventHandler attribute is the Window's attribute event

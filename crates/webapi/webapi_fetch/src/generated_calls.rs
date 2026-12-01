@@ -1,17 +1,18 @@
 //! The host calls of this area's generated interfaces (AbortController,
 //! AbortSignal, Trusted Types, the Navigation API, XMLHttpRequest, the
 //! body interfaces, MessagePort, ...): a generated getter
-//! (`__domAttributeGetter`), setter (`__domAttributeSet`), operation,
-//! constructor (`__idlConstruct`) or static operation (`__idlStatic`) read
-//! off the bootstrap's wire, and FormData's constructor argument
+//! (`__domAttributeGetter`) or a setter, operation, constructor or static
+//! operation member function's typed call (`webapi_bindings::
+//! wrapper_store::GeneratedCall`), and FormData's constructor argument
 //! conversion. The facade runs the read call as a continuation in the
 //! Window store that owns the receiver: AbortSignal's algorithms dispatch
 //! `abort` events and Trusted Types policies call author callbacks, so the
 //! native runs with the current script invocation once the bindings borrow
 //! is released.
 
-use javascript::javascript_runtime::{HostCall, HostOperation, HostValue, JavaScriptNull};
+use javascript::javascript_runtime::{HostCall, HostValue, JavaScriptNull};
 use webapi_bindings::idl::IDLOperation;
+use webapi_bindings::wrapper_store::GeneratedCall;
 
 use crate::bindings::Interface;
 
@@ -61,51 +62,55 @@ pub fn ReadFetchCall<'a>(
     call: &HostCall<'a>,
     receiver_interface: &dyn Fn(&HostValue) -> Option<(u64, &'static str)>,
 ) -> Option<FetchCall<'a>> {
-    if call.receiver != 0 || call.operation != HostOperation::kCall {
-        return None;
-    }
     let (receiver, interface, operation, member, arguments): (u64, &'static str, IDLOperation, &'a str, &'a [HostValue]) =
-        match (call.member, call.arguments) {
-            ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..]) => {
+        match GeneratedCall::Read(call)? {
+            GeneratedCall::Getter {
+                receiver: value,
+                interface,
+                member,
+            } => {
                 let (id, actual) = receiver_interface(value)?;
                 if actual != interface {
                     return None;
                 }
                 (id, actual, IDLOperation::Get, member, &[])
             }
-            ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), rest @ ..])
-                if kind == "__idlConstruct" =>
-            {
+            GeneratedCall::Construct { interface, arguments } => {
                 let entry = Interface(interface)?;
-                (0, entry.name, IDLOperation::Construct, "constructor", rest)
+                (0, entry.name, IDLOperation::Construct, "constructor", arguments)
             }
-            (
-                "__domInvoke",
-                [_, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), rest @ ..],
-            ) if kind == "__idlStatic" => {
+            GeneratedCall::Static {
+                interface,
+                member,
+                arguments,
+            } => {
                 let entry = Interface(interface)?;
-                (0, entry.name, IDLOperation::Call, member, rest)
+                (0, entry.name, IDLOperation::Call, member, arguments)
             }
-            (
-                "__domInvoke",
-                [value, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), argument, ..],
-            ) if kind == "__domAttributeSet" => {
+            GeneratedCall::Setter {
+                receiver: value,
+                interface,
+                member,
+                value: argument,
+            } => {
                 let (id, actual) = receiver_interface(value)?;
                 if actual != interface {
                     return None;
                 }
                 (id, actual, IDLOperation::Set, member, std::slice::from_ref(argument))
             }
-            ("__domInvoke", [value, HostValue::String(member), rest @ ..])
-                if !member.starts_with("__") || member == "__idlIterate" =>
-            {
+            GeneratedCall::Operation {
+                receiver: value,
+                member,
+                arguments,
+            } if !member.starts_with("__") || member == "__idlIterate" => {
                 let (id, actual) = receiver_interface(value)?;
                 if !Declares(actual, member) {
                     return None;
                 }
-                (id, actual, IDLOperation::Call, member, rest)
+                (id, actual, IDLOperation::Call, member, arguments)
             }
-            _ => return None,
+            GeneratedCall::Operation { .. } => return None,
         };
     Some(FetchCall {
         receiver,
