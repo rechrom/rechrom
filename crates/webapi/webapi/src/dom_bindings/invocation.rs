@@ -128,27 +128,25 @@ impl DOMJavaScriptBindings {
             arguments,
         }) = GeneratedCall::Read(call)
         {
-            {
-                if member == "fetch" {
-                    return Some(self.PrepareWindowFetch(arguments));
-                }
-                // Window::getComputedStyle (local_dom_window.cc): the
-                // element's CSSComputedStyleDeclaration. The generated
-                // binding checked the Element argument.
-                if member == "getComputedStyle" {
-                    // The Element crossed from the realm global host's
-                    // namespace (a retained reference of this one).
-                    let Some(element) = arguments.first().and_then(|value| self.LocalHostObject(value))
-                    else {
-                        return Some(Box::new(|_| Self::type_error("Illegal invocation")));
-                    };
-                    return Some(self.PrepareStyleDeclaration(CSSWrapperKey::ComputedStyle(element)));
-                }
-                if member == "matchMedia" {
-                    let owner = self.window_store.clone();
-                    let arguments = arguments.to_vec();
-                    return Some(Box::new(move |_| owner.MatchMedia(&arguments)));
-                }
+            if member == "fetch" {
+                return Some(self.PrepareWindowFetch(arguments));
+            }
+            // Window::getComputedStyle (local_dom_window.cc): the
+            // element's CSSComputedStyleDeclaration. The generated
+            // binding checked the Element argument.
+            if member == "getComputedStyle" {
+                // The Element crossed from the realm global host's
+                // namespace (a retained reference of this one).
+                let Some(element) = arguments.first().and_then(|value| self.LocalHostObject(value))
+                else {
+                    return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                };
+                return Some(self.PrepareStyleDeclaration(CSSWrapperKey::ComputedStyle(element)));
+            }
+            if member == "matchMedia" {
+                let owner = self.window_store.clone();
+                let arguments = arguments.to_vec();
+                return Some(Box::new(move |_| owner.MatchMedia(&arguments)));
             }
         }
         // WebGLRenderingContextBase getParameter / readPixels (generated
@@ -160,13 +158,11 @@ impl DOMJavaScriptBindings {
             arguments: rest,
         }) = GeneratedCall::Read(call)
         {
-            {
-                if let Some(id) = self.LocalHostObject(value).filter(|id| self.webgl_contexts.Contains(*id)) {
-                    if let Some(continuation) =
-                        webapi_webgl::bindings::PrepareContextMember(&self.webgl_contexts, id, member, rest)
-                    {
-                        return Some(continuation);
-                    }
+            if let Some(id) = self.LocalHostObject(value).filter(|id| self.webgl_contexts.Contains(*id)) {
+                if let Some(continuation) =
+                    webapi_webgl::bindings::PrepareContextMember(&self.webgl_contexts, id, member, rest)
+                {
+                    return Some(continuation);
                 }
             }
         }
