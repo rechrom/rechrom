@@ -59,7 +59,10 @@ fn main() {
             // Window store's areas behind Storage's named-property wrapper.
             // getSelection (window.idl): the document's Selection in the DOM
             // bindings' store.
-            host: &["fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection"],
+            host: &[
+                "fetch", "matchMedia", "localStorage", "sessionStorage", "getSelection",
+                "getComputedStyle", "history", "navigation",
+            ],
         },
         Binding {
             interface: "Location",

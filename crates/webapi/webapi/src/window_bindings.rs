@@ -1016,8 +1016,14 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         // localStorage / sessionStorage (window_local_storage.idl, host
         // members): the Window store's areas; the first read creates the
         // named-property wrapper with the runtime.
-        if let Some((_, "fetch" | "matchMedia" | "localStorage" | "sessionStorage", _)) =
-            Self::WindowGlobalCall(call)
+        // getComputedStyle (window.idl, a host member): the element's
+        // CSSComputedStyleDeclaration wrapper, created with the runtime.
+        if let Some((
+            _,
+            "fetch" | "matchMedia" | "localStorage" | "sessionStorage" | "getComputedStyle"
+            | "history" | "navigation",
+            _,
+        )) = Self::WindowGlobalCall(call)
         {
             return self.InvocationDOM(call).borrow_mut().PrepareInvocation(call);
         }

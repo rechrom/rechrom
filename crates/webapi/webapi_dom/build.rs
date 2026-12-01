@@ -165,7 +165,7 @@ fn main() {
         Binding {
             interface: "SVGElement",
             native: &[],
-            host: &["focus", "blur"],
+            host: &["focus", "blur", "style"],
         },
         Binding {
             interface: "SVGGraphicsElement",
@@ -187,7 +187,7 @@ fn main() {
         Binding {
             interface: "MathMLElement",
             native: &[],
-            host: &["focus", "blur"],
+            host: &["focus", "blur", "style"],
         },
         Binding {
             interface: "AbstractRange",

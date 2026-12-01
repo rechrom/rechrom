@@ -18,6 +18,53 @@ impl DOMJavaScriptBindings {
         self.CSSWrapperIds().Id(key)
     }
 
+    /// The wrapper of an element's CSSStyleDeclaration (`key`: its inline
+    /// declaration, ElementCSSInlineStyle::style, or its computed one,
+    /// Window::getComputedStyle). The declaration's wrapper is a V8
+    /// CSSStyleDeclaration instance whose named properties are intercepted
+    /// natively (V8CSSStyleDeclaration NamedPropertyHandlerConfiguration ->
+    /// CSSStyleDeclaration::AnonymousNamedGetter/Setter,
+    /// css_style_declaration.cc:173-243); creating it needs the runtime, so
+    /// the first read creates it in a continuation and later reads answer
+    /// that same wrapper ([SameObject]: element.cc EnsureElementRareData().
+    /// EnsureInlineCSSStyleDeclaration keeps one declaration per element;
+    /// the runtime keeps the interceptor object as the id's wrapper).
+    /// Rechrom keeps one computed declaration per element as well (Blink's
+    /// [NewObject] getComputedStyle creates one per call).
+    pub(super) fn PrepareStyleDeclaration(&self, key: CSSWrapperKey) -> HostContinuation {
+        let element = match key {
+            CSSWrapperKey::InlineStyle(element) | CSSWrapperKey::ComputedStyle(element) => element,
+            _ => unreachable!("PrepareStyleDeclaration takes an element declaration key"),
+        };
+        let is_element = self.node(element).is_some_and(|index| {
+            self.document.borrow().GetDocument().Node(index).Type() == DOMNodeType::kElement
+        });
+        if !is_element {
+            return Box::new(|_| Self::type_error("Illegal invocation"));
+        }
+        let declaration = self.CSSWrapperId(key);
+        if !self.css_wrappers.borrow_mut().MarkInterceptorCreated(declaration) {
+            return Box::new(move |_| {
+                Self::value(HostValue::Object(HostObjectRef { id: declaration }))
+            });
+        }
+        let binding = javascript::javascript_runtime::HostNamedPropertiesBinding {
+            wrapper: true,
+            holder: HostValue::Object(HostObjectRef { id: declaration }),
+            prototype: self
+                .prototypes
+                .get("CSSStyleDeclaration")
+                .cloned()
+                .map_or_else(HostValue::default, HostValue::JavaScriptValue),
+            getter: "__cssStyleNamedGet".into(),
+            setter: "__cssStyleNamedSet".into(),
+            query: "__cssStyleNamedQuery".into(),
+            setter_conversion:
+                javascript::javascript_runtime::HostNamedSetterConversion::LegacyNullToEmptyString,
+        };
+        Box::new(move |runtime| runtime.CreateNamedPropertiesObject(&binding))
+    }
+
     /// LinkStyle::sheet of `element` (HTMLStyleElement / HTMLLinkElement):
     /// the generated CSSStyleSheet wrapper of the document's sheet whose
     /// owner node is `element` (Document::StyleSheets order), null without
@@ -59,13 +106,10 @@ impl DOMJavaScriptBindings {
     /// (`None` when `id` is no CSS wrapper or `interface` is no CSS
     /// interface: FontFaceSet's EventTarget brand is the target's own).
     pub(super) fn CSSImplements(&self, id: HostObjectId, interface: &str) -> Option<bool> {
-        if GeneratedBindings().Area(interface) != Some(IDLArea::Css) && interface != "CSSStyleRule" {
+        if GeneratedBindings().Area(interface) != Some(IDLArea::Css) {
             return None;
         }
         let receiver = self.CSSReceiverOf(id)?;
-        if interface == "CSSStyleRule" {
-            return Some(matches!(receiver, Some(CSSReceiver::Rule(..))));
-        }
         Some(receiver.is_some_and(|receiver| webapi_css::bindings::Implements(interface, &receiver)))
     }
 

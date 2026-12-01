@@ -781,18 +781,8 @@ Object.defineProperty(Element.prototype,'attributes',{get(){
   });
   return result;
 }});
-// CSSStyleSheet, StyleSheet, CSSRuleList and CSSRule are generated
-// (webapi_css); their objects are native wrappers. css_style_rule.idl is not
-// bound yet: a sheet's rules are CSSRule wrappers with this prototype.
-class CSSStyleRule extends CSSRule {
-  get selectorText() {
-    requireInterface(this, 'CSSRule');
-    const text = this.cssText;
-    return text.slice(0, text.indexOf('{')).trim();
-  }
-}
-idlInterface(CSSStyleRule, 'CSSStyleRule', 0, true);
-// CSSStyleSheet::replace resolves around replaceSync until the area creates
+// CSSStyleSheet, StyleSheet, CSSRuleList, CSSRule and CSSStyleRule are
+// generated (webapi_css). CSSStyleSheet::replace resolves around replaceSync until the area creates
 // promises.
 Object.defineProperty(CSSStyleSheet.prototype, 'replace', {configurable:true, enumerable:true, writable:true,
   value: function replace(text) {
@@ -842,54 +832,6 @@ const datasetDescriptor = {get() {
 // HTMLOrSVGElement supplies dataset to both element families in Chromium.
 Object.defineProperty(HTMLElement.prototype, 'dataset', datasetDescriptor);
 Object.defineProperty(SVGElement.prototype, 'dataset', datasetDescriptor);
-const styleDeclarationPrototype = CSSStyleDeclaration.prototype;
-// ElementCSSInlineStyle::style returns the element's one retained
-// InlineCSSStyleDeclaration (element.cc EnsureElementRareData().
-// EnsureInlineCSSStyleDeclaration): created once. element_css_inline_style.idl
-// declares it `[SameObject, PerWorldBindings, PutForwards=cssText]`; the
-// generated getter keeps that one wrapper in a V8 private property of the
-// holder, so a repeated read is one engine property load. A class private
-// field stamped on the holder (the return-override base) is the
-// script-unobservable QuickJS equivalent; a holder that cannot take the
-// field (non-extensible) keeps the declaration in the side table instead.
-function sameObjectHolder(holder) { return holder; }
-class InlineStyleSlot extends sameObjectHolder {
-  #style;
-  constructor(holder, declaration) { super(holder); this.#style = declaration; }
-  static style() {
-    if (typeof this === 'object' && this !== null && #style in this) return this.#style;
-    const existing = styles.get(this);
-    if (existing !== undefined) return existing;
-    const declaration = invoke(this, '__cssStyleDeclarationCreate', styleDeclarationPrototype);
-    try { new InlineStyleSlot(this, declaration); } catch {}
-    if (!(#style in this)) styles.set(this, declaration);
-    return declaration;
-  }
-}
-const inlineStyleGetter = InlineStyleSlot.style;
-Object.defineProperty(inlineStyleGetter, 'name', {value: 'get style', configurable: true});
-// [PutForwards=cssText]: assigning element.style sets style.cssText.
-Object.defineProperty(Element.prototype, 'style', {get: inlineStyleGetter,
-  set(value) {
-    requireInterface(this, 'Element');
-    const style = this.style;
-    if (style === null || (typeof style !== 'object' && typeof style !== 'function')) throw new TypeError('Illegal invocation');
-    Reflect.set(style, 'cssText', value);
-  }});
-// Window::getComputedStyle (local_dom_window.cc): the element's
-// CSSComputedStyleDeclaration, a native wrapper with the named-property
-// interceptor.
-const computedStyles = new WeakMap();
-globalThis.getComputedStyle = function getComputedStyle(element, pseudoElement) {
-  idlArity(arguments.length, 1, "Failed to execute 'getComputedStyle' on 'Window': ");
-  idlInterfaceValue(element, 'Element', "Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.");
-  let declaration = computedStyles.get(element);
-  if (declaration === undefined) {
-    declaration = invoke(element, '__cssComputedStyleCreate', styleDeclarationPrototype);
-    computedStyles.set(element, declaration);
-  }
-  return declaration;
-};
 wrap('addEventListener', EventTarget.prototype.addEventListener);
 wrap('removeEventListener', EventTarget.prototype.removeEventListener);
 wrap('dispatchEvent', EventTarget.prototype.dispatchEvent);

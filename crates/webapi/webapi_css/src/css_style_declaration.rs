@@ -5,7 +5,7 @@
 //! the `getStyle` / `hasStyle` arm of `DOMJavaScriptBindings::call` and the
 //! free CSSOM name helpers in crates/webapi/webapi/src/dom_bindings.rs.
 //!
-//! The facade keeps the V8 wrapper creation (`__cssStyleDeclarationCreate`),
+//! The facade keeps the V8 wrapper creation (`PrepareStyleDeclaration`),
 //! the CSSOM world value it lends here and the DOM mutation emitter: a
 //! write returns the one `DOMMutation` InlineStyleChanged reports, and the
 //! facade emits it.

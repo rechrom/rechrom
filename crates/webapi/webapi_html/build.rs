@@ -99,6 +99,7 @@ fn main() {
             ],
             host: &[
                 "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "focus", "blur",
+                "style",
             ],
         },
         Binding {

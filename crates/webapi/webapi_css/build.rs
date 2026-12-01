@@ -45,6 +45,13 @@ fn main() {
             native: &["type", "cssText", "parentRule", "parentStyleSheet"],
             host: &[],
         },
+        // Group 7b: a projected style rule's selector (css_style_rule.cc
+        // selectorText).
+        Binding {
+            interface: "CSSStyleRule",
+            native: &["selectorText"],
+            host: &[],
+        },
         Binding {
             interface: "FontFaceSet",
             native: &["status"],

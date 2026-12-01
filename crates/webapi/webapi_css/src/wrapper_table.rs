@@ -14,7 +14,7 @@ use crate::bindings::{CSSReceiver, CSSWrappers};
 use crate::style_sheet::StyleSheetRef;
 use javascript::javascript_runtime::HostObjectRef;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The native object a CSS wrapper id names. Elements are named by their
 /// wrapper id and resolved to an arena index on each call.
@@ -33,9 +33,18 @@ pub enum CSSWrapperKey {
 pub struct CSSWrapperTable {
     keys: HashMap<u64, CSSWrapperKey>,
     ids: HashMap<CSSWrapperKey, u64>,
+    /// The declaration wrappers whose interceptor object exists (the
+    /// runtime keeps it as the id's wrapper once created).
+    interceptors: HashSet<u64>,
 }
 
 impl CSSWrapperTable {
+    /// Record that declaration wrapper uid=197108(Administrator) gid=197121 groups=197121's interceptor object is being
+    /// created: false when it already was.
+    pub fn MarkInterceptorCreated(&mut self, id: u64) -> bool {
+        self.interceptors.insert(id)
+    }
+
     pub fn Key(&self, id: u64) -> Option<CSSWrapperKey> {
         self.keys.get(&id).copied()
     }

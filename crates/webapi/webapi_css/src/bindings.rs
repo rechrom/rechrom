@@ -101,7 +101,7 @@ pub fn Implements(interface: &str, receiver: &CSSReceiver) -> bool {
         ) | ("CSSStyleSheet" | "StyleSheet", CSSReceiver::StyleSheet(_))
             | ("CSSStyleSheet", CSSReceiver::StyleSheetConstructor { .. })
             | ("CSSRuleList", CSSReceiver::RuleList(_))
-            | ("CSSRule", CSSReceiver::Rule(..))
+            | ("CSSRule" | "CSSStyleRule", CSSReceiver::Rule(..))
             | ("FontFaceSet", CSSReceiver::FontFaceSet { .. })
     )
 }
@@ -180,6 +180,15 @@ pub fn Dispatch(
                 index,
             };
             crate::idl::DispatchCSSRule(&mut binding, operation, member, arguments)
+                .map(CSSOperation::Done)
+        }
+        ("CSSStyleRule", CSSReceiver::Rule(sheet, index)) => {
+            let mut binding = crate::style_sheet::CSSRuleBinding {
+                services,
+                sheet,
+                index,
+            };
+            crate::idl::DispatchCSSStyleRule(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
         }
         ("FontFaceSet", CSSReceiver::FontFaceSet { document }) => {

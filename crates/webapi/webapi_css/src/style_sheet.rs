@@ -20,7 +20,8 @@ use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 use crate::bindings::{CSSBindingServices, CSSDoors};
 use crate::doors::{EmitStyleSheet, InvalidateStyle};
 use crate::idl::{
-    CSSRuleImpl, CSSRuleListImpl, CSSStyleSheetImpl, CSSStyleSheetInit, StyleSheetImpl,
+    CSSRuleImpl, CSSRuleListImpl, CSSStyleRuleImpl, CSSStyleSheetImpl, CSSStyleSheetInit,
+    StyleSheetImpl,
 };
 
 /// The host members `Call` implements.
@@ -661,6 +662,20 @@ pub struct CSSRuleBinding<'s, 'a> {
     pub services: &'s CSSBindingServices<'a>,
     pub sheet: StyleSheetRef,
     pub index: usize,
+}
+
+// cpp: core/css/css_style_rule.cc selectorText: the rule's selector list
+// serialized (the projected rule keeps its selector text).
+impl CSSStyleRuleImpl for CSSRuleBinding<'_, '_> {
+    fn selectorText(&self) -> IDLResult<DOMString> {
+        let owner = self.services.document_owner.borrow();
+        Ok(DOMString::Text(
+            ResolveStyleSheet(owner.GetDocument(), self.sheet)
+                .and_then(|sheet| sheet.rules.get(self.index))
+                .map(|rule| rule.selector_text.trim().to_owned())
+                .unwrap_or_default(),
+        ))
+    }
 }
 
 impl CSSRuleImpl for CSSRuleBinding<'_, '_> {

@@ -2072,6 +2072,23 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 }
             }
         }
+        // ElementCSSInlineStyle::style (element_css_inline_style.idl, a host
+        // member of the generated HTMLElement / SVGElement / MathMLElement):
+        // the element's one InlineCSSStyleDeclaration.
+        if call.receiver == 0 && call.operation == HostOperation::kCall && call.member == "__domAttributeGetter" {
+            if let [HostValue::Object(HostObjectRef { id: element }), HostValue::String(interface), HostValue::String(member), ..] =
+                call.arguments
+            {
+                if member == "style"
+                    && matches!(interface.as_str(), "HTMLElement" | "SVGElement" | "MathMLElement")
+                {
+                    if !self.ImplementsDOMInterface(*element, interface) {
+                        return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                    }
+                    return Some(self.PrepareStyleDeclaration(CSSWrapperKey::InlineStyle(*element)));
+                }
+            }
+        }
         // The generated members on the Window store's wrappers, routed to
         // their areas: Storage, IdleDeadline and the Performance family
         // (webapi_window), the GPU (webapi_webgpu).
@@ -2091,6 +2108,18 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             {
                 if member == "fetch" {
                     return Some(self.PrepareWindowFetch(arguments));
+                }
+                // Window::getComputedStyle (local_dom_window.cc): the
+                // element's CSSComputedStyleDeclaration. The generated
+                // binding checked the Element argument.
+                if member == "getComputedStyle" {
+                    // The Element crossed from the realm global host's
+                    // namespace (a retained reference of this one).
+                    let Some(element) = arguments.first().and_then(|value| self.LocalHostObject(value))
+                    else {
+                        return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                    };
+                    return Some(self.PrepareStyleDeclaration(CSSWrapperKey::ComputedStyle(element)));
                 }
                 if member == "matchMedia" {
                     let owner = self.window_store.clone();
@@ -2152,51 +2181,6 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         'operations: {
         if named_style_write {
             break 'operations;
-        }
-        // ElementCSSInlineStyle::style creates the element's one
-        // InlineCSSStyleDeclaration (element.cc EnsureElementRareData().
-        // EnsureInlineCSSStyleDeclaration); its wrapper is a V8
-        // CSSStyleDeclaration instance whose named properties are intercepted
-        // natively (V8CSSStyleDeclaration NamedPropertyHandlerConfiguration ->
-        // CSSStyleDeclaration::AnonymousNamedGetter/Setter,
-        // css_style_declaration.cc:173-243). Creating the VM object needs the
-        // runtime, so it runs after the bindings borrow is released.
-        // Window::getComputedStyle's CSSComputedStyleDeclaration is the same
-        // kind of platform object over the element's computed style.
-        if call.operation == HostOperation::kCall
-            && matches!(member, "__cssStyleDeclarationCreate" | "__cssComputedStyleCreate")
-        {
-            let arguments = if call.receiver == 0 && call.member == "__domInvoke" {
-                &call.arguments[2..]
-            } else {
-                call.arguments
-            };
-            let element = self.node(id).is_some_and(|index| {
-                self.document.borrow().GetDocument().Node(index).Type() == DOMNodeType::kElement
-            });
-            if !element {
-                return Some(Box::new(|_| Self::type_error("Illegal invocation")));
-            }
-            // The declaration is its own wrapper (CSSWrapperKey); the
-            // interceptor object becomes that wrapper.
-            let declaration = self.CSSWrapperId(if member == "__cssStyleDeclarationCreate" {
-                CSSWrapperKey::InlineStyle(id)
-            } else {
-                CSSWrapperKey::ComputedStyle(id)
-            });
-            let binding = javascript::javascript_runtime::HostNamedPropertiesBinding {
-                wrapper: true,
-                holder: HostValue::Object(HostObjectRef { id: declaration }),
-                prototype: arguments.first().cloned().unwrap_or_default(),
-                getter: "__cssStyleNamedGet".into(),
-                setter: "__cssStyleNamedSet".into(),
-                query: "__cssStyleNamedQuery".into(),
-                setter_conversion:
-                    javascript::javascript_runtime::HostNamedSetterConversion::LegacyNullToEmptyString,
-            };
-            return Some(Box::new(move |runtime| {
-                runtime.CreateNamedPropertiesObject(&binding)
-            }));
         }
         if call.operation == HostOperation::kCall {
             let arguments = if call.receiver == 0 && call.member == "__domInvoke" {
