@@ -1,109 +1,131 @@
 //! Document-owned snapshots for local SVG <clipPath> resources.
-use crate::{persistent_document::DOMNamespace, Child, ProjectedElement};
+use crate::persistent_document::{DOMNamespace, DOMNode, DOMNodeType};
 use layout::input::{Offset, PaintPathCommand, PaintPathVerb};
 use layout::paint_input::{
     SvgClipGeometry, SvgClipLength, SvgClipPathChild, SvgClipPathGraph, SvgClipPathUnits,
     SvgClipResourceEntry, SvgClipResourceSnapshot, SvgClipResourceVersion, SvgClipText,
     SvgClipTextAnchor, SvgClipTextPath, SvgClipTransform, SvgClipTransformStep,
 };
+use layout_style::style::computed_style::ComputedStyle;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-// Resource traversal borrows the live DOM. The graph helpers consume a compact
-// Element projection, so materialize only the nodes the graph reads, once.
-// ID indexing and tree traversal never clone style/attributes for the arena.
-struct ResourceElements<'a> {
-    document: &'a crate::Document,
-    cache: std::cell::OnceCell<HashMap<usize, std::cell::OnceCell<Box<ProjectedElement>>>>,
+// One resource-content element as Blink reads it: the live Element for its
+// attributes and the same ComputedStyle owner its LayoutObject holds
+// (LayoutObject::StyleRef()). Chromium's clipper decides each child from
+// `layout_object->StyleRef()` (Display, Visibility, HasClipPath) and the
+// Element's own geometry
+// (third_party/blink/renderer/core/layout/svg/layout_svg_resource_clipper.cc:
+// 54-113, AsPath 131-176); the masker likewise reads each child's StyleRef()
+// in place (layout_svg_resource_masker.cc:47-73). Nothing is copied or
+// reserialized into attributes.
+#[derive(Clone, Copy)]
+struct ResourceElement<'a> {
+    node: &'a DOMNode,
+    style: Option<&'a ComputedStyle>,
 }
-impl std::ops::Index<usize> for ResourceElements<'_> {
-    type Output = ProjectedElement;
-    fn index(&self, index: usize) -> &ProjectedElement {
-        self.cache.get_or_init(|| {
-            // Chromium ID/type/style lookups borrow DOM directly. Allocate
-            // adapter projection slots only when graph construction actually
-            // reads an Element; HTML and SVG without resource graphs need none.
-            let mut slots = HashMap::new();
-            let mut pending = self.document.ActiveTreeScopes();
-            while let Some(node) = pending.pop() {
-                slots.insert(node, std::cell::OnceCell::new());
-                pending.extend_from_slice(self.document.Node(node).Children());
-            }
-            slots
-        })[&index]
-            .get_or_init(|| Box::new(project_resource_element(self.document, index)))
-            .as_ref()
+impl<'a> ResourceElement<'a> {
+    fn tag(self) -> &'a str {
+        self.node.Name()
+    }
+    fn namespace(self) -> DOMNamespace {
+        self.node.Namespace()
     }
 }
-struct ResourceTexts<'a>(&'a crate::Document);
-impl std::ops::Index<usize> for ResourceTexts<'_> {
-    type Output = str;
-    fn index(&self, index: usize) -> &str {
-        self.0.Node(index).Data()
-    }
+
+fn computed_style(document: &crate::Document, index: usize) -> Option<&ComputedStyle> {
+    document
+        .ResolvedStyleFor(index)
+        .and_then(|resolved| unsafe { resolved.computed_style_owner.Get().as_ref() })
 }
+
+// Resource traversal borrows the live DOM: Element attributes and the stored
+// ComputedStyle are read in place, per node, when graph construction asks.
 struct ResourceDocument<'a> {
-    elements: ResourceElements<'a>,
-    texts: ResourceTexts<'a>,
+    document: &'a crate::Document,
 }
 impl<'a> ResourceDocument<'a> {
     fn persistent(document: &'a crate::Document) -> Self {
-        Self {
-            elements: ResourceElements {
-                document,
-                cache: std::cell::OnceCell::new(),
-            },
-            texts: ResourceTexts(document),
+        Self { document }
+    }
+    fn element(&self, index: usize) -> ResourceElement<'a> {
+        ResourceElement {
+            node: self.document.Node(index),
+            style: computed_style(self.document, index),
         }
     }
+    fn node(&self, index: usize) -> &'a DOMNode {
+        self.document.Node(index)
+    }
+    fn text(&self, index: usize) -> &'a str {
+        self.document.Node(index).Data()
+    }
     fn children(&self, index: usize) -> Vec<usize> {
-        self.elements
-            .document
+        self.document
             .Node(index)
             .Children()
             .iter()
             .copied()
-            .filter(|&child| {
-                self.elements.document.Node(child).Type()
-                    == crate::persistent_document::DOMNodeType::kElement
-            })
+            .filter(|&child| self.document.Node(child).Type() == DOMNodeType::kElement)
             .collect()
     }
-    fn id(&self, index: usize) -> Option<&str> {
-        self.elements
-            .document
+    fn id(&self, index: usize) -> Option<&'a str> {
+        self.document
             .Node(index)
             .FindAttribute("id")
             .map(|attribute| attribute.value.as_str())
     }
     fn is_clip(&self, index: usize) -> bool {
-        self.elements
-            .document
+        self.document
             .Node(index)
             .IsElement("clipPath", DOMNamespace::kSVG)
     }
     fn reference_scope(&self, index: usize) -> u64 {
-        self.elements.document.SVGResourceScope(index).tree_scope_id
+        self.document.SVGResourceScope(index).tree_scope_id
     }
-    fn display(&self, index: usize) -> Option<&str> {
-        if let Some(style) = self
-            .elements
-            .document
-            .ResolvedStyleFor(index)
-            .and_then(|resolved| unsafe { resolved.computed_style_owner.Get().as_ref() })
-        {
-            // Same computed override as project_resource_element, without
-            // serializing font/geometry state just to inspect display.
+    fn display(&self, index: usize) -> Option<&'a str> {
+        let element = self.element(index);
+        if let Some(style) = element.style {
             return Some(if style.Display() == foundation::EDisplay::kNone {
                 "none"
             } else {
                 "rendered"
             });
         }
-        style_value(&self.elements[index], "display")
+        raw_style_value(element, "display")
     }
     fn parent(&self, index: usize) -> Option<usize> {
-        self.elements.document.Node(index).Parent()
+        self.document.Node(index).Parent()
+    }
+    // The resolved SVGMaskElement resource graph, read from the element.
+    fn mask_graph(&self, index: usize) -> Option<Arc<layout::paint_input::SvgMaskGraph>> {
+        if !self
+            .document
+            .Node(index)
+            .IsElement("mask", DOMNamespace::kSVG)
+        {
+            return None;
+        }
+        self.document
+            .ResolvedStyleResourcesFor(index)
+            .svg_mask_resource
+            .clone()
+    }
+    // The SVGUseElement instance root after its own href precedence and
+    // instance cascade (SVGUseElement::VisibleTargetGraphicsElementForClipping
+    // is read by DetermineClipStrategy, layout_svg_resource_clipper.cc:76-95).
+    fn use_instance(&self, index: usize) -> Result<Option<usize>, String> {
+        use crate::persistent_document::SVGUseInstanceStatus as Status;
+        match self.document.SVGUseInstanceStatus(index) {
+            Some(
+                Status::Ready
+                | Status::MissingTarget
+                | Status::DisallowedTarget
+                | Status::CyclicReference,
+            ) => Ok(self.document.SVGUseInstanceRoot(index)),
+            Some(status) => Err(format!("unsupported SVG clip use instance: {status:?}")),
+            None => Err("SVG clip use instance lifecycle was not updated".into()),
+        }
     }
 }
 
@@ -115,11 +137,7 @@ struct GraphDocument<'a> {
     reference_scopes: Vec<u64>,
     targets: HashMap<(u64, String), usize>,
     ordered_targets: Vec<(u64, String, usize, u64)>,
-    computed_geometry: HashMap<usize, Result<Option<SvgClipGeometry>, String>>,
-    computed_use_offsets: HashMap<usize, Result<(SvgClipLength, SvgClipLength), String>>,
     unavailable_targets: HashSet<usize>,
-    mask_graphs: HashMap<usize, Arc<layout::paint_input::SvgMaskGraph>>,
-    use_instances: HashMap<usize, Result<Option<usize>, String>>,
 }
 
 impl<'a> std::ops::Deref for GraphDocument<'a> {
@@ -143,11 +161,7 @@ impl<'a> GraphDocument<'a> {
             reference_scopes,
             targets: HashMap::new(),
             ordered_targets: Vec::new(),
-            computed_geometry: HashMap::new(),
-            computed_use_offsets: HashMap::new(),
             unavailable_targets: HashSet::new(),
-            mask_graphs: HashMap::new(),
-            use_instances: HashMap::new(),
         }
     }
 
@@ -181,7 +195,7 @@ impl<'a> GraphDocument<'a> {
                     target_node_id: *node_id,
                     id: id.clone(),
                     mask_graph: (!self.unavailable_targets.contains(index))
-                        .then(|| self.mask_graphs.get(index).cloned())
+                        .then(|| self.document.mask_graph(*index))
                         .flatten(),
                     graph: (self.document.is_clip(*index)
                         && !self.unavailable_targets.contains(index))
@@ -192,14 +206,14 @@ impl<'a> GraphDocument<'a> {
     }
 }
 
-fn attr<'a>(element: &'a ProjectedElement, name: &str) -> Option<&'a str> {
+// Element::getAttribute on the live node.
+fn attr<'a>(element: ResourceElement<'a>, name: &str) -> Option<&'a str> {
     element
-        .attributes
-        .iter()
-        .find(|(key, _)| key == name)
-        .map(|(_, value)| value.as_str())
+        .node
+        .FindAttribute(name)
+        .map(|attribute| attribute.value.as_str())
 }
-fn number(element: &ProjectedElement, name: &str, default: f64) -> f64 {
+fn number(element: ResourceElement<'_>, name: &str, default: f64) -> f64 {
     attr(element, name)
         .and_then(|value| value.parse().ok())
         .filter(|v: &f64| v.is_finite())
@@ -218,7 +232,7 @@ fn numbers(value: &str) -> Result<Vec<f64>, String> {
         .collect()
 }
 
-fn svg_length(element: &ProjectedElement, name: &str, default: f64) -> Result<SvgClipLength, String> {
+fn svg_length(element: ResourceElement<'_>, name: &str, default: f64) -> Result<SvgClipLength, String> {
     let Some(raw) = attr(element, name) else {
         return Ok(SvgClipLength {
             value: default,
@@ -344,8 +358,8 @@ fn computed_shape_geometry(
     })
 }
 
-fn shape_geometry(element: &ProjectedElement) -> Result<Option<SvgClipGeometry>, String> {
-    Ok(match element.tag.as_str() {
+fn shape_geometry(element: ResourceElement<'_>) -> Result<Option<SvgClipGeometry>, String> {
+    Ok(match element.tag() {
         "circle" => Some(SvgClipGeometry::kCircle {
             cx: svg_length(element, "cx", 0.0)?,
             cy: svg_length(element, "cy", 0.0)?,
@@ -381,7 +395,7 @@ fn shape_geometry(element: &ProjectedElement) -> Result<Option<SvgClipGeometry>,
             }
             Some(SvgClipGeometry::kPolygon {
                 points: tokens.chunks_exact(2).map(|p| (p[0], p[1])).collect(),
-                close: element.tag == "polygon",
+                close: element.tag() == "polygon",
             })
         }
         "line" => Some(SvgClipGeometry::kLine {
@@ -413,31 +427,18 @@ fn multiply(a: SvgClipTransform, b: SvgClipTransform) -> SvgClipTransform {
         ],
     }
 }
-fn transform(element: &ProjectedElement) -> Result<SvgClipTransform, String> {
-    if let Some(error) = attr(element, "data-computed-clip-transform-error") {
-        return Err(error.to_owned());
+fn transform(element: ResourceElement<'_>) -> Result<SvgClipTransform, String> {
+    // SVG2 maps the CSS transform property onto clipPath content. The style
+    // declaration wins over the presentation attribute through the normal
+    // cascade, so a styled element reads its ComputedStyle transform
+    // (LayoutSVGResourceClipper::CalculateClipTransform /
+    // SVGElement::CalculateTransform, layout_svg_resource_clipper.cc:237-248).
+    if let Some(style) = element.style {
+        return computed_css_transform(style);
     }
-    // SVG2 maps the CSS transform property onto clipPath content.  The style
-    // declaration wins over the presentation attribute through normal CSS
-    // cascade; the persistent snapshot already contains computed style data.
-    let Some(value) =
-        attr(element, "data-computed-clip-transform").or_else(|| style_value(element, "transform"))
-    else {
+    let Some(value) = raw_style_value(element, "transform") else {
         return Ok(SvgClipTransform::default());
     };
-    if let Some(arguments) = value
-        .strip_prefix("matrix-affine(")
-        .and_then(|value| value.strip_suffix(')'))
-    {
-        let values = numbers(arguments)?;
-        if values.len() != 10 {
-            return Err("invalid computed CSS clip transform".into());
-        }
-        return Ok(SvgClipTransform {
-            values: values[..6].try_into().unwrap(),
-            percentages: values[6..].try_into().unwrap(),
-        });
-    }
     let mut rest = value.trim();
     let mut result = SvgClipTransform::default();
     while !rest.is_empty() {
@@ -513,9 +514,7 @@ fn transform(element: &ProjectedElement) -> Result<SvgClipTransform, String> {
     }
     Ok(result)
 }
-fn computed_css_transform(
-    style: &layout_style::style::computed_style::ComputedStyle,
-) -> Result<String, String> {
+fn computed_css_transform(style: &ComputedStyle) -> Result<SvgClipTransform, String> {
     use layout_style::style::style_transform::{
         ApplyIndependentTransformProperties, ApplyMotionPath, ApplyTransformOperations,
         ApplyTransformOrigin,
@@ -552,33 +551,68 @@ fn computed_css_transform(
             return Err("non-affine percentage CSS transform on SVG clip content".into());
         }
     }
-    Ok(format!(
-        "matrix-affine({},{},{},{},{},{},{},{},{},{})",
-        zero[0],
-        zero[1],
-        zero[4],
-        zero[5],
-        zero[12],
-        zero[13],
-        width[12] - zero[12],
-        height[12] - zero[12],
-        width[13] - zero[13],
-        height[13] - zero[13],
-    ))
-}
-fn style_value<'a>(element: &'a ProjectedElement, name: &str) -> Option<&'a str> {
-    let computed_name = match name {
-        "clip-rule" => Some("data-computed-clip-rule"),
-        "display" => Some("data-computed-display"),
-        "visibility" => Some("data-computed-visibility"),
-        "clip-path" => Some("data-computed-clip-path"),
-        _ => None,
+    let transform = SvgClipTransform {
+        values: [zero[0], zero[1], zero[4], zero[5], zero[12], zero[13]],
+        percentages: [
+            width[12] - zero[12],
+            height[12] - zero[12],
+            width[13] - zero[13],
+            height[13] - zero[13],
+        ],
     };
-    if let Some(value) = computed_name.and_then(|name| attr(element, name)) {
-        return Some(value);
+    if transform
+        .values
+        .iter()
+        .chain(&transform.percentages)
+        .any(|value| !value.is_finite())
+    {
+        return Err("invalid SVG clip number list".into());
     }
+    Ok(transform)
+}
+
+// The ComputedStyle facts DetermineClipStrategy reads from
+// `layout_object->StyleRef()` (layout_svg_resource_clipper.cc:46-74, 86-93)
+// and the clip-rule each path child contributes (AsPath, :131-176). An
+// element without a stored ComputedStyle (no style recalc yet) falls back to
+// its style attribute and presentation attributes.
+fn is_display_none(element: ResourceElement<'_>) -> bool {
+    match element.style {
+        Some(style) => style.Display() == foundation::EDisplay::kNone,
+        None => raw_style_value(element, "display") == Some("none"),
+    }
+}
+fn has_clip_path(element: ResourceElement<'_>) -> bool {
+    match element.style {
+        Some(style) => style.ClipPath().is_some(),
+        None => raw_style_value(element, "clip-path").is_some_and(|value| value != "none"),
+    }
+}
+fn clip_rule_even_odd(element: ResourceElement<'_>) -> Option<bool> {
+    match element.style {
+        Some(style) => Some(style.ClipRule() == foundation::WindRule::RULE_EVENODD),
+        None => match raw_style_value(element, "clip-rule") {
+            Some(value) if value.eq_ignore_ascii_case("evenodd") => Some(true),
+            Some(value) if value.eq_ignore_ascii_case("nonzero") => Some(false),
+            _ => None,
+        },
+    }
+}
+fn is_visible(element: ResourceElement<'_>) -> Option<bool> {
+    match element.style {
+        Some(style) => Some(style.Visibility() == foundation::EVisibility::kVisible),
+        None => match raw_style_value(element, "visibility") {
+            Some(value) if value.eq_ignore_ascii_case("hidden") => Some(false),
+            Some(value) if value.eq_ignore_ascii_case("collapse") => Some(false),
+            Some(value) if value.eq_ignore_ascii_case("visible") => Some(true),
+            _ => None,
+        },
+    }
+}
+// Declared value of an element that has no stored ComputedStyle: the style
+// attribute's declaration, else the presentation attribute.
+fn raw_style_value<'a>(element: ResourceElement<'a>, name: &str) -> Option<&'a str> {
     attr(element, "style")
-        .or(element.inline_style.as_deref())
         .and_then(|style| {
             style.split(';').find_map(|item| {
                 let (key, value) = item.split_once(':')?;
@@ -659,7 +693,7 @@ fn ellipse(cx: f64, cy: f64, rx: f64, ry: f64) -> Vec<PaintPathCommand> {
     });
     out
 }
-fn rect_path(element: &ProjectedElement) -> Vec<PaintPathCommand> {
+fn rect_path(element: ResourceElement<'_>) -> Vec<PaintPathCommand> {
     let x = number(element, "x", 0.0);
     let y = number(element, "y", 0.0);
     let width = number(element, "width", 0.0).max(0.0);
@@ -726,8 +760,8 @@ fn rect_path(element: &ProjectedElement) -> Vec<PaintPathCommand> {
     });
     out
 }
-fn shape_commands(element: &ProjectedElement) -> Result<Vec<PaintPathCommand>, String> {
-    let numeric_attributes: &[&str] = match element.tag.as_str() {
+fn shape_commands(element: ResourceElement<'_>) -> Result<Vec<PaintPathCommand>, String> {
+    let numeric_attributes: &[&str] = match element.tag() {
         "circle" => &["cx", "cy", "r"],
         "ellipse" => &["cx", "cy", "rx", "ry"],
         "rect" => &["x", "y", "width", "height", "rx", "ry"],
@@ -744,7 +778,7 @@ fn shape_commands(element: &ProjectedElement) -> Result<Vec<PaintPathCommand>, S
     }) {
         return Err(format!("unsupported SVG clip length {name}"));
     }
-    Ok(match element.tag.as_str() {
+    Ok(match element.tag() {
         "path" => {
             crate::svg_path_parser::ParseSVGPathDefault(attr(element, "d").unwrap_or(""))
                 .ok_or_else(|| "invalid SVG clip path data".to_owned())?
@@ -770,7 +804,7 @@ fn shape_commands(element: &ProjectedElement) -> Result<Vec<PaintPathCommand>, S
                 .chunks_exact(2)
                 .map(|p| Offset { x: p[0], y: p[1] })
                 .collect::<Vec<_>>();
-            line_path(&points, element.tag == "polygon")
+            line_path(&points, element.tag() == "polygon")
         }
         "line" => line_path(
             &[
@@ -801,7 +835,7 @@ fn find_id(document: &GraphDocument<'_>, reference: usize, id: &str) -> Option<u
         ))
         .copied()
 }
-fn length_list(element: &ProjectedElement, name: &str) -> Result<Vec<SvgClipLength>, String> {
+fn length_list(element: ResourceElement<'_>, name: &str) -> Result<Vec<SvgClipLength>, String> {
     attr(element, name)
         .unwrap_or("")
         .split(|c: char| c.is_ascii_whitespace() || c == ',')
@@ -809,7 +843,7 @@ fn length_list(element: &ProjectedElement, name: &str) -> Result<Vec<SvgClipLeng
         .map(svg_length_token)
         .collect()
 }
-fn number_list(element: &ProjectedElement, name: &str) -> Result<Vec<f64>, String> {
+fn number_list(element: ResourceElement<'_>, name: &str) -> Result<Vec<f64>, String> {
     numbers(attr(element, name).unwrap_or(""))
 }
 fn normalize_svg_text(text: &str, preserve: bool) -> String {
@@ -822,9 +856,9 @@ fn normalize_svg_text(text: &str, preserve: bool) -> String {
 fn text_path(
     document: &GraphDocument<'_>,
     reference: usize,
-    element: &ProjectedElement,
+    element: ResourceElement<'_>,
 ) -> Result<Option<SvgClipTextPath>, String> {
-    if element.tag != "textPath" {
+    if element.tag() != "textPath" {
         return Ok(None);
     }
     let href = attr(element, "href")
@@ -835,8 +869,8 @@ fn text_path(
         .ok_or_else(|| "external SVG clip textPath IRI".to_owned())?;
     let index = find_id(document, reference, id)
         .ok_or_else(|| "missing SVG clip textPath target".to_owned())?;
-    let path = &document.elements[index];
-    if path.namespace != DOMNamespace::kSVG || path.tag != "path" {
+    let path = document.element(index);
+    if path.namespace() != DOMNamespace::kSVG || path.tag() != "path" {
         return Err("SVG clip textPath target is not a path".into());
     }
     let parsed = crate::svg_path_parser::ParseSVGPathDefault(attr(path, "d").unwrap_or(""))
@@ -862,48 +896,78 @@ fn text_path(
 fn text_semantics(
     document: &GraphDocument<'_>,
     reference: usize,
-    element: &ProjectedElement,
+    element: ResourceElement<'_>,
     text: String,
 ) -> Result<SvgClipText, String> {
-    let font_families = attr(element, "data-computed-font-family")
-        .or_else(|| style_value(element, "font-family"))
-        .unwrap_or("serif")
-        .split(',')
-        .map(|value| value.trim().trim_matches(['\'', '"']).to_owned())
-        .filter(|value| !value.is_empty())
-        .collect();
-    let parsed = |name: &str, default: f64| {
-        attr(element, name)
-            .and_then(|value| value.parse::<f64>().ok())
-            .filter(|value| value.is_finite())
-            .unwrap_or(default)
-    };
-    Ok(SvgClipText {
+    let mut text = SvgClipText {
         text,
         x: length_list(element, "x")?,
         y: length_list(element, "y")?,
         dx: length_list(element, "dx")?,
         dy: length_list(element, "dy")?,
         rotate: number_list(element, "rotate")?,
-        font_families,
-        font_size: parsed("data-computed-font-size", 16.0),
-        font_weight: parsed("data-computed-font-weight", 400.0),
-        italic: attr(element, "data-computed-font-italic") == Some("true"),
-        letter_spacing: parsed("data-computed-letter-spacing", 0.0),
-        word_spacing: parsed("data-computed-word-spacing", 0.0),
-        rtl: attr(element, "data-computed-direction") == Some("rtl"),
-        language: attr(element, "data-computed-language")
-            .unwrap_or("en")
-            .to_owned(),
-        anchor: match attr(element, "data-computed-text-anchor")
-            .or_else(|| style_value(element, "text-anchor"))
-        {
-            Some("middle") => SvgClipTextAnchor::kMiddle,
-            Some("end") => SvgClipTextAnchor::kEnd,
-            _ => SvgClipTextAnchor::kStart,
-        },
+        font_families: Vec::new(),
+        font_size: 16.0,
+        font_weight: 400.0,
+        italic: false,
+        letter_spacing: 0.0,
+        word_spacing: 0.0,
+        rtl: false,
+        language: "en".to_owned(),
+        anchor: SvgClipTextAnchor::kStart,
         text_path: text_path(document, reference, element)?,
-    })
+    };
+    let anchor = match element.style {
+        // LayoutSVGText / SVGTextLayoutAlgorithm read the text content
+        // element's StyleRef(): its FontDescription, spacing, direction,
+        // locale and text-anchor. Lengths leave the effective zoom out, as
+        // SVG user units do.
+        Some(style) => {
+            let finite = |value: f64, default: f64| {
+                Some(value)
+                    .filter(|value| value.is_finite())
+                    .unwrap_or(default)
+            };
+            let zoom = style.EffectiveZoom().max(f32::MIN_POSITIVE);
+            let font = style.GetFontDescription();
+            // FontFamily is a linked list (font_family.h:39-95).
+            let mut family = Some(font.Family());
+            while let Some(current) = family {
+                let name = current.FamilyName().Utf8();
+                if !name.is_empty() {
+                    text.font_families.push(name);
+                }
+                family = unsafe { current.Next().as_ref() };
+            }
+            text.font_size = finite(f64::from(style.ComputedFontSize() / zoom), 16.0);
+            text.font_weight = finite(f64::from(font.Weight().ToFloat()), 400.0);
+            text.italic = font.Style().ToFloat() != 0.0;
+            text.letter_spacing = finite(f64::from(style.LetterSpacing() / zoom), 0.0);
+            text.word_spacing = finite(f64::from(style.WordSpacing() / zoom), 0.0);
+            text.rtl = !style.IsLeftToRightDirection();
+            text.language = style.Locale().Utf8();
+            match style.TextAnchor() {
+                foundation::ETextAnchor::kStart => SvgClipTextAnchor::kStart,
+                foundation::ETextAnchor::kMiddle => SvgClipTextAnchor::kMiddle,
+                foundation::ETextAnchor::kEnd => SvgClipTextAnchor::kEnd,
+            }
+        }
+        None => {
+            text.font_families = raw_style_value(element, "font-family")
+                .unwrap_or("serif")
+                .split(',')
+                .map(|value| value.trim().trim_matches(['\'', '"']).to_owned())
+                .filter(|value| !value.is_empty())
+                .collect();
+            match raw_style_value(element, "text-anchor") {
+                Some("middle") => SvgClipTextAnchor::kMiddle,
+                Some("end") => SvgClipTextAnchor::kEnd,
+                _ => SvgClipTextAnchor::kStart,
+            }
+        }
+    };
+    text.anchor = anchor;
+    Ok(text)
 }
 fn collect_child(
     document: &GraphDocument<'_>,
@@ -917,56 +981,48 @@ fn collect_child(
     if !stack.insert(index) {
         return Err("recursive SVG clipPath use".into());
     }
-    let element = &document.elements[index];
-    if element.namespace != DOMNamespace::kSVG {
+    let element = document.element(index);
+    if element.namespace() != DOMNamespace::kSVG {
         return Err("SVG clip reference targets a non-SVG element".into());
     }
-    if style_value(element, "display") == Some("none") {
+    if is_display_none(element) {
         stack.remove(&index);
         return Ok(());
     }
-    if style_value(element, "clip-path").is_some_and(|value| value != "none") {
+    if has_clip_path(element) {
         return Err("nested clip-path on clip content is unsupported".into());
     }
     let own = transform(element)?;
     let mut combined = prefix;
     combined.push(SvgClipTransformStep::kMatrix(own));
-    let even_odd = match style_value(element, "clip-rule") {
-        Some(value) if value.eq_ignore_ascii_case("evenodd") => true,
-        Some(value) if value.eq_ignore_ascii_case("nonzero") => false,
-        _ => inherited_even_odd,
-    };
-    let visible = match style_value(element, "visibility") {
-        Some(value) if value.eq_ignore_ascii_case("hidden") => false,
-        Some(value) if value.eq_ignore_ascii_case("collapse") => false,
-        Some(value) if value.eq_ignore_ascii_case("visible") => true,
-        _ => inherited_visible,
-    };
-    if element.tag == "use" {
+    let even_odd = clip_rule_even_odd(element).unwrap_or(inherited_even_odd);
+    let visible = is_visible(element).unwrap_or(inherited_visible);
+    if element.tag() == "use" {
         // The persistent document supplies the actual cloned target after
         // its instance cascade and href precedence. A missing lifecycle result
         // is unsupported; raw href lookup cannot substitute for SVGUseElement.
-        let target = document
-            .use_instances
-            .get(&index)
-            .ok_or_else(|| "SVG clip use instance lifecycle was not projected".to_owned())?
-            .clone()?;
+        let target = document.use_instance(index)?;
         let Some(target) = target else {
             stack.remove(&index);
             return Ok(());
         };
-        let target_element = &document.elements[target];
-        if target_element.namespace != DOMNamespace::kSVG
+        let target_element = document.element(target);
+        if target_element.namespace() != DOMNamespace::kSVG
             || !matches!(
-                target_element.tag.as_str(),
+                target_element.tag(),
                 "path" | "rect" | "circle" | "ellipse" | "polygon" | "polyline" | "text"
             )
         {
             stack.remove(&index);
             return Ok(());
         }
-        let (use_x, use_y) = match document.computed_use_offsets.get(&index) {
-            Some(offsets) => offsets.clone()?,
+        // SVGUseElement x/y are geometry properties resolved into the
+        // ComputedStyle (SVG2 x/y are CSS geometry properties).
+        let (use_x, use_y) = match element.style {
+            Some(style) => {
+                let zoom = style.EffectiveZoom().max(f32::MIN_POSITIVE);
+                (clip_length(style.X(), zoom)?, clip_length(style.Y(), zoom)?)
+            }
             None => (
                 svg_length(element, "x", 0.0)?,
                 svg_length(element, "y", 0.0)?,
@@ -980,15 +1036,15 @@ fn collect_child(
         collect_child(
             document, target, stack, translated, even_odd, visible, output,
         )?
-    } else if matches!(element.tag.as_str(), "g" | "a" | "symbol" | "svg") {
+    } else if matches!(element.tag(), "g" | "a" | "symbol" | "svg") {
         // LayoutSVGResourceClipper::DetermineClipStrategy admits only direct
         // shapes/text and restricted <use> targets, not group descendants.
-    } else if matches!(element.tag.as_str(), "text" | "tspan" | "textPath") {
+    } else if matches!(element.tag(), "text" | "tspan" | "textPath") {
         let preserve = attr(element, "xml:space") == Some("preserve");
-        for child in &element.children {
-            match child {
-                Child::Text(text_index) => {
-                    let text = normalize_svg_text(&document.texts[*text_index], preserve);
+        for &child in element.node.Children() {
+            match document.node(child).Type() {
+                DOMNodeType::kText => {
+                    let text = normalize_svg_text(document.text(child), preserve);
                     if visible && !text.is_empty() {
                         output.push(SvgClipPathChild {
                             commands: Vec::new(),
@@ -999,21 +1055,27 @@ fn collect_child(
                         });
                     }
                 }
-                Child::Element(index) => collect_child(
+                DOMNodeType::kElement => collect_child(
                     document,
-                    *index,
+                    child,
                     stack,
                     combined.clone(),
                     even_odd,
                     visible,
                     output,
                 )?,
+                _ => {}
             }
         }
     } else {
-        let geometry = match document.computed_geometry.get(&index) {
-            Some(geometry) => geometry.clone()?,
-            None => shape_geometry(element)?,
+        // SVGGeometryElement::ToClipPath: rect/circle/ellipse geometry
+        // properties live in the ComputedStyle; other shapes read their
+        // attributes from the Element.
+        let geometry = match element.style {
+            Some(style) if matches!(element.tag(), "rect" | "circle" | "ellipse") => {
+                computed_shape_geometry(element.tag(), style)?
+            }
+            _ => shape_geometry(element)?,
         };
         let commands = if geometry.is_some() {
             Vec::new()
@@ -1034,16 +1096,13 @@ fn collect_child(
     Ok(())
 }
 fn build_one(document: &GraphDocument<'_>, index: usize) -> SvgClipPathGraph {
-    let element = &document.elements[index];
+    let element = document.element(index);
     let (resource_transform, transform_error) = match transform(element) {
         Ok(value) => (value, None),
         Err(error) => (SvgClipTransform::default(), Some(error)),
     };
     let mut graph = SvgClipPathGraph {
-        id: attr(element, "id")
-            .or(element.id.as_deref())
-            .unwrap_or("")
-            .to_owned(),
+        id: attr(element, "id").unwrap_or("").to_owned(),
         units: if attr(element, "clipPathUnits") == Some("objectBoundingBox") {
             SvgClipPathUnits::kObjectBoundingBox
         } else {
@@ -1052,30 +1111,20 @@ fn build_one(document: &GraphDocument<'_>, index: usize) -> SvgClipPathGraph {
         transform: resource_transform,
         children: Vec::new(),
         unsupported: transform_error.or_else(|| {
-            style_value(element, "clip-path")
-                .is_some_and(|value| value != "none")
+            has_clip_path(element)
                 .then(|| "nested clip-path on clipPath resource is unsupported".into())
         }),
     };
-    let local = element
-        .children
-        .iter()
-        .any(|child| matches!(child, Child::Element(_)));
+    let content_children = document.children(index);
     // SVGClipPathElement owns clipPathUnits and transform; unlike gradients,
     // it has no href-based content inheritance.
-    if local {
-        let inherited_even_odd = matches!(
-            style_value(element, "clip-rule"),
-            Some(value) if value.eq_ignore_ascii_case("evenodd")
-        );
-        for child in &element.children {
-            let Child::Element(child) = child else {
-                continue;
-            };
-            let content = &document.elements[*child];
-            if content.namespace != DOMNamespace::kSVG
+    if !content_children.is_empty() {
+        let inherited_even_odd = clip_rule_even_odd(element) == Some(true);
+        for child in content_children {
+            let content = document.element(child);
+            if content.namespace() != DOMNamespace::kSVG
                 || !matches!(
-                    content.tag.as_str(),
+                    content.tag(),
                     "circle"
                         | "ellipse"
                         | "rect"
@@ -1091,7 +1140,7 @@ fn build_one(document: &GraphDocument<'_>, index: usize) -> SvgClipPathGraph {
             }
             if let Err(error) = collect_child(
                 document,
-                *child,
+                child,
                 &mut HashSet::new(),
                 Vec::new(),
                 inherited_even_odd,
@@ -1106,7 +1155,7 @@ fn build_one(document: &GraphDocument<'_>, index: usize) -> SvgClipPathGraph {
     graph
 }
 fn raw_resource_display_suppressed(document: &ResourceDocument<'_>, index: usize) -> bool {
-    let owner = document.elements.document;
+    let owner = document.document;
     // Element::RecalcOwnStyle has already applied parent-style absence and
     // ShouldStoreComputedStyle, including SVG's hidden-container exceptions.
     // A clip/mask below display:none <g> still has a resource layout object;
@@ -1131,139 +1180,10 @@ fn raw_resource_display_suppressed(document: &ResourceDocument<'_>, index: usize
     false
 }
 
-fn project_resource_element(document: &crate::Document, index: usize) -> ProjectedElement {
-    use crate::persistent_document::DOMNodeType;
-    let _trace = browser_tracing::span("dom", "SVGResource.ProjectElement");
-    let node = document.Node(index);
-    let mut attributes = node
-        .Attributes()
-        .iter()
-        .filter(|attribute| !attribute.local_name.starts_with("data-computed-"))
-        .map(|attribute| (attribute.local_name.clone(), attribute.value.clone()))
-        .collect::<Vec<_>>();
-    if let Some(source) = document
-        .ResolvedStyleFor(index)
-        .and_then(|resolved| unsafe { resolved.computed_style_owner.Get().as_ref() })
-    {
-        {
-            match computed_css_transform(source) {
-                Ok(transform) => {
-                    attributes.push(("data-computed-clip-transform".into(), transform))
-                }
-                Err(error) => attributes.push(("data-computed-clip-transform-error".into(), error)),
-            }
-        }
-        let zoom = source.EffectiveZoom().max(f32::MIN_POSITIVE);
-        let font = source.GetFontDescription();
-        attributes.push(("data-computed-font-family".into(), font.Family().ToString()));
-        attributes.push((
-            "data-computed-font-size".into(),
-            (source.ComputedFontSize() / zoom).to_string(),
-        ));
-        attributes.push((
-            "data-computed-font-weight".into(),
-            font.Weight().ToFloat().to_string(),
-        ));
-        attributes.push((
-            "data-computed-font-italic".into(),
-            (font.Style().ToFloat() != 0.0).to_string(),
-        ));
-        attributes.push((
-            "data-computed-letter-spacing".into(),
-            (source.LetterSpacing() / zoom).to_string(),
-        ));
-        attributes.push((
-            "data-computed-word-spacing".into(),
-            (source.WordSpacing() / zoom).to_string(),
-        ));
-        attributes.push((
-            "data-computed-direction".into(),
-            if source.IsLeftToRightDirection() {
-                "ltr"
-            } else {
-                "rtl"
-            }
-            .into(),
-        ));
-        attributes.push(("data-computed-language".into(), source.Locale().Utf8()));
-        attributes.push((
-            "data-computed-text-anchor".into(),
-            match source.TextAnchor() {
-                foundation::ETextAnchor::kStart => "start",
-                foundation::ETextAnchor::kMiddle => "middle",
-                foundation::ETextAnchor::kEnd => "end",
-            }
-            .into(),
-        ));
-        // Resource descendants retain source style/layout ownership. Their
-        // final cascade values are authoritative over raw inline text in
-        // this immutable geometry snapshot.
-        attributes
-            .retain(|(name, _)| !matches!(name.as_str(), "clip-rule" | "display" | "visibility"));
-        attributes.push((
-            "data-computed-clip-rule".into(),
-            if source.ClipRule() == foundation::WindRule::RULE_EVENODD {
-                "evenodd"
-            } else {
-                "nonzero"
-            }
-            .into(),
-        ));
-        attributes.push((
-            "data-computed-display".into(),
-            if source.Display() == foundation::EDisplay::kNone {
-                "none"
-            } else {
-                "rendered"
-            }
-            .into(),
-        ));
-        attributes.push((
-            "data-computed-clip-path".into(),
-            if source.ClipPath().is_some() {
-                "reference-or-shape"
-            } else {
-                "none"
-            }
-            .into(),
-        ));
-        attributes.push((
-            "data-computed-visibility".into(),
-            match source.Visibility() {
-                foundation::EVisibility::kVisible => "visible",
-                foundation::EVisibility::kHidden => "hidden",
-                foundation::EVisibility::kCollapse => "collapse",
-            }
-            .into(),
-        ));
-    }
-    let children = node
-        .Children()
-        .iter()
-        .filter_map(|child| match document.Node(*child).Type() {
-            DOMNodeType::kElement => Some(Child::Element(*child)),
-            DOMNodeType::kText => Some(Child::Text(*child)),
-            _ => None,
-        })
-        .collect();
-    ProjectedElement {
-        tag: node.Name().to_owned(),
-        namespace: node.Namespace(),
-        id: node.FindAttribute("id").map(|a| a.value.clone()),
-        classes: Vec::new(),
-        inline_style: node.FindAttribute("style").map(|a| a.value.clone()),
-        attributes,
-        parent: node.Parent(),
-        children,
-    }
-}
-
 /// Project the retained DOM into its immutable resource snapshot. Arena
 /// indices stay unchanged so local fragment links and mutation-driven rebuilds
 /// keep document identity semantics.
 pub(super) fn build_persistent(document: &crate::Document) -> Arc<SvgClipResourceSnapshot> {
-    use crate::persistent_document::DOMNodeType;
-
     let mut trace = browser_tracing::span("dom", "DOM.BuildSVGClipResources");
     let mut catalog = GraphDocument::new(ResourceDocument::persistent(document), Vec::new());
     // cpp: LocalSVGResource / TreeScopeResources resolve connected ID targets
@@ -1288,59 +1208,12 @@ pub(super) fn build_persistent(document: &crate::Document) -> Arc<SvgClipResourc
             .sum::<usize>() as f64,
     );
     let mut svg_nodes = 0;
-    for &index in scoped_order.iter().flat_map(|(_, order)| order.iter()) {
-        let node = document.Node(index);
-        if node.Namespace() != DOMNamespace::kSVG {
-            continue;
-        }
-        svg_nodes += 1;
-        if let Some(source) = document
-            .ResolvedStyleFor(index)
-            .and_then(|s| unsafe { s.computed_style_owner.Get().as_ref() })
-        {
-            if matches!(node.Name(), "rect" | "circle" | "ellipse") {
-                catalog
-                    .computed_geometry
-                    .insert(index, computed_shape_geometry(node.Name(), source));
-            }
-            if node.Name() == "use" {
-                let zoom = source.EffectiveZoom().max(f32::MIN_POSITIVE);
-                catalog.computed_use_offsets.insert(
-                    index,
-                    clip_length(source.X(), zoom)
-                        .and_then(|x| clip_length(source.Y(), zoom).map(|y| (x, y))),
-                );
-            }
-        }
-        if node.IsElement("mask", DOMNamespace::kSVG) {
-            if let Some(graph) = document
-                .ResolvedStyleResourcesFor(index)
-                .svg_mask_resource
-                .clone()
-            {
-                catalog.mask_graphs.insert(index, graph);
-            }
-        }
-        if document.Node(index).IsElement("use", DOMNamespace::kSVG) {
-            use crate::persistent_document::SVGUseInstanceStatus as Status;
-            let target = match document.SVGUseInstanceStatus(index) {
-                Some(
-                    Status::Ready
-                    | Status::MissingTarget
-                    | Status::DisallowedTarget
-                    | Status::CyclicReference,
-                ) => Ok(document.SVGUseInstanceRoot(index)),
-                Some(status) => Err(format!("unsupported SVG clip use instance: {status:?}")),
-                None => Err("SVG clip use instance lifecycle was not updated".into()),
-            };
-            catalog.use_instances.insert(index, target);
-        }
-    }
-
-    trace.set("svg_nodes", svg_nodes as f64);
     for (scope, order) in scoped_order {
         let scope_id = document.Node(scope).Id();
         for index in order {
+            if document.Node(index).Namespace() == DOMNamespace::kSVG {
+                svg_nodes += 1;
+            }
             // This inventory is already connected and scoped. Availability
             // belongs to its first ID target, not every element in the DOM.
             if document.Node(index).Type() == DOMNodeType::kElement
@@ -1358,22 +1231,13 @@ pub(super) fn build_persistent(document: &crate::Document) -> Arc<SvgClipResourc
             }
         }
     }
+    trace.set("svg_nodes", svg_nodes as f64);
     trace.set("resource_targets", catalog.ordered_targets.len() as f64);
     trace.set(
         "unavailable_targets",
         catalog.unavailable_targets.len() as f64,
     );
-    let snapshot = catalog.snapshot(document.SVGResourceScope(document.Root()).document_id);
-    trace.set(
-        "projection_slots",
-        catalog
-            .document
-            .elements
-            .cache
-            .get()
-            .map_or(0, |slots| slots.len()) as f64,
-    );
-    snapshot
+    catalog.snapshot(document.SVGResourceScope(document.Root()).document_id)
 }
 
 #[cfg(test)]
@@ -1646,16 +1510,8 @@ mod tests {
         builder.SetTransform(&operations);
         let source = unsafe { &*builder.TakeStyle() };
         let transform = computed_css_transform(source).unwrap();
-        let values = numbers(
-            transform
-                .strip_prefix("matrix-affine(")
-                .unwrap()
-                .strip_suffix(')')
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(&values[..6], &[1.0, 0.0, 0.0, 1.0, 10.0, 20.0]);
-        assert_eq!(&values[6..], &[0.5, 0.0, 0.0, 0.0]);
+        assert_eq!(transform.values, [1.0, 0.0, 0.0, 1.0, 10.0, 20.0]);
+        assert_eq!(transform.percentages, [0.5, 0.0, 0.0, 0.0]);
     }
 
     #[test]

@@ -55,29 +55,6 @@ pub struct VideoFrameMetadata {
     pub height: u32,
 }
 
-/// An owned copy of one element's attributes (plus `data-computed-*` style
-/// values) made by `layout_mapping::svg_clip_path_graph` for the SVG
-/// clip-path/mask resource graph, which then reparses it. It is a second
-/// model of the live element and is to be deleted (crates/dom/README.md,
-/// "Node handles"); it is not Blink's Element, which is [`Element`].
-#[derive(Clone, Debug)]
-pub struct ProjectedElement {
-    pub tag: String,
-    pub namespace: persistent_document::DOMNamespace,
-    pub id: Option<String>,
-    pub classes: Vec<String>,
-    pub inline_style: Option<String>,
-    pub attributes: Vec<(String, String)>,
-    pub parent: Option<usize>,
-    pub children: Vec<Child>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Child {
-    Element(usize),
-    Text(usize),
-}
-
 pub mod layout_mapping;
 
 mod lifecycle;
