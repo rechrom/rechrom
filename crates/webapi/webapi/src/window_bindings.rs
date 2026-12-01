@@ -25,6 +25,7 @@ use webapi_window::scripted_idle_task_controller::{
 };
 use webapi_window::timers::{Timer, WindowTimers};
 use webapi_window::viewport::WindowViewport;
+use webapi_window::window_calls;
 use webapi_window::window_objects::{
     CRYPTO, LOCATION, NAVIGATOR, PERFORMANCE_TIMING, SCREEN,
 };
@@ -220,69 +221,26 @@ impl WindowJavaScriptBindings {
         self.dom_namespace = namespace.Downgrade();
         self.SetURL(url);
     }
-    fn WindowMember<'a>(call: &'a HostCall<'_>) -> Option<&'a str> {
-        if call.receiver != 0 {
-            return None;
-        }
-        if call.member != "__domInvoke" {
-            return Some(call.member);
-        }
-        let mut receiver = call.arguments.first()?;
-        while let HostValue::Retained(_, value) = receiver {
-            receiver = value;
-        }
-        if !matches!(receiver, HostValue::Object(object) if object.id == 0) {
-            return None;
-        }
-        match call.arguments.get(1)? {
-            HostValue::String(member) => Some(member),
-            _ => None,
-        }
-    }
-    fn IsWindowSupplementMember(member: &str) -> bool {
-        matches!(
-            member,
-            "addEventListener"
-                | "removeEventListener"
-                | "__eventTargetCreate"
-                // A generated Window EventHandler attribute (window.idl
-                // onsearch, ...): the Window's attribute event listener.
-                | "__eventTargetHandlerGet"
-                | "__eventTargetHandlerSet"
-        ) || member.starts_with("on")
-            || member.starts_with("__navigation")
-            || member.starts_with("__abort")
-    }
     /// Whether a Window-global host call runs in the Window's own bindings
-    /// (its supplement members; `new EventTarget()`, whose generic target
-    /// belongs to the Window like `__eventTargetCreate`'s; and a generated
-    /// brand check of a wrapper of the Window's namespace).
+    /// (`webapi_window::window_calls::IsWindowSupplementCall`).
     fn IsWindowSupplementCall(&self, call: &HostCall<'_>) -> bool {
-        let Some(member) = Self::WindowMember(call) else {
-            return false;
+        window_calls::IsWindowSupplementCall(call, &self.window_namespace)
+    }
+    /// A generated member call on a Window-owned platform object
+    /// (`webapi_window::window_calls::DispatchWindowObject`) over this
+    /// Window's Location, user agent, screen size and time origin.
+    fn DispatchWindowObject(
+        &self,
+        call: &HostCall<'_>,
+    ) -> Option<webapi_window::bindings::WindowOperation> {
+        let objects = webapi_window::bindings::WindowObjects {
+            location: &self.location,
+            user_agent: &self.user_agent,
+            screen_width: self.viewport.width,
+            screen_height: self.viewport.height,
+            time_origin: self.performance_timing.TimeOrigin(),
         };
-        let arguments = if call.member == "__domInvoke" {
-            call.arguments.get(2..).unwrap_or(&[])
-        } else {
-            call.arguments
-        };
-        match member {
-            // The Window's generic EventTarget and AbortController, and the
-            // static operations (AbortSignal.abort / timeout / any), belong
-            // to the Window's own wrapper store like its `__abort*` members;
-            // a constructed NavigateEvent reads the Window's Navigation, and
-            // CloseWatcher and PopStateEvent / ErrorEvent /
-            // NavigationCurrentEntryChangeEvent were Window supplement members.
-            "__idlConstruct" => {
-                matches!(arguments.first(), Some(HostValue::String(interface)) if matches!(interface.as_str(), "EventTarget" | "AbortController" | "NavigateEvent" | "XMLHttpRequest" | "CloseWatcher" | "PopStateEvent" | "ErrorEvent" | "NavigationCurrentEntryChangeEvent" | "MessageChannel" | "MessageEvent" | "PerformanceMark" | "PerformanceObserver"))
-            }
-            "__idlStatic" => true,
-            "__domHasInterface" => arguments
-                .first()
-                .and_then(webapi_bindings::native_reference::RetainedNamespace)
-                .is_some_and(|namespace| namespace.Is(&self.window_namespace)),
-            member => Self::IsWindowSupplementMember(member),
-        }
+        window_calls::DispatchWindowObject(&objects, call)
     }
     fn InvocationDOM(&self, call: &HostCall<'_>) -> Rc<RefCell<dyn JavaScriptHostBindings>> {
         if self.IsWindowSupplementCall(call) {
@@ -421,130 +379,7 @@ impl WindowJavaScriptBindings {
         self.task_registration_flusher = Some(flusher);
     }
 
-    /// A generated member call on a Window-owned platform object (Location,
-    /// Navigator, Screen, the plugin arrays: `webapi_window::bindings`):
-    /// the generated getter (`__domAttributeGetter`), setter
-    /// (`__domAttributeSet`), operation and brand check
-    /// (`__domHasInterface`) reach the realm global host with the object as
-    /// their receiver argument. `None` for any other call.
-    fn DispatchWindowObject(
-        &self,
-        call: &HostCall<'_>,
-    ) -> Option<webapi_window::bindings::WindowOperation> {
-        use webapi_bindings::idl::IDLOperation;
-        use webapi_window::bindings as generated;
-        if call.receiver != 0
-            || call.operation != HostOperation::kCall
-            || call.symbol != HostSymbol::kNone
-        {
-            return None;
-        }
-        fn object(value: Option<&HostValue>) -> Option<HostObjectId> {
-            let mut value = value?;
-            while let HostValue::Retained(_, inner) = value {
-                value = inner;
-            }
-            match value {
-                HostValue::Object(object)
-                    if generated::GENERATED_RECEIVERS.contains(&object.id) =>
-                {
-                    Some(object.id)
-                }
-                _ => None,
-            }
-        }
-        let arguments = call.arguments;
-        let (receiver, operation, member, rest): (_, _, &str, &[HostValue]) = match call.member {
-            "__domAttributeGetter" => match arguments {
-                [receiver, HostValue::String(_), HostValue::String(member), ..] => {
-                    (object(Some(receiver))?, IDLOperation::Get, member, &[])
-                }
-                _ => return None,
-            },
-            "__domInvoke" => match arguments {
-                [_, HostValue::String(member), candidate, HostValue::String(interface), ..]
-                    if member == "__domHasInterface" =>
-                {
-                    let receiver = object(Some(candidate))?;
-                    return Some(generated::WindowOperation {
-                        result: value(HostValue::Boolean(generated::Implements(
-                            interface, receiver,
-                        ))),
-                        navigation: None,
-                    });
-                }
-                [receiver, HostValue::String(member), HostValue::String(_), HostValue::String(attribute), value, ..]
-                    if member == "__domAttributeSet" =>
-                {
-                    (
-                        object(Some(receiver))?,
-                        IDLOperation::Set,
-                        attribute,
-                        std::slice::from_ref(value),
-                    )
-                }
-                [receiver, HostValue::String(member), rest @ ..] if !member.starts_with("__") => {
-                    (object(Some(receiver))?, IDLOperation::Call, member, rest)
-                }
-                _ => return None,
-            },
-            _ => return None,
-        };
-        let objects = generated::WindowObjects {
-            location: &self.location,
-            user_agent: &self.user_agent,
-            screen_width: self.viewport.width,
-            screen_height: self.viewport.height,
-            time_origin: self.performance_timing.TimeOrigin(),
-        };
-        Some(
-            generated::Dispatch(&objects, receiver, operation, member, rest).unwrap_or_else(|| {
-                generated::WindowOperation {
-                    result: error("Illegal invocation"),
-                    navigation: None,
-                }
-            }),
-        )
-    }
 
-    /// A generated member call of the realm global's Window interface
-    /// (window.idl is [Global]; `webapi_window::bindings::DispatchWindow`):
-    /// a native getter (`__domAttributeGetter` with interface `Window`) or
-    /// an operation (`__domInvoke` with a Window member name), whose
-    /// receiver is the global object (or undefined / null, which select it).
-    fn WindowGlobalCall<'c>(
-        call: &'c HostCall<'_>,
-    ) -> Option<(webapi_bindings::idl::IDLOperation, &'c str, &'c [HostValue])> {
-        use webapi_bindings::idl::IDLOperation;
-        if call.receiver != 0
-            || call.operation != HostOperation::kCall
-            || call.symbol != HostSymbol::kNone
-        {
-            return None;
-        }
-        let global = |value: &HostValue| {
-            matches!(
-                value,
-                HostValue::Object(HostObjectRef { id: 0 })
-                    | HostValue::Undefined(_)
-                    | HostValue::Null(_)
-            )
-        };
-        match (call.member, call.arguments) {
-            ("__domAttributeGetter", [receiver, HostValue::String(interface), HostValue::String(member), ..])
-                if interface == "Window" && global(receiver) =>
-            {
-                Some((IDLOperation::Get, member.as_str(), &[]))
-            }
-            ("__domInvoke", [HostValue::Object(HostObjectRef { id: 0 }), HostValue::String(member), rest @ ..])
-                if !member.starts_with("__")
-                    && webapi_window::bindings::IsWindowGlobalMember(member) =>
-            {
-                Some((IDLOperation::Call, member.as_str(), rest))
-            }
-            _ => None,
-        }
-    }
 
     /// Run a generated Window member (`WindowGlobalCall`) over this
     /// Window's viewport, timers and animation frame callbacks. `None` when
@@ -554,7 +389,7 @@ impl WindowJavaScriptBindings {
         call: &HostCall<'_>,
         runtime: Option<&mut (dyn JavaScriptHostRuntime + 'r)>,
     ) -> Option<HostResult> {
-        let (operation, member, arguments) = Self::WindowGlobalCall(call)?;
+        let (operation, member, arguments) = window_calls::WindowGlobalCall(call)?;
         // CSSOM View's scroll offsets: the DOM bindings' viewport scroll
         // door (`dom_bindings::viewport_scroll`).
         let dom = self.dom.clone();
@@ -650,27 +485,6 @@ impl WindowJavaScriptBindings {
         webapi_window::bindings::DispatchWindow(&mut binding, operation, member, arguments)
     }
 
-    /// The Window-owned object a generated getter, setter or operation call
-    /// names as its receiver (`DispatchWindowObject`'s calls).
-    fn DispatchWindowObjectReceiver(&self, call: &HostCall<'_>) -> Option<HostObjectId> {
-        if call.operation != HostOperation::kCall
-            || !matches!(call.member, "__domAttributeGetter" | "__domInvoke")
-        {
-            return None;
-        }
-        let mut value = call.arguments.first()?;
-        while let HostValue::Retained(_, inner) = value {
-            value = inner;
-        }
-        match value {
-            HostValue::Object(object)
-                if webapi_window::bindings::GENERATED_RECEIVERS.contains(&object.id) =>
-            {
-                Some(object.id)
-            }
-            _ => None,
-        }
-    }
 
     pub fn SetLocationNavigator(&mut self, navigator: LocationNavigator) {
         self.location_navigator = Some(navigator);
@@ -709,47 +523,6 @@ impl WindowJavaScriptBindings {
     pub(crate) fn SetSelectionWrapper(&mut self, wrapper: Rc<dyn Fn() -> Option<HostValue>>) {
         self.selection_wrapper = Some(wrapper);
     }
-    /// NavigatorGPU's `gpu` host member (navigator_gpu.idl, a mixin of the
-    /// generated Navigator) on the Window-owned NAVIGATOR object.
-    fn IsNavigatorGPUGetter(call: &HostCall<'_>) -> bool {
-        if call.receiver != 0
-            || call.operation != HostOperation::kCall
-            || call.member != "__domAttributeGetter"
-        {
-            return false;
-        }
-        let [receiver, HostValue::String(interface), HostValue::String(member), ..] = call.arguments
-        else {
-            return false;
-        };
-        let mut receiver = receiver;
-        while let HostValue::Retained(_, inner) = receiver {
-            receiver = inner;
-        }
-        matches!(receiver, HostValue::Object(object) if object.id == NAVIGATOR)
-            && interface == "Navigator"
-            && member == "gpu"
-    }
-    /// The arguments of a generated Crypto.getRandomValues call on the
-    /// Window-owned CRYPTO object.
-    fn CryptoGetRandomValues<'c>(call: &'c HostCall<'_>) -> Option<&'c [HostValue]> {
-        if call.receiver != 0
-            || call.operation != HostOperation::kCall
-            || call.member != "__domInvoke"
-        {
-            return None;
-        }
-        let [receiver, HostValue::String(member), rest @ ..] = call.arguments else {
-            return None;
-        };
-        let mut receiver = receiver;
-        while let HostValue::Retained(_, inner) = receiver {
-            receiver = inner;
-        }
-        (matches!(receiver, HostValue::Object(object) if object.id == CRYPTO)
-            && member == "getRandomValues")
-            .then_some(rest)
-    }
     /// GPU::gpu (gpu.cc:136-143): the Window's one GPU wrapper.
     fn NavigatorGPU(&self) -> HostResult {
         self.gpu_wrapper
@@ -765,7 +538,7 @@ impl WindowJavaScriptBindings {
         mut runtime: Option<&mut dyn JavaScriptHostRuntime>,
     ) -> HostResult {
         // Navigator.gpu: the Window store's GPU.
-        if Self::IsNavigatorGPUGetter(call) {
+        if window_calls::IsNavigatorGPUGetter(call) {
             return self.NavigatorGPU();
         }
         // A generated member of a Window-owned platform object without a
@@ -781,14 +554,14 @@ impl WindowJavaScriptBindings {
         // window.getSelection (window.idl, a host member of the generated
         // Window): LocalDOMWindow::getSelection (local_dom_window.cc:
         // 1474-1480) answers the document's DOMSelection.
-        if let Some((_, "getSelection", _)) = Self::WindowGlobalCall(call) {
+        if let Some((_, "getSelection", _)) = window_calls::WindowGlobalCall(call) {
             return self
                 .selection_wrapper
                 .as_ref()
                 .and_then(|wrapper| wrapper())
                 .map_or_else(|| value(HostValue::Null(JavaScriptNull)), value);
         }
-        if Self::WindowGlobalCall(call).is_some() {
+        if window_calls::WindowGlobalCall(call).is_some() {
             if let Some(result) = self.DispatchWindowGlobal(call, runtime.as_deref_mut()) {
                 return result;
             }
@@ -922,8 +695,8 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         // global namespace.
         if call.receiver == 0
             && !WINDOW_GLOBAL_NAMES.contains(&call.member)
-            && self.DispatchWindowObjectReceiver(call).is_none()
-            && Self::WindowGlobalCall(call).is_none()
+            && window_calls::WindowObjectReceiver(call).is_none()
+            && window_calls::WindowGlobalCall(call).is_none()
         {
             if self.IsWindowSupplementCall(call) {
                 self.window_namespace.Upgrade()
@@ -959,12 +732,12 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
 
     fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
         // Navigator.gpu runs in invoke() (no script).
-        if Self::IsNavigatorGPUGetter(call) {
+        if window_calls::IsNavigatorGPUGetter(call) {
             return None;
         }
         // Crypto.getRandomValues (crypto.idl, [ViewReference]) fills the
         // caller's view in place through the realm runtime.
-        if let Some(arguments) = Self::CryptoGetRandomValues(call) {
+        if let Some(arguments) = window_calls::CryptoGetRandomValues(call) {
             let arguments = arguments.to_vec();
             return Some(Box::new(move |runtime| {
                 webapi_window::crypto::DispatchCrypto(
@@ -1026,13 +799,13 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
             "fetch" | "matchMedia" | "localStorage" | "sessionStorage" | "getComputedStyle"
             | "history" | "navigation" | "customElements" | "trustedTypes",
             _,
-        )) = Self::WindowGlobalCall(call)
+        )) = window_calls::WindowGlobalCall(call)
         {
             return self.InvocationDOM(call).borrow_mut().PrepareInvocation(call);
         }
         if call.symbol == HostSymbol::kNone
             && call.operation == HostOperation::kCall
-            && Self::WindowGlobalCall(call).is_some()
+            && window_calls::WindowGlobalCall(call).is_some()
         {
             return None;
         }

@@ -64,6 +64,7 @@ pub mod task_queue;
 pub mod timers;
 pub mod viewport;
 pub mod viewport_scroll;
+pub mod window_calls;
 pub mod window_members;
 
 /// Host object ids of the Window-owned platform objects (one per Window).
