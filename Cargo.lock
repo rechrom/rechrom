@@ -5404,6 +5404,7 @@ dependencies = [
  "browser_tracing",
  "dom",
  "foundation",
+ "interaction",
  "intersection_observer",
  "javascript",
  "resize_observer",

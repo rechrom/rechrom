@@ -25,7 +25,7 @@ impl webapi_animation::AnimationStore for WindowWrapperStore {
         WindowAreaStore::CreateEventTarget(self, id)
     }
     fn EventClock(&self) -> Option<Rc<dyn EventClock>> {
-        self.clock.clone()
+        self.events.Clock()
     }
     fn WithAnimationEventInvocation(
         &self,
@@ -56,7 +56,7 @@ impl webapi_animation::AnimationStore for WindowWrapperStore {
             return Vec::new();
         };
         host.UpdateStyle(node);
-        let Some(document) = self.document.borrow().upgrade() else {
+        let Some(document) = self.events.Document().borrow().upgrade() else {
             return Vec::new();
         };
         let Some(index) = document.borrow().GetDocument().FindNodeById(node) else {
@@ -80,7 +80,7 @@ impl webapi_animation::AnimationStore for WindowWrapperStore {
             .collect()
     }
     fn IsElement(&self, id: u64) -> bool {
-        let Some(document) = self.document.borrow().upgrade() else {
+        let Some(document) = self.events.Document().borrow().upgrade() else {
             return false;
         };
         let owner = document.borrow();
@@ -99,7 +99,7 @@ impl WindowWrapperStore {
     /// it (Animatable::getAnimations with `subtree`), or with `root` None
     /// connected to the Document (DocumentAnimations::getAnimations).
     fn AnimationTargetIn(&self, target: u64, root: Option<u64>) -> bool {
-        let Some(document) = self.document.borrow().upgrade() else {
+        let Some(document) = self.events.Document().borrow().upgrade() else {
             return false;
         };
         let owner = document.borrow();
