@@ -673,8 +673,17 @@ impl DocumentResourceFetcher {
         client.Host().InvalidateLifecycle(invalidation);
     }
     // cpp: browser/browser.cc:1081-1102
-    pub fn AddParsedStyleSheet(&self, sheet: CSSStyleSheet, base: &str) -> io::Result<()> {
-        self.AddParsedStyleSheetToDocument(self.document.borrow_mut().GetDocumentMut(), sheet, base)
+    /// The sheet joins the document's style sheets; as
+    /// StyleEngine::SetNeedsActiveStyleUpdate (core/css/style_engine.cc) the
+    /// active sheet set, its @font-face rules and its image references are
+    /// stale until the next style update.
+    pub fn AddParsedStyleSheet(
+        &self,
+        sheet: CSSStyleSheet,
+        base: &str,
+    ) -> io::Result<LifecycleInvalidation> {
+        self.AddParsedStyleSheetToDocument(self.document.borrow_mut().GetDocumentMut(), sheet, base)?;
+        Ok(LifecycleInvalidation::STYLE_AND_RESOURCES)
     }
 
     /// Commit a connected `<style>` immediately when it has no imports, or
@@ -1084,7 +1093,7 @@ impl DocumentResourceFetcher {
                 );
                 let loaded = !pending.import_failed;
                 match self.AddParsedStyleSheet(sheet, &pending.base) {
-                    Ok(()) => {
+                    Ok(_) => {
                         if client.HasJavaScript() {
                             client.DispatchStyleSheetEvent(
                                 pending.owner_node_id,

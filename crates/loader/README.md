@@ -120,7 +120,7 @@ crate `crates/document/document_resources`:
 | Client | Chromium | Why it is not in the Loader |
 |---|---|---|
 | `DocumentResourceFetcher` stylesheets | `LinkStyle` / `StyleElement` → `StyleSheetContents::ParseString` (core/html/link_style.cc) | parses the finished sheet with `style` / `style_parser` into `cssom` |
-| `DocumentResourceFetcher` images | `ImageLoader` (core/loader/image_loader.cc) | admits `PaintImage`s into Layout's `ConstraintSpace` catalog and emits `page_mutation::ResourceMutation` |
+| `DocumentResourceFetcher` images | `ImageLoader` (core/loader/image_loader.cc) | admits `PaintImage`s into Layout's `ConstraintSpace` catalog and calls the image owners (`dom::image_resource`), reporting `LifecycleInvalidation` to its `DocumentResourceHost` |
 | `DocumentResourceFetcher` web fonts | `FontFace` / `CSSFontFace` / `RemoteFontFaceSource` (core/css/font_face.cc) | compiles descriptors with `style_parser` and publishes faces into the `ConstraintSpace` font catalog |
 | `ModuleResources` | `ModuleScriptLoader` / `ModuleMap` (core/loader/modulescript) | compiles module records with `javascript` |
 | `ResolveCSSStyleSheetURLs` | stylesheet base URL rebasing | rewrites `cssom::CSSStyleSheet` declarations |

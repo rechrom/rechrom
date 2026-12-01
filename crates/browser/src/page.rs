@@ -43,11 +43,10 @@ use javascript::script_engine::ScriptEngine;
 use layout::fragment::LayoutResultHandle;
 use layout::lifecycle::LayoutUpdateKind;
 use layout::paint::{LayoutPaintOutput, PaintFragmentCursor};
-use layout::{editing::DocumentSelection, fragment::FragmentKind, paint::PaintResources, input::{ConstraintSpace, Offset, Color, IntSize}};
+use layout::{editing::DocumentSelection, fragment::FragmentKind, paint::PaintResources, input::{ConstraintSpace, Offset, Color}};
 pub use loader::LoaderStatus;
 use loader::LoaderEffect;
 use script_loading::{script_scheduler::ScriptLoadClient, LoaderEngine, LoaderScriptHost};
-use page_mutation::PageMutation;
 pub use paint::paint_engine::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use raster::RasterEngine;
 use renderer::RenderUpdate;
@@ -684,7 +683,6 @@ impl ResourceReferenceDirty {
     const STYLE_SHEETS: u8 = 1 << 0;
     const IMAGES: u8 = 1 << 1;
     const ALL: Self = Self(Self::STYLE_SHEETS | Self::IMAGES);
-    const VIEWPORT: Self = Self(Self::IMAGES);
     /// Element::InvalidateStyleAttribute (core/dom/element.cc:13195-13203)
     /// and animation style samples only SetNeedsStyleRecalc on their element.
     /// They never connect a link/style owner or change an image request;
@@ -1042,7 +1040,6 @@ struct PageState {
     pending_style_sheet_events: RefCell<HashMap<u64, Rc<Cell<bool>>>>,
     selectionchange_event_targets: RefCell<Vec<u64>>,
     pending_text_overflow_layout_invalidations: RefCell<Vec<PendingTextOverflowLayoutInvalidation>>,
-    scroll_event_targets: RefCell<Vec<u64>>,
     scroll_finished_hover_dirty: Cell<bool>,
     dirty: Cell<bool>,
     // Only offsets have changed since the last completed presentation.
@@ -1062,17 +1059,6 @@ struct PageState {
     layout_revision: Cell<Option<u64>>,
     #[cfg(test)]
     full_layout_lifecycles: Cell<usize>,
-    scroll_updates: RefCell<
-        Vec<(
-            u64,
-            Offset,
-            layout_style::style::scroll_enums::mojom::blink::ScrollType,
-        )>,
-    >,
-    // Ownership travels with the queued offsets and is cleared only when the
-    // queue is consumed. An empty event flush therefore cannot turn a later
-    // compositor batch into a main-thread Paint update.
-    compositor_scroll_updates: Cell<bool>,
     animation_engine: RefCell<animation::AnimationEngine>,
     compositor_driven_animations: RefCell<
         BTreeMap<(animation::CSSAnimationKey, &'static str), CompositorAnimationInstallation>,
@@ -2160,7 +2146,6 @@ impl PageState {
             pending_style_sheet_events: RefCell::new(HashMap::new()),
             selectionchange_event_targets: RefCell::new(Vec::new()),
             pending_text_overflow_layout_invalidations: RefCell::new(Vec::new()),
-            scroll_event_targets: RefCell::new(Vec::new()),
             scroll_finished_hover_dirty: Cell::new(false),
             dirty: Cell::new(true),
             scroll_only: Cell::new(false),
@@ -2173,8 +2158,6 @@ impl PageState {
             layout_revision: Cell::new(None),
             #[cfg(test)]
             full_layout_lifecycles: Cell::new(0),
-            scroll_updates: RefCell::new(Vec::new()),
-            compositor_scroll_updates: Cell::new(false),
             animation_engine: RefCell::new(animation::AnimationEngine::new()),
             compositor_driven_animations: RefCell::new(BTreeMap::new()),
             pending_property_animation_replacements: RefCell::new(Vec::new()),
@@ -2253,10 +2236,8 @@ impl PageState {
                 .document
                 .ApplyScrollOffset(update.node_id, update.offset)
             {
-                let mut targets = self.scroll_event_targets.borrow_mut();
-                if !targets.contains(&effect.event_target_node_id) {
-                    targets.push(effect.event_target_node_id);
-                }
+                self.document
+                    .EnqueueScrollEventForNode(effect.event_target_node_id);
             }
         }
         for request in result.programmatic_requests {
@@ -2523,7 +2504,7 @@ impl PageState {
         for effect in output.effects {
             match effect {
                 animation::AnimationEffect::RequestBeginFrame => {
-                    self.animation_begin_frame_requested.set(true)
+                    self.ApplyInvalidation(foundation::LifecycleInvalidation::ANIMATION_FRAME)
                 }
             }
         }
@@ -2628,10 +2609,10 @@ impl PageState {
                 self.client.borrow_mut().CaptureMouseEventsToWidget(capture);
             }
             ::interaction::InteractionOutput::DocumentMutation(mutation) => {
-                self.ApplyMutation(PageMutation::DOMMutation(mutation));
+                self.ApplyDOMMutationWithoutScript(&mutation);
             }
             ::interaction::InteractionOutput::StateMutation(mutation) => {
-                self.ApplyMutation(PageMutation::InteractionStateMutation(mutation));
+                self.SetUserInteractionState(mutation);
             }
             ::interaction::InteractionOutput::Effect(
                 ::interaction::InteractionEffect::PrepareFormSubmission(submission),
@@ -2978,13 +2959,11 @@ impl PageState {
             })),
             write_scroll: Some(Box::new(move |target_node_id, offset| {
                 scroll.ProgrammaticAnimations().CancelAll();
-                scroll.ApplyMutation(PageMutation::ScrollMutation(
-                    page_mutation::ScrollMutation {
-                        target_node_id,
-                        offset,
-                        scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-                    },
-                ));
+                scroll.SetScrollOffset(document::ScrollMutation {
+                    target_node_id,
+                    offset,
+                    scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+                });
             })),
             // The Web Animations API's door (`web_animations`): the
             // Document's AnimationEngine.
@@ -3011,12 +2990,10 @@ impl PageState {
                     .as_ref()
                     .expect("CSSOM before navigation")
                     .BaseURL();
-                stylesheet.ApplyMutation(PageMutation::CSSOMMutation(
-                    page_mutation::CSSOMMutation {
-                        style_sheet: sheet,
-                        base_url: base,
-                    },
-                ));
+                stylesheet.AddParsedStyleSheet(document_resources::CSSOMMutation {
+                    style_sheet: sheet,
+                    base_url: base,
+                });
             })),
             invalidate_style: Some(Box::new(move || {
                 constructed_stylesheet.InvalidateStylePreservingGeometry();
@@ -3179,13 +3156,20 @@ impl PageState {
     }
     fn ApplyPendingScrollUpdates(&self, frame: Option<&mut PageFrame>) -> bool {
         let mut trace = browser_tracing::span("lifecycle", "Page.ApplyPendingScrollUpdates");
-        let mut updates = self.scroll_updates.borrow_mut();
-        trace.set("pending_scrolls", updates.len() as f64);
+        trace.set(
+            "pending_scrolls",
+            self.document.PendingScrollUpdateCount() as f64,
+        );
         trace.set("records_reused", 0.0);
-        if updates.is_empty() {
+        if !self.document.HasPendingScrollUpdates() {
             return false;
         }
-        let compositor_owned = self.compositor_scroll_updates.get();
+        // The queued offsets reach Layout's resident ScrollableAreas below,
+        // on every path; the document's queue ends here.
+        let document::PendingScrollUpdates {
+            updates,
+            compositor_owned,
+        } = self.document.TakePendingScrollUpdates();
         let mut reused_recordings = false;
         let reused = frame.is_some_and(|frame| {
             // A pending tree/layout change must replace the resident geometry,
@@ -3439,9 +3423,6 @@ impl PageState {
             // LayoutObject tree here; it does not rebuild the tree.
             self.document.borrow_mut().InvalidateLayoutGeometry();
         }
-        updates.clear();
-        drop(updates);
-        self.compositor_scroll_updates.set(false);
         trace.set("records_reused", reused_recordings as u8 as f64);
         reused_recordings
     }
@@ -3574,7 +3555,7 @@ impl PageState {
             // Local SVG target/content changes invalidate consumers even when
             // every consumer's canonical clip-path is unchanged. Revoke an
             // animation-only paint proof before the retained-frame gate.
-            self.ApplyAnimationMutation(animation::AnimationMutation::InvalidatePaintBatch);
+            self.EndAnimationPaintBatch();
             self.scroll_only.set(false);
             self.dirty.set(true);
         }
@@ -3754,13 +3735,9 @@ impl PageState {
             if let Some(effect) = self.document.ApplyScrollOffset(node_id, offset) {
                 // A synchronous geometry query can run before an older queued
                 // request reaches layout. Never restore that superseded offset.
-                self.scroll_updates
-                    .borrow_mut()
-                    .retain(|(id, _, _)| *id != node_id);
-                let mut targets = self.scroll_event_targets.borrow_mut();
-                if !targets.contains(&effect.event_target_node_id) {
-                    targets.push(effect.event_target_node_id);
-                }
+                self.document.DropPendingScrollUpdate(node_id);
+                self.document
+                    .EnqueueScrollEventForNode(effect.event_target_node_id);
             }
         }
         // LocalFrameView.cc:2978 executes snap updates after converged
@@ -3823,134 +3800,85 @@ impl PageState {
         self.dirty.set(true);
     }
 
-    // cpp: browser/browser.cc:947-1044
-    fn ApplyMutation(&self, mutation: PageMutation) {
-        // One BeginFrame can deliver several Element.animate() samples. They
-        // are not an unrelated outer-document edit: keep accumulating the
-        // targeted paint batch until this lifecycle is committed.
-        // Geometry/style mutations still revoke the proof.
-        if !matches!(&mutation, PageMutation::AnimationTick(_)) {
-            self.ApplyAnimationMutation(animation::AnimationMutation::InvalidatePaintBatch);
-        }
-        match mutation {
-            PageMutation::DOMMutation(m) => {
-                // Runtime-independent callers are no-JS Page mutations and
-                // interaction control-value/checked actions. JavaScript DOM
-                // mutations and public Page::Apply use the runtime scope below.
-                self.ApplyDOMMutation(&m, &mut |_, _| {
-                    assert!(
-                        self.bindings.borrow().upgrade().is_none(),
-                        "cached image event requires the Page runtime scope"
-                    );
-                });
-            }
-            PageMutation::InteractionStateMutation(m) => {
-                // Document::SetFocusedElement / SetHoverElement /
-                // SetActiveElement: the Document records selector and paint
-                // invalidation; the geometry stays a stale-paint candidate.
-                let invalidation = {
-                    let layout = self.layout_engine.borrow();
-                    self.document.borrow_mut().SetUserInteractionState(
-                        &mut self.interaction.borrow_mut(),
-                        m.state,
-                        &|id| layout.HasEffectiveAppearance(id),
-                    )
-                };
-                if !invalidation.is_empty() {
-                    if let Some(bindings) = self.bindings.borrow().upgrade() {
-                        bindings
-                            .borrow_mut()
-                            .SetFocusedNode(m.state.focused_node_id);
-                    }
-                }
-                self.ApplyInvalidation(invalidation);
-            }
-            PageMutation::CSSOMMutation(m) => {
-                self.resources
-                    .borrow()
-                    .as_ref()
-                    .expect("stylesheet before navigation")
-                    .AddParsedStyleSheet(m.style_sheet, &m.base_url)
-                    .unwrap_or_else(|e| std::panic::panic_any(e));
-                self.InvalidateStylePreservingGeometry();
-            }
-            PageMutation::ViewportMutation(m) => {
-                if !m.size.width.is_finite()
-                    || !m.size.height.is_finite()
-                    || m.size.width <= 0.0
-                    || m.size.height <= 0.0
-                {
-                    dom::error::invalid_argument("viewport size must be positive");
-                }
-                let mut constraints = self.constraints.borrow_mut();
-                let viewport_changed = constraints.available_size != m.size
-                    || constraints.viewport.is_some_and(|viewport| {
-                        viewport.size.width != m.size.width.round() as i32
-                            || viewport.size.height != m.size.height.round() as i32
-                    });
-                constraints.available_size = m.size;
-                if let Some(viewport) = &mut constraints.viewport {
-                    viewport.size = IntSize {
-                        width: m.size.width.round() as i32,
-                        height: m.size.height.round() as i32,
-                    };
-                }
-                drop(constraints);
-                // A changed initial containing block requires layout even
-                // when no viewport-dependent computed style changes.
-                if viewport_changed {
-                    self.document.borrow_mut().InvalidateLayoutGeometry();
-                }
-                self.InvalidateLayoutOutput();
-                self.InvalidateStylePreservingGeometryWithResources(if viewport_changed {
-                    ResourceReferenceDirty::VIEWPORT
-                } else {
-                    ResourceReferenceDirty::default()
-                });
-            }
-            PageMutation::ScrollMutation(m) => {
-                if let Some(effect) = self.document.ApplyScrollOffset(m.target_node_id, m.offset) {
-                    self.compositor_scroll_updates.set(false);
-                    self.InvalidateLayoutOutput();
-                    browser_tracing::instant(
-                        "input",
-                        "ScrollApplied",
-                        &[
-                            ("scroll_node", effect.target_node_id as f64),
-                            ("before_x", effect.before.x),
-                            ("before_y", effect.before.y),
-                            ("offset_x", effect.offset.x),
-                            ("offset_y", effect.offset.y),
-                            ("delta_x", effect.offset.x - effect.before.x),
-                            ("delta_y", effect.offset.y - effect.before.y),
-                        ],
-                    );
-                    let mut updates = self.scroll_updates.borrow_mut();
-                    if let Some((_, offset, scroll_type)) = updates
-                        .iter_mut()
-                        .find(|(id, _, _)| *id == effect.target_node_id)
-                    {
-                        *offset = effect.offset;
-                        *scroll_type = m.scroll_type;
-                    } else {
-                        updates.push((effect.target_node_id, effect.offset, m.scroll_type));
-                    }
-                    let mut targets = self.scroll_event_targets.borrow_mut();
-                    if !targets.contains(&effect.event_target_node_id) {
-                        targets.push(effect.event_target_node_id);
-                    }
-                    // Keep the proof across coalesced offset writes, but never
-                    // admit a scroll that follows another pending mutation.
-                    if !self.dirty.get() {
-                        self.scroll_only.set(true);
-                    }
-                    self.dirty.set(true);
-                }
-            }
-            PageMutation::AnimationTick(m) => {
-                self.ApplyAnimationMutation(animation::AnimationMutation::Tick(m));
+    /// Rechrom-only, no Blink counterpart: the animation engine's targeted
+    /// paint batch proves that only Element.animate() samples changed since
+    /// the last committed lifecycle (one BeginFrame can deliver several). Any
+    /// other external input revokes that proof, so each input entry below
+    /// except `TickAnimations` calls this first, as do the compositor scroll
+    /// reflection (`Page::ApplyCompositorScrollOffset`) and a local SVG
+    /// resource change during style resolution. This is the only place that
+    /// ends the batch.
+    fn EndAnimationPaintBatch(&self) {
+        self.ApplyAnimationMutation(animation::AnimationMutation::InvalidatePaintBatch);
+    }
+
+    /// A DOM mutation outside any script turn: no-JS Page mutations and
+    /// interaction control-value/checked actions. JavaScript DOM mutations
+    /// and the public `Page::ApplyDOMMutation` use the runtime scope
+    /// (`PageScripts::ApplyDOMMutation`).
+    fn ApplyDOMMutationWithoutScript(&self, m: &dom::dom_mutation::DOMMutation) {
+        self.EndAnimationPaintBatch();
+        self.ApplyDOMMutation(m, &mut |_, _| {
+            assert!(
+                self.bindings.borrow().upgrade().is_none(),
+                "cached image event requires the Page runtime scope"
+            );
+        });
+    }
+
+    // Document::SetFocusedElement / SetHoverElement / SetActiveElement: the
+    // Document records selector and paint invalidation; the geometry stays a
+    // stale-paint candidate.
+    fn SetUserInteractionState(&self, m: dom::InteractionStateMutation) {
+        self.EndAnimationPaintBatch();
+        let invalidation = {
+            let layout = self.layout_engine.borrow();
+            self.document.borrow_mut().SetUserInteractionState(
+                &mut self.interaction.borrow_mut(),
+                m.state,
+                &|id| layout.HasEffectiveAppearance(id),
+            )
+        };
+        if !invalidation.is_empty() {
+            if let Some(bindings) = self.bindings.borrow().upgrade() {
+                bindings
+                    .borrow_mut()
+                    .SetFocusedNode(m.state.focused_node_id);
             }
         }
+        self.ApplyInvalidation(invalidation);
+    }
+
+    fn AddParsedStyleSheet(&self, m: document_resources::CSSOMMutation) {
+        self.EndAnimationPaintBatch();
+        let invalidation = self
+            .resources
+            .borrow()
+            .as_ref()
+            .expect("stylesheet before navigation")
+            .AddParsedStyleSheet(m.style_sheet, &m.base_url)
+            .unwrap_or_else(|e| std::panic::panic_any(e));
+        self.ApplyInvalidation(invalidation);
+    }
+
+    fn ResizeLayoutViewport(&self, m: document::ViewportMutation) {
+        self.EndAnimationPaintBatch();
+        let invalidation = self
+            .document
+            .ResizeViewport(&mut self.constraints.borrow_mut(), m.size);
+        self.ApplyInvalidation(invalidation);
+    }
+
+    fn SetScrollOffset(&self, m: document::ScrollMutation) {
+        self.EndAnimationPaintBatch();
+        let invalidation =
+            self.document
+                .SetScrollOffset(m.target_node_id, m.offset, m.scroll_type);
+        self.ApplyInvalidation(invalidation);
+    }
+
+    fn TickAnimations(&self, m: animation::AnimationTick) {
+        self.ApplyAnimationMutation(animation::AnimationMutation::Tick(m));
     }
 }
 
@@ -3972,7 +3900,10 @@ impl PageState {
             .try_borrow()
             .ok()
             .map(|owner| owner.GetDocument().Lifecycle().clone());
-        if invalidation.layout {
+        // A scroll offset reaches Layout's resident ScrollableArea at the next
+        // layout update (ApplyPendingScrollUpdates), so it drops the published
+        // revision too.
+        if invalidation.layout || invalidation.scroll_offset {
             self.layout_revision.set(None);
             if let Some(lifecycle) = &lifecycle {
                 lifecycle.ScheduleLayout();
@@ -4246,7 +4177,7 @@ impl Page {
             loading: self.IsLoading(),
             dirty: self.state.dirty.get(),
             styles_resolved: self.state.styles_resolved.get(),
-            pending_scroll_updates: self.state.scroll_updates.borrow().len(),
+            pending_scroll_updates: self.state.document.PendingScrollUpdateCount(),
             frame_sequence: self.frame.as_ref().map(|f| f.sequence),
             recording_revision: self
                 .CurrentPaintArtifact()
@@ -5465,22 +5396,60 @@ impl Page {
         }
         result
     }
+    /// A host or test DOM edit, run in the Page's script turn when a runtime
+    /// exists. `kParseDocument` replaces the document through the parser.
     // cpp: browser/browser.cc:922-929
-    pub fn Apply(&mut self, mutation: PageMutation) -> io::Result<()> {
-        if let PageMutation::DOMMutation(m) = &mutation {
-            if m.mutation_type == DOMMutationType::kParseDocument {
-                self.ParseDocument(&m.value, 16 * 1024, 4096)?;
-                if let Some(scripts) = &self.scripts {
-                    scripts.FlushTasks();
-                }
-                self.FinishSuppliedDocumentResources()?;
-                return self.UpdateFrameIfNeeded();
-            }
+    pub fn ApplyDOMMutation(&mut self, mutation: dom::dom_mutation::DOMMutation) -> io::Result<()> {
+        if mutation.mutation_type == DOMMutationType::kParseDocument {
+            return self.ParseDocumentSource(&mutation.value);
         }
         if let Some(scripts) = &mut self.scripts {
-            scripts.ApplyMutation(mutation)?;
+            scripts.ApplyDOMMutation(mutation)?;
         } else {
-            self.state.ApplyMutation(mutation);
+            self.state.ApplyDOMMutationWithoutScript(&mutation);
+        }
+        self.UpdateFrameIfNeeded()
+    }
+    /// Replace the document with `source`, parsed as the supplied document.
+    pub fn ParseDocumentSource(&mut self, source: &str) -> io::Result<()> {
+        self.ParseDocument(source, 16 * 1024, 4096)?;
+        if let Some(scripts) = &self.scripts {
+            scripts.FlushTasks();
+        }
+        self.FinishSuppliedDocumentResources()?;
+        self.UpdateFrameIfNeeded()
+    }
+    /// Document::SetFocusedElement / SetHoverElement / SetActiveElement.
+    pub fn SetUserInteractionState(
+        &mut self,
+        mutation: dom::InteractionStateMutation,
+    ) -> io::Result<()> {
+        self.state.SetUserInteractionState(mutation);
+        self.FinishInputTask()
+    }
+    /// A parsed sheet added to the document (Document.adoptedStyleSheets).
+    pub fn AddParsedStyleSheet(
+        &mut self,
+        mutation: document_resources::CSSOMMutation,
+    ) -> io::Result<()> {
+        self.state.AddParsedStyleSheet(mutation);
+        self.FinishInputTask()
+    }
+    /// ScrollableArea::SetScrollOffset for `mutation.target_node_id`.
+    pub fn SetScrollOffset(&mut self, mutation: document::ScrollMutation) -> io::Result<()> {
+        self.state.SetScrollOffset(mutation);
+        self.FinishInputTask()
+    }
+    /// One animation-clock tick of the document's AnimationEngine.
+    pub fn TickAnimations(&mut self, tick: animation::AnimationTick) -> io::Result<()> {
+        self.state.TickAnimations(tick);
+        self.FinishInputTask()
+    }
+    /// The end of an input task: custom-element reactions and the tasks it
+    /// queued run, then the lifecycle updates if the input dirtied it.
+    fn FinishInputTask(&mut self) -> io::Result<()> {
+        if let Some(scripts) = &self.scripts {
+            scripts.FinishInputTask();
         }
         self.UpdateFrameIfNeeded()
     }
@@ -5619,7 +5588,7 @@ impl Page {
             // rendering opportunity. Native hosts dispatch the same queue in
             // Page::UpdateRendering before rAF.
             if self.begin_frame.source.is_none() {
-                if !self.state.scroll_event_targets.borrow().is_empty() {
+                if self.state.document.HasPendingScrollEvents() {
                     self.state.ApplyPendingScrollUpdates(self.frame.as_mut());
                 }
                 if let Some(scripts) = &mut self.scripts {
@@ -5760,11 +5729,10 @@ impl Page {
         if let Some(scripts) = &self.scripts {
             scripts.ResizeViewport(width, height, device_scale);
         }
-        self.Apply(PageMutation::ViewportMutation(
-            page_mutation::ViewportMutation {
-                size: layout::input::Size { width, height },
-            },
-        ))
+        self.state.ResizeLayoutViewport(document::ViewportMutation {
+            size: layout::input::Size { width, height },
+        });
+        self.FinishInputTask()
     }
     // cpp: browser/browser.cc:894-903
     pub fn Dispatch(
@@ -7173,7 +7141,7 @@ impl Page {
         // fragment owner for an otherwise property-only scroll. Defer only
         // that caret update until the typed scroll mutation has reached the
         // resident LayoutNG result; ordinary frames keep their existing order.
-        let defer_caret_for_scroll = !self.state.scroll_updates.borrow().is_empty();
+        let defer_caret_for_scroll = self.state.document.HasPendingScrollUpdates();
         // FrameSelection::UpdateAppearance runs in the lifecycle
         // (LocalFrameView::PerformPostLayoutTasks -> FrameSelection::
         // DidLayout). A task turn whose lifecycle is deferred only services
@@ -8107,14 +8075,12 @@ fn cursor_hit_test_same_point_reuses_clean_frame_and_scroll_invalidates() {
                 .unwrap()
         };
         let before = page.CurrentFrame().unwrap().sequence;
-        page.state.ApplyMutation(PageMutation::ScrollMutation(
-            page_mutation::ScrollMutation {
-                target_node_id: scroller,
-                offset: Offset { x: 0.0, y: 20.0 },
-                scroll_type:
-                    layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-            },
-        ));
+        page.state.SetScrollOffset(document::ScrollMutation {
+            target_node_id: scroller,
+            offset: Offset { x: 0.0, y: 20.0 },
+            scroll_type:
+                layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+        });
         page.UpdateFrameIfNeeded().unwrap();
         assert!(page.CurrentFrame().unwrap().sequence > before);
         fn scroll_offset(fragment: PaintFragmentCursor<'_>, id: u64) -> Option<Offset> {

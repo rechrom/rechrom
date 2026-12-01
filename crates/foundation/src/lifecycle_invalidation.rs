@@ -11,7 +11,7 @@
 //! owners in Rechrom too; this value carries only the facts Page's lifecycle
 //! driver distinguishes (core/dom/document_lifecycle.h's phases) so the
 //! owners never write Page's flags and Page never re-derives an owner's
-//! decision. It replaces the `page_mutation::PageMutation` round trip.
+//! decision. It replaced the deleted `PageMutation` round trip.
 //!
 //! Page's mapping (crates/browser/README.md, "Lifecycle invalidation"):
 //! every non-empty value except a bare `animation_frame` schedules a visual
@@ -49,7 +49,9 @@ pub struct LifecycleInvalidation {
     /// PaintLayerScrollableArea::UpdateScrollOffset
     /// (paint_layer_scrollable_area.cc), which marks paint properties and
     /// schedules a frame without dirtying style or layout. Page: admits the
-    /// `scroll_only` retained update when nothing else is pending.
+    /// `scroll_only` retained update when nothing else is pending, and drops
+    /// the published layout revision so the offset reaches Layout's
+    /// resident ScrollableArea in the next (retained) layout update.
     pub scroll_offset: bool,
     /// The owner already marked targeted dirty state of its own (a scrollbar
     /// part, a caret, a selection endpoint, a child frame) and needs only a

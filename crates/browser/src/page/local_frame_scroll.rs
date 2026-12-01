@@ -239,7 +239,7 @@ impl InteractionScrollOwner {
             }
         }
     }
-    pub(super) fn ApplyScroll(&self, mutation: page_mutation::ScrollMutation) {
+    pub(super) fn ApplyScroll(&self, mutation: document::ScrollMutation) {
         match self {
             Self::Root(page) => {
                 let Some(page) = page.upgrade() else {
@@ -257,7 +257,7 @@ impl InteractionScrollOwner {
                 {
                     return;
                 }
-                page.ApplyMutation(PageMutation::ScrollMutation(mutation));
+                page.SetScrollOffset(mutation);
             }
             Self::Child { .. } => {
                 let Some((frame, runtime)) = self.ChildOwners() else {
@@ -349,7 +349,7 @@ impl InteractionScrollOwner {
     pub(super) fn ScrollEffects(&self) -> ScrollEffectEmitter {
         let owner = self.clone();
         Rc::new(move |effect| match effect {
-            ScrollEffect::SetOffset(mutation) => owner.ApplyScroll(page_mutation::ScrollMutation {
+            ScrollEffect::SetOffset(mutation) => owner.ApplyScroll(document::ScrollMutation {
                 target_node_id: mutation.node_id,
                 offset: Offset {
                     x: f64::from(mutation.offset.x()),

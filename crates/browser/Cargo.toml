@@ -34,7 +34,6 @@ script_loading = { path = "../loader/script_loading" }
 resource = { path = "../loader/resource" }
 decode = { path = "../loader/decode" }
 interaction = { path = "../interaction/interaction" }
-page_mutation = { path = "../page_mutation" }
 cssom = { path = "../cssom" }
 dom = { path = "../dom" }
 html = { path = "../document/html" }

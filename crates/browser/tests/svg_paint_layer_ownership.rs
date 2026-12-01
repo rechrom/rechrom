@@ -5,7 +5,6 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, input::{FontFace, TrackedElementFrameToken, TrackedElementRelativeRect, TrackedElementSubRect, TrackedElementSubRectType}, testing::{LayoutObject, LayoutObjectFactoryScope}};
-use page_mutation::PageMutation;
 use paint::paint_engine::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -136,13 +135,13 @@ fn fragment<'a>(page: &'a Page, name: &str) -> &'a FragmentPaintData {
 }
 
 fn set_attribute(page: &mut Page, name: &str, attribute: &str, value: &str) {
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
         target_node_id: id(page, name),
         name: attribute.into(),
         value: value.into(),
         ..Default::default()
-    }))
+    })
     .unwrap();
 }
 

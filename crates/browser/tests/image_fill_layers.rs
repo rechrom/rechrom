@@ -5,7 +5,6 @@ use support::test_thread;
 use browser::page::{Page, PreferredColorScheme};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::input::FontFace;
-use page_mutation::PageMutation;
 use paint::paint_engine::{DisplayItemType, PaintRect};
 use std::sync::Arc;
 use std::{cell::RefCell, io, rc::Rc};
@@ -296,13 +295,13 @@ fn assert_fulfilled(artifact: &paint::paint_engine::PaintArtifact) {
 }
 
 fn set_tile_style(page: &mut Page, value: &str) {
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
         target_node_id: tile_id(page),
         name: "style".into(),
         value: value.into(),
         ..Default::default()
-    }))
+    })
     .unwrap();
 }
 

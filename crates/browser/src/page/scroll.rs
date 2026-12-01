@@ -290,44 +290,15 @@ impl Page {
             self.processed_compositor_scroll_sequence = sequence;
             return Ok(target);
         };
-        self.state.ApplyMutation(PageMutation::ScrollMutation(
-            page_mutation::ScrollMutation {
-                target_node_id: update.target_node_id,
-                offset: update.offset,
-                scroll_type:
-                    layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor,
-            },
-        ));
-        // DidCompositorScroll has already committed the resident native area.
-        // The DOM may also already expose this value (for example after the
-        // input transaction reflected its logical offset), in which case the
-        // ordinary Document write is intentionally a no-op. ScrollingCoordinator
-        // must still publish the compositor acknowledgement to the retained
-        // fragment/property state, so enqueue that typed lifecycle mutation
-        // independently of whether the scalar DOM value changed.
-        {
-            let mut pending = self.state.scroll_updates.borrow_mut();
-            if let Some((_, offset, scroll_type)) = pending
-                .iter_mut()
-                .find(|(target, _, _)| *target == update.target_node_id)
-            {
-                *offset = update.offset;
-                *scroll_type =
-                    layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor;
-            } else {
-                pending.push((
-                    update.target_node_id,
-                    update.offset,
-                    layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor,
-                ));
-            }
-        }
-        self.state.compositor_scroll_updates.set(true);
-        self.state.InvalidateLayoutOutput();
-        if !self.state.dirty.get() {
-            self.state.scroll_only.set(true);
-        }
-        self.state.dirty.set(true);
+        self.state.EndAnimationPaintBatch();
+        // DidCompositorScroll has already committed the resident native area;
+        // the document's ScrollableArea owner takes the offset and queues the
+        // compositor acknowledgement for the retained fragment/property state.
+        let invalidation = self
+            .state
+            .document
+            .DidCompositorScroll(update.target_node_id, update.offset);
+        self.state.ApplyInvalidation(invalidation);
         self.processed_compositor_scroll_sequence = sequence;
         Ok(Some(update.target_node_id))
     }
@@ -625,15 +596,13 @@ impl Page {
             x: accumulated.x.clamp(range.minimum.x, range.maximum.x),
             y: accumulated.y.clamp(range.minimum.y, range.maximum.y),
         };
-        let mutation = PageMutation::ScrollMutation(page_mutation::ScrollMutation {
+        self.state.SetScrollOffset(document::ScrollMutation {
             target_node_id,
             offset,
             scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor,
         });
-        if let Some(scripts) = &mut self.scripts {
-            scripts.ApplyMutation(mutation)?;
-        } else {
-            self.state.ApplyMutation(mutation);
+        if let Some(scripts) = &self.scripts {
+            scripts.FinishInputTask();
         }
         self.processed_compositor_scroll_sequence = sequence;
         self.RequestBeginFrameIfNeeded();

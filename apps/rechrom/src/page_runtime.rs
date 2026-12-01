@@ -32,7 +32,6 @@ use interaction::input::{
     },
 };
 use interaction::input_event::*;
-use page_mutation::PageMutation;
 use std::{
     cell::RefCell,
     collections::{BTreeMap, VecDeque},
@@ -2613,13 +2612,13 @@ fn apply_patch(page: &mut Page, patch: &Patch) -> io::Result<bool> {
             return Ok(true);
         }
     };
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type,
         target_node_id: target,
         name,
         value,
         ..Default::default()
-    }))?;
+    })?;
     Ok(true)
 }
 fn run_document(

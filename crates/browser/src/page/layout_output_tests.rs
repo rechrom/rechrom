@@ -2,10 +2,9 @@ use super::*;
 use crate::page::{Page, PageClient, PageState};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::input::{ConstraintSpace, Offset, PaintImage, Size};
-use page_mutation::{
-    AnimationStyleSample, AnimationTick, InteractionStateMutation, PageMutation, ScrollMutation,
-    ViewportMutation,
-};
+use animation::{AnimationStyleSample, AnimationTick};
+use document::{ScrollMutation, ViewportMutation};
+use dom::InteractionStateMutation;
 use paint::paint_engine::PaintRect;
 use std::cell::RefCell;
 
@@ -96,19 +95,19 @@ fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_la
             &mut |_, _| panic!("unexpected image callback"),
         );
         assert_eq!(before, held(&state));
-        state.ApplyMutation(PageMutation::AnimationTick(AnimationTick {
+        state.TickAnimations(AnimationTick {
             monotonic_time: 1.,
             ..Default::default()
-        }));
-        state.ApplyMutation(PageMutation::ScrollMutation(ScrollMutation {
+        });
+        state.SetScrollOffset(ScrollMutation {
             target_node_id: node,
             offset: Offset::default(),
             scroll_type:
                 layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-        }));
-        state.ApplyMutation(PageMutation::InteractionStateMutation(
+        });
+        state.SetUserInteractionState(
             InteractionStateMutation::default(),
-        ));
+        );
         document_resources::DocumentResourceHost::DidFailResource(&*state, "", "");
         assert_eq!(before, held(&state));
         assert_eq!(geometry(&state, node), expected);
@@ -185,15 +184,15 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         let scroller = id(&state, "s");
         let node = id(&state, "b");
         let y = geometry(&state, node)[0].y;
-        state.ApplyMutation(PageMutation::ScrollMutation(ScrollMutation {
+        state.SetScrollOffset(ScrollMutation {
             target_node_id: scroller,
             offset: Offset { x: 0., y: 10. },
             scroll_type:
                 layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-        }));
+        });
         assert!(state.layout_revision.get().is_none());
         assert_eq!(geometry(&state, node)[0].y, y - 10.);
-        state.ApplyMutation(PageMutation::AnimationTick(AnimationTick {
+        state.TickAnimations(AnimationTick {
             monotonic_time: 1.,
             samples: vec![AnimationStyleSample {
                 node_id: node,
@@ -202,15 +201,15 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
                 ..Default::default()
             }],
             ..Default::default()
-        }));
+        });
         assert!(state.layout_revision.get().is_none());
         let _ = geometry(&state, node);
-        state.ApplyMutation(PageMutation::ViewportMutation(ViewportMutation {
+        state.ResizeLayoutViewport(ViewportMutation {
             size: Size {
                 width: 400.,
                 height: 200.,
             },
-        }));
+        });
         assert!(state.layout_revision.get().is_none());
         let _ = geometry(&state, node);
         let font = state.constraints.borrow().fonts[0].clone();
@@ -298,10 +297,10 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
         assert_eq!(geometry(&page.state, node)[0].width, 40.);
         // An effective CSSOM change must still invalidate the shared frame.
         page.state
-            .ApplyMutation(PageMutation::CSSOMMutation(page_mutation::CSSOMMutation {
+            .AddParsedStyleSheet(document_resources::CSSOMMutation {
                 style_sheet: style::ParseCSS("#b {width:42px!important}"),
                 base_url: "https://fixture.test/".into(),
-            }));
+            });
         assert!(!page.state.styles_resolved.get());
         assert_eq!(geometry(&page.state, node)[0].width, 42.);
     });

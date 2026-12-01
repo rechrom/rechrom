@@ -2331,6 +2331,26 @@ impl Default for ConstraintSpace {
 
 #[allow(non_snake_case)]
 impl ConstraintSpace {
+    /// LocalFrameView::SetLayoutSizeInternal (core/frame/local_frame_view.cc:
+    /// 4075-4085): the frame's layout size, here the root's available size
+    /// and the viewport geometry rounded to whole pixels, takes `size`.
+    /// Returns whether the initial containing block changed (`layout_size_
+    /// != size`), the case in which Blink marks the LayoutView for layout.
+    pub fn SetLayoutSize(&mut self, size: Size) -> bool {
+        let width = size.width.round() as i32;
+        let height = size.height.round() as i32;
+        let changed = self.available_size != size
+            || self
+                .viewport
+                .is_some_and(|viewport| viewport.size.width != width || viewport.size.height != height);
+        self.available_size = size;
+        if let Some(viewport) = &mut self.viewport {
+            viewport.size.width = width;
+            viewport.size.height = height;
+        }
+        changed
+    }
+
     /// Admit one image into the shared catalog. PaintResources published from
     /// the previous catalog keep that generation; only this space sees the
     /// appended entry.

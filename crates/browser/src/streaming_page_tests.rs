@@ -1372,7 +1372,6 @@ pub(crate) fn check_cached_image_external_apply_dom_tasks() {
         )
     };
     use dom::dom_mutation::{DOMMutation, DOMMutationType};
-    use page_mutation::PageMutation;
     for mutation in [
         DOMMutation {
             mutation_type: DOMMutationType::kCreateElement,
@@ -1396,14 +1395,14 @@ pub(crate) fn check_cached_image_external_apply_dom_tasks() {
             ..Default::default()
         },
     ] {
-        page.Apply(PageMutation::DOMMutation(mutation)).unwrap();
+        page.ApplyDOMMutation(mutation).unwrap();
     }
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kAppendChild,
         target_node_id: body,
         child_node_id: id,
         ..Default::default()
-    }))
+    })
     .unwrap();
     // getElementById only finds connected elements. The queued load task has
     // not started, so its listener can be installed after the public mutation.

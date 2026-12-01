@@ -334,7 +334,7 @@ impl PageScripts {
     /// ScriptedAnimationController; they must not wait behind ordinary network,
     /// timer, or image tasks.
     pub(super) fn DispatchPendingScrollEvents(&mut self) {
-        let targets = std::mem::take(&mut *self.owners.state.scroll_event_targets.borrow_mut());
+        let targets = self.owners.state.document.TakePendingScrollEvents();
         if targets.is_empty() {
             return;
         }
@@ -724,8 +724,11 @@ impl PageScripts {
         Ok(result.expect("interaction turn runs in its Window invocation"))
     }
     // cpp: browser/browser.cc:922-929
-    pub(super) fn ApplyMutation(&mut self, mutation: PageMutation) -> io::Result<()> {
-        if let PageMutation::DOMMutation(mutation) = mutation {
+    pub(super) fn ApplyDOMMutation(
+        &mut self,
+        mutation: dom::dom_mutation::DOMMutation,
+    ) -> io::Result<()> {
+        {
             let mut script = self.script.borrow_mut();
             let (runtime, realm) = script.RuntimeAndRealm();
             let mut result = Ok(());
@@ -763,12 +766,15 @@ impl PageScripts {
                 })
                 .map_err(|error| io::Error::other(error.message))?;
             result?;
-        } else {
-            self.owners.state.ApplyMutation(mutation);
         }
+        self.FinishInputTask();
+        Ok(())
+    }
+    /// The end of a Page input task that ran outside a script turn:
+    /// custom-element backup reactions, then the tasks the input queued.
+    pub(super) fn FinishInputTask(&self) {
         self.ScheduleCustomElementBackupReactions();
         self.FlushTasks();
-        Ok(())
     }
     // cpp: browser/browser.cc:894-903
     pub(super) fn Dispatch(

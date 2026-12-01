@@ -36,6 +36,16 @@ pub use resource_fetcher::{
     StyleSheetImportFailure, StyleSheetImportLoad, StyleSheetImportPoll,
 };
 
+/// A parsed CSSOM sheet the document adopts from outside the parser (a
+/// script-inserted or host-supplied sheet), with the base URL its relative
+/// references resolve against. It reaches the document only through
+/// `DocumentResourceFetcher::AddParsedStyleSheet`.
+#[derive(Clone, Default)]
+pub struct CSSOMMutation {
+    pub style_sheet: cssom::CSSStyleSheet,
+    pub base_url: String,
+}
+
 #[cfg(test)]
 mod loading_tests;
 

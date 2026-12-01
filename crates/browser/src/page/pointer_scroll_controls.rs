@@ -493,7 +493,7 @@ impl PointerFrameState {
                 .unwrap_or_else(|error| std::panic::panic_any(error));
             frame.MarkNavigationDirty();
         } else {
-            self.page.ApplyMutation(PageMutation::DOMMutation(mutation));
+            self.page.ApplyDOMMutationWithoutScript(&mutation);
         }
     }
     fn InvalidatePaintForNode(&self, node: u64) {

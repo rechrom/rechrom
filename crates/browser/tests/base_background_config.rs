@@ -53,13 +53,13 @@ fn first_pixel(page: &Page) -> [u8; 4] {
 }
 
 fn open(page: &mut Page) {
-    page.Apply(page_mutation::PageMutation::DOMMutation(
+    page.ApplyDOMMutation(
         dom::dom_mutation::DOMMutation {
             mutation_type: dom::dom_mutation::DOMMutationType::kParseDocument,
             value: "<!doctype html><style>html,body{margin:0;background:transparent}</style><body><div style='width:1px;height:1px'></div></body>".into(),
             ..Default::default()
         },
-    ))
+    )
     .unwrap();
     assert!(page.CurrentFrame().is_some());
 }

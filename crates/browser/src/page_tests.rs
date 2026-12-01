@@ -696,7 +696,7 @@ fn scroll_event_updates_intersection_observer_after_geometry_commit() {
 fn viewport_scroll_reaches_window_and_updates_client_rects() {
     crate::test_thread::run(|| {
         use layout::input::Offset;
-        use page_mutation::{PageMutation, ScrollMutation};
+        use document::ScrollMutation;
         let root =
             std::env::temp_dir().join(format!("layoutng-viewport-scroll-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -726,12 +726,12 @@ fn viewport_scroll_reaches_window_and_updates_client_rects() {
                 })
                 .unwrap()
         };
-        page.Apply(PageMutation::ScrollMutation(ScrollMutation {
+        page.SetScrollOffset(ScrollMutation {
             target_node_id: root_element,
             offset: Offset { x: 0.0, y: 1000.0 },
             scroll_type:
                 layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-        }))
+        })
         .unwrap();
         for _ in 0..4 {
             page.RunTask().unwrap();
@@ -845,7 +845,7 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
     crate::test_thread::run(|| {
         use interaction::input_event::{FocusEvent, InputEvent};
         use layout::input::Offset;
-        use page_mutation::{PageMutation, ScrollMutation};
+        use document::ScrollMutation;
         let root =
             std::env::temp_dir().join(format!("layoutng-scroll-retention-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -919,12 +919,12 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
             .iter()
             .filter(|s| s.starts_with("request\t"))
             .count();
-        page.Apply(PageMutation::ScrollMutation(ScrollMutation {
+        page.SetScrollOffset(ScrollMutation {
             target_node_id: find(&page, "s"),
             offset: Offset { x: 0.0, y: 3.0 },
             scroll_type:
                 layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-        }))
+        })
         .unwrap();
         assert!(snapshot.PtrEq(&page.CurrentFrame().unwrap().fragments));
         assert_ne!(
@@ -941,12 +941,12 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
         assert_eq!(before_caret.rect.y - after_caret.rect.y, 3.0);
         drop(snapshot);
         let retained = page.CurrentFrame().unwrap().fragments.RootPointer();
-        page.Apply(PageMutation::ScrollMutation(ScrollMutation {
+        page.SetScrollOffset(ScrollMutation {
             target_node_id: find(&page, "s"),
             offset: Offset { x: 0.0, y: 6.0 },
             scroll_type:
                 layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-        }))
+        })
         .unwrap();
         assert_eq!(
             retained,
@@ -1071,19 +1071,17 @@ fn apply_parse_document() {
         !markup.is_char_boundary(16 * 1024),
         "exercise source default chunk boundary inside UTF8"
     );
-    let parse = |value| {
-        page_mutation::PageMutation::DOMMutation(dom::dom_mutation::DOMMutation {
-            mutation_type: dom::dom_mutation::DOMMutationType::kParseDocument,
-            value,
-            ..Default::default()
-        })
+    let parse = |value| dom::dom_mutation::DOMMutation {
+        mutation_type: dom::dom_mutation::DOMMutationType::kParseDocument,
+        value,
+        ..Default::default()
     };
-    page.Apply(parse(markup)).unwrap();
+    page.ApplyDOMMutation(parse(markup)).unwrap();
     record(&page, "apply", &trace);
     page.RunTask().unwrap();
     record(&page, "tasks", &trace);
     let error = page
-        .Apply(parse("<body id=wrong>Wrong</body>".into()))
+        .ApplyDOMMutation(parse("<body id=wrong>Wrong</body>".into()))
         .unwrap_err();
     trace.borrow_mut().push(format!("parse-error\t{error}"));
     record(&page, "rejected", &trace);
@@ -1193,16 +1191,16 @@ fn without_javascript(mode: &str) {
         page.OpenSynchronously("https://page.test/entry", 7, 2)
             .unwrap();
     } else {
-        page.Apply(page_mutation::PageMutation::CSSOMMutation(page_mutation::CSSOMMutation {
+        page.AddParsedStyleSheet(document_resources::CSSOMMutation {
             style_sheet: style::ParseCSS("body{margin:0;background:white}#box{width:30px;height:10px;background:#2458a6}"),base_url:String::new()
-        })).unwrap();
-        page.Apply(page_mutation::PageMutation::DOMMutation(
+        }).unwrap();
+        page.ApplyDOMMutation(
             dom::dom_mutation::DOMMutation {
                 mutation_type: dom::dom_mutation::DOMMutationType::kParseDocument,
                 value: std::fs::read_to_string(root.join("page.html")).unwrap(),
                 ..Default::default()
             },
-        ))
+        )
         .unwrap();
     }
     record(&page, "parsed");
@@ -1254,7 +1252,7 @@ fn without_javascript(mode: &str) {
         .unwrap();
     }
     record(&page, "click");
-    page.Apply(page_mutation::PageMutation::DOMMutation(
+    page.ApplyDOMMutation(
         dom::dom_mutation::DOMMutation {
             mutation_type: dom::dom_mutation::DOMMutationType::kSetAttribute,
             target_node_id: find(&page, "box"),
@@ -1262,7 +1260,7 @@ fn without_javascript(mode: &str) {
             value: "width:50px;height:10px;background:#c02537".into(),
             ..Default::default()
         },
-    ))
+    )
     .unwrap();
     record(&page, "mutation");
     trace.borrow_mut().push(format!("url\t{}", page.URL()));
@@ -1585,7 +1583,6 @@ fn run_page_script_fixture(
     scripts: &[(&str, &str)],
 ) {
     use dom::dom_mutation::{DOMMutation, DOMMutationType};
-    use page_mutation::PageMutation;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../artifacts/cpp-reference")
         .join(fixture);
@@ -1681,7 +1678,7 @@ fn run_page_script_fixture(
             ..Default::default()
         },
     ] {
-        page.Apply(PageMutation::DOMMutation(mutation)).unwrap();
+        page.ApplyDOMMutation(mutation).unwrap();
     }
     assert!(page
         .Evaluate("flushEvents()", "fixture:flush")
@@ -1716,7 +1713,6 @@ fn run_page_script_fixture(
 fn ineffective_mutation_reuses_frame_data_and_preserves_presentation() {
     crate::test_thread::run(|| {
         use dom::dom_mutation::{DOMMutation, DOMMutationType};
-        use page_mutation::PageMutation;
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../artifacts/persistent-style-refactor-20261001/frame-fixture");
         std::fs::create_dir_all(&root).unwrap();
@@ -1746,13 +1742,13 @@ fn ineffective_mutation_reuses_frame_data_and_preserves_presentation() {
                 frame.sequence,
             )
         };
-        page.Apply(PageMutation::DOMMutation(DOMMutation {
+        page.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kSetAttribute,
             target_node_id: id,
             name: "class".into(),
             value: "unused".into(),
             ..Default::default()
-        }))
+        })
         .unwrap();
         let frame = page.CurrentFrame().unwrap();
         assert_eq!(frame.sequence, sequence + 1);

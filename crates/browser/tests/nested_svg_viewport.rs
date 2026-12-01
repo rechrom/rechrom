@@ -6,7 +6,6 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{paint::FragmentPaintData, input::{FontFace, TransformMatrix}, testing::{LayoutObject, LayoutObjectFactoryScope}};
-use page_mutation::PageMutation;
 use paint::{
     geometry_mapper::{MapRectToRoot, MultiplyTransforms},
     paint_engine::{DisplayItemType, PaintArtifact, PaintRect},
@@ -215,13 +214,13 @@ fn assert_draw(page: &Page, name: &str, expected: PaintRect, clipped: bool) {
 }
 
 fn set_attribute(page: &mut Page, name: &str, attribute: &str, value: &str) {
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
         target_node_id: id(page, name),
         name: attribute.into(),
         value: value.into(),
         ..Default::default()
-    }))
+    })
     .unwrap();
 }
 
@@ -480,23 +479,23 @@ fn reparenting_svg_reclassifies_root_and_viewport_without_changing_dom_identity(
         );
         let moving = id(&page, "moving");
         assert!(native(&page, "moving").IsSVGRoot());
-        page.Apply(PageMutation::DOMMutation(DOMMutation {
+        page.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kAppendChild,
             target_node_id: id(&page, "outer"),
             child_node_id: moving,
             ..Default::default()
-        }))
+        })
         .unwrap();
         assert_eq!(id(&page, "moving"), moving);
         assert!(native(&page, "moving").IsSVGViewportContainer());
         assert!(!native(&page, "moving").IsSVGRoot());
         assert_draw(&page, "shape", rect(20., 10., 10., 5.), true);
-        page.Apply(PageMutation::DOMMutation(DOMMutation {
+        page.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kAppendChild,
             target_node_id: id(&page, "host"),
             child_node_id: moving,
             ..Default::default()
-        }))
+        })
         .unwrap();
         assert_eq!(id(&page, "moving"), moving);
         assert!(native(&page, "moving").IsSVGRoot());

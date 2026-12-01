@@ -5,7 +5,6 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{input::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
-use page_mutation::PageMutation;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -130,13 +129,13 @@ fn pixels(page: &Page) -> Vec<u32> {
 }
 
 fn set_attribute(page: &mut Page, name: &str, attribute: &str, value: &str) {
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
         target_node_id: id(page, name),
         name: attribute.into(),
         value: value.into(),
         ..Default::default()
-    }))
+    })
     .unwrap();
 }
 

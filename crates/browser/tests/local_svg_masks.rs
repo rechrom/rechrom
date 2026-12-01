@@ -133,7 +133,7 @@ fn id(page: &Page, name: &str) -> u64 {
         .unwrap()
 }
 fn set(page: &mut Page, name: &str, attribute: &str, value: &str) {
-    page.Apply(page_mutation::PageMutation::DOMMutation(
+    page.ApplyDOMMutation(
         dom::dom_mutation::DOMMutation {
             mutation_type: dom::dom_mutation::DOMMutationType::kSetAttribute,
             target_node_id: id(page, name),
@@ -141,18 +141,18 @@ fn set(page: &mut Page, name: &str, attribute: &str, value: &str) {
             value: value.into(),
             ..Default::default()
         },
-    ))
+    )
     .unwrap();
 }
 fn inner(page: &mut Page, name: &str, value: &str) {
-    page.Apply(page_mutation::PageMutation::DOMMutation(
+    page.ApplyDOMMutation(
         dom::dom_mutation::DOMMutation {
             mutation_type: dom::dom_mutation::DOMMutationType::kSetInnerHTML,
             target_node_id: id(page, name),
             value: value.into(),
             ..Default::default()
         },
-    ))
+    )
     .unwrap();
 }
 fn graph(page: &Page) -> std::sync::Arc<layout::paint_input::SvgMaskGraph> {
@@ -542,10 +542,10 @@ fn paint_only_mask_update_retains_viewport_and_old_artifact() {
         let old = p.CurrentPaintArtifact().unwrap().clone();
         let before = artifact_pixels(&p, &old);
         let target = id(&p, "target");
-        p.Apply(page_mutation::PageMutation::AnimationTick(
-            page_mutation::AnimationTick {
+        p.TickAnimations(
+            animation::AnimationTick {
                 monotonic_time: 1.,
-                samples: vec![page_mutation::AnimationStyleSample {
+                samples: vec![animation::AnimationStyleSample {
                     node_id: target,
                     effect_id: 7,
                     declarations: style::ParseCSSDeclarationList("opacity:0.5"),
@@ -553,7 +553,7 @@ fn paint_only_mask_update_retains_viewport_and_old_artifact() {
                 }],
                 ..Default::default()
             },
-        ))
+        )
         .unwrap();
         let c = px(&pixels(&p), 20, 20);
         assert!((127..=128).contains(&c[1]));

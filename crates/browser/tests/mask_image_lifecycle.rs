@@ -5,7 +5,6 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::testing::{LayoutObject, LayoutObjectFactoryScope};
-use page_mutation::PageMutation;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -230,13 +229,13 @@ fn pending_mask_load_reveals_and_retains_source_object_and_old_artifact() {
             .unwrap();
         let id = doc.Node(index).Id();
         drop(owner);
-        page.Apply(PageMutation::DOMMutation(DOMMutation {
+        page.ApplyDOMMutation(DOMMutation {
             mutation_type: DOMMutationType::kSetAttribute,
             target_node_id: id,
             name: "style".into(),
             value: "mask-image:none".into(),
             ..Default::default()
-        }))
+        })
         .unwrap();
         settle(&mut page);
         assert_ink(&page, RED, RED);

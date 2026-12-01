@@ -5,7 +5,6 @@ use support::test_thread;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::{paint::{FragmentPaintData, PaintFragmentCursor}, fragment::{LayoutResultHandle, ResidentBoxGeometry as _}, input::FontFace, testing::{LayoutObject, LayoutObjectFactoryScope}};
-use page_mutation::PageMutation;
 use paint::paint_engine::PaintArtifact;
 use std::{cell::RefCell, io, rc::Rc};
 use url_loader::{URLLoadOperation, URLLoader, URLRequest, URLResponse};
@@ -151,13 +150,13 @@ fn fragment<'a>(page: &'a Page, name: &str) -> &'a FragmentPaintData {
 }
 
 fn set_attribute(page: &mut Page, name: &str, attribute: &str, value: &str) {
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetAttribute,
         target_node_id: id(page, name),
         name: attribute.into(),
         value: value.into(),
         ..Default::default()
-    }))
+    })
     .unwrap();
 }
 
@@ -223,16 +222,16 @@ fn pixel(values: &[u32], x: usize, y: usize) -> [u8; 4] {
     values[y * 320 + x].to_ne_bytes()
 }
 fn animate(page: &mut Page, name: &str, declarations: &str, time: f64) {
-    page.Apply(PageMutation::AnimationTick(page_mutation::AnimationTick {
+    page.TickAnimations(animation::AnimationTick {
         monotonic_time: time,
-        samples: vec![page_mutation::AnimationStyleSample {
+        samples: vec![animation::AnimationStyleSample {
             node_id: id(page, name),
             effect_id: 7,
             declarations: style::ParseCSSDeclarationList(declarations),
             ..Default::default()
         }],
         ..Default::default()
-    }))
+    })
     .unwrap();
 }
 
@@ -287,12 +286,12 @@ fn resource_mutations_refresh_unchanged_consumers_and_keep_old_frames() {
 }
 
 fn page_replace_children(page: &mut Page, name: &str, markup: &str) {
-    page.Apply(PageMutation::DOMMutation(DOMMutation {
+    page.ApplyDOMMutation(DOMMutation {
         mutation_type: DOMMutationType::kSetInnerHTML,
         target_node_id: id(page, name),
         value: markup.into(),
         ..Default::default()
-    }))
+    })
     .unwrap();
 }
 
