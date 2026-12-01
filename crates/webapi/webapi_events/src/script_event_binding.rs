@@ -38,7 +38,9 @@ use crate::script_event::{
 };
 
 mod event_init_events;
-pub use event_init_events::{CreateMediaQueryListEvent, CreateProgressEvent};
+pub use event_init_events::{
+    CreateAnimationPlaybackEvent, CreateMediaQueryListEvent, CreateProgressEvent,
+};
 
 /// The receiver of one generated Event-family member: wrapper `receiver`
 /// (0 for a constructor) of the realm `host`.

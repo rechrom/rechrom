@@ -2965,7 +2965,6 @@ impl PageState {
         let viewport_scroll_write = state.clone();
         let stylesheet = state.clone();
         let constructed_stylesheet = state.clone();
-        let animation = state.clone();
         let fonts = state.clone();
         let focus_domain = Rc::downgrade(state.local_frames.get().unwrap());
         let focus_frame = state.local_frames.get().unwrap().root;
@@ -3036,21 +3035,9 @@ impl PageState {
                     },
                 ));
             })),
-            // cpp: browser/browser.cc:634-637
-            sample_animation: Some(Box::new(move |node_id, effect_id, time, declarations| {
-                animation.ApplyAnimationMutation(animation::AnimationMutation::Tick(
-                    animation::AnimationTick {
-                        monotonic_time: time / 1000.0,
-                        samples: vec![animation::AnimationStyleSample {
-                            node_id,
-                            effect_id,
-                            declarations,
-                            ..Default::default()
-                        }],
-                        ..Default::default()
-                    },
-                ));
-            })),
+            // The Web Animations API's door (`web_animations`): the
+            // Document's AnimationEngine.
+            animation: Some(state.WebAnimationHost()),
             update_style: Some(Box::new(move |id| {
                 style.ResolveStyles();
                 let mut document = style.document.borrow_mut();
@@ -4404,6 +4391,7 @@ mod popup_tasks;
 mod programmatic_scroll;
 mod scripting;
 mod scroll;
+mod web_animations;
 pub(crate) mod main_compositor;
 pub use main_compositor::{ImplToMainQueue, MainFrameResult, MainToImplQueue};
 pub(crate) mod synchronous_presenter;

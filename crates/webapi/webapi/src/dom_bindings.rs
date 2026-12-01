@@ -1820,15 +1820,6 @@ impl DOMJavaScriptBindings {
             };
             return Some(webapi_events::bindings::CreateEventForDocument(self, &event_type));
         }
-        // cpp: webapi/dom_bindings.cc:562-569
-        if member == "animationSample" {
-            return Some(webapi_css::animation_sample::Sample(
-                &self.document,
-                receiver,
-                arguments,
-                self.services.host.sample_animation.as_mut(),
-            ));
-        }
         if member == "dispatchEvent" {
             // Without an active-runtime continuation, Source rejects dispatch.
             return Some(Self::type_error("Invalid event dispatch"));
@@ -2004,6 +1995,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             .or_else(|| window_members::PrepareIdleDeadlineMember(store, call, &local))
             .or_else(|| window_members::PreparePerformanceMember(store, call, &local))
             .or_else(|| webapi_webgpu::window_gpu::PrepareGPUMember(store, call, &local))
+            .or_else(|| self.PrepareAnimationMember(call, &local))
         {
             return Some(continuation);
         }

@@ -50,6 +50,8 @@ pub mod progress_event;
 
 pub mod media_query_list_event;
 
+pub mod animation_playback_event;
+
 pub mod message_event;
 
 pub mod simulated_event_util;

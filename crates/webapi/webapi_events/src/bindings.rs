@@ -151,7 +151,11 @@ pub fn Implements<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
         // InterfaceName() (hash_change_event.h:89-94 and the generated
         // V8 type checks of progress / media query list / page transition
         // events).
-        "ProgressEvent" | "MediaQueryListEvent" | "PageTransitionEvent" | "HashChangeEvent" => {
+        "ProgressEvent"
+        | "MediaQueryListEvent"
+        | "PageTransitionEvent"
+        | "HashChangeEvent"
+        | "AnimationPlaybackEvent" => {
             owner.InterfaceName() == interface
         }
         _ => false,
@@ -230,6 +234,9 @@ pub fn Dispatch<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
             idl::DispatchPageTransitionEvent(&mut binding, operation, member, arguments)
         }
         "HashChangeEvent" => idl::DispatchHashChangeEvent(&mut binding, operation, member, arguments),
+        "AnimationPlaybackEvent" => {
+            idl::DispatchAnimationPlaybackEvent(&mut binding, operation, member, arguments)
+        }
         "InputEvent" => idl::DispatchInputEvent(&mut binding, operation, member, arguments),
         _ => None,
     }

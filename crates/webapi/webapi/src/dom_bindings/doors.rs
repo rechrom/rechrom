@@ -98,8 +98,10 @@ pub struct DOMBindingsHost {
         foundation::referrer_policy::ReferrerPolicyReadHandle,
     )>,
     pub submit_form: Option<webapi_html::doors::SubmitFormHandler>,
+    /// The animation area's door (`webapi_animation::doors`): the
+    /// Document's AnimationEngine.
+    pub animation: Option<Rc<dyn webapi_animation::doors::AnimationHost>>,
     /// CSS area doors (`webapi_css::doors`).
-    pub sample_animation: Option<webapi_css::doors::SampleAnimation>,
     /// Update normal style, then ensure the queried element's computed style.
     pub update_style: Option<webapi_css::doors::UpdateStyleForNode>,
     pub emit_style_sheet: Option<webapi_css::doors::EmitStyleSheet>,

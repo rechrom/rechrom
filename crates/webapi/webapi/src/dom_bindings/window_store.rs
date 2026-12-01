@@ -33,6 +33,9 @@ pub(super) use webapi_webgpu::window_gpu::WindowGPU;
 use webapi_window::window_members::{WindowAreaState, WindowAreaStore};
 pub(super) use webapi_window::window_members::{PerformanceTimelineTaskRunner, WindowMembers, STORAGE_NAMED_MEMBERS};
 
+// The Web Animations API's wiring (`webapi_animation`, group 9c).
+mod animation_port;
+
 type Invocation<'a, 'r> = EventInvocation<'a, 'r, WindowWrapperStore>;
 type ScriptState<'a, 'r> = ScriptStateInvocation<'a, 'r, WindowWrapperStore>;
 
@@ -50,6 +53,9 @@ pub(super) struct WindowWrapperStore {
     form_data_constructor: RefCell<Option<doors::FormDataConstructor>>,
     close_watcher_host: RefCell<Option<doors::CloseWatcherHost>>,
     custom_elements: Rc<webapi_html::custom_element_registry::NativeCustomElementRegistry>,
+    // The Window's Animation / KeyframeEffect / DocumentTimeline objects
+    // (`webapi_animation::window_animations`, `animation_port`).
+    animation: webapi_animation::WindowAnimationState,
 }
 
 /// The facade's facts of the generic store: `interaction`'s native objects,
@@ -124,6 +130,7 @@ impl WindowWrapperStore {
             form_data_constructor: Default::default(),
             close_watcher_host: Default::default(),
             custom_elements: Default::default(),
+            animation: Default::default(),
         });
         webapi_fetch::abort_context::AbortContextState::Install(&owner);
         owner

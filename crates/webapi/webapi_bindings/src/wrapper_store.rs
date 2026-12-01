@@ -43,7 +43,7 @@ pub const CLASSED_INTERFACES: &[&str] = &[
     "ResizeObserverSize", "MessageChannel", "MessagePort", "MessageEvent", "Storage",
     "IdleDeadline", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
     "PerformanceEventTiming", "PerformanceObserver", "PerformanceObserverEntryList", "GPU",
-    "CustomElementRegistry", "NamedNodeMap", "Attr",
+    "CustomElementRegistry", "NamedNodeMap", "Attr", "Animation", "KeyframeEffect", "DocumentTimeline",
 ];
 
 /// The native-type facts the generic [`WrapperStore`] needs: the facade

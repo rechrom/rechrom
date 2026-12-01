@@ -18,7 +18,9 @@ interface mixin DocumentOrShadowRoot {
     [Affects=Nothing] Selection? getSelection();
     // Web-Animation-API
     //https://drafts.csswg.org/web-animations/#extensions-to-the-documentorshadowroot-interface-mixin
-    // [Measure] sequence<Animation> getAnimations();
+    // Rechrom: Document's host member (`animatable`, handed to the
+    // animation area).
+    [Measure] sequence<Animation> getAnimations();
     // CSSOM View Module
     // https://drafts.csswg.org/cssom-view/#extensions-to-the-document-interface
     // [Measure] Element? elementFromPoint(double x, double y);

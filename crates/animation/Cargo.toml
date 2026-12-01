@@ -7,3 +7,6 @@ edition = "2021"
 browser_tracing = { path = "../tracing" }
 cssom = { path = "../cssom" }
 compositor_animation = { path = "../compositor/compositor_animation" }
+# gfx::CubicBezier for script effects' cubic-bezier easing
+# (script_animation::ScriptTimingFunction).
+scroll_animation = { path = "../compositor/scroll_animation" }

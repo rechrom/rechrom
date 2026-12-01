@@ -17,6 +17,7 @@
 //! `tools/crate_ladder`).
 #![allow(non_snake_case)]
 
+pub mod animatable;
 pub mod bindings;
 pub mod node_binding;
 pub mod collections;

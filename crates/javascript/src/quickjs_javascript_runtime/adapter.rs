@@ -1304,6 +1304,11 @@ impl Context {
         let freeze = JS_GetPropertyStr(ctx, object, c"freeze".as_ptr());
         assert_eq!(JS_IsException(freeze), 0);
         (*callbacks).intrinsics.insert("Object.freeze", freeze);
+        // Blink's GetOwnPropertyNames (own enumerable string keys) with the
+        // realm's original Object.keys.
+        let keys = JS_GetPropertyStr(ctx, object, c"keys".as_ptr());
+        assert_eq!(JS_IsException(keys), 0);
+        (*callbacks).intrinsics.insert("Object.keys", keys);
         JS_FreeValue(ctx, object);
         JS_FreeValue(ctx, global);
         let mut context = Self {
@@ -1539,6 +1544,13 @@ impl Context {
         let freeze = unsafe { Value::take(&self.owner, JS_DupValue(self.owner.ctx, freeze)) };
         self.call(freeze, Value::Undefined, &[Value::Object(object.clone())])?;
         Ok(())
+    }
+    /// The own enumerable string-keyed property names of `value` through
+    /// the realm's original Object.keys (an Array of strings).
+    pub fn own_enumerable_keys(&mut self, value: &Value) -> JsResult<Value> {
+        let keys = self.data().intrinsics["Object.keys"];
+        let keys = unsafe { Value::take(&self.owner, JS_DupValue(self.owner.ctx, keys)) };
+        self.call(keys, Value::Undefined, std::slice::from_ref(value))
     }
     /// Whether `object`'s [[Prototype]] is still the realm's
     /// %Object.prototype% a new wrapper starts with (no interface or author
