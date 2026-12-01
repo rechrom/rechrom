@@ -989,9 +989,6 @@ impl DOMJavaScriptBindings {
             .FindNodeById(receiver)
             .expect("checked above");
         let node = document.Node(index);
-        if member == "options" && node.IsHTMLElement("select") {
-            return Self::value(HostValue::Object(self.collection(receiver, "options", "")));
-        }
         if is_method(node.Type(), member) {
             return self.method(receiver, member);
         }
@@ -2727,6 +2724,11 @@ impl DOMJavaScriptBindings {
                 self.RunNodeRequest(receiver, request)
             }
             GeneratedOperation::Html(HTMLOperation::Done(result)) => result,
+            // HTMLSelectElement::options: the receiver's cached live
+            // collection (NodeListsNodeData).
+            GeneratedOperation::Html(HTMLOperation::LiveCollection { kind }) => {
+                Self::value(HostValue::Object(self.collection(receiver, kind, "")))
+            }
             GeneratedOperation::Canvas(webapi_canvas::bindings::CanvasOperation::Done(result)) => {
                 result
             }

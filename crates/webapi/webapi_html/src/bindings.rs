@@ -78,6 +78,10 @@ pub enum HTMLOperation {
     /// A TextControlElement selection member:
     /// `text_control_selection::Run(request, receiver, door)`.
     TextSelection(SelectionRequest),
+    /// The receiver's cached live collection of `kind` in the facade's
+    /// live collection table (HTMLSelectElement::options: the
+    /// [SameObject] HTMLOptionsCollection, NodeListsNodeData's).
+    LiveCollection { kind: &'static str },
 }
 
 /// Work a trait method recorded for after the document borrow.
@@ -95,6 +99,7 @@ pub(crate) enum Pending {
         report: bool,
     },
     TextSelection(SelectionRequest),
+    LiveCollection(&'static str),
 }
 
 /// The native side of every generated HTML interface for one receiver.
@@ -335,6 +340,7 @@ impl<'a> HTMLElementBinding<'a> {
             }
             Some(Pending::CheckValidity { report }) => HTMLOperation::CheckValidity { report },
             Some(Pending::TextSelection(request)) => HTMLOperation::TextSelection(request),
+            Some(Pending::LiveCollection(kind)) => HTMLOperation::LiveCollection { kind },
             // IDLException::NotImplemented: the hand-written path keeps the
             // member.
             None if !result.handled => return None,

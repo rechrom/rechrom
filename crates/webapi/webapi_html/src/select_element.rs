@@ -68,6 +68,12 @@ impl HTMLSelectElementImpl for HTMLElementBinding<'_> {
     }
 
 
+    // HTMLSelectElement::options (html_select_element.cc): the
+    // [SameObject] HTMLOptionsCollection, the facade's live collection.
+    fn options(&self) -> IDLResult<HostObjectRef> {
+        self.Defer(Pending::LiveCollection("options"))
+    }
+
     // cpp: html_select_element.cc:561-563 item: options()->item(index).
     fn item(&mut self, index: u32) -> IDLResult<Option<HostObjectRef>> {
         Ok(self
