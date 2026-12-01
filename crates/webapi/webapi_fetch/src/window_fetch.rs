@@ -1,0 +1,898 @@
+//! The fetch area's Window members over the Window's wrapper store: fetch()
+//! (GlobalFetch::ScopedFetcher::Fetch, core/fetch/global_fetch.cc:65-170,
+//! and FetchManager::Loader, fetch_manager.cc), the routing of the Blob,
+//! File, FormData, URL, URLSearchParams, Request and Response members
+//! (`body_bindings::DispatchBody`), XMLHttpRequest over the Window's
+//! ThreadableLoader (core/xmlhttprequest) and the MessageChannels,
+//! MessagePorts and MessageEvents (core/messaging).
+//!
+//! The facade owns the store (wrapper identities, trace graph, script
+//! invocations) and lends it as [`WindowFetchStore`]; the per-API state
+//! lives in [`WindowFetchState`], held by the store, and the per-API logic
+//! is [`WindowFetch`], implemented for every store.
+//!
+//! fetch(): the Request is the result of invoking the initial value of
+//! Request as constructor (`__fetchRequest`, captured by the DOM
+//! bootstrap); the area prepares the load (`global_fetch`), the Window's
+//! loader runs it and its networking task settles the promise with a
+//! native Response. An abort of the request's signal cancels the load and
+//! rejects with the signal's reason (FetchManager::Loader::Abort), once the
+//! abort steps that ran the algorithm return.
+//!
+//! XMLHttpRequest: the request state machine is
+//! `xml_http_request::XMLHttpRequest`; its loads go through the Window's
+//! `XMLHttpRequestLoader` (the `doors::XMLHttpRequestLoaderHost` door) and
+//! its events through the Window's listener invocation
+//! (`doors::XMLHttpRequestEventDispatcher`); a request in flight is an
+//! [ActiveScriptWrappable] root.
+//!
+//! Messaging: a generated member runs in the Window's script invocation
+//! (postMessage serializes, a MessageEvent's data deserializes); the accept
+//! and connection-error tasks it asks for are posted on the Window's
+//! posted-message task source (TaskType::kPostedMessage, MessagePort's
+//! `accept_message_task_runner_`), one task per message, as the port's
+//! connector does.
+
+use crate::doors::{XMLHttpRequestEventDispatcher, XMLHttpRequestProgress};
+use crate::global_fetch::{self, FetchStart};
+use crate::messaging::{DispatchMessaging, MessagePort, MessagingBinding, MessagingTasks};
+use crate::promise::ScriptJSON;
+use crate::request::Request;
+use crate::script_value::host;
+use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
+use crate::xml_http_request::{
+    LoaderClient, NativeCompletion, NativeResult, XMLHttpRequest, XMLHttpRequestLoader,
+    XMLHttpResponseValue,
+};
+use interaction::default::core::dom::abort_signal::{
+    AbortAlgorithm, AbortSignal, AbortSignalInvocation, AlgorithmHandle,
+};
+use interaction::dispatch::bindings::script_invocation::{ScriptInvocation, ScriptNativeObject};
+use interaction::dispatch::core::dom::events::event::{Event, EventClock, EventRef, EventTargetRef};
+use interaction::dispatch::core::dom::events::event_target::EventTarget;
+use javascript::javascript_runtime::{
+    HostObjectRef, HostObjectTraceChange as C, HostResult, HostValue, JavaScriptExceptionKind,
+    JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull,
+};
+use std::any::Any;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::{Rc, Weak};
+use webapi_bindings::idl::{IDLOperation, IntoIDLValue};
+
+/// [ActiveScriptWrappable] root reason of a request in flight and of a port
+/// with pending activity.
+const PENDING_ACTIVITY_ROOT: u64 = 13;
+
+/// Hands a native XMLHttpRequest's loader completion to its request in the
+/// Window's wrapper store, with the request's start and end as
+/// DOMHighResTimeStamps (its resource timing entry) and the turn's host
+/// runtime.
+pub type XMLHttpRequestCompletion =
+    Rc<dyn Fn(NativeCompletion, f64, f64, &mut dyn JavaScriptHostRuntime)>;
+
+/// Posts one task on the Window's posted-message task source.
+pub type PostedMessageTaskRunner = Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>)>;
+
+/// A fetch() in flight: its promise's resolving functions and the abort
+/// algorithm registered on its request's signal.
+struct PendingFetch {
+    resolve: JavaScriptFunction,
+    reject: JavaScriptFunction,
+    _abort: Option<Rc<AlgorithmHandle>>,
+}
+
+/// The fetch area's per-Window state in the Window's wrapper store.
+#[derive(Default)]
+pub struct WindowFetchState {
+    /// The bootstrap's initial Request constructor (`__fetchRequest`).
+    fetch_request: RefCell<Option<JavaScriptFunction>>,
+    /// The fetch() loads in flight by loader id.
+    fetches: RefCell<HashMap<u64, PendingFetch>>,
+    /// The aborts the current invocation settles (loader id, reason).
+    fetch_aborts: Rc<RefCell<Vec<(u64, HostValue)>>>,
+    /// The Window's request loader and the requests in flight.
+    xhr_loader: OnceCell<Rc<RefCell<XMLHttpRequestLoader>>>,
+    xhr_pending: RefCell<HashSet<u64>>,
+    /// The Window's posted-message task source and the started ports.
+    posted_message: OnceCell<PostedMessageTaskRunner>,
+    message_ports_pending: RefCell<HashSet<u64>>,
+    /// The realm's intrinsic JSON.parse / JSON.stringify, captured by the
+    /// bootstrap before author script runs (v8::JSON::Parse / Stringify).
+    script_json: RefCell<(Option<JavaScriptFunction>, Option<JavaScriptFunction>)>,
+}
+
+impl WindowFetchState {
+    /// Whether a fetch() abort waits for the end of the invocation.
+    pub fn HasFetchAborts(&self) -> bool {
+        !self.fetch_aborts.borrow().is_empty()
+    }
+}
+
+/// One event invocation of the Window (its AbortSignal invocation and
+/// listener invoker over the current host runtime).
+pub trait WindowEventInvocation {
+    /// The invocation as AbortSignal algorithms and listeners see it.
+    fn Signal(&self) -> &dyn AbortSignalInvocation;
+    /// Run `callback` with the invocation's host runtime.
+    fn WithRuntime(&self, callback: &mut dyn FnMut(&mut dyn JavaScriptHostRuntime));
+}
+
+/// The Window's wrapper store as the fetch area's Window members borrow it.
+pub trait WindowFetchStore: FetchBindingsHost + 'static {
+    /// The fetch area's state of this Window.
+    fn FetchState(&self) -> &WindowFetchState;
+    /// This store, weakly (tasks and completions outlive the call).
+    fn WeakSelf(&self) -> Weak<Self>
+    where
+        Self: Sized;
+    /// The DOMException factory (name, message).
+    fn Exception(&self, name: &str, message: &str) -> HostValue;
+    /// Run `callback` with the Window's event invocation over `runtime`.
+    fn WithEventInvocation(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        callback: &mut dyn FnMut(&dyn WindowEventInvocation),
+    );
+    /// Run `callback` with the Window's script invocation over `runtime`.
+    fn WithScriptInvocation(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        callback: &mut dyn FnMut(&dyn ScriptInvocation),
+    );
+    /// ProgressEvent::Create, trusted (the events area's ProgressEvent).
+    fn CreateProgressEvent(
+        &self,
+        clock: &dyn EventClock,
+        event_type: &str,
+        progress: XMLHttpRequestProgress,
+    ) -> EventRef;
+    /// Performance::AddResourceTiming of a finished load (the Window's
+    /// Performance).
+    fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64);
+    /// FormData(form, submitter) over the Page's form construction door.
+    fn ConstructFormData(
+        &self,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult;
+}
+
+/// v8::JSON::Parse / Stringify over the realm's intrinsic JSON functions,
+/// captured by the bootstrap before author script runs.
+pub struct RealmJSON {
+    pub parse: Option<JavaScriptFunction>,
+    pub stringify: Option<JavaScriptFunction>,
+}
+
+impl RealmJSON {
+    fn Call(
+        function: &Option<JavaScriptFunction>,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        argument: HostValue,
+    ) -> HostResult {
+        match function {
+            Some(function) => runtime.CallValue(
+                &HostValue::JavaScriptFunction(function.clone()),
+                &HostValue::default(),
+                &[argument],
+            ),
+            None => HostResult::Failure(
+                JavaScriptExceptionKind::kRuntimeError,
+                "the realm's JSON functions are unavailable",
+            ),
+        }
+    }
+}
+
+impl ScriptJSON for RealmJSON {
+    fn ParseJSON(&self, runtime: &mut dyn JavaScriptHostRuntime, text: &str) -> HostResult {
+        Self::Call(&self.parse, runtime, HostValue::String(text.to_owned()))
+    }
+    fn StringifyJSON(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        value: &HostValue,
+    ) -> HostResult {
+        let mut result = Self::Call(&self.stringify, runtime, value.clone());
+        // The serialized string crosses as a string value, not as a script
+        // value handle.
+        if let HostValue::JavaScriptValue(_) = &result.value {
+            if let Some(units) = runtime.PrimitiveString(&result.value) {
+                result.value = HostValue::String16(units);
+            }
+        }
+        result
+    }
+}
+
+/// base::RandBytes.
+pub fn RandomBytes(bytes: &mut [u8]) {
+    getrandom::fill(bytes).expect("the platform random source");
+}
+
+/// The abort algorithm of a fetch() in flight (fetch_manager.cc's
+/// Loader::Abort): the reason is recorded for the aborting invocation,
+/// which cancels the load and rejects the promise when it returns.
+struct FetchAbortAlgorithm {
+    aborts: Weak<RefCell<Vec<(u64, HostValue)>>>,
+    id: u64,
+    signal: Weak<AbortSignal>,
+}
+
+impl AbortAlgorithm for FetchAbortAlgorithm {
+    fn Run(&self, invocation: &dyn AbortSignalInvocation) {
+        let (Some(aborts), Some(signal)) = (self.aborts.upgrade(), self.signal.upgrade()) else {
+            return;
+        };
+        let reason = host(&signal.Reason(invocation));
+        aborts.borrow_mut().push((self.id, reason));
+    }
+}
+
+/// XMLHttpRequest's events in one Window event invocation.
+struct XMLHttpRequestEvents<'a, S: WindowFetchStore> {
+    store: &'a S,
+    invocation: &'a dyn WindowEventInvocation,
+}
+
+impl<S: WindowFetchStore> XMLHttpRequestEventDispatcher for XMLHttpRequestEvents<'_, S> {
+    /// EventTarget::DispatchEvent of a trusted XMLHttpRequest event at
+    /// `target`, with this invocation's listener invoker.
+    fn DispatchEvent(
+        &self,
+        target: &Rc<EventTarget>,
+        event_type: &'static str,
+        progress: Option<XMLHttpRequestProgress>,
+    ) {
+        let Some(clock) = self.store.Clock() else {
+            return;
+        };
+        if target.GetExecutionContext().is_none() {
+            return;
+        }
+        // XMLHttpRequest's progress events are trusted ProgressEvents
+        // (xml_http_request.cc DispatchProgressEvent); readystatechange is a
+        // plain Event.
+        let event = match progress {
+            Some(progress) => self.store.CreateProgressEvent(clock.as_ref(), event_type, progress),
+            None => {
+                let event = EventRef::new(Event::CreateWithType(event_type, clock.as_ref()));
+                event.borrow_mut().BaseEventMut().SetTrusted(true);
+                event
+            }
+        };
+        let current: EventTargetRef = target.clone();
+        target.DispatchEventInternalWithTarget(
+            &event,
+            current,
+            Some(self.invocation.Signal().EventListenerInvoker()),
+        );
+    }
+}
+
+fn Native<T: Any>(store: &impl FetchBindingsHost, id: u64) -> Option<Rc<T>> {
+    NativeFromValue::<T>(store, &HostValue::Object(HostObjectRef { id }))
+}
+
+fn Settle(runtime: &mut dyn JavaScriptHostRuntime, function: &JavaScriptFunction, value: HostValue) {
+    let result = runtime.CallValue(
+        &HostValue::JavaScriptFunction(function.clone()),
+        &HostValue::default(),
+        &[value],
+    );
+    if let Some(thrown) = result.thrown {
+        runtime.ReportException(&thrown);
+    }
+}
+
+/// The thrown value of a failed call (an exception record becomes a new
+/// error of its kind).
+fn ThrownValue(runtime: &mut dyn JavaScriptHostRuntime, result: HostResult) -> HostValue {
+    match (result.thrown, result.exception) {
+        (Some(thrown), _) => thrown,
+        (None, Some(exception)) => runtime.NewError(exception.kind, &exception.message),
+        (None, None) => HostValue::default(),
+    }
+}
+
+/// The fetch area's Window members, for every Window store.
+pub trait WindowFetch: WindowFetchStore + Sized {
+    // ---- realm services ----
+
+    /// The bootstrap's capture of the realm's intrinsic JSON functions
+    /// (`__jsonParse`, `__jsonStringify`).
+    fn BindScriptJSON(&self, name: &str, callback: &JavaScriptFunction) {
+        let mut json = self.FetchState().script_json.borrow_mut();
+        match name {
+            "__jsonParse" => json.0 = Some(callback.clone()),
+            "__jsonStringify" => json.1 = Some(callback.clone()),
+            _ => {}
+        }
+    }
+
+    /// v8::JSON::Parse / Stringify of this realm.
+    fn ScriptJSON(&self) -> RealmJSON {
+        let json = self.FetchState().script_json.borrow();
+        RealmJSON {
+            parse: json.0.clone(),
+            stringify: json.1.clone(),
+        }
+    }
+
+    /// ExecutionContext::BaseURL: the Window's Document's base URL.
+    fn BaseURL(&self) -> String {
+        self.Document()
+            .map(|document| document.borrow().GetDocument().BaseURL().AsStr().to_owned())
+            .unwrap_or_default()
+    }
+
+    /// The Window's Document's URL.
+    fn DocumentURL(&self) -> String {
+        self.Document()
+            .map(|document| document.borrow().GetDocument().DocumentURL().to_owned())
+            .unwrap_or_default()
+    }
+
+    // ---- fetch() ----
+
+    /// The DOM bootstrap's capture of the initial Request constructor.
+    fn BindFetchRequestConstructor(&self, callback: &JavaScriptFunction) {
+        *self.FetchState().fetch_request.borrow_mut() = Some(callback.clone());
+    }
+
+    /// The Response wrapper of `response`.
+    fn ResponseValue(&self, response: Rc<crate::response::Response>) -> HostValue {
+        let id = self.EnsureObject(response.clone());
+        self.Trace(response);
+        self.NativeValue(id)
+    }
+
+    /// GlobalFetch::fetch(input, init): the promise of a Response. "Let |r|
+    /// be the associated request of the result of invoking the initial
+    /// value of Request as constructor with |input| and |init| as
+    /// arguments. If this throws an exception, reject |p| with it." The
+    /// bootstrap's `__fetchRequest` constructs the Request and hands its
+    /// wrapper back to [`Self::FetchStart`] (`__fetchStart`), which returns
+    /// the promise.
+    fn Fetch(&self, args: &[HostValue], runtime: &mut dyn JavaScriptHostRuntime) -> HostResult {
+        let constructor = self.FetchState().fetch_request.borrow().clone();
+        let (Some(constructor), false) = (constructor, self.IsContextDestroyed()) else {
+            return match crate::promise::Rejected(
+                runtime,
+                JavaScriptExceptionKind::kTypeError,
+                "The global scope is shutting down.",
+            ) {
+                Ok(value) => HostResult {
+                    value,
+                    ..Default::default()
+                },
+                Err(_) => HostResult::Failure(
+                    JavaScriptExceptionKind::kTypeError,
+                    "The global scope is shutting down.",
+                ),
+            };
+        };
+        let input = args.first().cloned().unwrap_or_default();
+        let init = args.get(1).cloned().unwrap_or_default();
+        let created = runtime.CallValue(
+            &HostValue::JavaScriptFunction(constructor),
+            &HostValue::default(),
+            &[input, init],
+        );
+        if created.thrown.is_none() && created.exception.is_none() {
+            return created;
+        }
+        let reason = ThrownValue(runtime, created);
+        match crate::promise::RejectedWith(runtime, reason) {
+            Ok(value) => HostResult {
+                value,
+                ..Default::default()
+            },
+            Err(_) => HostResult::Failure(
+                JavaScriptExceptionKind::kRuntimeError,
+                "fetch() could not create its promise",
+            ),
+        }
+    }
+
+    /// ScopedFetcher::Fetch after Request::Create: start the load of the
+    /// Request wrapper `args[0]` and return its promise.
+    fn FetchStart(&self, args: &[HostValue], runtime: &mut dyn JavaScriptHostRuntime) -> HostResult {
+        let capability = match runtime.NewPromiseCapability() {
+            Ok(capability) => capability,
+            Err(exception) => {
+                return HostResult {
+                    exception: Some(exception),
+                    ..Default::default()
+                }
+            }
+        };
+        let promise = HostResult {
+            value: capability.promise.clone(),
+            ..Default::default()
+        };
+        let type_error = |runtime: &mut dyn JavaScriptHostRuntime, message: &str| {
+            let error = runtime.NewError(JavaScriptExceptionKind::kTypeError, message);
+            Settle(runtime, &capability.reject, error);
+        };
+        if self.IsContextDestroyed() {
+            type_error(runtime, "The global scope is shutting down.");
+            return promise;
+        }
+        let request = args
+            .first()
+            .and_then(|value| NativeFromValue::<Request>(self, value));
+        let Some(request) = request else {
+            type_error(runtime, "Failed to fetch");
+            return promise;
+        };
+        // FetchManager::Fetch: an aborted signal rejects with its reason.
+        if let Err(reason) = request.signal.ThrowIfAborted() {
+            Settle(runtime, &capability.reject, host(&reason));
+            return promise;
+        }
+        let referrer = self.DocumentURL();
+        match global_fetch::StartFetch(self, &request, &referrer) {
+            Err(_) => type_error(runtime, "Failed to fetch"),
+            Ok(FetchStart::Response(response)) => {
+                let value = self.ResponseValue(response);
+                Settle(runtime, &capability.resolve, value);
+            }
+            Ok(FetchStart::Network(data)) => {
+                let state = self.FetchState();
+                let Some(loader) = state.xhr_loader.get().cloned() else {
+                    type_error(runtime, "Failed to fetch");
+                    return promise;
+                };
+                let id = loader.borrow_mut().StartFetch(&data);
+                let abort = request.signal.AddScopedAlgorithm(Rc::new(FetchAbortAlgorithm {
+                    aborts: Rc::downgrade(&state.fetch_aborts),
+                    id,
+                    signal: Rc::downgrade(&request.signal),
+                }));
+                state.fetches.borrow_mut().insert(
+                    id,
+                    PendingFetch {
+                        resolve: capability.resolve.clone(),
+                        reject: capability.reject.clone(),
+                        _abort: abort,
+                    },
+                );
+            }
+        }
+        promise
+    }
+
+    /// The Window's networking task delivers fetch() load `id`: resolve
+    /// with the network Response, or reject with "Failed to fetch".
+    fn CompleteFetch(&self, id: u64, result: NativeResult, runtime: &mut dyn JavaScriptHostRuntime) {
+        let Some(pending) = self.FetchState().fetches.borrow_mut().remove(&id) else {
+            return;
+        };
+        match result {
+            NativeResult::Finished(response) => {
+                let value = self.ResponseValue(global_fetch::NetworkResponse(response));
+                Settle(runtime, &pending.resolve, value);
+            }
+            NativeResult::Failed(_) | NativeResult::TimedOut => {
+                let error = runtime.NewError(JavaScriptExceptionKind::kTypeError, "Failed to fetch");
+                Settle(runtime, &pending.reject, error);
+            }
+        }
+    }
+
+    /// Loader::Abort for every fetch() whose signal aborted during the
+    /// invocation that ends: cancel the load and reject with the reason.
+    fn RunFetchAborts(&self, runtime: &mut dyn JavaScriptHostRuntime) {
+        let state = self.FetchState();
+        let aborted = std::mem::take(&mut *state.fetch_aborts.borrow_mut());
+        for (id, reason) in aborted {
+            let Some(pending) = state.fetches.borrow_mut().remove(&id) else {
+                continue;
+            };
+            if let Some(loader) = state.xhr_loader.get() {
+                loader.borrow_mut().CancelNative(id);
+            }
+            Settle(runtime, &pending.reject, reason);
+        }
+    }
+
+    /// ExecutionContext teardown: fetches in flight are dropped.
+    fn FetchContextDestroyed(&self) {
+        let state = self.FetchState();
+        let ids: Vec<u64> = state.fetches.borrow_mut().drain().map(|(id, _)| id).collect();
+        if let Some(loader) = state.xhr_loader.get() {
+            for id in ids {
+                loader.borrow_mut().CancelNative(id);
+            }
+        }
+        state.fetch_aborts.borrow_mut().clear();
+    }
+
+    // ---- Blob, File, FormData, URL, URLSearchParams, Request, Response ----
+
+    /// One generated member of Blob, File, FormData, URL, URLSearchParams,
+    /// Request or Response on wrapper `receiver` (0 for a constructor or
+    /// static operation), in the current script invocation.
+    fn DispatchBodyGenerated(
+        &self,
+        interface: &str,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> Option<HostResult> {
+        if self.IsContextDestroyed() {
+            return Some(HostResult::Failure(
+                JavaScriptExceptionKind::kRuntimeError,
+                "the Window execution context is destroyed",
+            ));
+        }
+        if interface == "FormData" && operation == IDLOperation::Construct {
+            return Some(self.ConstructFormData(args, runtime));
+        }
+        let json = self.ScriptJSON();
+        let base_url = self.BaseURL();
+        crate::body_bindings::DispatchBody(
+            crate::body_bindings::BodyBindingContext {
+                store: self,
+                runtime,
+                json: &json,
+                exception: &|name, message| self.Exception(name, message),
+                random_bytes: &RandomBytes,
+                base_url: &base_url,
+            },
+            interface,
+            receiver,
+            operation,
+            member,
+            args,
+        )
+    }
+
+    // ---- XMLHttpRequest ----
+
+    /// The Window's request loader (WindowJavaScriptBindings' `xhr`), bound
+    /// once by the engine.
+    fn BindXMLHttpRequestLoader(&self, loader: Rc<RefCell<XMLHttpRequestLoader>>) {
+        assert!(
+            self.FetchState().xhr_loader.set(loader).is_ok(),
+            "one XMLHttpRequest loader per Window"
+        );
+    }
+
+    /// The networking task's completion handler over this Window store.
+    fn XMLHttpRequestCompletion(&self) -> XMLHttpRequestCompletion {
+        let owner = self.WeakSelf();
+        Rc::new(move |completion, start, end, runtime| {
+            if let Some(owner) = owner.upgrade() {
+                owner.CompleteXMLHttpRequest(completion, start, end, runtime);
+            }
+        })
+    }
+
+    /// One generated XMLHttpRequest / XMLHttpRequestUpload member on
+    /// wrapper `receiver` (0 for the constructor); listeners run inside
+    /// open(), send() and abort().
+    fn DispatchXMLHttpRequestGenerated(
+        &self,
+        interface: &str,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> Option<HostResult> {
+        let loader = self.FetchState().xhr_loader.get()?.clone();
+        if self.IsContextDestroyed() || self.Clock().is_none() {
+            return Some(HostResult::Failure(
+                JavaScriptExceptionKind::kRuntimeError,
+                "native XMLHttpRequest execution context is unavailable",
+            ));
+        }
+        let document_url = self.DocumentURL();
+        let mut result = None;
+        self.WithEventInvocation(runtime, &mut |invocation| {
+            result = if interface == "XMLHttpRequest"
+                && operation == IDLOperation::Get
+                && member == "response"
+            {
+                self.XMLHttpRequestResponse(receiver, invocation)
+            } else {
+                crate::bindings::DispatchXMLHttpRequest(
+                    self,
+                    &*loader,
+                    &XMLHttpRequestEvents {
+                        store: self,
+                        invocation,
+                    },
+                    &document_url,
+                    &RandomBytes,
+                    interface,
+                    receiver,
+                    operation,
+                    member,
+                    args,
+                )
+            };
+        });
+        if let Some(request) = Native::<XMLHttpRequest>(self, receiver) {
+            self.UpdateXMLHttpRequestActivity(&request);
+        }
+        result
+    }
+
+    /// XMLHttpRequest::response (xml_http_request.cc:447-475): text and
+    /// null cross as values, the ArrayBuffer as bytes; ResponseJSON parses
+    /// with the realm's intrinsic JSON and ResponseBlob is a native Blob.
+    fn XMLHttpRequestResponse(
+        &self,
+        receiver: u64,
+        invocation: &dyn WindowEventInvocation,
+    ) -> Option<HostResult> {
+        let request = Native::<XMLHttpRequest>(self, receiver)?;
+        Some(match request.ResponseValue() {
+            XMLHttpResponseValue::Text(text) => HostResult {
+                value: text.IntoIDLValue(),
+                ..Default::default()
+            },
+            XMLHttpResponseValue::Null => HostResult {
+                value: HostValue::Null(JavaScriptNull),
+                ..Default::default()
+            },
+            XMLHttpResponseValue::ArrayBuffer(bytes) => HostResult {
+                value: HostValue::Bytes(bytes.into()),
+                ..Default::default()
+            },
+            // ResponseJSON (xml_http_request.cc:405-424): v8::JSON::Parse of
+            // the text; null when it does not parse.
+            XMLHttpResponseValue::Json(text) => {
+                let json = self.ScriptJSON();
+                let mut parsed = HostResult::default();
+                invocation.WithRuntime(&mut |runtime| parsed = json.ParseJSON(runtime, &text));
+                if parsed.thrown.is_some() || parsed.exception.is_some() {
+                    HostResult {
+                        value: HostValue::Null(JavaScriptNull),
+                        ..Default::default()
+                    }
+                } else {
+                    parsed
+                }
+            }
+            // ResponseBlob (xml_http_request.cc:477-505): a Blob of the
+            // response bytes with the final MIME type.
+            XMLHttpResponseValue::Blob { bytes, mime_type } => {
+                let blob = crate::blob::Blob::FromBytes(bytes.into(), mime_type);
+                let id = self.EnsureObject(blob);
+                HostResult {
+                    value: self.NativeValue(id),
+                    ..Default::default()
+                }
+            }
+        })
+    }
+
+    /// The Window networking task delivers one loader completion to its
+    /// request (ThreadableLoaderClient::DidFinishLoading / DidFail, the
+    /// timeout timer's HandleDidTimeout), after the resource timing entry.
+    fn CompleteXMLHttpRequest(
+        &self,
+        completion: NativeCompletion,
+        start: f64,
+        end: f64,
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) {
+        let request = match &completion.client {
+            LoaderClient::XMLHttpRequest(client) => client.upgrade(),
+            LoaderClient::Fetch => {
+                // fetch()'s PerformanceResourceTiming entry (initiatorType
+                // "fetch").
+                if let NativeResult::Finished(response) = &completion.result {
+                    self.AddResourceTiming(response.final_url.clone(), "fetch", start, end);
+                }
+                return self.CompleteFetch(completion.id, completion.result, runtime);
+            }
+        };
+        let Some(request) = request else {
+            return;
+        };
+        let Some(loader) = self.FetchState().xhr_loader.get().cloned() else {
+            return;
+        };
+        if self.IsContextDestroyed() || self.Clock().is_none() {
+            return;
+        }
+        let mut result = Some(completion.result);
+        self.WithEventInvocation(runtime, &mut |invocation| {
+            let events = XMLHttpRequestEvents {
+                store: self,
+                invocation,
+            };
+            match result.take().expect("one completion") {
+                NativeResult::Finished(response) => {
+                    // The load's PerformanceResourceTiming entry
+                    // (initiatorType "xmlhttprequest").
+                    self.AddResourceTiming(
+                        response.final_url.clone(),
+                        "xmlhttprequest",
+                        start,
+                        end,
+                    );
+                    request.DidFinishLoading(&events, response);
+                }
+                NativeResult::Failed(_) => request.DidFail(&events, &*loader),
+                NativeResult::TimedOut => request.DidTimeout(&events, &*loader),
+            }
+        });
+        self.UpdateXMLHttpRequestActivity(&request);
+    }
+
+    /// [ActiveScriptWrappable] XMLHttpRequest::HasPendingActivity: the
+    /// wrapper of a request in flight is a root.
+    fn UpdateXMLHttpRequestActivity(&self, request: &Rc<XMLHttpRequest>) {
+        let Some(id) = self.WrapperId(request.ScriptIdentity()) else {
+            return;
+        };
+        let pending = request.HasPendingActivity() && !self.IsContextDestroyed();
+        let changed = if pending {
+            self.FetchState().xhr_pending.borrow_mut().insert(id)
+        } else {
+            self.FetchState().xhr_pending.borrow_mut().remove(&id)
+        };
+        if changed {
+            self.PublishChange(C::Root {
+                id,
+                reason: PENDING_ACTIVITY_ROOT,
+                rooted: pending,
+            });
+        }
+    }
+
+    /// ExecutionContext teardown (XMLHttpRequest::ContextDestroyed):
+    /// requests in flight are disposed and their roots released.
+    fn XMLHttpRequestContextDestroyed(&self) {
+        let Some(loader) = self.FetchState().xhr_loader.get().cloned() else {
+            return;
+        };
+        let requests: Vec<Rc<XMLHttpRequest>> = self
+            .FetchState()
+            .xhr_pending
+            .borrow()
+            .iter()
+            .filter_map(|&id| Native::<XMLHttpRequest>(self, id))
+            .collect();
+        for request in requests {
+            request.ContextDestroyed(&*loader);
+            self.UpdateXMLHttpRequestActivity(&request);
+        }
+    }
+
+    // ---- MessageChannel, MessagePort, MessageEvent ----
+
+    fn BindPostedMessageTaskRunner(&self, runner: PostedMessageTaskRunner) {
+        let _ = self.FetchState().posted_message.set(runner);
+    }
+
+    /// The MessagePort bound to wrapper `id`.
+    fn MessagePortOf(&self, id: u64) -> Option<Rc<MessagePort>> {
+        Native::<MessagePort>(self, id)
+    }
+
+    /// One generated MessageChannel / MessagePort / MessageEvent member.
+    fn DispatchMessagingGenerated(
+        &self,
+        interface: &str,
+        receiver: u64,
+        operation: IDLOperation,
+        member: &str,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> Option<HostResult> {
+        let mut dispatched = None;
+        self.WithScriptInvocation(runtime, &mut |invocation| {
+            let mut binding = MessagingBinding {
+                store: self,
+                invocation,
+                receiver,
+                tasks: MessagingTasks::default(),
+            };
+            let result = DispatchMessaging(&mut binding, interface, operation, member, args);
+            dispatched = Some((result, binding.tasks));
+        });
+        let (result, tasks) = dispatched.expect("the Window's script invocation runs");
+        self.PostMessagingTasks(tasks);
+        if let Some(port) = self.MessagePortOf(receiver) {
+            self.UpdateMessagePortActivity(&port);
+        }
+        result
+    }
+
+    /// [ActiveScriptWrappable] MessagePort::HasPendingActivity
+    /// (message_port.cc:256-267): a started, entangled port's wrapper is a
+    /// root, so its listeners survive while messages can arrive.
+    fn UpdateMessagePortActivity(&self, port: &Rc<MessagePort>) {
+        let Some(id) = self.WrapperId(port.ScriptIdentity()) else {
+            return;
+        };
+        let pending = port.HasPendingActivity() && !self.IsContextDestroyed();
+        let changed = if pending {
+            self.FetchState().message_ports_pending.borrow_mut().insert(id)
+        } else {
+            self.FetchState().message_ports_pending.borrow_mut().remove(&id)
+        };
+        if changed {
+            self.PublishChange(C::Root {
+                id,
+                reason: PENDING_ACTIVITY_ROOT,
+                rooted: pending,
+            });
+        }
+    }
+
+    /// MessagePort's `onmessage` setter: setting the handler implicitly
+    /// starts the port (message_port.h setOnmessage -> start()).
+    fn StartMessagePortForHandler(&self, receiver: u64) {
+        let Some(port) = self.MessagePortOf(receiver) else {
+            return;
+        };
+        let mut tasks = MessagingTasks::default();
+        for _ in 0..port.Start() {
+            tasks.accept.push(port.clone());
+        }
+        self.PostMessagingTasks(tasks);
+        self.UpdateMessagePortActivity(&port);
+    }
+
+    fn PostMessagingTasks(&self, tasks: MessagingTasks) {
+        let Some(post) = self.FetchState().posted_message.get().cloned() else {
+            return;
+        };
+        for port in tasks.accept {
+            let owner = self.WeakSelf();
+            post(Box::new(move |runtime| {
+                let Some(owner) = owner.upgrade() else {
+                    return;
+                };
+                if owner.IsContextDestroyed() {
+                    return;
+                }
+                let Some(clock) = owner.Clock() else {
+                    return;
+                };
+                // MessagePort::Accept -> DispatchMessageEvent.
+                let Some(event) = port.TakeMessageEvent(clock.as_ref()) else {
+                    return;
+                };
+                // EventTarget::DispatchEvent from the engine: trusted.
+                event.borrow_mut().BaseEventMut().SetTrusted(true);
+                let target = port.Target().clone();
+                if target.GetExecutionContext().is_none() {
+                    return;
+                }
+                owner.WithEventInvocation(runtime, &mut |invocation| {
+                    let current: EventTargetRef = target.clone();
+                    target.DispatchEventInternalWithTarget(
+                        &event,
+                        current,
+                        Some(invocation.Signal().EventListenerInvoker()),
+                    );
+                });
+            }));
+        }
+        for peer in tasks.disconnected {
+            // MessagePort::OnConnectionError, after the pipe reports the
+            // closed peer.
+            let owner = self.WeakSelf();
+            post(Box::new(move |_| {
+                peer.OnConnectionError();
+                if let Some(owner) = owner.upgrade() {
+                    owner.UpdateMessagePortActivity(&peer);
+                }
+            }));
+        }
+    }
+}
+
+impl<S: WindowFetchStore> WindowFetch for S {}

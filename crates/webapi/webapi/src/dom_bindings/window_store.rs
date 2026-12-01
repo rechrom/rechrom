@@ -1,6 +1,11 @@
-//! Native Web IDL projection of AbortController/AbortSignal.
-//! Chromium core/dom/abort_controller.cc:16-56; abort_signal.cc:45-443;
-//! abort_signal_registry.cc:20-99. All abort state/algorithms remain native.
+//! The Window's native wrapper store (Blink's DOMDataStore plus the
+//! ScriptWrappable trace graph and the ExecutionContext of one Window):
+//! wrapper identities, trace publication, bound native events, the
+//! AbortSignal context (Chromium core/dom/abort_signal.cc:45-443,
+//! abort_signal_registry.cc:20-99) and the Window's script invocations.
+//! The areas borrow it through their own store traits (each impl below
+//! forwards to the store's own operations); the per-API state and logic
+//! live in the areas.
 use super::*;
 use interaction::{
     default::core::dom::{
@@ -22,23 +27,23 @@ use interaction::{
 use javascript::javascript_runtime::{HostObjectTraceChange as C, WeakJavaScriptValue};
 use std::{any::Any, collections::HashSet, rc::Weak};
 
-mod body;
 mod close_watcher;
-mod fetch;
 mod form_data;
 mod gpu;
 mod input_event_data_transfer;
 mod media_query_list;
-mod messaging;
 mod navigation;
 mod performance;
 mod storage;
 mod trusted_types;
-mod xml_http_request;
-pub(super) use xml_http_request::XMLHttpRequestCompletion;
 pub(super) use storage::STORAGE_NAMED_MEMBERS;
-pub(super) use messaging::PostedMessageTaskRunner;
 pub(super) use performance::PerformanceTimelineTaskRunner;
+// The fetch area's Window members (`webapi_fetch::window_fetch`): fetch(),
+// the body interfaces, XMLHttpRequest and messaging.
+pub(super) use webapi_fetch::window_fetch::{
+    PostedMessageTaskRunner, WindowFetch, XMLHttpRequestCompletion,
+};
+use webapi_fetch::window_fetch::{WindowEventInvocation, WindowFetchState, WindowFetchStore};
 
 // Native script values and the Page timeout task door belong to the fetch
 // area (`webapi_fetch`); the wrapper store below stays in the facade.
@@ -63,9 +68,6 @@ pub(super) struct WindowWrapperStore {
     identities: RefCell<HashMap<usize, u64>>,
     registry: std::cell::OnceCell<Rc<AbortSignalRegistry>>,
     handler_wrapper: RefCell<Option<JavaScriptFunction>>,
-    // The realm's intrinsic JSON.parse / JSON.stringify, captured by the
-    // bootstrap before author script runs (v8::JSON::Parse / Stringify).
-    script_json: RefCell<(Option<JavaScriptFunction>, Option<JavaScriptFunction>)>,
     foreign_bindings: RefCell<HashMap<usize, WeakJavaScriptValue>>,
     event_state: Rc<RefCell<Option<JavaScriptFunction>>>,
     destroyed: Cell<bool>,
@@ -75,11 +77,9 @@ pub(super) struct WindowWrapperStore {
     navigation: webapi_fetch::navigation::NavigationState,
     // The Window's History (LocalDOMWindow::history(), `webapi_window`).
     history: webapi_window::history::HistoryOwner,
-    // The Window's request loader and the requests in flight
-    // (`xml_http_request`).
-    xhr_loader:
-        std::cell::OnceCell<Rc<RefCell<webapi_fetch::xml_http_request::XMLHttpRequestLoader>>>,
-    xhr_pending: RefCell<HashSet<u64>>,
+    // The fetch area's state: fetch() loads, XMLHttpRequests, ports and the
+    // realm's JSON (`webapi_fetch::window_fetch`).
+    fetch: WindowFetchState,
     // The Window's Performance (its timeline, clock and delivery task
     // runner) and the registered observers whose wrappers are rooted
     // (`performance`).
@@ -89,12 +89,6 @@ pub(super) struct WindowWrapperStore {
     performance_observers_rooted: RefCell<HashSet<u64>>,
     // The Window's GPU, created on the first navigator.gpu read (`gpu`).
     gpu: RefCell<Option<Rc<webapi_webgpu::GPU>>>,
-    // fetch(): the bootstrap's initial Request constructor, the loads in
-    // flight by loader id and the aborts the current invocation settles
-    // (`fetch`).
-    fetch_request: RefCell<Option<JavaScriptFunction>>,
-    fetches: RefCell<HashMap<u64, fetch::PendingFetch>>,
-    fetch_aborts: RefCell<Vec<(u64, HostValue)>>,
     // The Window's MediaQueryMatcher, the media values it evaluates, the
     // lists whose change event the next animation frame dispatches and
     // EventTarget's initial add / removeEventListener (`media_query_list`).
@@ -108,9 +102,6 @@ pub(super) struct WindowWrapperStore {
     // named-property wrapper exists (`storage`).
     storage: webapi_window::storage::WindowStorage,
     storage_wrappers: RefCell<HashSet<u64>>,
-    // The Window's posted-message task source (`messaging`).
-    posted_message: std::cell::OnceCell<messaging::PostedMessageTaskRunner>,
-    message_ports_pending: RefCell<HashSet<u64>>,
 }
 impl WindowWrapperStore {
     pub(super) fn new(
@@ -144,23 +135,18 @@ impl WindowWrapperStore {
             identities: Default::default(),
             registry: Default::default(),
             handler_wrapper: Default::default(),
-            script_json: Default::default(),
             foreign_bindings: Default::default(),
             event_state,
             destroyed: false.into(),
             form_data_constructor: Default::default(),
             navigation: Default::default(),
             history: Default::default(),
-            xhr_loader: Default::default(),
-            xhr_pending: Default::default(),
+            fetch: Default::default(),
             performance: Default::default(),
             performance_timing: Default::default(),
             performance_task: Default::default(),
             performance_observers_rooted: Default::default(),
             gpu: Default::default(),
-            fetch_request: Default::default(),
-            fetches: Default::default(),
-            fetch_aborts: Default::default(),
             media_viewport: Default::default(),
             media_matcher: Default::default(),
             media_changes: Default::default(),
@@ -169,8 +155,6 @@ impl WindowWrapperStore {
             close_watcher_host: Default::default(),
             storage: Default::default(),
             storage_wrappers: Default::default(),
-            posted_message: Default::default(),
-            message_ports_pending: Default::default(),
         });
         let observer: Rc<dyn AbortSignalRegistryObserver> = owner.clone();
         assert!(owner
@@ -412,25 +396,6 @@ impl WindowWrapperStore {
     }
     pub(super) fn BindHandlerWrapper(&self, callback: &JavaScriptFunction) {
         *self.handler_wrapper.borrow_mut() = Some(callback.clone());
-    }
-    /// The bootstrap's capture of the realm's intrinsic JSON functions
-    /// (`__jsonParse`, `__jsonStringify`).
-    pub(super) fn BindScriptJSON(&self, name: &str, callback: &JavaScriptFunction) {
-        let mut json = self.script_json.borrow_mut();
-        match name {
-            "__jsonParse" => json.0 = Some(callback.clone()),
-            "__jsonStringify" => json.1 = Some(callback.clone()),
-            _ => {}
-        }
-    }
-    /// v8::JSON::Parse / Stringify of this realm (`webapi_fetch::promise::
-    /// ScriptJSON`).
-    pub(super) fn ScriptJSON(&self) -> body::RealmJSON {
-        let json = self.script_json.borrow();
-        body::RealmJSON {
-            parse: json.0.clone(),
-            stringify: json.1.clone(),
-        }
     }
     pub(super) fn RegisterAbortAlgorithm(
         &self,
@@ -893,6 +858,106 @@ impl webapi_fetch::wrapper_store::NativeEventWrappers for WindowWrapperStore {
             .EventTarget()
     }
 }
+// The fetch area's Window members (`webapi_fetch::window_fetch`).
+impl WindowFetchStore for WindowWrapperStore {
+    fn FetchState(&self) -> &WindowFetchState {
+        &self.fetch
+    }
+    fn WeakSelf(&self) -> Weak<Self> {
+        self.self_.clone()
+    }
+    fn Exception(&self, name: &str, message: &str) -> HostValue {
+        (self.exception)(name, message)
+    }
+    fn WithEventInvocation(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        callback: &mut dyn FnMut(&dyn WindowEventInvocation),
+    ) {
+        let invocation = AbortInvocation {
+            owner: self,
+            runtime: RefCell::new(runtime),
+            native_events: RefCell::new(Vec::new()),
+            synthetic: None,
+        };
+        callback(&invocation);
+    }
+    fn WithScriptInvocation(
+        &self,
+        runtime: &mut dyn JavaScriptHostRuntime,
+        callback: &mut dyn FnMut(&dyn interaction::dispatch::bindings::script_invocation::ScriptInvocation),
+    ) {
+        let invocation = self.NavigationInvocation(runtime);
+        callback(&invocation);
+    }
+    fn CreateProgressEvent(
+        &self,
+        clock: &dyn EventClock,
+        event_type: &str,
+        progress: webapi_fetch::doors::XMLHttpRequestProgress,
+    ) -> EventRef {
+        webapi_events::script_event_binding::CreateProgressEvent(
+            clock,
+            event_type,
+            progress.length_computable,
+            progress.loaded as f64,
+            progress.total as f64,
+        )
+    }
+    fn AddResourceTiming(&self, name: String, initiator_type: &str, start: f64, end: f64) {
+        WindowWrapperStore::AddResourceTiming(self, name, initiator_type, start, end)
+    }
+    /// FormData(optional HTMLFormElement form, optional HTMLElement?
+    /// submitter) (form_data.cc:85-120): an empty entry list, or the form's
+    /// constructed entry list through the Page's form construction door.
+    /// The facade checked the brands of `form` and `submitter`
+    /// (`PrepareFetchMember`); they arrive as node wrapper ids.
+    fn ConstructFormData(
+        &self,
+        args: &[HostValue],
+        runtime: &mut dyn JavaScriptHostRuntime,
+    ) -> HostResult {
+        use interaction::dispatch::core::fileapi::{
+            form_data::FormData,
+            form_data_object::{FormDataConstructionError, FormDataObject},
+        };
+        let node = |value: Option<&HostValue>| match value {
+            Some(HostValue::Object(object)) => Some(object.id),
+            _ => None,
+        };
+        let data = match node(args.first()) {
+            None => Ok(FormDataObject::new(FormData::default())),
+            Some(form) => {
+                let constructor = self.form_data_constructor.borrow().clone();
+                match constructor {
+                    Some(constructor) => constructor(form, node(args.get(1)), runtime),
+                    None => Err(FormDataConstructionError::InvalidState(
+                        "FormData construction service is unavailable.",
+                    )),
+                }
+            }
+        };
+        match data {
+            Ok(data) => {
+                let id = self.EnsureObject(data.clone());
+                self.Trace(data);
+                HostResult {
+                    value: self.NativeValue(id),
+                    ..Default::default()
+                }
+            }
+            Err(error) => webapi_html::form_data::ConstructionFailure(error, &*self.exception),
+        }
+    }
+}
+impl WindowEventInvocation for AbortInvocation<'_, '_> {
+    fn Signal(&self) -> &dyn AbortSignalInvocation {
+        self
+    }
+    fn WithRuntime(&self, callback: &mut dyn FnMut(&mut dyn JavaScriptHostRuntime)) {
+        callback(&mut **self.runtime.borrow_mut());
+    }
+}
 impl webapi_fetch::wrapper_store::FetchExecutionContext for WindowWrapperStore {
     fn IsContextDestroyed(&self) -> bool {
         self.destroyed.get()
@@ -1167,7 +1232,7 @@ impl Drop for AbortInvocation<'_, '_> {
     fn drop(&mut self) {
         // fetch() loads whose signal aborted in this invocation
         // (FetchManager::Loader::Abort).
-        if !self.owner.fetch_aborts.borrow().is_empty() {
+        if self.owner.fetch.HasFetchAborts() {
             self.owner.RunFetchAborts(&mut **self.runtime.borrow_mut());
         }
         for &id in self.native_events.borrow().iter() {

@@ -44,5 +44,6 @@ pub mod request;
 pub mod response;
 pub mod script_value;
 pub mod trusted_types;
+pub mod window_fetch;
 pub mod wrapper_store;
 pub mod xml_http_request;

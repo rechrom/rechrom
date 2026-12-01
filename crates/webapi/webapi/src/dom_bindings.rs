@@ -34,6 +34,7 @@ mod services;
 mod text_control_selection;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
+use window_store::WindowFetch;
 mod event_listeners;
 use event_listeners::{Listener, ListenerCallback, ListenerTargets};
 use interaction::core::frame::event_handler_registry::EventHandlerRegistryTargets;

@@ -53,12 +53,9 @@ const WINDOW_GLOBAL_NAMES: &[&str] = &[
 // (`webapi_fetch::xml_http_request`); the Window keeps its networking task.
 use webapi_fetch::xml_http_request::{NativeCompletion, XMLHttpRequestLoader};
 
-/// Hands a native XMLHttpRequest's loader completion to its request in the
-/// Window's wrapper store, with the request's start and end as
-/// DOMHighResTimeStamps (its resource timing entry) and the turn's host
-/// runtime.
-pub type XMLHttpRequestCompletion =
-    Rc<dyn Fn(NativeCompletion, f64, f64, &mut dyn JavaScriptHostRuntime)>;
+/// The networking task's hand-off of a loader completion to the Window's
+/// wrapper store (`webapi_fetch::window_fetch`).
+pub use webapi_fetch::window_fetch::XMLHttpRequestCompletion;
 
 // cpp: webapi/window_bindings.h:21-75
 pub struct WindowJavaScriptBindings {
