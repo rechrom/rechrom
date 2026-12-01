@@ -243,3 +243,36 @@ fn DispatchRange_(
 ) -> Option<HostResult> {
     crate::idl::DispatchRange(binding, operation, member, arguments)
 }
+
+/// The wrapper interface of node `index` (Blink: the WrapperTypeInfo of
+/// the node's C++ class selects its per-context prototype,
+/// v8_per_context_data.cc:96-140): its node type's interface, an SVG or
+/// MathML element's, and for an HTML element `html_interface` of its local
+/// name (the HTML area's html_tag_names.json5 table, which the facade
+/// passes: an area never names another).
+pub fn WrapperInterfaceName(
+    document: &Document,
+    index: usize,
+    html_interface: &dyn Fn(&str) -> &'static str,
+) -> &'static str {
+    let node = document.Node(index);
+    match node.Type() {
+        DOMNodeType::kDocument => "Document",
+        DOMNodeType::kElement => match node.Namespace() {
+            DOMNamespace::kHTML => html_interface(node.Name()),
+            DOMNamespace::kSVG => match node.Name() {
+                "path" => "SVGPathElement",
+                _ => "SVGElement",
+            },
+            DOMNamespace::kMathML => "MathMLElement",
+            DOMNamespace::kNone => "Element",
+        },
+        DOMNodeType::kText if node.IsCDATASection() => "CDATASection",
+        DOMNodeType::kText => "Text",
+        DOMNodeType::kComment => "Comment",
+        DOMNodeType::kProcessingInstruction => "ProcessingInstruction",
+        DOMNodeType::kDocumentFragment if document.ShadowHost(index).is_some() => "ShadowRoot",
+        DOMNodeType::kDocumentFragment => "DocumentFragment",
+        _ => "Node",
+    }
+}
