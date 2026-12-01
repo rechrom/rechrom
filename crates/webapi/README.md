@@ -283,8 +283,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   the DOMException names Blink throws, iteration is the indexed
   %Array.prototype% iterator.
   Still hand-written over them:
-  Element.attachShadow / shadowRoot / attributes / scroll /
-  scrollTo / scrollBy (Promise<ScrollResult> is not bound yet) /
+  Element.attachShadow / shadowRoot / attributes (scroll / scrollTo /
+  scrollBy are generated since wave B2 group 6) /
   style, HTMLElement.offset*, execCommand, createEvent, createTreeWalker,
   Range.createContextualFragment, and every interface outside core/dom.
 - `webapi_window` (wave R2): Blink core/frame's LocalDOMWindow members on
@@ -817,16 +817,11 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   Wave B2 group 2 (the prepared window remainder below). Routed: the
   DOMException codes, Storage, messaging, requestIdleCallback (the
   group 2a-2d entries at the end of this list) and, in group 3, the
-  Performance family (group 3e below). Still prepared, not routed
-  (window_webidl.js answers script; the generated interface objects
-  install and the bootstrap classes replace them; ResizeObserverSize,
-  which nothing returns yet, has no global property through its .idl's
-  [RuntimeEnabled=ResizeObserverRouted] adaptation):
-  Intersection / ResizeObserver (`ObserverHost` needs the Page's
-  layout-backed targets and the Document's controllers driven from the
-  rendering steps) and CustomElementRegistry (the realm half,
+  Performance family (group 3e below); Intersection / ResizeObserver are
+  routed in group 6 (below). Still prepared, not routed (window_webidl.js
+  answers script): CustomElementRegistry (the realm half,
   `CustomElementScriptRegistry`, needs property reads that run author
-  getters through the runtime).
+  getters through the runtime; see group 6).
   - Window area: `performance` (Blink's Performance entry owner as
     `PerformanceTimeline`: User Timing maps, resource and 150-entry Event
     Timing buffers, first-input, dropped counts, PerformanceObserver
@@ -844,9 +839,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     the Window store, accept tasks the facade posts per queued message;
     MessageEvent over interaction's new `core::events::message_event`).
   - Dom area: `observers` (IntersectionObserver / ResizeObserver and
-    their entries over the value roots, behind an `ObserverHost` the
-    facade implements; the DOMRectReadOnly attributes are host members)
-    and `dom_exception` (kDOMExceptionEntryTable, legacy codes,
+    their entries over the value roots, behind the `ObserverHost` store
+    trait the facade implements; routed in group 6) and `dom_exception` (kDOMExceptionEntryTable, legacy codes,
     DOMException::Create).
     Routed (group 2a): the facade's native DOMException record takes its
     legacy code from `dom_exception::FindLegacyErrorCode` (its own code
@@ -990,10 +984,82 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     gone. Behaviour changes (Blink-correct): CSS.supports uses the real
     property and @supports parsers; promise-returning operations reject
     instead of throwing; scrollTo(number) rejects (ScrollToOptions
-    conversion); document.getSelection exists. Not routed: Element scroll
-    / scrollTo / scrollBy stay dom_webidl.js script (they need an Element
-    ScrollToOptions path and promise over the element scroll door);
+    conversion); document.getSelection exists. Not routed:
     DOMException is not [Serializable] in structured clone yet.
+  - Group 6 (routed): Element scroll / scrollTo / scrollBy, Intersection
+    / ResizeObserver and their entries; the dom_webidl.js Element scroll
+    block and the window_webidl.js observer classes, `__observerControllers`
+    and `__browserUpdate*Observations` are gone.
+    Element.scroll / scrollTo / scrollBy are generated host members of
+    Element (webapi_dom copies scroll_options.idl, scroll_to_options.idl,
+    scroll_result.idl): the facade's `PrepareElementScroll` reads the
+    overload (`geometry::ReadElementScroll`) and runs Element::ScrollTo /
+    scrollBy (element.cc:2890-2967): the scrolling element's scroll is the
+    viewport's (ScrollFrameTo / ScrollFrameBy through the viewport scroll
+    door), any other element's is `geometry::ScrollElementBox`
+    (ScrollLayoutBoxTo / By, element.cc:2985-3091: replaced or displaced
+    members in zoomed pixels, NormalizeNonFiniteScroll, clamped to the
+    scroll range, one write through the element scroll door, nothing for a
+    box that cannot scroll). The promise resolves {interrupted: false} in a
+    task of the Window's host task queue (`WindowWrapperStore::
+    PostWindowTask`).
+    The observers (`webapi_dom::observers`) are NativeDOMObject wrappers of
+    the Window store, which implements the area's `ObserverHost` store
+    trait over its `WindowObservers` state (the Page's `ObserverTargets`
+    door, the Window's ResizeObserverController, the delivering step's
+    runtime). The Page's door (`browser::page::local_frame_intersection::
+    FrameObserverTargets`, root and child frames) gives an Element's
+    canonical IntersectionObserver target (the lazy frames' targets) and
+    the Document's controller environment (`EnsureIntersectionController`),
+    and a `FrameResizeTarget` whose geometry is read from the resident
+    LayoutObject (`LayoutNode::ResizeObserverGeometry`), whose depth and
+    locked-subtree facts come from the DOM. IntersectionObserver delivers
+    as V8IntersectionObserverDelegate (kPostTaskToDeliver,
+    v8_intersection_observer_delegate.h:33-35): the Page's post-lifecycle
+    `UpdateIntersections` computes, the controller posts
+    DeliverNotifications on the frame domain's intersection task source,
+    and the root Window runs it with its runtime lent
+    (`WebApiEngine::WithObserverRuntime`); a child frame's callbacks run in
+    a task of their Window. ResizeObserver follows LocalFrameView::
+    NotifyResizeObservers (local_frame_view.cc:2242-2280): after each
+    lifecycle the Page's `RunResizeObserverSteps` calls
+    `WebApiEngine::NotifyResizeObservers` (deeper-than-last-depth gather,
+    synchronous delivery) and re-runs the lifecycle while it delivers, then
+    ClearResizeObserverLimit; the loop-limit error "ResizeObserver loop
+    completed with undelivered notifications." is reported once and the
+    next frame scheduled. Entry rects are DOMRectReadOnly wrappers of
+    `geometry` (a new one per IntersectionObserverEntry read; a
+    ResizeObserverEntry's one `content_rect_`, traced with its sizes). An
+    observing observer's wrapper is rooted. ResizeObserverSize's
+    [RuntimeEnabled=ResizeObserverRouted] adaptation is gone; the
+    IntersectionObserverController delivers pending observers in
+    scheduling order (its HeapLinkedHashSet).
+    Behaviour changes (Blink-correct): element scroll methods return
+    promises, convert ScrollToOptions (TypeError for a bad behavior or a
+    number dictionary), clamp in one programmatic scroll and route the
+    scrolling element to the viewport; intersections are LayoutNG's
+    (clips, scroll containers, explicit roots, thresholds, rootMargin
+    percentages, isVisible / delay / trackVisibility / scrollMargin
+    members), delivered in a task after the lifecycle; resize sizes are
+    the LayoutObject's (logical content / border / device-pixel boxes, SVG
+    bounding boxes), delivered synchronously in the rendering steps with
+    the depth limit; IntersectionObserverEntry / ResizeObserverEntry /
+    ResizeObserverSize are branded platform objects. Limits: a script
+    IntersectionObserver whose geometry needs a mechanism the layout
+    translation does not provide yet (cross-frame implicit root, precise
+    clip-path / mask clips, SVG replaced-content transforms, visibility
+    hit tests) gets a non-intersecting geometry (traced as
+    `IntersectionObserver.RequiredMechanism`) instead of a Page error;
+    element smooth scrolls are instant (the element scroll door has no
+    animation); the loop-limit error goes through the realm's error
+    channel (Rechrom dispatches no Window ErrorEvent for reported errors);
+    a child frame's ResizeObservers are not notified (only the root
+    Window's rendering steps run them); the lifecycle re-run after a
+    resize delivery also paints. Not routed: CustomElementRegistry (the
+    realm half needs IsConstructor, @@iterator-based sequence<DOMString>
+    conversion of observedAttributes / disabledFeatures through the
+    runtime, and the reaction drain with upgrade construction, which
+    still lives in the bootstrap with the definitions' script handles).
   - Html area: `custom_element_registry` (DefineInternal over dom's
     definitions, the realm half behind `CustomElementScriptRegistry`).
 - The facade routes the canvas and WebGL generated bindings (routed in
