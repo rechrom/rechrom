@@ -89,7 +89,6 @@ impl DOMJavaScriptBindings {
                     | "insertData"
                     | "deleteData"
                     | "replaceData"
-                    | "setStyle"
                     | "__cssStyleNamedSet"
                     | "__datasetSet"
                     | "__datasetDelete"

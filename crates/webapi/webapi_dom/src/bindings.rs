@@ -81,6 +81,9 @@ pub enum NodeOperation {
         pointer_id: i32,
         element: u64,
     },
+    /// A Document member run with the document borrow released
+    /// (`node_binding::DocumentRequest`): the facade answers the call.
+    Document(crate::node_binding::DocumentRequest),
 }
 
 fn Finish(binding: NodeBinding<'_>, result: Option<HostResult>) -> Option<NodeOperation> {
@@ -88,6 +91,9 @@ fn Finish(binding: NodeBinding<'_>, result: Option<HostResult>) -> Option<NodeOp
     // NotImplemented: the member stays with the facade's own dispatch.
     if !result.handled {
         return None;
+    }
+    if let Some(request) = binding.document_request {
+        return Some(NodeOperation::Document(request));
     }
     if let Some((operation, pointer_id)) = binding.pointer_capture {
         return Some(NodeOperation::PointerCapture {
@@ -169,7 +175,7 @@ pub fn Construct(interface: &str, document: &Document, arguments: &[HostValue]) 
     .map(|operation| match operation {
         NodeOperation::Operation(operation) => operation,
         // No constructor captures a pointer.
-        NodeOperation::PointerCapture { .. } => {
+        NodeOperation::PointerCapture { .. } | NodeOperation::Document(_) => {
             DOMOperation::Done(webapi_bindings::host_result::type_error("Illegal constructor"))
         }
     })

@@ -13,8 +13,6 @@
 // Members in neither list keep their hand-written bootstrap script or are not exposed yet.
 use webidl_codegen::Binding;
 
-const PARENT_NODE_HOST: &[&str] = &["children"];
-
 fn main() {
     let mut bindings = vec![
         Binding {
@@ -25,8 +23,10 @@ fn main() {
                 "nextSibling", "getRootNode", "nodeValue", "textContent", "cloneNode",
                 "isEqualNode", "isSameNode", "compareDocumentPosition", "contains",
                 "insertBefore", "appendChild", "replaceChild", "removeChild", "normalize",
+                // The cached ChildNodeList through `NodeBindingHost`.
+                "childNodes",
             ],
-            host: &["childNodes"],
+            host: &[],
         },
         Binding {
             interface: "Element",
@@ -46,11 +46,14 @@ fn main() {
                 // facade's collection table).
                 "querySelector", "querySelectorAll", "closest", "matches",
                 "getElementsByTagName", "getElementsByClassName",
+                // The cached children HTMLCollection and the class
+                // DOMTokenList through `NodeBindingHost`.
+                "children", "classList",
             ],
             host: &[
-                "children", "scrollTop", "scrollLeft",
+                "scrollTop", "scrollLeft",
                 "scrollWidth", "scrollHeight", "clientTop", "clientLeft", "clientWidth",
-                "clientHeight", "getClientRects", "getBoundingClientRect", "classList",
+                "clientHeight", "getClientRects", "getBoundingClientRect",
                 // Element.scroll / scrollTo / scrollBy (Promise<ScrollResult>):
                 // the facade runs `geometry::ScrollElementBox` (or the
                 // viewport's scroll for the scrolling element) with the
@@ -125,9 +128,9 @@ fn main() {
             native: &[
                 "constructor", "getElementById", "firstElementChild", "lastElementChild",
                 "childElementCount", "prepend", "append", "replaceChildren", "querySelector",
-                "querySelectorAll",
+                "querySelectorAll", "children",
             ],
-            host: PARENT_NODE_HOST,
+            host: &[],
         },
         Binding {
             interface: "Document",
@@ -141,16 +144,21 @@ fn main() {
                 // element collections through `NodeBindingHost`.
                 "hasFocus", "querySelector", "querySelectorAll", "getElementsByTagName",
                 "getElementsByClassName", "getElementsByName",
+                // The cached live collections, the focused element, the
+                // executing script, the DOMImplementation and the
+                // DOMSelection through `NodeBindingHost`; createRange,
+                // the traversals and write / writeln as a
+                // `node_binding::DocumentRequest` the facade runs with the
+                // document borrow released.
+                "children", "images", "embeds", "plugins", "links", "forms", "scripts",
+                "anchors", "activeElement", "currentScript", "implementation", "getSelection",
+                "createRange", "createTreeWalker", "createNodeIterator", "write", "writeln",
             ],
             host: &[
-                "children", "currentScript", "createRange",
-                "activeElement", "fullscreenElement", "fullscreenEnabled", "fullscreen",
-                "images", "embeds", "plugins", "links", "forms", "scripts", "anchors",
-                "write", "writeln", "queryCommandEnabled",
+                "fullscreenElement", "fullscreenEnabled", "fullscreen",
+                "queryCommandEnabled",
                 "queryCommandIndeterm", "queryCommandState", "queryCommandSupported",
                 "queryCommandValue",
-                // DocumentOrShadowRoot::getSelection: the document's Selection.
-                "getSelection",
                 // document_fullscreen.idl (Promise<undefined>; see
                 // Element.requestFullscreen).
                 "exitFullscreen",
@@ -245,15 +253,6 @@ fn main() {
             match binding.interface {
                 // element.idl attachShadow / shadowRoot (OpenShadowRoot).
                 "Element" => binding.native = Extend(binding.native, &["attachShadow", "shadowRoot"]),
-                // document.idl: the facade creates these objects in its
-                // wrapper store (`traversal::CreateTreeWalker` /
-                // `CreateNodeIterator`, `dom_parsing::CreateDOMImplementation`).
-                "Document" => {
-                    binding.host = Extend(
-                        binding.host,
-                        &["createTreeWalker", "createNodeIterator", "implementation"],
-                    )
-                }
                 _ => {}
             }
         }

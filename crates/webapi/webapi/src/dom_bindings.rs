@@ -159,7 +159,7 @@ pub struct DOMJavaScriptBindings {
     native_mutation_observers: Rc<DOMNativeMutationObservers>,
     current_script: HostObjectId,
     focused_node: Option<u64>,
-    write_document: Option<Box<dyn FnMut(&str) -> bool>>,
+    write_document: RefCell<Option<Box<dyn FnMut(&str) -> bool>>>,
     change_focus: Option<FocusChangeHandler>,
     /// HTMLElement::click's simulated click (`webapi_html::doors`).
     simulated_click: Option<webapi_html::doors::SimulatedClickHandler>,
@@ -471,7 +471,7 @@ impl DOMJavaScriptBindings {
             css_wrappers: Default::default(),
             current_script: 0,
             focused_node: None,
-            write_document: None,
+            write_document: RefCell::new(None),
             change_focus: None,
             simulated_click: None,
             pointer_capture: None,
@@ -823,7 +823,7 @@ impl DOMJavaScriptBindings {
 
     // Rust callback adapter for DOMBindingsHost::write_document.
     pub fn SetDocumentWriteHandler(&mut self, handler: Box<dyn FnMut(&str) -> bool>) {
-        self.write_document = Some(handler);
+        *self.write_document.get_mut() = Some(handler);
     }
 
     fn value(value: HostValue) -> HostResult {
@@ -983,37 +983,12 @@ impl DOMJavaScriptBindings {
             }
             return Self::type_error("host object no longer exists");
         }
-        // Element.classList (generated host member): the element's one
-        // DOMTokenList over `class`.
-        if member == "classList" {
-            return self.TokenListFor(receiver, "class");
-        }
-        // Document.implementation (generated host member).
-        if member == "implementation" && self.IsDocumentNode(receiver) {
-            return self.DocumentImplementation(receiver);
-        }
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         let index = document
             .FindNodeById(receiver)
             .expect("checked above");
         let node = document.Node(index);
-        // cpp: webapi/dom_bindings.cc:384-385
-        if matches!(member, "childNodes" | "children") {
-            return Self::value(HostValue::Object(self.collection(receiver, member, "")));
-        }
-        // The generated Document's HTMLCollection attributes (document.idl,
-        // [SameObject]: one live collection per kind; plugins is
-        // ImplementedAs=embeds).
-        if node.Type() == DOMNodeType::kDocument
-            && matches!(
-                member,
-                "images" | "embeds" | "plugins" | "links" | "forms" | "scripts" | "anchors"
-            )
-        {
-            let kind = if member == "plugins" { "embeds" } else { member };
-            return Self::value(HostValue::Object(self.collection(receiver, kind, "")));
-        }
         if member == "options" && node.IsHTMLElement("select") {
             return Self::value(HostValue::Object(self.collection(receiver, "options", "")));
         }
@@ -1026,35 +1001,6 @@ impl DOMJavaScriptBindings {
         {
             drop(owner);
             return self.RunGenerated(receiver, operation);
-        }
-        // cpp: webapi/dom_bindings.cc:360-388
-        // activeElement and currentScript read frame/binding state; the
-        // other Document attributes live in `webapi_dom::document`.
-        if node.Type() == DOMNodeType::kDocument {
-            match member {
-                "activeElement" => {
-                    let focused = if let Some(read) = &self.services.host.read_document_focus {
-                        read(document.RootHandle().Identity())
-                            .and_then(|focus| focus.active_element)
-                    } else {
-                        self.focused_node
-                    };
-                    if let Some(id) = focused {
-                        return Self::value(HostValue::Object(HostObjectRef { id }));
-                    }
-                    return self.get(receiver, "body");
-                }
-                "currentScript" => {
-                    return if self.current_script == 0 {
-                        Self::value(HostValue::Null(JavaScriptNull))
-                    } else {
-                        Self::value(HostValue::Object(HostObjectRef {
-                            id: self.current_script,
-                        }))
-                    };
-                }
-                _ => {}
-            }
         }
         if let Some(result) =
             webapi_dom::document::GetDocumentAttribute(document, index, receiver, node, member)
@@ -1594,23 +1540,6 @@ impl DOMJavaScriptBindings {
                 _ => Self::unhandled(),
             };
         }
-        // cpp: webapi/dom_bindings.cc:816-823
-        // The generated Document's write / writeln (document.idl, DOMString...
-        // text): Document::write(isolate, text) concatenates the arguments;
-        // writeln appends a newline (document.cc).
-        if matches!(member, "write" | "writeln") {
-            let is_document = self.node(receiver).is_some_and(|index| {
-                self.document.borrow().GetDocument().Node(index).Type() == DOMNodeType::kDocument
-            });
-            if is_document {
-                return webapi_dom::document::DocumentWrite(
-                    &self.document,
-                    member,
-                    arguments,
-                    self.write_document.as_deref_mut(),
-                );
-            }
-        }
         let owner = self.document.borrow();
         let document = owner.GetDocument();
         let Some(index) = document.FindNodeById(receiver) else {
@@ -1661,27 +1590,6 @@ impl DOMJavaScriptBindings {
             drop(owner);
             return self.RunGenerated(receiver, operation);
         }
-        // Document::createRange (bound by the generated Document with the
-        // Range wrapper kept here).
-        if member == "createRange" && document.Node(index).Type() == DOMNodeType::kDocument {
-            drop(owner);
-            return self.CreateRange(receiver);
-        }
-        // DocumentOrShadowRoot::getSelection (document_or_shadow_root.idl, a
-        // host member of the generated Document): the document's
-        // DOMSelection (TreeScope::GetSelection).
-        if member == "getSelection" && document.Node(index).Type() == DOMNodeType::kDocument {
-            drop(owner);
-            return self.DocumentSelection();
-        }
-        // Document::createTreeWalker / createNodeIterator (generated host
-        // members; `dom_objects`).
-        if matches!(member, "createTreeWalker" | "createNodeIterator")
-            && document.Node(index).Type() == DOMNodeType::kDocument
-        {
-            drop(owner);
-            return self.CreateTraversal(member, arguments);
-        }
         // Node / Element / Document / ShadowRoot setters and methods live in
         // the DOM area; the mutation (if any) goes through the same emitter
         // after the read borrow is released.
@@ -1691,112 +1599,7 @@ impl DOMJavaScriptBindings {
             drop(owner);
             return webapi_dom::operations::Run(&self.emit_mutation, operation);
         }
-        let node = document.Node(index);
-        match member {
-            // The CSS area's hand-written CSSStyleSheet members (Blink
-            // core/css); document.styleSheets, adoptedStyleSheets and
-            // document.fonts are generated host members (`css_wrappers`).
-            // cpp: webapi/dom_bindings.cc:833-869
-            member if webapi_css::style_sheet::IsStyleSheetMember(member) => {
-                drop(owner);
-                // DocumentOrShadowRoot::setAdoptedStyleSheets
-                // (tree_scope.cc): each sheet must be constructed
-                // (NotAllowedError); the area takes their identities.
-                let identities: Vec<HostValue>;
-                let arguments = if member == "setAdoptedStyleSheets" {
-                    let mut converted = Vec::with_capacity(arguments.len());
-                    for sheet in arguments {
-                        let key = match sheet {
-                            HostValue::Object(sheet) => self.css_wrappers.borrow().Key(sheet.id),
-                            _ => None,
-                        };
-                        match key {
-                            Some(CSSWrapperKey::StyleSheet(
-                                webapi_css::style_sheet::StyleSheetRef::Constructed(identity),
-                            )) => converted.push(HostValue::Number(identity as f64)),
-                            _ => {
-                                return webapi_bindings::dom_exception::DOMExceptionRecord(
-                                    "NotAllowedError",
-                                    "Can't adopt non-constructed stylesheets.",
-                                )
-                            }
-                        }
-                    }
-                    identities = converted;
-                    &identities[..]
-                } else {
-                    arguments
-                };
-                webapi_css::style_sheet::Call(
-                    &self.document,
-                    index,
-                    member,
-                    arguments,
-                    self.services.host.invalidate_style.as_mut(),
-                    self.services.host.emit_style_sheet.as_mut(),
-                )
-            }
-            // cpp: webapi/dom_bindings.cc:899-921
-            "getStyle" | "setStyle" | "hasStyle" => {
-                let Some(HostValue::String(property)) = arguments.first() else {
-                    return Self::type_error("style property name is required");
-                };
-                // CSSStyleDeclaration lives in the CSS area (Blink core/css).
-                if member == "hasStyle" {
-                    return Self::value(HostValue::Boolean(
-                        webapi_css::css_style_declaration::HasNamedProperty(property),
-                    ));
-                }
-                if member == "setStyle" {
-                    let Some(HostValue::String(value)) = arguments.get(1) else {
-                        return Self::type_error("style value is required");
-                    };
-                    let priority = match arguments.get(2) {
-                        Some(HostValue::String(priority)) => priority.as_str(),
-                        _ => "",
-                    };
-                    drop(owner);
-                    return self.SetInlineStyleDeclaration(
-                        receiver,
-                        InlineStyleProperty::Name(property.as_str()),
-                        value,
-                        priority,
-                    );
-                }
-                Self::value(HostValue::String(
-                    webapi_css::css_style_declaration::GetPropertyValue(
-                        document,
-                        index,
-                        property,
-                        self.services.host.cssom_document.as_ref(),
-                        &self.cssom_world,
-                    ),
-                ))
-            }
-            // cpp: html_dialog_element.cc:148-224,552-616;
-            //      html_element.cc:1927-1935, Show/HidePopoverInternal.
-            // The mutation is built by the HTML area (`webapi_html::dialog`);
-            // the facade emits it and maps the owner's DOMException.
-            "showModal" | "close" | "showPopover" | "hidePopover" => {
-                let mutation = match webapi_html::dialog::DialogOrPopoverMutation(
-                    node, receiver, member, arguments,
-                ) {
-                    Ok(mutation) => mutation,
-                    Err(error) => return error,
-                };
-                drop(owner);
-                if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    (self.emit_mutation.borrow_mut())(&mutation)
-                })) {
-                    if let Some(error) = payload.downcast_ref::<dom::error::DOMException>() {
-                        return Self::popup_error(error);
-                    }
-                    std::panic::resume_unwind(payload);
-                }
-                HostResult::default()
-            }
-            _ => Self::type_error("host method is not installed"),
-        }
+        Self::type_error("host method is not installed")
     }
 }
 
@@ -2940,6 +2743,9 @@ impl DOMJavaScriptBindings {
                 pointer_id,
                 element,
             }) => self.RunPointerCapture(operation, pointer_id, element),
+            GeneratedOperation::Dom(webapi_dom::bindings::NodeOperation::Document(request)) => {
+                self.RunDocumentRequest(receiver, request)
+            }
             GeneratedOperation::Html(HTMLOperation::Done(result)) => result,
             GeneratedOperation::Canvas(webapi_canvas::bindings::CanvasOperation::Done(result)) => {
                 result
@@ -3351,11 +3157,23 @@ impl DOMJavaScriptBindings {
                     value,
                     "",
                 ),
-            webapi_css::css_style_declaration::NamedPropertyCall::Get(property) => self.call(
-                receiver,
-                "getStyle",
-                &[HostValue::String(property.name.clone())],
-            ),
+            // AnonymousNamedGetter -> getPropertyValue (the CSS area's).
+            webapi_css::css_style_declaration::NamedPropertyCall::Get(property) => {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                let Some(index) = document.FindNodeById(receiver) else {
+                    return Self::type_error("host object no longer exists");
+                };
+                Self::value(HostValue::String(
+                    webapi_css::css_style_declaration::GetPropertyValue(
+                        document,
+                        index,
+                        &property.name,
+                        self.services.host.cssom_document.as_ref(),
+                        &self.cssom_world,
+                    ),
+                ))
+            }
         }
     }
     /// AbstractPropertySetCSSStyleDeclaration::SetPropertyInternal in the CSS
