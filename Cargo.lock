@@ -969,6 +969,7 @@ dependencies = [
  "animation",
  "cssom",
  "dom",
+ "foundation",
  "html",
  "layout",
 ]

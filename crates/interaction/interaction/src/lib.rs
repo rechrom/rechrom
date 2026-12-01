@@ -34,9 +34,8 @@ pub use frame::{
 pub use interaction_contract::{
     FormNavigationPreparation, FormSubmissionParameters, FormSubmissionScheduling,
     InteractionDOMMutationEmitter, InteractionDocument, InteractionEffect, InteractionOutput,
-    InteractionOutputEmitter, InteractionPseudoState, InteractionResult, InteractionState,
-    InteractionStateDocument, InteractionStateDocumentWithAppearance, InteractionStateMutation,
-    InteractionStateNeedsPaint, PreparedFormSubmission, ValidateInteractionState,
+    InteractionOutputEmitter, InteractionResult, InteractionState, InteractionStateMutation,
+    PreparedFormSubmission,
 };
 pub use native_interaction::{
     Interaction as NativeInteraction, InteractionAssembly, InteractionDOMAssembly,
