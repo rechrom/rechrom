@@ -9,7 +9,7 @@ use crate::core::{
         hit_test_location::HitTestLocation,
         hit_test_phase::HitTestPhase,
         hit_test_request::ListBasedHitTestBehavior,
-        hit_test_result::{HitTestResult, NodeRef},
+        hit_test_result::{HitTestResult, HitTestNode},
         native_hit_test::{NativeHitTestRequiredPort, NativeHitTestResult},
         svg::{
             layout_svg_container::{self, SVGContainer},
@@ -63,7 +63,7 @@ impl<'a> ResidentSvgSource<'a> {
             text_fragment,
         })
     }
-    fn NodeValue(&self) -> Option<NodeRef> {
+    fn NodeValue(&self) -> Option<HitTestNode> {
         self.source
             .NodeForHitTestId()
             .and_then(|id| self.services.ResolveNode(id))
@@ -129,7 +129,7 @@ impl SVGShape for ResidentSvgSource<'_> {
     fn StrokeGeometry(&self) -> ShapeStrokeGeometry {
         self.source.SvgStrokeGeometry()
     }
-    fn Node(&self) -> Option<NodeRef> {
+    fn Node(&self) -> Option<HitTestNode> {
         self.NodeValue()
     }
 }
@@ -158,7 +158,7 @@ impl SVGContainer for ResidentSvgSource<'_> {
     fn FilteredDecoratedBoundingBox(&self) -> gfx::RectF {
         self.source.SvgFilteredDecoratedBoundingBox()
     }
-    fn Node(&self) -> Option<NodeRef> {
+    fn Node(&self) -> Option<HitTestNode> {
         self.NodeValue()
     }
     fn HitTestChildren<'r>(

@@ -28,7 +28,7 @@ use foundation::PhysicalOffset;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
 
 use crate::core::layout::hit_test_location::HitTestLocation;
-use crate::core::layout::hit_test_result::{HitTestResult, NodeRef, ScrollbarRef};
+use crate::core::layout::hit_test_result::{HitTestResult, ScrollbarRef};
 
 // Source: event_with_hit_test_results.h:33-35,66-70
 pub struct EventWithHitTestResults<'a, E, L: ?Sized> {
@@ -84,17 +84,17 @@ impl<'a, E, L: ?Sized> EventWithHitTestResults<'a, E, L> {
     }
 
     // Source: event_with_hit_test_results.h:53
-    pub fn InnerNode(&self) -> Option<&NodeRef> {
+    pub fn InnerNode(&self) -> Option<&dom::Node> {
         self.hit_test_result_.InnerNode()
     }
 
     // Source: event_with_hit_test_results.h:54
-    pub fn InnerElement(&self) -> Option<&NodeRef> {
+    pub fn InnerElement(&self) -> Option<&dom::Element> {
         self.hit_test_result_.InnerElement()
     }
 
     // Source: event_with_hit_test_results.h:55-57
-    pub fn InnerPossiblyPseudoElement(&self) -> Option<&NodeRef> {
+    pub fn InnerPossiblyPseudoElement(&self) -> Option<dom::Node> {
         self.hit_test_result_.InnerPossiblyPseudoElement()
     }
 

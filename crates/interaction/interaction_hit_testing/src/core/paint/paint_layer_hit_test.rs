@@ -55,7 +55,7 @@ use super::paint_layer::PaintLayerIteration;
 use crate::core::layout::hit_test_location::HitTestLocation;
 use crate::core::layout::hit_test_phase::HitTestPhase;
 use crate::core::layout::hit_test_request::HitTestRequest;
-use crate::core::layout::hit_test_result::{HitTestResult, Node, NodeRef};
+use crate::core::layout::hit_test_result::{HitTestNode, HitTestResult};
 use crate::platform::geometry::path::PathHitTest;
 
 // Source: paint_layer.cc:1039-1092,1326-1328,1576-1659,1940-1941
@@ -81,11 +81,11 @@ pub trait LayerHitTestResult: Sized {
     fn Fresh(&self, location: &HitTestLocation) -> Self;
     fn Assign(&mut self, other: &Self);
     fn Append(&mut self, other: &Self);
-    fn InnerNode(&self) -> Option<NodeRef>;
+    fn InnerNode(&self) -> Option<HitTestNode>;
     fn HasURLElement(&self) -> bool;
-    fn SetURLElement(&mut self, node: Option<NodeRef>);
-    fn SetInnerNode(&mut self, node: Option<NodeRef>);
-    fn SetNodeAndPosition(&mut self, node: Option<NodeRef>, point: PhysicalOffset);
+    fn SetURLElement(&mut self, element: Option<dom::Element>);
+    fn SetInnerNode(&mut self, node: Option<HitTestNode>);
+    fn SetNodeAndPosition(&mut self, node: Option<HitTestNode>, point: PhysicalOffset);
     fn SetCacheable(&mut self, cacheable: bool);
     fn ListSize(&self) -> usize;
 }
@@ -99,7 +99,7 @@ impl<L: ?Sized> LayerHitTestResult for HitTestResult<'_, L> {
             child_frame: request.IsChildFrameHitTest(),
             ignore_clipping: request.IgnoreClipping(),
             ignore_zero_opacity: request.GetType()
-                & HitTestRequest::<L, Node>::kIgnoreZeroOpacityObjects
+                & HitTestRequest::<L, dom::Node>::kIgnoreZeroOpacityObjects
                 != 0,
             visual_overflow: request.IsHitTestVisualOverflow(),
             list_based: request.ListBased(),
@@ -122,19 +122,19 @@ impl<L: ?Sized> LayerHitTestResult for HitTestResult<'_, L> {
     fn Append(&mut self, other: &Self) {
         Self::Append(self, other);
     }
-    fn InnerNode(&self) -> Option<NodeRef> {
-        Self::InnerNode(self).cloned()
+    fn InnerNode(&self) -> Option<HitTestNode> {
+        Self::InnerNode(self).and_then(|node| self.HitFor(*node))
     }
     fn HasURLElement(&self) -> bool {
         self.URLElement().is_some()
     }
-    fn SetURLElement(&mut self, node: Option<NodeRef>) {
-        Self::SetURLElement(self, node);
+    fn SetURLElement(&mut self, element: Option<dom::Element>) {
+        Self::SetURLElement(self, element);
     }
-    fn SetInnerNode(&mut self, node: Option<NodeRef>) {
+    fn SetInnerNode(&mut self, node: Option<HitTestNode>) {
         Self::SetInnerNode(self, node);
     }
-    fn SetNodeAndPosition(&mut self, node: Option<NodeRef>, point: PhysicalOffset) {
+    fn SetNodeAndPosition(&mut self, node: Option<HitTestNode>, point: PhysicalOffset) {
         Self::SetNodeAndPosition(self, node, point);
     }
     fn SetCacheable(&mut self, cacheable: bool) {
@@ -342,8 +342,8 @@ pub trait PaintLayerHitTest<R: LayerHitTestResult> {
         phase: HitTestPhase,
     ) -> bool;
     fn UpdateHitTestResult(&self, result: &mut R, point: PhysicalOffset);
-    fn LayoutAncestorNodes(&self) -> Box<dyn Iterator<Item = Option<NodeRef>> + '_>;
-    fn EnclosingLinkEventParentOrSelf(&self, node: &NodeRef) -> Option<NodeRef>;
+    fn LayoutAncestorNodes(&self) -> Box<dyn Iterator<Item = Option<HitTestNode>> + '_>;
+    fn EnclosingLinkEventParentOrSelf(&self, node: &HitTestNode) -> Option<dom::Element>;
     fn VisualOverflowRect(&self) -> PhysicalRect;
     fn ReversePaintOrder(
         &self,
@@ -564,7 +564,7 @@ pub fn HitTestReplacedNormalFlowInline<R: LayerHitTestResult>(
 }
 
 // Source: paint_layer.cc:1118-1124
-fn EnclosingNode<R: LayerHitTestResult>(layer: &dyn PaintLayerHitTest<R>) -> NodeRef {
+fn EnclosingNode<R: LayerHitTestResult>(layer: &dyn PaintLayerHitTest<R>) -> HitTestNode {
     for node in layer.LayoutAncestorNodes() {
         if let Some(node) = node {
             return node;

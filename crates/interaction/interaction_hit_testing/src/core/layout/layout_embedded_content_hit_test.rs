@@ -4,7 +4,7 @@ use super::{
     hit_test_location::HitTestLocation,
     hit_test_phase::HitTestPhase,
     hit_test_request::HitTestRequest,
-    hit_test_result::{HitTestResult, HitTestResultRequest, NodeRef},
+    hit_test_result::{HitTestResult, HitTestResultRequest, HitTestNode},
     native_hit_test::{
         NativeHitTestRequiredPort, NativeHitTestResult, ReplacedHitTestSource, ReplacedNodeAtPoint,
     },
@@ -60,7 +60,7 @@ pub trait EmbeddedContentHitTestSource<'r> {
         offset: PhysicalOffset,
     ) -> bool;
     fn PhysicalContentBoxRect(&self) -> PhysicalRect;
-    fn OwnerNode(&self) -> Option<NodeRef>;
+    fn OwnerNode(&self) -> Option<HitTestNode>;
 }
 pub fn NodeAtPointOverEmbeddedContentView<'r>(
     source: &dyn EmbeddedContentHitTestSource<'r>,
@@ -77,7 +77,7 @@ pub fn NodeAtPointOverEmbeddedContentView<'r>(
         && result
             .InnerNode()
             .zip(owner.as_ref())
-            .is_some_and(|(a, b)| a.DOMIdentity() == b.DOMIdentity())
+            .is_some_and(|(a, b)| *a == b.node)
     {
         result.SetIsOverEmbeddedContentView(
             source
@@ -121,7 +121,7 @@ pub fn NodeAtPoint<'r>(
             HitTestLocation::WithOffset(location, -offset - source.PhysicalContentBoxRect().offset);
         let request = HitTestRequest::new(
             result.GetHitTestRequest().GetType()
-                | HitTestRequest::<(), super::hit_test_result::Node>::kChildFrameHitTest,
+                | HitTestRequest::<(), dom::Node>::kChildFrameHitTest,
             result.GetHitTestRequest().GetStopNode(),
             None,
         );

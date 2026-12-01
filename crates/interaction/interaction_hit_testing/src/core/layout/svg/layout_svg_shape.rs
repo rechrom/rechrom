@@ -84,7 +84,7 @@ pub trait SVGShape: SVGClipShape {
     fn FilteredDecoratedBoundingBox(&self) -> foundation::gfx::RectF;
     fn HitTestStrokeBoundingBox(&self) -> foundation::gfx::RectF;
     fn StrokeGeometry(&self) -> foundation::native_path::ShapeStrokeGeometry;
-    fn Node(&self) -> Option<super::super::hit_test_result::NodeRef>;
+    fn Node(&self) -> Option<super::super::hit_test_result::HitTestNode>;
 }
 pub fn NodeAtPoint<'r>(
     shape: &dyn SVGShape,

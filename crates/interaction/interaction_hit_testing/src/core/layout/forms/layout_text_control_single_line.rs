@@ -15,13 +15,14 @@ pub fn NodeAtPoint<'r>(
     phase: HitTestPhase,
 ) -> bool {
     let stop = source.BlockNodeAtPoint(result, location, offset, phase);
-    let Some(node) = result.InnerNode() else {
+    let inner = result.InnerNode().and_then(|node| result.HitFor(*node));
+    let Some(node) = inner.as_ref() else {
         return stop;
     };
     if result
         .GetHitTestRequest()
         .GetStopNode()
-        .is_some_and(|stop| SameNode(stop.NodeForHitTest().as_ref(), result.InnerNode()))
+        .is_some_and(|stop| SameNode(stop.NodeForHitTest().as_ref(), inner.as_ref()))
     {
         return stop;
     }

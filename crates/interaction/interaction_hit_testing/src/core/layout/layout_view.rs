@@ -8,7 +8,7 @@
 use super::{
     hit_test_cache::HitTestCache,
     hit_test_location::HitTestLocation,
-    hit_test_result::{HitTestResult, NodeRef, ScrollbarRef},
+    hit_test_result::{HitTestResult, HitTestNode, ScrollbarRef},
 };
 use foundation::{gfx, PhysicalOffset, PhysicalRect, PhysicalSize};
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
@@ -67,7 +67,7 @@ pub trait LayoutViewHitTestSource<'r> {
     ) -> Result<bool, Self::Error>;
     /// Scrollbar::GetLayoutBox()->GetNode(), replacing a Document node by its
     /// actual documentElement. None is a real ownerless scrollbar, not an error.
-    fn ScrollbarNode(&self, scrollbar: &ScrollbarRef) -> Result<Option<NodeRef>, Self::Error>;
+    fn ScrollbarNode(&self, scrollbar: &ScrollbarRef) -> Result<Option<HitTestNode>, Self::Error>;
 }
 
 // Source: layout_view.cc:160-231. Rect/list semantics are retained by the
@@ -112,9 +112,10 @@ pub fn HitTestNoLifecycleUpdate<'r, S: LayoutViewHitTestSource<'r>>(
         result.SetInnerNode(None);
         result.SetURLElement(None);
         if let Some(node) = source.ScrollbarNode(&scrollbar)? {
-            result.SetURLElement(
-                crate::core::dom::node_hit_test::EnclosingLinkEventParentOrSelf(&node),
-            );
+            result.SetURLElement(crate::core::dom::node_hit_test::EnclosingLinkEventParentOrSelf(
+                &node.document,
+                node.node,
+            ));
             result.SetInnerNode(Some(node));
         }
     }

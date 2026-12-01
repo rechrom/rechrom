@@ -30,7 +30,7 @@ use super::geometry::physical_rect::PhysicalRectHitTestExt;
 use super::hit_test_location::HitTestLocation;
 use super::hit_test_phase::HitTestPhase;
 use super::hit_test_request::ListBasedHitTestBehavior;
-use super::hit_test_result::{HitTestRegion, HitTestResult, HitTestResultRequest, NodeRef};
+use super::hit_test_result::{HitTestRegion, HitTestResult, HitTestResultRequest, HitTestNode};
 
 // Source: layout_inline.cc:614-647,671-688
 // The iterator borrows the existing InlineCursor/FragmentItems owner. Its
@@ -81,7 +81,7 @@ pub trait LayoutInlineHitTestSource<'a, L: ?Sized> {
         parent: &'s dyn InlineHitTestParentCursor,
     ) -> Box<dyn Iterator<Item = Box<dyn InlineHitTestItem<'a, L> + 's>> + 's>;
     fn NewRegion(&self) -> Box<dyn InlineHitTestRegion>;
-    fn GetNode(&self) -> Option<NodeRef>;
+    fn GetNode(&self) -> Option<HitTestNode>;
 }
 
 // Source: layout_inline.h:298-301; layout_inline.cc:597-652

@@ -55,7 +55,7 @@ pub trait SVGContainer {
     ) -> bool;
     fn IsObjectBoundingBoxValid(&self) -> bool;
     fn FilteredDecoratedBoundingBox(&self) -> RectF;
-    fn Node(&self) -> Option<super::super::hit_test_result::NodeRef>;
+    fn Node(&self) -> Option<super::super::hit_test_result::HitTestNode>;
 }
 pub fn NodeAtPoint<'r>(
     container: &dyn SVGContainer,

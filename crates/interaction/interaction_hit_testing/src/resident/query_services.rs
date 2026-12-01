@@ -245,13 +245,13 @@ impl ResidentHitTestServices<()> for ResidentQueryServices<'_> {
     fn VisualOverflowRectIncludingFilters(&self, cursor: PaintFragmentCursor<'_>) -> PhysicalRect {
         NativeHitTestCursor::ForObject(self.Object(cursor)).VisualOverflowRectIncludingFilters()
     }
-    fn ResolveNode(&self, id: u64) -> Option<NodeRef> {
+    fn ResolveNode(&self, id: u64) -> Option<HitTestNode> {
         self.nodes.ResolveNode(id)
     }
-    fn ResolveNativeNode(&self, node: &Node) -> Option<NodeRef> {
+    fn ResolveNativeNode(&self, node: &Node) -> Option<HitTestNode> {
         self.nodes.ResolveNativeNode(node)
     }
-    fn DocumentElement(&self) -> Option<NodeRef> {
+    fn DocumentElement(&self) -> Option<HitTestNode> {
         self.nodes.DocumentElement()
     }
     fn ObjectBoundingBox(&self, cursor: PaintFragmentCursor<'_>) -> gfx::RectF {

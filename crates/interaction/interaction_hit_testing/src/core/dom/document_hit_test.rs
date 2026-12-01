@@ -7,7 +7,7 @@
 use crate::core::{
     layout::{
         hit_test_location::HitTestLocation,
-        hit_test_result::{HitTestResult, HitTestResultRequest, NodeRef},
+        hit_test_result::{HitTestResult, HitTestResultRequest},
     },
     page::event_with_hit_test_results::MouseEventWithHitTestResults,
 };
@@ -25,7 +25,7 @@ pub trait DocumentMouseHitTest<'a, L: ?Sized> {
         &self,
         active: bool,
         update_active_chain: bool,
-        node: Option<NodeRef>,
+        node: Option<dom::Node>,
     );
 }
 
@@ -50,7 +50,7 @@ pub fn PerformMouseEventHitTest<'a, L: ?Sized>(
         document.UpdateHoverActiveState(
             request.Active(),
             !request.Move(),
-            result.InnerPossiblyPseudoElement().cloned(),
+            result.InnerPossiblyPseudoElement(),
         );
     }
     MouseEventWithHitTestResults::new(event, &location, &result)
@@ -79,7 +79,7 @@ mod tests {
         fn HitTest(&self, _: &HitTestLocation, _: &mut HitTestResult<'static, ()>) {
             self.queries.set(self.queries.get() + 1);
         }
-        fn UpdateHoverActiveState(&self, _: bool, _: bool, _: Option<NodeRef>) {
+        fn UpdateHoverActiveState(&self, _: bool, _: bool, _: Option<dom::Node>) {
             self.hover_updates.set(self.hover_updates.get() + 1);
         }
     }

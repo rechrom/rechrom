@@ -13,7 +13,7 @@ use foundation::Persistent;
 use super::child_frame_query::PreparedLocalChildFrameQueries;
 use super::editing_positions::ResidentEditingPositionQueries;
 use crate::core::dom::node::{
-    HitTestDiagnostics, InteractionDocument, Node, NodeContext, NodeRef,
+    HitTestDiagnostics, InteractionDocument, Node, NodeContext, HitTestNode,
     ResidentCursorCapability,
 };
 use crate::core::layout::layout_embedded_content_hit_test::ChildFrameView;
@@ -63,7 +63,7 @@ impl<'a> ResidentDOMNodes<'a> {
         let native = object.GetNode();
         (!native.is_null()).then(|| Persistent::from_ptr(native))
     }
-    pub fn NodeForId(&self, id: u64) -> Option<NodeRef> {
+    pub fn NodeForId(&self, id: u64) -> Option<HitTestNode> {
         Node::ForId(
             &self.document,
             id,
@@ -72,7 +72,7 @@ impl<'a> ResidentDOMNodes<'a> {
         )
         .map(Rc::new)
     }
-    pub fn NodeForNative(&self, native: &NativeNode) -> Option<NodeRef> {
+    pub fn NodeForNative(&self, native: &NativeNode) -> Option<HitTestNode> {
         Node::ForNative(&self.document, native, self.context.clone()).map(Rc::new)
     }
 
@@ -101,14 +101,14 @@ impl<'a> ResidentDOMNodes<'a> {
             .ForFrame(frame_identity)
             .map(ChildFrameView::Local)
     }
-    pub fn ResolveNode(&self, id: u64) -> Option<NodeRef> {
+    pub fn ResolveNode(&self, id: u64) -> Option<HitTestNode> {
         self.NodeForId(id)
     }
-    pub fn ResolveNativeNode(&self, node: &NativeNode) -> Option<NodeRef> {
+    pub fn ResolveNativeNode(&self, node: &NativeNode) -> Option<HitTestNode> {
         self.NodeForNative(node)
     }
     /// Document::documentElement.
-    pub fn DocumentElement(&self) -> Option<NodeRef> {
+    pub fn DocumentElement(&self) -> Option<HitTestNode> {
         let id = {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
