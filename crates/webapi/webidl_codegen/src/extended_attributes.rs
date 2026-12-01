@@ -121,6 +121,13 @@ pub const KNOWN: &[(&str, &[Position], Use)] = &[
     ("FlexibleArrayBufferView", &[P::Type], Use::Metadata),
     ("BufferSourceTypeNoSizeLimit", &[P::Type], Use::Metadata),
     ("PassAsSpan", &[P::Type], Use::Metadata),
+    // Rechrom adaptation (named in the copied .idl file's header): the
+    // union's interface members that another area binds (ElementInternals'
+    // ControlValue: File, FormData) are told apart by their runtime brand
+    // (`hasInterface`, the host's ImplementsDOMInterface) and cross as the
+    // objects themselves, as Blink's union NativeValueTraits check every
+    // member's wrapper type info.
+    ("CrossAreaUnion", &[P::Type], Use::Applied),
     ("StringContext", &[P::Type], Use::Metadata),
     ("DefaultValue", &[P::Argument], Use::Metadata),
     ("IsCodeLike", &[P::Interface], Use::Metadata),

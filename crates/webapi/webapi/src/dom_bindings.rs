@@ -173,6 +173,9 @@ pub struct DOMJavaScriptBindings {
     token_lists: RefCell<HashMap<(HostObjectId, &'static str), Rc<webapi_dom::dom_token_list::DOMTokenListNative>>>,
     /// Each control's ValidityState (`webapi_html::validity_state`).
     validity_states: webapi_html::validity_state::ValidityStates,
+    // Each custom element's ElementInternals and CustomStateSet
+    // (`element_internals`).
+    element_internals: webapi_html::element_internals::ElementInternalsObjects,
     /// Each Document's DOMImplementation ([SameObject] implementation).
     dom_implementations: RefCell<HashMap<HostObjectId, Rc<dyn std::any::Any>>>,
     /// The document's DOMSelection ([SameObject] getSelection).
@@ -462,6 +465,7 @@ impl DOMJavaScriptBindings {
             native_record_classes,
             token_lists: Default::default(),
             validity_states: Default::default(),
+            element_internals: Default::default(),
             dom_implementations: Default::default(),
             selection_object: Rc::new(dom_objects::SelectionOwner),
             _mutation_observer_host: mutation_observer_host,
@@ -1259,11 +1263,15 @@ impl DOMJavaScriptBindings {
                 return Self::type_error(&format!("Form validation service required: {error:?}"));
             }
         }
-        if member == "__validityState" {
-            return self.ValidityStateFor(receiver);
+        // HTMLElement.attachInternals and the generated ElementInternals /
+        // CustomStateSet operations (`element_internals`).
+        if member == "attachInternals" {
+            return self.AttachInternals(receiver);
         }
-        if member.starts_with("__internals") {
-            return self.CallElementInternals(receiver, member, arguments);
+        if let Some(result) =
+            self.DispatchElementInternalsMember(receiver, IDLOperation::Call, member, arguments)
+        {
+            return result;
         }
         // Constraint validation (Blink core/html/forms; `webapi_html`).
         if webapi_html::form_validation::IsFormValidationMember(member) {
@@ -2354,6 +2362,24 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             return Some(self.PrepareSyntheticDispatch(id, arguments));
         }
         }
+        // ElementInternals.checkValidity / reportValidity validate the
+        // form-associated target element (element_internals.cc) through
+        // the same FormValidationHandler continuation as a listed element.
+        let internals_target = if call.operation == HostOperation::kCall
+            && matches!(member, "checkValidity" | "reportValidity")
+        {
+            self.InternalsTarget(id)
+        } else {
+            None
+        };
+        if let Some(target) = internals_target {
+            if let Err(error) =
+                webapi_html::element_internals::RequireFormAssociated(&self.document, target)
+            {
+                return Some(Box::new(move |_| webapi_dom::dom_exception::ThrowDOMException(&error)));
+            }
+        }
+        let id = internals_target.unwrap_or(id);
         // Preserve call routing: collections/bound events/invalid objects must
         // go through Invoke; source Node(receiver) precedes focus/blur.
         // cpp: webapi/dom_bindings.cc:773-774

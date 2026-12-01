@@ -43,6 +43,12 @@
     [CEReactions, Reflect] attribute boolean inert;
     [CEReactions, Reflect] attribute DOMString accessKey;
 
+    // webidl_codegen adaptation: the AttachInternalsOptions argument is
+    // dropped (its members are behind runtime features Chromium does not
+    // ship). The original line:
+    //   [RaisesException] ElementInternals attachInternals(optional AttachInternalsOptions options);
+    [RaisesException] ElementInternals attachInternals();
+
     // CSSOM View Module
     // https://drafts.csswg.org/cssom-view/#extensions-to-the-htmlelement-interface
     [ImplementedAs=offsetTopForBinding] readonly attribute long offsetTop;

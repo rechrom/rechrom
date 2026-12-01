@@ -1019,6 +1019,12 @@ impl Emitter<'_> {
                         IdlType::Named(n) if matches!(self.model.Lookup(n), Kind::Interface(_)) => {
                             interfaces.push(format!("hasInterface({value}, {})", Quote(n)));
                         }
+                        IdlType::Named(n)
+                            if Has(&ext, "CrossAreaUnion")
+                                && matches!(self.model.Lookup(n), Kind::External) =>
+                        {
+                            interfaces.push(format!("hasInterface({value}, {})", Quote(n)));
+                        }
                         IdlType::Buffer(name) if *name != "Error" => {
                             buffers.push(format!("idlIsBufferSource({value}, {})", Quote(name)));
                         }

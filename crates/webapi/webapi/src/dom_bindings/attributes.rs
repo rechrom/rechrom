@@ -78,6 +78,14 @@ impl DOMJavaScriptBindings {
         if let Some(result) = self.HTMLHostAttribute(receiver, interface, member) {
             return result;
         }
+        // The generated ElementInternals / CustomStateSet
+        // (`element_internals`).
+        if matches!(interface.as_str(), "ElementInternals" | "CustomStateSet") {
+            let member = member.clone();
+            return self
+                .DispatchElementInternalsMember(receiver, IDLOperation::Get, &member, &[])
+                .unwrap_or_else(|| Self::type_error("Illegal invocation"));
+        }
         // The generated ValidityState's flags (`validity_states`).
         if interface == "ValidityState" {
             let member = member.clone();
@@ -131,6 +139,9 @@ impl DOMJavaScriptBindings {
         }
         if interface == "ValidityState" {
             return self.IsValidityState(receiver);
+        }
+        if let Some(implements) = self.ElementInternalsImplements(receiver, interface) {
+            return implements;
         }
         // NodeList / HTMLCollection / HTMLOptionsCollection (generated, host
         // members): a live collection of the facade's table.

@@ -1,0 +1,26 @@
+// Copyright 2021 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/
+// core/html/custom/custom_state_set.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen adaptation: the generator has no setlike declarations, so
+// `setlike<DOMString>` is spelled out as the members Web IDL 3.7.12 gives a
+// setlike (size, has, delete, clear) plus a value iterable for keys /
+// values / entries / forEach / @@iterator (a value iterable's entries and
+// keys yield indices where a setlike's yield the values). The original
+// line:
+//   setlike<DOMString>;
+
+// https://wicg.github.io/custom-state-pseudo-class/#customstateset
+[
+  Exposed=Window
+]
+interface CustomStateSet {
+  iterable<DOMString>;
+  readonly attribute unsigned long size;
+  boolean has(DOMString key);
+  [RaisesException] void add(DOMString key);
+  boolean delete(DOMString key);
+  void clear();
+};

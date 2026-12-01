@@ -9,6 +9,12 @@
 /// receive the areas' generated interface installation
 /// (`ComposeDOMBootstrap`).
 pub const DOM_WEBIDL_SOURCE: &str = include_str!("dom_webidl.js");
+/// The Web IDL runtime the generated bindings call (receiver brand checks,
+/// member installers, ECMAScript-to-IDL conversions), spliced at the DOM
+/// bootstrap's `IDL_RUNTIME_MARKER` (`ComposeDOMBootstrap`).
+pub const IDL_RUNTIME_SOURCE: &str = include_str!("idl_runtime.js");
+/// Where the Web IDL runtime goes: at the top of the DOM bootstrap's scope.
+pub const IDL_RUNTIME_MARKER: &str = "/*@idl-runtime@*/";
 // cpp: webapi/window_webidl.inc:1-616
 pub const WINDOW_WEBIDL_SOURCE: &str = include_str!("window_webidl.js");
 // cpp: webapi/animation_webidl.inc:1-119
@@ -27,9 +33,13 @@ pub fn GeneratedMarker(area: &str) -> String {
 /// spliced in at that area's marker. `generated` is (area, source).
 pub fn ComposeDOMBootstrap(generated: &[(&str, &str)]) -> String {
     let mut source = String::with_capacity(
-        DOM_WEBIDL_SOURCE.len() + generated.iter().map(|(_, g)| g.len() + 1).sum::<usize>(),
+        DOM_WEBIDL_SOURCE.len() + IDL_RUNTIME_SOURCE.len() + generated.iter().map(|(_, g)| g.len() + 1).sum::<usize>(),
     );
     source.push_str(DOM_WEBIDL_SOURCE);
+    let at = source
+        .find(IDL_RUNTIME_MARKER)
+        .unwrap_or_else(|| panic!("dom_webidl.js carries the {IDL_RUNTIME_MARKER} marker"));
+    source.replace_range(at..at + IDL_RUNTIME_MARKER.len(), IDL_RUNTIME_SOURCE);
     for (area, part) in generated {
         let marker = GeneratedMarker(area);
         let at = source

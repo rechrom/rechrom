@@ -99,7 +99,7 @@ fn main() {
             ],
             host: &[
                 "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "focus", "blur",
-                "style",
+                "style", "attachInternals",
             ],
         },
         Binding {
@@ -485,6 +485,23 @@ fn main() {
         Binding {
             interface: "HTMLUListElement",
             native: &["compact", "type"],
+            host: &[],
+        },
+        // Group 7b: ElementInternals and CustomStateSet (`element_internals`,
+        // wrappers of the Window's store). The host members are the
+        // facade's (the target's ValidityState, labels, constraint
+        // validation, shadow root and the [SameObject] CustomStateSet).
+        Binding {
+            interface: "ElementInternals",
+            native: &["setFormValue", "form", "setValidity"],
+            host: &[
+                "willValidate", "validity", "validationMessage", "checkValidity",
+                "reportValidity", "labels", "states", "shadowRoot",
+            ],
+        },
+        Binding {
+            interface: "CustomStateSet",
+            native: &["iterable", "size", "has", "add", "delete", "clear"],
             host: &[],
         },
         // Wave B2, routed (`close_watcher::CloseWatcherBinding` over the
