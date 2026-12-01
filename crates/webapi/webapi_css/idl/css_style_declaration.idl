@@ -38,13 +38,15 @@
     // The camel-cased and dashed attribute getters have custom bindings.
     // https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-camel-cased-attribute
     // https://drafts.csswg.org/cssom/#dom-cssstyledeclaration-dashed-attribute
-    // Rechrom: the unnamed named-property getter, setter and deleter below are
-    // kept out of the generator (it has no unnamed special operations); they
-    // stay the V8CSSStyleDeclaration interceptor
-    // (webapi_css::css_style_declaration::ResolveNamedPropertyCall).
-    // [Affects=Nothing] getter DOMString (DOMString name);
+    // Rechrom: the unnamed named-property getter and setter install no
+    // member (`RechromUnnamed`); their registered special operations select
+    // the named property interceptor (`webapi_bindings::named_properties`),
+    // answered by webapi_css::css_style_declaration::
+    // ResolveNamedPropertyCall. The deleter stays commented out: the CSS
+    // area answers no named deletion yet.
+    [Affects=Nothing] getter DOMString (DOMString name);
     // The type of `propertyValue` is `any` in order not to perform any type
     // conversion which may have side effect (c.f. https://crbug.com/1310062 ).
-    // [CEReactions, CallWith=ScriptState] setter void (DOMString property, any propertyValue);
+    [CEReactions, CallWith=ScriptState] setter void (DOMString property, any propertyValue);
     // deleter void (DOMString property);
 };

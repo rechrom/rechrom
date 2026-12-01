@@ -765,20 +765,42 @@ fn InterfaceMembers(members: &[InterfaceMember<'_>], file: &str, owner: &str) ->
                 }));
             }
             InterfaceMember::Operation(o) => {
-                // Rechrom adaptation: an unnamed indexed getter whose
-                // [ImplementedAs] names its implementation (Blink's
-                // DataTransferItemList `[ImplementedAs=item] getter
-                // DataTransferItem (unsigned long index)`) is bound under
-                // that name for the host's indexed property reads and
-                // installs no member (`RechromUnnamed`).
+                // Rechrom adaptation: an unnamed special operation is bound
+                // under the name of its implementation and installs no
+                // member (`RechromUnnamed`); the host's indexed and named
+                // property interceptors call it. The name is its
+                // [ImplementedAs] (Blink's DataTransferItemList
+                // `[ImplementedAs=item] getter DataTransferItem (unsigned
+                // long index)`), else the C++ method Blink's bindings call
+                // for an unnamed special (bind_gen's AnonymousIndexedGetter /
+                // AnonymousIndexedSetter / AnonymousNamedGetter /
+                // AnonymousNamedSetter / AnonymousNamedDeleter, the
+                // implementations of css_style_declaration.h and
+                // dataset_dom_string_map.h).
                 let unnamed_name = if o.identifier.is_none()
-                    && matches!(o.special, Some(WSpecial::Getter(_)))
+                    && matches!(
+                        o.special,
+                        Some(WSpecial::Getter(_) | WSpecial::Setter(_) | WSpecial::Deleter(_))
+                    )
                 {
                     let probe =
-                        Ext(&o.attributes, Position::Member, file, &format!("{owner}.<getter>"));
+                        Ext(&o.attributes, Position::Member, file, &format!("{owner}.<special>"));
                     match Find(&probe, "ImplementedAs").map(|a| &a.value) {
                         Some(ExtValue::Ident(name)) => Some(name.clone()),
-                        _ => None,
+                        _ => {
+                            let arguments =
+                                Arguments(&o.args.body.list, file, &format!("{owner}.<special>"));
+                            let indexed = arguments.first().is_some_and(|argument| {
+                                matches!(argument.ty.ty, IdlType::Integer("unsigned long"))
+                            });
+                            let kind = if indexed { "Indexed" } else { "Named" };
+                            let operation = match o.special {
+                                Some(WSpecial::Getter(_)) => "Getter",
+                                Some(WSpecial::Setter(_)) => "Setter",
+                                _ => "Deleter",
+                            };
+                            Some(format!("Anonymous{kind}{operation}"))
+                        }
                     }
                 } else {
                     None

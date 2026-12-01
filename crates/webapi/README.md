@@ -1805,6 +1805,65 @@ is deleted; written without a local build, verified at merge.
   stays a proxy) and the raw fixed globals (`GlobalNames`), which the
   runtime installs before any bootstrap.
 
+### Group 12a: the DOM router out of `dom_bindings.rs`
+
+Behaviour-neutral by intent (written without a local build, verified at
+merge). `dom_bindings.rs` went from 3,977 lines to 406: the module list,
+the `DOMJavaScriptBindings` type and its `JavaScriptHostBindings` impl,
+whose `PrepareInvocation` / `Invoke` / `InvokeWithRuntime` /
+`UsesOrdinaryProperties` delegate to the router and whose `PrototypeFor`
+reads the wrapper's interface from its owning table. The `dom_bindings/`
+tree went from about 7,730 to 7,440 lines.
+
+- Generated installation: the realm runtime defines `__idlInstall` /
+  `__idlRegister` (native realm functions calling the global host's new
+  `JavaScriptHostBindings::InstallInterfacePrototype` /
+  `RegisterBindingFunction`; Blink's V8PerContextData keeps the same
+  per-context objects). `idl_runtime.js`'s `install` / `wrap` use them;
+  `__domInstall` / `__domWrap`, their router arms and global names are
+  gone. The Window (and script_loading's test host) forward the two
+  methods to the DOM bindings. `__domInvoke` stays the generated members'
+  one host-call entry.
+- Named property interceptors from IDL specials:
+  `webapi_bindings::named_properties::NamedPropertiesBinding` builds a
+  wrapper's handler from its interface's registry entry (setter / deleter
+  callbacks when the IDL declares the named setter / deleter special);
+  every callback crosses as `__idlNamedGetter` / `Setter` / `Query` /
+  `Deleter` / `Enumerator` and is answered by the holder's area through
+  the typed `NamedPropertyCallback` (DOMStringMap: webapi_dom, Storage:
+  webapi_window, CSSStyleDeclaration: webapi_css). webidl_codegen now
+  registers unnamed specials (under their [ImplementedAs] or Blink's
+  `Anonymous{Indexed,Named}{Getter,Setter,Deleter}` names, installing no
+  member), so dom_string_map.idl and css_style_declaration.idl carry their
+  specials (the CSS deleter stays commented out).
+- The Range constructor, cloneRange and createContextualFragment are the
+  DOM area's (`DOMArea::ConstructDOMObject` /
+  `DOMArea::DispatchGeneratedRange`).
+- Wrapper interface names are the areas' tables
+  (`webapi_dom::bindings::WrapperInterfaceName` over
+  `webapi_html::bindings::InterfaceName`, html_tag_names.json5); the
+  collection iterator step is `webapi_dom::collections::CollectionIterator::Next`.
+- The rest moved unchanged into focused modules: `host_router.rs` (the
+  router still to replace), `embedder.rs` (construction, door binding,
+  Window store hand-offs), `generated.rs` (registry, area selection,
+  RunGenerated, generated constructors), `collection_table.rs`,
+  `dom_exception_records.rs`, `prototypes.rs`; the declaration interceptor
+  joined `css_wrappers.rs`, EmitOwnedMutation `mutation_scope.rs`; the
+  unit tests (all real-behaviour script tests over the bindings) are
+  `dom_bindings/tests.rs`.
+- Still hand-written in `host_router.rs` (1,550 lines), each waiting for a
+  generated replacement: `get` / `set` / `call` (pre-bootstrap raw
+  protocol, records and iterators, event handler attributes of
+  pre-bootstrap receivers, the legacy node getters and setters that no
+  generated member serves yet, the Range / geometry / token list / DOM
+  object fallbacks), `NativeAttributeGetter`'s fallback to `get`
+  (`attributes.rs`), the collection `@@iterator` / `next` result records
+  (the host's exotic collection wrappers answer the iterator symbol before
+  the prototype's %Array.prototype%.values), and `PrepareHostInvocation`'s
+  continuation arms (Window store members, fetch / navigation / Trusted
+  Types members, DataTransfer, custom elements, frames, focus / click /
+  validation / submit doors, the scoped mutation).
+
 ## Phase B plan (behaviour -> Blink, per area)
 
 Phase R changed no behaviour. Phase B changes behaviour one area at a time

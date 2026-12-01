@@ -19,6 +19,7 @@ use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use dom::Document;
 use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostResult, HostValue};
 use webapi_bindings::host_result::{type_error, unhandled, value};
+use webapi_bindings::named_properties::{NAMED_QUERY, NAMED_SETTER};
 use webapi_bindings::idl::{DOMString, IDLResult};
 
 use crate::bindings::CSSBindingServices;
@@ -177,7 +178,7 @@ pub fn ResolveNamedPropertyCall<'a>(
     };
     if member == "__cssStyleLength" || item_index.is_some() {
         // No indexed setter: an index assignment is ignored.
-        if member == "__cssStyleNamedSet" {
+        if member == NAMED_SETTER {
             return NamedPropertyCall::Done(HostResult::default());
         }
         // CSSPropertyValueSet::PropertyCount/PropertyAt over the
@@ -193,7 +194,7 @@ pub fn ResolveNamedPropertyCall<'a>(
             .map(|declaration| declaration.property);
         return NamedPropertyCall::Done(match (member, property) {
             ("__cssStyleItem", property) => value(HostValue::String(property.unwrap_or_default())),
-            ("__cssStyleNamedQuery", property) => value(HostValue::Boolean(property.is_some())),
+            (NAMED_QUERY, property) => value(HostValue::Boolean(property.is_some())),
             (_, Some(property)) => value(HostValue::String(property)),
             (_, None) => unhandled(),
         });
@@ -202,11 +203,11 @@ pub fn ResolveNamedPropertyCall<'a>(
         return NamedPropertyCall::Done(unhandled());
     };
     match member {
-        "__cssStyleNamedQuery" => NamedPropertyCall::Done(value(HostValue::Boolean(true))),
+        NAMED_QUERY => NamedPropertyCall::Done(value(HostValue::Boolean(true))),
         // AnonymousNamedSetter -> SetPropertyInternal(property id, value,
         // important = false): the resolved id goes straight to the
         // declaration's parser, without a second name lookup.
-        "__cssStyleNamedSet" => {
+        NAMED_SETTER => {
             let Some(HostValue::String(value)) = arguments.get(1) else {
                 return NamedPropertyCall::Done(type_error("style value is required"));
             };

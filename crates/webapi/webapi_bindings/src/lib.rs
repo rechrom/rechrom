@@ -16,6 +16,7 @@ pub mod dom_exception;
 pub mod host_result;
 pub mod idl;
 pub mod idl_conversion;
+pub mod named_properties;
 pub mod native_reference;
 pub mod typed_array;
 pub mod url_record;

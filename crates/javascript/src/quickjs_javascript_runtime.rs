@@ -1628,6 +1628,26 @@ fn create_realm(
             ),
         );
     }
+    // The generated bootstrap's installation entry points: native realm
+    // functions over the global host's InstallInterfacePrototype /
+    // RegisterBindingFunction (`BindingRegistration`).
+    for (name, function) in [("__idlInstall", false), ("__idlRegister", true)] {
+        let registration = context.new_host_function(
+            Rc::new(BindingRegistration {
+                host: Rc::downgrade(&host),
+                function,
+            }),
+            Vec::new(),
+            name,
+            2,
+        );
+        let key = PropKey::from_string(&context.intern(name));
+        context.define_own(
+            &global,
+            key,
+            Property::data(Value::Object(registration), PropFlags::C_W_E),
+        );
+    }
     if let Some(start) = bindings_started {
         eprintln!(
             "javascript-realm-profile phase=host-bindings ms={:.3}",
@@ -2438,6 +2458,59 @@ impl HostCallable for NativeNumberOperation {
         _: &Value,
     ) -> JsResult<Value> {
         Ok(Value::number((self.callback)()))
+    }
+}
+/// `__idlInstall(name, prototype)` / `__idlRegister(name, function)`: the
+/// generated bootstrap registers its interface prototypes and its
+/// realm-original functions with the realm's global host
+/// (JavaScriptHostBindings::InstallInterfacePrototype /
+/// RegisterBindingFunction), as Blink's V8PerContextData keeps each
+/// interface's per-context objects (v8_per_context_data.cc:96-140). A plain
+/// native call on the host: no host call dispatch, argument policy,
+/// namespace or host-graph synchronization; the host only stores the value.
+struct BindingRegistration {
+    host: std::rc::Weak<RefCell<dyn JavaScriptHostBindings>>,
+    /// `__idlRegister` (a function) rather than `__idlInstall` (an object).
+    function: bool,
+}
+impl HostCallable for BindingRegistration {
+    fn call(
+        &self,
+        context: &mut Context,
+        _: &Value,
+        arguments: &[Value],
+        _: &[Value],
+        _: &Value,
+    ) -> JsResult<Value> {
+        let name = match arguments.first() {
+            Some(Value::Str(name)) => name.to_string_lossy(),
+            _ => return Err(context.type_error("binding registration requires a name")),
+        };
+        let value = arguments.get(1).cloned().unwrap_or(Value::Undefined);
+        let callable = context.is_callable(&value);
+        let Some(host) = self.host.upgrade() else {
+            return Err(context.type_error("binding registration context was destroyed"));
+        };
+        let Ok(mut host) = host.try_borrow_mut() else {
+            return Err(context.type_error("binding registration reentered its host"));
+        };
+        match (&value, self.function) {
+            (Value::Object(object), true) if callable => {
+                host.RegisterBindingFunction(&name, JavaScriptFunction::new(object.clone()));
+            }
+            (Value::Object(_), false) => {
+                host.InstallInterfacePrototype(&name, JavaScriptValue::new_traced(value.clone()));
+            }
+            (_, true) => {
+                drop(host);
+                return Err(context.type_error("method registration requires name and function"));
+            }
+            (_, false) => {
+                drop(host);
+                return Err(context.type_error("prototype registration requires name and object"));
+            }
+        }
+        Ok(Value::Undefined)
     }
 }
 struct NativeFunction {

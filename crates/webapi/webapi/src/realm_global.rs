@@ -452,4 +452,11 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         }
         self.dom.borrow_mut().PrototypeFor(id)
     }
+    // The generated bootstrap's registrations belong to the DOM bindings.
+    fn InstallInterfacePrototype(&mut self, name: &str, prototype: JavaScriptValue) {
+        self.dom.borrow_mut().InstallInterfacePrototype(name, prototype);
+    }
+    fn RegisterBindingFunction(&mut self, name: &str, function: JavaScriptFunction) {
+        self.dom.borrow_mut().RegisterBindingFunction(name, function);
+    }
 }

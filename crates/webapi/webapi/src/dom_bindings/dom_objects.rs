@@ -121,10 +121,6 @@ impl DOMJavaScriptBindings {
         self.DOMArea().AttrNodeMember(receiver, operation, member, arguments)
     }
 
-    pub(super) fn CreateContextualFragment(&self, receiver: HostObjectId, arguments: &[HostValue]) -> Option<HostResult> {
-        self.DOMArea().CreateContextualFragment(receiver, arguments)
-    }
-
     pub(super) fn IsDocumentNode(&self, receiver: HostObjectId) -> bool {
         self.DOMArea().IsDocumentNode(receiver)
     }

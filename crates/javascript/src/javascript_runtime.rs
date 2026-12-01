@@ -734,6 +734,21 @@ pub trait JavaScriptHostBindings {
             ..Default::default()
         }
     }
+    /// The generated bootstrap's interface installation: `name`'s
+    /// per-context interface prototype object, which `PrototypeFor` answers
+    /// for that interface's wrappers (Blink V8PerContextData::
+    /// ConstructorForType / PrototypeForType keep the same per-context
+    /// object, third_party/blink/renderer/platform/bindings/
+    /// v8_per_context_data.cc:96-140 at 6c1d401f). The runtime's realm
+    /// function `__idlInstall(name, prototype)` calls it on the realm's
+    /// global host, natively (no host call or argument policy).
+    fn InstallInterfacePrototype(&mut self, _name: &str, _prototype: JavaScriptValue) {}
+    /// A realm-original function the generated bootstrap hands its host
+    /// (the captured EventTarget operations, intrinsic JSON, the event
+    /// handler invoker), which the host calls where Blink calls the same
+    /// C++ methods directly. The runtime's realm function
+    /// `__idlRegister(name, function)` calls it on the realm's global host.
+    fn RegisterBindingFunction(&mut self, _name: &str, _function: JavaScriptFunction) {}
 }
 
 /// A location captured from the active VM stack. Lines are one-based and

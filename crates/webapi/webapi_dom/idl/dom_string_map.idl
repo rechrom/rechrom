@@ -28,16 +28,17 @@
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/dom/dom_string_map.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // webidl_codegen binding: the interface object and prototype. The unnamed
-// getter / setter / deleter are commented out (the generator binds no
-// unnamed specials); a dataset's named properties are the facade's
-// named-property interceptor over webapi_dom::dataset (the runtime's
+// getter / setter / deleter install no member (`RechromUnnamed`); their
+// registered special operations select the named property interceptor
+// (`webapi_bindings::named_properties`), answered by
+// webapi_dom::platform_objects over webapi_dom::dataset (the runtime's
 // non-masking named properties stand in for [LegacyOverrideBuiltIns]).
 
 [
     LegacyOverrideBuiltIns,
     Exposed=Window
 ] interface DOMStringMap {
-    // [ImplementedAs=item] getter DOMString (DOMString name);
-    // [CEReactions, RaisesException] setter void (DOMString name, DOMString value);
-    // [CEReactions] deleter void (DOMString name);
+    [ImplementedAs=item] getter DOMString (DOMString name);
+    [CEReactions, RaisesException] setter void (DOMString name, DOMString value);
+    [CEReactions] deleter void (DOMString name);
 };

@@ -51,7 +51,7 @@ use interaction::dispatch::bindings::script_invocation::{ScriptInvocation, Scrip
 use interaction::dispatch::core::dom::events::event::{EventClock, EventRef, EventTargetRef};
 use interaction::dispatch::core::dom::events::event_target::{EventTarget, ScopedEventListenerInvoker};
 use javascript::javascript_runtime::{
-    HostCall, HostContinuation, HostNamedPropertiesBinding, HostNamedSetterConversion,
+    HostCall, HostContinuation, HostNamedSetterConversion,
     HostObjectTraceChange as C, HostResult,
     HostValue, JavaScriptExceptionKind, JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull,
     JavaScriptValue,
@@ -61,6 +61,7 @@ use std::cell::{OnceCell, RefCell};
 use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 use webapi_bindings::idl::IDLOperation;
+use webapi_bindings::named_properties::NamedPropertyCallback;
 use webapi_bindings::wrapper_store::{GeneratedCall, NativeObjectStore};
 
 /// [ActiveScriptWrappable] root reason of a registered PerformanceObserver
@@ -69,16 +70,6 @@ use webapi_bindings::wrapper_store::{GeneratedCall, NativeObjectStore};
 const PENDING_ACTIVITY_ROOT: u64 = 13;
 /// The host graph root reason of a Window-owned wrapper (the History's).
 pub const WINDOW_OWNED_ROOT: u64 = 9;
-
-/// The named-property callbacks of a Storage wrapper (getter, setter,
-/// query, deleter, enumerator).
-pub const STORAGE_NAMED_MEMBERS: [&str; 5] = [
-    "__storageNamedGet",
-    "__storageNamedSet",
-    "__storageNamedQuery",
-    "__storageNamedDelete",
-    "__storageNamedKeys",
-];
 
 /// Posts one task on the Window's task source (TaskType::
 /// kPerformanceTimeline).
@@ -553,24 +544,21 @@ pub trait WindowMembers: WindowAreaStore + Sized {
                 ..Default::default()
             };
         }
-        let binding = HostNamedPropertiesBinding {
-            wrapper: true,
-            holder: self.NativeValue(id),
-            prototype: prototype
+        // storage.idl's named getter / setter / deleter (getItem / setItem /
+        // removeItem, the generated registry entry) and the supported
+        // property names (StorageArea::NamedPropertyDeleter /
+        // NamedPropertyEnumerator, storage_area.cc:139-148, 167-183);
+        // V8Storage::NamedPropertySetterCallback converts the value with
+        // NativeValueTraits<IDLString>.
+        let binding = webapi_bindings::named_properties::NamedPropertiesBinding(
+            &crate::idl::Storage_INTERFACE,
+            self.NativeValue(id),
+            prototype
                 .map(HostValue::JavaScriptValue)
                 .unwrap_or(HostValue::Null(JavaScriptNull)),
-            getter: STORAGE_NAMED_MEMBERS[0].into(),
-            setter: STORAGE_NAMED_MEMBERS[1].into(),
-            query: STORAGE_NAMED_MEMBERS[2].into(),
-            // V8Storage::NamedPropertySetterCallback converts the value
-            // with NativeValueTraits<IDLString>.
-            setter_conversion: HostNamedSetterConversion::DOMString,
-            // storage.idl: `deleter void (DOMString name)` and the
-            // supported property names (StorageArea::NamedPropertyDeleter /
-            // NamedPropertyEnumerator, storage_area.cc:139-148, 167-183).
-            deleter: STORAGE_NAMED_MEMBERS[3].into(),
-            enumerator: STORAGE_NAMED_MEMBERS[4].into(),
-        };
+            HostNamedSetterConversion::DOMString,
+            true,
+        );
         let result = runtime.CreateNamedPropertiesObject(&binding);
         if result.thrown.is_none() && result.exception.is_none() {
             state.storage_wrappers.borrow_mut().insert(id);
@@ -599,13 +587,13 @@ pub trait WindowMembers: WindowAreaStore + Sized {
     /// stored key returns its value (other names fall through to the
     /// ordinary lookup), a write stores the converted value, the query
     /// answers NamedPropertyQuery.
-    fn StorageNamedProperty(&self, receiver: u64, member: &str, args: &[HostValue]) -> HostResult {
+    fn StorageNamedProperty(&self, receiver: u64, callback: NamedPropertyCallback, args: &[HostValue]) -> HostResult {
         let Some(area) = self.StorageOf(receiver) else {
             return IllegalInvocation();
         };
         // StorageArea::NamedPropertyEnumerator: the stored keys, in key
         // order (storage_area.cc:167-183).
-        if member == "__storageNamedKeys" {
+        if callback == NamedPropertyCallback::Enumerator {
             return HostResult {
                 value: HostValue::Array(
                     area.Keys()
@@ -629,21 +617,21 @@ pub trait WindowMembers: WindowAreaStore + Sized {
                 ..Default::default()
             };
         };
-        match member {
-            "__storageNamedQuery" => HostResult {
+        match callback {
+            NamedPropertyCallback::Query => HostResult {
                 value: HostValue::Boolean(area.NamedPropertyQuery(&name)),
                 ..Default::default()
             },
             // StorageArea::NamedPropertyDeleter -> removeItem
             // (storage_area.cc:139-148).
-            "__storageNamedDelete" => {
+            NamedPropertyCallback::Deleter => {
                 area.RemoveItem(&name);
                 HostResult {
                     value: HostValue::Boolean(true),
                     ..Default::default()
                 }
             }
-            "__storageNamedSet" => {
+            NamedPropertyCallback::Setter => {
                 let Some(value) = units(args.get(1)) else {
                     return HostResult::Failure(
                         JavaScriptExceptionKind::kTypeError,

@@ -621,6 +621,28 @@ impl javascript::javascript_runtime::JavaScriptHostBindings for DynamicScriptHos
     ) -> javascript::javascript_runtime::HostResult {
         self.window.borrow_mut().PrototypeFor(id)
     }
+    fn InstallInterfacePrototype(
+        &mut self,
+        name: &str,
+        prototype: javascript::javascript_runtime::JavaScriptValue,
+    ) {
+        javascript::javascript_runtime::JavaScriptHostBindings::InstallInterfacePrototype(
+            &mut *self.window.borrow_mut(),
+            name,
+            prototype,
+        );
+    }
+    fn RegisterBindingFunction(
+        &mut self,
+        name: &str,
+        function: javascript::javascript_runtime::JavaScriptFunction,
+    ) {
+        javascript::javascript_runtime::JavaScriptHostBindings::RegisterBindingFunction(
+            &mut *self.window.borrow_mut(),
+            name,
+            function,
+        );
+    }
 }
 #[cfg(test)]
 mod tests;

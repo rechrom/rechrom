@@ -28,6 +28,7 @@ use javascript::javascript_runtime::{
 };
 use webapi_bindings::host_result::{type_error, unhandled, value};
 use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult, ScriptException};
+use webapi_bindings::named_properties::NamedPropertyCallback;
 use webapi_bindings::wrapper_store::NativeObjectStore;
 
 use crate::dataset::{self, DatasetDOMStringMap};
@@ -71,16 +72,6 @@ pub const OBSERVING_ROOT_REASON: u64 = 11;
 /// Root reason of the document's Selection wrapper (a Window-owned
 /// wrapper's, as History's and the GPU's).
 const SELECTION_ROOT_REASON: u64 = 9;
-
-/// The named-property callbacks of a DOMStringMap wrapper (getter, setter,
-/// query, deleter, enumerator).
-pub const DATASET_NAMED_MEMBERS: [&str; 5] = [
-    "__datasetGet",
-    "__datasetSet",
-    "__datasetQuery",
-    "__datasetDelete",
-    "__datasetKeys",
-];
 
 /// DOMSelection (dom_selection.h): its tree scope is the bindings'
 /// document; the selection itself is the frame's FrameSelection.
@@ -378,6 +369,16 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         arguments: &[HostValue],
         static_node_list: StaticNodeListFactory<'_>,
     ) -> Option<HostResult> {
+        // Range::Create ([CallWith=Document] constructor, range.cc:142-145):
+        // a new live range collapsed at (the Window's document, 0).
+        if interface == "Range" {
+            let document_id = {
+                let owner = self.document.borrow();
+                let document = owner.GetDocument();
+                document.Node(document.Root()).Id()
+            };
+            return Some(self.CreateRange(document_id));
+        }
         if !matches!(
             interface,
             "MutationObserver" | "XMLSerializer" | "StaticRange" | "IntersectionObserver" | "ResizeObserver"
@@ -630,6 +631,19 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         member: &str,
         arguments: &[HostValue],
     ) -> Option<HostResult> {
+        // The Range host members (dom/build.rs `host`): cloneRange makes a
+        // new live Range wrapper (range.cc:617-620 Range::cloneRange) and
+        // createContextualFragment records the fragment parse, so neither
+        // runs under the document borrow the generated members take.
+        if operation == IDLOperation::Call {
+            match member {
+                "cloneRange" => return self.CloneRange(receiver),
+                "createContextualFragment" => {
+                    return self.CreateContextualFragment(receiver, arguments)
+                }
+                _ => {}
+            }
+        }
         let range = self.NativeRange(receiver)?;
         let ranges = |id: u64| self.NativeRange(id).map(|range| range.0.clone());
         let mut owner = self.document.borrow_mut();
@@ -779,19 +793,18 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         if !self.dataset_wrappers.borrow_mut().insert(id) {
             return Box::new(move |_| value(HostValue::Object(HostObjectRef { id })));
         }
-        let binding = javascript::javascript_runtime::HostNamedPropertiesBinding {
-            wrapper: true,
-            holder: HostValue::Object(HostObjectRef { id }),
-            prototype: prototype.map_or_else(HostValue::default, HostValue::JavaScriptValue),
-            getter: DATASET_NAMED_MEMBERS[0].into(),
-            setter: DATASET_NAMED_MEMBERS[1].into(),
-            query: DATASET_NAMED_MEMBERS[2].into(),
-            // V8DOMStringMap::NamedPropertySetterCallback converts the value
-            // with NativeValueTraits<IDLString>.
-            setter_conversion: javascript::javascript_runtime::HostNamedSetterConversion::DOMString,
-            deleter: DATASET_NAMED_MEMBERS[3].into(),
-            enumerator: DATASET_NAMED_MEMBERS[4].into(),
-        };
+        // dom_string_map.idl's named getter / setter / deleter (the
+        // generated registry entry); V8DOMStringMap::
+        // NamedPropertySetterCallback converts the value with
+        // NativeValueTraits<IDLString>; the supported property names are
+        // the data-* attributes (dataset_dom_string_map.cc).
+        let binding = webapi_bindings::named_properties::NamedPropertiesBinding(
+            &crate::idl::DOMStringMap_INTERFACE,
+            HostValue::Object(HostObjectRef { id }),
+            prototype.map_or_else(HostValue::default, HostValue::JavaScriptValue),
+            javascript::javascript_runtime::HostNamedSetterConversion::DOMString,
+            true,
+        );
         Box::new(move |runtime| runtime.CreateNamedPropertiesObject(&binding))
     }
 
@@ -815,7 +828,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
     pub fn CallDataset(
         &self,
         holder: u64,
-        member: &str,
+        callback: NamedPropertyCallback,
         arguments: &[HostValue],
         dom_exception: &dyn Fn(HostValue, HostValue) -> HostValue,
     ) -> HostResult {
@@ -823,7 +836,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
             return type_error("Illegal invocation");
         };
         let element = map.element;
-        if member == "__datasetKeys" {
+        if callback == NamedPropertyCallback::Enumerator {
             let owner = self.document.borrow();
             let names = dataset::Names(owner.GetDocument(), element);
             return value(HostValue::Array(names.into_iter().map(HostValue::String).collect()));
@@ -833,19 +846,19 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
             Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
             _ => return unhandled(),
         };
-        match member {
-            "__datasetGet" => {
+        match callback {
+            NamedPropertyCallback::Getter => {
                 let owner = self.document.borrow();
                 match dataset::Item(owner.GetDocument(), element, &name) {
                     Some(item) => value(HostValue::String(item)),
                     None => unhandled(),
                 }
             }
-            "__datasetQuery" => {
+            NamedPropertyCallback::Query => {
                 let owner = self.document.borrow();
                 value(HostValue::Boolean(dataset::Contains(owner.GetDocument(), element, &name)))
             }
-            "__datasetSet" => match dataset::SetItemAttribute(&name) {
+            NamedPropertyCallback::Setter => match dataset::SetItemAttribute(&name) {
                 Err(message) => HostResult {
                     thrown: Some(dom_exception(
                         HostValue::String("SyntaxError".into()),
@@ -858,7 +871,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                     self.DatasetAttribute(element, "setAttribute", &[HostValue::String(attribute), item])
                 }
             },
-            "__datasetDelete" => {
+            NamedPropertyCallback::Deleter => {
                 let attribute = {
                     let owner = self.document.borrow();
                     dataset::DeleteItemAttribute(owner.GetDocument(), element, &name)
@@ -875,7 +888,7 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
                     None => value(HostValue::Boolean(false)),
                 }
             }
-            _ => type_error("Illegal invocation"),
+            NamedPropertyCallback::Enumerator => type_error("Illegal invocation"),
         }
     }
 }

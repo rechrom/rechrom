@@ -42,7 +42,7 @@ pub type SyntheticEventHandler = Rc<dyn Fn(EventRef, HostObjectId, &mut dyn Java
 pub struct RealmEvents {
     synthetic: Rc<RefCell<Option<SyntheticDispatch>>>,
     // The final helper is looked up after listeners, and listeners may replace
-    // it through __domWrap. Share this slot with the detached continuation.
+    // it through `__idlRegister`. Share this slot with the detached continuation.
     pub event_state: Rc<RefCell<Option<JavaScriptFunction>>>,
     pub events: Rc<RefCell<BoundEvents>>,
     next_event_object_id: HostObjectId,
@@ -97,7 +97,7 @@ pub trait RealmEventHost: ScriptEventHost {
     fn SetDispatchFocusedNode(&mut self, id: Option<HostObjectId>);
     /// The realm's listener target of a wrapper id, if it has one.
     fn ExistingListenerTarget(&self, id: HostObjectId) -> Option<Rc<EventTarget>>;
-    /// A helper function the bootstrap registered (`__domWrap`).
+    /// A helper function the bootstrap registered (`__idlRegister`).
     fn BootstrapHelper(&self, name: &str) -> Option<JavaScriptFunction>;
     /// The realm's `window.event` slot.
     fn CurrentEventSlot(&self) -> Rc<RefCell<Option<HostValue>>>;

@@ -100,9 +100,8 @@ impl DOMJavaScriptBindings {
                     | "insertData"
                     | "deleteData"
                     | "replaceData"
-                    | "__cssStyleNamedSet"
-                    | "__datasetSet"
-                    | "__datasetDelete"
+                    | NAMED_SETTER
+                    | NAMED_DELETER
                     | "setAttribute"
                     | "setAttributeNS"
                     | "removeAttribute"
@@ -231,5 +230,23 @@ impl DOMJavaScriptBindings {
             }
             outcome
         }))
+    }
+}
+
+impl DOMJavaScriptBindings {
+    /// Emit a mutation this branch owns. While PrepareInvocation captures
+    /// the scoped call's one mutation, move it into that slot instead of
+    /// lending it to the capturing emitter, which can only clone it.
+    pub(super) fn EmitOwnedMutation(&self, mutation: DOMMutation) {
+        if Rc::ptr_eq(&self.emit_mutation, &self.capturing_emit_mutation) {
+            let mut captured = self.captured_mutation.borrow_mut();
+            assert!(
+                captured.is_none(),
+                "a DOM host invocation emits one mutation"
+            );
+            *captured = Some(mutation);
+            return;
+        }
+        (self.emit_mutation.borrow_mut())(&mutation);
     }
 }

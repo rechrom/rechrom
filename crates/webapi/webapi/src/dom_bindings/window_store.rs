@@ -31,7 +31,7 @@ pub(super) use webapi_fetch::window_fetch::{PostedMessageTaskRunner, WindowFetch
 use webapi_fetch::window_fetch::{WindowEventInvocation, WindowFetchState, WindowFetchStore};
 pub(super) use webapi_webgpu::window_gpu::WindowGPU;
 use webapi_window::window_members::{WindowAreaState, WindowAreaStore};
-pub(super) use webapi_window::window_members::{PerformanceTimelineTaskRunner, WindowMembers, STORAGE_NAMED_MEMBERS};
+pub(super) use webapi_window::window_members::{PerformanceTimelineTaskRunner, WindowMembers};
 
 // The Web Animations API's wiring (`webapi_animation`, group 9c).
 mod animation_port;
