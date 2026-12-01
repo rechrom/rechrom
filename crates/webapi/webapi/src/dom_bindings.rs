@@ -2550,6 +2550,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         };
         let reactions = (custom_elements_active && has_reaction_scope)
             .then(|| self.CustomElementReactionInvoker());
+        let custom_elements = self.window_store.CustomElementRegistry();
         let emitter = match self.scoped_emit_mutation.clone() {
             Some(emitter) => emitter,
             None if reactions.is_some() => {
@@ -2723,6 +2724,13 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     }
                 }
                 invoke(runtime);
+                // The upgraded element's wrapper is createElement's answer
+                // (its constructor's expandos and prototype live on it).
+                if let Some(wrapper) = created.and_then(|id| custom_elements.TakeConstructed(id)) {
+                    if outcome.thrown.is_none() && outcome.exception.is_none() {
+                        outcome.value = wrapper;
+                    }
+                }
                 let popped = document
                     .borrow_mut()
                     .GetDocumentMut()

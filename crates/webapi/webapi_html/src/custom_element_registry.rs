@@ -73,6 +73,12 @@ pub struct NativeCustomElementRegistry {
     /// node id being upgraded, `None` once its HTMLConstructor ran (the
     /// "already constructed" marker).
     construction_stacks: RefCell<HashMap<u64, Vec<Option<u64>>>>,
+    /// The wrapper each upgrade's constructor returned, by element node id,
+    /// until the host call that enqueued the upgrade answers: an element
+    /// createElement just created is referenced only by that call (Blink's
+    /// C++ return value keeps its wrapper; here the wrapper itself is the
+    /// answer).
+    constructed: RefCell<HashMap<u64, HostValue>>,
 }
 
 impl ScriptNativeObject for NativeCustomElementRegistry {
@@ -115,6 +121,21 @@ impl NativeCustomElementRegistry {
             .entry(id.0)
             .or_default()
             .push(Some(element));
+    }
+
+    /// Keep the wrapper `element`'s upgrade constructed.
+    pub fn RememberConstructed(&self, element: u64, wrapper: HostValue) {
+        self.constructed.borrow_mut().insert(element, wrapper);
+    }
+
+    /// The wrapper `element`'s upgrade constructed, if any.
+    pub fn TakeConstructed(&self, element: u64) -> Option<HostValue> {
+        self.constructed.borrow_mut().remove(&element)
+    }
+
+    /// Forget the constructed wrappers no caller took.
+    pub fn ClearConstructed(&self) {
+        self.constructed.borrow_mut().clear();
     }
 
     /// The end of a CustomElementConstructionStackScope.

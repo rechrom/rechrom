@@ -84,6 +84,7 @@ impl DOMJavaScriptBindings {
             .expect("scripted Document namespace")
             .Downgrade();
         let queued = self.custom_element_backup_queued.clone();
+        let registry = self.CustomElementRegistry();
         let invoke = self.CustomElementReactionInvoker();
         self.runtime_realm
             .Upgrade()
@@ -97,6 +98,7 @@ impl DOMJavaScriptBindings {
                 let runtime = runtime.expect("scripted Agent lends its current runtime");
                 let _scope = runtime.EnterHostObjectNamespace(&namespace);
                 invoke(runtime);
+                registry.ClearConstructed();
             }))?;
         self.custom_element_backup_queued.set(true);
         Ok(())
@@ -188,6 +190,7 @@ impl DOMJavaScriptBindings {
             };
             if let Some(invoke) = reactions {
                 invoke(runtime);
+                registry.ClearConstructed();
                 let popped = document
                     .borrow_mut()
                     .GetDocumentMut()

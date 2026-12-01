@@ -115,6 +115,7 @@ fn Upgrade(
                 let _ = runtime.ReportException(&error);
                 false
             } else {
+                registry.RememberConstructed(element, result.value);
                 true
             }
         }
