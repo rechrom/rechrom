@@ -122,6 +122,20 @@ pub fn ImportNode(
 /// createComment / createDocumentFragment. The node's owner document
 /// allocates the new node id the wrapper is returned for.
 // cpp: webapi/dom_bindings.cc:861-883
+/// Document::createElement(`local_name`) on the document of `owner`, as
+/// the mutation that creates it (CustomElementDefinition::
+/// CreateElementForConstructor's element), or the exception it raises.
+pub fn CreateElementMutation(owner: &std::cell::RefCell<dom::DOM>, local_name: &str) -> Result<DOMMutation, HostResult> {
+    let owner = owner.borrow();
+    let document = owner.GetDocument();
+    let root = document.Root();
+    let root_id = document.Node(root).Id();
+    match CreateNode(document, root, root_id, "createElement", &[HostValue::String(local_name.into())]) {
+        DOMOperation::Mutate { mutation, .. } => Ok(mutation),
+        DOMOperation::Done(result) => Err(result),
+    }
+}
+
 pub fn CreateNode(
     document: &Document,
     index: usize,

@@ -1,89 +1,50 @@
-//! CSSOM View's Window branch uses a Page-supplied viewport snapshot. The
-//! conversion and source scroll semantics live in the Window area
-//! (`webapi_window::viewport_scroll`); this glue reads and writes the
-//! viewport through the `DOMBindingsHost` doors. Page owns layout and
-//! mutation.
+//! Handoffs of CSSOM View scrolling: Element.scroll / scrollTo / scrollBy
+//! to the DOM area (`webapi_dom::geometry_wrappers`) and the Window branch
+//! to the Window area (`webapi_window::viewport_scroll`), each over the
+//! `DOMBindingsHost` doors. Page owns layout and mutation.
 use super::*;
+use webapi_window::viewport_scroll::CallViewportScroll as WindowScroll;
 use webapi_window::viewport_scroll::{
     ResolveViewportScroll, ViewportScrollOffset, ViewportScrollRefusal,
 };
 
 pub use webapi_window::doors::{ViewportScrollBehavior, ViewportScrollState};
 
+/// The element scroll door as the Window branch's fallback write.
+fn ElementScrollDoor(
+    write: Option<&mut webapi_dom::doors::WriteElementScroll>,
+) -> Option<&mut dyn FnMut(HostObjectId, foundation::LayoutOffset)> {
+    write.map(|write| &mut **write as &mut dyn FnMut(HostObjectId, foundation::LayoutOffset))
+}
+
 impl DOMJavaScriptBindings {
     /// Element.scroll / scrollTo / scrollBy (generated host members of
-    /// Element): Element::scrollTo / scrollBy (element.cc:2899-2967) run
-    /// the scroll now (`webapi_dom::geometry`; the scrolling element's is
-    /// the viewport's, ScrollFrameTo / ScrollFrameBy through the viewport
-    /// scroll door), and the continuation returns the
-    /// ScrollPromiseResolver's promise, resolved with a ScrollResult
-    /// {interrupted: false} in a task on the Window's host task queue
-    /// (ResolvePromiseIfIdle: the programmatic scroll is not animated by
-    /// these doors). A conversion error rejects the promise.
+    /// Element): Element::scrollTo / scrollBy (element.cc:2899-2967), run
+    /// by the DOM area; the scrolling element's scroll is the viewport's
+    /// (ScrollFrameTo / ScrollFrameBy through the Window area), and the
+    /// ScrollPromiseResolver's promise resolves in a Window task.
     pub(super) fn PrepareElementScroll(
         &mut self,
         receiver: HostObjectId,
         member: &str,
         arguments: &[HostValue],
     ) -> Option<HostContinuation> {
-        let request = webapi_dom::geometry::ReadElementScroll(member, arguments)?;
-        let node = self.node(receiver)?;
-        let request = match request {
-            Ok(request) => request,
-            Err(error) => {
-                let result = error.IntoHostResult();
-                return Some(Box::new(move |_| result));
-            }
-        };
-        let scrolling_element = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            document.Node(document.Root()).Children().iter().copied().find(|&child| {
-                document.Node(child).Type() == DOMNodeType::kElement
-            }) == Some(node)
-        };
-        if scrolling_element {
-            let _ = self.ScrollViewport(
-                request.relative,
-                request.left,
-                request.top,
-                &*request.behavior,
-            );
-        } else {
-            let host = &mut self.services.host;
-            webapi_dom::geometry::ScrollElementBox(
-                &self.document,
-                receiver,
-                node,
-                &request,
-                host.read_metric.as_mut(),
-                host.write_scroll.as_mut(),
-            );
-        }
         let store = self.window_store.clone();
-        Some(Box::new(move |runtime| {
-            let capability = match runtime.NewPromiseCapability() {
-                Ok(capability) => capability,
-                Err(exception) => {
-                    return HostResult {
-                        exception: Some(exception),
-                        ..Default::default()
-                    }
-                }
-            };
-            let resolve = capability.resolve;
-            store.PostWindowTask(Box::new(move |runtime| {
-                let _ = runtime.CallValue(
-                    &HostValue::JavaScriptFunction(resolve),
-                    &HostValue::default(),
-                    &[HostValue::Record(vec![(
-                        "interrupted".into(),
-                        HostValue::Boolean(false),
-                    )])],
-                );
-            }));
-            Self::value(capability.promise)
-        }))
+        let host = &mut self.services.host;
+        let (read, write) = (&mut host.read_viewport_scroll, &mut host.write_viewport_scroll);
+        let mut viewport = |arguments: &[HostValue], fallback: Option<&mut webapi_dom::doors::WriteElementScroll>| {
+            let _ = WindowScroll(read.as_mut(), write.as_mut(), ElementScrollDoor(fallback), 0, "viewportScroll", arguments);
+        };
+        webapi_dom::geometry_wrappers::PrepareElementScroll(
+            &self.document,
+            host.read_metric.as_mut(),
+            host.write_scroll.as_mut(),
+            &mut viewport,
+            Rc::new(move |task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>| store.PostWindowTask(task)),
+            receiver,
+            member,
+            arguments,
+        )
     }
 
     /// LocalDOMWindow::scrollX / scrollY (local_dom_window.cc): the layout
@@ -149,4 +110,3 @@ impl DOMJavaScriptBindings {
         Ok(())
     }
 }
-

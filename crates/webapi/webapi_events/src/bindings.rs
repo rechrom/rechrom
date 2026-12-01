@@ -29,6 +29,28 @@ use crate::script_event_binding::ScriptEventBinding;
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
+/// One member of this area's generated interfaces on wrapper `receiver`:
+/// the most derived interface of the realm's `registry` that this area
+/// registered, that declares `member` and that the receiver implements
+/// answers it (Blink installs a member once, on its declaring interface).
+/// `None` when no such interface binds it for this receiver, or its native
+/// implementation declined; the hand-written Event members then answer.
+pub fn DispatchMostDerived<H: EventBindingHost + EventTargetBindingHost + ?Sized>(
+    registry: &webapi_bindings::idl::IDLRegistry,
+    host: &mut H,
+    receiver: HostObjectId,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    let interface = registry
+        .MostDerivedDeclaring(member, |entry| {
+            INTERFACES.iter().any(|own| own.name == entry.name) && Implements(entry.name, &*host, receiver)
+        })?
+        .name;
+    Dispatch(interface, host, receiver, operation, member, arguments).filter(|result| result.handled)
+}
+
 /// What the generated Event-family interfaces need beyond
 /// `ScriptEventHost`. The facade implements it.
 pub trait EventBindingHost: ScriptEventHost {

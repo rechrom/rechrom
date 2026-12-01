@@ -655,6 +655,23 @@ pub struct DragImageServices<'a> {
     pub publish: &'a dyn Fn(C),
 }
 
+/// DataTransfer.setDragImage (a host member of the generated
+/// DataTransfer) on wrapper `receiver` of `store`: [`SetDragImage`] on its
+/// DataTransfer.
+pub fn SetDragImageOn<S: WindowDataTransfer>(
+    store: &S,
+    services: &DragImageServices<'_>,
+    receiver: u64,
+    arguments: &[HostValue],
+) -> HostResult {
+    let Some(transfer) =
+        store.InputDataTransferFromValue(&HostValue::Object(javascript::javascript_runtime::HostObjectRef { id: receiver }))
+    else {
+        return webapi_bindings::host_result::type_error("Illegal DataTransfer invocation");
+    };
+    SetDragImage(services, &transfer, receiver, arguments)
+}
+
 /// DataTransfer.setDragImage(image, x, y) (data_transfer.cc:408-426) on
 /// `transfer`, the DataTransfer of wrapper `receiver`. Copy/paste
 /// DataTransfer ignores drag images. HTMLImageElement::CachedImage reads

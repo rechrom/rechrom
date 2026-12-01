@@ -30,6 +30,27 @@ pub fn RetainedNamespace(value: &HostValue) -> Option<WeakJavaScriptHostObjectNa
     owner.downcast_ref::<WeakJavaScriptHostObjectNamespace>().cloned()
 }
 
+/// The local wrapper id of an interface-typed argument: a wrapper of the
+/// host-object namespace `local` (the realm's), as it crossed or still lent
+/// with its native owner.
+pub fn LocalHostObject(
+    value: &HostValue,
+    local: &dyn Fn() -> Option<WeakJavaScriptHostObjectNamespace>,
+) -> Option<u64> {
+    match value {
+        HostValue::Object(object) => Some(object.id),
+        HostValue::Retained(_, inner) => {
+            let namespace = RetainedNamespace(value)?;
+            if namespace.Is(&local()?) {
+                LocalHostObject(inner, local)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// The native owner of type `T` behind a retained host value.
 pub fn RetainedNativeOwner<T: Any>(value: &HostValue) -> Option<Rc<T>> {
     RetainedNativeReference(value)?.NativeOwner::<T>()

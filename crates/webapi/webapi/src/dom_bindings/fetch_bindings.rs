@@ -1,19 +1,10 @@
-//! Routing of the fetch area's generated interfaces (`webapi_fetch::
-//! bindings`: AbortController, AbortSignal and Trusted Types) on the
-//! Window's native wrapper store (`WindowWrapperStore`).
-//!
-//! A generated getter (`__domAttributeGetter`), setter
-//! (`__domAttributeSet`), operation, constructor (`__idlConstruct`) or
-//! static operation (`__idlStatic`) of one of those interfaces is prepared
-//! here as a continuation: AbortSignal's algorithms dispatch `abort` events
-//! and Trusted Types policies call author callbacks, so the native runs
-//! with the current script invocation once the bindings borrow is
-//! released.
+//! Handoff of the fetch area's generated calls (`webapi_fetch::
+//! generated_calls`) to the Window store that owns the receiver, and the
+//! brand checks of the Window store's CloseWatcher and History wrappers.
 use super::*;
 use webapi_fetch::bindings as fetch;
 
 impl DOMJavaScriptBindings {
-
     /// Whether wrapper `receiver` is a CloseWatcher of this store.
     pub(super) fn CloseWatcherImplements(&self, receiver: HostObjectId) -> bool {
         use webapi_html::close_watcher::CloseWatcherBindings;
@@ -35,9 +26,7 @@ impl DOMJavaScriptBindings {
     /// survive Window reuse) when only that one knows the receiver.
     fn FetchStore(&self, receiver: HostObjectId) -> Rc<window_store::WindowWrapperStore> {
         use webapi_fetch::wrapper_store::NativeWrapperStore;
-        if self.native_store.ScriptObject(receiver).is_none()
-            && self.window_store.ScriptObject(receiver).is_some()
-        {
+        if self.native_store.ScriptObject(receiver).is_none() && self.window_store.ScriptObject(receiver).is_some() {
             self.window_store.clone()
         } else {
             self.native_store.clone()
@@ -45,126 +34,24 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn PrepareFetchMember(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
-        if call.receiver != 0 || call.operation != HostOperation::kCall {
-            return None;
-        }
-        let receiver_interface =
-            |value: &HostValue| -> Option<(HostObjectId, &'static str)> {
-                let id = self.LocalHostObject(value)?;
-                Some((id, fetch::ReceiverInterface(&*self.FetchStore(id), id)?))
+        let receiver_interface = |value: &HostValue| {
+            let id = self.LocalHostObject(value)?;
+            Some((id, fetch::ReceiverInterface(&*self.FetchStore(id), id)?))
+        };
+        let call = webapi_fetch::generated_calls::ReadFetchCall(call, &receiver_interface)?;
+        let owner = if call.UsesWindowStore() { self.window_store.clone() } else { self.FetchStore(call.receiver) };
+        let arguments = if call.IsFormDataConstructor() {
+            let node = |value: &HostValue, interface: &str| {
+                self.LocalHostObject(value).filter(|&id| self.ImplementsDOMInterface(id, interface)).map(|id| HostValue::Object(HostObjectRef { id }))
             };
-        let declares = |interface: &str, member: &str| {
-            // An anonymous `stringifier;` is installed as toString.
-            fetch::Interface(interface).is_some_and(|entry| {
-                entry.Member(member).is_some()
-                    || (member == "toString" && entry.stringifier)
-                    || (member == "__idlIterate" && entry.iterable.is_some())
-            })
-        };
-        let (receiver, interface, operation, member, arguments): (
-            HostObjectId,
-            &'static str,
-            IDLOperation,
-            &str,
-            &[HostValue],
-        ) = match (call.member, call.arguments) {
-            ("__domAttributeGetter", [value, HostValue::String(interface), HostValue::String(member), ..]) => {
-                let (id, actual) = receiver_interface(value)?;
-                if actual != interface {
-                    return None;
-                }
-                (id, actual, IDLOperation::Get, member, &[])
-            }
-            ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), rest @ ..])
-                if kind == "__idlConstruct" =>
-            {
-                let entry = fetch::Interface(interface)?;
-                (0, entry.name, IDLOperation::Construct, "constructor", rest)
-            }
-            ("__domInvoke", [_, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), rest @ ..])
-                if kind == "__idlStatic" =>
-            {
-                let entry = fetch::Interface(interface)?;
-                (0, entry.name, IDLOperation::Call, member, rest)
-            }
-            ("__domInvoke", [value, HostValue::String(kind), HostValue::String(interface), HostValue::String(member), argument, ..])
-                if kind == "__domAttributeSet" =>
-            {
-                let (id, actual) = receiver_interface(value)?;
-                if actual != interface {
-                    return None;
-                }
-                (id, actual, IDLOperation::Set, member, std::slice::from_ref(argument))
-            }
-            ("__domInvoke", [value, HostValue::String(member), rest @ ..])
-                if !member.starts_with("__") || member == "__idlIterate" =>
-            {
-                let (id, actual) = receiver_interface(value)?;
-                if !declares(actual, member) {
-                    return None;
-                }
-                (id, actual, IDLOperation::Call, member, rest)
-            }
-            _ => return None,
-        };
-        // The Navigation API's owners (and the NavigateEvent constructor's
-        // Navigation) and the XMLHttpRequests (over the Window's loader)
-        // belong to the Window's store.
-        let owner = if receiver == 0
-            && (fetch::IsNavigation(interface)
-                || fetch::IsXMLHttpRequest(interface)
-                || webapi_fetch::messaging::IsMessaging(interface))
-        {
-            self.window_store.clone()
-        } else {
-            self.FetchStore(receiver)
-        };
-        let member = member.to_owned();
-        let arguments = if interface == "FormData" && operation == IDLOperation::Construct {
-            match self.FormDataConstructorArguments(arguments) {
+            match webapi_fetch::generated_calls::FormDataConstructorArguments(call.arguments, &node) {
                 Ok(arguments) => arguments,
-                Err(message) => {
-                    return Some(Box::new(move |_| {
-                        HostResult::Failure(JavaScriptExceptionKind::kTypeError, message)
-                    }))
-                }
+                Err(message) => return Some(Box::new(move |_| HostResult::Failure(JavaScriptExceptionKind::kTypeError, message))),
             }
         } else {
-            arguments.to_vec()
+            call.arguments.to_vec()
         };
-        Some(Box::new(move |runtime| {
-            owner.DispatchGenerated(interface, receiver, operation, &member, &arguments, runtime)
-        }))
-    }
-
-    /// The generated FormData(optional HTMLFormElement form, optional
-    /// HTMLElement? submitter) argument conversion (V8FormData's
-    /// constructor callback): `form` must be an HTMLFormElement when
-    /// present and `submitter` an HTMLElement or null. They cross to the
-    /// host constructor as node ids.
-    fn FormDataConstructorArguments(
-        &self,
-        arguments: &[HostValue],
-    ) -> Result<Vec<HostValue>, &'static str> {
-        let node = |value: &HostValue, interface: &str| {
-            self.LocalHostObject(value)
-                .filter(|&id| self.ImplementsDOMInterface(id, interface))
-                .map(|id| HostValue::Object(HostObjectRef { id }))
-        };
-        let form = match arguments.first() {
-            None | Some(HostValue::Undefined(_)) => return Ok(Vec::new()),
-            Some(value) => node(value, "HTMLFormElement").ok_or(
-                "Failed to construct 'FormData': parameter 1 is not of type 'HTMLFormElement'.",
-            )?,
-        };
-        let submitter = match arguments.get(1) {
-            None | Some(HostValue::Undefined(_)) | Some(HostValue::Null(_)) => {
-                HostValue::Null(JavaScriptNull)
-            }
-            Some(value) => node(value, "HTMLElement").ok_or(
-                "Failed to construct 'FormData': parameter 2 is not of type 'HTMLElement'.",
-            )?,
-        };
-        Ok(vec![form, submitter])
+        let (receiver, interface, operation, member) = (call.receiver, call.interface, call.operation, call.member.to_owned());
+        Some(Box::new(move |runtime| owner.DispatchGenerated(interface, receiver, operation, &member, &arguments, runtime)))
     }
 }

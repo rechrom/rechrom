@@ -26,6 +26,7 @@
 pub mod anchor_element;
 pub mod bindings;
 pub mod close_watcher;
+pub mod custom_element_bindings;
 pub mod custom_element_reactions;
 pub mod custom_element_registry;
 pub mod details_element;
@@ -43,6 +44,7 @@ pub mod idl;
 pub mod image;
 pub mod image_element;
 pub mod input_element;
+pub mod internals_bindings;
 pub mod media_element;
 pub mod option_element;
 pub mod options_collection;

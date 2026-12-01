@@ -12,38 +12,12 @@ pub use webapi_html::doors::{CloseWatcherHost, FormDataConstructor, FormValidati
 /// Dispatches a script-dispatched Blink Event at its target (the events
 /// area's door type).
 pub use webapi_events::realm_events::SyntheticEventHandler;
-pub type DocumentEditorCommandHandler = Rc<
-    dyn Fn(
-        interaction::DocumentEditorCommandOperation,
-        &str,
-        &str,
-        &mut dyn JavaScriptHostRuntime,
-    ) -> Result<
-        interaction::DocumentEditorCommandResult,
-        interaction::event_dispatcher::EditorCommandError,
-    >,
->;
-/// WebAPI checks the optional union while Browser holds Interaction's opaque
-/// prepared command transaction. The editing engine never reads script values.
-pub type DocumentEditorCommandValueCheck<'a> =
-    dyn FnMut(bool, &mut dyn JavaScriptHostRuntime) -> Result<String, HostResult> + 'a;
-pub type DocumentEditorCommandExecutor = Rc<
-    dyn Fn(
-        &str,
-        &mut DocumentEditorCommandValueCheck<'_>,
-        &mut dyn JavaScriptHostRuntime,
-    ) -> HostResult,
->;
-
-/// DOMSelection is owned by Interaction's retained FrameSelection.  WebAPI
-/// only projects boundary values and routes mutations; it never stores a
-/// second selection or derives one from JavaScript wrapper state.
-#[derive(Clone)]
-pub struct DOMSelectionHost {
-    pub read: Rc<dyn Fn() -> Option<interaction::DOMSelectionSnapshot>>,
-    pub write: Rc<dyn Fn(Option<dom::DOMStaticRange>) -> bool>,
-    pub text: Rc<dyn Fn() -> Vec<u16>>,
-}
+// The DOM area's editing doors (Blink core/editing: execCommand and the
+// FrameSelection behind DOMSelection; `webapi_dom::doors`).
+pub use webapi_dom::doors::{
+    DOMSelectionHost, DocumentEditorCommandExecutor, DocumentEditorCommandHandler,
+    DocumentEditorCommandValueCheck,
+};
 
 /// Text-control selection remains owned by Interaction's retained
 /// SelectionState. WebAPI only performs Web IDL conversion and projects the

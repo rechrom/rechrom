@@ -158,4 +158,24 @@ impl IDLRegistry {
         }
         false
     }
+
+    /// The most derived of the interfaces declaring `member` that `accept`
+    /// selects (an area's interfaces its receiver implements): Blink
+    /// installs a member once, on its declaring interface.
+    pub fn MostDerivedDeclaring(
+        &self,
+        member: &str,
+        accept: impl Fn(&'static IDLInterfaceEntry) -> bool,
+    ) -> Option<&'static IDLInterfaceEntry> {
+        let mut selected: Option<&'static IDLInterfaceEntry> = None;
+        for &entry in self.Declaring(member) {
+            if !accept(entry) {
+                continue;
+            }
+            if selected.map_or(true, |current| self.Inherits(entry.name, current.name)) {
+                selected = Some(entry);
+            }
+        }
+        selected
+    }
 }

@@ -416,6 +416,43 @@ impl ListenerTargetHost {
     }
 }
 
+/// The resolved options of addEventListener (event_target.cc:575-600
+/// AddEventListenerInternal): capture, once, passive and
+/// AddEventListenerOptions.signal (add_event_listener_options.idl), an
+/// AbortSignal `signal_from_value` reads, possibly lent from another host
+/// namespace.
+pub fn ResolveListenerOptions(
+    options: crate::bindings::ListenerOptions,
+    signal_from_value: &dyn Fn(
+        &javascript::javascript_runtime::HostValue,
+    ) -> Option<Rc<interaction::default::core::dom::abort_signal::AbortSignal>>,
+) -> webapi_bindings::idl::IDLResult<
+    interaction::dispatch::core::dom::events::add_event_listener_options_resolved::AddEventListenerOptionsResolved,
+> {
+    use interaction::dispatch::core::dom::events::add_event_listener_options_resolved::AddEventListenerOptionsResolved;
+    use javascript::javascript_runtime::HostValue;
+    let mut resolved = AddEventListenerOptionsResolved::new();
+    resolved.setCapture(options.capture);
+    if let Some(once) = options.once {
+        resolved.setOnce(once);
+    }
+    if let Some(passive) = options.passive {
+        resolved.setPassive(passive);
+    }
+    if let Some(signal) = options
+        .signal
+        .filter(|signal| !matches!(signal, HostValue::Undefined(_) | HostValue::Null(_)))
+    {
+        let Some(signal) = signal_from_value(&signal) else {
+            return Err(webapi_bindings::idl::IDLException::TypeError(
+                "Failed to execute 'addEventListener' on 'EventTarget': Failed to read the 'signal' property from 'AddEventListenerOptions': Failed to convert value to 'AbortSignal'.".into(),
+            ));
+        };
+        resolved.setSignal(signal);
+    }
+    Ok(resolved)
+}
+
 pub fn HasBlockingListener(target: &EventTarget, kind: &str) -> bool {
     target.GetEventListeners(kind).is_some_and(|listeners| {
         listeners

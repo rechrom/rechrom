@@ -5,6 +5,14 @@
 //! core/dom/{node,element,character_data}.idl and core/html/forms/*.idl.
 //! The JavaScript engine owns property resolution; the DOM remains the only
 //! owner of node identity, attributes, control state and typed mutations.
+//!
+//! What remains here is cross-area routing: the generated getter / setter
+//! wire and the brand check (`ImplementsDOMInterface`) select the area that
+//! answers a receiver (events, fetch, window, webgpu, css, html, dom,
+//! webgl), which no single area may name. The answers live in the areas
+//! (`webapi_dom::geometry_wrappers` for Element's CSSOM View attributes,
+//! `webapi_dom::bindings::LegacyNodeImplements`,
+//! `webapi_html::html_element_text::InnerText`).
 use super::*;
 
 impl DOMJavaScriptBindings {
@@ -241,38 +249,7 @@ impl DOMJavaScriptBindings {
         if GeneratedInterfaces().Interface(interface).is_some() {
             return NodeImplements(interface, document, index);
         }
-        let node = document.Node(index);
-        match interface {
-            "Node" => true,
-            "Element" => node.Type() == DOMNodeType::kElement,
-            "HTMLElement" => {
-                node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kHTML
-            }
-            "SVGElement" => {
-                node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kSVG
-            }
-            "MathMLElement" => {
-                node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kMathML
-            }
-            "Document" => node.Type() == DOMNodeType::kDocument,
-            "DocumentFragment" => node.Type() == DOMNodeType::kDocumentFragment,
-            "ShadowRoot" => document.ShadowHost(index).is_some(),
-            "CharacterData" => is_character_data(node.Type()),
-            "ProcessingInstruction" => node.Type() == DOMNodeType::kProcessingInstruction,
-            "HTMLInputElement" => node.IsHTMLElement("input"),
-            "HTMLFormElement" => node.IsHTMLElement("form"),
-            "HTMLTextAreaElement" => node.IsHTMLElement("textarea"),
-            "HTMLSelectElement" => node.IsHTMLElement("select"),
-            "HTMLOptionElement" => node.IsHTMLElement("option"),
-            "HTMLImageElement" => node.IsHTMLElement("img"),
-            "HTMLTemplateElement" => node.IsHTMLElement("template"),
-            "HTMLDivElement" => node.IsHTMLElement("div"),
-            "HTMLLIElement" => node.IsHTMLElement("li"),
-            "HTMLPreElement" => {
-                matches!(node.Name(), "pre" | "listing" | "xmp") && node.IsHTMLElement(node.Name())
-            }
-            _ => false,
-        }
+        webapi_dom::bindings::LegacyNodeImplements(document, index, interface)
     }
 
     /// The host attributes of the generated HTML interfaces (webapi_html
@@ -329,66 +306,15 @@ impl DOMJavaScriptBindings {
             // Element::innerText (element_inner_text.cc:502-513) through
             // the Page's ElementInnerTextCollector door; without a Page,
             // the textContent of an element that is not being rendered.
-            ("HTMLElement", "innerText") => {
-                let units = self
-                    .services
-                    .host
-                    .read_inner_text
-                    .as_mut()
-                    .and_then(|read| read(receiver))
-                    .or_else(|| {
-                        let owner = self.document.borrow();
-                        let document = owner.GetDocument();
-                        document
-                            .FindNodeById(receiver)
-                            .map(|index| document.TextContentUTF16(index).to_vec())
-                    })
-                    .unwrap_or_default();
-                Some(Self::value(HostValue::String16(units.into())))
-            }
+            ("HTMLElement", "innerText") => Some(webapi_html::html_element_text::InnerText(&self.document, self.services.host.read_inner_text.as_mut(), receiver)),
             _ => None,
         }
     }
 
-    /// The CSSOM View attributes of the generated Element (element.idl
-    /// scrollTop / scrollLeft / scrollWidth / scrollHeight / clientTop /
-    /// clientLeft / clientWidth / clientHeight; element.cc): host members
-    /// answered by the Layout doors (`ElementScrollOffset`, `UsedMetric`). `setter`
-    /// carries a setter's converted value.
-    fn ElementScrollAttribute(
-        &mut self,
-        receiver: HostObjectId,
-        interface: &str,
-        member: &str,
-        setter: Option<&[HostValue]>,
-    ) -> Option<HostResult> {
-        if interface != "Element" {
-            return None;
-        }
-        let member = member.to_owned();
-        match member.as_str() {
-            "scrollTop" | "scrollLeft" => {
-                let axis = HostValue::String(if member == "scrollLeft" { "x" } else { "y" }.into());
-                let mut arguments = vec![axis];
-                if let Some(value) = setter {
-                    arguments.push(value.first().cloned().unwrap_or(HostValue::Number(0.0)));
-                }
-                let result = self.ElementScrollOffset(receiver, &arguments);
-                Some(if setter.is_some() && result.exception.is_none() {
-                    HostResult::default()
-                } else {
-                    result
-                })
-            }
-            "scrollWidth" | "scrollHeight" | "clientTop" | "clientLeft" | "clientWidth"
-            | "clientHeight" => {
-                if setter.is_some() {
-                    return None;
-                }
-                Some(self.UsedMetric(receiver, &member))
-            }
-            _ => None,
-        }
+    /// Element's CSSOM View attributes (`webapi_dom::geometry_wrappers`).
+    fn ElementScrollAttribute(&mut self, receiver: HostObjectId, interface: &str, member: &str, setter: Option<&[HostValue]>) -> Option<HostResult> {
+        let host = &mut self.services.host;
+        webapi_dom::geometry_wrappers::ElementScrollAttribute(&self.document, host.read_metric.as_mut(), host.write_scroll.as_mut(), receiver, interface, member, setter)
     }
 
     pub(super) fn AttributeCall(
@@ -451,32 +377,8 @@ impl DOMJavaScriptBindings {
 }
 
 impl DOMJavaScriptBindings {
-    /// A used metric of an element (offset*, client*, scroll* sizes) from
-    /// the Layout metric door (`webapi_dom::geometry::UsedMetric`).
+    /// A used metric of an element (`webapi_dom::geometry_wrappers`).
     fn UsedMetric(&mut self, receiver: HostObjectId, name: &str) -> HostResult {
-        let value = webapi_dom::geometry::UsedMetric(
-            self.services.host.read_metric.as_mut(),
-            receiver,
-            Some(&HostValue::String(name.into())),
-        );
-        Self::value(HostValue::Number(value))
-    }
-
-    // cpp: webapi/dom_bindings.cc:570-608
-    /// Element.scrollTop / scrollLeft (`webapi_dom::geometry`): the
-    /// axis, then a setter's value.
-    fn ElementScrollOffset(&mut self, receiver: HostObjectId, arguments: &[HostValue]) -> HostResult {
-        let Some(node) = self.node(receiver) else {
-            return Self::type_error("Scrolling requires an element");
-        };
-        let host = &mut self.services.host;
-        webapi_dom::geometry::ElementScrollOffset(
-            &self.document,
-            receiver,
-            node,
-            arguments,
-            host.read_metric.as_mut(),
-            host.write_scroll.as_mut(),
-        )
+        webapi_dom::geometry_wrappers::UsedMetric(self.services.host.read_metric.as_mut(), receiver, name)
     }
 }

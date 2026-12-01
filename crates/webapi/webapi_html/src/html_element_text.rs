@@ -12,6 +12,27 @@ use dom::DOM;
 use javascript::javascript_runtime::{HostObjectId, HostResult};
 use webapi_bindings::host_result::type_error;
 
+/// Element::innerText (element_inner_text.cc:502-513) through the Page's
+/// ElementInnerTextCollector door; without a Page, the textContent of an
+/// element that is not being rendered.
+pub fn InnerText(
+    document_owner: &RefCell<DOM>,
+    read: Option<&mut crate::doors::ReadInnerText>,
+    element: HostObjectId,
+) -> HostResult {
+    let units = read
+        .and_then(|read| read(element))
+        .or_else(|| {
+            let owner = document_owner.borrow();
+            let document = owner.GetDocument();
+            document
+                .FindNodeById(element)
+                .map(|index| document.TextContentUTF16(index).to_vec())
+        })
+        .unwrap_or_default();
+    webapi_bindings::host_result::value(javascript::javascript_runtime::HostValue::String16(units.into()))
+}
+
 /// HTMLElement::setInnerText on the HTML element `element`: text without a
 /// line break replaces the children with one Text (ReplaceChildrenWithText;
 /// empty text removes them), otherwise the children become TextToFragment's

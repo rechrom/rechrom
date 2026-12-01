@@ -1,0 +1,264 @@
+//! The core/geometry wrappers (DOMRectReadOnly, DOMRect, DOMRectList of
+//! `geometry`) in the Window's native wrapper store: the routing of their
+//! generated members, constructors and static operations plus
+//! Element.getClientRects / getBoundingClientRect, and Element's CSSOM View
+//! scroll members (element.cc) over the Layout doors.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use dom::persistent_document::DOMNodeType;
+use dom::DOM;
+use javascript::javascript_runtime::{HostContinuation, HostResult, HostValue, JavaScriptHostRuntime};
+use webapi_bindings::host_result::{type_error, unhandled, value};
+use webapi_bindings::idl::IDLOperation;
+
+use crate::doors::{ReadElementGeometry, ReadUsedMetric, WriteElementScroll};
+use crate::geometry::{self, GeometryObject, GeometryWrappers};
+use crate::script_wrappers::{DOMObjectStore, NativeGeometry, NativeOfStore};
+
+fn Geometry(store: &impl DOMObjectStore, id: u64) -> Option<Rc<NativeGeometry>> {
+    NativeOfStore(store, id)
+}
+
+/// Whether wrapper `receiver` implements geometry interface `interface`.
+pub fn GeometryImplements(store: &impl DOMObjectStore, receiver: u64, interface: &str) -> bool {
+    Geometry(store, receiver).is_some_and(|native| native.0.Implements(interface))
+}
+
+/// Whether wrapper `receiver` is a DOMRectList (its indexed properties are
+/// intercepted).
+pub fn IsGeometryList(store: &impl DOMObjectStore, receiver: u64) -> bool {
+    Geometry(store, receiver).is_some_and(|native| matches!(native.0, GeometryObject::List(_)))
+}
+
+/// A member of the generated geometry interfaces on wrapper `receiver`:
+/// the most derived interface declaring it (DOMRect, then
+/// DOMRectReadOnly). A DOMRectList's indexed property is its item. `None`
+/// when `receiver` is not a geometry wrapper.
+pub fn DispatchGeneratedGeometry(
+    store: &impl DOMObjectStore,
+    receiver: u64,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    let native = Geometry(store, receiver)?;
+    if let GeometryObject::List(_) = native.0 {
+        if operation == IDLOperation::Get {
+            if let Some(index) = member
+                .parse::<u32>()
+                .ok()
+                .filter(|index| *index != u32::MAX && index.to_string() == member)
+            {
+                let result = geometry::DispatchGeometry(
+                    "DOMRectList",
+                    Some(&native.0),
+                    store,
+                    IDLOperation::Call,
+                    "item",
+                    &[HostValue::Number(index as f64)],
+                )?;
+                // A missing index is not a property (undefined).
+                return Some(if matches!(result.value, HostValue::Null(_)) {
+                    unhandled()
+                } else {
+                    result
+                });
+            }
+        }
+    }
+    let interfaces: &[&str] = match &native.0 {
+        GeometryObject::List(_) => &["DOMRectList"],
+        GeometryObject::Rect(rect) if rect.writable => &["DOMRect", "DOMRectReadOnly"],
+        GeometryObject::Rect(_) => &["DOMRectReadOnly"],
+    };
+    for interface in interfaces {
+        if let Some(result) =
+            geometry::DispatchGeometry(interface, Some(&native.0), store, operation, member, arguments)
+        {
+            return Some(result);
+        }
+    }
+    Some(unhandled())
+}
+
+/// The generated geometry constructors (`__idlConstruct`) and static
+/// fromRect (`__idlStatic`). `None` for another interface.
+pub fn ConstructGeometry(
+    store: &impl DOMObjectStore,
+    interface: &str,
+    operation: IDLOperation,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostResult> {
+    if !geometry::IsGeometryInterface(interface) {
+        return None;
+    }
+    Some(
+        geometry::DispatchGeometry(interface, None, store, operation, member, arguments)
+            .unwrap_or_else(|| type_error("Illegal constructor")),
+    )
+}
+
+/// Element.getClientRects / getBoundingClientRect (element.cc) over the
+/// Page's geometry door: a new DOMRectList / DOMRect wrapper.
+pub fn ElementGeometryCall(
+    store: &impl DOMObjectStore,
+    read_geometry: Option<&mut ReadElementGeometry>,
+    receiver: u64,
+    member: &str,
+) -> Option<HostResult> {
+    let object = match member {
+        "getClientRects" => geometry::ClientRects(read_geometry, receiver),
+        "getBoundingClientRect" => geometry::BoundingClientRect(read_geometry, receiver),
+        _ => return None,
+    };
+    let wrapper = store.GeometryWrapper(object);
+    Some(value(HostValue::Object(wrapper)))
+}
+
+/// A used metric of an element (offset*, client*, scroll* sizes) from the
+/// Layout metric door (`geometry::UsedMetric`).
+pub fn UsedMetric(read_metric: Option<&mut ReadUsedMetric>, receiver: u64, name: &str) -> HostResult {
+    let metric = geometry::UsedMetric(read_metric, receiver, Some(&HostValue::String(name.into())));
+    value(HostValue::Number(metric))
+}
+
+fn NodeIndex(document: &RefCell<DOM>, id: u64) -> Option<usize> {
+    document.borrow().GetDocument().FindNodeById(id)
+}
+
+/// Element.scrollTop / scrollLeft (`geometry::ElementScrollOffset`): the
+/// axis, then a setter's value.
+pub fn ElementScrollOffset(
+    document: &RefCell<DOM>,
+    read_metric: Option<&mut ReadUsedMetric>,
+    write_scroll: Option<&mut WriteElementScroll>,
+    receiver: u64,
+    arguments: &[HostValue],
+) -> HostResult {
+    let Some(node) = NodeIndex(document, receiver) else {
+        return type_error("Scrolling requires an element");
+    };
+    geometry::ElementScrollOffset(document, receiver, node, arguments, read_metric, write_scroll)
+}
+
+/// The CSSOM View attributes of the generated Element (element.idl
+/// scrollTop / scrollLeft / scrollWidth / scrollHeight / clientTop /
+/// clientLeft / clientWidth / clientHeight; element.cc): host members
+/// answered by the Layout doors. `setter` carries a setter's converted
+/// value.
+pub fn ElementScrollAttribute(
+    document: &RefCell<DOM>,
+    read_metric: Option<&mut ReadUsedMetric>,
+    write_scroll: Option<&mut WriteElementScroll>,
+    receiver: u64,
+    interface: &str,
+    member: &str,
+    setter: Option<&[HostValue]>,
+) -> Option<HostResult> {
+    if interface != "Element" {
+        return None;
+    }
+    match member {
+        "scrollTop" | "scrollLeft" => {
+            let axis = HostValue::String(if member == "scrollLeft" { "x" } else { "y" }.into());
+            let mut arguments = vec![axis];
+            if let Some(value) = setter {
+                arguments.push(value.first().cloned().unwrap_or(HostValue::Number(0.0)));
+            }
+            let result = ElementScrollOffset(document, read_metric, write_scroll, receiver, &arguments);
+            Some(if setter.is_some() && result.exception.is_none() {
+                HostResult::default()
+            } else {
+                result
+            })
+        }
+        "scrollWidth" | "scrollHeight" | "clientTop" | "clientLeft" | "clientWidth" | "clientHeight" => {
+            if setter.is_some() {
+                return None;
+            }
+            Some(UsedMetric(read_metric, receiver, member))
+        }
+        _ => None,
+    }
+}
+
+/// Element.scroll / scrollTo / scrollBy (generated host members of
+/// Element): Element::scrollTo / scrollBy (element.cc:2899-2967) run the
+/// scroll now (`geometry`; the scrolling element's is the viewport's,
+/// ScrollFrameTo / ScrollFrameBy through `scroll_viewport`, the Window
+/// area's viewport scroll with its `viewportScroll` arguments, lent the
+/// element scroll door it falls back to), and the
+/// continuation returns the ScrollPromiseResolver's promise, resolved with
+/// a ScrollResult {interrupted: false} in a task posted by `post_task` on
+/// the Window's host task queue (ResolvePromiseIfIdle: the programmatic
+/// scroll is not animated by these doors). A conversion error rejects the
+/// promise.
+pub fn PrepareElementScroll(
+    document: &RefCell<DOM>,
+    read_metric: Option<&mut ReadUsedMetric>,
+    write_scroll: Option<&mut WriteElementScroll>,
+    scroll_viewport: &mut dyn FnMut(&[HostValue], Option<&mut WriteElementScroll>),
+    post_task: Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool>,
+    receiver: u64,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<HostContinuation> {
+    let request = geometry::ReadElementScroll(member, arguments)?;
+    let node = NodeIndex(document, receiver)?;
+    let request = match request {
+        Ok(request) => request,
+        Err(error) => {
+            let result = error.IntoHostResult();
+            return Some(Box::new(move |_| result));
+        }
+    };
+    let scrolling_element = {
+        let owner = document.borrow();
+        let document = owner.GetDocument();
+        document
+            .Node(document.Root())
+            .Children()
+            .iter()
+            .copied()
+            .find(|&child| document.Node(child).Type() == DOMNodeType::kElement)
+            == Some(node)
+    };
+    if scrolling_element {
+        let coordinate =
+            |value: Option<f64>| value.map_or(HostValue::Undefined(Default::default()), HostValue::Number);
+        scroll_viewport(
+            &[
+                HostValue::Boolean(request.relative),
+                coordinate(request.left),
+                coordinate(request.top),
+                HostValue::String(request.behavior.into()),
+            ],
+            write_scroll,
+        );
+    } else {
+        geometry::ScrollElementBox(document, receiver, node, &request, read_metric, write_scroll);
+    }
+    Some(Box::new(move |runtime| {
+        let capability = match runtime.NewPromiseCapability() {
+            Ok(capability) => capability,
+            Err(exception) => {
+                return HostResult {
+                    exception: Some(exception),
+                    ..Default::default()
+                }
+            }
+        };
+        let resolve = capability.resolve;
+        post_task(Box::new(move |runtime| {
+            let _ = runtime.CallValue(
+                &HostValue::JavaScriptFunction(resolve),
+                &HostValue::default(),
+                &[HostValue::Record(vec![("interrupted".into(), HostValue::Boolean(false))])],
+            );
+        }));
+        value(capability.promise)
+    }))
+}
