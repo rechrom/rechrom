@@ -355,12 +355,12 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   scrollBy and getSelection are routed in group 4). MediaQueryList (routed):
   `idl/media_query_list.idl` (`media_query_list`): MediaQueryList is a
   native EventTarget of the Window's wrapper store (the facade's
-  `AbortBindings` implements `MediaQueryListStore`), media / matches are
+  `WindowWrapperStore` implements `webapi_window::window_members::WindowAreaStore`, for which `MediaQueryListStore` is implemented), media / matches are
   native, addListener / removeListener are host members the facade
   answers through EventTarget's initial add / removeEventListener
   (captured by the DOM bootstrap), and matchMedia is a host member of the
   generated Window answered by the store's `MediaQueryMatcher`
-  (`dom_bindings/abort_signals/media_query_list.rs`). WebApiEngine hands
+  (`webapi_window::window_members`). WebApiEngine hands
   the Window's media values to the store after every viewport /
   preference mutation (`MediaFeaturesChanged`); the lists whose result
   changed and that have `change` listeners are queued once each and
@@ -376,15 +376,15 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   implements) in the facade's script invocation, converting script values
   through `history::HistoryScriptValues`; `bindings::DispatchHistory` takes
   the History the facade resolved from its wrapper. The facade's
-  `PrepareHistoryMember` (dom_bindings/fetch_bindings.rs) recognises the
+  `PrepareHistoryMember` (`webapi_window::window_members`) recognises the
   generated getter, setter and operations on the Window's History wrapper
-  and runs them as `AbortBindings::DispatchHistoryGenerated` in the
+  and runs them as `window_members::WindowMembers::DispatchHistoryGenerated` in the
   Window's navigation script invocation, tracing the History afterwards;
   brand checks read the wrapper's native owner. `window.history` stays the
   bootstrap getter over `__navigationHistoryWindow`; the bootstrap History
   class and the other `__navigationHistory*` members are gone.
   The Window's History is held by `history::HistoryOwner` in the Window
-  wrapper store (`AbortBindings::history`), which roots its wrapper and
+  wrapper store (`window_members::WindowAreaState::history`), which roots its wrapper and
   releases the root on ExecutionContext teardown.
 - `webapi_events` (wave R2): the Web IDL side of Blink core/dom/events and
   core/events over the translated Events and EventTargets of
@@ -405,9 +405,9 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   host graph's listener edges and AbortSignal algorithms). The facade keeps
   the dispatch entry points (`DispatchEventListeners*`,
   `PrepareSyntheticDispatch`, the binding-state members of `GetBoundEvent`),
-  the event-handler attribute glue, the listener-target table,
-  DataTransfer.setDragImage and the AbortSignal / DataTransfer /
-  InputDeviceCapabilities native objects (`abort_signals`).
+  the event-handler attribute glue and the listener-target table. The
+  DataTransfer / InputDeviceCapabilities wrappers and
+  DataTransfer.setDragImage are `webapi_events::data_transfer` (phase T).
   Moved in B1 (`idl/`: Chromium's Event, CustomEvent, UIEvent, MouseEvent,
   KeyboardEvent (subset: no constructor or initKeyboardEvent), InputEvent
   and EventTarget `.idl` files with their `*Init` / listener-options
@@ -422,7 +422,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   traced edge, the Window's EventTimeStampContext for Event.timeStamp) and
   `EventTargetBindingHost` (listener records: the former
   add/removeEventListener glue, `new EventTarget()` through
-  `AbortBindings::CreateGenericEventTarget`). The facade registers the area
+  `WindowWrapperStore::CreateGenericEventTarget`). The facade registers the area
   (`IDLArea::Events`) and routes `DispatchEventsMember` (most derived
   declaring events interface the receiver implements) ahead of the
   hand-written members: host reads of a bound Event (then `GetBoundEvent`),
@@ -484,7 +484,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   HeadersInit fill, the pair iterable over the sorted and combined list;
   the guard is always "none"). A Headers wrapper lives in the document
   bindings' native store, like the Trusted Types objects, and is
-  dispatched by `AbortBindings::DispatchGenerated` without a script
+  dispatched by `WindowWrapperStore::DispatchGenerated` without a script
   invocation. Request and Response own a Headers object (wave B3).
   Navigation API (routed): `idl/` holds Chromium's navigation_api files
   (navigation, navigation_history_entry, navigation_destination,
@@ -497,7 +497,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   (`NavigationState::InvokeHost`). The facade's `PrepareFetchMember`
   prepares every generated getter, operation and `__idlConstruct(
   'NavigateEvent')` (a Window supplement call) on the Window's wrapper
-  store, and `AbortBindings::DispatchGenerated` runs
+  store, and `WindowWrapperStore::DispatchGenerated` runs
   `bindings::DispatchNavigation` in the Window's navigation script
   invocation. The bootstrap Navigation classes are gone; window_webidl.js
   keeps only the `__navigationEventBase` Event-member overrides of
@@ -512,7 +512,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   the Window's wrapper store (`__idlConstruct('XMLHttpRequest')` is a
   Window supplement call) over an EventTarget from
   `event_listeners::CreateGenericTarget` (`CreateEventTarget`). The facade
-  (`dom_bindings/abort_signals/xml_http_request.rs`) implements the doors:
+  (`webapi_fetch::window_fetch`) implements the doors:
   `XMLHttpRequestLoaderHost` is the Window's `XMLHttpRequestLoader`
   (WindowJavaScriptBindings' `xhr`, shared as `Rc<RefCell<_>>` with the
   store), `XMLHttpRequestEventDispatcher` dispatches trusted events
@@ -560,8 +560,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   stream `body` attributes.
   Routing (phase B): the facade's `PrepareFetchMember` prepares the
   generated members of Blob, File, FormData, URL and URLSearchParams and
-  `AbortBindings::DispatchGenerated` runs `DispatchBody` with a
-  `BodyBindingContext` (`dom_bindings/abort_signals/body.rs`): the realm's
+  `WindowWrapperStore::DispatchGenerated` runs `DispatchBody` with a
+  `BodyBindingContext` (`webapi_fetch::window_fetch`): the realm's
   intrinsic JSON.parse / JSON.stringify captured by the DOM bootstrap
   (`__jsonParse` / `__jsonStringify`, `RealmJSON`), the DOMException
   factory, getrandom and the Document's base URL. Their wrappers get
@@ -587,7 +587,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   Blob. fetch is a host member of the generated Window
   (webapi_window's copy of window_or_worker_global_scope_fetch.idl, its
   RequestInfo / RequestInit crossing as `any`): the facade
-  (`dom_bindings/abort_signals/fetch.rs`) calls the bootstrap's
+  (`webapi_fetch::window_fetch`) calls the bootstrap's
   `__fetchRequest`, which invokes the initial value of Request as
   constructor (a throw rejects the promise) and hands the Request to
   `__fetchStart`; `global_fetch::StartFetch` answers a blob: URL from the
@@ -705,8 +705,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   bootstrap's `webgpu` marker. navigator_gpu.idl moved to webapi_window
   (Navigator lives there; `WorkerNavigator includes` commented out): `gpu`
   is a host member of the generated Navigator that the Window bindings
-  answer with the Window store's one GPU wrapper (`AbortBindings::
-  GPUWrapper`, [SameObject]); the facade's `PrepareGPUMember` dispatches
+  answer with the Window store's one GPU wrapper (`webapi_webgpu::window_gpu::
+  WindowGPU::GPUWrapper`, [SameObject]); `webapi_webgpu::window_gpu::PrepareGPUMember` dispatches
   the generated operations with the realm runtime and `GPUImplements`
   answers brand checks. [SecureContext] is generator metadata (not
   enforced, as for Crypto.randomUUID); the console warnings are not
@@ -741,7 +741,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   hashchange event's oldURL / newURL are the generated getters (the
   window_webidl.js HashChangeEvent class and the `__navigationHashChange*`
   arms are gone). TextEncoder / TextDecoder are routed: wrappers of the
-  document store dispatched by `AbortBindings::DispatchGenerated` through
+  document store dispatched by `WindowWrapperStore::DispatchGenerated` through
   `encoding::DispatchEncoding`; encodeInto is native since group 4
   (below). The generator now returns a typed-array result as the
   declared view over the returned buffer (`emit_js`: `new Uint8Array(...)`
@@ -751,7 +751,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   PopStateEvent, ErrorEvent and NavigationCurrentEntryChangeEvent are
   routed: `bindings::ReceiverInterface` names an Event wrapper's
   translated InterfaceName for them (trusted events have no store object),
-  and `AbortBindings::DispatchGenerated` runs `DispatchNavigationEvent` in
+  and `WindowWrapperStore::DispatchGenerated` runs `DispatchNavigationEvent` in
   the Window's navigation script invocation with the Window's History;
   their constructors run in the Window's own bindings. NavigateEvent.
   deferPageSwap and NavigationDeferPageSwapController are the generated
@@ -855,7 +855,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   - Storage (routed, group 2b): Window.localStorage / sessionStorage are
     host members of the generated Window (window_local_storage.idl,
     window_session_storage.idl). The facade keeps both `storage` areas in
-    the Window's wrapper store (`abort_signals/storage.rs`); the first read
+    the Window's wrapper store (`webapi_window::window_members`); the first read
     creates the area's one wrapper with Storage's named-property
     interceptor (StorageArea::AnonymousNamedGetter / Setter,
     NamedPropertyQuery; the runtime's new `HostNamedSetterConversion::
@@ -867,8 +867,8 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     QuotaExceededError. Not yet: `delete storage.key` and own-key
     enumeration (the interceptor has no deleter / enumerator).
   - MessageChannel / MessagePort / MessageEvent (routed, group 2c): the
-    fetch area's `messaging` behind `AbortBindings::
-    DispatchMessagingGenerated` (`abort_signals/messaging.rs`) in the
+    fetch area's `messaging` behind `WindowWrapperStore::
+    DispatchMessagingGenerated` (`webapi_fetch::window_fetch`) in the
     Window's script invocation; `new MessageChannel()` / `new
     MessageEvent()` are Window supplement constructors in the Window's
     store; a trusted MessageEvent is a fetch-area receiver by its
@@ -901,7 +901,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     IdleDeadline is a branded platform object, ids are Blink's.
   - Performance (routed, group 3e): the Window-owned PERFORMANCE object
     is gone. The Window store owns the `PerformanceTimeline`
-    (`AbortBindings::performance`, `abort_signals/performance.rs`), which
+    (`WindowAreaState`, `webapi_window::window_members`), which
     is the native object of `window.performance` (an EventTarget of the
     store, created on the realm global host's first `performance` read
     and cached by the runtime as a same-object attribute). Performance,
@@ -1143,17 +1143,95 @@ glue that phase B's generated bindings replace:
   store, the host graph (`dom_bindings/host_graph.rs`), collection and Attr
   wrapper ids, the live-collection table and ordinary-descriptor identity
   (`dom_bindings/attributes.rs`).
-- Natives not yet in an area: the AbortSignal / DataTransfer /
-  InputDeviceCapabilities objects (`abort_signals.rs`), custom-element
-  definitions and reactions (`custom_elements.rs`), ElementInternals,
-  execCommand (`editor_commands.rs`), the Range wrapper and DOMSelection
+- Natives not yet in an area after phase R: the AbortSignal /
+  DataTransfer / InputDeviceCapabilities objects, custom-element
+  definitions and reactions, ElementInternals, execCommand
+  (`editor_commands.rs`), the Range wrapper and DOMSelection
   (`range_selection.rs`), text-control selection
   (`text_control_selection.rs`), Document.hasFocus, activeElement and
-  currentScript.
+  currentScript (phase T below moved the DataTransfer family, custom
+  elements and ElementInternals).
 
 The interfaces themselves are still hand-written bootstrap script
 (`webapi_bindings/src/{dom,window,animation}_webidl.js`) calling those host
 entry points.
+
+## Phase T: the facade keeps routing only
+
+Phases B/B2 had grown the facade back to 16.35k lines (`src`, tests
+included) by putting per-API logic and per-API store state next to the
+dispatch. Phase T (behaviour-neutral) moved them into the owning areas;
+the facade is 13.38k lines (about 11.3k without its unit tests).
+
+The Window's native wrapper store (DOMDataStore + trace graph +
+ExecutionContext of one Window) is `dom_bindings/window_store.rs`'s
+`WindowWrapperStore` (formerly `abort_signals.rs`' `AbortBindings`). An
+area borrows it through a store trait of its own and keeps its per-API
+state in a struct the store holds:
+
+- `webapi_bindings::wrapper_store`: `NativeObjectStore` (identities,
+  tracing, ExecutionContext facts and the DOMException factory, generic
+  over the native type so this runtime layer names no engine) and
+  `GeneratedCall` (the generated bootstrap's host-call wire: getter,
+  setter, constructor, static member, operation), which the areas'
+  `Prepare*Member` routers read.
+- `webapi_fetch::window_fetch` (`WindowFetchStore` / `WindowFetch`,
+  state `WindowFetchState`): fetch(), the body interfaces' routing (realm
+  JSON, random source, base URL), XMLHttpRequest's response, completions
+  and pending-activity roots, the MessagePort tasks and roots.
+- `webapi_window::window_members` (`WindowAreaStore` / `WindowMembers`,
+  state `WindowAreaState`): History installation and dispatch, the
+  Performance wrapper, entry edges, observer roots and delivery task,
+  localStorage / sessionStorage with the Storage interceptor, matchMedia
+  and the MediaQueryList members and change events, and the routers of the
+  Storage, IdleDeadline, Performance, History and MediaQueryList members.
+- `webapi_webgpu::window_gpu` (`GPUStore` / `WindowGPU`, state
+  `WindowGPUState`): navigator.gpu's wrapper and root, the GPU members
+  and their router.
+- `webapi_events::data_transfer` (`DataTransferStore` /
+  `WindowDataTransfer`): the DataTransfer, DataTransferItemList,
+  DataTransferItem, FileList, InputDeviceCapabilities and InputEvent view
+  wrappers, their trace children, the `__inputDataTransfer*` members and
+  DataTransfer.setDragImage.
+- `webapi_html`: `custom_element_reactions` (the `__ce*` members),
+  `element_internals` (the `__internals*` members) and CloseWatcher's
+  generated dispatch and router (`close_watcher`, whose
+  `CloseWatcherBindings` gained `Host`).
+- `webapi_css`: `wrapper_table` (the CSSOM wrapper ids) and
+  `computed_style::ComputedStyleNamedProperty`.
+- `webapi_dom`: `geometry::ElementScrollOffset` (Element.scrollTop /
+  scrollLeft) and `document::DocumentWrite`.
+
+Cross-area hand-offs (ProgressEvent / MediaQueryListEvent creation for the
+fetch and window areas, resource timing from XHR / fetch() into
+Performance, File values from the fetch area for DataTransfer and
+ElementInternals, FormData construction over the HTML door, the DOM
+exception mapping for HTML) are store-trait methods the facade implements,
+so no area names another.
+
+What stays in the facade, and why:
+
+- `WebApiEngine`, the `JavaScriptHostBindings` implementations of the
+  realm global host (`window_bindings.rs`) and of the host-object
+  namespace host (`dom_bindings.rs`: `get` / `set` / `call` /
+  `PrepareInvocation` and the generated registry), the Window task turn,
+  door injection (`services.rs`' `DOMBindingsHost`).
+- The store and its plumbing every area shares: `window_store.rs`
+  (wrapper identities, trace publication, the AbortSignal context and its
+  timeout task roots, the event and script invocations
+  `AbortInvocation` / `NavigationInvocation` that run listeners across
+  Window reuse), `host_graph.rs`, the listener records
+  (`event_listeners.rs`), the collection / iterator / record tables of the
+  original host protocol, and the ScriptNativeObject adapters of
+  `webapi_dom` objects (`dom_objects.rs`, `geometry_wrappers.rs`,
+  `range_selection.rs`, `token_lists.rs`; `webapi_dom` names no
+  `interaction`).
+- Not moved yet (logic, candidates for the next pass): the realm's event
+  listener dispatch and synthetic dispatch (`services.rs`
+  `DispatchEventListenersWithCall`, `PrepareSyntheticDispatch`,
+  `GetBoundEvent`), the live collection members inside `get` / `call`,
+  the Window global's scroll closures, and the facade's unit tests
+  (about 2k lines of `src`).
 
 ## Phase B plan (behaviour -> Blink, per area)
 
