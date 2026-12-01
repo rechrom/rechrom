@@ -52,6 +52,30 @@ pub fn EmitJS(model: &Model, options: &crate::emit::Options) -> String {
         });
         assert!(pending.len() < before, "webidl_codegen: inheritance cycle");
     }
+    // Web IDL 3.10 legacy callback interface objects (Blink installs one
+    // for a callback interface with constants, v8_node_filter.cc): a
+    // function object that throws when called, has no prototype property
+    // and carries the constants; a global property like an interface
+    // object's.
+    if options.bindings.is_some() {
+        for (name, constants) in &model.callback_interface_constants {
+            let q = Quote(name);
+            let entries: Vec<String> = constants
+                .iter()
+                .map(|c| format!("[{}, {}]", Quote(&c.name), ConstantJS(&c.value)))
+                .collect();
+            let _ = writeln!(
+                out,
+                "{{
+const C = ({{{name}() {{ throw new TypeError('Illegal constructor'); }}}}).{name};
+Object.defineProperty(C, 'length', {{value: 0, configurable: true}});
+for (const [constant, value] of [{}]) Object.defineProperty(C, constant, {{value, enumerable: true}});
+Object.defineProperty(globalThis, {q}, {{value: C, writable: true, configurable: true}});
+}}",
+                entries.join(", ")
+            );
+        }
+    }
     out
 }
 

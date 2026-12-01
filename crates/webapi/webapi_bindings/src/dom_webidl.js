@@ -27,19 +27,6 @@ function constructHTMLElement(newTarget, activeInterface, tag) {
 // add and remove a `change` listener through EventTarget's initial members.
 wrap('__eventTargetAddListener',EventTarget.prototype.addEventListener);
 wrap('__eventTargetRemoveListener',EventTarget.prototype.removeEventListener);
-// MouseEvent.fromElement / toElement (mouse_event.cc): not bound, their
-// IDL type is a non-nullable Node although Blink returns null outside a
-// mouse transition.
-Object.defineProperties(MouseEvent.prototype, {
-  fromElement: {configurable:true, enumerable:true, get() {
-    requireInterface(this, 'MouseEvent');
-    return this.type === 'mouseout' || this.type === 'mouseleave' ? this.target : this.relatedTarget;
-  }},
-  toElement: {configurable:true, enumerable:true, get() {
-    requireInterface(this, 'MouseEvent');
-    return this.type === 'mouseout' || this.type === 'mouseleave' ? this.relatedTarget : this.target;
-  }},
-});
 /*@webidl-generated:dom@*/
 /*@webidl-generated:css@*/
 // The html area's generated interfaces: HTMLElement (with its
@@ -326,16 +313,6 @@ class InputEvent extends UIEvent {
 Object.defineProperty(InputEvent.prototype, Symbol.toStringTag, {value:'InputEvent', configurable:true});
 globalThis.InputEvent=InputEvent;
 install('InputEvent',InputEvent.prototype);
-const NodeFilter=Object.freeze({
-  FILTER_ACCEPT:1,FILTER_REJECT:2,FILTER_SKIP:3,
-  SHOW_ALL:0xffffffff,SHOW_ELEMENT:1,SHOW_ATTRIBUTE:2,SHOW_TEXT:4,
-  SHOW_CDATA_SECTION:8,SHOW_ENTITY_REFERENCE:16,SHOW_ENTITY:32,
-  SHOW_PROCESSING_INSTRUCTION:64,SHOW_COMMENT:128,SHOW_DOCUMENT:256,
-  SHOW_DOCUMENT_TYPE:512,SHOW_DOCUMENT_FRAGMENT:1024,SHOW_NOTATION:2048
-});
-// node_filter.idl is a callback interface with constants; the generator
-// binds it only as an argument type, so its interface object stays here.
-Object.defineProperty(globalThis,'NodeFilter',{value:NodeFilter,writable:true,configurable:true});
 Object.defineProperty(Element.prototype,'attributes',{get(){
   const raw=invoke(this,'attributeList'),result=[];
   for(let i=0;i<raw.length;i++){

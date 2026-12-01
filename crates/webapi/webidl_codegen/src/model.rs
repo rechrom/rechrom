@@ -261,6 +261,9 @@ pub struct Model {
     /// single operation (Blink V8 callback interfaces: a function, or an
     /// object whose operation is looked up when it is called).
     pub callback_interfaces: Vec<(String, String)>,
+    /// The constants of callback interfaces that declare some (Web IDL
+    /// 3.10 legacy callback interface objects: NodeFilter).
+    pub callback_interface_constants: Vec<(String, Vec<Constant>)>,
     pub typedefs: Vec<(String, TypeRef)>,
 }
 
@@ -437,6 +440,30 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
                     model
                         .callback_interfaces
                         .push((d.identifier.0.into(), (*operation).into()));
+                    let constants: Vec<Constant> = d
+                        .members
+                        .body
+                        .iter()
+                        .filter_map(|member| match member {
+                            InterfaceMember::Const(c) => Some(Constant {
+                                name: c.identifier.0.into(),
+                                ty: ConstTypeOf(&c.const_type),
+                                value: ConstLiteral(&c.const_value),
+                                ext: Ext(
+                                    &c.attributes,
+                                    Position::Member,
+                                    file,
+                                    &format!("{}.{}", d.identifier.0, c.identifier.0),
+                                ),
+                            }),
+                            _ => None,
+                        })
+                        .collect();
+                    if !constants.is_empty() {
+                        model
+                            .callback_interface_constants
+                            .push((d.identifier.0.into(), constants));
+                    }
                 }
                 Definition::Typedef(d) => {
                     Ext(&d.attributes, Position::Typedef, file, d.identifier.0);

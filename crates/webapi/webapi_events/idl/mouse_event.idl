@@ -66,8 +66,13 @@
     [MeasureAs=MouseEventMovementY] readonly attribute long movementY;
 
     // Non-standard
-    [MeasureAs=MouseEventFromElement] readonly attribute Node fromElement;
-    [MeasureAs=MouseEventToElement] readonly attribute Node toElement;
+    // webidl_codegen adaptation: fromElement / toElement are nullable
+    // (Blink's MouseEvent::fromElement / toElement return null without a
+    // node target, mouse_event.cc). The original lines:
+    //   [MeasureAs=MouseEventFromElement] readonly attribute Node fromElement;
+    //   [MeasureAs=MouseEventToElement] readonly attribute Node toElement;
+    [MeasureAs=MouseEventFromElement] readonly attribute Node? fromElement;
+    [MeasureAs=MouseEventToElement] readonly attribute Node? toElement;
     [Measure] readonly attribute long layerX;
     [Measure] readonly attribute long layerY;
 };

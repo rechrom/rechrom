@@ -126,6 +126,10 @@ impl WebApiEngine {
         // window.getSelection: the document's Selection.
         let selection = dom.borrow().SelectionWrapperSource();
         window.borrow_mut().SetSelectionWrapper(selection);
+        // The Window-owned platform objects' prototypes.
+        window
+            .borrow_mut()
+            .SetInterfacePrototypes(DOMJavaScriptBindings::InterfacePrototypeSource(&dom));
         Self::ConnectAbortTaskRunner(&dom, &window);
         // The Window's loader is the native XMLHttpRequests' ThreadableLoader;
         // its networking task hands their completions back to the Window's

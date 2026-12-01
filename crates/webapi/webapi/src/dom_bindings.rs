@@ -668,6 +668,19 @@ impl DOMJavaScriptBindings {
     }
     /// `window.performance` (DOMWindowPerformance::performance): the
     /// Window store's Performance wrapper, read by the realm global host.
+    /// The realm's interface prototype objects by interface name (the
+    /// generated bootstrap's `install` registry), read by the realm global
+    /// host for the Window-owned platform objects.
+    pub(crate) fn InterfacePrototypeSource(
+        this: &Rc<RefCell<Self>>,
+    ) -> Rc<dyn Fn(&str) -> Option<HostValue>> {
+        let owner = Rc::downgrade(this);
+        Rc::new(move |name| {
+            let owner = owner.upgrade()?;
+            let owner = owner.try_borrow().ok()?;
+            owner.prototypes.get(name).cloned().map(HostValue::JavaScriptValue)
+        })
+    }
     pub(crate) fn PerformanceWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
         let owner = Rc::downgrade(&self.window_store);
         Rc::new(move || owner.upgrade()?.PerformanceWrapper())
@@ -2072,6 +2085,15 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             if let [HostValue::Object(HostObjectRef { id: 0 }), HostValue::String(interface), HostValue::String(member), ..] =
                 call.arguments
             {
+                // LocalDOMWindow::history() and the Window's Navigation
+                // (window.idl host members): the fetch area's wrappers in
+                // the Window store, read with the script invocation.
+                if interface == "Window" && member == "history" {
+                    return self.native_store.Prepare(0, "__navigationHistoryWindow", &[]);
+                }
+                if interface == "Window" && member == "navigation" {
+                    return self.native_store.Prepare(0, "__navigationWindow", &[]);
+                }
                 if interface == "Window" && matches!(member.as_str(), "localStorage" | "sessionStorage") {
                     let owner = self.window_store.clone();
                     let local = member == "localStorage";

@@ -110,7 +110,7 @@ fn main() {
         },
         Binding {
             interface: "ProcessingInstruction",
-            native: &["target"],
+            native: &["target", "sheet"],
             host: &[],
         },
         Binding {
@@ -133,6 +133,7 @@ fn main() {
             host: &[
                 "children", "querySelector", "querySelectorAll", "getElementsByTagName",
                 "getElementsByClassName", "hasFocus", "currentScript", "createRange",
+                "activeElement", "fullscreenElement", "fullscreenEnabled", "fullscreen",
                 "images", "embeds", "plugins", "links", "forms", "scripts", "anchors",
                 "getElementsByName", "write", "writeln", "queryCommandEnabled",
                 "queryCommandIndeterm", "queryCommandState", "queryCommandSupported",

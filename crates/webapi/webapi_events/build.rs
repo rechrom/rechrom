@@ -5,8 +5,7 @@
 // bootstrap installation of the bound interfaces into $OUT_DIR/webidl.js.
 //
 // `native` members are implemented by this area (`script_event_binding`,
-// `event_target_binding`). Members in neither list keep their hand-written
-// bootstrap script (MouseEvent.fromElement / toElement) or are not exposed
+// `event_target_binding`). Members in neither list are not exposed
 // yet (EventTarget.when: no Observable; UIEvent.pseudoTarget: runtime
 // feature off). InputEvent stays hand-written: its StaticRange is a script
 // object, so InputEventInit.targetRanges and getTargetRanges cannot cross
@@ -50,7 +49,7 @@ fn main() {
                 "constructor", "screenX", "screenY", "clientX", "clientY", "ctrlKey", "shiftKey",
                 "altKey", "metaKey", "button", "buttons", "relatedTarget", "getModifierState",
                 "initMouseEvent", "pageX", "pageY", "x", "y", "offsetX", "offsetY", "movementX",
-                "movementY", "layerX", "layerY",
+                "movementY", "layerX", "layerY", "fromElement", "toElement",
             ],
             host: &[],
         },

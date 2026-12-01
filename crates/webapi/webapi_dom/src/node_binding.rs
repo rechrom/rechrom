@@ -1155,6 +1155,12 @@ impl ProcessingInstructionImpl for NodeBinding<'_> {
     fn target(&self) -> IDLResult<DOMString> {
         Ok(Text(self.Node().Name()))
     }
+    // processing_instruction.h sheet(): the xml-stylesheet sheet, which a
+    // processing instruction only has in an XML document with a loaded
+    // style sheet (Rechrom loads none).
+    fn sheet(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(None)
+    }
 }
 
 // ------------------------------------------------------- DocumentFragment

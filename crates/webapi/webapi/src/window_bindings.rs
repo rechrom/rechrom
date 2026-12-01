@@ -82,6 +82,10 @@ pub struct WindowJavaScriptBindings {
     // `window.getSelection()`: the document's Selection wrapper (bound
     // likewise).
     selection_wrapper: Option<Rc<dyn Fn() -> Option<HostValue>>>,
+    // The realm's interface prototype objects by interface name (bound by
+    // WebApiEngine from the DOM bindings' generated registry): the
+    // prototypes of the Window-owned platform objects.
+    interface_prototypes: Option<Rc<dyn Fn(&str) -> Option<HostValue>>>,
     // One id space for timers and animation frame callbacks.
     next_timer: u64,
     timers: WindowTimers,
@@ -170,6 +174,7 @@ impl WindowJavaScriptBindings {
             performance_wrapper: None,
             gpu_wrapper: None,
             selection_wrapper: None,
+            interface_prototypes: None,
             next_timer: 1,
             timers: WindowTimers::new(),
             animation: ScriptedAnimationController::new(),
@@ -694,6 +699,11 @@ impl WindowJavaScriptBindings {
     pub(crate) fn SetGPUWrapper(&mut self, wrapper: Rc<dyn Fn() -> Option<HostValue>>) {
         self.gpu_wrapper = Some(wrapper);
     }
+    /// The realm's interface prototype objects (the generated bootstrap's
+    /// registry), for the Window-owned platform objects.
+    pub(crate) fn SetInterfacePrototypes(&mut self, prototypes: Rc<dyn Fn(&str) -> Option<HostValue>>) {
+        self.interface_prototypes = Some(prototypes);
+    }
     /// `window.getSelection()`: the document's Selection wrapper.
     pub(crate) fn SetSelectionWrapper(&mut self, wrapper: Rc<dyn Fn() -> Option<HostValue>>) {
         self.selection_wrapper = Some(wrapper);
@@ -1097,10 +1107,15 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
             || (id != self.document_id && self.dom.borrow().UsesOrdinaryProperties(id))
     }
     fn PrototypeFor(&mut self, id: u64) -> HostResult {
-        // The Window bootstrap gives the generated Window-area objects
-        // their prototypes; no DOM interface owns these ids.
+        // The Window-owned platform objects (Location, Navigator, Screen,
+        // the plugin arrays, Crypto) are wrappers of their generated
+        // interfaces (Blink's V8 wrappers of LocalDOMWindow's location_,
+        // navigator_, screen_, ... take the interface's per-context
+        // prototype); no DOM interface owns these ids.
         if webapi_window::bindings::GENERATED_RECEIVERS.contains(&id) {
-            return unhandled();
+            return webapi_window::bindings::InterfaceOf(id)
+                .and_then(|name| self.interface_prototypes.as_ref().and_then(|source| source(name)))
+                .map_or_else(unhandled, value);
         }
         self.dom.borrow_mut().PrototypeFor(id)
     }

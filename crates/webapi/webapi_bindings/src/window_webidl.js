@@ -1,15 +1,5 @@
 (function() {
 'use strict';
-// The Window's Location, Navigator, Screen and plugin arrays are ordinary
-// platform objects of the generated Window-area interfaces
-// (webapi_window::bindings, installed at the DOM bootstrap's `window`
-// marker). The realm global host creates them, so their prototypes are
-// set here, before any member is read.
-Object.setPrototypeOf(location, Location.prototype);
-Object.setPrototypeOf(navigator, Navigator.prototype);
-Object.setPrototypeOf(screen, Screen.prototype);
-Object.setPrototypeOf(navigator.plugins, PluginArray.prototype);
-Object.setPrototypeOf(navigator.mimeTypes, MimeTypeArray.prototype);
 // performance.idl is generated (webapi_window `performance`): the Window's
 // Performance is a wrapper of the Window store. Performance::now is the
 // realm global host's native number operation (V8Performance::
@@ -27,7 +17,6 @@ Object.defineProperty(Performance.prototype, 'now',
   }, 'timing');
   Object.defineProperty(Performance.prototype, 'timing', {get, enumerable: true, configurable: true});
 }
-Object.setPrototypeOf(performance, Performance.prototype);
 // The Window's generated members, routed natively: scroll / scrollTo /
 // scrollBy and getSelection (webapi_window window.idl), the CSS namespace
 // (webapi_css css.idl), DOMException (webapi_dom dom_exception.idl),
@@ -35,12 +24,6 @@ Object.setPrototypeOf(performance, Performance.prototype);
 // and Crypto.getRandomValues ([ViewReference]: the caller's view is filled
 // in place).
 const scrollInvoke = __domInvoke;
-// History is generated (webapi_window history.idl, the DOM bootstrap's
-// `window` marker); window.history stays the Window's getter.
-Object.defineProperty(globalThis,'history',{get(){return scrollInvoke(globalThis,'__navigationHistoryWindow');},enumerable:true,configurable:true});
-// The Window's Crypto (window_or_worker_global_scope_crypto.idl) is a
-// Window-owned platform object of the generated Crypto.
-Object.setPrototypeOf(crypto, Crypto.prototype);
 // XMLHttpRequest is generated (webapi_fetch xml_http_request.idl, installed
 // at the DOM bootstrap's fetch marker, with its EventHandler attributes). A
 // finished load reports its resource timing entry natively.
@@ -277,5 +260,4 @@ Document.prototype.createElementNS = function(namespace, name, options) {
 // Event-member reads over its native event.
 for(const name of ['type','bubbles','cancelable','composed','isTrusted','defaultPrevented','timeStamp'])Object.defineProperty(NavigateEvent.prototype,name,{get(){return scrollInvoke(this,'__navigationEventBase',name);},enumerable:true,configurable:true});
 for(const name of ['preventDefault','stopPropagation','stopImmediatePropagation'])Object.defineProperty(NavigateEvent.prototype,name,{value:function(){scrollInvoke(this,name);},writable:true,enumerable:true,configurable:true});
-Object.defineProperty(globalThis,'navigation',{get(){return scrollInvoke(globalThis,'__navigationWindow');},enumerable:true,configurable:true});
 })()

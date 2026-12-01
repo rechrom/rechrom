@@ -6,9 +6,7 @@
 //! (`BoundEvents`); constructors read their `*Init` dictionaries through the
 //! generated readers.
 //!
-//! Not bound (build.rs): MouseEvent.fromElement / toElement (declared
-//! `Node`, not nullable; the bootstrap keeps their getters),
-//! UIEvent.pseudoTarget (runtime feature off) and InputEvent (its
+//! Not bound (build.rs): UIEvent.pseudoTarget (runtime feature off) and InputEvent (its
 //! StaticRange is a script object; `input_event` keeps the hand-written
 //! interface).
 
@@ -211,6 +209,16 @@ impl<'a, H: EventBindingHost + ?Sized> ScriptEventBinding<'a, H> {
         let native = self.Native()?;
         let owner = native.borrow();
         owner.AsKeyboardEvent().map(read).ok_or(IDLException::NotImplemented)
+    }
+
+    /// Whether this MouseEvent's type is mouseout or mouseleave.
+    fn IsMouseLeaving(&self) -> IDLResult<bool> {
+        let native = self.Native()?;
+        let owner = native.borrow();
+        if owner.AsMouseEvent().is_none() {
+            return Err(IDLException::NotImplemented);
+        }
+        Ok(matches!(owner.BaseEvent().r#type(), "mouseout" | "mouseleave"))
     }
 
     fn Target(&self, current: bool) -> IDLResult<Option<HostObjectRef>> {
@@ -504,6 +512,23 @@ impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_
     }
     fn buttons(&self) -> IDLResult<u16> {
         self.Mouse(MouseEvent::buttons)
+    }
+    // cpp: core/events/mouse_event.cc fromElement / toElement (MSIE
+    // extensions): for mouseout / mouseleave the target is the node left
+    // and the related target the node entered; otherwise the reverse.
+    fn fromElement(&self) -> IDLResult<Option<HostObjectRef>> {
+        if self.IsMouseLeaving()? {
+            self.Target(false)
+        } else {
+            self.relatedTarget()
+        }
+    }
+    fn toElement(&self) -> IDLResult<Option<HostObjectRef>> {
+        if self.IsMouseLeaving()? {
+            self.relatedTarget()
+        } else {
+            self.Target(false)
+        }
     }
     // Node targets only, as `ScriptUIEventMember`.
     fn relatedTarget(&self) -> IDLResult<Option<HostObjectRef>> {
