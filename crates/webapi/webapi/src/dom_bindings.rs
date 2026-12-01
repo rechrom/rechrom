@@ -911,14 +911,32 @@ impl DOMJavaScriptBindings {
                 }));
             }
             let nodes = self.collection_nodes(collection);
+            let interface = CollectionDispatchInterface(&collection.kind);
             if member == "length" {
-                return Self::value(HostValue::Number(nodes.len() as f64));
+                return self
+                    .DispatchCollection(interface, &nodes, IDLOperation::Get, member, &[])
+                    .unwrap_or_else(Self::unhandled);
             }
+            // The indexed property interceptor (V8 IndexedPropertyGetter
+            // callback of bind_gen interface.py): the interface's `getter`
+            // operation; a null answer is not intercepted (undefined).
             // std::from_chars accepts decimal digits without leading +/-/space.
             if !member.is_empty() && member.bytes().all(|c| c.is_ascii_digit()) {
-                if let Ok(index) = member.parse::<usize>() {
-                    if let Some(&id) = nodes.get(index) {
-                        return Self::value(HostValue::Object(HostObjectRef { id }));
+                if let Ok(index) = member.parse::<u32>() {
+                    let getter = GeneratedInterfaces()
+                        .SpecialOperation(interface, webapi_bindings::idl::IDLSpecial::IndexedGetter);
+                    if let Some(result) = getter.and_then(|getter| {
+                        self.DispatchCollection(
+                            interface,
+                            &nodes,
+                            IDLOperation::Call,
+                            getter,
+                            &[HostValue::Number(f64::from(index))],
+                        )
+                    }) {
+                        if matches!(result.value, HostValue::Object(_)) {
+                            return result;
+                        }
                     }
                 }
             }
@@ -1428,36 +1446,13 @@ impl DOMJavaScriptBindings {
                 );
                 return Self::value(HostValue::Object(HostObjectRef { id }));
             }
+            // NodeList / HTMLCollection item and namedItem: the generated
+            // members over the collection's members (`collection_binding`).
             let nodes = self.collection_nodes(collection);
-            if member == "item" {
-                if let Some(HostValue::Number(index)) = arguments.first() {
-                    if *index >= 0.0 && *index < nodes.len() as f64 {
-                        return Self::value(HostValue::Object(HostObjectRef {
-                            id: nodes[*index as usize],
-                        }));
-                    }
-                }
-                return Self::value(HostValue::Null(JavaScriptNull));
-            }
-            if member == "namedItem" {
-                if let Some(HostValue::String(name)) = arguments
-                    .first()
-                    .filter(|a| matches!(a,HostValue::String(s) if !s.is_empty()))
-                {
-                    let owner = self.document.borrow();
-                    let tree = owner.GetDocument();
-                    for &id in nodes.iter() {
-                        let node = tree.Node(tree.FindNodeById(id).unwrap());
-                        if node.FindAttribute("id").is_some_and(|a| a.value == *name)
-                            || node.FindAttribute("name").is_some_and(|a| a.value == *name)
-                        {
-                            return Self::value(HostValue::Object(HostObjectRef { id }));
-                        }
-                    }
-                }
-                return Self::value(HostValue::Null(JavaScriptNull));
-            }
-            return Self::type_error("unknown collection method");
+            let interface = CollectionDispatchInterface(&collection.kind);
+            return self
+                .DispatchCollection(interface, &nodes, IDLOperation::Call, member, arguments)
+                .unwrap_or_else(|| Self::type_error("unknown collection method"));
         }
         // cpp: webapi/dom_bindings.cc:737-759
         if receiver == 0 {
@@ -2923,6 +2918,16 @@ fn CollectionInterfaceName(kind: &str) -> &'static str {
     }
 }
 
+/// The generated interface whose members a collection of `kind` answers
+/// natively: NodeList, else HTMLCollection (HTMLOptionsCollection's own
+/// members are the HTML area's; its inherited ones are HTMLCollection's).
+fn CollectionDispatchInterface(kind: &str) -> &'static str {
+    match CollectionInterfaceName(kind) {
+        "NodeList" => "NodeList",
+        _ => "HTMLCollection",
+    }
+}
+
 // cpp: webapi/dom_bindings.cc:189-197
 fn is_event_handler(name: &str) -> bool {
     matches!(
@@ -3202,6 +3207,26 @@ impl DOMJavaScriptBindings {
             return;
         }
         (self.emit_mutation.borrow_mut())(&mutation);
+    }
+    /// A generated NodeList / HTMLCollection member over `members`, the
+    /// collection's current members (`webapi_dom::collection_binding`).
+    fn DispatchCollection(
+        &self,
+        interface: &str,
+        members: &[HostObjectId],
+        operation: IDLOperation,
+        member: &str,
+        arguments: &[HostValue],
+    ) -> Option<HostResult> {
+        let owner = self.document.borrow();
+        webapi_dom::collection_binding::DispatchCollection(
+            interface,
+            owner.GetDocument(),
+            members,
+            operation,
+            member,
+            arguments,
+        )
     }
     // cpp: webapi/dom_bindings.cc:990-1006
     fn collection(&self, root: HostObjectId, kind: &str, query: &str) -> HostObjectRef {

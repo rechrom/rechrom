@@ -19,6 +19,7 @@
 pub mod bindings;
 pub mod node_binding;
 pub mod collections;
+pub mod collection_binding;
 pub mod document;
 pub mod dom_exception;
 pub mod dataset;

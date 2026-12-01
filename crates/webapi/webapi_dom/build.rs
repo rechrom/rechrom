@@ -172,18 +172,21 @@ fn main() {
             ],
         },
         // NodeList and HTMLCollection (node_list.idl, html_collection.idl):
-        // host members answered by the facade's live collection table
+        // native over the members of the facade's live collection table
         // (length and the indexed and named getters); NodeList's value
         // iterator and HTMLCollection's @@iterator are %Array.prototype%'s.
         Binding {
             interface: "NodeList",
-            native: &[],
-            host: &["item", "length", "iterable"],
+            // `collection_binding` over the members the facade's live
+            // collection table computes; the indexed property
+            // interceptor calls the `getter` operation (item).
+            native: &["item", "length"],
+            host: &["iterable"],
         },
         Binding {
             interface: "HTMLCollection",
-            native: &[],
-            host: &["length", "item", "namedItem"],
+            native: &["length", "item", "namedItem"],
+            host: &[],
         },
         // core/svg and core/mathml element interfaces: the
         // GlobalEventHandlers / DocumentAndElementEventHandlers attributes
