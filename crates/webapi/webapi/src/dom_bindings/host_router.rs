@@ -48,13 +48,6 @@ impl DOMJavaScriptBindings {
                 .cloned()
                 .map_or_else(Self::unhandled, Self::value);
         }
-        if self.iterators.borrow().contains_key(&receiver) {
-            return if member == "next" {
-                self.method(receiver, member)
-            } else {
-                Self::unhandled()
-            };
-        }
         // cpp: webapi/dom_bindings.cc:278-285
         if is_event_handler(member) {
             return self
@@ -569,43 +562,7 @@ impl DOMJavaScriptBindings {
                     |callback| Self::value(HostValue::JavaScriptFunction(callback)),
                 );
         }
-        // cpp: webapi/dom_bindings.cc:701-742
-        if let Some(state) = self.iterators.borrow_mut().get_mut(&receiver) {
-            if member == "@@iterator" {
-                return Self::value(HostValue::Object(HostObjectRef { id: receiver }));
-            }
-            if member == "next" {
-                let collections = self.collections.borrow();
-                let nodes = self.collection_nodes(&collections[&state.collection]);
-                // The iterator step is the DOM area's
-                // (`CollectionIterator::Next`); the result record is this
-                // realm's table.
-                let next = state.Next(&nodes);
-                let done = next.is_none();
-                let value = next.map_or_else(HostValue::default, |id| {
-                    HostValue::Object(HostObjectRef { id })
-                });
-                let id = self.allocate_collection_id();
-                self.StoreRecord(
-                    id,
-                    HashMap::from([
-                        ("done".into(), HostValue::Boolean(done)),
-                        ("value".into(), value),
-                    ]),
-                );
-                return Self::value(HostValue::Object(HostObjectRef { id }));
-            }
-            return Self::type_error("unknown iterator method");
-        }
         if let Some(collection) = self.collections.borrow().get(&receiver) {
-            if member == "@@iterator" {
-                let id = self.allocate_collection_id();
-                self.host_graph.Iterator(id, receiver);
-                self.iterators
-                    .borrow_mut()
-                    .insert(id, CollectionIterator::new(receiver));
-                return Self::value(HostValue::Object(HostObjectRef { id }));
-            }
             // NodeList / HTMLCollection item and namedItem: the generated
             // members over the collection's members (`collection_binding`).
             let nodes = self.collection_nodes(collection);
@@ -1345,17 +1302,12 @@ impl DOMJavaScriptBindings {
         {
             return Self::unhandled();
         }
+        // A collection's @@iterator is its prototype's: %Array.prototype.values%
+        // for an interface with an indexed property getter (Web IDL 3.7.9 /
+        // 3.7.10; Blink bind_gen interface.py installs it on NodeList and
+        // HTMLCollection), the generated `idlArrayIterable`, whose steps read
+        // `length` and the indices through this host.
         if call.symbol != HostSymbol::kNone {
-            if call.operation == HostOperation::kGet
-                && call.symbol == HostSymbol::kIterator
-                && (self.collections.borrow().contains_key(&call.receiver)
-                    || self.iterators.borrow().contains_key(&call.receiver))
-            {
-                return Self::value(HostValue::Method(HostMethodRef {
-                    receiver: call.receiver,
-                    name: "@@iterator".into(),
-                }));
-            }
             return Self::unhandled();
         }
         // CSSRuleList's host property path (its indexed getter); a CSS

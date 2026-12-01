@@ -22,7 +22,6 @@ pub(super) struct DOMHostGraph {
     pending: RefCell<Vec<C>>,
     collections: Rc<RefCell<HashMap<HostObjectId, NodeCollection>>>,
     live_ids: Rc<RefCell<LiveCollectionIds>>,
-    iterators: Rc<RefCell<HashMap<HostObjectId, CollectionIterator>>>,
     records: Rc<RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>>,
     native_record_classes: Rc<RefCell<HashMap<HostObjectId, &'static str>>>,
     listeners: ListenerTargets,
@@ -37,7 +36,6 @@ impl DOMHostGraph {
         document: Rc<RefCell<DOM>>,
         collections: Rc<RefCell<HashMap<HostObjectId, NodeCollection>>>,
         live_ids: Rc<RefCell<LiveCollectionIds>>,
-        iterators: Rc<RefCell<HashMap<HostObjectId, CollectionIterator>>>,
         records: Rc<RefCell<HashMap<HostObjectId, HashMap<String, HostValue>>>>,
         native_record_classes: Rc<RefCell<HashMap<HostObjectId, &'static str>>>,
         listeners: ListenerTargets,
@@ -47,7 +45,6 @@ impl DOMHostGraph {
             document,
             collections,
             live_ids,
-            iterators,
             records,
             native_record_classes,
             listeners,
@@ -156,16 +153,6 @@ impl DOMHostGraph {
             });
         }
     }
-    pub(super) fn Iterator(&self, id: HostObjectId, collection: HostObjectId) {
-        self.pending.borrow_mut().extend([
-            C::Object { id },
-            C::Reference {
-                owner: id,
-                slot: COLLECTION_OWNER,
-                target: Some(collection),
-            },
-        ]);
-    }
     pub(super) fn Record(&self, id: HostObjectId, fields: &HashMap<String, HostValue>) {
         let mut pending = self.pending.borrow_mut();
         pending.push(C::Object { id });
@@ -188,14 +175,12 @@ impl DOMHostGraph {
         let (
             Ok(mut collections),
             Ok(mut live_ids),
-            Ok(mut iterators),
             Ok(mut records),
             Ok(mut listeners),
             Ok(mut events),
         ) = (
             self.collections.try_borrow_mut(),
             self.live_ids.try_borrow_mut(),
-            self.iterators.try_borrow_mut(),
             self.records.try_borrow_mut(),
             self.listeners.try_borrow_mut(),
             self.events.try_borrow_mut(),
@@ -231,7 +216,6 @@ impl DOMHostGraph {
                 }
             }
             events.Retire(id);
-            iterators.remove(&id);
             records.remove(&id);
             self.native_record_classes.borrow_mut().remove(&id);
             self.pending.borrow_mut().push(C::Retire { id });
