@@ -390,7 +390,6 @@ const ASSEMBLY: &[&str] = &[
     // Loader's parser pipeline.
     "script_loading",
     "open",
-    "page_mutation",
     "crate_ladder",
 ];
 
@@ -687,6 +686,24 @@ fn page_document_side_names_no_compositor() {
         }
     }
     assert!(violations.is_empty(), "Page document-side files naming compositor::\n{}", violations.join("\n"));
+}
+
+/// Page is a router (AGENTS.md 1.1, 1.6 "Live objects change only through
+/// their owner"): each input goes to its owner's typed method, which
+/// returns a `foundation::LifecycleInvalidation`. No umbrella mutation enum
+/// crate sits between producers and Page; `page_mutation` was deleted
+/// (crates/browser/README.md, C4) and must not come back.
+#[test]
+fn no_page_mutation_crate() {
+    let graph = graph();
+    assert!(!graph.contains_key("page_mutation"), "page_mutation is a workspace crate again");
+    let dependents: Vec<_> = graph
+        .iter()
+        .filter(|(_, deps)| deps.contains("page_mutation"))
+        .map(|(from, _)| from.clone())
+        .collect();
+    assert!(dependents.is_empty(), "crates depend on page_mutation: {dependents:?}");
+    assert!(!root().join("crates/page_mutation").exists(), "crates/page_mutation exists");
 }
 
 /// `webapi_bindings` is the WebAPI engine's shared JS <-> IDL runtime layer
