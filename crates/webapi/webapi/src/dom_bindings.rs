@@ -161,6 +161,8 @@ pub struct DOMJavaScriptBindings {
     focused_node: Option<u64>,
     write_document: Option<Box<dyn FnMut(&str) -> bool>>,
     change_focus: Option<FocusChangeHandler>,
+    /// HTMLElement::click's simulated click (`webapi_html::doors`).
+    simulated_click: Option<webapi_html::doors::SimulatedClickHandler>,
     pointer_capture: Option<PointerCaptureHandler>,
     collections: Rc<RefCell<HashMap<HostObjectId, NodeCollection>>>,
     // cpp: NodeListsNodeData / LiveNodeList collection caching. Index by the
@@ -471,6 +473,7 @@ impl DOMJavaScriptBindings {
             focused_node: None,
             write_document: None,
             change_focus: None,
+            simulated_click: None,
             pointer_capture: None,
             collections,
             live_collection_ids,
@@ -559,6 +562,119 @@ impl DOMJavaScriptBindings {
     }
     pub fn SetFocusChangeHandler(&mut self, handler: Option<FocusChangeHandler>) {
         self.change_focus = handler;
+    }
+    /// HTMLElement.innerText's setter (HTMLElement::setInnerText) and
+    /// HTMLOptionsCollection add / remove / length setter / indexed setter
+    /// (html_options_collection.cc:73-109), run by the HTML area with the
+    /// DOM emitter once the bindings borrow is released.
+    fn PrepareHTMLTextAndOptions(&self, call: &HostCall<'_>) -> Option<HostContinuation> {
+        use webapi_bindings::wrapper_store::GeneratedCall;
+        let text = |value: &HostValue| -> Vec<u16> {
+            match value {
+                HostValue::String(text) => text.encode_utf16().collect(),
+                HostValue::String16(units) => units.to_vec(),
+                _ => Vec::new(),
+            }
+        };
+        let options_root = |id: HostObjectId| {
+            self.collections
+                .borrow()
+                .get(&id)
+                .filter(|collection| collection.kind == "options")
+                .map(|collection| collection.root)
+        };
+        let document = self.document.clone();
+        let emit = self.emit_mutation.clone();
+        // The indexed setter of an options collection wrapper (a host
+        // property write; AnonymousIndexedSetter).
+        if call.operation == HostOperation::kSet {
+            let select = options_root(call.receiver)?;
+            let option = call.arguments.first().cloned().unwrap_or_default();
+            // The length setter reached through the exotic wrapper's host
+            // property write ([CEReactions] unsigned long conversion).
+            if call.member == "length" {
+                let length = match &option {
+                    HostValue::Number(length) if length.is_finite() => (*length as i64 as u32) as usize,
+                    _ => 0,
+                };
+                return Some(Box::new(move |_| {
+                    webapi_html::options_collection::SetLength(&document, select, length, &mut |m| {
+                        (emit.borrow_mut())(m)
+                    })
+                }));
+            }
+            let index = call.member.parse::<u32>().ok().filter(|index| index.to_string() == call.member)?;
+            return Some(Box::new(move |_| {
+                webapi_html::options_collection::SetOption(&document, select, index as usize, &option, &mut |m| {
+                    (emit.borrow_mut())(m)
+                })
+            }));
+        }
+        match GeneratedCall::Read(call)? {
+            GeneratedCall::Setter {
+                receiver,
+                interface: "HTMLElement",
+                member: "innerText",
+                value,
+            } => {
+                let id = self.LocalHostObject(receiver)?;
+                if !self.ImplementsDOMInterface(id, "HTMLElement") {
+                    return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+                }
+                let units = text(value);
+                Some(Box::new(move |_| {
+                    webapi_html::html_element_text::SetInnerText(&document, id, &units, &mut |m| {
+                        (emit.borrow_mut())(m)
+                    })
+                }))
+            }
+            GeneratedCall::Setter {
+                receiver,
+                interface: "HTMLOptionsCollection",
+                member: "length",
+                value,
+            } => {
+                let select = options_root(self.LocalHostObject(receiver)?)?;
+                let length = match value {
+                    HostValue::Number(length) => *length as usize,
+                    _ => 0,
+                };
+                Some(Box::new(move |_| {
+                    webapi_html::options_collection::SetLength(&document, select, length, &mut |m| {
+                        (emit.borrow_mut())(m)
+                    })
+                }))
+            }
+            GeneratedCall::Operation {
+                receiver,
+                member: member @ ("add" | "remove"),
+                arguments,
+            } => {
+                let select = options_root(self.LocalHostObject(receiver)?)?;
+                let member = member.to_owned();
+                let arguments = arguments.to_vec();
+                Some(Box::new(move |_| {
+                    let mut emit = |m: &DOMMutation| (emit.borrow_mut())(m);
+                    if member == "add" {
+                        let element = arguments.first().cloned().unwrap_or_default();
+                        let before = arguments.get(1).cloned().unwrap_or_default();
+                        webapi_html::options_collection::Add(&document, select, &element, &before, &mut emit)
+                    } else {
+                        let index = match arguments.first() {
+                            Some(HostValue::Number(index)) => *index,
+                            _ => -1.0,
+                        };
+                        webapi_html::options_collection::Remove(&document, select, index, &mut emit)
+                    }
+                }))
+            }
+            _ => None,
+        }
+    }
+
+    /// HTMLElement::click's DispatchSimulatedClick door.
+    pub fn SetSimulatedClickHandler(&mut self, handler: Option<webapi_html::doors::SimulatedClickHandler>) {
+        self.simulated_click = handler;
     }
     pub fn SetDOMEventTargetResolver(&mut self, resolver: services::DOMEventTargetResolver) {
         self.services.host.resolve_event_target = Some(resolver);
@@ -879,6 +995,11 @@ impl DOMJavaScriptBindings {
                 );
         }
         if let Some(collection) = self.collections.borrow().get(&receiver) {
+            // HTMLOptionsCollection's own operations live on its generated
+            // prototype.
+            if collection.kind == "options" && matches!(member, "add" | "remove" | "selectedIndex") {
+                return Self::unhandled();
+            }
             if member == "item"
                 || (member == "namedItem"
                     && CollectionInterfaceName(&collection.kind) != "NodeList")
@@ -2144,6 +2265,12 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 }
             }
         }
+        // HTMLElement.innerText's setter and HTMLOptionsCollection's
+        // mutators (`webapi_html::html_element_text`, `options_collection`):
+        // several DOM mutations, each applied before the next is computed.
+        if let Some(continuation) = self.PrepareHTMLTextAndOptions(call) {
+            return Some(continuation);
+        }
         // FontFaceSet.ready (a host member: the Document's ready property)
         // and the CSS area's promise-returning operations
         // (CSSStyleSheet.replace, FontFaceSet.load), whose value the area
@@ -2483,6 +2610,20 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             return Some(Box::new(move |runtime| {
                 if let Some(handler) = handler {
                     handler(id, focus, runtime);
+                }
+                HostResult::default()
+            }));
+        }
+        // HTMLElement::click (a host member of the generated HTMLElement):
+        // the Page's simulated click from script.
+        if call.operation == HostOperation::kCall && member == "click" {
+            if !self.ImplementsDOMInterface(id, "HTMLElement") {
+                return Some(Box::new(|_| Self::type_error("Illegal invocation")));
+            }
+            let handler = self.simulated_click.clone();
+            return Some(Box::new(move |runtime| {
+                if let Some(handler) = handler {
+                    handler(id, runtime);
                 }
                 HostResult::default()
             }));

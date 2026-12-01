@@ -1716,6 +1716,18 @@ impl<'a> Interaction<'a> {
         }
     }
 
+    /// HTMLElement::click (Chromium core/html/html_element.cc:3689-3695 at
+    /// 6c1d401f): DispatchSimulatedClick(nullptr, kFromScript) on `target`
+    /// through the frame's EventDispatcher (event_dispatcher.cc:95-157,
+    /// which skips an element already dispatching a simulated click).
+    pub fn DispatchSimulatedClickFromScript(&self, target: u64, document: &InteractionDocument) {
+        use interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope;
+        let _emit_state = self.ExitGuard();
+        let _ = self
+            .Dispatcher(document, None)
+            .DispatchSimulatedClick(target, SimulatedClickCreationScope::kFromScript);
+    }
+
     // cpp: interaction/interaction_engine.cc:237-244
     /// The frame's EventDispatchUnit clock, for an embedder that creates a
     /// Blink Event (its timestamp) before handing it to DispatchNativeDOMEvent.

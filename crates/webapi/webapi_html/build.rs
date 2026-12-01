@@ -100,6 +100,10 @@ fn main() {
             host: &[
                 "offsetTop", "offsetLeft", "offsetWidth", "offsetHeight", "focus", "blur",
                 "style", "attachInternals", "dataset",
+                // HTMLElement::click (the Page's simulated click) and
+                // innerText (the Page's ElementInnerTextCollector; the
+                // setter is `html_element_text::SetInnerText`).
+                "click", "innerText",
             ],
         },
         Binding {
@@ -121,11 +125,14 @@ fn main() {
             host: &["options", "validity", "labels"],
         },
         // HTMLSelectElement.options' collection (the facade's live
-        // collection table): HTMLCollection's members only.
+        // collection table): the length setter, add and remove run
+        // `options_collection` over the owner select
+        // (html_options_collection.cc:73-109); the indexed setter is the
+        // facade's property write on the wrapper.
         Binding {
             interface: "HTMLOptionsCollection",
             native: &[],
-            host: &[],
+            host: &["length", "add", "remove"],
         },
         Binding {
             interface: "HTMLTextAreaElement",

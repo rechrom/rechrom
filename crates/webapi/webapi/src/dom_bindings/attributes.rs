@@ -326,6 +326,26 @@ impl DOMJavaScriptBindings {
                 Some(Self::value(HostValue::Number(length as f64)))
             }
             ("HTMLIFrameElement", "sandbox") => Some(self.TokenListFor(receiver, "sandbox")),
+            // Element::innerText (element_inner_text.cc:502-513) through
+            // the Page's ElementInnerTextCollector door; without a Page,
+            // the textContent of an element that is not being rendered.
+            ("HTMLElement", "innerText") => {
+                let units = self
+                    .services
+                    .host
+                    .read_inner_text
+                    .as_mut()
+                    .and_then(|read| read(receiver))
+                    .or_else(|| {
+                        let owner = self.document.borrow();
+                        let document = owner.GetDocument();
+                        document
+                            .FindNodeById(receiver)
+                            .map(|index| document.TextContentUTF16(index).to_vec())
+                    })
+                    .unwrap_or_default();
+                Some(Self::value(HostValue::String16(units.into())))
+            }
             _ => None,
         }
     }

@@ -24,6 +24,16 @@ use javascript::javascript_runtime::{HostObjectId, JavaScriptHostRuntime};
 // Scoped ownership adapter for source DOMBindingsHost::change_focus.
 pub type FocusChangeHandler = Rc<dyn Fn(HostObjectId, bool, &mut dyn JavaScriptHostRuntime)>;
 
+/// HTMLElement::click (core/html/html_element.cc:3689-3695):
+/// DispatchSimulatedClick(nullptr, kFromScript) through the Page's
+/// Interaction event dispatcher, its listeners run in the runtime.
+pub type SimulatedClickHandler = Rc<dyn Fn(HostObjectId, &mut dyn JavaScriptHostRuntime)>;
+
+/// Element::innerText (core/editing/element_inner_text.cc:502-513): the
+/// Page's ElementInnerTextCollector over the resident layout tree for the
+/// element; `None` when the element is unknown.
+pub type ReadInnerText = Box<dyn FnMut(HostObjectId) -> Option<Vec<u16>>>;
+
 /// ListedElement::checkValidity / reportValidity and
 /// HTMLFormElement::checkValidity / reportValidity
 /// (core/html/forms/listed_element.cc, html_form_element.cc): `true` to

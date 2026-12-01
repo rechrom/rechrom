@@ -143,6 +143,9 @@ pub struct DOMBindingsHost {
     /// None means this used metric is not applicable (for example CSS width
     /// on a non-replaced inline); CSSOM then serializes the computed value.
     pub read_metric: Option<webapi_dom::doors::ReadUsedMetric>,
+    /// HTMLElement.innerText's getter: the Page's ElementInnerTextCollector
+    /// over the layout tree (`webapi_html::doors::ReadInnerText`).
+    pub read_inner_text: Option<webapi_html::doors::ReadInnerText>,
     /// Window area doors (`webapi_window::doors`): CSSOM View's Window
     /// branch reads the layout viewport and writes programmatic scrolls.
     pub read_viewport_scroll: Option<webapi_window::doors::ReadViewportScroll>,

@@ -5,6 +5,7 @@ pub mod editing_strategy;
 pub mod editing_style;
 pub mod editor;
 pub mod editor_key_bindings;
+pub mod element_inner_text;
 pub mod ephemeral_range;
 pub mod frame_selection;
 pub mod gesture_selection;

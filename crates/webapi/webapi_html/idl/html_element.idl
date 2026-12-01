@@ -41,6 +41,7 @@
     // user interaction
     [CEReactions, GetterCallWith=ScriptState] attribute (boolean or unrestricted double or DOMString)? hidden;
     [CEReactions, Reflect] attribute boolean inert;
+    [RuntimeCallStatsCounter=HTMLElementClick] void click();
     [CEReactions, Reflect] attribute DOMString accessKey;
 
     // webidl_codegen adaptation: the AttachInternalsOptions argument is
@@ -55,6 +56,14 @@
     [ImplementedAs=offsetLeftForBinding] readonly attribute long offsetLeft;
     [ImplementedAs=offsetWidthForBinding] readonly attribute long offsetWidth;
     [ImplementedAs=offsetHeightForBinding] readonly attribute long offsetHeight;
+
+    // webidl_codegen adaptation: innerText's TrustedScript union member is
+    // another area's interface ([CrossAreaUnion] would pass it through; a
+    // TrustedScript converts through its stringifier instead, as
+    // setInnerTextForBinding's TrustedTypes check finds no policy). The
+    // original line:
+    //   [CEReactions, RaisesException=Setter, MeasureAs=HTMLElementInnerText, ImplementedAs=innerTextForBinding] attribute ([LegacyNullToEmptyString] DOMString or TrustedScript) innerText;
+    [CEReactions, RaisesException=Setter, MeasureAs=HTMLElementInnerText, ImplementedAs=innerTextForBinding] attribute [LegacyNullToEmptyString] DOMString innerText;
 
     // Popover API
     [MeasureAs=ElementTogglePopover,RaisesException] boolean togglePopover(optional (TogglePopoverOptions or boolean) options);

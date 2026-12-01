@@ -552,6 +552,34 @@ impl PageInteraction {
                     &focus_document,
                 );
             })));
+        // HTMLElement::click (html_element.cc:3689-3695): the frame's
+        // simulated click from script, its listeners run in this runtime.
+        let click_engine = engine.clone();
+        let click_document = document.clone();
+        let click_bindings = weak.clone();
+        let click_listeners = listeners.clone();
+        let click_errors = errors.clone();
+        let click_reporter = error_reporter.clone();
+        bindings
+            .borrow_mut()
+            .SetSimulatedClickHandler(Some(Rc::new(move |id, runtime| {
+                let Some(_bindings) = click_bindings.upgrade() else {
+                    return;
+                };
+                let scoped_runtime = RefCell::new(runtime);
+                let listeners = Rc::new(|invocation: &EventListenerInvocation<'_>,
+                source_document: &interaction::ownership::InteractionDocument,
+                _: &interaction::ownership::InteractionDOMMutationEmitter| {
+                click_listeners.Dispatch(source_document, invocation,
+                    &mut **scoped_runtime.borrow_mut(), &mut |error| {
+                        let reporter = click_reporter.borrow().clone();
+                        if let Some(reporter) = reporter { reporter(error); }
+                        else { click_errors.borrow_mut().push(error.clone()); }
+                    })
+            });
+                let scoped = click_engine.WithScopedListeners(listeners);
+                scoped.DispatchSimulatedClickFromScript(id, &click_document);
+            })));
         // cpp: browser/browser.cc:668-670
         let form_data_transaction: Rc<RefCell<Option<FormDataTransaction>>> = Default::default();
         let form_submission_transaction: Rc<RefCell<Option<FormSubmissionTransaction>>> =

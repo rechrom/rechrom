@@ -769,6 +769,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
     let invalidate = Rc::downgrade(frame);
     let geometry = runtime.clone();
     let metric = runtime.clone();
+    let inner_text = runtime.clone();
     let sheets = runtime.clone();
     let fonts = runtime.clone();
     let domain = frame.domain.clone();
@@ -939,6 +940,13 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 .Output()?
                 .Node(id)
                 .and_then(|node| node.Metric(query))
+        })),
+        // Element::innerText (element_inner_text.cc:502-513): the
+        // ElementInnerTextCollector over the resident layout tree.
+        read_inner_text: Some(Box::new(move |id| {
+            let layout = inner_text.layout.borrow();
+            let owner = inner_text.document.borrow();
+            ElementInnerTextFromLayout(layout.Output().as_ref(), owner.GetDocument(), id)
         })),
         ..Default::default()
     }
@@ -1326,4 +1334,49 @@ impl LocalFrameWindow {
             }
         }), None);
     }
+}
+
+/// Element::GetInnerTextWithoutUpdate (element_inner_text.cc:511-513):
+/// Interaction's ElementInnerTextCollector over `output`'s resident
+/// LayoutObjects (`LayoutNode::InnerTextLayoutFacts` / `ForEachInnerTextRun`)
+/// for element `id`; the door of HTMLElement.innerText's getter.
+pub(crate) fn ElementInnerTextFromLayout(
+    output: Option<&layout::output::LayoutOutput<'_>>,
+    document: &dom::Document,
+    id: u64,
+) -> Option<Vec<u16>> {
+    use interaction::editing::core::editing::element_inner_text::{
+        ElementInnerText, InnerTextFacts, InnerTextLayoutFns,
+    };
+    let facts = |node: u64| {
+        let node = output?.Node(node)?;
+        let facts = node.InnerTextLayoutFacts();
+        Some(InnerTextFacts {
+            visible: facts.visible,
+            block_level: facts.block_level,
+            table_cell: facts.table_cell,
+            table_row: facts.table_row,
+            cell_has_next: facts.cell_has_next,
+            row_needs_newline: facts.row_needs_newline,
+        })
+    };
+    let runs = |node: u64, emit: &mut dyn FnMut(&[u16])| {
+        if let Some(node) = output.and_then(|output| output.Node(node)) {
+            node.ForEachInnerTextRun(&mut |text, start, end| {
+                if let Some(run) = text.Span16().and_then(|units| units.get(start as usize..end as usize)) {
+                    emit(run);
+                }
+            });
+        }
+    };
+    let index = document.FindNodeById(id)?;
+    Some(ElementInnerText(
+        document,
+        index,
+        false,
+        &InnerTextLayoutFns {
+            facts: &facts,
+            runs: &runs,
+        },
+    ))
 }

@@ -2958,6 +2958,7 @@ impl PageState {
         let state = self;
         let style = state.clone();
         let metric = state.clone();
+        let inner_text = state.clone();
         let geometry = state.clone();
         let scroll = state.clone();
         let viewport_scroll = state.clone();
@@ -3117,6 +3118,18 @@ impl PageState {
                 let layout = metric.layout_engine.borrow();
                 let output = layout.Output()?;
                 output.Node(id).map_or(Some(0.0), |node| node.Metric(query))
+            })),
+            // Element::innerText (element_inner_text.cc:502-513):
+            // UpdateStyleAndLayoutForNode, then the collector.
+            read_inner_text: Some(Box::new(move |id| {
+                inner_text.EnsureLayoutOutputForNode(id);
+                let layout = inner_text.layout_engine.borrow();
+                let owner = inner_text.document.borrow();
+                local_frame_window::ElementInnerTextFromLayout(
+                    layout.Output().as_ref(),
+                    owner.GetDocument(),
+                    id,
+                )
             })),
             dispatch_synthetic: None,
             submit_form: None,
