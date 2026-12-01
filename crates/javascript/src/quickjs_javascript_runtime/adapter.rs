@@ -877,6 +877,86 @@ impl Context {
         Some(unsafe { core::slice::from_raw_parts(data, length) }.to_vec())
     }
 
+    /// The element type name and byte length of a TypedArray `value`
+    /// (Blink's DOMArrayBufferView::GetType / byteLength), `None` for any
+    /// other value (a DataView among them). quickjs.c's JSClassEnum lists
+    /// JS_CLASS_UINT8C_ARRAY .. JS_CLASS_FLOAT64_ARRAY right after
+    /// JS_CLASS_ARRAY_BUFFER and JS_CLASS_SHARED_ARRAY_BUFFER, whose class
+    /// this context probed (`array_buffer_class`), as `array_buffer_copy`
+    /// relies on.
+    pub fn typed_array_info(&self, value: &Value) -> Option<(&'static str, usize)> {
+        const NAMES: [&str; 12] = [
+            "Uint8ClampedArray",
+            "Int8Array",
+            "Uint8Array",
+            "Int16Array",
+            "Uint16Array",
+            "Int32Array",
+            "Uint32Array",
+            "BigInt64Array",
+            "BigUint64Array",
+            "Float16Array",
+            "Float32Array",
+            "Float64Array",
+        ];
+        let Value::Object(object) = value else {
+            return None;
+        };
+        let class = unsafe { JS_GetClassID(object.0.raw) };
+        let first = self.data().array_buffer_class + 2;
+        let name = *NAMES.get(class.checked_sub(first)? as usize)?;
+        let (_, length) = self.typed_array_range(object.0.raw)?;
+        Some((name, length))
+    }
+    /// JS_GetTypedArrayBuffer's (offset, length) of typed array `raw`;
+    /// `None` when it is out of bounds (a detached or shrunk buffer), whose
+    /// TypeError is discarded.
+    fn typed_array_range(&self, raw: JSValue) -> Option<(usize, usize)> {
+        let ctx = self.owner.ctx;
+        let (mut offset, mut length) = (0usize, 0usize);
+        let buffer = unsafe {
+            JS_GetTypedArrayBuffer(ctx, raw, &mut offset, &mut length, ptr::null_mut())
+        };
+        if JS_IsException(buffer) != 0 {
+            unsafe { JS_FreeValue(ctx, JS_GetException(ctx)) };
+            return None;
+        }
+        unsafe { JS_FreeValue(ctx, buffer) };
+        Some((offset, length))
+    }
+    /// Writes `bytes` into TypedArray `value` from its first byte (Blink's
+    /// implementations fill a DOMArrayBufferView's BaseAddress in place).
+    /// False when `value` is not a typed array, is out of bounds, or
+    /// `bytes` exceeds its byte length.
+    pub fn write_typed_array(&self, value: &Value, bytes: &[u8]) -> bool {
+        if self.typed_array_info(value).is_none() {
+            return false;
+        }
+        let Value::Object(object) = value else {
+            return false;
+        };
+        let ctx = self.owner.ctx;
+        let (mut offset, mut length) = (0usize, 0usize);
+        let buffer = unsafe {
+            JS_GetTypedArrayBuffer(ctx, object.0.raw, &mut offset, &mut length, ptr::null_mut())
+        };
+        if JS_IsException(buffer) != 0 {
+            unsafe { JS_FreeValue(ctx, JS_GetException(ctx)) };
+            return false;
+        }
+        let mut size = 0usize;
+        let data = unsafe { JS_GetArrayBuffer(ctx, &mut size, buffer) };
+        let written = !data.is_null() && bytes.len() <= length && offset + length <= size;
+        if written {
+            unsafe { core::slice::from_raw_parts_mut(data.add(offset), bytes.len()) }
+                .copy_from_slice(bytes);
+        } else if data.is_null() {
+            unsafe { JS_FreeValue(ctx, JS_GetException(ctx)) };
+        }
+        unsafe { JS_FreeValue(ctx, buffer) };
+        written
+    }
+
     pub(super) fn memory_usage(&self) -> JSMemoryUsage {
         let mut usage: JSMemoryUsage = unsafe { std::mem::zeroed() };
         unsafe { JS_ComputeMemoryUsage(self.owner.rt, &mut usage) };

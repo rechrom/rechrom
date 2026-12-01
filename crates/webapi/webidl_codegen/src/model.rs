@@ -204,6 +204,9 @@ pub struct Interface {
     pub members: Vec<Member>,
     pub includes: Vec<String>,
     pub unresolved_includes: Vec<String>,
+    /// A namespace (Web IDL 2.6): no interface object or prototype; its
+    /// operations are static members of the namespace object.
+    pub namespace: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -333,6 +336,20 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
                         members: InterfaceMembers(&d.members.body, file, d.identifier.0),
                         includes: Vec::new(),
                         unresolved_includes: Vec::new(),
+                        namespace: false,
+                    });
+                }
+                Definition::Namespace(d) => {
+                    let ext = Ext(&d.attributes, Position::Interface, file, d.identifier.0);
+                    model.interfaces.push(Interface {
+                        name: d.identifier.0.into(),
+                        file: file.into(),
+                        inherits: None,
+                        ext,
+                        members: NamespaceMembers(&d.members.body, file, d.identifier.0),
+                        includes: Vec::new(),
+                        unresolved_includes: Vec::new(),
+                        namespace: true,
                     });
                 }
                 Definition::PartialInterface(d) => {
@@ -428,10 +445,6 @@ pub fn Lower(sources: &[Source<'_>]) -> Model {
                         file.to_string(),
                     ));
                 }
-                Definition::Namespace(d) => panic!(
-                    "webidl_codegen: {file}: namespace {} is not supported yet",
-                    d.identifier.0
-                ),
                 Definition::PartialNamespace(d) => panic!(
                     "webidl_codegen: {file}: partial namespace {} is not supported yet",
                     d.identifier.0
@@ -596,6 +609,51 @@ fn RawExt(list: &Option<ExtendedAttributeList<'_>>) -> Vec<ExtAttr> {
             },
         })
         .collect()
+}
+
+/// A namespace's members (Web IDL 2.6): its regular operations and
+/// read-only attributes lower as static members (the namespace object has
+/// no prototype; Blink's bind_gen installs them on the namespace object).
+fn NamespaceMembers(
+    members: &[weedle::namespace::NamespaceMember<'_>],
+    file: &str,
+    owner: &str,
+) -> Vec<Member> {
+    use weedle::namespace::NamespaceMember;
+    let mut lowered = Vec::new();
+    for member in members {
+        match member {
+            NamespaceMember::Operation(o) => {
+                let Some(identifier) = o.identifier else {
+                    panic!("webidl_codegen: {file}: unnamed namespace operation on {owner}");
+                };
+                let name = identifier.0;
+                let qualified = format!("{owner}.{name}");
+                lowered.push(Member::Operation(Operation {
+                    name: name.into(),
+                    ret: ReturnTypeOf(&o.return_type, file, &qualified),
+                    args: Arguments(&o.args.body.list, file, &qualified),
+                    is_static: true,
+                    stringifier: false,
+                    special: None,
+                    ext: Ext(&o.attributes, Position::Member, file, &qualified),
+                }));
+            }
+            NamespaceMember::Attribute(a) => {
+                let name = a.identifier.0;
+                let qualified = format!("{owner}.{name}");
+                lowered.push(Member::Attribute(Attribute {
+                    name: name.into(),
+                    ty: AttributedTypeRef(&a.type_, file, &qualified),
+                    readonly: true,
+                    is_static: true,
+                    stringifier: false,
+                    ext: Ext(&a.attributes, Position::Member, file, &qualified),
+                }));
+            }
+        }
+    }
+    lowered
 }
 
 fn InterfaceMembers(members: &[InterfaceMember<'_>], file: &str, owner: &str) -> Vec<Member> {

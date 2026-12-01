@@ -82,6 +82,19 @@ impl Emitter<'_> {
         let q = Quote(name);
         let (operations, constructors) = Self::Groups(interface);
         let constructor_bound = self.MemberBound(name, "constructor").is_some() && !constructors.is_empty();
+        if interface.namespace {
+            // A namespace (Web IDL 3.13; Blink installs it as an ordinary
+            // object, bind_gen namespace.py): its operations and attributes
+            // are static members of the namespace object.
+            let _ = writeln!(
+                out,
+                "// IDL namespace {name} ({})\nconst {name} = {{}};\nidlNamespace({name}, {q});\n{{",
+                interface.file
+            );
+            self.StaticMembersJS(interface, &operations, out);
+            let _ = writeln!(out, "}}");
+            return;
+        }
         let _ = writeln!(out, "// IDL interface {name} ({})", interface.file);
         let extends = interface
             .inherits
@@ -131,7 +144,14 @@ impl Emitter<'_> {
         // An interface behind a disabled runtime feature keeps its place in
         // the prototype chain but has no global property.
         let global = !Has(&interface.ext, "LegacyNoInterfaceObject") && !Has(&interface.ext, "RuntimeEnabled");
-        let _ = writeln!(out, "idlInterface({name}, {q}, {length}, {global});\n{{\nconst P = {name}.prototype;");
+        let _ = writeln!(out, "idlInterface({name}, {q}, {length}, {global});");
+        // Web IDL 3.14.1: the DOMException prototype object's [[Prototype]]
+        // is %Error.prototype% (Blink's V8DOMException template inherits
+        // the Error prototype).
+        if name == "DOMException" {
+            let _ = writeln!(out, "Object.setPrototypeOf({name}.prototype, Error.prototype);");
+        }
+        let _ = writeln!(out, "{{\nconst P = {name}.prototype;");
         // [Global] (Web IDL 3.7.1, 3.7.6, 3.7.7; Blink installs a global
         // interface's members on its instance template): the realm global
         // object is the interface's one instance. Its [[Prototype]] is the
@@ -290,7 +310,12 @@ impl Emitter<'_> {
             // the wrapper returns the declared view over that buffer, as
             // Blink's ToV8 of a NotShared<DOMUint8Array> does.
             let view = match &installed[0].ret {
-                IdlType::Buffer(name) if crate::emit::SpanElement(name).is_some() => Some(*name),
+                IdlType::Buffer(name)
+                    if crate::emit::SpanElement(name).is_some()
+                        && !Has(&installed[0].ext, "ViewReference") =>
+                {
+                    Some(*name)
+                }
                 _ => None,
             };
             let call = |wire: &str| {
@@ -307,6 +332,7 @@ impl Emitter<'_> {
                 receiver_check(&mut body);
             }
             self.OperationBodyJS(&installed, &site, &call, &mut body);
+            let body = PromiseBody(matches!(installed[0].ret, IdlType::Promise(_)), body);
             let target = if is_static { name.as_str() } else { member_target };
             let _ = writeln!(
                 out,
@@ -367,6 +393,53 @@ impl Emitter<'_> {
             }
         }
         let _ = writeln!(out, "}}");
+    }
+
+    /// The bound operations of namespace `interface` (Web IDL 3.13.1:
+    /// writable, enumerable, configurable properties of the namespace
+    /// object): each crosses as `__idlStatic` with the namespace and the
+    /// operation name, like a static operation.
+    fn StaticMembersJS(&self, interface: &Interface, operations: &[(String, Vec<&Operation>)], out: &mut String) {
+        let name = &interface.name;
+        let q = Quote(name);
+        for member in &interface.members {
+            if let Member::Attribute(attribute) = member {
+                assert!(
+                    self.MemberBound(name, &attribute.name).is_none(),
+                    "webidl_codegen: namespace attribute {name}.{} is not supported",
+                    attribute.name
+                );
+            }
+        }
+        for (op_name, group) in operations {
+            if self.MemberBound(name, op_name).is_none() {
+                continue;
+            }
+            let installed = self.Installed(group);
+            let length = installed.iter().map(|o| Required(&o.args)).min().unwrap_or(0);
+            let max = installed.iter().map(|o| o.args.len()).max().unwrap_or(0);
+            let site = Site {
+                interface: name,
+                member: op_name,
+                constructor: false,
+            };
+            let raises = installed.iter().any(|o| Has(&o.ext, "RaisesException"));
+            let callee = format!("globalThis, '__idlStatic', {q}, {}", Quote(op_name));
+            let call = |wire: &str| {
+                let call = format!("invoke({callee}{wire})");
+                let call = if raises { format!("idlRaise({call})") } else { call };
+                format!("return {call};")
+            };
+            let mut body = String::new();
+            self.OperationBodyJS(&installed, &site, &call, &mut body);
+            let body = PromiseBody(matches!(installed[0].ret, IdlType::Promise(_)), body);
+            let _ = writeln!(
+                out,
+                "idlOperation({name}, {}, {length}, function({}) {{\n{body}}}, false);",
+                Quote(op_name),
+                Params(max)
+            );
+        }
     }
 
     /// The statements of an operation or constructor body after the brand
@@ -604,7 +677,10 @@ impl Emitter<'_> {
                     let _ = write!(wire, ", ...{c}");
                 }
                 Wire::Plain => {
-                    let (inner, value) = self.ConvertJS(&argument.ty.ty, &argument.ty.ext, &a, &prefix, site);
+                    // [ViewReference]: a buffer view crosses as the view.
+                    let mut ext = argument.ty.ext.clone();
+                    ext.extend(o.ext.iter().filter(|e| e.name == "ViewReference").cloned());
+                    let (inner, value) = self.ConvertJS(&argument.ty.ty, &ext, &a, &prefix, site);
                     if argument.optional {
                         if inner.is_empty() {
                             let _ = writeln!(statements, "    const {c} = {a} === undefined ? undefined : {value};");
@@ -840,6 +916,14 @@ impl Emitter<'_> {
             IdlType::Any | IdlType::Promise(_) | IdlType::Buffer("Error") | IdlType::Symbol => {
                 value.to_owned()
             }
+            // A buffer view of a [ViewReference] operation: the brand check,
+            // then the view itself crosses (`R::IDLBufferView`), so the
+            // implementation writes into the caller's view.
+            IdlType::Buffer(name) if Has(&ext, "ViewReference") => format!(
+                "idlBufferView({value}, {}, {})",
+                Quote(name),
+                Quote(&format!("{prefix} is not of type '{name}'."))
+            ),
             // ArrayBuffer / ArrayBufferView / BufferSource / typed arrays
             // (Blink NativeValueTraits<DOMArrayBuffer...>, [AllowShared]):
             // the brand check, then the bytes cross as a copied ArrayBuffer
@@ -1041,6 +1125,19 @@ fn HTMLConstructorLocalName(interface: &str) -> String {
             .and_then(|rest| rest.strip_suffix("Element"))
             .unwrap_or_else(|| panic!("webidl_codegen: [HTMLConstructor] on {other}"))
             .to_ascii_lowercase(),
+    }
+}
+
+/// An operation body; for a promise-returning operation, one whose
+/// exceptions (receiver check, argument conversion, the implementation's)
+/// become a rejected promise (Web IDL 3.7.7 step 4 "If an exception was
+/// thrown and the operation's return type is a promise type"; Blink's
+/// ExceptionToRejectPromiseScope).
+fn PromiseBody(promise: bool, body: String) -> String {
+    if promise {
+        format!("  try {{\n{body}  }} catch (error) {{ return idlRejected(error); }}\n")
+    } else {
+        body
     }
 }
 

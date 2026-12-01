@@ -56,6 +56,14 @@ pub const KNOWN: &[(&str, &[Position], Use)] = &[
     // prototype object, and [LegacyUnforgeable] members become
     // non-configurable own properties of the global.
     ("Global", &[P::Interface], Use::Applied),
+    // Rechrom adaptation (named in the copied .idl file's header): the
+    // operation's buffer-view arguments and buffer-view result cross as
+    // the views themselves (`R::IDLBufferView`), not as the copied bytes
+    // the buffer-source wire carries, because the implementation writes
+    // into the caller's view (Blink's Crypto::getRandomValues and
+    // TextEncoder::encodeInto fill a DOMArrayBufferView in place, and
+    // getRandomValues returns that same view).
+    ("ViewReference", &[P::Member], Use::Applied),
     // Metadata: behaviour outside the dispatch.
     ("CachedAccessor", &[P::Member], Use::Metadata),
     ("SupportsTaskAttribution", &[P::Callback], Use::Metadata),

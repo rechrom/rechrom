@@ -2961,6 +2961,14 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
     fn IsProxy(&mut self, value: &HostValue) -> bool {
         to_js(self.context, self.state, value).is_ok_and(|value| self.context.is_proxy(&value))
     }
+    fn TypedArrayInfo(&mut self, value: &HostValue) -> Option<(&'static str, usize)> {
+        let value = to_js(self.context, self.state, value).ok()?;
+        self.context.typed_array_info(&value)
+    }
+    fn WriteTypedArray(&mut self, value: &HostValue, bytes: &[u8]) -> bool {
+        to_js(self.context, self.state, value)
+            .is_ok_and(|value| self.context.write_typed_array(&value, bytes))
+    }
     fn ReportException(&mut self, value: &HostValue) -> HostResult {
         let value = match to_js(self.context, self.state, value) {
             Ok(value) => value,

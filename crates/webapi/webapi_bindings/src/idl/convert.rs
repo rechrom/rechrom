@@ -489,6 +489,30 @@ impl IntoIDLValue for IDLBufferSource {
     }
 }
 
+/// A buffer view of a [ViewReference] operation (Crypto.getRandomValues,
+/// TextEncoder.encodeInto): the caller's view itself, brand-checked by the
+/// bootstrap's `idlBufferView`. The implementation reads its element type
+/// and length and writes into it through the runtime
+/// (`JavaScriptHostRuntime::TypedArrayInfo` / `WriteTypedArray`), as Blink
+/// implementations fill a DOMArrayBufferView's backing store in place.
+#[derive(Clone)]
+pub struct IDLBufferView(pub HostValue);
+
+impl FromIDLValue for IDLBufferView {
+    fn FromIDLValue(value: &HostValue, context: &IDLContext) -> IDLResult<Self> {
+        match value {
+            HostValue::JavaScriptValue(_) => Ok(Self(value.clone())),
+            _ => Err(context.NotOfType()),
+        }
+    }
+}
+
+impl IntoIDLValue for IDLBufferView {
+    fn IntoIDLValue(self) -> HostValue {
+        self.0
+    }
+}
+
 /// A [PassAsSpan] union of a typed array and a sequence of its element type
 /// (WebGL's Float32List / Int32List / Uint32List): the bootstrap's `idlSpan`
 /// converts either branch to that typed array's bytes, and the

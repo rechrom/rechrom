@@ -383,6 +383,17 @@ function idlInterface(cls, name, length, global) {
   Object.defineProperty(cls.prototype, Symbol.toStringTag, {value:name, configurable:true});
   install(name, cls.prototype);
 }
+// A namespace object (Web IDL 3.13; css.idl's CSS): an ordinary object
+// (its [[Prototype]] is %Object.prototype%) with the namespace's class
+// string, a writable, configurable, non-enumerable global property.
+function idlNamespace(object, name) {
+  Object.defineProperty(object, Symbol.toStringTag, {value:name, configurable:true});
+  Object.defineProperty(globalThis, name, {value:object, writable:true, configurable:true});
+}
+// A promise-returning operation's exception becomes a rejected promise
+// (Web IDL 3.7.7; Blink's ExceptionToRejectPromiseScope), through the
+// realm's intrinsic Promise.reject.
+const idlRejected = Promise.reject.bind(Promise);
 function idlConstants(cls, entries) {
   for (const [name, value] of entries) {
     Object.defineProperty(cls, name, {value, enumerable:true});
@@ -622,6 +633,13 @@ function idlIsBufferSource(value, type) {
   if (type === 'ArrayBufferView') return isArrayBufferView(value);
   if (type === 'DataView') return idlHasSlot(dataViewByteLength, value);
   return isArrayBufferView(value) && typedArrayName.call(value) === type;
+}
+// A buffer view of a [ViewReference] operation (Crypto.getRandomValues,
+// TextEncoder.encodeInto): the brand check, then the view itself crosses
+// so the implementation fills it in place.
+function idlBufferView(value, type, message) {
+  if (!idlIsBufferSource(value, type)) throw new attributeTypeError(message);
+  return value;
 }
 function idlBufferSource(value, type, message) {
   if (!idlIsBufferSource(value, type)) throw new attributeTypeError(message);

@@ -87,6 +87,10 @@ pub(crate) enum Res {
     /// bytes the bootstrap copied (`R::IDLBufferSource`; Blink's
     /// DOMArrayBuffer / DOMArrayBufferView / typed-array NativeValueTraits).
     Buffer,
+    /// A buffer view of a [ViewReference] operation: the view itself
+    /// (`R::IDLBufferView`), which the implementation reads and writes in
+    /// place through the runtime.
+    View,
     /// A [PassAsSpan] union of a typed array and a sequence of its element
     /// type (WebGL's Float32List): the elements, by Rust element type
     /// (Blink passes `base::span<const T>` for either branch).
@@ -353,6 +357,7 @@ impl Emitter<'_> {
             IdlType::Any | IdlType::Object | IdlType::Symbol | IdlType::Buffer("Error") => {
                 Res::Value
             }
+            IdlType::Buffer(_) if Has(ext, "ViewReference") => Res::View,
             IdlType::Buffer(_) => Res::Buffer,
             IdlType::Union(_) if Has(ext, "PassAsSpan") => self.SpanOf(ty),
             IdlType::Promise(_) | IdlType::Union(_) => Res::Value,
@@ -616,6 +621,7 @@ impl Emitter<'_> {
             Res::Seq(inner) => format!("Vec<{}>", Self::RustType(inner)),
             Res::Record(inner) => format!("R::IDLRecord<{}>", Self::RustType(inner)),
             Res::Buffer => "R::IDLBufferSource".into(),
+            Res::View => "R::IDLBufferView".into(),
             Res::Span(element) => format!("Vec<{element}>"),
         }
     }
@@ -1212,9 +1218,14 @@ impl Emitter<'_> {
             offsets[index] = next;
             next += self.WireAt(&o.args, index).Width();
         }
+        // [ViewReference]: the buffer views cross as the views themselves.
+        let view_reference: Vec<ExtAttr> =
+            o.ext.iter().filter(|a| a.name == "ViewReference").cloned().collect();
         for (index, argument) in o.args.iter().enumerate() {
             let offset = offsets[index];
-            let (res, ext) = self.TypeOf(&argument.ty.ty, &argument.ty.ext);
+            let mut argument_ext = argument.ty.ext.clone();
+            argument_ext.extend(view_reference.iter().cloned());
+            let (res, ext) = self.TypeOf(&argument.ty.ty, &argument_ext);
             let ident = format!("a{index}");
             let context = format!(
                 "R::IDLContext {{ interface: \"{interface}\", member: \"{member}\", operation: R::IDLOperation::{operation}, argument: {}, type_name: \"{}\" }}",
@@ -1234,7 +1245,7 @@ impl Emitter<'_> {
         let (ret, raises) = if constructor {
             ("R::HostObjectRef".to_string(), Has(&o.ext, "RaisesException"))
         } else {
-            let (res, _) = self.TypeOf(&o.ret, &[]);
+            let (res, _) = self.TypeOf(&o.ret, &view_reference);
             (Self::RustType(&res), Has(&o.ext, "RaisesException"))
         };
         let _ = writeln!(

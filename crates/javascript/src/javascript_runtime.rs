@@ -934,6 +934,15 @@ pub trait JavaScriptHostRuntime {
     ) -> Result<HostValue, crate::JavaScriptSerializationError>;
     fn Clone(&mut self, value: &HostValue) -> HostResult;
     fn EnqueueMicrotask(&mut self, callback: &JavaScriptFunction) -> HostResult;
+    /// The element type name ("Uint8Array", ...) and byte length of a
+    /// TypedArray `value` that crossed as itself (a Web IDL buffer view
+    /// argument the implementation writes into); `None` for any other
+    /// value, a DataView among them, and for an out-of-bounds view.
+    fn TypedArrayInfo(&mut self, value: &HostValue) -> Option<(&'static str, usize)>;
+    /// Writes `bytes` into TypedArray `value` from its first byte, in place
+    /// (Blink's implementations fill a DOMArrayBufferView's BaseAddress).
+    /// False when `value` is no typed array or `bytes` does not fit.
+    fn WriteTypedArray(&mut self, value: &HostValue, bytes: &[u8]) -> bool;
 }
 
 #[derive(Default)]
