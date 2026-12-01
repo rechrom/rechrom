@@ -134,6 +134,23 @@ struct Hooks {
     checkpoint_suppression: Cell<usize>,
     rejections: RefCell<Vec<(JsObject, Value)>>,
     exceptions: RefCell<Vec<JavaScriptException>>,
+    // Host calls in progress on this Agent (a host call can run script that
+    // calls the host again).
+    host_call_depth: Cell<usize>,
+}
+/// One host call in progress (`Hooks::host_call_depth`).
+struct HostCallScope(Rc<Hooks>);
+impl HostCallScope {
+    fn Enter(hooks: Rc<Hooks>) -> (Self, bool) {
+        let depth = hooks.host_call_depth.get();
+        hooks.host_call_depth.set(depth + 1);
+        (Self(hooks), depth == 0)
+    }
+}
+impl Drop for HostCallScope {
+    fn drop(&mut self) {
+        self.0.host_call_depth.set(self.0.host_call_depth.get() - 1);
+    }
 }
 struct ScriptToolScope {
     hooks: Rc<Hooks>,
@@ -578,15 +595,26 @@ fn invoke(
     // computes its answer: an owner that still holds the native object
     // (an element's ValidityState, a DataTransfer's item list) then wraps
     // it again under a live identity instead of returning an id the
-    // synchronization after the call would retire.
-    let _released_roots = match host_graph::SynchronizeReleased(ctx, state) {
-        Ok(roots) => roots,
-        Err(thrown) => {
-            return HostResult {
-                thrown: Some(HostValue::JavaScriptValue(JavaScriptValue::new_traced(thrown))),
-                ..Default::default()
+    // synchronization after the call would retire. Only an outermost host
+    // call does this: a call nested in another (a custom element
+    // constructor run by createElement's reactions) must not synchronize
+    // the graph in the middle of the outer call, whose answer still names
+    // its objects; the nested call's host_result synchronizes after it.
+    let hooks = state.borrow().hooks.clone();
+    let (_host_call, outermost) = HostCallScope::Enter(hooks);
+    // The roots stay alive for the whole call.
+    let _released_roots = if outermost {
+        match host_graph::SynchronizeReleased(ctx, state) {
+            Ok(roots) => roots,
+            Err(thrown) => {
+                return HostResult {
+                    thrown: Some(HostValue::JavaScriptValue(JavaScriptValue::new_traced(thrown))),
+                    ..Default::default()
+                }
             }
         }
+    } else {
+        Vec::new()
     };
     let (mut origin, receiver) = receiver_origin.unwrap_or_else(|| (state.clone(), call.receiver));
     let mut host = host_namespaces::ObjectHost(&origin, receiver);
