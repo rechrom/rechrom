@@ -26,3 +26,4 @@ pub mod font_face_set;
 pub mod idl;
 pub mod selector_query;
 pub mod style_sheet;
+pub mod wrapper_table;

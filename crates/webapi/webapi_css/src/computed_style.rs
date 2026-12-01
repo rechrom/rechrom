@@ -459,3 +459,60 @@ impl CSSStyleDeclarationImpl for ComputedStyleDeclarationBinding<'_, '_> {
         Err(ReadOnly("float"))
     }
 }
+
+/// CSSComputedStyleDeclaration's named property callbacks
+/// (V8CSSStyleDeclaration's interceptor on a computed declaration of
+/// element wrapper `element_id`, arena index `element`): reads are
+/// getPropertyValue of the resolved property, writes of a supported
+/// property throw NoModificationAllowedError
+/// (css_computed_style_declaration.cc SetPropertyInternal).
+#[allow(clippy::too_many_arguments)]
+pub fn ComputedStyleNamedProperty(
+    document_owner: &RefCell<DOM>,
+    element_id: HostObjectId,
+    element: Option<usize>,
+    member: &str,
+    arguments: &[HostValue],
+    exception: &dyn Fn(&str, &str) -> HostValue,
+    update_style: Option<&mut UpdateStyleForNode>,
+    read_metric: Option<&mut ReadUsedMetric>,
+) -> HostResult {
+    let unhandled = webapi_bindings::host_result::unhandled;
+    let key = match arguments.first() {
+        Some(HostValue::String(key)) => key.as_str(),
+        _ => return unhandled(),
+    };
+    if crate::css_style_declaration::CSSStyleArrayIndex(key).is_some() {
+        return unhandled();
+    }
+    let Some(property) = crate::css_style_declaration::CssPropertyInfo(key) else {
+        return unhandled();
+    };
+    match member {
+        "__cssStyleNamedQuery" => host_value(HostValue::Boolean(true)),
+        "__cssStyleNamedSet" => HostResult {
+            thrown: Some(exception(
+                "NoModificationAllowedError",
+                &format!(
+                    "Failed to set the '{key}' property on 'CSSStyleDeclaration': These styles are computed, and therefore the '{}' property is read-only.",
+                    property.name
+                ),
+            )),
+            ..HostResult::default()
+        },
+        _ => {
+            let Some(element) = element else {
+                return webapi_bindings::host_result::type_error("host object no longer exists");
+            };
+            GetPropertyValue(
+                document_owner,
+                element_id,
+                element,
+                &property.name,
+                update_style,
+                read_metric,
+            )
+            .unwrap_or_else(unhandled)
+        }
+    }
+}

@@ -3530,14 +3530,6 @@ impl DOMJavaScriptBindings {
             None => HostValue::String(value.ToText()),
         }
     }
-    /// DOMException.cc:192-208,214-217,264-274. Native construction uses the installed
-    /// prototype identity, never the replaceable global DOMException function.
-    pub(super) fn CreateNativeDOMException(&self, name: &str, message: &str) -> HostValue {
-        self.CreateNativeDOMExceptionValues(
-            HostValue::String(name.into()),
-            HostValue::String(message.into()),
-        )
-    }
     fn CreateNativeDOMExceptionValues(&self, name: HostValue, message: HostValue) -> HostValue {
         Self::CreateDOMExceptionRecord(
             &self.next_collection_id,
