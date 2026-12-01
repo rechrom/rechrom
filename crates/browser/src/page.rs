@@ -21,7 +21,9 @@ use compositor_values::input_to_impl::{InputToImpl, ScrollPhase};
 use scroll_animation::{TimeDelta as CompositorTimeDelta, TimeTicks as CompositorTimeTicks};
 use document::{DocumentEngine, ResourceRequest};
 use document_loader::DocumentLoadBudget;
-use document_resources::{DocumentResourceFetcher, DocumentResourceFetcherClient};
+use document_resources::{
+    DocumentResourceFetcher, DocumentResourceFetcherClient, DocumentResourceHost,
+};
 use dom::{
     dom_mutation::DOMMutationType, persistent_document::DOMNodeType, Document,
     UserInteractionState, DOM,
@@ -45,7 +47,7 @@ use layout::{editing::DocumentSelection, fragment::FragmentKind, paint::PaintRes
 pub use loader::LoaderStatus;
 use loader::LoaderEffect;
 use script_loading::{script_scheduler::ScriptLoadClient, LoaderEngine, LoaderScriptHost};
-use page_mutation::{PageMutation, ResourceMutation};
+use page_mutation::PageMutation;
 pub use paint::paint_engine::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use raster::RasterEngine;
 use renderer::RenderUpdate;
@@ -1008,10 +1010,6 @@ struct PageState {
     style_font_metrics: Rc<crate::style_services::StyleFontMetricsResolver>,
     layout_engine: RefCell<layout::LayoutEngine>,
     paint_engine: RefCell<paint::PaintEngine>,
-    /// Embedder/default faces plus decoded @font-face resources. System faces
-    /// stay in FontEngine's versioned query cache and are never promoted into
-    /// this document-owned catalog.
-    document_fonts: RefCell<font_engine::FontFaceCatalog>,
     document_font_inputs: PageDocumentFontInputs,
     system_fonts: RefCell<crate::font_session::SystemFontSession>,
     interaction: Rc<RefCell<UserInteractionState>>,
@@ -1974,8 +1972,7 @@ impl PageState {
         document.borrow_mut().GetDocumentMut().BindDOMWindow();
         document.borrow().GetDocument().SetLifecycleActive(true);
         let style_engine = style::StyleEngine::new(&document.borrow());
-        let document_fonts = constraints.fonts.clone();
-        let platform_fonts = document_fonts.clone();
+        let platform_fonts = constraints.fonts.clone();
         let mut font_engine = font_engine::FontEngine::new(
             previous.map_or_else(font_engine::FontContextVersion::default, |previous| {
                 previous.system_fonts.borrow().ContextVersion()
@@ -2137,7 +2134,6 @@ impl PageState {
             style_font_metrics,
             layout_engine: RefCell::new(layout_engine),
             paint_engine: RefCell::new(paint_engine),
-            document_fonts: RefCell::new(document_fonts),
             document_font_inputs,
             system_fonts: RefCell::new(system_fonts),
             interaction: Rc::new(RefCell::new(UserInteractionState::default())),
@@ -3864,15 +3860,11 @@ impl PageState {
 
     // cpp: browser/browser.cc:947-1044
     fn ApplyMutation(&self, mutation: PageMutation) {
-        // One BeginFrame can deliver several Element.animate() samples and a
-        // document-image frame. Neither is an unrelated outer-document edit:
-        // keep accumulating the targeted paint batch until this lifecycle is
-        // committed. Geometry/style mutations still revoke the proof.
-        if !matches!(
-            &mutation,
-            PageMutation::AnimationTick(_)
-                | PageMutation::ResourceMutation(ResourceMutation::DocumentImageFrameChanged(_))
-        ) {
+        // One BeginFrame can deliver several Element.animate() samples. They
+        // are not an unrelated outer-document edit: keep accumulating the
+        // targeted paint batch until this lifecycle is committed.
+        // Geometry/style mutations still revoke the proof.
+        if !matches!(&mutation, PageMutation::AnimationTick(_)) {
             self.ApplyAnimationMutation(animation::AnimationMutation::InvalidatePaintBatch);
         }
         match mutation {
@@ -3887,7 +3879,6 @@ impl PageState {
                     );
                 });
             }
-            PageMutation::ResourceMutation(m) => self.ApplyResourceMutation(m),
             PageMutation::InteractionStateMutation(m) => {
                 // Document::SetFocusedElement / SetHoverElement /
                 // SetActiveElement: the Document records selector and paint
@@ -3996,296 +3987,79 @@ impl PageState {
             }
         }
     }
+}
 
-    // cpp: browser/browser.cc:1046-1067
-    fn ApplyResourceMutation(&self, m: ResourceMutation) {
-        match m {
-            ResourceMutation::PlatformImageResourceReady(image) => {
-                self.constraints.borrow_mut().PushImage(image);
-                self.dirty.set(true);
-            }
-            ResourceMutation::ImageResourceReady(m) => {
-                dom::image_resource::AddImageResourceWithContent(
-                    &mut self.document.borrow_mut(),
-                    &mut self.constraints.borrow_mut(),
-                    m.source,
-                    m.image,
-                    m.content,
-                );
-                // Completion updates intrinsic metadata and the resource ids of
-                // existing style consumers, without changing their URL/font
-                // references. Preserve any pending DOM/sheet discovery; load
-                // listeners invalidate references through the normal mutation path.
-                self.InvalidateLayoutOutput();
-                self.styles_resolved.set(false);
-                self.scroll_only.set(false);
-                self.dirty.set(true);
-            }
-            ResourceMutation::VideoFrameChanged(m) => {
-                use image_resource::{
-                    PaintImageAnimationMetadata, PaintImageAnimationType, PaintImageContent,
-                };
-                let valid_metadata = matches!(
-                    &m.frame.compositor_metadata,
-                    Ok(metadata)
-                        if matches!(
-                            metadata.animation,
-                            PaintImageAnimationMetadata::Known(info)
-                                if info.animation_type == PaintImageAnimationType::Video
-                        )
-                );
-                let valid_pixels = matches!(&m.frame.content, PaintImageContent::Bitmap(pixels)
-                    if (m.frame.width as usize)
-                        .checked_mul(m.frame.height as usize)
-                        .and_then(|count| count.checked_mul(4)) == Some(pixels.len()));
-                if m.frame.id == 0
-                    || m.frame.paint_image_id == image_resource::PaintImageId::INVALID
-                    || m.frame.width == 0
-                    || m.frame.height == 0
-                    || !valid_metadata
-                    || !valid_pixels
-                {
-                    dom::error::invalid_argument(
-                        "video frame requires typed metadata and RGBA pixels",
-                    );
-                }
-                let mut document = self.document.borrow_mut();
-                let previous = document.GetDocument().VideoFrameMetadataFor(m.node_id);
-                if previous.is_some_and(|previous| {
-                    previous.resource_id != m.frame.id || m.frame.revision <= previous.revision
-                }) {
-                    dom::error::invalid_argument(
-                        "video frame identity must be stable and revision must increase",
-                    );
-                }
-                let metadata = dom::VideoFrameMetadata {
-                    resource_id: m.frame.id,
-                    revision: m.frame.revision,
-                    width: m.frame.width,
-                    height: m.frame.height,
-                };
-                let geometry_changed = document
-                    .GetDocumentMut()
-                    .SetVideoFrameMetadata(m.node_id, metadata);
-                drop(document);
-                if !m.resource.Validate()
-                    || m.resource.width != m.frame.width
-                    || m.resource.height != m.frame.height
-                    || m.resource.orientation != m.frame.orientation
-                {
-                    dom::error::invalid_argument(
-                        "video frame resource must match the software fallback",
-                    );
-                }
-                let foreign_layer = self
-                    .PublishVideoFrame(m.node_id, &m.resource)
-                    .unwrap_or_else(|error| {
-                        panic!("video child Surface publication failed: {error}")
-                    });
-                self.paint_engine
-                    .borrow_mut()
-                    .SetForeignLayer(m.node_id, Some(foreign_layer));
-                self.video_frame_resources
-                    .borrow_mut()
-                    .insert(m.node_id, m.resource);
-                let mut constraints = self.constraints.borrow_mut();
-                if let Some(existing) = constraints
-                    .ImagesMut()
-                    .iter_mut()
-                    .find(|image| image.id == m.frame.id)
-                {
-                    *existing = m.frame;
-                } else {
-                    constraints.PushImage(m.frame);
-                }
-                drop(constraints);
-                if geometry_changed {
-                    self.InvalidateLayoutOutput();
-                }
-                self.paint_resources_dirty.set(true);
-                self.scroll_only.set(false);
-                self.dirty.set(true);
-            }
-            ResourceMutation::DocumentImageFrameChanged(m) => {
-                let mut constraints = self.constraints.borrow_mut();
-                let image = constraints
-                    .ImagesMut()
-                    .iter_mut()
-                    .find(|image| image.id == m.frame.resource_id)
-                    .unwrap_or_else(|| {
-                        dom::error::invalid_argument("animated image resource missing")
-                    });
-                if image.width != m.frame.intrinsic_size.width
-                    || image.height != m.frame.intrinsic_size.height
-                {
-                    dom::error::invalid_argument("animated image changed intrinsic dimensions");
-                }
-                if m.frame.revision <= image.revision {
-                    dom::error::invalid_argument("animated image revision must increase");
-                }
-                image.revision = m.frame.revision;
-                image.UpdateDocumentFrameMetadata(&m.frame);
-                image.document_container_key = Some(m.frame.container_key.clone());
-                let image_resource::PaintImageContent::Document(content) = &image.content else {
-                    dom::error::invalid_argument("document image frame targeted a bitmap resource")
-                };
-                image.content = image_resource::PaintImageContent::Document(Arc::new(
-                    content.with_variant(m.frame.container_key.clone(), m.frame.record.clone()),
-                ));
-                let snapshot = Arc::new(image.clone());
-                drop(constraints);
-                if let Some(content) = self
-                    .document
-                    .borrow()
-                    .GetDocument()
-                    .ImageResourceContentFor(&m.source)
-                {
-                    content.SetImageSnapshot(snapshot);
-                }
-                self.pending_paint_mutations.borrow_mut().push(
-                    paint::paint_engine::PaintMutation::ImageChanged {
-                        image_id: m.frame.resource_id,
-                        revision: m.frame.revision,
-                        frame: m.frame,
-                    },
-                );
-                self.paint_resources_dirty.set(true);
-                self.dirty.set(true);
-            }
-            ResourceMutation::DocumentImageIntrinsicSizeChanged(m) => {
-                let mut constraints = self.constraints.borrow_mut();
-                let image = constraints
-                    .ImagesMut()
-                    .iter_mut()
-                    .find(|image| image.id == m.resource_id)
-                    .unwrap_or_else(|| {
-                        dom::error::invalid_argument("document image resource missing")
-                    });
-                if m.revision <= image.revision || m.size.width == 0 || m.size.height == 0 {
-                    dom::error::invalid_argument("invalid document image intrinsic size revision");
-                }
-                image.width = m.size.width;
-                image.height = m.size.height;
-                image.revision = m.revision;
-                let resolution_scale = image.resolution_scale;
-                let orientation = image.orientation;
-                let is_cors_same_origin = image.is_cors_same_origin;
-                drop(constraints);
-                if !self
-                    .document
-                    .borrow_mut()
-                    .GetDocumentMut()
-                    .UpdateImageResourceIntrinsicSize(
-                        &m.source,
-                        dom::ImageResourceMetadata {
-                            id: m.resource_id,
-                            natural_width: m.size.width as f64 / resolution_scale,
-                            natural_height: m.size.height as f64 / resolution_scale,
-                            resolution_scale,
-                            orientation,
-                            known_to_be_opaque: false,
-                            is_cors_same_origin,
-                        },
-                    )
-                {
-                    dom::error::invalid_argument("document image source missing");
-                }
-                self.InvalidateLayoutOutput();
-                // StyleFetchedImage retains the resource's natural size and
-                // resolution. Re-resolve actual consumers so CSS backgrounds,
-                // masks, border images and generated content observe the new
-                // intrinsic dimensions; a layout-only invalidation would keep
-                // their old immutable StyleImage payload.
-                self.styles_resolved.set(false);
-                self.document.borrow_mut().InvalidateLayout();
-                self.scroll_only.set(false);
-                self.dirty.set(true);
-            }
-            ResourceMutation::FontFaceResourceChanged { owner, font } => {
-                self.InvalidateLayoutOutput();
-                let mut constraints = self.constraints.borrow_mut();
-                if let Some(engine) = &constraints.font_engine {
-                    let mutation = match font {
-                        Some(font) => {
-                            font_engine::FontMutation::UpsertRule(font_engine::FontRule {
-                                id: owner,
-                                family: font.family.clone(),
-                                state: font_engine::FontFaceState::Ready(font),
-                            })
-                        }
-                        None => font_engine::FontMutation::RemoveRule(owner),
-                    };
-                    engine
-                        .with_mut(|engine| engine.ApplyMutation(mutation))
-                        .expect("source FontFaceCache mutation");
-                    constraints.fonts = engine.with_mut(|engine| engine.ResolvedFaces());
-                }
-                drop(constraints);
-                self.styles_resolved.set(false);
-                self.document.borrow_mut().InvalidateLayoutGeometry();
-                self.scroll_only.set(false);
-                self.dirty.set(true);
-            }
-            ResourceMutation::FontResourceReady(m) => {
-                self.InvalidateLayoutOutput();
-                self.document_fonts.borrow_mut().push(m.font);
-                let mut constraints = self.constraints.borrow_mut();
-                if let Some(engine) = &constraints.font_engine {
-                    let faces = self.document_fonts.borrow().iter().cloned().collect();
-                    engine
-                        .with_mut(|engine| {
-                            engine.ApplyMutation(font_engine::FontMutation::SetFaces(faces))
-                        })
-                        .expect("web font catalog mutation");
-                    constraints.fonts = engine.with_mut(|engine| engine.ResolvedFaces());
-                }
-                drop(constraints);
-                // Source: core/css/style_engine.cc:1353-1383. Blink's
-                // FontsNeedUpdate invalidates the matched-properties cache,
-                // marks font-dependent style dirty, and then invalidates
-                // affected layout. Rechrom resolves ch/ex/cap/ic into the
-                // immutable ComputedStyle length at this package boundary, so
-                // retaining that style would preserve the fallback font's
-                // metric after the web face is admitted. Re-resolve style but
-                // retain the attached LayoutObject topology.
-                self.styles_resolved.set(false);
-                self.document.borrow_mut().InvalidateLayoutGeometry();
-                self.scroll_only.set(false);
-                self.dirty.set(true);
-            }
-            ResourceMutation::ResourceLoadFailed(m) => {
-                if m.kind == page_mutation::ResourceKind::kFont {
-                    // A failed face can expose an earlier overlapping face or
-                    // another family. Re-enter style's font-relative length
-                    // conversion and text selection to request it.
-                    self.InvalidateLayoutOutput();
-                    self.styles_resolved.set(false);
-                    // Trying the next source can change fallback metrics, but
-                    // it cannot change the resident LayoutObject topology.
-                    self.document.borrow_mut().InvalidateLayoutGeometry();
-                    self.scroll_only.set(false);
-                    self.dirty.set(true);
-                }
-                if m.kind == page_mutation::ResourceKind::kImage {
-                    if let Some(source) = m.source {
-                        let changed = self
-                            .document
-                            .borrow_mut()
-                            .GetDocumentMut()
-                            .SetImageResourceFailed(source);
-                        if changed {
-                            // Mirror successful completion: the document marks
-                            // actual image clients for immutable-style refresh.
-                            self.InvalidateLayoutOutput();
-                            self.styles_resolved.set(false);
-                            self.scroll_only.set(false);
-                            self.dirty.set(true);
-                        }
-                    }
-                }
-                self.client.borrow_mut().DidFailResource(&m.url, &m.error)
-            }
+// Lifecycle invalidation merge: the one value an owner returns after
+// changing its objects in place (crates/browser/README.md, "Page flags and
+// LifecycleInvalidation"). Page only maps it onto its lifecycle flags; the
+// owner already marked its own dirty state.
+impl PageState {
+    fn ApplyInvalidation(&self, invalidation: foundation::LifecycleInvalidation) {
+        if invalidation.style {
+            self.DocumentLifecycle().ScheduleVisualUpdate();
+            self.styles_resolved.set(false);
         }
+        let mut references = ResourceReferenceDirty::default();
+        if invalidation.active_style_sheets {
+            references.Insert(ResourceReferenceDirty(ResourceReferenceDirty::STYLE_SHEETS));
+        }
+        if invalidation.image_sources {
+            references.Insert(ResourceReferenceDirty(ResourceReferenceDirty::IMAGES));
+        }
+        if !references.IsEmpty() {
+            self.MarkResourceReferencesDirty(references);
+        }
+        if invalidation.layout {
+            self.InvalidateLayoutOutput();
+        }
+        if invalidation.paint_resources {
+            self.paint_resources_dirty.set(true);
+        }
+        if invalidation.animation_frame {
+            self.animation_begin_frame_requested.set(true);
+        }
+        if invalidation.invalidates_retained_paint() {
+            self.scroll_only.set(false);
+        } else if invalidation.scroll_offset && !self.dirty.get() {
+            // Keep the proof across coalesced offset writes, but never admit
+            // a scroll that follows another pending mutation.
+            self.scroll_only.set(true);
+        }
+        if invalidation.needs_lifecycle() {
+            self.dirty.set(true);
+        }
+    }
+}
+
+/// The local root's resource host: its fetcher's owners already changed in
+/// place (crates/document/document_resources); Page merges the invalidation
+/// and routes the frames its compositor and paint engine hold.
+impl document_resources::DocumentResourceHost for PageState {
+    fn InvalidateLifecycle(&self, invalidation: foundation::LifecycleInvalidation) {
+        self.ApplyInvalidation(invalidation);
+    }
+    fn PresentVideoFrame(&self, node_id: u64, resource: image_resource::VideoFrameResource) {
+        let foreign_layer = self
+            .PublishVideoFrame(node_id, &resource)
+            .unwrap_or_else(|error| panic!("video child Surface publication failed: {error}"));
+        self.paint_engine
+            .borrow_mut()
+            .SetForeignLayer(node_id, Some(foreign_layer));
+        self.video_frame_resources
+            .borrow_mut()
+            .insert(node_id, resource);
+    }
+    fn DocumentImageFrameChanged(&self, frame: Arc<image_resource::DocumentImageFrame>) {
+        self.pending_paint_mutations
+            .borrow_mut()
+            .push(paint::paint_engine::PaintMutation::ImageChanged {
+                image_id: frame.resource_id,
+                revision: frame.revision,
+                frame,
+            });
+    }
+    fn DidFailResource(&self, url: &str, error: &str) {
+        self.client.borrow_mut().DidFailResource(url, error)
     }
 }
 
@@ -8399,8 +8173,8 @@ impl DocumentResourceFetcherClient for LayoutFontResourceClient<'_> {
     fn HasJavaScript(&self) -> bool {
         false
     }
-    fn ApplyResourceMutation(&mut self, mutation: ResourceMutation) {
-        self.state.ApplyResourceMutation(mutation);
+    fn Host(&self) -> &dyn DocumentResourceHost {
+        &*self.state
     }
     fn DispatchImageEvent(&mut self, _: u64, _: bool) {
         unreachable!("font completion cannot dispatch an image event");
@@ -8417,8 +8191,8 @@ impl DocumentResourceFetcherClient for ResourceClient<'_> {
     fn HasJavaScript(&self) -> bool {
         self.scripts.is_some()
     }
-    fn ApplyResourceMutation(&mut self, mutation: ResourceMutation) {
-        self.state.ApplyResourceMutation(mutation);
+    fn Host(&self) -> &dyn DocumentResourceHost {
+        &*self.state
     }
     fn DispatchImageEvent(&mut self, id: u64, loaded: bool) {
         self.scripts
@@ -8459,8 +8233,8 @@ impl DocumentResourceFetcherClient for ScopedResourceClient<'_> {
     fn HasJavaScript(&self) -> bool {
         true
     }
-    fn ApplyResourceMutation(&mut self, mutation: ResourceMutation) {
-        self.state.ApplyResourceMutation(mutation);
+    fn Host(&self) -> &dyn DocumentResourceHost {
+        &*self.state
     }
     fn DispatchImageEvent(&mut self, id: u64, loaded: bool) {
         self.state.QueueImageEvent(id, loaded);
@@ -8494,8 +8268,8 @@ impl DocumentResourceFetcherClient for JavaScriptResourceClient<'_> {
     fn HasJavaScript(&self) -> bool {
         true
     }
-    fn ApplyResourceMutation(&mut self, mutation: ResourceMutation) {
-        self.state.ApplyResourceMutation(mutation);
+    fn Host(&self) -> &dyn DocumentResourceHost {
+        &*self.state
     }
     fn DispatchImageEvent(&mut self, id: u64, loaded: bool) {
         self.state.QueueImageEvent(id, loaded);

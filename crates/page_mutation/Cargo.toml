@@ -9,4 +9,3 @@ dom = { path = "../dom" }
 cssom = { path = "../cssom" }
 layout = { path = "../layout/layout" }
 layout_style = { path = "../layout/layout_style" }
-image_resource = { path = "../image_resource" }

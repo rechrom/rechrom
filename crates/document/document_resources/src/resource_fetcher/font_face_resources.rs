@@ -39,7 +39,6 @@ pub(super) struct FontFetchContext {
     resources: RefCell<HashMap<u64, Rc<FontResource>>>,
     pub(super) local_resolver: RefCell<Option<Rc<dyn Fn(&str) -> io::Result<Option<FontFace>>>>>,
     pub(super) preloads: RefCell<HashMap<u64, (String, Rc<PendingLinkPreload>)>>,
-    pub(super) ready: RefCell<Vec<ResourceMutation>>,
 }
 pub enum FontFaceSourceInput {
     CSS(BlinkString),
@@ -557,8 +556,25 @@ impl DocumentResourceFetcher {
             }
         }
     }
-    pub fn TakeFontResourceMutations(&self) -> Vec<ResourceMutation> {
-        std::mem::take(&mut *self.font_loading.ready.borrow_mut())
+    /// FontFaceCache::Add / Remove (core/css/font_face_cache.cc:46-65,
+    /// 96-131) -> CSSFontSelector::FontFaceInvalidated
+    /// (core/css/css_font_selector.cc:158-160) -> StyleEngine::FontsNeedUpdate
+    /// (core/css/style_engine.cc:1373-1385), for one face whose connected
+    /// or loaded state changed. The document's FontFaceCache is the font
+    /// engine's rule set; its resolved catalog is what Style and Layout read.
+    pub(super) fn FontFaceCacheChanged(
+        &self,
+        owner: u64,
+        font: Option<FontFace>,
+        client: &mut dyn DocumentResourceFetcherClient,
+    ) {
+        let mut constraints = self.constraints.borrow_mut();
+        if let Some(engine) = constraints.font_engine.clone() {
+            constraints.fonts = engine.with_mut(|engine| engine.FontFaceCacheChanged(owner, font));
+        }
+        drop(constraints);
+        let invalidation = self.document.borrow_mut().FontsNeedUpdate();
+        client.Host().InvalidateLifecycle(invalidation);
     }
     pub fn FontFaceMembershipChanged(&self, face: &Rc<DOMFontFace>) {
         let mut pending = self.pending_fonts.borrow_mut();
@@ -581,7 +597,10 @@ impl DocumentResourceFetcher {
             .cloned()
             .collect()
     }
-    pub(super) fn CompleteFontResources(&self) {
+    /// Returns the FontFaceCache changes, in face order, for the caller to
+    /// apply once no pending-face borrow is held.
+    pub(super) fn CompleteFontResources(&self) -> Vec<(u64, Option<FontFace>)> {
+        let mut changes = Vec::new();
         let results = self
             .pending_fonts
             .borrow()
@@ -602,12 +621,7 @@ impl DocumentResourceFetcher {
         for face in pending.iter_mut() {
             let connected = set.Has(&face.owner);
             if !connected && face.published {
-                self.font_loading.ready.borrow_mut().push(
-                    ResourceMutation::FontFaceResourceChanged {
-                        owner: face.owner.Owner().0,
-                        font: None,
-                    },
-                );
+                changes.push((face.owner.Owner().0, None));
                 face.published = false;
             }
             if !connected || (face.published && !face.dirty) {
@@ -616,26 +630,24 @@ impl DocumentResourceFetcher {
             let Some(bytes) = face.decoded.clone() else {
                 continue;
             };
-            self.font_loading
-                .ready
-                .borrow_mut()
-                .push(ResourceMutation::FontFaceResourceChanged {
-                    owner: face.owner.Owner().0,
-                    font: Some(FontFace {
-                        family: face.metadata.family.clone(),
-                        weight: face.metadata.weight,
-                        italic: face.metadata.italic,
-                        bytes,
-                        font_feature_settings: face.metadata.font_feature_settings.clone(),
-                        unicode_ranges: face.metadata.unicode_ranges.clone(),
-                        // local() keeps the provider's exact TTC index,
-                        // variation coordinates and opened immutable bytes.
-                        ..face.local_face.clone().unwrap_or_default()
-                    }),
-                });
+            changes.push((
+                face.owner.Owner().0,
+                Some(FontFace {
+                    family: face.metadata.family.clone(),
+                    weight: face.metadata.weight,
+                    italic: face.metadata.italic,
+                    bytes,
+                    font_feature_settings: face.metadata.font_feature_settings.clone(),
+                    unicode_ranges: face.metadata.unicode_ranges.clone(),
+                    // local() keeps the provider's exact TTC index,
+                    // variation coordinates and opened immutable bytes.
+                    ..face.local_face.clone().unwrap_or_default()
+                }),
+            ));
             face.published = true;
             face.dirty = false;
         }
+        changes
     }
 }
 

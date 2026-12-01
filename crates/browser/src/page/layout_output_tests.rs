@@ -3,8 +3,8 @@ use crate::page::{Page, PageClient, PageState};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::input::{ConstraintSpace, Offset, PaintImage, Size};
 use page_mutation::{
-    AnimationStyleSample, AnimationTick, InteractionStateMutation, PageMutation,
-    ResourceLoadFailed, ResourceMutation, ScrollMutation, ViewportMutation,
+    AnimationStyleSample, AnimationTick, InteractionStateMutation, PageMutation, ScrollMutation,
+    ViewportMutation,
 };
 use paint::paint_engine::PaintRect;
 use std::cell::RefCell;
@@ -109,9 +109,7 @@ fn empty_animation_tick_same_scroll_same_interaction_and_failed_resource_keep_la
         state.ApplyMutation(PageMutation::InteractionStateMutation(
             InteractionStateMutation::default(),
         ));
-        state.ApplyMutation(PageMutation::ResourceMutation(
-            ResourceMutation::ResourceLoadFailed(ResourceLoadFailed::default()),
-        ));
+        document_resources::DocumentResourceHost::DidFailResource(&*state, "", "");
         assert_eq!(before, held(&state));
         assert_eq!(geometry(&state, node), expected);
     });
@@ -216,9 +214,16 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         assert!(state.layout_revision.get().is_none());
         let _ = geometry(&state, node);
         let font = state.constraints.borrow().fonts[0].clone();
-        state.ApplyResourceMutation(ResourceMutation::FontResourceReady(
-            page_mutation::FontResourceReady { font },
-        ));
+        // FontFaceCache::Add of a loaded face, as the fetcher applies it.
+        {
+            let mut constraints = state.constraints.borrow_mut();
+            if let Some(engine) = constraints.font_engine.clone() {
+                constraints.fonts =
+                    engine.with_mut(|engine| engine.FontFaceCacheChanged(1, Some(font)));
+            }
+        }
+        let invalidation = state.document.borrow_mut().FontsNeedUpdate();
+        state.ApplyInvalidation(invalidation);
         assert!(state.layout_revision.get().is_none());
         assert!(
             !state.styles_resolved.get(),
@@ -236,20 +241,21 @@ fn changed_scroll_animation_viewport_font_and_image_invalidate_layout() {
         );
         let _ = geometry(&state, node);
         assert!(state.styles_resolved.get());
-        state.ApplyResourceMutation(ResourceMutation::ImageResourceReady(
-            page_mutation::ImageResourceReady {
-                content: None,
-                source: "fixture.png".into(),
-                image: PaintImage {
-                    id: 800,
-                    width: 2,
-                    height: 3,
-                    resolution_scale: 1.,
-                    content: image_resource::PaintImageContent::Bitmap(vec![255; 24].into()),
-                    ..Default::default()
-                },
+        let invalidation = dom::image_resource::ImageNotifyFinished(
+            &mut state.document.borrow_mut(),
+            &mut state.constraints.borrow_mut(),
+            "fixture.png".into(),
+            PaintImage {
+                id: 800,
+                width: 2,
+                height: 3,
+                resolution_scale: 1.,
+                content: image_resource::PaintImageContent::Bitmap(vec![255; 24].into()),
+                ..Default::default()
             },
-        ));
+            None,
+        );
+        state.ApplyInvalidation(invalidation);
         assert!(state.layout_revision.get().is_none());
     });
 }

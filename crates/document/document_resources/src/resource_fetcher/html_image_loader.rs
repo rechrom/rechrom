@@ -45,8 +45,6 @@ pub(super) struct HTMLImageFetchContext {
         RefCell<Option<Rc<dyn Fn() -> Arc<fetch_policy::RawFetchSecurityContext>>>>,
     runner: RefCell<Option<Rc<dyn Fn(HTMLImageLoaderTask)>>>,
     lazy_monitoring: RefCell<Option<Rc<dyn Fn(u64, bool)>>>,
-    platform_publisher: RefCell<Option<Rc<dyn Fn(ResourceMutation)>>>,
-    platform_effects: RefCell<Vec<ResourceMutation>>,
     layout_update: RefCell<Option<Rc<dyn Fn(u64, image_resource::ImageResourceContentUpdate)>>>,
     finished: RefCell<Option<Rc<dyn Fn(Rc<dom::persistent_document::HTMLImageLoader>, bool)>>>,
 }
@@ -70,27 +68,6 @@ impl DocumentResourceFetcher {
     }
     pub fn SetHTMLImageLoaderTaskRunner(&self, runner: Rc<dyn Fn(HTMLImageLoaderTask)>) {
         *self.html_images.runner.borrow_mut() = Some(runner);
-    }
-    pub fn SetPlatformImageResourcePublisher(&self, publisher: Rc<dyn Fn(ResourceMutation)>) {
-        *self.html_images.platform_publisher.borrow_mut() = Some(publisher);
-    }
-    pub fn TakePlatformImageResourceEffects(&self) -> Vec<ResourceMutation> {
-        std::mem::take(&mut *self.html_images.platform_effects.borrow_mut())
-    }
-    pub fn EnsureBrokenImageResourcesPublished(&self) -> io::Result<()> {
-        let effects = self.PrepareBrokenImageResources()?;
-        let publisher = self.html_images.platform_publisher.borrow().clone();
-        if let Some(publisher) = publisher {
-            for effect in effects {
-                publisher(effect);
-            }
-        } else {
-            self.html_images
-                .platform_effects
-                .borrow_mut()
-                .extend(effects);
-        }
-        Ok(())
     }
     /// ImageLoader::OnAttachLayoutTree reuses the same resource lease even
     /// when the request completed before the LayoutObject was constructed.
@@ -323,7 +300,7 @@ impl DocumentResourceFetcher {
             owner.GetDocument().NeedsBrokenImageResources(node)
         };
         if needs_broken {
-            self.EnsureBrokenImageResourcesPublished()?;
+            self.PrepareBrokenImageResources()?;
         }
         if task.synchronous {
             return self.RunHTMLImageLoaderTask(task);
@@ -727,8 +704,11 @@ impl DocumentResourceFetcher {
 impl DocumentResourceFetcher {
     /// Decode the original immutable Blink platform PNGs through the existing
     /// bitmap owner. Both typed content variants are installed before fallback
-    /// layout; pixel publication is returned to Page as ordinary typed effects.
-    pub fn PrepareBrokenImageResources(&self) -> io::Result<Vec<ResourceMutation>> {
+    /// layout. Their pixels enter this document's image catalog directly, as
+    /// ImageResourceContent::CreateLoaded puts the UA broken image in the
+    /// memory cache (core/loader/resource/image_resource_content.cc:102-110);
+    /// the image loader update that needed them already schedules the frame.
+    pub fn PrepareBrokenImageResources(&self) -> io::Result<()> {
         use image_resource::platform_resources::{
             BrokenImageResourceVariants, PlatformImageResource, PlatformImageVariant,
             PlatformResourceScale,
@@ -739,10 +719,9 @@ impl DocumentResourceFetcher {
             .GetDocument()
             .HasBrokenImageResources()
         {
-            return Ok(vec![]);
+            return Ok(());
         }
         let mut variants = Vec::with_capacity(2);
-        let mut effects = Vec::with_capacity(2);
         for scale in [
             PlatformResourceScale::Scale100,
             PlatformResourceScale::Scale200,
@@ -770,7 +749,10 @@ impl DocumentResourceFetcher {
                 .CompleteHTMLImageResource(&content, Some(metadata), false);
             content.SetIsBroken();
             variants.push(content as Rc<dyn image_resource::ImageResourceContentLease>);
-            effects.push(ResourceMutation::PlatformImageResourceReady(image.clone()));
+            let mut constraints = self.constraints.borrow_mut();
+            if !constraints.images.iter().any(|existing| existing.id == image.id) {
+                constraints.PushImage(image.clone());
+            }
         }
         let high = variants.pop().unwrap();
         let low = variants.pop().unwrap();
@@ -781,6 +763,6 @@ impl DocumentResourceFetcher {
                 scale100: low,
                 scale200: high,
             });
-        Ok(effects)
+        Ok(())
     }
 }

@@ -263,6 +263,23 @@ impl FontEngine {
     pub fn ContextVersion(&self) -> FontContextVersion {
         self.context_version
     }
+    /// FontFaceCache::Add / Remove (core/css/font_face_cache.cc:46-65,
+    /// 96-131) for one document FontFace, identified by its original owner:
+    /// a loaded face replaces that owner's rule, `None` removes it. Returns
+    /// the resolved catalog Style and Layout read from the ConstraintSpace.
+    pub fn FontFaceCacheChanged(&mut self, owner: u64, font: Option<FontFace>) -> FontFaceCatalog {
+        let mutation = match font {
+            Some(font) => FontMutation::UpsertRule(FontRule {
+                id: owner,
+                family: font.family.clone(),
+                state: FontFaceState::Ready(font),
+            }),
+            None => FontMutation::RemoveRule(owner),
+        };
+        self.ApplyMutation(mutation)
+            .expect("source FontFaceCache mutation");
+        self.ResolvedFaces()
+    }
     pub fn ApplyMutation(&mut self, mutation: FontMutation) -> Result<(), FontError> {
         match mutation {
             FontMutation::SetFaces(faces) => {

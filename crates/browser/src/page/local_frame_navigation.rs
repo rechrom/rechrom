@@ -1209,134 +1209,36 @@ impl LoaderHost for FrameLoaderHost {
         }
     }
 }
-struct FrameResourceClient(Rc<FrameDocumentLoader>);
-impl document_resources::DocumentResourceFetcherClient for FrameResourceClient {
-    fn ApplyResourceMutation(&mut self, mutation: ResourceMutation) {
-        match mutation {
-            ResourceMutation::PlatformImageResourceReady(image) => {
-                self.0.constraints.borrow_mut().PushImage(image)
-            }
-            ResourceMutation::ImageResourceReady(image) => {
-                dom::image_resource::AddImageResourceWithContent(
-                    &mut self.0.Document().borrow_mut(),
-                    &mut self.0.constraints.borrow_mut(),
-                    image.source,
-                    image.image,
-                    image.content,
-                );
-            }
-            ResourceMutation::FontFaceResourceChanged { owner, font } => {
-                let mut constraints = self.0.constraints.borrow_mut();
-                if let Some(engine) = &constraints.font_engine {
-                    let mutation = match font {
-                        Some(font) => {
-                            font_engine::FontMutation::UpsertRule(font_engine::FontRule {
-                                id: owner,
-                                family: font.family.clone(),
-                                state: font_engine::FontFaceState::Ready(font),
-                            })
-                        }
-                        None => font_engine::FontMutation::RemoveRule(owner),
-                    };
-                    engine
-                        .with_mut(|engine| engine.ApplyMutation(mutation))
-                        .expect("child FontFaceCache mutation");
-                    constraints.fonts = engine.with_mut(|engine| engine.ResolvedFaces());
-                }
-                self.0.Document().borrow_mut().InvalidateLayoutGeometry();
-            }
-            ResourceMutation::FontResourceReady(font) => {
-                let mut constraints = self.0.constraints.borrow_mut();
-                constraints.fonts.push(font.font);
-                if let Some(engine) = &constraints.font_engine {
-                    let faces = constraints.fonts.iter().cloned().collect();
-                    engine
-                        .with_mut(|engine| {
-                            engine.ApplyMutation(font_engine::FontMutation::SetFaces(faces))
-                        })
-                        .expect("child FontFaceCache admission");
-                    constraints.fonts = engine.with_mut(|engine| engine.ResolvedFaces());
-                }
-                self.0.Document().borrow_mut().InvalidateLayoutGeometry();
-            }
-            ResourceMutation::ResourceLoadFailed(failure) => {
-                if failure.kind == page_mutation::ResourceKind::kImage {
-                    if let Some(source) = failure.source {
-                        self.0
-                            .Document()
-                            .borrow_mut()
-                            .GetDocumentMut()
-                            .SetImageResourceFailed(source);
-                    }
-                }
-                self.0
-                    .client
-                    .borrow_mut()
-                    .DidFailResource(&failure.url, &failure.error);
-            }
-            ResourceMutation::DocumentImageFrameChanged(update) => {
-                let mut constraints = self.0.constraints.borrow_mut();
-                let image = constraints
-                    .ImagesMut()
-                    .iter_mut()
-                    .find(|image| image.id == update.frame.resource_id)
-                    .expect("child document image owner");
-                image.revision = update.frame.revision;
-                image.UpdateDocumentFrameMetadata(&update.frame);
-                image.document_container_key = Some(update.frame.container_key.clone());
-                let image_resource::PaintImageContent::Document(content) = &image.content else {
-                    panic!("document frame targeted child bitmap resource")
-                };
-                image.content =
-                    image_resource::PaintImageContent::Document(Arc::new(content.with_variant(
-                        update.frame.container_key.clone(),
-                        update.frame.record.clone(),
-                    )));
-                let snapshot = Arc::new(image.clone());
-                drop(constraints);
-                if let Some(content) = self
-                    .0
-                    .Document()
-                    .borrow()
-                    .GetDocument()
-                    .ImageResourceContentFor(&update.source)
-                {
-                    content.SetImageSnapshot(snapshot);
-                }
-            }
-            ResourceMutation::DocumentImageIntrinsicSizeChanged(update) => {
-                let mut constraints = self.0.constraints.borrow_mut();
-                let image = constraints
-                    .ImagesMut()
-                    .iter_mut()
-                    .find(|image| image.id == update.resource_id)
-                    .expect("child document image owner");
-                image.width = update.size.width;
-                image.height = update.size.height;
-                image.revision = update.revision;
-                let metadata = dom::ImageResourceMetadata {
-                    id: image.id,
-                    natural_width: image.width as f64 / image.resolution_scale,
-                    natural_height: image.height as f64 / image.resolution_scale,
-                    resolution_scale: image.resolution_scale,
-                    orientation: image.orientation,
-                    known_to_be_opaque: false,
-                    is_cors_same_origin: image.is_cors_same_origin,
-                };
-                drop(constraints);
-                self.0
-                    .Document()
-                    .borrow_mut()
-                    .GetDocumentMut()
-                    .UpdateImageResourceIntrinsicSize(&update.source, metadata);
-            }
-            ResourceMutation::VideoFrameChanged(_) => {
-                std::panic::panic_any(FrameOwnerLoadError::HostEffect)
-            }
+/// A child frame's resource host. Its fetcher runs the same owner methods as
+/// the local root's (crates/document/document_resources); the child only
+/// schedules its own Document's rendering (Document::ScheduleVisualUpdate)
+/// through the local root.
+impl document_resources::DocumentResourceHost for FrameDocumentLoader {
+    fn InvalidateLifecycle(&self, invalidation: foundation::LifecycleInvalidation) {
+        if !invalidation.needs_lifecycle() {
+            return;
         }
-        if let Some(frame) = self.0.frame.upgrade() {
+        if let Some(frame) = self.frame.upgrade() {
             frame.MarkNavigationDirty();
         }
+    }
+    fn PresentVideoFrame(&self, _: u64, _: image_resource::VideoFrameResource) {
+        // The VideoFrameCompositor surface belongs to the local root's
+        // compositor; child-frame video publication is not connected yet.
+        std::panic::panic_any(FrameOwnerLoadError::HostEffect)
+    }
+    fn DocumentImageFrameChanged(&self, _: Arc<image_resource::DocumentImageFrame>) {
+        // The child's content owner already holds the new frame; its paint
+        // reads that snapshot at the next child lifecycle.
+    }
+    fn DidFailResource(&self, url: &str, error: &str) {
+        self.client.borrow_mut().DidFailResource(url, error);
+    }
+}
+struct FrameResourceClient(Rc<FrameDocumentLoader>);
+impl document_resources::DocumentResourceFetcherClient for FrameResourceClient {
+    fn Host(&self) -> &dyn document_resources::DocumentResourceHost {
+        &*self.0
     }
     fn DispatchImageEvent(&mut self, id: u64, loaded: bool) {
         if let Some(window) = self.0.window.get() {

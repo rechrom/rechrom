@@ -12,10 +12,7 @@ use image_resource::{
     ContainerKey, DocumentImageMutation, DocumentPaintContent, PaintImageContent,
 };
 use layout::input::{ConstraintSpace, FontFace, PaintImage};
-use page_mutation::{
-    DocumentImageFrameChanged, DocumentImageIntrinsicSizeChanged,
-    ImageResourceReady, ResourceKind, ResourceLoadFailed, ResourceMutation, VideoFrameChanged,
-};
+use foundation::LifecycleInvalidation;
 pub use raw_resource_fetcher::RawResourceFetchOptions;
 use resource::{DecodedImageResource, ResourceFetcher};
 use std::{
@@ -28,10 +25,33 @@ use std::{
 };
 use url_loader::{ReferrerPolicy, RequestDestination, URLRequest};
 
-/// These calls are Page::ApplyMutation and Page's native image-event delivery.
-/// They are required; absent callbacks cannot silently complete a resource.
+/// The frame that hosts this fetcher's Document. Resource completion changes
+/// the document's own owners in place inside the fetcher (ImageResourceContent
+/// observers, FontFaceCache, HTMLMediaElement); the host only receives what
+/// those owners cannot hold: the lifecycle phases they made dirty, the
+/// compositor and paint routes of a new video or document-image frame, and
+/// the embedder's failure notification. One implementation per frame kind
+/// (the local root's Page and a child frame's DocumentLoader).
+pub trait DocumentResourceHost {
+    /// Document::ScheduleLayoutTreeUpdate / LocalFrameView::ScheduleAnimation
+    /// for the phases the owner already marked.
+    fn InvalidateLifecycle(&self, invalidation: LifecycleInvalidation);
+    /// WebMediaPlayer::Repaint hands the new frame to VideoFrameCompositor
+    /// (third_party/blink/renderer/platform/media/web_media_player_impl.cc);
+    /// the element's metadata and software fallback were already updated.
+    fn PresentVideoFrame(&self, node_id: u64, resource: image_resource::VideoFrameResource);
+    /// The paint-side ImageResourceObserver::ImageChanged for a new
+    /// document-image frame whose content owner was already updated.
+    fn DocumentImageFrameChanged(&self, frame: Arc<image_resource::DocumentImageFrame>);
+    /// FrameLoader client notification of a failed subresource.
+    fn DidFailResource(&self, url: &str, error: &str);
+}
+
+/// Page's native event delivery for this fetcher's Document, plus the frame
+/// host its resources report to. They are required; absent callbacks cannot
+/// silently complete a resource.
 pub trait DocumentResourceFetcherClient {
-    fn ApplyResourceMutation(&mut self, mutation: ResourceMutation);
+    fn Host(&self) -> &dyn DocumentResourceHost;
     fn DispatchImageEvent(&mut self, id: u64, loaded: bool);
     fn DispatchStyleSheetEvent(&mut self, id: u64, signature: String, loaded: bool);
     fn HasJavaScript(&self) -> bool;
@@ -605,11 +625,52 @@ impl DocumentResourceFetcher {
             );
         }
         self.engine.ObserveImageId(image.id);
-        client.ApplyResourceMutation(ResourceMutation::ImageResourceReady(ImageResourceReady {
+        let invalidation = dom::image_resource::ImageNotifyFinished(
+            &mut self.document.borrow_mut(),
+            &mut self.constraints.borrow_mut(),
             source,
             image,
             content,
-        }));
+        );
+        client.Host().InvalidateLifecycle(invalidation);
+    }
+    /// ImageResourceContent::Changed for an SVGImage animation frame
+    /// (image_resource_content.cc:654-658): the content owner takes the frame,
+    /// then the paint observer is told.
+    fn DocumentImageFrameChanged(
+        &self,
+        source: &str,
+        frame: Arc<image_resource::DocumentImageFrame>,
+        client: &mut dyn DocumentResourceFetcherClient,
+    ) {
+        let invalidation = dom::image_resource::UpdateImageFrame(
+            &self.document.borrow(),
+            &mut self.constraints.borrow_mut(),
+            source,
+            &frame,
+        );
+        client.Host().DocumentImageFrameChanged(frame);
+        client.Host().InvalidateLifecycle(invalidation);
+    }
+    /// ImageResourceContent::UpdateImage with a new SVGImage intrinsic size
+    /// (image_resource_content.cc:485-603).
+    fn DocumentImageSizeChanged(
+        &self,
+        source: &str,
+        resource_id: image_resource::ImageId,
+        revision: u64,
+        size: image_resource::IntrinsicSize,
+        client: &mut dyn DocumentResourceFetcherClient,
+    ) {
+        let invalidation = dom::image_resource::ImageSizeChanged(
+            &mut self.document.borrow_mut(),
+            &mut self.constraints.borrow_mut(),
+            source,
+            resource_id,
+            revision,
+            size,
+        );
+        client.Host().InvalidateLifecycle(invalidation);
     }
     // cpp: browser/browser.cc:1081-1102
     pub fn AddParsedStyleSheet(&self, sheet: CSSStyleSheet, base: &str) -> io::Result<()> {
@@ -964,14 +1025,9 @@ impl DocumentResourceFetcher {
                                 .borrow_mut()
                                 .remove(&pending.owner_node_id);
                         }
-                        client.ApplyResourceMutation(ResourceMutation::ResourceLoadFailed(
-                            ResourceLoadFailed {
-                                kind: ResourceKind::kStyleSheet,
-                                source: None,
-                                url: pending.url,
-                                error: error.to_string(),
-                            },
-                        ));
+                        client
+                            .Host()
+                            .DidFailResource(&pending.url, &error.to_string());
                         if client.HasJavaScript() {
                             client.DispatchStyleSheetEvent(
                                 pending.owner_node_id,
@@ -1010,14 +1066,9 @@ impl DocumentResourceFetcher {
                     Ok(imports) => pending.imports.extend(imports),
                     Err(error) => {
                         pending.import_failed = true;
-                        client.ApplyResourceMutation(ResourceMutation::ResourceLoadFailed(
-                            ResourceLoadFailed {
-                                kind: ResourceKind::kStyleSheet,
-                                source: None,
-                                url: import.url,
-                                error: error.to_string(),
-                            },
-                        ));
+                        client
+                            .Host()
+                            .DidFailResource(&import.url, &error.to_string());
                     }
                 }
             }
@@ -1043,14 +1094,9 @@ impl DocumentResourceFetcher {
                         }
                     }
                     Err(error) => {
-                        client.ApplyResourceMutation(ResourceMutation::ResourceLoadFailed(
-                            ResourceLoadFailed {
-                                kind: ResourceKind::kStyleSheet,
-                                source: None,
-                                url: pending.url,
-                                error: error.to_string(),
-                            },
-                        ));
+                        client
+                            .Host()
+                            .DidFailResource(&pending.url, &error.to_string());
                     }
                 }
             } else {
@@ -1532,14 +1578,12 @@ impl DocumentResourceFetcher {
                     None,
                     image.resource.AccessCheckFailed(),
                 );
-                client.ApplyResourceMutation(ResourceMutation::ResourceLoadFailed(
-                    ResourceLoadFailed {
-                        kind: ResourceKind::kImage,
-                        source: Some(image.source.clone()),
-                        url: image.url,
-                        error: e.to_string(),
-                    },
-                ));
+                let invalidation = dom::image_resource::ImageNotifyFailed(
+                    &mut self.document.borrow_mut(),
+                    image.source.clone(),
+                );
+                client.Host().InvalidateLifecycle(invalidation);
+                client.Host().DidFailResource(&image.url, &e.to_string());
             }
         }
     }
@@ -1572,47 +1616,47 @@ impl DocumentResourceFetcher {
         match result {
             Ok(decoded) => {
                 let bitmap = decoded.image;
-                client.ApplyResourceMutation(ResourceMutation::VideoFrameChanged(
-                    VideoFrameChanged {
-                        node_id: video.node_id,
-                        frame: PaintImage {
-                            id: decoded.resource_id,
-                            paint_image_id: image_resource::PaintImageId::allocate(),
-                            compositor_metadata: Ok(image_resource::PaintImageMetadata {
-                                animation: image_resource::PaintImageAnimationMetadata::Known(
-                                    image_resource::PaintImageAnimationInfo {
-                                        animation_type:
-                                            image_resource::PaintImageAnimationType::Video,
-                                        repetition_count: image_resource::ANIMATION_NONE,
-                                        frame_count: 1,
-                                    },
-                                ),
-                                completion_state: image_resource::PaintImageCompletionState::Done,
-                                is_multipart: false,
-                            }),
-                            revision: 1,
-                            width: bitmap.width,
-                            height: bitmap.height,
-                            is_cors_same_origin: video.is_cors_same_origin.unwrap_or(false),
-                            orientation: bitmap.orientation,
-                            hot_spot: bitmap.hot_spot,
-                            alpha_type: bitmap.alpha_type,
-                            content: PaintImageContent::Bitmap(Arc::new(bitmap.rgba8)),
-                            ..Default::default()
-                        },
-                        resource: decoded.resource,
-                    },
-                ));
+                // The original multiplanar frame is retained for the
+                // compositor; `frame` is the independent software
+                // VideoPainter fallback.
+                let frame = PaintImage {
+                    id: decoded.resource_id,
+                    paint_image_id: image_resource::PaintImageId::allocate(),
+                    compositor_metadata: Ok(image_resource::PaintImageMetadata {
+                        animation: image_resource::PaintImageAnimationMetadata::Known(
+                            image_resource::PaintImageAnimationInfo {
+                                animation_type: image_resource::PaintImageAnimationType::Video,
+                                repetition_count: image_resource::ANIMATION_NONE,
+                                frame_count: 1,
+                            },
+                        ),
+                        completion_state: image_resource::PaintImageCompletionState::Done,
+                        is_multipart: false,
+                    }),
+                    revision: 1,
+                    width: bitmap.width,
+                    height: bitmap.height,
+                    is_cors_same_origin: video.is_cors_same_origin.unwrap_or(false),
+                    orientation: bitmap.orientation,
+                    hot_spot: bitmap.hot_spot,
+                    alpha_type: bitmap.alpha_type,
+                    content: PaintImageContent::Bitmap(Arc::new(bitmap.rgba8)),
+                    ..Default::default()
+                };
+                let invalidation = dom::image_resource::SetCurrentVideoFrame(
+                    &mut self.document.borrow_mut(),
+                    &mut self.constraints.borrow_mut(),
+                    video.node_id,
+                    frame,
+                    &decoded.resource,
+                );
+                client
+                    .Host()
+                    .PresentVideoFrame(video.node_id, decoded.resource);
+                client.Host().InvalidateLifecycle(invalidation);
             }
             Err(error) => {
-                client.ApplyResourceMutation(ResourceMutation::ResourceLoadFailed(
-                    ResourceLoadFailed {
-                        kind: ResourceKind::kMedia,
-                        source: None,
-                        url: video.url,
-                        error: error.to_string(),
-                    },
-                ));
+                client.Host().DidFailResource(&video.url, &error.to_string());
             }
         }
     }
@@ -1992,26 +2036,14 @@ impl DocumentResourceFetcher {
             DocumentImageMutation::SetContainer { container },
         )? {
             match effect {
-                DecodeEffect::DocumentImageFrameChanged { frame } => client.ApplyResourceMutation(
-                    ResourceMutation::DocumentImageFrameChanged(DocumentImageFrameChanged {
-                        source: source.clone(),
-                        frame,
-                    }),
-                ),
+                DecodeEffect::DocumentImageFrameChanged { frame } => {
+                    self.DocumentImageFrameChanged(&source, frame, client)
+                }
                 DecodeEffect::DocumentImageIntrinsicSizeChanged {
                     resource_id,
                     revision,
                     size,
-                } => client.ApplyResourceMutation(
-                    ResourceMutation::DocumentImageIntrinsicSizeChanged(
-                        DocumentImageIntrinsicSizeChanged {
-                            source: source.clone(),
-                            resource_id,
-                            revision,
-                            size,
-                        },
-                    ),
-                ),
+                } => self.DocumentImageSizeChanged(&source, resource_id, revision, size, client),
                 DecodeEffect::RequestBeginFrame { .. } => {}
                 DecodeEffect::ImageReady(_) => {
                     return Err(io::Error::other(
@@ -2044,9 +2076,7 @@ impl DocumentResourceFetcher {
                         .get(&frame.resource_id)
                         .cloned()
                         .ok_or_else(|| io::Error::other("document image source is missing"))?;
-                    client.ApplyResourceMutation(ResourceMutation::DocumentImageFrameChanged(
-                        DocumentImageFrameChanged { source, frame },
-                    ));
+                    self.DocumentImageFrameChanged(&source, frame, client);
                     sampled += 1;
                 }
                 DecodeEffect::DocumentImageIntrinsicSizeChanged {
@@ -2060,16 +2090,7 @@ impl DocumentResourceFetcher {
                         .get(&resource_id)
                         .cloned()
                         .ok_or_else(|| io::Error::other("document image source is missing"))?;
-                    client.ApplyResourceMutation(
-                        ResourceMutation::DocumentImageIntrinsicSizeChanged(
-                            DocumentImageIntrinsicSizeChanged {
-                                source,
-                                resource_id,
-                                revision,
-                                size,
-                            },
-                        ),
-                    );
+                    self.DocumentImageSizeChanged(&source, resource_id, revision, size, client);
                 }
                 DecodeEffect::RequestBeginFrame { .. } => {}
                 DecodeEffect::ImageReady(_) => {
@@ -2235,9 +2256,8 @@ impl DocumentResourceFetcher {
                 completed += 1;
             }
         }
-        self.CompleteFontResources();
-        for mutation in self.TakeFontResourceMutations() {
-            client.ApplyResourceMutation(mutation);
+        for (owner, font) in self.CompleteFontResources() {
+            self.FontFaceCacheChanged(owner, font, client);
         }
         self.PrepareFontFaces();
         completed

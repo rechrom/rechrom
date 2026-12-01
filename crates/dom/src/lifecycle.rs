@@ -33,6 +33,19 @@ impl DOM {
             .Merge(StyleUpdateImpact::LAYOUT);
     }
 
+    /// StyleEngine::FontsNeedUpdate (core/css/style_engine.cc:1373-1385),
+    /// reached through CSSFontSelector::FontFaceInvalidated
+    /// (core/css/css_font_selector.cc:158-160) when the document's
+    /// FontFaceCache gained, replaced or lost a face. Blink invalidates the
+    /// matched-properties cache and marks font-dependent style dirty, which
+    /// then invalidates affected layout. Rechrom resolves ch/ex/cap/ic into
+    /// the immutable ComputedStyle length, so style is re-resolved; the
+    /// resident LayoutObject topology is kept and only its geometry is stale.
+    pub fn FontsNeedUpdate(&mut self) -> foundation::LifecycleInvalidation {
+        self.InvalidateLayoutGeometry();
+        foundation::LifecycleInvalidation::STYLE | foundation::LifecycleInvalidation::LAYOUT
+    }
+
     #[track_caller]
     pub fn InvalidatePaint(&mut self) {
         let caller = std::panic::Location::caller();

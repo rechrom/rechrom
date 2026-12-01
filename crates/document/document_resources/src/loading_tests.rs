@@ -3,10 +3,12 @@ use dom::{
     persistent_document::{DOMAttribute, DOMNamespace},
     DOM,
 };
+use foundation::LifecycleInvalidation;
 use std::{
     cell::{Cell, RefCell},
     io,
     rc::Rc,
+    sync::Arc,
 };
 use url_loader::{RequestDestination, URLLoadOperation, URLLoader, URLRequest, URLResponse};
 
@@ -99,14 +101,40 @@ impl image_resource::DocumentImageDecoder for DocumentImages {
     }
 }
 #[derive(Default)]
+struct Host {
+    invalidations: RefCell<Vec<LifecycleInvalidation>>,
+    failures: RefCell<Vec<(String, String)>>,
+}
+impl DocumentResourceHost for Host {
+    fn InvalidateLifecycle(&self, invalidation: LifecycleInvalidation) {
+        self.invalidations.borrow_mut().push(invalidation);
+    }
+    fn PresentVideoFrame(&self, _: u64, _: image_resource::VideoFrameResource) {
+        panic!("no video fixture")
+    }
+    fn DocumentImageFrameChanged(&self, _: Arc<image_resource::DocumentImageFrame>) {
+        panic!("no document image fixture")
+    }
+    fn DidFailResource(&self, url: &str, error: &str) {
+        self.failures
+            .borrow_mut()
+            .push((url.to_owned(), error.to_owned()));
+    }
+}
+#[derive(Default)]
 struct Client {
-    mutations: Vec<page_mutation::ResourceMutation>,
+    host: Host,
     style_sheet_events: Vec<(u64, String, bool)>,
     javascript: bool,
 }
+impl Client {
+    fn delivered(&self) -> usize {
+        self.host.invalidations.borrow().len() + self.host.failures.borrow().len()
+    }
+}
 impl DocumentResourceFetcherClient for Client {
-    fn ApplyResourceMutation(&mut self, mutation: page_mutation::ResourceMutation) {
-        self.mutations.push(mutation);
+    fn Host(&self) -> &dyn DocumentResourceHost {
+        &self.host
     }
     fn DispatchImageEvent(&mut self, _: u64, _: bool) {
         panic!("no JavaScript event dispatch")
@@ -216,7 +244,7 @@ fn dynamic_link_stylesheet_uses_stylesheet_resource_and_enters_document_cssom() 
         .find(|sheet| sheet.owner_node_id == owner_node_id)
         .expect("dynamic link sheet must be attached to its DOM owner");
     assert_eq!(sheet.rules.len(), 2);
-    assert!(client.mutations.is_empty());
+    assert_eq!(client.delivered(), 0);
     assert_eq!(
         client.style_sheet_events,
         vec![(
@@ -239,7 +267,8 @@ fn fetcher_deduplicates_image_requests_and_delivers_only_completed_mutations() {
         }),
         1,
     );
-    let fetcher = fetcher(backend.clone());
+    let constraints = Rc::new(RefCell::new(layout::input::ConstraintSpace::default()));
+    let fetcher = fetcher_with_constraints(backend.clone(), constraints.clone());
     let mut client = Client::default();
     fetcher.QueueImage("image.png", None).unwrap();
     fetcher.QueueImage("image.png", None).unwrap();
@@ -258,24 +287,25 @@ fn fetcher_deduplicates_image_requests_and_delivers_only_completed_mutations() {
     );
     assert_eq!(fetcher.PollPendingImages(&mut client), 0);
     assert!(fetcher.HasPendingImages());
-    assert!(client.mutations.is_empty());
+    assert_eq!(client.delivered(), 0);
     assert_eq!(fetcher.PollPendingImages(&mut client), 1);
     assert!(!fetcher.HasPendingImages());
-    assert_eq!(client.mutations.len(), 1);
-    match &client.mutations[0] {
-        page_mutation::ResourceMutation::ImageResourceReady(image) => {
-            assert_eq!(image.source, "image.png");
-            assert_eq!(image.image.width, 1);
-            assert!(image.image.is_cors_same_origin);
-            assert_eq!(
-                image.image.BitmapPixels().unwrap().as_slice(),
-                [1, 2, 3, 255]
-            );
-        }
-        page_mutation::ResourceMutation::ResourceLoadFailed(failure) => {
-            panic!("unexpected image failure: {}", failure.error)
-        }
-        _ => panic!("unexpected resource mutation"),
+    assert!(
+        client.host.failures.borrow().is_empty(),
+        "unexpected image failure: {:?}",
+        client.host.failures.borrow()
+    );
+    assert_eq!(
+        client.host.invalidations.borrow().as_slice(),
+        [LifecycleInvalidation::STYLE | LifecycleInvalidation::LAYOUT]
+    );
+    {
+        let constraints = constraints.borrow();
+        assert_eq!(constraints.images.len(), 1);
+        let image = &constraints.images[0];
+        assert_eq!(image.width, 1);
+        assert!(image.is_cors_same_origin);
+        assert_eq!(image.BitmapPixels().unwrap().as_slice(), [1, 2, 3, 255]);
     }
     assert_eq!(fetcher.PollPendingImages(&mut client), 0);
     assert_eq!(drops.get(), 1);
@@ -292,19 +322,18 @@ fn redirected_cross_origin_image_retains_tainted_origin_provenance() {
         }),
         0,
     );
-    let fetcher = fetcher(backend);
+    let constraints = Rc::new(RefCell::new(layout::input::ConstraintSpace::default()));
+    let fetcher = fetcher_with_constraints(backend, constraints.clone());
     let mut client = Client::default();
     fetcher.QueueImage("image.png", None).unwrap();
     assert_eq!(fetcher.PollPendingImages(&mut client), 1);
 
-    let image = match &client.mutations[0] {
-        page_mutation::ResourceMutation::ImageResourceReady(image) => image,
-        page_mutation::ResourceMutation::ResourceLoadFailed(failure) => {
-            panic!("unexpected image failure: {}", failure.error)
-        }
-        _ => panic!("unexpected resource mutation"),
-    };
-    assert!(!image.image.is_cors_same_origin);
+    assert!(
+        client.host.failures.borrow().is_empty(),
+        "unexpected image failure: {:?}",
+        client.host.failures.borrow()
+    );
+    assert!(!constraints.borrow().images[0].is_cors_same_origin);
 }
 
 #[test]
@@ -457,12 +486,7 @@ fn font_fallback_progresses_one_poll_pass_at_a_time_and_keeps_failure_callbacks(
         requests.borrow().as_slice(),
         ["https://fonts.test/a.ttf", "https://fonts.test/b.ttf"]
     );
-    assert_eq!(client.mutations.len(), 2);
-    for mutation in client.mutations {
-        assert!(matches!(
-            mutation,
-            page_mutation::ResourceMutation::ResourceLoadFailed(_)
-        ));
-    }
+    assert_eq!(client.host.failures.borrow().len(), 2);
+    assert!(client.host.invalidations.borrow().is_empty());
     assert_eq!(fetcher.PollPendingFonts(&mut Client::default()), 0);
 }
