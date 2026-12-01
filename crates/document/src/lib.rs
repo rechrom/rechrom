@@ -11,9 +11,10 @@ use dom::{
     Document, DOM,
 };
 use html::markup_fragment::ParseInnerHTMLFragment;
-use layout::input::Offset;
+use layout::input::{ConstraintSpace, Offset, Size};
+use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 use std::{
-    cell::{Ref, RefCell, RefMut},
+    cell::{Cell, Ref, RefCell, RefMut},
     rc::Rc,
 };
 
@@ -25,10 +26,54 @@ pub use dom::document_mutation::{
 };
 use foundation::LifecycleInvalidation;
 
+/// An external scroll offset for one scroller: the compositor's reflected
+/// offset, a ProgrammaticScrollAnimator tick or an Element.scrollTop write.
+/// It reaches the area only through `DocumentEngine::SetScrollOffset`.
+#[derive(Clone, Default)]
+pub struct ScrollMutation {
+    pub target_node_id: u64,
+    pub offset: Offset,
+    /// Source: mojom::blink::ScrollType. This survives coalescing so the
+    /// resident ScrollableArea can distinguish explicit scrolls from layout
+    /// side effects and notify the macOS painted-scrollbar animator.
+    pub scroll_type: ScrollType,
+}
+
+/// The host's new frame size (WebFrameWidgetImpl::SetVisualProperties ->
+/// WebViewImpl::Resize -> LocalFrameView::Resize). It reaches the frame only
+/// through `DocumentEngine::ResizeViewport`.
+#[derive(Clone, Default)]
+pub struct ViewportMutation {
+    pub size: Size,
+}
+
+/// The scroll offsets this document's ScrollableAreas took since the last
+/// lifecycle delivered them to Layout's resident areas.
+#[derive(Default)]
+pub struct PendingScrollUpdates {
+    pub updates: Vec<(u64, Offset, ScrollType)>,
+    /// The offsets were reflected from the compositor
+    /// (ScrollableArea::DidCompositorScroll): the impl tree already shows
+    /// them, so the lifecycle need not re-record Paint to restate them.
+    pub compositor_owned: bool,
+}
+
 /// Owns one resident DOM/CSSOM arena. Clone only the explicit `Handle` when an
 /// existing parser or Web API requires a shared arena reference.
 pub struct DocumentEngine {
     dom: Rc<RefCell<DOM>>,
+    /// Offsets taken through SetScrollOffset / DidCompositorScroll that the
+    /// next lifecycle still has to deliver to Layout's resident
+    /// ScrollableAreas (the paint-property half of
+    /// PaintLayerScrollableArea::UpdateScrollOffset).
+    pending_scroll_updates: RefCell<Vec<(u64, Offset, ScrollType)>>,
+    // Ownership travels with the queued offsets and is cleared only when the
+    // queue is consumed. An empty event flush therefore cannot turn a later
+    // compositor batch into a main-thread Paint update.
+    compositor_scroll_updates: Cell<bool>,
+    /// Document::EnqueueScrollEventForNode's per-frame scroll event targets,
+    /// dispatched before requestAnimationFrame callbacks.
+    scroll_event_targets: RefCell<Vec<u64>>,
 }
 
 impl Default for DocumentEngine {
@@ -43,14 +88,17 @@ impl DocumentEngine {
     }
     /// Adopt an initially parsed native arena without cloning its nodes.
     pub fn FromDOM(document: DOM) -> Self {
-        Self {
-            dom: Rc::new(RefCell::new(document)),
-        }
+        Self::FromHandle(Rc::new(RefCell::new(document)))
     }
     /// Own the arena the Loader created at commit (document_loader.cc
     /// InstallNewDocument): the same shared owner, never a copy.
     pub fn FromHandle(dom: Rc<RefCell<DOM>>) -> Self {
-        Self { dom }
+        Self {
+            dom,
+            pending_scroll_updates: RefCell::new(Vec::new()),
+            compositor_scroll_updates: Cell::new(false),
+            scroll_event_targets: RefCell::new(Vec::new()),
+        }
     }
 
     pub fn Handle(&self) -> Rc<RefCell<DOM>> {
@@ -144,6 +192,146 @@ impl DocumentEngine {
     /// the Page which connects Document, Paint and Compositor.
     pub fn ApplyScrollOffset(&self, target_node_id: u64, offset: Offset) -> Option<ScrollEffect> {
         dom::document_mutation::ApplyScrollOffset(&self.dom, target_node_id, offset)
+    }
+
+    /// ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc) ->
+    /// PaintLayerScrollableArea::UpdateScrollOffset
+    /// (core/paint/paint_layer_scrollable_area.cc): the area takes the new
+    /// offset, enqueues its scroll event (EnqueueScrollEventIfNeeded ->
+    /// Document::EnqueueScrollEventForNode) and leaves its paint-property
+    /// update for the next lifecycle. An unchanged offset changes nothing.
+    pub fn SetScrollOffset(
+        &self,
+        target_node_id: u64,
+        offset: Offset,
+        scroll_type: ScrollType,
+    ) -> LifecycleInvalidation {
+        let Some(effect) = self.UpdateScrollOffset(target_node_id, offset) else {
+            return LifecycleInvalidation::NONE;
+        };
+        self.compositor_scroll_updates.set(false);
+        self.QueueScrollUpdate(effect.target_node_id, effect.offset, scroll_type);
+        LifecycleInvalidation::SCROLL_OFFSET
+    }
+
+    /// ScrollableArea::DidCompositorScroll (core/scroll/scrollable_area.cc)
+    /// for an area Layout already moved: the impl thread applied `offset`.
+    /// The DOM may already expose this value (for example after the input
+    /// transaction reflected its logical offset), in which case the scalar
+    /// write is a no-op; the compositor acknowledgement must still reach
+    /// the retained fragment/property state, so the update is queued either
+    /// way.
+    pub fn DidCompositorScroll(&self, target_node_id: u64, offset: Offset) -> LifecycleInvalidation {
+        self.UpdateScrollOffset(target_node_id, offset);
+        self.QueueScrollUpdate(target_node_id, offset, ScrollType::kCompositor);
+        self.compositor_scroll_updates.set(true);
+        LifecycleInvalidation::SCROLL_OFFSET
+    }
+
+    fn UpdateScrollOffset(&self, target_node_id: u64, offset: Offset) -> Option<ScrollEffect> {
+        let effect = self.ApplyScrollOffset(target_node_id, offset)?;
+        browser_tracing::instant(
+            "input",
+            "ScrollApplied",
+            &[
+                ("scroll_node", effect.target_node_id as f64),
+                ("before_x", effect.before.x),
+                ("before_y", effect.before.y),
+                ("offset_x", effect.offset.x),
+                ("offset_y", effect.offset.y),
+                ("delta_x", effect.offset.x - effect.before.x),
+                ("delta_y", effect.offset.y - effect.before.y),
+            ],
+        );
+        self.EnqueueScrollEventForNode(effect.event_target_node_id);
+        Some(effect)
+    }
+
+    fn QueueScrollUpdate(&self, target_node_id: u64, offset: Offset, scroll_type: ScrollType) {
+        let mut updates = self.pending_scroll_updates.borrow_mut();
+        if let Some(update) = updates.iter_mut().find(|(id, _, _)| *id == target_node_id) {
+            update.1 = offset;
+            update.2 = scroll_type;
+        } else {
+            updates.push((target_node_id, offset, scroll_type));
+        }
+    }
+
+    pub fn HasPendingScrollUpdates(&self) -> bool {
+        !self.pending_scroll_updates.borrow().is_empty()
+    }
+
+    pub fn PendingScrollUpdateCount(&self) -> usize {
+        self.pending_scroll_updates.borrow().len()
+    }
+
+    /// The lifecycle delivers the queued offsets to Layout's resident
+    /// ScrollableAreas; the queue and its compositor ownership end here.
+    pub fn TakePendingScrollUpdates(&self) -> PendingScrollUpdates {
+        PendingScrollUpdates {
+            updates: std::mem::take(&mut *self.pending_scroll_updates.borrow_mut()),
+            compositor_owned: self.compositor_scroll_updates.replace(false),
+        }
+    }
+
+    /// A synchronous geometry query adopted Layout's newer offset for
+    /// `node_id`: an older queued request must never restore the superseded
+    /// offset.
+    pub fn DropPendingScrollUpdate(&self, node_id: u64) {
+        self.pending_scroll_updates
+            .borrow_mut()
+            .retain(|(id, _, _)| *id != node_id);
+    }
+
+    /// Document::EnqueueScrollEventForNode (core/dom/document.cc): one
+    /// pending scroll event per target until the next animation frame runs
+    /// them (ScriptedAnimationController).
+    pub fn EnqueueScrollEventForNode(&self, node_id: u64) {
+        let mut targets = self.scroll_event_targets.borrow_mut();
+        if !targets.contains(&node_id) {
+            targets.push(node_id);
+        }
+    }
+
+    pub fn HasPendingScrollEvents(&self) -> bool {
+        !self.scroll_event_targets.borrow().is_empty()
+    }
+
+    pub fn TakePendingScrollEvents(&self) -> Vec<u64> {
+        std::mem::take(&mut *self.scroll_event_targets.borrow_mut())
+    }
+
+    /// LocalFrameView::Resize reaches LocalFrameView::SetLayoutSizeInternal
+    /// (core/frame/local_frame_view.cc:4075-4085): the frame's layout size
+    /// takes the new value (`ConstraintSpace::SetLayoutSize`) and, when it
+    /// changed, Document::LayoutViewportWasResized (core/dom/document.cc)
+    /// marks the LayoutView for layout and re-evaluates size media queries.
+    /// Rechrom keeps its former unconditional style and layout pass for an
+    /// unchanged size; only the image-source discovery depends on the change.
+    pub fn ResizeViewport(
+        &self,
+        constraints: &mut ConstraintSpace,
+        size: Size,
+    ) -> LifecycleInvalidation {
+        if !size.width.is_finite()
+            || !size.height.is_finite()
+            || size.width <= 0.0
+            || size.height <= 0.0
+        {
+            dom::error::invalid_argument("viewport size must be positive");
+        }
+        let viewport_changed = constraints.SetLayoutSize(size);
+        // A changed initial containing block requires layout even when no
+        // viewport-dependent computed style changes.
+        if viewport_changed {
+            self.dom.borrow_mut().InvalidateLayoutGeometry();
+        }
+        LifecycleInvalidation {
+            style: true,
+            layout: true,
+            image_sources: viewport_changed,
+            ..LifecycleInvalidation::NONE
+        }
     }
 
     /// The streaming parser temporarily owns the same arena while the DOM

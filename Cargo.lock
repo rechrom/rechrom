@@ -967,11 +967,13 @@ name = "document"
 version = "0.0.1"
 dependencies = [
  "animation",
+ "browser_tracing",
  "cssom",
  "dom",
  "foundation",
  "html",
  "layout",
+ "layout_style",
 ]
 
 [[package]]
@@ -3378,10 +3380,9 @@ name = "page_mutation"
 version = "0.0.1"
 dependencies = [
  "animation",
- "cssom",
+ "document",
+ "document_resources",
  "dom",
- "layout",
- "layout_style",
 ]
 
 [[package]]

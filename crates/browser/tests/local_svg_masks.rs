@@ -543,9 +543,9 @@ fn paint_only_mask_update_retains_viewport_and_old_artifact() {
         let before = artifact_pixels(&p, &old);
         let target = id(&p, "target");
         p.Apply(page_mutation::PageMutation::AnimationTick(
-            page_mutation::AnimationTick {
+            animation::AnimationTick {
                 monotonic_time: 1.,
-                samples: vec![page_mutation::AnimationStyleSample {
+                samples: vec![animation::AnimationStyleSample {
                     node_id: target,
                     effect_id: 7,
                     declarations: style::ParseCSSDeclarationList("opacity:0.5"),

@@ -5,8 +5,10 @@ edition = "2021"
 
 [dependencies]
 animation = { path = "../animation" }
+browser_tracing = { path = "../tracing" }
 cssom = { path = "../cssom" }
 dom = { path = "../dom" }
 foundation = { path = "../foundation" }
 html = { path = "html" }
 layout = { path = "../layout/layout" }
+layout_style = { path = "../layout/layout_style" }

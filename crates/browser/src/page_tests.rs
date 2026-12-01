@@ -696,7 +696,8 @@ fn scroll_event_updates_intersection_observer_after_geometry_commit() {
 fn viewport_scroll_reaches_window_and_updates_client_rects() {
     crate::test_thread::run(|| {
         use layout::input::Offset;
-        use page_mutation::{PageMutation, ScrollMutation};
+        use document::ScrollMutation;
+        use page_mutation::PageMutation;
         let root =
             std::env::temp_dir().join(format!("layoutng-viewport-scroll-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -845,7 +846,8 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
     crate::test_thread::run(|| {
         use interaction::input_event::{FocusEvent, InputEvent};
         use layout::input::Offset;
-        use page_mutation::{PageMutation, ScrollMutation};
+        use document::ScrollMutation;
+        use page_mutation::PageMutation;
         let root =
             std::env::temp_dir().join(format!("layoutng-scroll-retention-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
@@ -1193,7 +1195,7 @@ fn without_javascript(mode: &str) {
         page.OpenSynchronously("https://page.test/entry", 7, 2)
             .unwrap();
     } else {
-        page.Apply(page_mutation::PageMutation::CSSOMMutation(page_mutation::CSSOMMutation {
+        page.Apply(page_mutation::PageMutation::CSSOMMutation(document_resources::CSSOMMutation {
             style_sheet: style::ParseCSS("body{margin:0;background:white}#box{width:30px;height:10px;background:#2458a6}"),base_url:String::new()
         })).unwrap();
         page.Apply(page_mutation::PageMutation::DOMMutation(

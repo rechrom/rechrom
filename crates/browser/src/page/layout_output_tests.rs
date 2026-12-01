@@ -2,10 +2,10 @@ use super::*;
 use crate::page::{Page, PageClient, PageState};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use layout::input::{ConstraintSpace, Offset, PaintImage, Size};
-use page_mutation::{
-    AnimationStyleSample, AnimationTick, InteractionStateMutation, PageMutation, ScrollMutation,
-    ViewportMutation,
-};
+use animation::{AnimationStyleSample, AnimationTick};
+use document::{ScrollMutation, ViewportMutation};
+use dom::InteractionStateMutation;
+use page_mutation::PageMutation;
 use paint::paint_engine::PaintRect;
 use std::cell::RefCell;
 
@@ -298,7 +298,7 @@ fn completed_frame_retains_layout_output_without_a_second_measurement_layout() {
         assert_eq!(geometry(&page.state, node)[0].width, 40.);
         // An effective CSSOM change must still invalidate the shared frame.
         page.state
-            .ApplyMutation(PageMutation::CSSOMMutation(page_mutation::CSSOMMutation {
+            .ApplyMutation(PageMutation::CSSOMMutation(document_resources::CSSOMMutation {
                 style_sheet: style::ParseCSS("#b {width:42px!important}"),
                 base_url: "https://fixture.test/".into(),
             }));

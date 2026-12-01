@@ -223,9 +223,9 @@ fn pixel(values: &[u32], x: usize, y: usize) -> [u8; 4] {
     values[y * 320 + x].to_ne_bytes()
 }
 fn animate(page: &mut Page, name: &str, declarations: &str, time: f64) {
-    page.Apply(PageMutation::AnimationTick(page_mutation::AnimationTick {
+    page.Apply(PageMutation::AnimationTick(animation::AnimationTick {
         monotonic_time: time,
-        samples: vec![page_mutation::AnimationStyleSample {
+        samples: vec![animation::AnimationStyleSample {
             node_id: id(page, name),
             effect_id: 7,
             declarations: style::ParseCSSDeclarationList(declarations),
