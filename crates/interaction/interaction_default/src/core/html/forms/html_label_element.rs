@@ -29,34 +29,8 @@ use crate::core::dom::element::SelectionBehaviorOnFocus;
 use crate::core::dom::focus_params::{FocusParams, FocusTrigger};
 use crate::core::html::focus_options::FocusOptions;
 use crate::public::mojom::input::focus_type::FocusType;
-use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
 use std::{cell::Cell, rc::Rc};
 
-pub type LabelNodeRef = Rc<dyn LabelNode>;
-pub trait LabelNode {
-    fn Target(&self) -> EventTargetRef;
-    fn IsLabelable(&self) -> bool;
-    fn IsInteractiveContent(&self) -> bool;
-    fn ParentOrShadowHostNode(&self) -> Option<LabelNodeRef>;
-    // Outer None means no reference target; Some(None) is a non-HTMLElement
-    // reference target rejected by source DynamicTo<HTMLElement>.
-    fn ShadowReferenceTargetFor(&self) -> Option<Option<LabelNodeRef>>;
-    fn IsShadowIncludingInclusiveAncestorOf(&self, node: &LabelNodeRef) -> bool;
-    fn CanStartSelection(&self) -> bool;
-    fn IsMouseFocusable(&self) -> bool;
-    fn IsShadowHostWithDelegatesFocus(&self) -> bool;
-    fn Focus(&self, params: FocusParams);
-    fn DispatchSimulatedClick(&self, event: &EventRef);
-    fn WillRespondToMouseClickEvents(&self) -> bool;
-    fn AccessKeyAction(
-        &self,
-        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
-    );
-    fn IsActive(&self) -> bool;
-    fn SetActive(&self, value: bool);
-    fn IsHovered(&self) -> bool;
-    fn SetHovered(&self, value: bool);
-}
 /// Geometry/selection facts read after the source's input update at cc:223.
 /// The assembly supplies this prepared view at that source query point.
 pub struct PreparedLabelSelection {
@@ -68,28 +42,6 @@ pub struct PreparedLabelSelection {
 pub struct LabelClickValues {
     pub has_position: bool,
     pub click_count: i32,
-}
-pub trait LabelEnvironment {
-    fn Target(&self) -> EventTargetRef;
-    fn ForAttribute(&self) -> Option<String>;
-    fn IsInTreeScope(&self) -> bool;
-    fn Descendants(&self) -> Box<dyn Iterator<Item = LabelNodeRef> + '_>;
-    fn ElementById(&self, id: &str) -> Option<LabelNodeRef>;
-    fn NodeForTarget(&self, target: &EventTargetRef) -> Option<LabelNodeRef>;
-    fn EventPathNodes(&self, event: &EventRef) -> Box<dyn Iterator<Item = LabelNodeRef> + '_>;
-    fn InteractiveContentCheckBeforeHandlerEnabled(&self) -> bool;
-    fn PreparedSelection(&self) -> PreparedLabelSelection;
-    fn MouseClickValues(&self, event: &EventRef) -> Option<LabelClickValues>;
-    fn BaseDefaultEventHandler(&self, event: &EventRef);
-    fn BaseWillRespondToMouseClickEvents(&self) -> bool;
-    fn BaseAccessKeyAction(
-        &self,
-        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
-    );
-    fn IsActive(&self) -> bool;
-    fn SetActive(&self, active: bool);
-    fn IsHovered(&self) -> bool;
-    fn SetHovered(&self, hovered: bool);
 }
 /// Retained source state independent of the transient DOM/event projection.
 #[derive(Default)]
@@ -110,114 +62,11 @@ pub trait LabelDefaultOperations<N> {
     fn DispatchSimulatedClick(&self, control: &N);
 }
 
-pub struct HTMLLabelElement {
-    environment: Rc<dyn LabelEnvironment>,
-    default_state_: LabelDefaultState,
-}
+/// The label element class. The label is the one `dom::Element`; its default
+/// action runs over the live DOM through `LabelDefaultOperations`
+/// (DefaultActionsUnit), so the class keeps only its source algorithms.
+pub struct HTMLLabelElement;
 impl HTMLLabelElement {
-    // Source: html_label_element.cc:55-56.
-    pub fn new(environment: Rc<dyn LabelEnvironment>) -> Self {
-        Self {
-            environment,
-            default_state_: LabelDefaultState::default(),
-        }
-    }
-    // Source: html_label_element.cc:60-97.
-    pub fn controlForBinding(&self) -> Option<LabelNodeRef> {
-        let Some(control_id) = self.environment.ForAttribute() else {
-            for element in self.environment.Descendants() {
-                if element.IsLabelable() {
-                    // TODO: cc:69-72 non-form-associated label UseCounter.
-                    return Some(element);
-                }
-            }
-            return None;
-        };
-        if !self.environment.IsInTreeScope() {
-            return None;
-        }
-        let control = self.environment.ElementById(&control_id)?;
-        if control.IsLabelable() {
-            // TODO: cc:86-89 non-form-associated label UseCounter.
-            Some(control)
-        } else {
-            None
-        }
-    }
-    // Source: html_label_element.cc:99-111.
-    pub fn Control(&self) -> Option<LabelNodeRef> {
-        let control = self.controlForBinding()?;
-        control.ShadowReferenceTargetFor().unwrap_or(Some(control))
-    }
-    // Source: html_label_element.cc:334-340.
-    pub fn AccessKeyAction(
-        &self,
-        scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
-    ) {
-        if let Some(control) = self.Control() {
-            control.AccessKeyAction(scope);
-        } else {
-            self.environment.BaseAccessKeyAction(scope);
-        }
-    }
-    // Source: html_label_element.cc:127-153.
-    pub fn SetActive(&self, active: bool) {
-        if active != self.environment.IsActive() {
-            self.environment.SetActive(active);
-        }
-        if let Some(control) = self.Control() {
-            if control.IsActive() != self.environment.IsActive() {
-                control.SetActive(self.environment.IsActive());
-            }
-        }
-    }
-    pub fn SetHovered(&self, hovered: bool) {
-        if hovered != self.environment.IsHovered() {
-            self.environment.SetHovered(hovered);
-        }
-        if let Some(control) = self.Control() {
-            if control.IsHovered() != self.environment.IsHovered() {
-                control.SetHovered(self.environment.IsHovered());
-            }
-        }
-    }
-    pub fn IsInteractiveContent(&self) -> bool {
-        true
-    }
-    // Source: html_label_element.cc:155-167. Ancestors are the live DOM owner.
-    pub fn IsInInteractiveContent(&self, node: Option<LabelNodeRef>) -> bool {
-        let Some(mut node) = node else {
-            return false;
-        };
-        // The environment's label target is projected into that same tree.
-        let label = self
-            .environment
-            .NodeForTarget(&self.environment.Target())
-            .expect("label DOM node");
-        if !label.IsShadowIncludingInclusiveAncestorOf(&node) {
-            return false;
-        }
-        while !Rc::ptr_eq(&node.Target(), &self.environment.Target()) {
-            if node.IsInteractiveContent() {
-                return true;
-            }
-            let Some(parent) = node.ParentOrShadowHostNode() else {
-                return false;
-            };
-            node = parent;
-        }
-        false
-    }
-    // Source: html_label_element.cc:169-184. The immutable dispatch snapshot
-    // supplies this path; no live-tree reconstruction crosses the boundary.
-    pub fn IsInInteractiveContentEvent(&self, event: &EventRef) -> bool {
-        Self::IsInteractiveContentInPath(
-            self.environment.EventPathNodes(event),
-            &self.environment.Target(),
-            |node, target| Rc::ptr_eq(&node.Target(), target),
-            |node| node.IsInteractiveContent(),
-        )
-    }
     // Source: html_label_element.cc:169-184. Iteration is over the canonical
     // immutable dispatch snapshot, including when identities are opaque ids.
     pub fn IsInteractiveContentInPath<N, L>(
@@ -246,28 +95,6 @@ impl HTMLLabelElement {
             Rc::new(FocusOptions::default()),
             FocusTrigger::kScript,
         )
-    }
-    // Source: html_label_element.cc:186-293.
-    pub fn DefaultEventHandler(&self, event: &EventRef) {
-        self.DefaultEventHandlerInternal(event);
-        self.environment.BaseDefaultEventHandler(event);
-    }
-    pub fn DefaultEventHandlerInternal(&self, event: &EventRef) {
-        let (click, trusted) = {
-            let event = event.borrow();
-            (
-                event.BaseEvent().r#type() == "click",
-                event.BaseEvent().isTrusted(),
-            )
-        };
-        if Self::HandleDefaultEventWithOperations(
-            &self.default_state_,
-            &SourceLabelDefaultOperations { label: self, event },
-            click,
-            trusted,
-        ) {
-            event.borrow_mut().BaseEventMut().SetDefaultHandled();
-        }
     }
     // Source: html_label_element.cc:186-293. Borrowed native identities use
     // this same source transaction, including the synchronous reentry guard.
@@ -325,66 +152,5 @@ impl HTMLLabelElement {
         operations.DispatchSimulatedClick(&control);
         state.processing_click.set(false);
         true
-    }
-    pub fn HasActivationBehavior(&self) -> bool {
-        true
-    }
-    pub fn WillRespondToMouseClickEvents(&self) -> bool {
-        if self
-            .Control()
-            .is_some_and(|control| control.WillRespondToMouseClickEvents())
-        {
-            return true;
-        }
-        self.environment.BaseWillRespondToMouseClickEvents()
-    }
-}
-
-struct SourceLabelDefaultOperations<'a> {
-    label: &'a HTMLLabelElement,
-    event: &'a EventRef,
-}
-impl LabelDefaultOperations<LabelNodeRef> for SourceLabelDefaultOperations<'_> {
-    fn Control(&self) -> Option<LabelNodeRef> {
-        self.label.Control()
-    }
-    fn RawTarget(&self) -> Option<LabelNodeRef> {
-        self.event
-            .borrow()
-            .BaseEvent()
-            .RawTarget()
-            .and_then(|target| self.label.environment.NodeForTarget(&target))
-    }
-    fn ControlContains(&self, control: &LabelNodeRef, target: &LabelNodeRef) -> bool {
-        control.IsShadowIncludingInclusiveAncestorOf(target)
-    }
-    fn TargetIsInteractiveContent(&self, target: &LabelNodeRef) -> bool {
-        if self
-            .label
-            .environment
-            .InteractiveContentCheckBeforeHandlerEnabled()
-        {
-            self.label.IsInInteractiveContentEvent(self.event)
-        } else {
-            self.label.IsInInteractiveContent(Some(target.clone()))
-        }
-    }
-    fn PreparedSelection(&self) -> PreparedLabelSelection {
-        self.label.environment.PreparedSelection()
-    }
-    fn MouseClickValues(&self) -> Option<LabelClickValues> {
-        self.label.environment.MouseClickValues(self.event)
-    }
-    fn TargetCanStartSelection(&self, target: &LabelNodeRef) -> bool {
-        target.CanStartSelection()
-    }
-    fn ControlIsMouseFocusableOrDelegatesFocus(&self, control: &LabelNodeRef) -> bool {
-        control.IsMouseFocusable() || control.IsShadowHostWithDelegatesFocus()
-    }
-    fn FocusControl(&self, control: &LabelNodeRef, focus_type: FocusType) {
-        control.Focus(HTMLLabelElement::ControlFocusParams(focus_type));
-    }
-    fn DispatchSimulatedClick(&self, control: &LabelNodeRef) {
-        control.DispatchSimulatedClick(self.event);
     }
 }

@@ -81,7 +81,7 @@ impl AnchorDefaultActions for DefaultActions<'_, '_> {
     fn BaseDefaultEventHandler(&self, event: &EventRef) {
         // Node::DefaultEventHandler only runs the click default for RawTarget.
         if self.event.IsType("click") && self.event.TargetNodeId() == self.node {
-            if Node::HandleClickDefaultAction(|| {
+            if node::HandleClickDefaultAction(|| {
                 self.context.host.DispatchDOMActivate(self.node, self.event.Native())
             }) {
                 event.borrow_mut().BaseEventMut().SetDefaultHandled();

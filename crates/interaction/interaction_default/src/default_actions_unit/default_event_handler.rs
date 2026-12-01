@@ -16,7 +16,7 @@ use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use crate::{
     core::dom::{
         element::{self, ClickableControlOperations},
-        node::Node,
+        node,
     },
     core::html::forms::{
         html_label_element::{
@@ -319,7 +319,7 @@ impl<'a> DefaultEventHandler<'a> {
             && event.IsType("click")
             && event.TargetNodeId() == node
         {
-            if Node::HandleClickDefaultAction(|| {
+            if node::HandleClickDefaultAction(|| {
                 self.context.host.DispatchDOMActivate(node, event.Native())
             }) {
             event.SetDefaultHandled();

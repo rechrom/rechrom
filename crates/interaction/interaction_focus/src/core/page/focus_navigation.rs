@@ -7,7 +7,8 @@
 // Navigation retains only per-call owner/reading-flow maps. DOM identities,
 // slot assignment and layout reading order are read from their original owners.
 
-use super::focus_controller::{FocusElementRef, FocusFrameRef};
+use super::focus_controller::FocusFrameRef;
+use dom::Element;
 use crate::public::mojom::input::focus_type::FocusType;
 use std::{collections::HashMap, rc::Rc};
 
@@ -689,14 +690,14 @@ impl ScopedFocusNavigation {
             }
         }
     }
-    pub fn FindAcrossScopes(self, direction: FocusType) -> Option<FocusElementRef> {
+    pub fn FindAcrossScopes(self, direction: FocusType) -> Option<Element> {
         self.FindAcrossScopesWithFrameAncestors(direction, true)
     }
     fn FindAcrossScopesWithFrameAncestors(
         mut self,
         direction: FocusType,
         ascend_frames: bool,
-    ) -> Option<FocusElementRef> {
+    ) -> Option<Element> {
         let forward = match direction {
             FocusType::kForward => true,
             FocusType::kBackward => false,
@@ -736,8 +737,9 @@ impl ScopedFocusNavigation {
         while found.is_none() {
             if self.Owner().is_none() && ascend_frames {
                 let owner = self.navigation.tree.FrameOwnerElement()?;
-                let tree = owner.Document().FocusNavigation();
-                let owner = tree.NodeForElement(&owner)?;
+                // owner->GetDocument(): the parent frame's Document.
+                let tree = self.navigation.tree.FrameOwnerDocument()?.FocusNavigation();
+                let owner = tree.NodeForElement(owner)?;
                 self = Self::ForElement(tree, owner);
                 found = self.Recursively(forward);
                 continue;

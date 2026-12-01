@@ -6,167 +6,21 @@
 // DispatchBlurEvent / DispatchFocusEvent / DispatchFocusInEvent /
 // DispatchFocusOutEvent; html_input_element.cc SetFocused (radio group slot).
 // Only Element's focus ranges live here; its default-action and editing
-// ranges stay in interaction_default's core/dom/element.rs.
+// ranges stay in interaction_default's core/dom/element.rs. The element is
+// the one `dom::Element` handle; the focus members that reach its frame are
+// `Document` methods taking it (core/dom/document.rs).
 
 use std::{cell::RefCell, rc::Rc};
 
 use dom::UserInteractionState;
 
-use super::document::{DOMOwner, DocumentRef};
-use super::focus_params::FocusParams;
-use crate::core::page::focus_controller::{FocusDispatchScope, FocusFrameRef};
-use crate::public::mojom::input::focus_type::FocusType;
+use super::document::DOMOwner;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelectionBehaviorOnFocus {
     kReset,
     kRestore,
     kNone,
-}
-
-/// Blink's `Member<Element>`: the element's document and its node id in that
-/// document's arena. Two handles are the same element when they name the same
-/// Document object and node.
-#[derive(Clone)]
-pub struct Element {
-    document: DocumentRef,
-    id: u64,
-}
-
-impl PartialEq for Element {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id && Rc::ptr_eq(&self.document, &other.document)
-    }
-}
-impl Eq for Element {}
-
-impl Element {
-    pub(crate) fn new(document: DocumentRef, id: u64) -> Self {
-        Self { document, id }
-    }
-    pub fn NodeId(&self) -> u64 {
-        self.id
-    }
-    pub fn GetDocument(&self) -> &DocumentRef {
-        &self.document
-    }
-    pub fn Document(&self) -> DocumentRef {
-        self.document.clone()
-    }
-
-    fn Read<T>(&self, read: impl FnOnce(&dom::Document, usize) -> T) -> Option<T> {
-        let owner = self.document.DOMOwner().borrow();
-        let document = owner.GetDocument();
-        Some(read(document, document.FindNodeById(self.id)?))
-    }
-
-    // Source: html_frame_owner_element.h IsFrameOwnerElement (HTMLFrameOwnerElement
-    // subclasses: iframe, frame, object, embed, fencedframe).
-    pub fn IsFrameOwnerElement(&self) -> bool {
-        self.Read(|document, index| {
-            let node = document.Node(index);
-            ["iframe", "frame", "object", "embed", "fencedframe"]
-                .iter()
-                .any(|tag| node.IsHTMLElement(*tag))
-        })
-        .unwrap_or(false)
-    }
-    pub fn IsFencedFrameElement(&self) -> bool {
-        self.Read(|document, index| document.Node(index).IsHTMLElement("fencedframe"))
-            .unwrap_or(false)
-    }
-    pub fn IsPlugin(&self) -> bool {
-        self.Read(|document, index| document.ContextMenuIsPluginElement(index))
-            .unwrap_or(false)
-    }
-    pub fn IsRootEditableElement(&self) -> bool {
-        IsRootEditableElement(self.document.DOMOwner(), self.id)
-    }
-    pub fn IsEditable(&self) -> bool {
-        self.Read(|document, index| document.IsEditableForEditing(index))
-            .unwrap_or(false)
-    }
-    pub fn HasRootEditableElement(&self) -> bool {
-        self.Read(|document, _| {
-            foundation::editable::RootEditableElement(
-                &dom::persistent_document::DOMEditableFacts(document),
-                self.id,
-                foundation::editable::EditableFeatures::default(),
-            )
-            .is_some()
-        })
-        .unwrap_or(false)
-    }
-
-    pub fn Focus(&self, params: &FocusParams, scope: &FocusDispatchScope<'_>) {
-        self.document.Host().Focus(self.id, params, scope)
-    }
-    pub fn ContentFrame(&self) -> Option<FocusFrameRef> {
-        self.document.Host().ContentFrame(self.id)
-    }
-    pub fn IsKeyboardFocusable(&self) -> bool {
-        self.document.Host().IsKeyboardFocusable(self.id)
-    }
-    pub fn HandleInterestForHoverOrFocus(&self, focused: bool) {
-        self.document
-            .Host()
-            .HandleInterestForHoverOrFocus(self.id, focused)
-    }
-    pub fn SetFocused(&self, focused: bool, _focus_type: FocusType) {
-        StoreElementFocusedState(
-            self.document.DOMOwner(),
-            self.document.InteractionState(),
-            self.id,
-            focused,
-        )
-    }
-    pub fn SetHasFocusWithinUpToAncestor(&self, focused: bool, need_snap_container_search: bool) {
-        let update = StoreFocusWithinUpToAncestor(
-            self.document.DOMOwner(),
-            self.id,
-            focused,
-            None,
-            need_snap_container_search,
-        );
-        if need_snap_container_search {
-            self.document.Host().UpdateFocusDataForSnapAreas(update);
-        }
-    }
-
-    fn DispatchEvent(
-        &self,
-        event_type: &'static str,
-        focus_type: FocusType,
-        scope: &FocusDispatchScope<'_>,
-    ) {
-        scope
-            .focus_events
-            .expect("focus requires a call-scoped canonical dispatcher")
-            .DispatchElementFocusEventInDocument(
-                self.document.Identity(),
-                self.id,
-                event_type,
-                None,
-                focus_type,
-            )
-    }
-    pub fn DispatchBlurEvent(&self, focus_type: FocusType, scope: &FocusDispatchScope<'_>) {
-        self.DispatchEvent("blur", focus_type, scope)
-    }
-    pub fn DispatchFocusEvent(&self, focus_type: FocusType, scope: &FocusDispatchScope<'_>) {
-        self.DispatchEvent("focus", focus_type, scope)
-    }
-    pub fn DispatchFocusOutEvent(&self, event_type: &'static str, scope: &FocusDispatchScope<'_>) {
-        self.DispatchEvent(event_type, FocusType::kNone, scope)
-    }
-    pub fn DispatchFocusInEvent(
-        &self,
-        event_type: &'static str,
-        focus_type: FocusType,
-        scope: &FocusDispatchScope<'_>,
-    ) {
-        self.DispatchEvent(event_type, focus_type, scope)
-    }
 }
 
 /// editing_utilities.cc IsRootEditableElement over the live DOM arena.

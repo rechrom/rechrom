@@ -737,7 +737,7 @@ impl<'a> Interaction<'a> {
     pub fn FocusElementOwner(
         &self,
         node: u64,
-    ) -> Option<interaction_focus::core::page::focus_controller::FocusElementRef> {
+    ) -> Option<dom::Element> {
         self.units.focus.focus_navigation.borrow().as_ref()?.Element(node)
     }
     pub fn DocumentActiveElementNode(&self) -> Option<u64> {

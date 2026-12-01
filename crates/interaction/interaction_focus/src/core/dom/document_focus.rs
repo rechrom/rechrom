@@ -18,7 +18,7 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use dom::UserInteractionState;
+use dom::{Element, UserInteractionState};
 use interaction_event_dispatch::core::events::ui_event::InputDeviceCapabilitiesRef;
 
 use super::{
@@ -68,14 +68,14 @@ pub fn SetSequentialFocusNavigationStartingPoint(document: &DOMOwner, node_id: O
     document.SetSequentialFocusNavigationStartingPoint(node);
 }
 
-fn ReadNode<R>(
+fn ReadElement<R>(
     document: &DOMOwner,
-    id: u64,
+    element: Element,
     read: impl FnOnce(&dom::Document, usize) -> R,
 ) -> Option<R> {
     let owner = document.borrow();
     let document = owner.GetDocument();
-    let index = document.FindNodeById(id)?;
+    let index = element.Index(document)?;
     Some(read(document, index))
 }
 
@@ -101,30 +101,6 @@ impl DocumentFocusTurn<'_> {
     }
     pub fn FocusWithParams(&self, id: u64, params: &FocusParams) -> bool {
         self.owner.FocusWithParams(id, params, self.events.as_ref())
-    }
-}
-
-/// An identity into the existing document, carrying only its existing state
-/// owner. The source transaction never needs a projected element/frame tree.
-#[derive(Clone)]
-pub struct FocusElementIdentity {
-    id: u64,
-    document: DOMOwner,
-    state: Rc<RefCell<UserInteractionState>>,
-}
-
-impl FocusElementIdentity {
-    pub fn NodeId(&self) -> u64 {
-        self.id
-    }
-    fn Same(&self, other: &Self) -> bool {
-        self.id == other.id && Rc::ptr_eq(&self.state, &other.state)
-    }
-    fn IsRootEditableElement(&self) -> bool {
-        element::IsRootEditableElement(&self.document, self.id)
-    }
-    fn SetFocused(&self, focused: bool, _: FocusType) {
-        StoreElementFocusedState(&self.document, &self.state, self.id, focused)
     }
 }
 
@@ -177,12 +153,19 @@ impl DocumentFocus {
             events,
         }
     }
-    fn Element(&self, id: u64) -> FocusElementIdentity {
-        FocusElementIdentity {
-            id,
-            document: self.document.clone(),
-            state: self.state.clone(),
-        }
+    /// The live Element `id` names in this Document, if any (Blink callers
+    /// hold an `Element*`, never a dangling or non-element node).
+    fn ElementForId(&self, id: u64) -> Option<Element> {
+        let owner = self.document.borrow();
+        let document = owner.GetDocument();
+        document.ElementHandle(document.FindNodeById(id)?)
+    }
+    /// Element::SetFocused (element.cc) over this Document's state.
+    fn SetFocused(&self, element: &Element, focused: bool, _: FocusType) {
+        StoreElementFocusedState(&self.document, &self.state, element.Id(), focused)
+    }
+    fn IsRootEditableElement(&self, element: &Element) -> bool {
+        element::IsRootEditableElement(&self.document, element.Id())
     }
     fn Scope<'e>(events: &'e dyn FocusEventDispatch) -> FocusDispatchScope<'e> {
         FocusDispatchScope {
@@ -190,24 +173,25 @@ impl DocumentFocus {
             ..Default::default()
         }
     }
-    fn NotifyDisplayLockFocusChanged(&self, element: &FocusElementIdentity, focused: bool) {
+    fn NotifyDisplayLockFocusChanged(&self, element: &Element, focused: bool) {
         let mut owner = self.document.borrow_mut();
         let document = owner.GetDocumentMut();
-        if let Some(index) = document.FindNodeById(element.id) {
+        if let Some(index) = element.Index(document) {
             document.NotifyDisplayLockFocusChanged(index, focused);
         }
     }
     fn EditContext(
         &self,
-        element: &FocusElementIdentity,
+        element: &Element,
     ) -> Option<Rc<dyn foundation::focus::ElementEditContextFocus>> {
-        ReadNode(&self.document, element.id, |document, index| {
+        ReadElement(&self.document, *element, |document, index| {
             document.ElementEditContext(index)
         })
         .flatten()
     }
     pub fn ValidationAnchorIsFocusable(&self, id: u64) -> bool {
-        self.IsFocusable(&self.Element(id))
+        self.ElementForId(id)
+            .is_some_and(|element| self.IsFocusable(&element))
     }
     pub fn Focus(&self, id: u64, focus_visible: bool, events: &dyn FocusEventDispatch) {
         let params = FocusParams {
@@ -237,11 +221,13 @@ impl DocumentFocus {
         params: &FocusParams,
         scope: &FocusDispatchScope<'_>,
     ) -> bool {
-        let element = self.Element(id);
         // Element::Focus rejects ineligible requests before document focus.
-        if !self.IsFocusable(&element) {
+        let Some(element) = self
+            .ElementForId(id)
+            .filter(|element| self.IsFocusable(element))
+        else {
             return false;
-        }
+        };
         if let Some((controller, frame, target)) = self.lifecycle.PageFocusTarget(id) {
             return controller.SetFocusedElementWithParamsAndScope(
                 Some(target),
@@ -258,7 +244,16 @@ impl DocumentFocus {
         params: &FocusParams,
         scope: &FocusDispatchScope<'_>,
     ) -> bool {
-        SetFocusedElementWithScope(self, id.map(|id| self.Element(id)), params, scope)
+        let element = match id {
+            // A node that is no live element of this Document is never
+            // focused (SetFocusedElement's "not in this document" return).
+            Some(id) => match self.ElementForId(id) {
+                Some(element) => Some(element),
+                None => return true,
+            },
+            None => None,
+        };
+        SetFocusedElementWithScope(self, element, params, scope)
     }
     pub fn ClearFocusedElementWithScope(&self, scope: &FocusDispatchScope<'_>) {
         ClearFocusedElementWithScope(self, scope)
@@ -290,7 +285,14 @@ impl DocumentFocus {
                 );
             }
         }
-        SetFocusedElementWithScope(self, id.map(|id| self.Element(id)), &params, &scope)
+        let element = match id {
+            Some(id) => match self.ElementForId(id) {
+                Some(element) => Some(element),
+                None => return true,
+            },
+            None => None,
+        };
+        SetFocusedElementWithScope(self, element, &params, &scope)
     }
     pub fn Blur(&self, id: u64, events: &dyn FocusEventDispatch) {
         if self.state.borrow().focused_node_id == Some(id) {
@@ -305,32 +307,32 @@ impl DocumentFocus {
     fn StopClearFocusedElementTimer(&self) {
         self.lifecycle.StopClearFocusedElementTimer()
     }
-    fn FocusedElement(&self) -> Option<FocusElementIdentity> {
+    fn FocusedElement(&self) -> Option<Element> {
         self.state
             .borrow()
             .focused_node_id
-            .map(|id| self.Element(id))
+            .and_then(|id| self.ElementForId(id))
     }
-    fn BelongsToDocument(&self, element: &FocusElementIdentity) -> bool {
-        ReadNode(&self.document, element.id, |document, index| {
+    fn BelongsToDocument(&self, element: &Element) -> bool {
+        ReadElement(&self.document, *element, |document, index| {
             document.NodeDocumentHandle(index) == document.RootHandle()
         })
         .unwrap_or(false)
     }
-    fn IsBeingRemoved(&self, element: &FocusElementIdentity) -> bool {
-        ReadNode(&self.document, element.id, |document, index| {
+    fn IsBeingRemoved(&self, element: &Element) -> bool {
+        ReadElement(&self.document, *element, |document, index| {
             document.IsBeingRemoved(index)
         })
         .unwrap_or(false)
     }
     fn StoreFocusedElement(
         &self,
-        element: Option<FocusElementIdentity>,
+        element: Option<Element>,
         params: Option<&FocusParams>,
     ) {
         {
             let mut state = self.state.borrow_mut();
-            let next = element.as_ref().map(|element| element.id);
+            let next = element.as_ref().map(|element| element.Id());
             // The same-element fast path changes only Document.focus_options_.
             if state.focused_node_id != next {
                 state.focused_node_id = next;
@@ -340,7 +342,7 @@ impl DocumentFocus {
                             matches!(params.r#type, FocusType::kForward | FocusType::kBackward)
                         })
                     })
-                    .map(|element| element.id);
+                    .map(|element| element.Id());
             }
         }
         self.document
@@ -350,47 +352,47 @@ impl DocumentFocus {
     }
     fn CommonAncestor(
         &self,
-        old: &FocusElementIdentity,
-        new: &FocusElementIdentity,
-    ) -> Option<FocusElementIdentity> {
-        ReadNode(&self.document, old.id, |document, old_index| {
+        old: &Element,
+        new: &Element,
+    ) -> Option<Element> {
+        ReadElement(&self.document, *old, |document, old_index| {
             if !document.IsConnectedToDocument(old_index) {
                 return None;
             }
-            let new_index = document.FindNodeById(new.id)?;
+            let new_index = new.Index(document)?;
             document
                 .UserActionElementCommonAncestor(old_index, new_index)
-                .map(|index| self.Element(document.Node(index).Id()))
+                .and_then(|index| document.ElementHandle(index))
         })
         .flatten()
     }
     // Element's flags and ancestor relation stay on the canonical DOM owner.
     fn SetFocusWithin(
         &self,
-        element: &FocusElementIdentity,
+        element: &Element,
         focused: bool,
-        ancestor: Option<&FocusElementIdentity>,
+        ancestor: Option<&Element>,
         search_snap_container: bool,
     ) {
         let snap_update = StoreFocusWithinUpToAncestor(
             &self.document,
-            element.id,
+            element.Id(),
             focused,
-            ancestor.map(|ancestor| ancestor.id),
+            ancestor.map(|ancestor| ancestor.Id()),
             search_snap_container,
         );
         if search_snap_container {
             self.lifecycle.UpdateFocusDataForSnapAreas(snap_update);
         }
     }
-    fn ElementLostFocus(&self, element: &FocusElementIdentity) {
+    fn ElementLostFocus(&self, element: &Element) {
         self.NotifyDisplayLockFocusChanged(element, false);
-        self.client.FinishComposition(element.id);
+        self.client.FinishComposition(element.Id());
     }
-    fn ElementGainedFocus(&self, element: &FocusElementIdentity) {
+    fn ElementGainedFocus(&self, element: &Element) {
         self.NotifyDisplayLockFocusChanged(element, true);
     }
-    fn UpdateFocusgroupLastFocused(&self, element: &FocusElementIdentity) {
+    fn UpdateFocusgroupLastFocused(&self, element: &Element) {
         if !self
             .document
             .borrow()
@@ -405,7 +407,7 @@ impl DocumentFocus {
         let is_focusable = self.IsFocusable(element);
         let mut owner = self.document.borrow_mut();
         let document = owner.GetDocumentMut();
-        if let Some(index) = document.FindNodeById(element.id) {
+        if let Some(index) = element.Index(document) {
             document.UpdateFocusgroupLastFocused(index, is_focusable);
         }
     }
@@ -414,16 +416,16 @@ impl DocumentFocus {
     }
     fn DispatchFocusEvent(
         &self,
-        element: &FocusElementIdentity,
+        element: &Element,
         kind: &'static str,
-        related: Option<&FocusElementIdentity>,
+        related: Option<&Element>,
         params: &FocusParams,
         scope: &FocusDispatchScope<'_>,
     ) {
         // HTMLSelectElement::DispatchBlurEvent, cc:1159, resets the
         // element's retained TypeAhead before author blur listeners run.
         if kind == "blur" {
-            self.client.ResetSelectTypeAheadForBlur(element.id);
+            self.client.ResetSelectTypeAheadForBlur(element.Id());
         }
         // The turn's FocusEventDispatch, carried by every entry's scope,
         // creates the Blink FocusEvent (Element::DispatchFocusEvent and
@@ -434,30 +436,30 @@ impl DocumentFocus {
         let document = self.document.borrow().GetDocument().RootHandle().Identity();
         events.DispatchElementFocusEventInDocument(
             document,
-            element.id,
+            element.Id(),
             kind,
-            related.map(|element| element.id),
+            related.map(|element| element.Id()),
             params.r#type,
         );
     }
-    fn BlurEditContext(&self, element: &FocusElementIdentity) {
+    fn BlurEditContext(&self, element: &Element) {
         // Clone the actual EditContext owner before invoking it: Blur can
         // synchronously dispatch composition events and reenter this Document.
         if let Some(context) = self.EditContext(element) {
             context.Blur();
         }
     }
-    fn FocusEditContext(&self, element: &FocusElementIdentity) {
+    fn FocusEditContext(&self, element: &Element) {
         if let Some(context) = self.EditContext(element) {
             context.Focus();
         }
     }
-    fn UpdateStyleAndLayoutTreeForElement(&self, element: &FocusElementIdentity) {
-        self.lifecycle.UpdateStyleAndLayoutTreeForElement(element.id)
+    fn UpdateStyleAndLayoutTreeForElement(&self, element: &Element) {
+        self.lifecycle.UpdateStyleAndLayoutTreeForElement(element.Id())
     }
-    pub fn IsFocusable(&self, element: &FocusElementIdentity) -> bool {
-        self.lifecycle.UpdateStyleAndLayoutForNode(element.id);
-        ReadNode(&self.document, element.id, |document, index| {
+    pub fn IsFocusable(&self, element: &Element) -> bool {
+        self.lifecycle.UpdateStyleAndLayoutForNode(element.Id());
+        ReadElement(&self.document, *element, |document, index| {
             ElementFocusability::new(
                 document,
                 self.layout.as_ref(),
@@ -467,14 +469,14 @@ impl DocumentFocus {
         })
         .unwrap_or(false)
     }
-    fn AcceptsEditingFocus(&self, element: &FocusElementIdentity) -> bool {
+    fn AcceptsEditingFocus(&self, element: &Element) -> bool {
         // document.cc:742-746 checks only the actual frame and editable root;
         // this is not an embedder veto or a second editing-focus policy.
         self.lifecycle.HasFrame()
-            && ReadNode(&self.document, element.id, |document, _| {
+            && ReadElement(&self.document, *element, |document, _| {
                 foundation::editable::RootEditableElement(
                     &dom::persistent_document::DOMEditableFacts(document),
-                    element.id,
+                    element.Id(),
                     foundation::editable::EditableFeatures::default(),
                 )
                 .is_some()
@@ -484,8 +486,8 @@ impl DocumentFocus {
     // Source: document.cc:6017-6030,6232-6247. This callback is deliberately
     // after StoreFocusedElement and before Element::SetFocused: temporary
     // clears and same-element early returns must not discard the live Range.
-    fn DidStoreFocusedElement(&self, element: &FocusElementIdentity, params: &FocusParams) {
-        SetSequentialFocusNavigationStartingPoint(&self.document, Some(element.id));
+    fn DidStoreFocusedElement(&self, element: &Element, params: &FocusParams) {
+        SetSequentialFocusNavigationStartingPoint(&self.document, Some(element.Id()));
         let observers = {
             let mut owner = self.document.borrow_mut();
             let document = owner.GetDocumentMut();
@@ -500,23 +502,23 @@ impl DocumentFocus {
     }
     /// Clear selection-after-layout, update style/layout for this node, and
     /// invoke its UpdateSelectionOnFocus with the original options/behavior.
-    fn UpdateSelectionOnFocus(&self, element: &FocusElementIdentity, params: &FocusParams) {
+    fn UpdateSelectionOnFocus(&self, element: &Element, params: &FocusParams) {
         self.document
             .borrow_mut()
             .GetDocumentMut()
             .SetShouldUpdateSelectionAfterLayout(false);
-        self.lifecycle.UpdateStyleAndLayoutForNode(element.id);
-        self.client.UpdateSelectionOnFocus(element.id, params);
+        self.lifecycle.UpdateStyleAndLayoutForNode(element.Id());
+        self.client.UpdateSelectionOnFocus(element.Id(), params);
     }
     fn NotifyFocusedElementChanged(
         &self,
-        old: Option<&FocusElementIdentity>,
-        new: Option<&FocusElementIdentity>,
+        old: Option<&Element>,
+        new: Option<&Element>,
         params: &FocusParams,
     ) {
         self.lifecycle.NotifyFocusedElementChanged(
-            old.map(|element| element.id),
-            new.map(|element| element.id),
+            old.map(|element| element.Id()),
+            new.map(|element| element.Id()),
             params.r#type,
         )
     }
@@ -528,9 +530,9 @@ impl DocumentFocus {
     }
 }
 
-fn Same(a: Option<&FocusElementIdentity>, b: Option<&FocusElementIdentity>) -> bool {
+fn Same(a: Option<&Element>, b: Option<&Element>) -> bool {
     match (a, b) {
-        (Some(a), Some(b)) => a.Same(b),
+        (Some(a), Some(b)) => a == b,
         (None, None) => true,
         _ => false,
     }
@@ -539,7 +541,7 @@ fn Finish(owner: &DocumentFocus) {
     owner.UpdateStyleAndLayoutTree();
     owner.SelectionDidChangeFocus();
 }
-fn ClearAncestor(owner: &DocumentFocus, ancestor: Option<&FocusElementIdentity>) {
+fn ClearAncestor(owner: &DocumentFocus, ancestor: Option<&Element>) {
     if let (Some(ancestor), Some(focused)) = (ancestor, owner.FocusedElement()) {
         let next = owner.CommonAncestor(ancestor, &focused);
         if !Same(Some(ancestor), next.as_ref()) {
@@ -551,7 +553,7 @@ fn ClearAncestor(owner: &DocumentFocus, ancestor: Option<&FocusElementIdentity>)
 // no unscoped form (the Document's focus owner keeps no dispatcher).
 pub fn SetFocusedElementWithScope(
     owner: &DocumentFocus,
-    mut new: Option<FocusElementIdentity>,
+    mut new: Option<Element>,
     params: &FocusParams,
     scope: &FocusDispatchScope<'_>,
 ) -> bool {
@@ -574,7 +576,7 @@ pub fn SetFocusedElementWithScope(
         .and_then(|(a, b)| owner.CommonAncestor(a, b));
     let mut blocked = false;
     if let Some(old) = &old {
-        old.SetFocused(false, params.r#type);
+        owner.SetFocused(old, false, params.r#type);
         owner.SetFocusWithin(old, false, ancestor.as_ref(), true);
         owner.ElementLostFocus(old);
         if !params.omit_blur_events && owner.IsPageFocused() {
@@ -601,13 +603,13 @@ pub fn SetFocusedElementWithScope(
         owner.UpdateStyleAndLayoutTreeForElement(new);
     }
     if let Some(new) = new.as_ref().filter(|e| owner.IsFocusable(e)) {
-        if new.IsRootEditableElement() && !owner.AcceptsEditingFocus(new) {
+        if owner.IsRootEditableElement(new) && !owner.AcceptsEditingFocus(new) {
             Finish(owner);
             return false;
         }
-        owner.StoreFocusedElement(Some(new.clone()), Some(params));
+        owner.StoreFocusedElement(Some(*new), Some(params));
         owner.DidStoreFocusedElement(new, params);
-        new.SetFocused(true, params.r#type);
+        owner.SetFocused(new, true, params.r#type);
         let Some(current) = owner.FocusedElement() else {
             return false;
         };

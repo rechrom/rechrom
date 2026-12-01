@@ -143,23 +143,6 @@ pub enum AttributeModificationReason {
     kBySynchronizationOfLazyAttribute,
 }
 
-// Source: element.cc:9184-9203. Node identity and traversal remain with DOM;
-// HasActivationBehavior is the retained source subclass's virtual operation.
-pub trait ClickableControlNode {
-    fn Target(&self) -> interaction_event_dispatch::core::dom::events::event::EventTargetRef;
-    fn IsElement(&self) -> bool;
-    fn IsFormControlElement(&self) -> bool;
-    fn OwnerShadowHost(&self) -> Option<std::rc::Rc<dyn ClickableControlNode>>;
-    fn ParentOrShadowHost(&self) -> Option<std::rc::Rc<dyn ClickableControlNode>>;
-    fn HasActivationBehavior(&self) -> bool;
-}
-pub fn IsClickableControl(
-    owner: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
-    node: Option<std::rc::Rc<dyn ClickableControlNode>>,
-) -> bool {
-    IsClickableControlWithOperations(owner, node, &SourceClickableControlOperations)
-}
-
 // Source: third_party/blink/renderer/core/dom/element.cc:9184-9205.
 // The live DOM supplies identity/ancestry and source subclass facts only.
 pub trait ClickableControlOperations<N, L = N> {
@@ -197,41 +180,4 @@ pub fn IsClickableControlWithOperations<N, L>(
         node = parent;
     }
     false
-}
-
-struct SourceClickableControlOperations;
-impl
-    ClickableControlOperations<
-        std::rc::Rc<dyn ClickableControlNode>,
-        interaction_event_dispatch::core::dom::events::event::EventTargetRef,
-    > for SourceClickableControlOperations
-{
-    fn IsElement(&self, node: &std::rc::Rc<dyn ClickableControlNode>) -> bool {
-        node.IsElement()
-    }
-    fn IsFormControlElement(&self, node: &std::rc::Rc<dyn ClickableControlNode>) -> bool {
-        node.IsFormControlElement()
-    }
-    fn OwnerShadowHost(
-        &self,
-        node: &std::rc::Rc<dyn ClickableControlNode>,
-    ) -> Option<std::rc::Rc<dyn ClickableControlNode>> {
-        node.OwnerShadowHost()
-    }
-    fn ParentOrShadowHostNode(
-        &self,
-        node: &std::rc::Rc<dyn ClickableControlNode>,
-    ) -> Option<std::rc::Rc<dyn ClickableControlNode>> {
-        node.ParentOrShadowHost()
-    }
-    fn HasActivationBehavior(&self, node: &std::rc::Rc<dyn ClickableControlNode>) -> bool {
-        node.HasActivationBehavior()
-    }
-    fn SameNode(
-        &self,
-        left: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
-        right: &std::rc::Rc<dyn ClickableControlNode>,
-    ) -> bool {
-        std::rc::Rc::ptr_eq(left, &right.Target())
-    }
 }

@@ -32,6 +32,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
+use dom::Element;
+
 use crate::core::dom::element::SelectionBehaviorOnFocus;
 use crate::core::dom::focus_params::FocusParams;
 use crate::public::mojom::input::focus_type::FocusType;
@@ -75,13 +77,12 @@ pub struct FocusDispatchScope<'a> {
     pub focus_events: Option<&'a dyn FocusEventDispatch>,
 }
 
-// Source: focus_controller.h:39-49,153-154. Documents and elements are the
-// concrete DOM views (core/dom/document.rs, core/dom/element.rs); Page and
+// Source: focus_controller.h:39-49,153-154. Documents are the concrete DOM
+// view (core/dom/document.rs) and elements the one `dom::Element`; Page and
 // Frame stay interfaces over the Page's FrameTree, which DOM does not own.
 pub type FocusPageRef = Rc<dyn FocusPage>;
 pub type FocusFrameRef = Rc<dyn FocusFrame>;
 pub type FocusDocumentRef = crate::core::dom::document::DocumentRef;
-pub type FocusElementRef = crate::core::dom::element::Element;
 
 // Source: focus_controller.cc:1785,1858,1901-1908,1989,2001-2005
 pub trait FocusPage {
@@ -100,7 +101,7 @@ pub trait FocusFrame {
     fn IsAttached(&self) -> bool;
     fn IsOutermostMainFrame(&self) -> bool;
     fn HasView(&self) -> bool;
-    fn Owner(&self) -> Option<FocusElementRef>;
+    fn Owner(&self) -> Option<Element>;
     fn Document(&self) -> Option<FocusDocumentRef>;
     fn LocalFrameRootDocument(&self) -> FocusDocumentRef;
     fn Parent(&self) -> Option<FocusFrameRef>;
@@ -147,21 +148,22 @@ fn SameDocument(a: Option<&FocusDocumentRef>, b: Option<&FocusDocumentRef>) -> b
         _ => false,
     }
 }
-fn SameElement(a: Option<&FocusElementRef>, b: Option<&FocusElementRef>) -> bool {
+fn SameElement(a: Option<&Element>, b: Option<&Element>) -> bool {
     a == b
 }
 
 // Source: focus_controller.cc:1113-1122
 fn DispatchBlurEvent(
     document: &FocusDocumentRef,
-    focused_element: &FocusElementRef,
+    focused_element: &Element,
     scope: &FocusDispatchScope<'_>,
 ) {
-    focused_element.DispatchBlurEvent(FocusType::kPage, scope);
+    let element = *focused_element;
+    document.DispatchElementFocusEvent(element, "blur", FocusType::kPage, scope);
     if SameElement(Some(focused_element), document.FocusedElement().as_ref()) {
-        focused_element.DispatchFocusOutEvent("focusout", scope);
+        document.DispatchElementFocusEvent(element, "focusout", FocusType::kNone, scope);
         if SameElement(Some(focused_element), document.FocusedElement().as_ref()) {
-            focused_element.DispatchFocusOutEvent("DOMFocusOut", scope);
+            document.DispatchElementFocusEvent(element, "DOMFocusOut", FocusType::kNone, scope);
         }
     }
 }
@@ -169,14 +171,15 @@ fn DispatchBlurEvent(
 // Source: focus_controller.cc:1124-1136
 fn DispatchFocusEvent(
     document: &FocusDocumentRef,
-    focused_element: &FocusElementRef,
+    focused_element: &Element,
     scope: &FocusDispatchScope<'_>,
 ) {
-    focused_element.DispatchFocusEvent(FocusType::kPage, scope);
+    let element = *focused_element;
+    document.DispatchElementFocusEvent(element, "focus", FocusType::kPage, scope);
     if SameElement(Some(focused_element), document.FocusedElement().as_ref()) {
-        focused_element.DispatchFocusInEvent("focusin", FocusType::kPage, scope);
+        document.DispatchElementFocusEvent(element, "focusin", FocusType::kPage, scope);
         if SameElement(Some(focused_element), document.FocusedElement().as_ref()) {
-            focused_element.DispatchFocusInEvent("DOMFocusIn", FocusType::kPage, scope);
+            document.DispatchElementFocusEvent(element, "DOMFocusIn", FocusType::kPage, scope);
         }
     }
 }
@@ -192,16 +195,16 @@ fn DispatchEventsOnWindowAndFocusedElement(
     }
     if !focused {
         if let Some(element) = document.FocusedElement() {
-            element.SetFocused(false, FocusType::kPage);
-            element.SetHasFocusWithinUpToAncestor(false, false);
+            document.SetElementFocused(element, false, FocusType::kPage);
+            document.SetHasFocusWithinUpToAncestor(element, false, false);
             DispatchBlurEvent(document, &element, scope);
         }
     }
     document.DispatchWindowEvent(if focused { "focus" } else { "blur" }, scope);
     if focused {
         if let Some(element) = document.FocusedElement() {
-            element.SetFocused(true, FocusType::kPage);
-            element.SetHasFocusWithinUpToAncestor(true, false);
+            document.SetElementFocused(element, true, FocusType::kPage);
+            document.SetHasFocusWithinUpToAncestor(element, true, false);
             DispatchFocusEvent(document, &element, scope);
         }
     }
@@ -259,7 +262,7 @@ impl FocusController {
         if let Some(frame) = &frame {
             if let Some(owner) = frame
                 .Owner()
-                .filter(|owner| owner.IsFrameOwnerElement() && owner.IsFencedFrameElement())
+                .filter(|&owner| self.IsFencedFrameOwner(owner))
             {
                 self.SetFocusedElementWithScope(Some(owner), Some(frame.clone()), scope);
             }
@@ -275,16 +278,17 @@ impl FocusController {
         *self.focused_frame_.borrow_mut() = frame;
         let old_owner = old_remote
             .and_then(|frame| frame.Owner())
-            .filter(|owner| owner.IsFrameOwnerElement());
+            .and_then(|owner| self.FrameOwnerDocument(owner).map(|document| (owner, document)));
         let new_owner = new_remote
             .and_then(|frame| frame.Owner())
-            .filter(|owner| owner.IsFrameOwnerElement());
-        if !SameElement(old_owner.as_ref(), new_owner.as_ref()) {
-            if let Some(owner) = old_owner {
-                owner.HandleInterestForHoverOrFocus(false);
+            .and_then(|owner| self.FrameOwnerDocument(owner).map(|document| (owner, document)));
+        if old_owner.as_ref().map(|(owner, _)| owner) != new_owner.as_ref().map(|(owner, _)| owner)
+        {
+            if let Some((owner, document)) = old_owner {
+                document.HandleInterestForHoverOrFocus(owner, false);
             }
-            if let Some(owner) = new_owner {
-                owner.HandleInterestForHoverOrFocus(true);
+            if let Some((owner, document)) = new_owner {
+                document.HandleInterestForHoverOrFocus(owner, true);
             }
         }
         if let Some(old) = old_local.filter(|frame| frame.HasView()) {
@@ -378,7 +382,7 @@ impl FocusController {
     pub fn FocusedFrameOwnerElement(
         &self,
         current_frame: &FocusFrameRef,
-    ) -> Option<FocusElementRef> {
+    ) -> Option<Element> {
         let mut frame = self.FocusedFrameIncludingRemote();
         while let Some(current) = frame {
             let parent = current.Parent();
@@ -388,6 +392,32 @@ impl FocusController {
             frame = parent;
         }
         None
+    }
+    /// Node::GetDocument() (node.h): the Document of the local frame whose
+    /// arena owns `element`, found by the FrameTree's pre-order traversal
+    /// (frame_tree.cc TraverseNext) from the main frame.
+    pub fn DocumentOf(&self, element: Element) -> Option<FocusDocumentRef> {
+        let mut frame = self.page_.MainFrame().map(|main| main.Top());
+        while let Some(current) = frame {
+            if let Some(document) = current
+                .Document()
+                .filter(|document| document.Owns(element.AsNode()))
+            {
+                return Some(document);
+            }
+            frame = current.TraverseNext();
+        }
+        None
+    }
+    /// The Document of `owner` when it is an HTMLFrameOwnerElement
+    /// (html_frame_owner_element.h IsFrameOwnerElement).
+    fn FrameOwnerDocument(&self, owner: Element) -> Option<FocusDocumentRef> {
+        self.DocumentOf(owner)
+            .filter(|document| document.IsFrameOwnerElement(owner))
+    }
+    fn IsFencedFrameOwner(&self, owner: Element) -> bool {
+        self.FrameOwnerDocument(owner)
+            .is_some_and(|document| document.IsFencedFrameElement(owner))
     }
     // Source: focus_controller.h:86-88; focus_controller.cc:1928-1951
     pub fn IsDocumentFocused(&self, document: &FocusDocumentRef) -> bool {
@@ -409,12 +439,12 @@ impl FocusController {
         };
         if let Some(owner) = frame
             .Owner()
-            .filter(|owner| owner.IsFrameOwnerElement() && owner.IsFencedFrameElement())
+            .filter(|&owner| self.IsFencedFrameOwner(owner))
         {
             if SameElement(Some(&owner), document.ActiveElement().as_ref()) {
-                return owner
-                    .Document()
-                    .Frame()
+                return self
+                    .DocumentOf(owner)
+                    .and_then(|owner_document| owner_document.Frame())
                     .is_some_and(|frame| frame.IsDescendantOf(document.Frame().as_ref()));
             }
         }
@@ -503,16 +533,16 @@ impl FocusController {
 }
 
 // Source: focus_controller.cc:2368-2371
-fn RelinquishesEditingFocus(element: &FocusElementRef) -> bool {
-    debug_assert!(element.IsEditable());
-    element.Document().Frame().is_some() && element.HasRootEditableElement()
+fn RelinquishesEditingFocus(document: &FocusDocumentRef, element: Element) -> bool {
+    debug_assert!(document.IsEditable(element));
+    document.Frame().is_some() && document.HasRootEditableElement(element)
 }
 
 impl FocusController {
     // Source: focus_controller.h:117-119; focus_controller.cc:2373-2379
     pub fn SetFocusedElement(
         &self,
-        element: Option<FocusElementRef>,
+        element: Option<Element>,
         frame: Option<FocusFrameRef>,
     ) -> bool {
         let params = FocusParams {
@@ -524,7 +554,7 @@ impl FocusController {
 
     pub fn SetFocusedElementWithScope(
         &self,
-        element: Option<FocusElementRef>,
+        element: Option<Element>,
         frame: Option<FocusFrameRef>,
         scope: &FocusDispatchScope<'_>,
     ) -> bool {
@@ -537,7 +567,7 @@ impl FocusController {
     // Source: focus_controller.h:116; focus_controller.cc:2381-2429
     pub fn SetFocusedElementWithParams(
         &self,
-        element: Option<FocusElementRef>,
+        element: Option<Element>,
         frame: Option<FocusFrameRef>,
         params: &FocusParams,
     ) -> bool {
@@ -551,7 +581,7 @@ impl FocusController {
 
     pub fn SetFocusedElementWithParamsAndScope(
         &self,
-        element: Option<FocusElementRef>,
+        element: Option<Element>,
         frame: Option<FocusFrameRef>,
         params: &FocusParams,
         scope: &FocusDispatchScope<'_>,
@@ -564,16 +594,23 @@ impl FocusController {
         if element.is_some() && SameElement(old_element.as_ref(), element.as_ref()) {
             return true;
         }
-        if let Some(old) = &old_element {
-            if old.IsRootEditableElement() && !RelinquishesEditingFocus(old) {
+        if let (Some(old), Some(document)) = (old_element, &old_document) {
+            if document.IsRootEditableElement(old) && !RelinquishesEditingFocus(document, old) {
                 return false;
             }
         }
         if let Some(old) = old_frame {
             old.WillChangeInputMethodFocus();
         }
-        let new_document = if let Some(element) = &element {
-            Some(element.Document())
+        let new_document = if let Some(element) = element {
+            // element->GetDocument().
+            self.DocumentOf(element).or_else(|| {
+                frame
+                    .as_ref()
+                    .filter(|frame| frame.IsLocalFrame())
+                    .and_then(|frame| frame.Document())
+                    .filter(|document| document.Owns(element.AsNode()))
+            })
         } else {
             frame
                 .as_ref()
@@ -712,14 +749,15 @@ impl FocusController {
         let tree = document.FocusNavigation();
         if let (Some(current), Some(focused)) = (current, document.FocusedElement()) {
             if tree
-                .NodeForElement(&focused)
+                .NodeForElement(focused)
                 .and_then(|node| tree.ScrollMarkerOrigin(node))
                 == Some(current)
                 && tree.IsKeyboardFocusable(current)
             {
                 self.SetFocusedFrameWithScope(document.Frame(), true, scope);
                 if let Some(element) = tree.Element(current) {
-                    element.Focus(
+                    document.FocusElement(
+                        element,
                         &FocusParams {
                             selection_behavior: SelectionBehaviorOnFocus::kReset,
                             r#type: direction,
@@ -786,24 +824,32 @@ impl FocusController {
             }
             return true;
         }
-        let remote_frame = element
-            .ContentFrame()
+        // element->GetDocument(): the found element may be in a child frame.
+        let Some(new_document) = self.DocumentOf(element) else {
+            return false;
+        };
+        let remote_frame = new_document
+            .ContentFrame(element)
             .is_some_and(|frame| !frame.IsLocalFrame());
-        if element.IsFrameOwnerElement()
-            && (remote_frame || !element.IsPlugin() || !element.IsKeyboardFocusable())
+        if new_document.IsFrameOwnerElement(element)
+            && (remote_frame
+                || !new_document.IsPlugin(element)
+                || !new_document.IsKeyboardFocusable(element))
         {
-            if element.ContentFrame().is_none() {
+            if new_document.ContentFrame(element).is_none() {
                 return false;
             }
             document.ClearFocusedElement(scope);
-            if let Some(remote) = element.ContentFrame().filter(|frame| !frame.IsLocalFrame()) {
+            if let Some(remote) = new_document
+                .ContentFrame(element)
+                .filter(|frame| !frame.IsLocalFrame())
+            {
                 remote.AdvanceFocusFromRemote(direction, &frame);
             } else {
-                self.SetFocusedFrameWithScope(element.ContentFrame(), true, scope);
+                self.SetFocusedFrameWithScope(new_document.ContentFrame(element), true, scope);
             }
             return true;
         }
-        let new_document = element.Document();
         if !SameDocument(Some(&new_document), Some(&document)) {
             document.ClearFocusedElement(scope);
             document.ClearSequentialFocusNavigationStartingPoint();
@@ -816,7 +862,7 @@ impl FocusController {
             focus_trigger: crate::core::dom::focus_params::FocusTrigger::kUserGesture,
             ..FocusParams::default()
         };
-        element.Focus(&params, scope);
+        new_document.FocusElement(element, &params, scope);
         true
     }
 }

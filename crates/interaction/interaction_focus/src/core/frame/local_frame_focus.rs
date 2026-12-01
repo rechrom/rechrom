@@ -27,7 +27,7 @@ use crate::core::dom::{
     document::DOMOwner, element::FocusWithinSnapUpdate, element_focusability::ElementFocusLayout,
 };
 use crate::core::page::{
-    focus_controller::{FocusController, FocusDispatchScope, FocusElementRef, FocusFrameRef},
+    focus_controller::{FocusController, FocusDispatchScope, FocusFrameRef},
     focus_navigation_owner::{
         FocusNavigationFrameEffect, FocusNavigationFrameTree, FocusgroupGridQuery,
         FocusgroupGridResult, QueryGridFocusgroup,
@@ -60,7 +60,7 @@ pub trait LocalFrameFocusHost {
     /// element `node` of its Document, for Document::SetFocusedElement's
     /// FocusController notifications.
     fn PageFocusTarget(&self, node: u64)
-        -> Option<(Rc<FocusController>, FocusFrameRef, FocusElementRef)>;
+        -> Option<(Rc<FocusController>, FocusFrameRef, dom::Element)>;
     /// ChromeClient::CanTakeFocus.
     fn CanTakeFocus(&self, direction: FocusType) -> bool;
     /// ChromeClient::TakeFocus.
@@ -172,7 +172,7 @@ impl LocalFrameFocus {
     pub fn PageFocusTarget(
         &self,
         node: u64,
-    ) -> Option<(Rc<FocusController>, FocusFrameRef, FocusElementRef)> {
+    ) -> Option<(Rc<FocusController>, FocusFrameRef, dom::Element)> {
         self.host.PageFocusTarget(node)
     }
 
