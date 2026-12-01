@@ -410,41 +410,56 @@ fn host_arguments(
 ) -> Vec<HostValue> {
     let host = host_namespaces::ObjectHost(state, method.receiver);
     let policy = host.borrow().ArgumentPolicy(method.receiver, &method.name);
-    let (mut values, policy, start) = match policy {
-        HostArgumentPolicy::Forwarded {
-            receiver,
-            member,
-            arguments: start,
-        } => {
-            // The forwarded receiver/member prefix only selects the operation
-            // and its wrapper's namespace (invoke() resolves it again, and
-            // Localize strips a lent owner of the entered namespace). Like a
-            // V8 holder check, a wrapper of this namespace crosses as its id;
-            // no native owner reference or traced handle is allocated for it.
-            let prefix: Vec<_> = arguments
-                .iter()
-                .take(start)
-                .map(|value| from_js_identity(value, ctx, state))
-                .collect();
-            let policy = match (prefix.get(receiver), prefix.get(member)) {
-                (Some(receiver), Some(HostValue::String(member))) => {
-                    let (origin, value) = host_namespaces::TaggedIn(state, receiver)
-                        .unwrap_or_else(|| (state.clone(), receiver));
-                    if let HostValue::Object(receiver) = value {
-                        host_namespaces::ObjectHost(&origin, receiver.id)
-                            .borrow()
-                            .ArgumentPolicy(receiver.id, member)
-                    } else {
-                        HostArgumentPolicy::Values
-                    }
-                }
-                _ => HostArgumentPolicy::Values,
-            };
-            (prefix, policy, start)
+    arguments
+        .iter()
+        .map(|value| policy_argument(policy, value, ctx, state))
+        .collect()
+}
+/// The host arguments of a generated binding member function's call
+/// (`Action::Member`): the receiver first, then the call's own arguments
+/// under the member's argument policy. The receiver only selects the
+/// member's wrapper namespace (invoke() resolves it again, and Localize
+/// strips a lent owner of the entered namespace): like a V8 holder check,
+/// a wrapper of this namespace crosses as its id; no native owner reference
+/// or traced handle is allocated for it.
+fn binding_arguments(
+    ctx: &Context,
+    state: &Rc<RefCell<State>>,
+    member: HostBindingMember,
+    arguments: &[Value],
+) -> Vec<HostValue> {
+    let receiver = arguments
+        .first()
+        .map_or_else(HostValue::default, |value| from_js_identity(value, ctx, state));
+    let policy = {
+        let (origin, value) = host_namespaces::TaggedIn(state, &receiver)
+            .unwrap_or_else(|| (state.clone(), &receiver));
+        if let HostValue::Object(object) = value {
+            host_namespaces::ObjectHost(&origin, object.id)
+                .borrow()
+                .BindingArgumentPolicy(object.id, member)
+        } else {
+            HostArgumentPolicy::Values
         }
-        policy => (Vec::with_capacity(arguments.len()), policy, 0),
     };
-    values.extend(arguments.iter().skip(start).map(|value| match policy {
+    let mut values = Vec::with_capacity(arguments.len().max(1));
+    values.push(receiver);
+    values.extend(
+        arguments
+            .iter()
+            .skip(1)
+            .map(|value| policy_argument(policy, value, ctx, state)),
+    );
+    values
+}
+/// One script argument of a host call under the host's argument policy.
+fn policy_argument(
+    policy: HostArgumentPolicy,
+    value: &Value,
+    ctx: &Context,
+    state: &Rc<RefCell<State>>,
+) -> HostValue {
+    match policy {
         HostArgumentPolicy::Identity => {
             HostValue::JavaScriptValue(JavaScriptValue::new_traced(value.clone()))
         }
@@ -468,9 +483,8 @@ fn host_arguments(
             }
             HostValue::JavaScriptValue(JavaScriptValue::new_traced(value.clone()))
         }
-        _ => from_js_argument(value, ctx, state, false),
-    }));
-    values
+        HostArgumentPolicy::Values => from_js_argument(value, ctx, state, false),
+    }
 }
 
 fn error(ctx: &mut Context, exception: JavaScriptException) -> Value {
@@ -572,6 +586,9 @@ enum Action {
     GlobalSet(String),
     Method(HostMethodRef),
     Callback(HostMethodRef, bool),
+    /// A generated binding member function (`__idlMember`): its call is
+    /// one host call naming the member, the receiver first.
+    Member(HostBindingMember),
 }
 struct HostFunction {
     state: Rc<RefCell<State>>,
@@ -618,12 +635,12 @@ fn invoke(
     };
     let (mut origin, receiver) = receiver_origin.unwrap_or_else(|| (state.clone(), call.receiver));
     let mut host = host_namespaces::ObjectHost(&origin, receiver);
-    let policy = host.borrow().ArgumentPolicy(call.receiver, call.member);
-    // Ordinary IDL descriptors forward their actual receiver. Resolve that
-    // wrapper's originating namespace before consulting the native binding,
-    // never interpreting a new Document's equal numeric id in the old host.
-    if let HostArgumentPolicy::Forwarded { receiver, .. } = policy {
-        if let Some(value) = arguments.get(receiver) {
+    // A generated binding member function's call carries its actual
+    // receiver first. Resolve that wrapper's originating namespace before
+    // consulting the native binding, never interpreting a new Document's
+    // equal numeric id in the old host.
+    if call.binding.is_some() {
+        if let Some(value) = arguments.first() {
             let (owner, value) =
                 host_namespaces::TaggedIn(state, value).unwrap_or_else(|| (state.clone(), value));
             if let HostValue::Object(receiver) = value {
@@ -764,6 +781,7 @@ impl HostCallable for HostFunction {
                         member: &method.name,
                         symbol: HostSymbol::kNone,
                         arguments: &[],
+                        binding: None,
                     },
                     values,
                     receiver_origin,
@@ -784,6 +802,32 @@ impl HostCallable for HostFunction {
                         member: &method.name,
                         symbol: HostSymbol::kNone,
                         arguments: &[],
+                        binding: None,
+                    },
+                    values,
+                    None,
+                );
+                host_result(ctx, state, answer)
+            }
+            // A generated binding member function: the member crosses as its
+            // typed id, the receiver as the first argument (the generated
+            // bootstrap calls it as `member(receiver, ...arguments)` after
+            // its conversions and brand check).
+            Action::Member(member) => {
+                let values = {
+                    let _conversion = bridge_profile::enter(bridge_profile::Phase::Arguments);
+                    binding_arguments(ctx, state, *member, args)
+                };
+                let answer = invoke(
+                    ctx,
+                    state,
+                    &HostCall {
+                        receiver: 0,
+                        operation: HostOperation::kCall,
+                        member: "",
+                        symbol: HostSymbol::kNone,
+                        arguments: &[],
+                        binding: Some(*member),
                     },
                     values,
                     None,
@@ -804,6 +848,7 @@ impl HostCallable for HostFunction {
                         member: name,
                         symbol: HostSymbol::kNone,
                         arguments: &[],
+                        binding: None,
                     },
                     Vec::new(),
                     None,
@@ -854,6 +899,7 @@ impl HostCallable for HostFunction {
                         member: name,
                         symbol: HostSymbol::kNone,
                         arguments: &[],
+                        binding: None,
                     },
                     vec![host_value],
                     None,
@@ -900,6 +946,7 @@ impl HostCallable for HostFunction {
                             member: &name,
                             symbol,
                             arguments: &[],
+                            binding: None,
                         },
                         values,
                         None,
@@ -978,6 +1025,7 @@ impl HostNamedProperties {
                 member,
                 symbol: HostSymbol::kNone,
                 arguments: &[],
+                binding: None,
             },
             arguments,
             Some((state.clone(), self.holder)),
@@ -1582,6 +1630,7 @@ fn create_realm(
             member: &name,
             symbol: HostSymbol::kNone,
             arguments: &[],
+            binding: None,
         });
         host_namespaces::RecordGlobalResult(&state, &answer.value);
         // A fixed [Global] operation is the per-context function itself,
@@ -1646,6 +1695,24 @@ fn create_realm(
             &global,
             key,
             Property::data(Value::Object(registration), PropFlags::C_W_E),
+        );
+    }
+    // `__idlMember(interface, member, kind)`: the generated bootstrap's
+    // per-member native functions (`BindingMemberFunction`).
+    {
+        let factory = context.new_host_function(
+            Rc::new(BindingMemberFunction {
+                state: Rc::downgrade(&state),
+            }),
+            Vec::new(),
+            "__idlMember",
+            3,
+        );
+        let key = PropKey::from_string(&context.intern("__idlMember"));
+        context.define_own(
+            &global,
+            key,
+            Property::data(Value::Object(factory), PropFlags::C_W_E),
         );
     }
     if let Some(start) = bindings_started {
@@ -2511,6 +2578,55 @@ impl HostCallable for BindingRegistration {
             }
         }
         Ok(Value::Undefined)
+    }
+}
+/// `__idlMember(interface, member, kind)`: the generated bootstrap's
+/// per-member native function (Blink's generated per-member V8 callbacks,
+/// each with its own function template, IDLMemberInstaller,
+/// third_party/blink/renderer/platform/bindings/idl_member_installer.cc:
+/// 120-205 at 6c1d401f). The realm's global host resolves the member once
+/// (JavaScriptHostBindings::BindingMember); the returned function's every
+/// call is one host call carrying that typed member (`Action::Member`).
+struct BindingMemberFunction {
+    state: std::rc::Weak<RefCell<State>>,
+}
+impl HostCallable for BindingMemberFunction {
+    fn call(
+        &self,
+        context: &mut Context,
+        _: &Value,
+        arguments: &[Value],
+        _: &[Value],
+        _: &Value,
+    ) -> JsResult<Value> {
+        let Some(state) = self.state.upgrade() else {
+            return Err(context.type_error("binding member context was destroyed"));
+        };
+        let interface = match arguments.first() {
+            Some(Value::Str(name)) => name.to_string_lossy(),
+            _ => return Err(context.type_error("binding member requires an interface name")),
+        };
+        let index = |value: Option<&Value>| {
+            value
+                .and_then(|value| value.as_f64())
+                .filter(|n| *n >= 0.0 && *n <= f64::from(u32::MAX) && n.fract() == 0.0)
+                .map(|n| n as u32)
+        };
+        let (Some(member), Some(kind)) = (
+            index(arguments.get(1)),
+            index(arguments.get(2)).and_then(HostBindingKind::FromIndex),
+        ) else {
+            return Err(context.type_error("binding member requires a member index and kind"));
+        };
+        let host = state.borrow().global_host.clone();
+        let resolved = match host.try_borrow() {
+            Ok(host) => host.BindingMember(&interface, member, kind),
+            Err(_) => return Err(context.type_error("binding member reentered its host")),
+        };
+        let Some(resolved) = resolved else {
+            return Err(context.type_error("unknown binding member"));
+        };
+        Ok(function(context, &state, Action::Member(resolved), "", 0))
     }
 }
 struct NativeFunction {

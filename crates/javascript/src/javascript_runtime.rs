@@ -405,6 +405,78 @@ pub struct HostCall<'a> {
     pub member: &'a str,
     pub symbol: HostSymbol,
     pub arguments: &'a [HostValue],
+    /// The generated binding member a member function call names (its
+    /// `member` is empty and its first argument is the receiver), `None`
+    /// for any other host call.
+    pub binding: Option<HostBindingMember>,
+}
+
+/// What a generated binding member function does: the kind of Blink's
+/// generated V8 callback it stands for (bindings/scripts/bind_gen/
+/// interface.py: AttributeSetCallback, OperationCallback,
+/// ConstructorCallback, the stringifier's toString, the iterable's
+/// IterationSource step and the EventHandler attribute accessors).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostBindingKind {
+    /// A regular attribute's setter.
+    Setter,
+    /// A regular operation.
+    Operation,
+    /// A static operation or static attribute getter (or a namespace's
+    /// operation).
+    Static,
+    /// The interface's constructor.
+    Constructor,
+    /// The interface's [LegacyFactoryFunction] (`Image`).
+    LegacyFactoryFunction,
+    /// The stringifier's toString.
+    Stringifier,
+    /// One step of the interface's iterable declaration.
+    Iterate,
+    /// An EventHandler attribute's getter.
+    EventHandlerGetter,
+    /// An EventHandler attribute's setter.
+    EventHandlerSetter,
+}
+
+impl HostBindingKind {
+    /// The kind a generated bootstrap names by number (`__idlMember`'s
+    /// third argument, idl_runtime.js `IDL_*`).
+    pub fn FromIndex(index: u32) -> Option<Self> {
+        Some(match index {
+            0 => Self::Setter,
+            1 => Self::Operation,
+            2 => Self::Static,
+            3 => Self::Constructor,
+            4 => Self::LegacyFactoryFunction,
+            5 => Self::Stringifier,
+            6 => Self::Iterate,
+            7 => Self::EventHandlerGetter,
+            8 => Self::EventHandlerSetter,
+            _ => return None,
+        })
+    }
+}
+
+/// One generated binding member: the host's registration entry of its
+/// interface (as a V8 callback names its WrapperTypeInfo statically), the
+/// member's index in that entry and the callback kind. The runtime never
+/// interprets `interface`; the host that created the member
+/// (`JavaScriptHostBindings::BindingMember`) reads it back.
+#[derive(Clone, Copy)]
+pub struct HostBindingMember {
+    pub interface: &'static dyn Any,
+    pub member: u32,
+    pub kind: HostBindingKind,
+}
+
+impl std::fmt::Debug for HostBindingMember {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HostBindingMember")
+            .field("member", &self.member)
+            .field("kind", &self.kind)
+            .finish()
+    }
 }
 
 // cpp: javascript/javascript_runtime.h:117-197
@@ -626,11 +698,6 @@ pub enum HostArgumentPolicy {
     /// Preserve the original VM value except that native wrapper arguments
     /// additionally lend their original typed owner for Web IDL conversion.
     NativeIdentity,
-    Forwarded {
-        receiver: usize,
-        member: usize,
-        arguments: usize,
-    },
 }
 pub trait JavaScriptHostBindings {
     /// Generated wrapper conversion lends the exact native owner as opaque
@@ -664,6 +731,34 @@ pub trait JavaScriptHostBindings {
     }
     fn ArgumentPolicy(&self, _receiver: HostObjectId, _member: &str) -> HostArgumentPolicy {
         HostArgumentPolicy::Values
+    }
+    /// The argument policy of generated binding member `member` called on
+    /// `receiver` (for the arguments after the receiver).
+    fn BindingArgumentPolicy(
+        &self,
+        _receiver: HostObjectId,
+        _member: HostBindingMember,
+    ) -> HostArgumentPolicy {
+        HostArgumentPolicy::Values
+    }
+    /// The generated bootstrap's member function for member `member` (its
+    /// index in interface `interface`'s registration) of kind `kind`:
+    /// Blink's generated per-member V8 callbacks, each installed by
+    /// IDLMemberInstaller with its own function template
+    /// (third_party/blink/renderer/platform/bindings/
+    /// idl_member_installer.cc:120-205 at 6c1d401f). The runtime's realm
+    /// function `__idlMember(interface, member, kind)` asks the realm's
+    /// global host once, at installation, and creates a native function
+    /// whose every call is one host call carrying this member
+    /// (`HostCall::binding`) with the receiver as its first argument: no
+    /// member name crosses per call. `None` rejects the installation.
+    fn BindingMember(
+        &self,
+        _interface: &str,
+        _member: u32,
+        _kind: HostBindingKind,
+    ) -> Option<HostBindingMember> {
+        None
     }
     /// None preserves ownership for hosts which have not supplied ownership
     /// lifetime facts. The JavaScript backend never invents a DOM graph.
