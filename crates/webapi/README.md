@@ -1539,11 +1539,10 @@ What stays in the facade, and why:
   namespace host (`dom_bindings.rs`: `get` / `set` / `call` /
   `PrepareInvocation` and the generated registry), the Window task turn,
   door injection (`dom_bindings/doors.rs`' `DOMBindingsHost`).
-- The store and its plumbing every area shares: `window_store.rs`
-  (wrapper identities, trace publication, the AbortSignal context and its
-  timeout task roots, the event and script invocations
-  `AbortInvocation` / `NavigationInvocation` that run listeners across
-  Window reuse), `host_graph.rs`, the listener records
+- The store and its plumbing every area shares: `window_store.rs` (the
+  areas' ports onto the store, the members that cross two areas and the
+  Page edges; group 11b below moved the rest out), `host_graph.rs`, the
+  listener records
   (`event_listeners.rs`), the collection / iterator / record tables of the
   original host protocol, and the ScriptNativeObject adapters of
   `webapi_dom` objects (`dom_objects.rs`, `geometry_wrappers.rs`,
@@ -1590,6 +1589,48 @@ What stays in the facade, and why:
   `viewportScrollOffset` / `viewportScroll` because the Window holds
   the current Document's bindings as `dyn JavaScriptHostBindings`), and
   the facade's unit tests (about 2.4k lines of `src`).
+
+Group 11b (behaviour-neutral) shrank the Window store: `window_store.rs`
+and its four submodules went from 2,275 lines to one 436-line file.
+
+- Generic plumbing went to `webapi_bindings::wrapper_store`:
+  `WrapperStore<N>` (identities, the class table's interface list
+  `CLASSED_INTERFACES`, `EnsureObject` / `StoreAt` / the trace walk,
+  foreign binding cells, the namespace and the destroyed flag) over the
+  facade's `WrapperHooks` (ScriptNativeObject facts, the listener table,
+  the host graph, the FormData / DataTransfer File trace children).
+  `NativeObjectStore` now has one required method (`Wrappers`) and
+  default operations; `webapi_fetch`'s `NativeWrapperStore` and
+  `webapi_html`'s `CloseWatcherBindings` sit on it (a blanket impl and a
+  supertrait), and `DataTransferStore` lost its foreign-binding methods.
+- Per-area logic and state went to the owning area:
+  `webapi_events::window_invocation` (the event invocation, formerly
+  `AbortInvocation`; the ScriptState invocation, formerly
+  `NavigationInvocation`, and its Promise / microtask callbacks;
+  dispatchEventForBindings of a native Event; EventTarget::Create; the
+  per-Window `WindowEventContext`: listener table, bound Events, current
+  event slot, handler wrapper, realm, current Document's store; it names
+  the `navigation_history` value root for SerializedScriptValue);
+  `webapi_fetch::abort_context` (the AbortSignal context, registry and its
+  root, timeout task roots, the Page timeout door, signals' teardown);
+  `webapi_fetch::window_fetch` (`DispatchGenerated` of the fetch area's
+  interfaces and the `__fetchStart` / `__navigation*` / `__trustedTypes*`
+  host members; `WindowFetchState` now holds the Navigation and Trusted
+  Types state); `webapi_fetch::form_data::EntryFileObjects`;
+  `webapi_html::form_data::ConstructFormData` and
+  `webapi_html::close_watcher::ContextDestroyed`. The execCommand Trusted
+  Types tests are `webapi/tests/trusted_types_exec_command.rs`.
+- Kept in the facade, each with a one-line reason: every area's port
+  impl (the store's own facts); the two-area members (fetch aborts at an
+  invocation's end, ProgressEvent / MediaQueryListEvent, resource timing,
+  FormData over html's construction door, AbortSignal / CloseWatcher
+  event targets, `CurrentHistory` for PopStateEvent.state and
+  `window.history`, File values for DataTransfer and ElementInternals,
+  execCommand's Trusted Types check, the custom element registry's
+  Window-owned root, the cross-area teardown order); the Page edges (the
+  timeout, CloseWatcher and FormData doors, Navigation / History
+  installation, the navigation invocations and listener dispatch lent to
+  Interaction).
 
 ## Phase B plan (behaviour -> Blink, per area)
 
