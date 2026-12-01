@@ -3,7 +3,7 @@
 //! window_idle_tasks.idl at 6c1d401f).
 //!
 //! Routed: the controller is the Window's ScriptedIdleTaskController
-//! supplement (the facade's `WindowJavaScriptBindings::idle`). Its two task kinds are posted by the facade's Window task
+//! supplement (`window_global::WindowGlobalScope::idle`). Its two task kinds are posted by the facade's Window task
 //! turn, not here:
 //!
 //! - the "scheduler idle task" (ThreadScheduler::PostIdleTask): when the

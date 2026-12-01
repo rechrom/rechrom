@@ -42,6 +42,10 @@
 //!   window_webidl.js script, see `CheckRandomValuesView`).
 //! - `doors`: the backward edges to Page (navigation, animation ticks, task
 //!   registration, viewport scrolling).
+//! - `window_global`: LocalDOMWindow's own state (`WindowGlobalScope`) and
+//!   the dispatch of a host call on the realm global to the generated
+//!   Window members, the Window-owned platform objects and the realm's
+//!   fixed globals; the facade's realm global host delegates to it.
 //!
 //! It names `webapi_bindings`, value roots and its upstream engines
 //! (`style`, `interaction`), never `webapi` or another `webapi_*` area.
@@ -65,6 +69,7 @@ pub mod timers;
 pub mod viewport;
 pub mod viewport_scroll;
 pub mod window_calls;
+pub mod window_global;
 pub mod window_members;
 
 /// Host object ids of the Window-owned platform objects (one per Window).

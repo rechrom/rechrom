@@ -1,0 +1,640 @@
+//! The realm global's own state and members (Blink LocalDOMWindow and the
+//! generated V8Window bindings of window.idl, a [Global] interface): the
+//! Window's Location, Navigator / Screen / Crypto / PerformanceTiming
+//! objects, viewport, DOMTimer, ScriptedAnimationController,
+//! ScriptedIdleTaskController and host task source, and the dispatch of a
+//! host call on the realm global to them.
+//!
+//! Moved from the facade's `window_bindings.rs` (group 12b). The facade's
+//! realm global host (`webapi::realm_global`) owns one [`WindowGlobalScope`]
+//! and asks it first ([`WindowGlobalScope::Invoke`],
+//! [`WindowGlobalScope::Prepare`]); a call it does not answer belongs to the
+//! current Document's bindings (or the Window's own wrapper store), which
+//! hold the realm's generated registry.
+//!
+//! The selection follows the generated bindings: a `__domAttributeGetter` /
+//! `__domAttributeSet` / `__domInvoke` call whose receiver is a
+//! Window-owned platform object runs that object's generated
+//! `Dispatch<Name>` (`bindings::Dispatch`), one whose receiver is the global
+//! runs the generated `DispatchWindow` (`bindings::DispatchWindow`), and a
+//! generated Window EventHandler attribute is the Window's attribute event
+//! listener ([`WindowEventHandlerAccess`]). What is left are the realm's
+//! fixed global properties the runtime installs before any bootstrap
+//! (`JavaScriptHostBindings::GlobalNames`: `navigator`, `screen`, `crypto`,
+//! `performance`, `location`, `structuredClone`, `reportError`) and the
+//! Document members the Window answers from its Location and its typed
+//! `WindowDocument` handle (URL, documentURI, cookie, domain, location).
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use javascript::javascript_runtime::{
+    HostCall, HostContinuation, HostObjectId, HostOperation, HostResult, HostSymbol, HostValue,
+    JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull, WeakJavaScriptRealm,
+};
+use webapi_bindings::arguments::text_arg;
+use webapi_bindings::host_result::{method, object, string, type_error, unhandled, value};
+use webapi_bindings::idl::{IDLMemberKind, IDLOperation};
+
+use crate::bindings::{WindowGlobalBinding, WindowObjects, WindowOperation};
+use crate::doors::{LocationNavigator, WindowDocument};
+use crate::location::Location;
+use crate::performance::WindowPerformanceTiming;
+use crate::scripted_animation::ScriptedAnimationController;
+use crate::scripted_idle_task_controller::{IdleTaskInvocation, ScriptedIdleTaskController};
+use crate::task_queue::WindowTaskQueue;
+use crate::timers::{Timer, WindowTimers};
+use crate::viewport::WindowViewport;
+use crate::window_calls;
+use crate::window_objects::{CRYPTO, LOCATION, NAVIGATOR, PERFORMANCE_TIMING, SCREEN};
+
+/// The realm global's own fixed properties (`GlobalNames`), besides the
+/// Document bindings' globals.
+pub const WINDOW_GLOBAL_NAMES: &[&str] = &[
+    "performance",
+    "location",
+    "navigator",
+    "screen",
+    "crypto",
+    "structuredClone",
+    "reportError",
+    "__performanceNow",
+    "__performanceTiming",
+];
+
+/// A wrapper of the Window's native wrapper store (the Window store's
+/// Performance, its GPU, the document's Selection), `None` until the
+/// store's namespace exists.
+pub type WrapperSource = Rc<dyn Fn() -> Option<HostValue>>;
+/// The realm's interface prototype objects by interface name (the generated
+/// registry's), for the Window-owned platform objects.
+pub type InterfacePrototypes = Rc<dyn Fn(&str) -> Option<HostValue>>;
+
+/// The Window's own task a turn of its event loop selected from the timer
+/// task source (`WindowGlobalScope::TakeTimerTask`).
+pub enum WindowTimerTask {
+    /// A due DOMTimer.
+    Timer(Timer),
+    /// The headless animation frame fallback (no embedder BeginFrameSource).
+    AnimationFrame(Instant),
+}
+
+/// How the realm global host prepares a host call
+/// (`JavaScriptHostBindings::PrepareInvocation`).
+pub enum WindowPreparation {
+    /// Run this continuation outside the Window's borrow (it may run
+    /// script).
+    Continuation(HostContinuation),
+    /// The Window answers the call synchronously in
+    /// [`WindowGlobalScope::Invoke`]; nothing to prepare.
+    InInvoke,
+    /// Not a Window member: the Document's (or the Window store's)
+    /// bindings prepare it.
+    Document,
+}
+
+/// LocalDOMWindow's state of one Window (local_dom_window.h): it outlives
+/// its Documents (LocalDOMWindow::ClearForReuse keeps it, local_dom_window
+/// .cc:273-300) and reaches the current one only through `document`.
+pub struct WindowGlobalScope {
+    pub location: Location,
+    /// Location::SetLocation's FrameLoader door.
+    pub location_navigator: Option<LocationNavigator>,
+    pub user_agent: String,
+    pub viewport: WindowViewport,
+    pub performance_timing: Rc<WindowPerformanceTiming>,
+    /// LocalDOMWindow::document() (local_dom_window.cc:1915-1917), typed.
+    pub document: Option<Rc<dyn WindowDocument>>,
+    /// The current Document's host object id (its bindings' receiver).
+    pub document_id: HostObjectId,
+    /// `window.performance` (DOMWindowPerformance::performance).
+    pub performance_wrapper: Option<WrapperSource>,
+    /// `navigator.gpu` (NavigatorGPU::gpu).
+    pub gpu_wrapper: Option<WrapperSource>,
+    /// `window.getSelection()` (the Document's DOMSelection).
+    pub selection_wrapper: Option<WrapperSource>,
+    pub interface_prototypes: Option<InterfacePrototypes>,
+    /// One id space for timers and animation frame callbacks.
+    pub next_timer: u64,
+    pub timers: WindowTimers,
+    pub animation: ScriptedAnimationController,
+    pub host_tasks: WindowTaskQueue,
+    pub idle: ScriptedIdleTaskController,
+    /// The ScriptState the Window's members run in (bound by the engine;
+    /// weak: the runtime owns its realm).
+    pub bound_realm: Option<WeakJavaScriptRealm>,
+}
+
+impl WindowGlobalScope {
+    pub fn new(user_agent: String, performance_timing: Rc<WindowPerformanceTiming>) -> Self {
+        Self {
+            location: Location::new(),
+            location_navigator: None,
+            user_agent,
+            viewport: WindowViewport::default(),
+            performance_timing,
+            document: None,
+            document_id: 0,
+            performance_wrapper: None,
+            gpu_wrapper: None,
+            selection_wrapper: None,
+            interface_prototypes: None,
+            next_timer: 1,
+            timers: WindowTimers::new(),
+            animation: ScriptedAnimationController::new(),
+            host_tasks: WindowTaskQueue::new(),
+            idle: ScriptedIdleTaskController::default(),
+            bound_realm: None,
+        }
+    }
+
+    fn HasLiveRealm(&self) -> bool {
+        self.bound_realm.as_ref().is_some_and(|realm| realm.IsValid())
+    }
+
+    /// LocalDOMWindow::FrameDestroyed / ExecutionContext destruction stops
+    /// the Window's own task sources.
+    pub fn ResetForNewWindow(&mut self) {
+        self.timers.Clear();
+        self.animation.Reset();
+        self.host_tasks.Clear();
+        self.location_navigator = None;
+        self.idle.ContextDestroyed();
+    }
+
+    /// The Window state the generated members of its platform objects read.
+    fn Objects(&self) -> WindowObjects<'_> {
+        WindowObjects {
+            location: &self.location,
+            user_agent: &self.user_agent,
+            screen_width: self.viewport.width,
+            screen_height: self.viewport.height,
+            time_origin: self.performance_timing.TimeOrigin(),
+        }
+    }
+
+    /// A generated member call on a Window-owned platform object
+    /// (`window_calls::DispatchWindowObject`).
+    fn DispatchWindowObject(&self, call: &HostCall<'_>) -> Option<WindowOperation> {
+        window_calls::DispatchWindowObject(&self.Objects(), call)
+    }
+
+    /// Run a generated Window member (`window_calls::WindowGlobalCall`) over
+    /// this Window's viewport, timers, animation frame callbacks and idle
+    /// callbacks. `None` when the member is not bound natively.
+    fn DispatchWindowGlobal<'r>(
+        &mut self,
+        call: &HostCall<'_>,
+        runtime: Option<&mut (dyn JavaScriptHostRuntime + 'r)>,
+    ) -> Option<HostResult> {
+        let (operation, member, arguments) = window_calls::WindowGlobalCall(call)?;
+        // CSSOM View's scroll offsets and LocalDOMWindow::scrollTo /
+        // scrollBy's write: the current Document's viewport
+        // (`WindowDocument`). A Window without one (a bindings-only fixture)
+        // reads 0 and scrolls nothing.
+        let document = self.document.clone();
+        let mut scroll_offset = move |axis_x: bool| -> f64 {
+            document.as_ref().map_or(0.0, |document| document.ViewportScrollOffset(axis_x))
+        };
+        let document = self.document.clone();
+        let mut scroll_viewport = move |relative: bool,
+                                        left: Option<f64>,
+                                        top: Option<f64>,
+                                        behavior: &str|
+              -> Result<(), String> {
+            document.as_ref().map_or(Ok(()), |document| {
+                document.ScrollViewport(relative, left, top, behavior)
+            })
+        };
+        let live = self.HasLiveRealm();
+        let runtime = runtime.filter(|_| live);
+        // ScrollPromiseResolver::ResolvePromiseIfIdle posts the ScrollResult
+        // to the DOM manipulation task source: the Window's host task queue.
+        let host_tasks = &mut self.host_tasks;
+        let mut post_scroll_resolution = move |resolve: JavaScriptFunction| {
+            host_tasks.EnqueueTaskWithRuntime(
+                Box::new(move |runtime, realm| {
+                    let _ = runtime.Call(
+                        realm,
+                        &resolve,
+                        &HostValue::default(),
+                        &[HostValue::Record(vec![(
+                            "interrupted".into(),
+                            HostValue::Boolean(false),
+                        )])],
+                    );
+                }),
+                None,
+            );
+        };
+        let mut binding = WindowGlobalBinding {
+            viewport: &self.viewport,
+            timers: &mut self.timers,
+            animation: &mut self.animation,
+            next_id: &mut self.next_timer,
+            scroll_offset: &mut scroll_offset,
+            scroll_viewport: &mut scroll_viewport,
+            post_scroll_resolution: &mut post_scroll_resolution,
+            runtime,
+            idle: Some(&mut self.idle),
+        };
+        crate::bindings::DispatchWindow(&mut binding, operation, member, arguments)
+    }
+
+    /// Answer a host call on the realm global, or `None` when it is not a
+    /// Window member (the Document's bindings answer it). `runtime` is the
+    /// current script invocation's, when the call runs inside one.
+    pub fn Invoke<'r>(
+        &mut self,
+        call: &HostCall<'_>,
+        mut runtime: Option<&mut (dyn JavaScriptHostRuntime + 'r)>,
+    ) -> Option<HostResult> {
+        // NavigatorGPU::gpu (navigator_gpu.idl, a host member of the
+        // generated Navigator): the Window store's one GPU.
+        if window_calls::IsNavigatorGPUGetter(call) {
+            return Some(Self::Wrapper(self.gpu_wrapper.as_ref()));
+        }
+        // A generated member of a Window-owned platform object without a
+        // prepared continuation (a direct host call): navigate in place.
+        if let Some(operation) = self.DispatchWindowObject(call) {
+            if let (Some(navigation), Some(navigator)) =
+                (operation.navigation, self.location_navigator.clone())
+            {
+                navigator(navigation);
+            }
+            return Some(operation.result);
+        }
+        if let Some((_, member, _)) = window_calls::WindowGlobalCall(call) {
+            // window.getSelection (window.idl, a host member of the
+            // generated Window): LocalDOMWindow::getSelection
+            // (local_dom_window.cc:1474-1480) answers the document's
+            // DOMSelection.
+            if member == "getSelection" {
+                return Some(Self::Wrapper(self.selection_wrapper.as_ref()));
+            }
+            if let Some(result) = self.DispatchWindowGlobal(call, runtime.as_deref_mut()) {
+                return Some(result);
+            }
+        }
+        let receiver = call.receiver;
+        let name = call.member;
+        let args = call.arguments;
+        // The Window-owned PERFORMANCE_TIMING object (the generated
+        // PerformanceTiming), read once as a realm global when the realm is
+        // created so its wrapper is the global namespace's;
+        // Performance.timing (a host member of the generated Performance)
+        // answers the same object.
+        if receiver == 0 && name == "__performanceTiming" && call.operation == HostOperation::kGet {
+            return Some(object(PERFORMANCE_TIMING));
+        }
+        // UniversalGlobalScope::structuredClone (universal_global_scope.cc:
+        // 70-110): the realm's serialize / deserialize of `value`.
+        if receiver == 0 && name == "structuredClone" {
+            if call.operation == HostOperation::kGet {
+                return Some(method(0, name));
+            }
+            if call.operation == HostOperation::kCall {
+                if args.is_empty() || !self.HasLiveRealm() || runtime.is_none() {
+                    return Some(type_error("structuredClone requires a value"));
+                }
+                return Some(runtime.as_mut().unwrap().Clone(&args[0]));
+            }
+        }
+        // UniversalGlobalScope::reportError (universal_global_scope.cc:
+        // 112-119): V8ScriptRunner::ReportException in the current context.
+        if receiver == 0 && name == "reportError" {
+            if call.operation == HostOperation::kGet {
+                return Some(method(0, name));
+            }
+            if call.operation == HostOperation::kCall {
+                let Some(reported) = args.first() else {
+                    return Some(type_error("reportError requires a value"));
+                };
+                let Some(runtime) = runtime.as_mut() else {
+                    return Some(type_error("reportError requires an active script context"));
+                };
+                return Some(runtime.ReportException(reported));
+            }
+        }
+        if call.operation == HostOperation::kGet {
+            if receiver == 0 {
+                match name {
+                    // LocalDOMWindow::navigator / screen (local_dom_window.cc:
+                    // 1211-1283) and GlobalCrypto::crypto: the Window's one
+                    // object of each.
+                    "navigator" => return Some(object(NAVIGATOR)),
+                    "screen" => return Some(object(SCREEN)),
+                    "crypto" => return Some(object(CRYPTO)),
+                    // DOMWindowPerformance::performance: the Window store's
+                    // Performance wrapper (unanswered until the store's
+                    // namespace exists, so the realm does not cache it).
+                    "performance" => {
+                        return Some(
+                            self.performance_wrapper
+                                .as_ref()
+                                .and_then(|wrapper| wrapper())
+                                .map_or_else(unhandled, value),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            // DOMWindow::location (dom_window.cc:297-305) and
+            // Document::location (the Window's).
+            if (receiver == 0 || receiver == self.document_id) && name == "location" {
+                return Some(object(LOCATION));
+            }
+            if receiver == self.document_id {
+                match name {
+                    // Document::urlForBinding (document.cc:5004): the
+                    // Window's Location href.
+                    "URL" | "documentURI" => {
+                        return Some(string(self.location.Href().to_owned()))
+                    }
+                    // Document::cookie (document.cc:6846-6874) with cookies
+                    // disabled.
+                    "cookie" => return Some(string("")),
+                    // Document::domain (document.cc:6928-6932) through the
+                    // current Document.
+                    "domain" => {
+                        return Some(
+                            self.document
+                                .as_ref()
+                                .map_or_else(unhandled, |document| string(document.Domain())),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if call.operation == HostOperation::kSet && receiver == self.document_id {
+            // Document::setCookie (document.cc:6876-6926) with cookies
+            // disabled: ignored.
+            if name == "cookie" {
+                return Some(HostResult::default());
+            }
+            // Document::setDomain (document.cc:6934-...): the new value must
+            // be the Location's host or one of its suffixes.
+            if name == "domain" {
+                let Some(domain) = text_arg(args, 0) else {
+                    return Some(type_error("Invalid document.domain"));
+                };
+                if self.location.Hostname() != domain
+                    && !self.location.Hostname().ends_with(&format!(".{domain}"))
+                {
+                    return Some(type_error("Invalid document.domain"));
+                }
+                let Some(document) = self.document.as_ref() else {
+                    return Some(unhandled());
+                };
+                document.SetDomain(domain.to_owned());
+                return Some(HostResult::default());
+            }
+        }
+        // Another member of a Window-owned object is not bound.
+        if crate::window_objects::ALL.contains(&receiver) {
+            return Some(unhandled());
+        }
+        None
+    }
+
+    /// Prepare a host call on the realm global
+    /// (`JavaScriptHostBindings::PrepareInvocation`).
+    pub fn Prepare(&self, call: &HostCall<'_>) -> WindowPreparation {
+        // Navigator.gpu runs in Invoke (no script).
+        if window_calls::IsNavigatorGPUGetter(call) {
+            return WindowPreparation::InInvoke;
+        }
+        // Crypto.getRandomValues (crypto.idl, [ViewReference]) fills the
+        // caller's view in place through the realm runtime.
+        if let Some(arguments) = window_calls::CryptoGetRandomValues(call) {
+            let arguments = arguments.to_vec();
+            return WindowPreparation::Continuation(Box::new(move |runtime| {
+                crate::crypto::DispatchCrypto(
+                    &mut crate::crypto::Crypto {
+                        runtime: Some(runtime),
+                    },
+                    IDLOperation::Call,
+                    "getRandomValues",
+                    &arguments,
+                )
+                .unwrap_or_else(|| type_error("Illegal invocation"))
+            }));
+        }
+        // The generated members of Location, Navigator, Screen and the
+        // plugin arrays run here; Location::SetLocation's navigation request
+        // leaves through the door once the Window's borrow is released.
+        if let Some(operation) = self.DispatchWindowObject(call) {
+            let navigator = self.location_navigator.clone();
+            return WindowPreparation::Continuation(Box::new(move |_| {
+                if let (Some(navigation), Some(navigator)) = (operation.navigation, navigator) {
+                    navigator(navigation);
+                }
+                operation.result
+            }));
+        }
+        // window.location / document.location [PutForwards=href]: the
+        // assignment is Location's href setter (Location::SetLocation in
+        // webapi_window: coercion may execute user JS, so it runs outside
+        // the Window's borrow).
+        if call.symbol == HostSymbol::kNone
+            && call.operation == HostOperation::kSet
+            && (call.receiver == 0 || call.receiver == self.document_id)
+            && call.member == "location"
+        {
+            return WindowPreparation::Continuation(self.location.SetLocationContinuation(
+                call.arguments.first().cloned(),
+                false,
+                false,
+                self.location_navigator.clone(),
+            ));
+        }
+        // A Window EventHandler attribute before the generated bootstrap
+        // replaced the global accessor: Invoke reads or writes the
+        // attribute event listener.
+        if WindowEventHandlerAccess(call).is_some() {
+            return WindowPreparation::InInvoke;
+        }
+        if let Some((_, member, _)) = window_calls::WindowGlobalCall(call) {
+            // The host members of the generated Window that live in the
+            // Window's wrapper store or the Document's bindings and need the
+            // runtime: fetch() (GlobalFetch over the Window's loader;
+            // constructing the Request runs script), matchMedia (the
+            // store's MediaQueryMatcher), localStorage / sessionStorage
+            // (the first read creates the named-property wrapper),
+            // getComputedStyle (the element's CSSComputedStyleDeclaration),
+            // history / navigation / customElements / trustedTypes.
+            if crate::bindings::IsWindowStoreMember(member) {
+                return WindowPreparation::Document;
+            }
+            // Every other generated Window member (the native ones, and
+            // getSelection) runs synchronously in Invoke.
+            return WindowPreparation::InInvoke;
+        }
+        WindowPreparation::Document
+    }
+
+    /// A Window store wrapper, or null when the store has none.
+    fn Wrapper(source: Option<&WrapperSource>) -> HostResult {
+        source
+            .and_then(|wrapper| wrapper())
+            .map_or_else(|| value(HostValue::Null(JavaScriptNull)), value)
+    }
+
+    /// The prototype of Window-owned platform object `id` (Blink's V8
+    /// wrappers of LocalDOMWindow's location_, navigator_, screen_, ... take
+    /// their interface's per-context prototype). `None` for any other id.
+    pub fn PrototypeFor(&self, id: HostObjectId) -> Option<HostResult> {
+        if !crate::bindings::GENERATED_RECEIVERS.contains(&id) {
+            return None;
+        }
+        Some(
+            crate::bindings::InterfaceOf(id)
+                .and_then(|name| self.interface_prototypes.as_ref().and_then(|source| source(name)))
+                .map_or_else(unhandled, value),
+        )
+    }
+
+    /// The earliest time one of the Window's own task sources (timers, the
+    /// animation frame fallback, the host task queue, requestIdleCallback)
+    /// can advance.
+    pub fn NextOwnTaskDeadline(&self, now: Instant) -> Option<Instant> {
+        let mut wake = self.timers.Next().map(|(_, due)| due);
+        let mut earlier = |due: Instant| {
+            wake = Some(wake.map_or(due, |current: Instant| current.min(due)));
+        };
+        if let Some(due) = self.animation.FallbackDue() {
+            earlier(due);
+        }
+        if let Some(due) = self.host_tasks.NextDeadline(now) {
+            earlier(due);
+        }
+        // requestIdleCallback: the delayed kIdleTask timeout task, and an
+        // idle period as soon as the loop is idle.
+        if let Some(due) = self.idle.NextTimeoutDue() {
+            earlier(due);
+        }
+        if self.idle.HasPendingSchedulerIdleTask() {
+            earlier(now + Duration::from_millis(1));
+        }
+        wake
+    }
+
+    /// The timer task source's next task: the headless animation frame
+    /// fallback (users without an embedder source keep a natural timed
+    /// frame; an attached source exclusively drives animation frames), or
+    /// a due DOMTimer.
+    pub fn TakeTimerTask(&mut self, now: Instant) -> Option<WindowTimerTask> {
+        if self
+            .animation
+            .TakeFallbackFrame(now, self.timers.Next().map(|(_, due)| due))
+        {
+            return Some(WindowTimerTask::AnimationFrame(now));
+        }
+        self.timers.TakeDue(now).map(WindowTimerTask::Timer)
+    }
+
+    /// requestIdleCallback's tasks: a due timeout task
+    /// (ScriptedIdleTaskController::SchedulerTimeoutTask, TaskType::kIdleTask)
+    /// or, when `idle` (no other task is runnable: an idle period), the next
+    /// scheduler idle task with the period's deadline: the next timer or
+    /// animation frame, at most 50 ms away (the idle period length of
+    /// Blink's IdleHelper, kMaximumIdlePeriodMillis).
+    pub fn TakeIdleTask(&mut self, idle: bool) -> Option<IdleTaskInvocation> {
+        let now = Instant::now();
+        if let Some(task) = self.idle.TakeTimedOutTask(now) {
+            return Some(task);
+        }
+        if !idle {
+            return None;
+        }
+        let mut deadline = now + Duration::from_millis(50);
+        if let Some((_, due)) = self.timers.Next() {
+            deadline = deadline.min(due);
+        }
+        if let Some(due) = self.animation.FallbackDue() {
+            deadline = deadline.min(due);
+        }
+        self.idle.TakeSchedulerIdleTask(deadline.max(now))
+    }
+}
+
+/// A Window EventHandler attribute read or written through the realm's
+/// fixed global accessor (before the generated bootstrap replaced it with
+/// the generated EventHandler attribute): the attribute event listener
+/// member the generated accessor calls (`__eventTargetHandlerGet` /
+/// `__eventTargetHandlerSet`, idl_runtime.js `idlEventHandler`) and its
+/// arguments. Blink's generated V8Window accessors of the
+/// GlobalEventHandlers / WindowEventHandlers attributes call
+/// EventTarget::GetAttributeEventListener / SetAttributeEventListener with
+/// the name minus `on` (bind_gen attribute.py, event handler attributes).
+pub fn WindowEventHandlerAccess(call: &HostCall<'_>) -> Option<(&'static str, Vec<HostValue>)> {
+    if call.receiver != 0 || call.symbol != HostSymbol::kNone {
+        return None;
+    }
+    if !IsWindowEventHandler(call.member) {
+        return None;
+    }
+    let event_type = HostValue::String(call.member[2..].into());
+    match call.operation {
+        HostOperation::kGet => Some(("__eventTargetHandlerGet", vec![event_type])),
+        HostOperation::kSet => {
+            let mut arguments = vec![event_type];
+            arguments.extend(call.arguments.first().cloned());
+            Some(("__eventTargetHandlerSet", arguments))
+        }
+        _ => None,
+    }
+}
+
+/// Whether `member` is an EventHandler attribute of the generated Window
+/// interface (window.idl's own, and the GlobalEventHandlers /
+/// WindowEventHandlers mixins merged into it): a writable attribute named
+/// `on...` (the generator installs every EventHandler attribute as the
+/// attribute listener accessor, `idlEventHandler`).
+pub fn IsWindowEventHandler(member: &str) -> bool {
+    member.len() > 2
+        && member.starts_with("on")
+        && matches!(
+            crate::idl::Window_INTERFACE.Member(member).map(|entry| entry.kind),
+            Some(IDLMemberKind::Attribute { readonly: false, .. })
+        )
+}
+
+/// Performance::now (performance.cc at 6c1d401f, V8Performance::
+/// NowOperationCallback): the realm global's native number operation
+/// `__performanceNow`, installed by the runtime as Performance.prototype.now
+/// with no host dispatch.
+pub fn PerformanceNow(timing: &Rc<WindowPerformanceTiming>) -> Rc<dyn Fn() -> f64> {
+    let timing = timing.clone();
+    Rc::new(move || {
+        let _trace = browser_tracing::span("javascript", "Performance.now");
+        timing.Now()
+    })
+}
+
+/// universal_global_scope.idl regular operations the realm global answers
+/// with the same function for every read (the bound Window members are
+/// installed by the generated bootstrap).
+pub fn IsGlobalOperation(name: &str) -> bool {
+    matches!(name, "reportError" | "structuredClone")
+}
+
+/// window.idl `[Replaceable] readonly attribute Navigator navigator`,
+/// `Screen screen`, GlobalCrypto `crypto` and window_performance.idl
+/// `Performance performance`: each getter returns the LocalDOMWindow's one
+/// member object (navigator_, screen_, DOMWindowPerformance::performance_).
+pub fn IsGlobalSameObjectAttribute(name: &str) -> bool {
+    matches!(name, "performance" | "navigator" | "screen" | "crypto")
+}
+
+/// Whether a realm-global call's result stays in the global namespace: the
+/// Window's own fixed globals and the generated members of the Window and
+/// its platform objects (navigator.plugins answers the Window's own
+/// object).
+pub fn AnswersInGlobalNamespace(call: &HostCall<'_>) -> bool {
+    call.receiver != 0
+        || WINDOW_GLOBAL_NAMES.contains(&call.member)
+        || window_calls::WindowObjectReceiver(call).is_some()
+        || window_calls::WindowGlobalCall(call).is_some()
+}
