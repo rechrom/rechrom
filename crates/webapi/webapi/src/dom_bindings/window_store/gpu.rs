@@ -10,7 +10,7 @@ use webapi_webgpu::GPU;
 /// The host graph root reason of a Window-owned wrapper (the History's).
 const WINDOW_OWNED_ROOT: u64 = 9;
 
-impl AbortBindings {
+impl WindowWrapperStore {
     /// NavigatorGPU::gpu -> GPU::gpu (gpu.cc:136-143): the Window's one GPU
     /// wrapper. `None` until the store's namespace exists and after
     /// teardown.

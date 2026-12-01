@@ -24,7 +24,7 @@ impl ScriptNativeObject for NativeTokenList {
 
 impl DOMJavaScriptBindings {
     fn TokenList(&self, id: HostObjectId) -> Option<Rc<NativeTokenList>> {
-        self.native_abort
+        self.native_store
             .NativeFromValue(&HostValue::Object(HostObjectRef { id }))
     }
 
@@ -45,7 +45,7 @@ impl DOMJavaScriptBindings {
             .or_insert_with(|| Rc::new(DOMTokenListNative { element, attribute }))
             .clone();
         let object: Rc<dyn ScriptNativeObject> = Rc::new(NativeTokenList(native));
-        let id = self.native_abort.EnsureObject(object);
+        let id = self.native_store.EnsureObject(object);
         Self::value(HostValue::Object(HostObjectRef { id }))
     }
 

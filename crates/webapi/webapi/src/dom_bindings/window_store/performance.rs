@@ -54,22 +54,22 @@ impl PerformanceTimingAttributes for WindowTimingAttributes {
     }
 }
 
-impl PerformanceWrapperStore for AbortBindings {
+impl PerformanceWrapperStore for WindowWrapperStore {
     fn EnsureObject(&self, object: Rc<dyn ScriptNativeObject>) -> u64 {
-        AbortBindings::EnsureObject(self, object)
+        WindowWrapperStore::EnsureObject(self, object)
     }
     fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
         self.objects.borrow().get(&id).cloned()
     }
     fn Trace(&self, object: Rc<dyn ScriptNativeObject>) {
-        AbortBindings::Trace(self, object)
+        WindowWrapperStore::Trace(self, object)
     }
     fn WrapValue(&self, object: Rc<dyn ScriptNativeObject>) -> HostValue {
         self.WrapNative(object)
     }
 }
 
-impl AbortBindings {
+impl WindowWrapperStore {
     /// The Window's clock and time origin, and the task runner of its
     /// observer delivery task (bound once by the engine).
     pub(in crate::dom_bindings) fn BindPerformance(&self, timing: Rc<WindowPerformanceTiming>) {
@@ -137,7 +137,7 @@ impl AbortBindings {
             .filter_map(|entry| {
                 let entry = entry.clone() as Rc<dyn ScriptNativeObject>;
                 let id = if retained {
-                    AbortBindings::EnsureObject(self, entry)
+                    WindowWrapperStore::EnsureObject(self, entry)
                 } else {
                     self.identities.borrow().get(&entry.ScriptIdentity()).copied()?
                 };

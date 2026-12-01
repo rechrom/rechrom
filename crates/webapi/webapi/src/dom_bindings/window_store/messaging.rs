@@ -19,7 +19,7 @@ const PENDING_ACTIVITY_ROOT: u64 = 13;
 pub(in crate::dom_bindings) type PostedMessageTaskRunner =
     Rc<dyn Fn(Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>)>;
 
-impl AbortBindings {
+impl WindowWrapperStore {
     pub(in crate::dom_bindings) fn BindPostedMessageTaskRunner(&self, runner: PostedMessageTaskRunner) {
         let _ = self.posted_message.set(runner);
     }

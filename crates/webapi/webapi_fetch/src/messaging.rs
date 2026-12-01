@@ -11,7 +11,7 @@
 //! objects (ports included) is not supported: a non-empty transfer list is
 //! a DataCloneError after Blink's own "contains the source port" check.
 //!
-//! Routed (the facade's `abort_signals/messaging.rs`). The Window's wrapper store holds the ports and
+//! Routed (the facade's `dom_bindings/window_store/messaging.rs`). The Window's wrapper store holds the ports and
 //! channels (EventTargets from `CreateEventTarget`) and the MessageEvents
 //! (`BindConstructedEvent`). Message delivery is a Window task the facade
 //! posts on the posted-message task source (TaskType::kPostedMessage, the

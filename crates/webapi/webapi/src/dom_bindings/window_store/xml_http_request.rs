@@ -60,7 +60,7 @@ impl XMLHttpRequestEventDispatcher for AbortInvocation<'_, '_> {
     }
 }
 
-impl AbortBindings {
+impl WindowWrapperStore {
     /// The Window's request loader (WindowJavaScriptBindings' `xhr`), bound
     /// once by the engine.
     pub(in crate::dom_bindings) fn BindXMLHttpRequestLoader(

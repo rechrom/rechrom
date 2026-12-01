@@ -12,7 +12,7 @@ use interaction::dispatch::core::{
 use std::sync::Arc;
 use webapi_fetch::blob::{self, Blob};
 
-impl AbortBindings {
+impl WindowWrapperStore {
     pub(in crate::dom_bindings) fn ElementInternalsStateValue(
         &self,
         value: dom::element_internals::ElementInternalsValue,

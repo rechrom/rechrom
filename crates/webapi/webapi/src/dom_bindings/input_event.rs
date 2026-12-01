@@ -26,7 +26,7 @@ impl DOMJavaScriptBindings {
         arguments: &[HostValue],
     ) -> HostResult {
         let Some(transfer) = self
-            .native_abort
+            .native_store
             .InputDataTransferFromValue(&HostValue::Object(HostObjectRef { id: receiver }))
         else {
             return Self::type_error("Illegal DataTransfer invocation");

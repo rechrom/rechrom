@@ -54,7 +54,7 @@ impl ScriptNativeObject for NativeDOMObject {
     }
 }
 
-impl DOMWrapperStore for abort_signals::AbortBindings {
+impl DOMWrapperStore for window_store::WindowWrapperStore {
     fn Wrap(&self, interface: &'static str, object: Rc<dyn Any>) -> HostObjectRef {
         let native: Rc<dyn ScriptNativeObject> = Rc::new(NativeDOMObject { interface, object });
         HostObjectRef {
@@ -71,7 +71,7 @@ impl DOMWrapperStore for abort_signals::AbortBindings {
 /// (`DOMNativeMutationObservers::DeliverScriptObserver`): record wrappers
 /// in the Window's store and V8MutationCallback's exception report.
 pub(super) struct MutationObserverScriptHost {
-    pub(super) store: Rc<abort_signals::AbortBindings>,
+    pub(super) store: Rc<window_store::WindowWrapperStore>,
 }
 
 impl ScriptMutationObserverHost for MutationObserverScriptHost {
@@ -91,7 +91,7 @@ impl ScriptMutationObserverHost for MutationObserverScriptHost {
 /// V8NodeFilter::acceptNode in the current script invocation.
 struct ScriptNodeFilter<'a> {
     runtime: &'a mut dyn JavaScriptHostRuntime,
-    store: &'a abort_signals::AbortBindings,
+    store: &'a window_store::WindowWrapperStore,
 }
 
 impl NodeFilterHost for ScriptNodeFilter<'_> {
@@ -150,7 +150,7 @@ impl DOMJavaScriptBindings {
     /// The DOM-area interface of wrapper `receiver`, if it is one of this
     /// module's objects.
     pub(super) fn DOMObjectInterface(&self, receiver: HostObjectId) -> Option<&'static str> {
-        self.native_abort
+        self.native_store
             .NativeFromValue::<NativeDOMObject>(&HostValue::Object(HostObjectRef { id: receiver }))
             .map(|native| native.interface)
     }
@@ -190,7 +190,7 @@ impl DOMJavaScriptBindings {
         member: &str,
         arguments: &[HostValue],
     ) -> Option<HostResult> {
-        let store = &*self.native_abort;
+        let store = &*self.native_store;
         match interface {
             "TreeWalker" | "NodeIterator" => webapi_dom::traversal::DispatchTraversal(
                 &self.document,
@@ -221,7 +221,7 @@ impl DOMJavaScriptBindings {
                     && result.thrown.is_none()
                     && matches!(member, "observe" | "disconnect")
                 {
-                    self.native_abort.PublishChange(
+                    self.native_store.PublishChange(
                         javascript::javascript_runtime::HostObjectTraceChange::Root {
                             id: receiver,
                             reason: OBSERVING_ROOT_REASON,
@@ -310,7 +310,7 @@ impl DOMJavaScriptBindings {
             return None;
         }
         let owner = self.document.clone();
-        let store = self.native_abort.clone();
+        let store = self.native_store.clone();
         let member = member.clone();
         let arguments = rest.to_vec();
         Some(Box::new(move |runtime| {
@@ -350,7 +350,7 @@ impl DOMJavaScriptBindings {
             Some(HostValue::JavaScriptFunction(filter)) => Some(filter.clone()),
             _ => None,
         };
-        let store = &*self.native_abort;
+        let store = &*self.native_store;
         let created = if member == "createTreeWalker" {
             let owner = self.document.borrow();
             webapi_dom::traversal::CreateTreeWalker(store, owner.GetDocument(), root, what_to_show, filter)
@@ -373,7 +373,7 @@ impl DOMJavaScriptBindings {
     /// Document::implementation ([SameObject]): the document's one
     /// DOMImplementation.
     pub(super) fn DocumentImplementation(&self, document: HostObjectId) -> HostResult {
-        let store = &*self.native_abort;
+        let store = &*self.native_store;
         let existing = self.dom_implementations.borrow().get(&document).cloned();
         let wrapper = match existing {
             Some(object) => store.Wrap("DOMImplementation", object),
@@ -392,7 +392,7 @@ impl DOMJavaScriptBindings {
     /// its TreeScope).
     pub(super) fn DocumentSelection(&self) -> HostResult {
         let object = self.selection_object.clone();
-        Self::value(HostValue::Object(self.native_abort.Wrap("Selection", object)))
+        Self::value(HostValue::Object(self.native_store.Wrap("Selection", object)))
     }
 
     /// Window.getSelection (window.idl, a host member of the generated
@@ -400,7 +400,7 @@ impl DOMJavaScriptBindings {
     /// answers the document's DOMSelection, lent with this store's
     /// namespace to the realm global host, which reads it in invoke().
     pub(crate) fn SelectionWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
-        let store = Rc::downgrade(&self.native_abort);
+        let store = Rc::downgrade(&self.native_store);
         let object = self.selection_object.clone();
         let rooted = Cell::new(false);
         Rc::new(move || {

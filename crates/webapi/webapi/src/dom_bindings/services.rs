@@ -494,7 +494,7 @@ impl DOMJavaScriptBindings {
     }
 
     pub fn SetFormDataConstructor(&mut self, constructor: Option<FormDataConstructor>) {
-        self.native_abort.BindFormDataConstructor(constructor);
+        self.native_store.BindFormDataConstructor(constructor);
     }
 
     pub fn SetFormSubmissionHandler(
@@ -583,7 +583,7 @@ impl DOMJavaScriptBindings {
                 })
             });
         }
-        if self.native_abort.NativeTarget(receiver).is_some() {
+        if self.native_store.NativeTarget(receiver).is_some() {
             let native = arguments
                 .get(5)
                 .filter(|value| !matches!(value, HostValue::Undefined(_) | HostValue::Null(_)))
@@ -599,7 +599,7 @@ impl DOMJavaScriptBindings {
                     HostValue::Retained(..) => webapi_bindings::native_reference::RetainedNativeOwner::<interaction::dispatch::core::dom::events::event::EventRef>(value).map(|event| event.as_ref().clone()),
                     _ => None,
                 });
-            return self.native_abort.PrepareNativeDispatch(
+            return self.native_store.PrepareNativeDispatch(
                 receiver,
                 kind.clone(),
                 *bubbles,

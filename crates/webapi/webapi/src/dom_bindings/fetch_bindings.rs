@@ -1,6 +1,6 @@
 //! Routing of the fetch area's generated interfaces (`webapi_fetch::
 //! bindings`: AbortController, AbortSignal and Trusted Types) on the
-//! Window's native wrapper store (`AbortBindings`).
+//! Window's native wrapper store (`WindowWrapperStore`).
 //!
 //! A generated getter (`__domAttributeGetter`), setter
 //! (`__domAttributeSet`), operation, constructor (`__idlConstruct`) or
@@ -23,7 +23,7 @@ impl DOMJavaScriptBindings {
         if call.receiver != 0 || call.operation != HostOperation::kCall {
             return None;
         }
-        let store = &*self.window_native_bindings;
+        let store = &*self.window_store;
         let history = |value: &HostValue| -> Option<HostObjectId> {
             let id = self.LocalHostObject(value)?;
             store.HistoryOf(id).map(|_| id)
@@ -51,7 +51,7 @@ impl DOMJavaScriptBindings {
                 }
                 _ => return None,
             };
-        let owner = self.window_native_bindings.clone();
+        let owner = self.window_store.clone();
         let member = member.to_owned();
         let arguments = arguments.to_vec();
         Some(Box::new(move |runtime| {
@@ -80,12 +80,12 @@ impl DOMJavaScriptBindings {
                     if matches!(member.as_str(), "requestClose" | "close" | "destroy") =>
                 {
                     let id = self.LocalHostObject(value)?;
-                    self.native_abort.CloseWatcher(id)?;
+                    self.native_store.CloseWatcher(id)?;
                     (id, IDLOperation::Call, member, rest)
                 }
                 _ => return None,
             };
-        let owner = self.native_abort.clone();
+        let owner = self.native_store.clone();
         let member = member.to_owned();
         let arguments = arguments.to_vec();
         Some(Box::new(move |runtime| {
@@ -96,12 +96,12 @@ impl DOMJavaScriptBindings {
     /// Whether wrapper `receiver` is a CloseWatcher of this store.
     pub(super) fn CloseWatcherImplements(&self, receiver: HostObjectId) -> bool {
         use webapi_html::close_watcher::CloseWatcherBindings;
-        self.native_abort.CloseWatcher(receiver).is_some()
+        self.native_store.CloseWatcher(receiver).is_some()
     }
 
     /// Whether wrapper `receiver` is the Window's History (history.idl).
     pub(super) fn HistoryImplements(&self, receiver: HostObjectId) -> bool {
-        self.window_native_bindings.HistoryOf(receiver).is_some()
+        self.window_store.HistoryOf(receiver).is_some()
     }
 
     /// Whether wrapper `receiver` implements the fetch area's `interface`.
@@ -112,14 +112,14 @@ impl DOMJavaScriptBindings {
     /// The wrapper store holding fetch-area wrapper `receiver`: this
     /// bindings' own store, or the Window's (its Navigation owners, which
     /// survive Window reuse) when only that one knows the receiver.
-    fn FetchStore(&self, receiver: HostObjectId) -> Rc<abort_signals::AbortBindings> {
+    fn FetchStore(&self, receiver: HostObjectId) -> Rc<window_store::WindowWrapperStore> {
         use webapi_fetch::wrapper_store::NativeWrapperStore;
-        if self.native_abort.ScriptObject(receiver).is_none()
-            && self.window_native_bindings.ScriptObject(receiver).is_some()
+        if self.native_store.ScriptObject(receiver).is_none()
+            && self.window_store.ScriptObject(receiver).is_some()
         {
-            self.window_native_bindings.clone()
+            self.window_store.clone()
         } else {
-            self.native_abort.clone()
+            self.native_store.clone()
         }
     }
 
@@ -194,7 +194,7 @@ impl DOMJavaScriptBindings {
                 || fetch::IsXMLHttpRequest(interface)
                 || webapi_fetch::messaging::IsMessaging(interface))
         {
-            self.window_native_bindings.clone()
+            self.window_store.clone()
         } else {
             self.FetchStore(receiver)
         };

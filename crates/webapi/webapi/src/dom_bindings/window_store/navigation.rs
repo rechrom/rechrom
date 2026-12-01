@@ -291,7 +291,7 @@ enum Action {
     Microtask(Rc<dyn NativeMicrotask>),
 }
 struct NavigationCallback {
-    owner: Weak<AbortBindings>,
+    owner: Weak<WindowWrapperStore>,
     action: Action,
     captures: Vec<HostValue>,
 }
@@ -334,7 +334,7 @@ impl ScopedEventListenerInvoker for NavigationInvocation<'_, '_> {
         let binding = if selected.target == 0 {
             self.0.owner.current_document_bindings.borrow().upgrade()
         } else {
-            selected.Bindings::<AbortBindings>()
+            selected.Bindings::<WindowWrapperStore>()
         };
         if let Some(binding) =
             binding.filter(|binding| !std::ptr::eq(binding.as_ref(), self.0.owner))
@@ -402,7 +402,7 @@ impl ScopedEventListenerInvoker for NavigationInvocation<'_, '_> {
         self.0.Invoke(listener, context, event);
     }
 }
-impl AbortBindings {
+impl WindowWrapperStore {
     pub(super) fn NavigationInvocation<'a, 'r>(
         &'a self,
         runtime: &'r mut dyn JavaScriptHostRuntime,
@@ -491,8 +491,8 @@ impl DOMJavaScriptBindings {
     /// ClearForReuse changes only this Window's current Document. Its native
     /// namespace, tracing graph, object IDs and EventTarget owners stay live.
     pub fn RebindForWindowReuse(&self) {
-        self.window_native_bindings
-            .RebindForWindowReuse(&self.document, &self.native_abort);
+        self.window_store
+            .RebindForWindowReuse(&self.document, &self.native_store);
     }
     pub fn NavigationWindowEventTarget(&self) -> Rc<EventTarget> {
         self.ListenerTarget(0)
@@ -502,19 +502,19 @@ impl DOMJavaScriptBindings {
         &self,
     ) -> Option<Rc<dyn interaction::dispatch::core::dom::events::event::EventTimeStampContext>>
     {
-        self.window_native_bindings.navigation.TimeStampContext()
+        self.window_store.navigation.TimeStampContext()
     }
     pub fn BindNavigationTimeStampContext(
         &self,
         context: Rc<dyn interaction::dispatch::core::dom::events::event::EventTimeStampContext>,
     ) {
-        self.window_native_bindings
+        self.window_store
             .navigation
             .BindTimeStampContext(context);
     }
     /// Assemble the native Window owner before exposing its Web IDL getter.
     pub fn InstallNavigationApi(&mut self, api: Rc<NavigationApi>) {
-        let owner = &*self.window_native_bindings;
+        let owner = &*self.window_store;
         owner.navigation.InstallNavigationApi(owner, api);
     }
     pub fn InstallHistory(
@@ -522,7 +522,7 @@ impl DOMJavaScriptBindings {
         history: Rc<interaction::default::core::frame::history::History>,
     ) {
         // The Window's History wrapper is rooted for the context's lifetime.
-        let owner = &*self.window_native_bindings;
+        let owner = &*self.window_store;
         let id = owner.EnsureObject(history.clone());
         owner.history.Install(history.clone());
         owner.Publish([C::Root {
@@ -540,7 +540,7 @@ impl DOMJavaScriptBindings {
         let (owner, synthetic) = {
             let bindings = bindings.borrow();
             (
-                bindings.window_native_bindings.clone(),
+                bindings.window_store.clone(),
                 bindings.services.ActiveSyntheticDispatch(),
             )
         };
@@ -552,27 +552,27 @@ impl DOMJavaScriptBindings {
         runtime: &mut dyn JavaScriptHostRuntime,
         callback: &mut dyn FnMut(&dyn ScriptInvocation),
     ) {
-        let invocation = self.window_native_bindings.NavigationInvocation(runtime);
+        let invocation = self.window_store.NavigationInvocation(runtime);
         callback(&invocation);
     }
     pub fn CreateNavigationEventTarget(&self) -> Rc<EventTarget> {
-        let id = self.window_native_bindings.Allocate();
+        let id = self.window_store.Allocate();
         let target = event_listeners::CreateGenericTarget(
-            self.window_native_bindings.document.clone(),
-            self.window_native_bindings.graph.clone(),
+            self.window_store.document.clone(),
+            self.window_store.graph.clone(),
             id,
         )
         .EventTarget()
         .expect("native EventTarget base");
-        self.window_native_bindings
+        self.window_store
             .listeners
             .borrow_mut()
             .insert(id, target.clone());
         target
     }
     pub fn NavigationAbortContext(&self) -> Rc<dyn AbortSignalContext> {
-        self.window_native_bindings
-            .Context(self.window_native_bindings.Allocate())
+        self.window_store
+            .Context(self.window_store.Allocate())
     }
 }
 

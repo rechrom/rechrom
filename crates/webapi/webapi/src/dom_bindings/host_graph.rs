@@ -30,7 +30,7 @@ pub(super) struct DOMHostGraph {
     retire: RefCell<Vec<HostObjectId>>,
     reaction_roots: RefCell<std::collections::HashSet<HostObjectId>>,
     listener_roots: RefCell<HashMap<HostObjectId, usize>>,
-    pub(super) abort_bindings: std::cell::OnceCell<Rc<super::abort_signals::AbortBindings>>,
+    pub(super) window_store: std::cell::OnceCell<Rc<super::window_store::WindowWrapperStore>>,
 }
 impl DOMHostGraph {
     pub(super) fn new(
@@ -57,7 +57,7 @@ impl DOMHostGraph {
             retire: Default::default(),
             reaction_roots: Default::default(),
             listener_roots: Default::default(),
-            abort_bindings: Default::default(),
+            window_store: Default::default(),
         }
     }
     pub(super) fn SetRoot(&self, id: HostObjectId, reason: u64, rooted: bool) {
@@ -204,7 +204,7 @@ impl DOMHostGraph {
             return;
         };
         for id in self.retire.borrow_mut().drain(..) {
-            if let Some(abort) = self.abort_bindings.get() {
+            if let Some(abort) = self.window_store.get() {
                 abort.Retire(id);
             }
             if let Some(target) = listeners.remove(&id) {
@@ -391,7 +391,7 @@ impl HostObjectTraceSource for DOMHostGraph {
         changes
     }
     fn Released(&self, ids: &[HostObjectId]) {
-        if let Some(abort) = self.abort_bindings.get() {
+        if let Some(abort) = self.window_store.get() {
             abort.WeakKeysReleased(ids);
         }
         // DOM storage stays with DOM. Binding records and listener metadata

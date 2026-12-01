@@ -26,7 +26,7 @@ pub(super) struct PendingFetch {
 /// Loader::Abort): the reason is recorded for the aborting invocation,
 /// which cancels the load and rejects the promise when it returns.
 struct FetchAbortAlgorithm {
-    owner: Weak<AbortBindings>,
+    owner: Weak<WindowWrapperStore>,
     id: u64,
     signal: Weak<AbortSignal>,
 }
@@ -41,7 +41,7 @@ impl AbortAlgorithm for FetchAbortAlgorithm {
     }
 }
 
-impl AbortBindings {
+impl WindowWrapperStore {
     /// The DOM bootstrap's capture of the initial Request constructor.
     pub(in crate::dom_bindings) fn BindFetchRequestConstructor(&self, callback: &JavaScriptFunction) {
         *self.fetch_request.borrow_mut() = Some(callback.clone());

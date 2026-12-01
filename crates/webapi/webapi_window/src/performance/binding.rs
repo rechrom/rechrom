@@ -4,7 +4,7 @@
 //! performance_observer_entry_list.idl and their dictionaries) over the
 //! Window's [`PerformanceTimeline`] (Chromium core/timing at 6c1d401f).
 //!
-//! Routed by the facade (`dom_bindings/abort_signals/performance.rs`). The
+//! Routed by the facade (`dom_bindings/window_store/performance.rs`). The
 //! receiver is a wrapper of the Window's store (the timeline itself for
 //! Performance, an entry, an observer, an entry list; 0 for a constructor
 //! or a static member). The members run in the

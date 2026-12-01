@@ -267,7 +267,7 @@ impl DOMJavaScriptBindings {
                     CustomElementReaction::FormStateRestore { state, .. } => {
                         fields.push((
                             "state".into(),
-                            self.native_abort.ElementInternalsStateValue(state),
+                            self.native_store.ElementInternalsStateValue(state),
                         ));
                     }
                     _ => {}

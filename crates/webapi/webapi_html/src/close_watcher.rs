@@ -1,6 +1,6 @@
 //! CloseWatcher bindings (Blink core/html/closewatcher/close_watcher.cc:
 //! 28-40,187-240), moved from
-//! crates/webapi/webapi/src/dom_bindings/abort_signals/close_watcher.rs.
+//! crates/webapi/webapi/src/dom_bindings/window_store/close_watcher.rs.
 //! Web IDL and tracing projection only; Interaction owns every state
 //! transition and the document's CloseWatcher stack is reached only through
 //! the [`CloseWatcherHost`] door. The Window's native wrapper store stays

@@ -32,8 +32,8 @@ native_input_wrapper!(NativeInputDataTransferList, "DataTransferItemList");
 native_input_wrapper!(NativeInputDataTransferItem, "DataTransferItem");
 native_input_wrapper!(NativeInputFileList, "FileList");
 
-impl AbortBindings {
-    pub(in crate::dom_bindings::abort_signals) fn InputDataTransferNativeObjects(
+impl WindowWrapperStore {
+    pub(in crate::dom_bindings::window_store) fn InputDataTransferNativeObjects(
         &self,
         object: &Rc<dyn ScriptNativeObject>,
         natives: &mut Vec<Rc<dyn ScriptNativeObject>>,

@@ -29,7 +29,7 @@ impl DOMJavaScriptBindings {
     }
 
     fn NativeRange(&self, id: HostObjectId) -> Option<Rc<NativeRange>> {
-        self.native_abort
+        self.native_store
             .NativeFromValue(&HostValue::Object(HostObjectRef { id }))
     }
 
@@ -44,8 +44,8 @@ impl DOMJavaScriptBindings {
             .GetDocumentMut()
             .CreateRange(start, end)?;
         let native: Rc<dyn ScriptNativeObject> = Rc::new(NativeRange(range));
-        let id = self.native_abort.EnsureObject(native);
-        Ok(self.native_abort.NativeValue(id))
+        let id = self.native_store.EnsureObject(native);
+        Ok(self.native_store.NativeValue(id))
     }
 
     fn RangeCall(
@@ -135,7 +135,7 @@ impl DOMJavaScriptBindings {
             .CreateRange(range.start, range.end)?;
         let native: Rc<dyn ScriptNativeObject> = Rc::new(NativeRange(range));
         Ok(HostObjectRef {
-            id: self.native_abort.EnsureObject(native),
+            id: self.native_store.EnsureObject(native),
         })
     }
 

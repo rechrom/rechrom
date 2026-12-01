@@ -14,12 +14,12 @@ use webapi_bindings::idl::IDLOperation;
 use webapi_window::media_query_list::{DispatchMediaQueryList, MediaQueryList, MediaQueryListStore};
 use webapi_window::viewport::WindowViewport;
 
-impl MediaQueryListStore for AbortBindings {
+impl MediaQueryListStore for WindowWrapperStore {
     fn Allocate(&self) -> u64 {
-        AbortBindings::Allocate(self)
+        WindowWrapperStore::Allocate(self)
     }
     fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>) {
-        AbortBindings::StoreAt(self, id, object)
+        WindowWrapperStore::StoreAt(self, id, object)
     }
     fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
         self.objects.borrow().get(&id).cloned()
@@ -31,7 +31,7 @@ impl MediaQueryListStore for AbortBindings {
     }
 }
 
-impl AbortBindings {
+impl WindowWrapperStore {
     /// The bootstrap's capture of EventTarget's initial addEventListener /
     /// removeEventListener.
     pub(in crate::dom_bindings) fn BindEventTargetListenerOperation(

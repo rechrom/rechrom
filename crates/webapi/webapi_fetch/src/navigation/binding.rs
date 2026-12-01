@@ -10,7 +10,7 @@
 //! retained state stays in `interaction`'s owners (NavigationApi,
 //! NavigateEventOwner, NavigationController, the entries, destinations,
 //! transitions and activation); this module converts IDL values and binds
-//! wrappers. The facade dispatches them (`AbortBindings::DispatchGenerated`)
+//! wrappers. The facade dispatches them (`WindowWrapperStore::DispatchGenerated`)
 //! in the Window's navigation script invocation
 //! (Blink's [CallWith=ScriptState]).
 //!

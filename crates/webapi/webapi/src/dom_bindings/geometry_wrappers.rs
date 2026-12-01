@@ -31,7 +31,7 @@ impl ScriptNativeObject for NativeGeometry {
     }
 }
 
-impl geometry::GeometryWrappers for abort_signals::AbortBindings {
+impl geometry::GeometryWrappers for window_store::WindowWrapperStore {
     fn GeometryWrapper(&self, object: GeometryObject) -> HostObjectRef {
         use webapi_fetch::wrapper_store::NativeWrapperStore;
         let native: Rc<dyn ScriptNativeObject> = Rc::new(NativeGeometry(object));
@@ -43,7 +43,7 @@ impl geometry::GeometryWrappers for abort_signals::AbortBindings {
 
 impl DOMJavaScriptBindings {
     fn Geometry(&self, id: HostObjectId) -> Option<Rc<NativeGeometry>> {
-        self.native_abort
+        self.native_store
             .NativeFromValue(&HostValue::Object(HostObjectRef { id }))
     }
 
@@ -72,7 +72,7 @@ impl DOMJavaScriptBindings {
         arguments: &[HostValue],
     ) -> Option<HostResult> {
         let native = self.Geometry(receiver)?;
-        let wrappers = &*self.native_abort;
+        let wrappers = &*self.native_store;
         if let GeometryObject::List(_) = native.0 {
             if operation == IDLOperation::Get {
                 if let Some(index) = member
@@ -125,7 +125,7 @@ impl DOMJavaScriptBindings {
             return None;
         }
         Some(
-            geometry::DispatchGeometry(interface, None, &*self.native_abort, operation, member, arguments)
+            geometry::DispatchGeometry(interface, None, &*self.native_store, operation, member, arguments)
                 .unwrap_or_else(|| Self::type_error("Illegal constructor")),
         )
     }
@@ -143,7 +143,7 @@ impl DOMJavaScriptBindings {
             _ => return None,
         };
         use webapi_dom::geometry::GeometryWrappers;
-        let wrapper = self.native_abort.GeometryWrapper(object);
+        let wrapper = self.native_store.GeometryWrapper(object);
         Some(Self::value(HostValue::Object(wrapper)))
     }
 }

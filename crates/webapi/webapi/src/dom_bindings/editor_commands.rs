@@ -59,7 +59,7 @@ impl DOMJavaScriptBindings {
         let value = arguments.get(1).cloned().unwrap_or_default();
         let handler = self.services.host.document_editor_command.clone();
         let execute = self.services.host.execute_document_editor_command.clone();
-        let trusted_types = self.native_abort.clone();
+        let trusted_types = self.native_store.clone();
         Some(Box::new(move |runtime| {
             if !current {
                 return Self::value(if operation == Op::Value {

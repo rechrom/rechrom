@@ -41,12 +41,12 @@ impl DOMJavaScriptBindings {
             "__internalsSetFormValue" => {
                 let Some(value) = arguments
                     .first()
-                    .and_then(|v| self.native_abort.ElementInternalsValue(v))
+                    .and_then(|v| self.native_store.ElementInternalsValue(v))
                 else {
                     return Self::type_error("Invalid form value");
                 };
                 let state = if let Some(state) = arguments.get(1) {
-                    let Some(state) = self.native_abort.ElementInternalsValue(state) else {
+                    let Some(state) = self.native_store.ElementInternalsValue(state) else {
                         return Self::type_error("Invalid form state");
                     };
                     state

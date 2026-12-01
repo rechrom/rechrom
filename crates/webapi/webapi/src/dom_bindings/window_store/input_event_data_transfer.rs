@@ -59,7 +59,7 @@ impl ScriptNativeObject for NativeInputCapabilities {
     }
 }
 
-impl AbortBindings {
+impl WindowWrapperStore {
     pub(in crate::dom_bindings) fn BindInputView(
         &self,
         view: AbstractViewRef,

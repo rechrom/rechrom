@@ -44,10 +44,10 @@ pub(super) use performance::PerformanceTimelineTaskRunner;
 // area (`webapi_fetch`); the wrapper store below stays in the facade.
 use webapi_fetch::script_value::{host, value};
 pub(super) use webapi_fetch::doors::AbortTaskScheduler;
-pub(super) struct AbortBindings {
+pub(super) struct WindowWrapperStore {
     self_: Weak<Self>,
     document: event_listeners::NativeEventContext,
-    current_document_bindings: RefCell<Weak<AbortBindings>>,
+    current_document_bindings: RefCell<Weak<WindowWrapperStore>>,
     graph: Weak<DOMHostGraph>,
     next_id: Rc<Cell<u64>>,
     classes: Rc<RefCell<HashMap<u64, &'static str>>>,
@@ -112,7 +112,7 @@ pub(super) struct AbortBindings {
     posted_message: std::cell::OnceCell<messaging::PostedMessageTaskRunner>,
     message_ports_pending: RefCell<HashSet<u64>>,
 }
-impl AbortBindings {
+impl WindowWrapperStore {
     pub(super) fn new(
         document: &Rc<RefCell<DOM>>,
         graph: &Rc<DOMHostGraph>,
@@ -379,7 +379,7 @@ impl AbortBindings {
     pub(super) fn RebindForWindowReuse(
         &self,
         document: &Rc<RefCell<DOM>>,
-        current: &Rc<AbortBindings>,
+        current: &Rc<WindowWrapperStore>,
     ) {
         assert!(
             !self.destroyed.get(),
@@ -825,7 +825,7 @@ impl AbortBindings {
         self.registry.get().unwrap().ContextDestroyed();
     }
 }
-impl AbortSignalRegistryObserver for AbortBindings {
+impl AbortSignalRegistryObserver for WindowWrapperStore {
     fn RegistryChanged(&self, registry: Rc<AbortSignalRegistry>) {
         let id = self.EnsureObject(registry.clone());
         self.Publish([C::Root {
@@ -838,24 +838,24 @@ impl AbortSignalRegistryObserver for AbortBindings {
 }
 // The wrapper store lent to the fetch area (`webapi_fetch::wrapper_store`).
 // Each method forwards to the store's own inherent operation.
-impl webapi_fetch::wrapper_store::NativeWrapperStore for AbortBindings {
+impl webapi_fetch::wrapper_store::NativeWrapperStore for WindowWrapperStore {
     fn Allocate(&self) -> u64 {
-        AbortBindings::Allocate(self)
+        WindowWrapperStore::Allocate(self)
     }
     fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>) {
-        AbortBindings::StoreAt(self, id, object)
+        WindowWrapperStore::StoreAt(self, id, object)
     }
     fn EnsureObject(&self, object: Rc<dyn ScriptNativeObject>) -> u64 {
-        AbortBindings::EnsureObject(self, object)
+        WindowWrapperStore::EnsureObject(self, object)
     }
     fn Trace(&self, object: Rc<dyn ScriptNativeObject>) {
-        AbortBindings::Trace(self, object)
+        WindowWrapperStore::Trace(self, object)
     }
     fn PublishChange(&self, change: C) {
         self.Publish([change]);
     }
     fn NativeValue(&self, id: u64) -> HostValue {
-        AbortBindings::NativeValue(self, id)
+        WindowWrapperStore::NativeValue(self, id)
     }
     fn ScriptObject(&self, id: u64) -> Option<Rc<dyn ScriptNativeObject>> {
         self.objects.borrow().get(&id).cloned()
@@ -864,7 +864,7 @@ impl webapi_fetch::wrapper_store::NativeWrapperStore for AbortBindings {
         self.identities.borrow().get(&identity).copied()
     }
 }
-impl webapi_fetch::wrapper_store::NativeEventWrappers for AbortBindings {
+impl webapi_fetch::wrapper_store::NativeEventWrappers for WindowWrapperStore {
     fn BindConstructedEvent(&self, event: &EventRef) -> u64 {
         self.events
             .borrow_mut()
@@ -893,7 +893,7 @@ impl webapi_fetch::wrapper_store::NativeEventWrappers for AbortBindings {
             .EventTarget()
     }
 }
-impl webapi_fetch::wrapper_store::FetchExecutionContext for AbortBindings {
+impl webapi_fetch::wrapper_store::FetchExecutionContext for WindowWrapperStore {
     fn IsContextDestroyed(&self) -> bool {
         self.destroyed.get()
     }
@@ -907,14 +907,14 @@ impl webapi_fetch::wrapper_store::FetchExecutionContext for AbortBindings {
         self.Context(id)
     }
     fn SignalFromValue(&self, value: &HostValue) -> Option<Rc<AbortSignal>> {
-        AbortBindings::SignalFromValue(self, value)
+        WindowWrapperStore::SignalFromValue(self, value)
     }
     fn HasTimeoutScheduler(&self) -> bool {
         self.scheduler.get().is_some()
     }
 }
 struct SignalContext {
-    owner: Weak<AbortBindings>,
+    owner: Weak<WindowWrapperStore>,
     id: u64,
     clock: Rc<dyn EventClock>,
 }
@@ -1009,7 +1009,7 @@ impl AbortSignalContext for SignalContext {
     }
 }
 struct TaskRoots {
-    owner: Weak<AbortBindings>,
+    owner: Weak<WindowWrapperStore>,
     ids: Vec<u64>,
     active: Cell<bool>,
 }
@@ -1040,7 +1040,7 @@ impl CancellableAbortTask for TimeoutToken {
 }
 
 struct AbortInvocation<'a, 'runtime> {
-    owner: &'a AbortBindings,
+    owner: &'a WindowWrapperStore,
     runtime: RefCell<&'runtime mut dyn JavaScriptHostRuntime>,
     native_events: RefCell<Vec<u64>>,
     synthetic: Option<(HostValue, u64)>,

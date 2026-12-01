@@ -3,7 +3,7 @@
 //! constructors, initializers and member reads of the translated Events
 //! live there; this realm answers their `ScriptEventHost` needs from its
 //! Window view, DataTransfer and InputDeviceCapabilities bindings
-//! (`native_abort`), the Page's dispatch-target resolver, the Event wrapper
+//! (`native_store`), the Page's dispatch-target resolver, the Event wrapper
 //! table (`services`) and the host graph.
 use super::*;
 use interaction::dispatch::core::{
@@ -34,7 +34,7 @@ impl ScriptEventHost for DOMJavaScriptBindings {
         self.services.BindInputEvent(event)
     }
     fn ViewFromValue(&self, value: &HostValue) -> Option<AbstractViewRef> {
-        if let Some(view) = self.native_abort.InputViewFromValue(value) {
+        if let Some(view) = self.native_store.InputViewFromValue(value) {
             return Some(view);
         }
         // This realm's global (`Window? view` as the generated bindings pass
@@ -54,10 +54,10 @@ impl ScriptEventHost for DOMJavaScriptBindings {
         None
     }
     fn EventViewValue(&self, event: HostObjectId, view: &AbstractViewRef) -> Option<HostValue> {
-        self.native_abort.InputViewValue(event, view)
+        self.native_store.InputViewValue(event, view)
     }
     fn BindView(&self, view: AbstractViewRef, script: HostValue) -> HostValue {
-        self.native_abort.BindInputView(view, script)
+        self.native_store.BindInputView(view, script)
     }
     fn ProjectWindowView(&self, view: &AbstractViewRef) -> Option<HostValue> {
         self.services
@@ -67,20 +67,20 @@ impl ScriptEventHost for DOMJavaScriptBindings {
             .and_then(|project| project(view))
     }
     fn DataTransferFromValue(&self, value: &HostValue) -> Option<DataTransferRef> {
-        self.native_abort.InputDataTransferFromValue(value)
+        self.native_store.InputDataTransferFromValue(value)
     }
     fn EventDataTransferValue(&self, event: HostObjectId, transfer: DataTransferRef) -> HostValue {
-        self.native_abort.InputDataTransferValue(event, transfer)
+        self.native_store.InputDataTransferValue(event, transfer)
     }
     fn CapabilitiesFromValue(&self, value: &HostValue) -> Option<InputDeviceCapabilitiesRef> {
-        self.native_abort.InputCapabilitiesFromValue(value)
+        self.native_store.InputCapabilitiesFromValue(value)
     }
     fn EventCapabilitiesValue(
         &self,
         event: HostObjectId,
         capabilities: InputDeviceCapabilitiesRef,
     ) -> HostValue {
-        self.native_abort.InputCapabilitiesValue(event, capabilities)
+        self.native_store.InputCapabilitiesValue(event, capabilities)
     }
     fn Document(&self) -> &Rc<RefCell<DOM>> {
         &self.document

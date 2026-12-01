@@ -31,7 +31,7 @@ impl ListenerBindingGraph for DOMHostGraph {
         listener: &EventListenerRef,
         handle: Rc<dyn AbortAlgorithmHandle>,
     ) {
-        self.abort_bindings
+        self.window_store
             .get()
             .expect("native abort binding owner")
             .RegisterAbortAlgorithm(listener, handle);
@@ -47,7 +47,7 @@ impl EventTargetBindingHost for DOMJavaScriptBindings {
     }
     // EventTarget::Create (event_target.cc): a generic EventTargetImpl.
     fn CreateEventTarget(&mut self) -> IDLResult<HostObjectRef> {
-        self.native_abort
+        self.native_store
             .CreateGenericEventTarget()
             .map(|id| HostObjectRef { id })
             .ok_or_else(|| {
@@ -81,7 +81,7 @@ impl EventTargetBindingHost for DOMJavaScriptBindings {
             .signal
             .filter(|signal| !matches!(signal, HostValue::Undefined(_) | HostValue::Null(_)))
         {
-            let Some(signal) = self.native_abort.SignalFromValue(&signal) else {
+            let Some(signal) = self.native_store.SignalFromValue(&signal) else {
                 return Err(IDLException::TypeError(
                     "Failed to execute 'addEventListener' on 'EventTarget': Failed to read the 'signal' property from 'AddEventListenerOptions': Failed to convert value to 'AbortSignal'.".into(),
                 ));
@@ -98,7 +98,7 @@ impl EventTargetBindingHost for DOMJavaScriptBindings {
             self.callback_context.borrow().clone(),
             self.callback_context.clone(),
             {
-                let weak = Rc::downgrade(&self.native_abort);
+                let weak = Rc::downgrade(&self.native_store);
                 let weak: std::rc::Weak<dyn std::any::Any> = weak;
                 weak
             },
@@ -126,7 +126,7 @@ impl EventTargetBindingHost for DOMJavaScriptBindings {
             self.callback_context.borrow().clone(),
             self.callback_context.clone(),
             {
-                let weak = Rc::downgrade(&self.native_abort);
+                let weak = Rc::downgrade(&self.native_store);
                 let weak: std::rc::Weak<dyn std::any::Any> = weak;
                 weak
             },
@@ -145,7 +145,7 @@ impl DOMJavaScriptBindings {
                 CreateListenerTarget(
                     id,
                     &self.document,
-                    (id == 0).then(|| self.window_native_bindings.NativeContext()),
+                    (id == 0).then(|| self.window_store.NativeContext()),
                     Rc::downgrade(&self.host_graph) as std::rc::Weak<dyn ListenerBindingGraph>,
                     &self.event_handler_registry,
                 )

@@ -65,7 +65,7 @@ pub(super) fn RandomBytes(bytes: &mut [u8]) {
     getrandom::fill(bytes).expect("the platform random source");
 }
 
-impl AbortBindings {
+impl WindowWrapperStore {
     /// ExecutionContext::BaseURL: the Window's Document's base URL.
     pub(super) fn BaseURL(&self) -> String {
         self.document

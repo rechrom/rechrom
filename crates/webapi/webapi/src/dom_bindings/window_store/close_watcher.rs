@@ -5,7 +5,7 @@
 use super::*;
 use interaction::default::core::html::closewatcher::close_watcher::NativeCloseWatcher;
 
-impl AbortBindings {
+impl WindowWrapperStore {
     pub(in crate::dom_bindings) fn BindCloseWatcherHost(&self, host: services::CloseWatcherHost) {
         *self.close_watcher_host.borrow_mut() = Some(host);
     }
@@ -38,15 +38,15 @@ impl AbortBindings {
 
 // The wrapper store lent to the HTML area's CloseWatcher bindings. Each
 // method forwards to the store's own inherent operation.
-impl webapi_html::close_watcher::CloseWatcherBindings for AbortBindings {
+impl webapi_html::close_watcher::CloseWatcherBindings for WindowWrapperStore {
     fn IsContextDestroyed(&self) -> bool {
         self.destroyed.get()
     }
     fn SignalFromValue(&self, value: &HostValue) -> Option<Rc<AbortSignal>> {
-        AbortBindings::SignalFromValue(self, value)
+        WindowWrapperStore::SignalFromValue(self, value)
     }
     fn Allocate(&self) -> u64 {
-        AbortBindings::Allocate(self)
+        WindowWrapperStore::Allocate(self)
     }
     fn CreateEventTarget(&self, id: u64) -> Rc<EventTarget> {
         let target =
@@ -56,10 +56,10 @@ impl webapi_html::close_watcher::CloseWatcherBindings for AbortBindings {
             .expect("native CloseWatcher EventTarget")
     }
     fn StoreAt(&self, id: u64, object: Rc<dyn ScriptNativeObject>) {
-        AbortBindings::StoreAt(self, id, object)
+        WindowWrapperStore::StoreAt(self, id, object)
     }
     fn Trace(&self, object: Rc<dyn ScriptNativeObject>) {
-        AbortBindings::Trace(self, object)
+        WindowWrapperStore::Trace(self, object)
     }
     fn PublishChange(&self, change: C) {
         self.Publish([change]);

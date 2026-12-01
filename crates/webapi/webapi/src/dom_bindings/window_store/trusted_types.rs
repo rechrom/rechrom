@@ -2,7 +2,7 @@
 //! the facade keeps Document.execCommand's entry point into it.
 use super::*;
 
-impl AbortBindings {
+impl WindowWrapperStore {
     pub(in crate::dom_bindings) fn CheckExecCommandValue(
         &self,
         input: &HostValue,

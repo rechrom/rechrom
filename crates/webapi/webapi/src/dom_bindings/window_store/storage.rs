@@ -14,7 +14,7 @@ use webapi_window::storage::{DispatchStorage, StorageArea};
 pub(in crate::dom_bindings) const STORAGE_NAMED_MEMBERS: [&str; 3] =
     ["__storageNamedGet", "__storageNamedSet", "__storageNamedQuery"];
 
-impl AbortBindings {
+impl WindowWrapperStore {
     /// The Storage area bound to wrapper `id`.
     pub(in crate::dom_bindings) fn StorageOf(&self, id: u64) -> Option<Rc<StorageArea>> {
         self.NativeObject(id)?.downcast().ok()

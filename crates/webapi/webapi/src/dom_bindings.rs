@@ -33,7 +33,7 @@ mod range_selection;
 mod services;
 mod text_control_selection;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
-mod abort_signals;
+mod window_store;
 mod event_listeners;
 use event_listeners::{Listener, ListenerCallback, ListenerTargets};
 use interaction::core::frame::event_handler_registry::EventHandlerRegistryTargets;
@@ -175,8 +175,8 @@ pub struct DOMJavaScriptBindings {
         Rc<std::cell::OnceCell<Rc<foundation::task_attribution::TaskAttributionTracker>>>,
     host_graph: Rc<DOMHostGraph>,
     next_collection_id: Rc<Cell<HostObjectId>>,
-    native_abort: Rc<abort_signals::AbortBindings>,
-    window_native_bindings: Rc<abort_signals::AbortBindings>,
+    native_store: Rc<window_store::WindowWrapperStore>,
+    window_store: Rc<window_store::WindowWrapperStore>,
     listeners: ListenerTargets,
     event_handler_registry: Rc<EventHandlerRegistryTargets>,
     next_listener_slot: Cell<u64>,
@@ -200,15 +200,15 @@ pub struct DOMHostMemoryDiagnostics {
 }
 impl DOMJavaScriptBindings {
     pub fn SetCloseWatcherHost(&self, host: CloseWatcherHost) {
-        self.native_abort.BindCloseWatcherHost(host);
+        self.native_store.BindCloseWatcherHost(host);
     }
-    pub(crate) fn BindAbortTaskScheduler(&self, scheduler: abort_signals::AbortTaskScheduler) {
-        self.native_abort.BindScheduler(scheduler);
+    pub(crate) fn BindAbortTaskScheduler(&self, scheduler: window_store::AbortTaskScheduler) {
+        self.native_store.BindScheduler(scheduler);
     }
     /// The Window's posted-message task source (MessagePort's accept
     /// tasks).
-    pub(crate) fn BindPostedMessageTaskRunner(&self, runner: abort_signals::PostedMessageTaskRunner) {
-        self.window_native_bindings.BindPostedMessageTaskRunner(runner);
+    pub(crate) fn BindPostedMessageTaskRunner(&self, runner: window_store::PostedMessageTaskRunner) {
+        self.window_store.BindPostedMessageTaskRunner(runner);
     }
     pub fn EventListenerInterest(&self) -> DOMEventListenerInterest {
         DOMEventListenerInterest::new(
@@ -374,7 +374,7 @@ impl DOMJavaScriptBindings {
         let exception_classes = native_record_classes.clone();
         let exception_records = records.clone();
         let exception_graph = Rc::downgrade(&host_graph);
-        let native_abort = abort_signals::AbortBindings::new(
+        let native_store = window_store::WindowWrapperStore::new(
             &document,
             &host_graph,
             next_collection_id.clone(),
@@ -397,10 +397,10 @@ impl DOMJavaScriptBindings {
                 )
             }),
         );
-        assert!(host_graph.abort_bindings.set(native_abort.clone()).is_ok());
+        assert!(host_graph.window_store.set(native_store.clone()).is_ok());
         let mutation_observer_host: Rc<dyn webapi_dom::mutation_observers::ScriptMutationObserverHost> =
             Rc::new(dom_objects::MutationObserverScriptHost {
-                store: native_abort.clone(),
+                store: native_store.clone(),
             });
         native_mutation_observers.BindScriptObserverHost(&mutation_observer_host);
         let form_validation_state = Rc::new(interaction::input_type::DefaultActionState::default());
@@ -455,8 +455,8 @@ impl DOMJavaScriptBindings {
             task_attribution_tracker: Default::default(),
             host_graph,
             next_collection_id,
-            window_native_bindings: native_abort.clone(),
-            native_abort,
+            window_store: native_store.clone(),
+            native_store,
             listeners,
             event_handler_registry: Rc::new(EventHandlerRegistryTargets::default()),
             next_listener_slot: Cell::new(1 << 61),
@@ -575,12 +575,12 @@ impl DOMJavaScriptBindings {
         &self,
         loader: Rc<RefCell<webapi_fetch::xml_http_request::XMLHttpRequestLoader>>,
     ) {
-        self.window_native_bindings.BindXMLHttpRequestLoader(loader);
+        self.window_store.BindXMLHttpRequestLoader(loader);
     }
     /// The Window networking task's hand-off of a native XMLHttpRequest
     /// completion to its request, in the Window's wrapper store.
-    pub fn XMLHttpRequestCompletion(&self) -> abort_signals::XMLHttpRequestCompletion {
-        self.window_native_bindings.XMLHttpRequestCompletion()
+    pub fn XMLHttpRequestCompletion(&self) -> window_store::XMLHttpRequestCompletion {
+        self.window_store.XMLHttpRequestCompletion()
     }
     pub(crate) fn DocumentURLForWindow(&self) -> String {
         self.document
@@ -595,7 +595,7 @@ impl DOMJavaScriptBindings {
             "one namespace for these original bindings"
         );
         self.object_namespace = namespace.Downgrade();
-        self.native_abort.BindNamespace(namespace);
+        self.native_store.BindNamespace(namespace);
         self.native_mutation_observers
             .BindHostObjectNamespace(namespace);
     }
@@ -606,22 +606,22 @@ impl DOMJavaScriptBindings {
     /// (window_or_worker_global_scope_fetch.idl): GlobalFetch::fetch in the
     /// Window's wrapper store, once the bindings borrow is released.
     pub(crate) fn PrepareWindowFetch(&self, arguments: &[HostValue]) -> HostContinuation {
-        let owner = self.window_native_bindings.clone();
+        let owner = self.window_store.clone();
         let arguments = arguments.to_vec();
         Box::new(move |runtime| owner.Fetch(&arguments, runtime))
     }
     /// Page changed a media value: the Window's MediaQueryMatcher
     /// re-evaluates its lists and queues their change events.
     pub fn MediaFeaturesChanged(&self, viewport: webapi_window::viewport::WindowViewport) {
-        self.window_native_bindings.MediaFeaturesChanged(viewport);
+        self.window_store.MediaFeaturesChanged(viewport);
     }
     pub fn HasPendingMediaQueryChanges(&self) -> bool {
-        self.window_native_bindings.HasPendingMediaQueryChanges()
+        self.window_store.HasPendingMediaQueryChanges()
     }
     /// The queued MediaQueryList change events' dispatch, run before the
     /// next animation frame's callbacks without this bindings borrow.
     pub fn MediaQueryChangeDispatch(&self) -> Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)> {
-        let owner = self.window_native_bindings.clone();
+        let owner = self.window_store.clone();
         Box::new(move |runtime| owner.DispatchMediaQueryChanges(runtime))
     }
     /// The generated MediaQueryList members (media / matches getters,
@@ -632,7 +632,7 @@ impl DOMJavaScriptBindings {
         if call.receiver != 0 || call.operation != HostOperation::kCall {
             return None;
         }
-        let store = &self.window_native_bindings;
+        let store = &self.window_store;
         let list = |value: &HostValue| -> Option<HostObjectId> {
             let id = self.LocalHostObject(value)?;
             store.MediaQueryListOf(id).map(|_| id)
@@ -664,7 +664,7 @@ impl DOMJavaScriptBindings {
         if call.receiver != 0 || call.operation != HostOperation::kCall {
             return None;
         }
-        let store = &self.window_native_bindings;
+        let store = &self.window_store;
         let area = |value: &HostValue| -> Option<HostObjectId> {
             let id = self.LocalHostObject(value)?;
             store.StorageOf(id).map(|_| id)
@@ -700,7 +700,7 @@ impl DOMJavaScriptBindings {
         if call.receiver != 0 || call.operation != HostOperation::kCall {
             return None;
         }
-        let store = &self.window_native_bindings;
+        let store = &self.window_store;
         let deadline = |value: &HostValue| -> Option<Rc<IdleDeadline>> {
             let id = self.LocalHostObject(value)?;
             store.NativeObject(id)?.downcast().ok()
@@ -725,7 +725,7 @@ impl DOMJavaScriptBindings {
     }
     /// Whether wrapper `receiver` is an IdleDeadline of the Window's store.
     pub(super) fn IdleDeadlineImplements(&self, receiver: HostObjectId) -> bool {
-        self.window_native_bindings
+        self.window_store
             .NativeObject(receiver)
             .is_some_and(|object| object.is::<webapi_window::scripted_idle_task_controller::IdleDeadline>())
     }
@@ -735,31 +735,31 @@ impl DOMJavaScriptBindings {
         &self,
         deadline: webapi_window::scripted_idle_task_controller::IdleDeadline,
     ) -> HostValue {
-        self.window_native_bindings.WrapNative(Rc::new(deadline))
+        self.window_store.WrapNative(Rc::new(deadline))
     }
     /// The Window's clock and time origin for its Performance
     /// (`webapi_window::performance`, in the Window's wrapper store).
     pub(crate) fn BindPerformance(&self, timing: Rc<webapi_window::performance::WindowPerformanceTiming>) {
-        self.window_native_bindings.BindPerformance(timing);
+        self.window_store.BindPerformance(timing);
     }
     /// The task runner of the Performance observer delivery task
     /// (TaskType::kPerformanceTimeline: the Window's task source).
     pub(crate) fn BindPerformanceTimelineTaskRunner(
         &self,
-        runner: abort_signals::PerformanceTimelineTaskRunner,
+        runner: window_store::PerformanceTimelineTaskRunner,
     ) {
-        self.window_native_bindings.BindPerformanceTimelineTaskRunner(runner);
+        self.window_store.BindPerformanceTimelineTaskRunner(runner);
     }
     /// `window.performance` (DOMWindowPerformance::performance): the
     /// Window store's Performance wrapper, read by the realm global host.
     pub(crate) fn PerformanceWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
-        let owner = Rc::downgrade(&self.window_native_bindings);
+        let owner = Rc::downgrade(&self.window_store);
         Rc::new(move || owner.upgrade()?.PerformanceWrapper())
     }
     /// WindowPerformance's ready Event Timing entries, reported to the
     /// Window store's timeline.
     pub(crate) fn EventTimingReporter(&self) -> Rc<dyn Fn(HostValue)> {
-        let owner = Rc::downgrade(&self.window_native_bindings);
+        let owner = Rc::downgrade(&self.window_store);
         Rc::new(move |record| {
             if let Some(owner) = owner.upgrade() {
                 owner.ReportEventTiming(&record);
@@ -779,7 +779,7 @@ impl DOMJavaScriptBindings {
         if call.receiver != 0 || call.operation != HostOperation::kCall {
             return None;
         }
-        let store = &self.window_native_bindings;
+        let store = &self.window_store;
         use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
         let object = |value: &HostValue| -> Option<(HostObjectId, Rc<dyn ScriptNativeObject>)> {
             let id = self.LocalHostObject(value)?;
@@ -833,7 +833,7 @@ impl DOMJavaScriptBindings {
     /// `navigator.gpu` (NavigatorGPU, webapi_window navigator_gpu.idl): the
     /// Window store's GPU wrapper, read by the realm global host.
     pub(crate) fn GPUWrapperSource(&self) -> Rc<dyn Fn() -> Option<HostValue>> {
-        let owner = Rc::downgrade(&self.window_native_bindings);
+        let owner = Rc::downgrade(&self.window_store);
         Rc::new(move || owner.upgrade()?.GPUWrapper())
     }
     /// The generated GPU operations (webapi_webgpu gpu.idl) on the Window
@@ -850,8 +850,8 @@ impl DOMJavaScriptBindings {
             return None;
         }
         let id = self.LocalHostObject(value)?;
-        self.window_native_bindings.GPUOf(id)?;
-        let owner = self.window_native_bindings.clone();
+        self.window_store.GPUOf(id)?;
+        let owner = self.window_store.clone();
         let member = member.clone();
         let arguments = rest.to_vec();
         Some(Box::new(move |runtime| {
@@ -860,38 +860,38 @@ impl DOMJavaScriptBindings {
     }
     /// Whether wrapper `receiver` is the Window store's GPU.
     pub(super) fn GPUImplements(&self, receiver: HostObjectId) -> bool {
-        self.window_native_bindings.GPUOf(receiver).is_some()
+        self.window_store.GPUOf(receiver).is_some()
     }
     /// Whether wrapper `receiver` of the Window's store implements the
     /// Performance-family `interface`.
     pub(super) fn PerformanceObjectImplements(&self, receiver: HostObjectId, interface: &str) -> bool {
-        self.window_native_bindings
+        self.window_store
             .ScriptNativeObjectOf(receiver)
             .is_some_and(|object| webapi_window::performance::PerformanceImplements(&object, interface))
     }
     /// Whether wrapper `receiver` is one of the Window's Storage areas.
     pub(super) fn StorageImplements(&self, receiver: HostObjectId) -> bool {
-        self.window_native_bindings.StorageOf(receiver).is_some()
+        self.window_store.StorageOf(receiver).is_some()
     }
     /// Whether wrapper `receiver` is one of the Window's MediaQueryLists.
     pub(super) fn MediaQueryListImplements(&self, receiver: HostObjectId) -> bool {
-        self.window_native_bindings.MediaQueryListOf(receiver).is_some()
+        self.window_store.MediaQueryListOf(receiver).is_some()
     }
     /// Reusing an existing Context keeps its installed, original IDL objects;
     /// it does not evaluate bootstrap or consult replaceable author globals.
     pub fn CopyWindowIDLBindingsForReuse(&mut self, previous: &Self) {
-        self.window_native_bindings = previous.window_native_bindings.clone();
+        self.window_store = previous.window_store.clone();
         let window_target = previous.ListenerTarget(0);
         self.listeners.borrow_mut().insert(0, window_target);
         self.current_event = previous.current_event.clone();
-        self.native_abort
+        self.native_store
             .BindCurrentEvent(self.current_event.clone());
         if let Some(callback) = previous.method_wrappers.get("__callEventHandler") {
-            self.native_abort.BindHandlerWrapper(callback);
+            self.native_store.BindHandlerWrapper(callback);
         }
         for name in ["__jsonParse", "__jsonStringify"] {
             if let Some(callback) = previous.method_wrappers.get(name) {
-                self.native_abort.BindScriptJSON(name, callback);
+                self.native_store.BindScriptJSON(name, callback);
             }
         }
         assert!(self.prototypes.is_empty() && self.method_wrappers.is_empty());
@@ -910,7 +910,7 @@ impl DOMJavaScriptBindings {
     // Retain only the source binding's validity, avoiding a host/realm cycle.
     pub fn BindRuntime(&mut self, realm: &JavaScriptRealm) {
         self.runtime_realm = realm.Downgrade();
-        self.native_abort.BindRuntime(realm);
+        self.native_store.BindRuntime(realm);
         self.native_mutation_observers.BindRuntime(realm);
     }
 
@@ -1216,7 +1216,7 @@ impl DOMJavaScriptBindings {
     fn IsEventTargetReceiver(&self, receiver: u64) -> bool {
         receiver == 0
             || self.node(receiver).is_some()
-            || self.native_abort.NativeTarget(receiver).is_some()
+            || self.native_store.NativeTarget(receiver).is_some()
     }
     fn SetEventHandler(&self, receiver: u64, event_type: &str, arguments: &[HostValue]) {
         let target = self.ListenerTarget(receiver);
@@ -1231,7 +1231,7 @@ impl DOMJavaScriptBindings {
                     true,
                     self.callback_context.borrow().clone(),
                     self.callback_context.clone(),
-                    { let weak = Rc::downgrade(&self.native_abort); let weak: std::rc::Weak<dyn std::any::Any> = weak; weak },
+                    { let weak = Rc::downgrade(&self.native_store); let weak: std::rc::Weak<dyn std::any::Any> = weak; weak },
                 ))
                     as interaction::dispatch::core::dom::events::event_listener::EventListenerRef,
             )
@@ -1406,9 +1406,9 @@ impl DOMJavaScriptBindings {
         // other host operation can claim these members, so they bypass the
         // generic operation lookup below.
         // V8Storage's named property callbacks (storage_area.cc:129-175).
-        if abort_signals::STORAGE_NAMED_MEMBERS.contains(&member) {
+        if window_store::STORAGE_NAMED_MEMBERS.contains(&member) {
             return self
-                .window_native_bindings
+                .window_store
                 .StorageNamedProperty(receiver, member, arguments);
         }
         if matches!(
@@ -1593,7 +1593,7 @@ impl DOMJavaScriptBindings {
                 if kind == "message"
                     && matches!(arguments.get(1), Some(HostValue::JavaScriptFunction(_)))
                 {
-                    self.window_native_bindings.StartMessagePortForHandler(receiver);
+                    self.window_store.StartMessagePortForHandler(receiver);
                 }
                 return HostResult::default();
             }
@@ -1724,21 +1724,21 @@ impl DOMJavaScriptBindings {
                     {
                         self.method_wrappers.insert(name.clone(), value.clone());
                         if name == "__callEventHandler" {
-                            self.native_abort.BindHandlerWrapper(value);
+                            self.native_store.BindHandlerWrapper(value);
                         }
                         if name == "__jsonParse" || name == "__jsonStringify" {
-                            self.native_abort.BindScriptJSON(name, value);
-                            if !Rc::ptr_eq(&self.native_abort, &self.window_native_bindings) {
-                                self.window_native_bindings.BindScriptJSON(name, value);
+                            self.native_store.BindScriptJSON(name, value);
+                            if !Rc::ptr_eq(&self.native_store, &self.window_store) {
+                                self.window_store.BindScriptJSON(name, value);
                             }
                         }
                         if name == "__fetchRequest" {
-                            self.window_native_bindings.BindFetchRequestConstructor(value);
+                            self.window_store.BindFetchRequestConstructor(value);
                         }
                         if name == "__eventTargetAddListener"
                             || name == "__eventTargetRemoveListener"
                         {
-                            self.window_native_bindings
+                            self.window_store
                                 .BindEventTargetListenerOperation(name, value);
                         }
                         if name == "__deliverMutationObserver" {
@@ -2049,7 +2049,7 @@ impl DOMJavaScriptBindings {
                 let Some(HostValue::Object(target)) = arguments.first() else {
                     return Self::type_error("Illegal invocation");
                 };
-                if self.native_abort.NativeTarget(target.id).is_none() {
+                if self.native_store.NativeTarget(target.id).is_none() {
                     return Self::type_error("Illegal invocation");
                 }
                 drop(owner);
@@ -2363,13 +2363,13 @@ impl DOMJavaScriptBindings {
 
 impl Drop for DOMJavaScriptBindings {
     fn drop(&mut self) {
-        self.native_abort.ContextDestroyed();
+        self.native_store.ContextDestroyed();
     }
 }
 
 impl JavaScriptHostBindings for DOMJavaScriptBindings {
     fn NativeObject(&self, id: HostObjectId) -> Option<Rc<dyn std::any::Any>> {
-        self.native_abort.NativeObject(id).or_else(|| {
+        self.native_store.NativeObject(id).or_else(|| {
             self.services
                 .events
                 .borrow()
@@ -2428,7 +2428,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
     fn PrepareInvocation(&mut self, call: &HostCall<'_>) -> Option<HostContinuation> {
         if call.symbol == HostSymbol::kNone && call.operation == HostOperation::kGet {
             if let Some(get) = self
-                .native_abort
+                .native_store
                 .PrepareInputIndexedGet(call.receiver, call.member)
             {
                 return Some(get);
@@ -2449,7 +2449,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 call.arguments
             {
                 if interface == "Window" && matches!(member.as_str(), "localStorage" | "sessionStorage") {
-                    let owner = self.window_native_bindings.clone();
+                    let owner = self.window_store.clone();
                     let local = member == "localStorage";
                     let prototype = self.prototypes.get("Storage").cloned();
                     return Some(Box::new(move |runtime| owner.StorageWrapper(local, prototype, runtime)));
@@ -2481,7 +2481,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     return Some(self.PrepareWindowFetch(arguments));
                 }
                 if member == "matchMedia" {
-                    let owner = self.window_native_bindings.clone();
+                    let owner = self.window_store.clone();
                     let arguments = arguments.to_vec();
                     return Some(Box::new(move |_| owner.MatchMedia(&arguments)));
                 }
@@ -2612,7 +2612,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                 .and_then(|target| target.AsAbstractView())
                 .unwrap_or_else(|| self.ListenerTarget(0) as _);
             let convert = self.services.host.convert_window_view.clone();
-            let bindings = self.native_abort.clone();
+            let bindings = self.native_store.clone();
             return Some(Box::new(move |runtime| {
                 let global = runtime.GlobalObject();
                 let owner = if runtime.IsSameObject(&view, &global) {
@@ -2669,7 +2669,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
             } else {
                 call.arguments
             };
-            return self.native_abort.Prepare(id, member, args);
+            return self.native_store.Prepare(id, member, args);
         }
         // The generated DOMException constructor (webapi_dom
         // dom_exception.idl): DOMException::Create's native record, with
@@ -3157,7 +3157,7 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         // prototype descriptors. Collections and other exotic records still
         // require host property interception.
         (self.native_record_classes.borrow().contains_key(&id)
-            && !self.native_abort.IsInputIndexedObject(id)
+            && !self.native_store.IsInputIndexedObject(id)
             && !self.IsGeometryList(id)
             && !self.IsTokenList(id))
             || self.webgl_contexts.WrapperInterfaceName(id).is_some()
