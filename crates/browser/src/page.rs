@@ -3960,13 +3960,23 @@ impl PageState {
 // owner already marked its own dirty state.
 impl PageState {
     fn ApplyInvalidation(&self, invalidation: foundation::LifecycleInvalidation) {
-        // Layout: drop the committed geometry and schedule layout
-        // (LocalFrameView::ScheduleRelayout); style: ScheduleVisualUpdate plus
-        // the resource references the change may affect, as before the
-        // owners returned this value. Both are idempotent with the owner's own
-        // Document::ScheduleLayoutTreeUpdate.
+        // Merging flags never re-borrows the Document: an owner may report
+        // while it still holds it (the parser's stylesheet receiver lends the
+        // Document under its mutable arena borrow). That owner already
+        // scheduled its own lifecycle (Document::ScheduleLayoutTreeUpdate);
+        // otherwise schedule it here (LocalFrameView::ScheduleRelayout,
+        // ScheduleVisualUpdate), as before the owners returned this value.
+        let lifecycle = self
+            .document
+            .Handle()
+            .try_borrow()
+            .ok()
+            .map(|owner| owner.GetDocument().Lifecycle().clone());
         if invalidation.layout {
-            self.InvalidateLayoutOutput();
+            self.layout_revision.set(None);
+            if let Some(lifecycle) = &lifecycle {
+                lifecycle.ScheduleLayout();
+            }
         }
         let mut references = ResourceReferenceDirty::STYLE_ONLY;
         if invalidation.active_style_sheets {
@@ -3976,8 +3986,12 @@ impl PageState {
             references.Insert(ResourceReferenceDirty(ResourceReferenceDirty::IMAGES));
         }
         if invalidation.style {
-            self.InvalidateStylePreservingGeometryWithResources(references);
-        } else if !references.IsEmpty() {
+            if let Some(lifecycle) = &lifecycle {
+                lifecycle.ScheduleVisualUpdate();
+            }
+            self.styles_resolved.set(false);
+        }
+        if invalidation.style || !references.IsEmpty() {
             self.MarkResourceReferencesDirty(references);
         }
         if invalidation.paint_resources {
