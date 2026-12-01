@@ -35,6 +35,7 @@ mod validity_states;
 mod dataset;
 mod fullscreen;
 mod mutation_scope;
+mod area_ports;
 mod window_document;
 pub(crate) use window_document::WindowDocumentHandle;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
@@ -107,12 +108,8 @@ const GLOBAL_NAMES: &[&str] = &[
 
 // HTMLElement::focus / blur door (`webapi_html::doors`).
 pub use webapi_html::doors::FocusChangeHandler;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PointerCaptureOperation {
-    Set,
-    Release,
-    Has,
-}
+// Element's pointer capture request (`webapi_dom::doors`).
+pub use webapi_dom::doors::PointerCaptureOperation;
 pub type PointerCaptureHandler = Rc<
     dyn Fn(
         PointerCaptureOperation,
@@ -1025,7 +1022,7 @@ impl DOMJavaScriptBindings {
         }
         // Attributes of the generated WebIDL interfaces (webidl_codegen).
         if let Some(operation) =
-            DispatchGeneratedMember(document, index, receiver, IDLOperation::Get, member, &[])
+            DispatchGeneratedMember(self, document, index, receiver, IDLOperation::Get, member, &[])
         {
             drop(owner);
             return self.RunGenerated(receiver, operation);
@@ -1148,6 +1145,7 @@ impl DOMJavaScriptBindings {
                 let document = owner.GetDocument();
                 document.FindNodeById(receiver).and_then(|index| {
                     DispatchGeneratedMember(
+                        &*self,
                         document,
                         index,
                         receiver,
@@ -1658,7 +1656,7 @@ impl DOMJavaScriptBindings {
         };
         // Operations of the generated WebIDL interfaces (webidl_codegen).
         if let Some(operation) =
-            DispatchGeneratedMember(document, index, receiver, IDLOperation::Call, member, arguments)
+            DispatchGeneratedMember(self, document, index, receiver, IDLOperation::Call, member, arguments)
         {
             drop(owner);
             return self.RunGenerated(receiver, operation);
@@ -1695,89 +1693,6 @@ impl DOMJavaScriptBindings {
         }
         let node = document.Node(index);
         match member {
-            // Source: element.cc:10091-10131
-            "setPointerCapture" | "releasePointerCapture" | "hasPointerCapture" => {
-                if node.Type() != DOMNodeType::kElement {
-                    return Self::type_error("pointer capture requires an element receiver");
-                }
-                let Some(HostValue::Number(pointer_id)) = arguments.first() else {
-                    return Self::type_error("pointer capture requires a pointer id");
-                };
-                let Some(handler) = self.pointer_capture.clone() else {
-                    return if member == "hasPointerCapture" {
-                        Self::value(HostValue::Boolean(false))
-                    } else {
-                        HostResult::default()
-                    };
-                };
-                let operation = match member {
-                    "setPointerCapture" => PointerCaptureOperation::Set,
-                    "releasePointerCapture" => PointerCaptureOperation::Release,
-                    _ => PointerCaptureOperation::Has,
-                };
-                let pointer_id = *pointer_id as i32;
-                drop(owner);
-                match handler(operation, pointer_id, receiver) {
-                    Ok(value) => Self::value(HostValue::Boolean(value)),
-                    Err(error) => {
-                        let (name, message) = match error {
-                            interaction::PointerCaptureError::NoActivePointer => (
-                                "NotFoundError",
-                                "No active pointer with the given id is found.",
-                            ),
-                            interaction::PointerCaptureError::InvalidState => {
-                                ("InvalidStateError", "InvalidStateError")
-                            }
-                        };
-                        Self::value(HostValue::Record(vec![
-                            ("exceptionName".into(), HostValue::String(name.into())),
-                            ("message".into(), HostValue::String(message.into())),
-                        ]))
-                    }
-                }
-            }
-            // HTMLCanvasElement.getContext, a host member of the generated
-            // interface (width / height are generated natives).
-            "getContext" if node.IsHTMLElement("canvas") => {
-                // html_canvas_element.cc GetCanvasRenderingContext: the
-                // canvas area converts the arguments; the WebGL context
-                // factory (modules/webgl) is the webgl area's.
-                let request =
-                    match webapi_canvas::html_canvas_element::ParseGetContext(arguments) {
-                        Ok(request) => request,
-                        Err(result) => return result,
-                    };
-                return self.webgl_contexts.GetContext(
-                    receiver,
-                    || document.CanvasElementState(index),
-                    request.context_id,
-                    request.context_type,
-                    request.attributes,
-                );
-            }
-            "getTotalLength"
-                if node.Type() == DOMNodeType::kElement
-                    && node.Namespace() == DOMNamespace::kSVG
-                    && node.Name() == "path" =>
-            {
-                let Some(data) = node
-                    .FindAttribute("d")
-                    .map(|attribute| attribute.value.as_str())
-                else {
-                    return Self::value(HostValue::Number(0.0));
-                };
-                let Some(parsed) = dom::svg_path_parser::ParseSVGPathDefault(data) else {
-                    return Self::value(HostValue::Number(0.0));
-                };
-                // Blink SVGGeometryElement::getTotalLength
-                // (core/svg/svg_geometry_element.cc) -> Path::length()
-                // (platform/geometry/path.cc): the platform path value
-                // service lives in the paint_skia value root.
-                let Some(length) = paint_skia::path::PathLength(&parsed.commands) else {
-                    return Self::type_error("invalid SVG path geometry");
-                };
-                Self::value(HostValue::Number(f64::from(length)))
-            }
             // The CSS area's hand-written CSSStyleSheet members (Blink
             // core/css); document.styleSheets, adoptedStyleSheets and
             // document.fonts are generated host members (`css_wrappers`).
@@ -1821,14 +1736,6 @@ impl DOMJavaScriptBindings {
                     self.services.host.emit_style_sheet.as_mut(),
                 )
             }
-            "hasFocus" => Self::value(HostValue::Boolean(
-                self.services
-                    .host
-                    .read_document_focus
-                    .as_ref()
-                    .and_then(|read| read(document.RootHandle().Identity()))
-                    .is_some_and(|focus| focus.has_focus),
-            )),
             // cpp: webapi/dom_bindings.cc:899-921
             "getStyle" | "setStyle" | "hasStyle" => {
                 let Some(HostValue::String(property)) = arguments.first() else {
@@ -3026,7 +2933,7 @@ pub(crate) fn NodeImplements(interface: &str, document: &dom::Document, index: u
 /// `DOMJavaScriptBindings::RunGenerated` once the document borrow is
 /// released.
 pub(crate) enum GeneratedOperation {
-    Dom(webapi_dom::operations::DOMOperation),
+    Dom(webapi_dom::bindings::NodeOperation),
     Html(webapi_html::bindings::HTMLOperation),
     Canvas(webapi_canvas::bindings::CanvasOperation),
 }
@@ -3036,6 +2943,7 @@ pub(crate) enum GeneratedOperation {
 /// a member once, on its declaring interface's prototype), with that
 /// interface's area. `None` leaves the member to the hand-written dispatch.
 fn DispatchGeneratedMember(
+    bindings: &DOMJavaScriptBindings,
     document: &dom::Document,
     index: usize,
     receiver: HostObjectId,
@@ -3061,7 +2969,7 @@ fn DispatchGeneratedMember(
     let selected = selected?.name;
     match table.Area(selected)? {
         IDLArea::Dom => webapi_dom::bindings::Dispatch(
-            selected, document, index, receiver, operation, member, arguments,
+            selected, document, index, receiver, operation, member, arguments, bindings,
         )
         .map(GeneratedOperation::Dom),
         IDLArea::Html => webapi_html::bindings::Dispatch(
@@ -3069,7 +2977,7 @@ fn DispatchGeneratedMember(
         )
         .map(GeneratedOperation::Html),
         IDLArea::Canvas => webapi_canvas::bindings::Dispatch(
-            selected, document, index, receiver, operation, member, arguments,
+            selected, document, index, receiver, operation, member, arguments, bindings,
         )
         .map(GeneratedOperation::Canvas),
         IDLArea::Css | IDLArea::Events | IDLArea::Fetch | IDLArea::WebGL => None,
@@ -3083,9 +2991,14 @@ impl DOMJavaScriptBindings {
     fn RunGenerated(&self, receiver: HostObjectId, operation: GeneratedOperation) -> HostResult {
         use webapi_html::bindings::HTMLOperation;
         match operation {
-            GeneratedOperation::Dom(operation) => {
+            GeneratedOperation::Dom(webapi_dom::bindings::NodeOperation::Operation(operation)) => {
                 webapi_dom::operations::Run(&self.emit_mutation, operation)
             }
+            GeneratedOperation::Dom(webapi_dom::bindings::NodeOperation::PointerCapture {
+                operation,
+                pointer_id,
+                element,
+            }) => self.RunPointerCapture(operation, pointer_id, element),
             GeneratedOperation::Html(HTMLOperation::Done(result)) => result,
             GeneratedOperation::Canvas(webapi_canvas::bindings::CanvasOperation::Done(result)) => {
                 result

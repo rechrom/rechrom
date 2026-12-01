@@ -8,8 +8,9 @@
 // `native` members are implemented by this area (`<Name>Impl` in
 // `bindings`); `host` members are installed by the generated bootstrap but
 // still answered by the facade's dispatch (collections, selector queries,
-// pointer capture, focus, the Range wrapper). Members in neither list keep
-// their hand-written bootstrap script or are not exposed yet.
+// the Range wrapper). Native members that reach outside the area do so
+// through `node_binding::NodeBindingHost` or a deferred `DOMOperation`.
+// Members in neither list keep their hand-written bootstrap script or are not exposed yet.
 use webidl_codegen::Binding;
 
 const PARENT_NODE_HOST: &[&str] = &["children", "querySelector", "querySelectorAll"];
@@ -37,11 +38,13 @@ fn main() {
                 "firstElementChild", "lastElementChild", "childElementCount", "remove",
                 "previousElementSibling", "nextElementSibling", "prepend", "append",
                 "replaceChildren", "before", "after", "replaceWith",
+                // Pointer capture: the request is run by the facade through
+                // the Page's door (`doors::PointerCaptureOperation`).
+                "setPointerCapture", "releasePointerCapture", "hasPointerCapture",
             ],
             host: &[
                 "children", "querySelector", "querySelectorAll", "closest", "matches",
-                "getElementsByTagName", "getElementsByClassName", "setPointerCapture",
-                "releasePointerCapture", "hasPointerCapture", "scrollTop", "scrollLeft",
+                "getElementsByTagName", "getElementsByClassName", "scrollTop", "scrollLeft",
                 "scrollWidth", "scrollHeight", "clientTop", "clientLeft", "clientWidth",
                 "clientHeight", "getClientRects", "getBoundingClientRect", "classList",
                 // Element.scroll / scrollTo / scrollBy (Promise<ScrollResult>):
@@ -129,10 +132,12 @@ fn main() {
                 "createTextNode", "createComment", "importNode", "getElementById",
                 "firstElementChild", "lastElementChild", "childElementCount", "prepend",
                 "append", "replaceChildren",
+                // The FocusController state through `NodeBindingHost`.
+                "hasFocus",
             ],
             host: &[
                 "children", "querySelector", "querySelectorAll", "getElementsByTagName",
-                "getElementsByClassName", "hasFocus", "currentScript", "createRange",
+                "getElementsByClassName", "currentScript", "createRange",
                 "activeElement", "fullscreenElement", "fullscreenEnabled", "fullscreen",
                 "images", "embeds", "plugins", "links", "forms", "scripts", "anchors",
                 "getElementsByName", "write", "writeln", "queryCommandEnabled",
@@ -179,12 +184,13 @@ fn main() {
             native: &[],
             host: &[],
         },
-        // getTotalLength: the facade's path length over the paint_skia
-        // value root, which an area may not name.
+        // getTotalLength: Path::length through `NodeBindingHost` (the
+        // facade's port over the paint_skia value root, which an area may
+        // not name).
         Binding {
             interface: "SVGGeometryElement",
-            native: &[],
-            host: &["getTotalLength"],
+            native: &["getTotalLength"],
+            host: &[],
         },
         Binding {
             interface: "SVGPathElement",

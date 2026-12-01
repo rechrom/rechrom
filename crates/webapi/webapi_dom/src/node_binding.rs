@@ -20,11 +20,41 @@ use webapi_bindings::idl::{DOMString, FromHostResult, IDLException, IDLResult};
 use crate::idl::*;
 use crate::node::IsCharacterData;
 
+/// The services a generated node member reaches outside this area: ports
+/// the facade implements over the Page's doors and over value roots an
+/// area may not name (crates/webapi/README.md, store traits).
+pub trait NodeBindingHost {
+    /// Document::hasFocus (core/dom/document.cc): the Page's
+    /// FocusController state for this document's frame.
+    fn DocumentHasFocus(&self, document: &Document) -> bool;
+    /// Path::length (platform/geometry/path.cc) of parsed SVG path data,
+    /// over the platform path value service; `None` for invalid geometry.
+    fn PathLength(&self, path: &dom::svg_path_parser::ParsedSVGPath) -> Option<f32>;
+}
+
+/// The host of a binding the facade's services do not reach (a generated
+/// constructor): no focus, no path geometry.
+pub struct NoNodeBindingHost;
+
+impl NodeBindingHost for NoNodeBindingHost {
+    fn DocumentHasFocus(&self, _: &Document) -> bool {
+        false
+    }
+    fn PathLength(&self, _: &dom::svg_path_parser::ParsedSVGPath) -> Option<f32> {
+        None
+    }
+}
+
 /// A node receiver of the generated interfaces.
 pub struct NodeBinding<'a> {
     pub(crate) document: &'a Document,
     pub(crate) index: usize,
     pub(crate) receiver: u64,
+    pub(crate) host: &'a dyn NodeBindingHost,
+    /// Element::setPointerCapture / releasePointerCapture /
+    /// hasPointerCapture's request, which the facade runs through the
+    /// Page's pointer capture door once the document borrow is released.
+    pub(crate) pointer_capture: Option<(crate::doors::PointerCaptureOperation, i32)>,
     /// The mutation a setter or method asked for.
     pub(crate) mutation: Option<DOMMutation>,
     /// The mutation's DOM-engine exception becomes a thrown exception
@@ -55,11 +85,18 @@ fn HierarchyRequest(message: &str) -> IDLException {
 }
 
 impl<'a> NodeBinding<'a> {
-    pub fn new(document: &'a Document, index: usize, receiver: u64) -> Self {
+    pub fn new(
+        document: &'a Document,
+        index: usize,
+        receiver: u64,
+        host: &'a dyn NodeBindingHost,
+    ) -> Self {
         Self {
             document,
             index,
             receiver,
+            host,
+            pointer_capture: None,
             mutation: None,
             catch_dom_exception: false,
         }
@@ -783,6 +820,22 @@ macro_rules! child_node_insertion {
 impl ElementImpl for NodeBinding<'_> {
     parent_node_insertion!();
     child_node_insertion!();
+    // Element::setPointerCapture / releasePointerCapture /
+    // hasPointerCapture (core/dom/element.cc:10091-10131) ask the frame's
+    // PointerEventManager; the facade runs the request through the Page's
+    // door once the document borrow is released and answers the call.
+    fn setPointerCapture(&mut self, pointerId: i32) -> IDLResult<()> {
+        self.pointer_capture = Some((crate::doors::PointerCaptureOperation::Set, pointerId));
+        Ok(())
+    }
+    fn releasePointerCapture(&mut self, pointerId: i32) -> IDLResult<()> {
+        self.pointer_capture = Some((crate::doors::PointerCaptureOperation::Release, pointerId));
+        Ok(())
+    }
+    fn hasPointerCapture(&mut self, pointerId: i32) -> IDLResult<bool> {
+        self.pointer_capture = Some((crate::doors::PointerCaptureOperation::Has, pointerId));
+        Ok(false)
+    }
     fn namespaceURI(&self) -> IDLResult<Option<DOMString>> {
         Ok(match self.Node().Namespace() {
             DOMNamespace::kHTML => Some(Text(HTML_NAMESPACE)),
@@ -1216,6 +1269,11 @@ impl NodeBinding<'_> {
 
 impl DocumentImpl for NodeBinding<'_> {
     parent_node_insertion!();
+    // Document::hasFocus (core/dom/document.cc): the frame's
+    // FocusController state, read through the facade's port.
+    fn hasFocus(&mut self) -> IDLResult<bool> {
+        Ok(self.host.DocumentHasFocus(self.document))
+    }
     fn readyState(&self) -> IDLResult<DocumentReadyState> {
         Ok(match self.document.ReadyState().Name() {
             "loading" => DocumentReadyState::Loading,
@@ -1340,4 +1398,27 @@ impl DocumentImpl for NodeBinding<'_> {
 #[allow(dead_code)]
 fn NamespacesUsed() -> [&'static str; 2] {
     [XML_NAMESPACE, XMLNS_NAMESPACE]
+}
+
+// SVGGeometryElement::getTotalLength (core/svg/svg_geometry_element.cc) ->
+// Path::length (platform/geometry/path.cc), over the facade's path value
+// port. Only the path element's geometry is answered (its `d` data parsed
+// by the DOM engine); the other geometry elements have no script-side path
+// yet and keep the former "not installed" TypeError.
+impl SVGGeometryElementImpl for NodeBinding<'_> {
+    fn getTotalLength(&mut self) -> IDLResult<f32> {
+        let node = self.Node();
+        if node.Name() != "path" {
+            return Err(IDLException::TypeError("host method is not installed".into()));
+        }
+        let Some(data) = node.FindAttribute("d").map(|attribute| attribute.value.as_str()) else {
+            return Ok(0.0);
+        };
+        let Some(parsed) = dom::svg_path_parser::ParseSVGPathDefault(data) else {
+            return Ok(0.0);
+        };
+        self.host
+            .PathLength(&parsed)
+            .ok_or_else(|| IDLException::TypeError("invalid SVG path geometry".into()))
+    }
 }

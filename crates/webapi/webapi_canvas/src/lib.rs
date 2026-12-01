@@ -7,16 +7,14 @@
 //! script binding yet: getContext('2d') returns null, as before. When those
 //! interfaces gain bindings they belong here.
 //!
-//! Wave B1 (prepared, not yet routed by the facade): `idl/` holds Chromium's
-//! html_canvas_element, html_canvas_element_module and a
-//! canvas_context_creation_attributes_module subset (each header names its
-//! adaptations); build.rs generates HTMLCanvasElement (`idl`), and
-//! `bindings` implements width / height natively and leaves getContext to
-//! the facade (a `host` member).
+//! `idl/` holds Chromium's html_canvas_element, html_canvas_element_module
+//! and a canvas_context_creation_attributes_module subset (each header names
+//! its adaptations); build.rs generates HTMLCanvasElement (`idl`), and
+//! `bindings` implements width / height and getContext natively.
 //!
-//! The facade (`webapi::dom_bindings::DOMJavaScriptBindings`) keeps the
-//! host-call dispatch and wires getContext's WebGL branch to
-//! `webapi_webgl`, as Blink's HTMLCanvasElement reaches the context factory
+//! getContext's WebGL branch reaches `webapi_webgl`'s context table through
+//! the `bindings::CanvasRenderingContextFactories` port the facade
+//! implements, as Blink's HTMLCanvasElement reaches the context factory
 //! modules/webgl registers.
 //!
 //! Dependencies: `webapi_bindings`, `javascript`, `dom` and the `canvas`

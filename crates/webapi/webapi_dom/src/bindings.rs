@@ -12,6 +12,7 @@ use javascript::javascript_runtime::{HostResult, HostValue};
 use webapi_bindings::idl::IDLOperation;
 
 use crate::node_binding::NodeBinding;
+pub use crate::node_binding::NodeBindingHost;
 use crate::operations::DOMOperation;
 use crate::range_binding::RangeBinding;
 
@@ -67,13 +68,35 @@ const SVG_GRAPHICS: &[&str] = &[
     "a", "foreignObject", "g", "image", "svg", "switch", "text", "textPath", "tspan", "use",
 ];
 
-fn Finish(binding: NodeBinding<'_>, result: Option<HostResult>) -> Option<DOMOperation> {
+/// A generated node member's answer, finished by the facade once its
+/// document borrow is released.
+pub enum NodeOperation {
+    /// The member's result or its one mutation (`operations::Run`).
+    Operation(DOMOperation),
+    /// Element::setPointerCapture / releasePointerCapture /
+    /// hasPointerCapture (element.cc:10091-10131): the facade asks the
+    /// Page's pointer capture door and answers the call.
+    PointerCapture {
+        operation: crate::doors::PointerCaptureOperation,
+        pointer_id: i32,
+        element: u64,
+    },
+}
+
+fn Finish(binding: NodeBinding<'_>, result: Option<HostResult>) -> Option<NodeOperation> {
     let result = result?;
     // NotImplemented: the member stays with the facade's own dispatch.
     if !result.handled {
         return None;
     }
-    Some(match binding.mutation {
+    if let Some((operation, pointer_id)) = binding.pointer_capture {
+        return Some(NodeOperation::PointerCapture {
+            operation,
+            pointer_id,
+            element: binding.receiver,
+        });
+    }
+    Some(NodeOperation::Operation(match binding.mutation {
         // A member that raised after recording its mutation applies nothing.
         Some(mutation) if result.exception.is_none() && !IsException(&result.value) => {
             DOMOperation::Mutate {
@@ -84,7 +107,7 @@ fn Finish(binding: NodeBinding<'_>, result: Option<HostResult>) -> Option<DOMOpe
             }
         }
         _ => DOMOperation::Done(result),
-    })
+    }))
 }
 
 /// A DOMException record (`webapi_bindings::dom_exception`).
@@ -94,7 +117,8 @@ fn IsException(value: &HostValue) -> bool {
 
 /// Dispatch `member` of the generated interface `interface` on node `index`
 /// (wrapper id `receiver`), which implements it. `None` when the interface
-/// binds no such member natively.
+/// binds no such member natively. `host` is the facade's port for the
+/// members that reach outside this area.
 pub fn Dispatch(
     interface: &str,
     document: &Document,
@@ -103,9 +127,10 @@ pub fn Dispatch(
     operation: IDLOperation,
     member: &str,
     arguments: &[HostValue],
-) -> Option<DOMOperation> {
+    host: &dyn NodeBindingHost,
+) -> Option<NodeOperation> {
     use crate::idl::*;
-    let mut binding = NodeBinding::new(document, index, receiver);
+    let mut binding = NodeBinding::new(document, index, receiver, host);
     let result = match interface {
         "Node" => DispatchNode(&mut binding, operation, member, arguments),
         "Element" => DispatchElement(&mut binding, operation, member, arguments),
@@ -119,6 +144,9 @@ pub fn Dispatch(
         "DocumentFragment" => DispatchDocumentFragment(&mut binding, operation, member, arguments),
         "Document" => DispatchDocument(&mut binding, operation, member, arguments),
         "ShadowRoot" => DispatchShadowRoot(&mut binding, operation, member, arguments),
+        "SVGGeometryElement" => {
+            DispatchSVGGeometryElement(&mut binding, operation, member, arguments)
+        }
         _ => None,
     };
     Finish(binding, result)
@@ -136,7 +164,15 @@ pub fn Construct(interface: &str, document: &Document, arguments: &[HostValue]) 
         IDLOperation::Construct,
         "constructor",
         arguments,
+        &crate::node_binding::NoNodeBindingHost,
     )
+    .map(|operation| match operation {
+        NodeOperation::Operation(operation) => operation,
+        // No constructor captures a pointer.
+        NodeOperation::PointerCapture { .. } => {
+            DOMOperation::Done(webapi_bindings::host_result::type_error("Illegal constructor"))
+        }
+    })
 }
 
 /// Dispatch `member` of the generated Range interfaces on the live range.

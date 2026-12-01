@@ -5,22 +5,23 @@
 // $OUT_DIR/webidl.rs and the bootstrap installation of HTMLCanvasElement
 // into $OUT_DIR/webidl.js.
 //
-// `native` members are implemented by `bindings::CanvasElementBinding`
-// (width / height reflection, html_canvas_element.cc). `getContext` is a
-// `host` member: the generated bootstrap converts its arguments (contextId,
-// then the [PermissiveDictionaryConversion] CanvasContextCreationAttributes
-// subset, which crosses as its `desynchronized` slot) and the facade answers
-// it, because its WebGL branch is the webgl area's context factory (Blink's
-// HTMLCanvasElement reaches the factories modules register; areas never call
-// areas). The [RuntimeEnabled] CanvasDrawElement / CanvasHDR members stay
-// unbound, as Blink installs no member of a disabled feature.
+// `native` members are implemented by `bindings::CanvasElementBinding`:
+// width / height reflection (html_canvas_element.cc) and getContext, whose
+// arguments the generated bootstrap converts (contextId, then the
+// [PermissiveDictionaryConversion] CanvasContextCreationAttributes subset,
+// which crosses as its `desynchronized` slot). getContext's WebGL branch is
+// the webgl area's context factory, which the binding reaches through the
+// `CanvasRenderingContextFactories` port the facade implements (Blink's
+// HTMLCanvasElement reaches the factories modules register; areas never
+// call areas). The [RuntimeEnabled] CanvasDrawElement / CanvasHDR members
+// stay unbound, as Blink installs no member of a disabled feature.
 // The [HTMLConstructor] constructor is generated (constructHTMLElement).
 use webidl_codegen::Binding;
 
 fn main() {
     webidl_codegen::GenerateBindings(&[Binding {
         interface: "HTMLCanvasElement",
-        native: &["width", "height"],
-        host: &["getContext"],
+        native: &["width", "height", "getContext"],
+        host: &[],
     }]);
 }

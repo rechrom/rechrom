@@ -11,21 +11,21 @@
 //! `DOMMutation`, which `Dispatch` returns as [`CanvasOperation::Mutate`]
 //! for the facade to emit once that borrow is released.
 //!
-//! getContext() is a `host` member (build.rs): the generated bootstrap
-//! converts its arguments and the facade answers it with
-//! `html_canvas_element::ParseGetContext` and the webgl area's context
-//! table, so `Dispatch` returns `None` for it.
+//! getContext() (html_canvas_element.cc GetCanvasRenderingContext): the
+//! binding converts the request with `html_canvas_element::ParseGetContext`
+//! and hands it to the facade's [`CanvasRenderingContextFactories`] port,
+//! which creates the webgl area's contexts.
 
 use dom::dom_mutation::DOMMutation;
 use dom::Document;
 use javascript::javascript_runtime::{HostResult, HostValue};
-use webapi_bindings::idl::{IDLOperation, IDLResult};
+use webapi_bindings::idl::{DOMString, FromHostResult, IDLOperation, IDLResult, IntoIDLValue};
 
 use crate::html_canvas_element::{
-    CanvasDimensionValue, CanvasSetDimensionMutation, CanvasStoredDimension,
-    DEFAULT_CANVAS_HEIGHT, DEFAULT_CANVAS_WIDTH,
+    CanvasDimensionValue, CanvasSetDimensionMutation, CanvasStoredDimension, GetContextRequest,
+    ParseGetContext, DEFAULT_CANVAS_HEIGHT, DEFAULT_CANVAS_WIDTH,
 };
-use crate::idl::HTMLCanvasElementImpl;
+use crate::idl::{CanvasContextCreationAttributesModule, HTMLCanvasElementImpl};
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
@@ -42,11 +42,29 @@ pub enum CanvasOperation {
     },
 }
 
+/// The rendering context factories HTMLCanvasElement reaches
+/// (html_canvas_element.cc GetCanvasRenderingContext ->
+/// GetRenderingContextFactory: the factories modules register). The facade
+/// implements it over the webgl area's context table, which this area may
+/// not name.
+pub trait CanvasRenderingContextFactories {
+    /// The context of `request`'s type for canvas `canvas` (node `index` of
+    /// `document`): the existing one, a new one, or null.
+    fn GetContext(
+        &self,
+        canvas: u64,
+        document: &Document,
+        index: usize,
+        request: GetContextRequest<'_>,
+    ) -> HostResult;
+}
+
 /// The native side of the generated HTMLCanvasElement for one receiver.
 pub struct CanvasElementBinding<'a> {
     document: &'a Document,
     index: usize,
     receiver: u64,
+    factories: &'a dyn CanvasRenderingContextFactories,
     /// The setter's content-attribute mutation, recorded only on success.
     pending: Option<DOMMutation>,
 }
@@ -54,11 +72,17 @@ pub struct CanvasElementBinding<'a> {
 impl<'a> CanvasElementBinding<'a> {
     /// `index` is the receiver's node (wrapper id `receiver`); `Implements`
     /// has checked its interface.
-    pub fn new(document: &'a Document, index: usize, receiver: u64) -> Self {
+    pub fn new(
+        document: &'a Document,
+        index: usize,
+        receiver: u64,
+        factories: &'a dyn CanvasRenderingContextFactories,
+    ) -> Self {
         Self {
             document,
             index,
             receiver,
+            factories,
             pending: None,
         }
     }
@@ -102,6 +126,28 @@ impl HTMLCanvasElementImpl for CanvasElementBinding<'_> {
     fn setHeight(&mut self, value: u32) -> IDLResult<()> {
         self.SetDimension("height", DEFAULT_CANVAS_HEIGHT, value)
     }
+
+    // HTMLCanvasElement::GetCanvasRenderingContext (html_canvas_element.cc):
+    // the context type of `contextId`, then the registered factory's
+    // context (`ParseGetContext` answers null for the types without a
+    // script binding).
+    fn getContext(
+        &mut self,
+        contextId: DOMString,
+        attributes: CanvasContextCreationAttributesModule,
+    ) -> IDLResult<HostValue> {
+        let arguments = [
+            IntoIDLValue::IntoIDLValue(contextId),
+            HostValue::Boolean(attributes.desynchronized),
+        ];
+        let result = match ParseGetContext(&arguments) {
+            Ok(request) => {
+                self.factories.GetContext(self.receiver, self.document, self.index, request)
+            }
+            Err(result) => result,
+        };
+        FromHostResult(result)
+    }
 }
 
 /// Whether node `index` implements the generated interface `interface`.
@@ -111,7 +157,8 @@ pub fn Implements(interface: &str, document: &Document, index: usize) -> bool {
 
 /// Dispatch `member` of the generated interface `interface` on node `index`
 /// (wrapper id `receiver`), which implements it. `None` when the interface
-/// binds no such member natively (getContext: the facade's host path).
+/// binds no such member natively. `factories` is the facade's context
+/// factory port.
 pub fn Dispatch(
     interface: &str,
     document: &Document,
@@ -120,11 +167,12 @@ pub fn Dispatch(
     operation: IDLOperation,
     member: &str,
     arguments: &[HostValue],
+    factories: &dyn CanvasRenderingContextFactories,
 ) -> Option<CanvasOperation> {
     if interface != "HTMLCanvasElement" {
         return None;
     }
-    let mut binding = CanvasElementBinding::new(document, index, receiver);
+    let mut binding = CanvasElementBinding::new(document, index, receiver, factories);
     let result = crate::idl::DispatchHTMLCanvasElement(&mut binding, operation, member, arguments)?;
     Some(match binding.pending.take() {
         Some(mutation) => CanvasOperation::Mutate { mutation, result },

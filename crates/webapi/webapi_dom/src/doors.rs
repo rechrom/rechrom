@@ -56,3 +56,14 @@ pub trait ObserverTargets {
         node: HostObjectId,
     ) -> Option<std::rc::Rc<dyn resize_observer::ResizeObserverTarget>>;
 }
+
+/// Element::setPointerCapture / releasePointerCapture / hasPointerCapture
+/// (core/dom/element.cc:10091-10131): the request the generated Element
+/// members hand to the Page's pointer capture door (PointerEventManager,
+/// reached through the frame's EventHandler).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PointerCaptureOperation {
+    Set,
+    Release,
+    Has,
+}
