@@ -34,6 +34,7 @@ pub mod dom_url;
 pub mod encoding;
 pub mod form_data;
 pub mod form_data_event;
+pub mod generated_calls;
 pub mod global_fetch;
 pub mod headers;
 pub mod messaging;

@@ -20,6 +20,7 @@ pub mod animation_sample;
 pub mod bindings;
 pub mod computed_style;
 pub mod css_namespace;
+pub mod css_wrappers;
 pub mod css_style_declaration;
 pub mod doors;
 pub mod font_face_set;

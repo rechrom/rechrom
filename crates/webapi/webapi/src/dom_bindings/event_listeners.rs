@@ -70,28 +70,7 @@ impl EventTargetBindingHost for DOMJavaScriptBindings {
         callback: JavaScriptFunction,
         options: ListenerOptions,
     ) -> IDLResult<()> {
-        use interaction::dispatch::core::dom::events::add_event_listener_options_resolved::AddEventListenerOptionsResolved;
-        let mut resolved = AddEventListenerOptionsResolved::new();
-        resolved.setCapture(options.capture);
-        if let Some(once) = options.once {
-            resolved.setOnce(once);
-        }
-        if let Some(passive) = options.passive {
-            resolved.setPassive(passive);
-        }
-        // AddEventListenerOptions.signal (add_event_listener_options.idl):
-        // an AbortSignal, possibly lent from another host namespace.
-        if let Some(signal) = options
-            .signal
-            .filter(|signal| !matches!(signal, HostValue::Undefined(_) | HostValue::Null(_)))
-        {
-            let Some(signal) = self.native_store.SignalFromValue(&signal) else {
-                return Err(IDLException::TypeError(
-                    "Failed to execute 'addEventListener' on 'EventTarget': Failed to read the 'signal' property from 'AddEventListenerOptions': Failed to convert value to 'AbortSignal'.".into(),
-                ));
-            };
-            resolved.setSignal(signal);
-        }
+        let resolved = webapi_events::event_listeners::ResolveListenerOptions(options, &|signal| self.native_store.SignalFromValue(signal))?;
         let target = self.ListenerTarget(receiver);
         let slot = self.NewListenerSlot();
         let listener = Rc::new(Listener::new(

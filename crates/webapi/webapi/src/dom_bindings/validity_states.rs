@@ -1,49 +1,21 @@
-//! ValidityState wrappers (`webapi_html::validity_state`) in the Window's
-//! native wrapper store: a control's [SameObject] `validity` and the
-//! routing of the generated ValidityState members to the control's
-//! constraint validation.
+//! Handoffs to the HTML area's ValidityState wrappers
+//! (`webapi_html::internals_bindings`); a flag read runs as the control's
+//! generated HTML operation.
 use super::*;
-use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
-use webapi_html::validity_state::NativeValidityState;
 
 impl DOMJavaScriptBindings {
-    fn ValidityState(&self, id: HostObjectId) -> Option<Rc<NativeValidityState>> {
-        self.native_store
-            .NativeFromValue(&HostValue::Object(HostObjectRef { id }))
-    }
-
-    /// Whether wrapper `receiver` is a ValidityState.
     pub(super) fn IsValidityState(&self, receiver: HostObjectId) -> bool {
-        self.ValidityState(receiver).is_some()
+        self.InternalsArea().IsValidityState(receiver)
     }
 
-    /// ListedElement::validity / ElementInternals::validity of `control`:
-    /// its one ValidityState wrapper.
     pub(super) fn ValidityStateFor(&self, control: HostObjectId) -> HostResult {
-        if !webapi_html::form_validation::IsValidityControl(&self.document, control) {
-            return Self::type_error("Illegal invocation");
-        }
-        let native: Rc<dyn ScriptNativeObject> = self.validity_states.For(control);
-        let id = self.native_store.EnsureObject(native);
-        Self::value(HostValue::Object(HostObjectRef { id }))
+        self.InternalsArea().ValidityStateFor(control)
     }
 
-    /// A member of the generated ValidityState on wrapper `receiver`: the
-    /// flag read on its control. `None` when `receiver` is not a
-    /// ValidityState.
-    pub(super) fn DispatchValidityState(
-        &self,
-        receiver: HostObjectId,
-        operation: IDLOperation,
-        member: &str,
-        arguments: &[HostValue],
-    ) -> Option<HostResult> {
-        let state = self.ValidityState(receiver)?;
-        let Some(operation) = webapi_html::validity_state::DispatchValidityState(
-            &state, operation, member, arguments,
-        ) else {
-            return Some(Self::unhandled());
-        };
-        Some(self.RunGenerated(state.control, GeneratedOperation::Html(operation)))
+    pub(super) fn DispatchValidityState(&self, receiver: HostObjectId, operation: IDLOperation, member: &str, arguments: &[HostValue]) -> Option<HostResult> {
+        Some(match self.InternalsArea().ValidityStateOperation(receiver, operation, member, arguments)? {
+            Ok((control, operation)) => self.RunGenerated(control, GeneratedOperation::Html(operation)),
+            Err(unhandled) => unhandled,
+        })
     }
 }

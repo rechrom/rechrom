@@ -8,19 +8,8 @@ use super::*;
 impl DOMJavaScriptBindings {
     /// DataTransfer.setDragImage (`webapi_events::data_transfer::SetDragImage`)
     /// over the Page's zoom, image-resource and event-target doors.
-    pub(super) fn SetInputDataTransferDragImage(
-        &mut self,
-        receiver: HostObjectId,
-        arguments: &[HostValue],
-    ) -> HostResult {
-        let Some(transfer) = self
-            .native_store
-            .InputDataTransferFromValue(&HostValue::Object(HostObjectRef { id: receiver }))
-        else {
-            return Self::type_error("Illegal DataTransfer invocation");
-        };
-        let host = &self.services.host;
-        let graph = &self.host_graph;
+    pub(super) fn SetInputDataTransferDragImage(&mut self, receiver: HostObjectId, arguments: &[HostValue]) -> HostResult {
+        let (host, graph) = (&self.services.host, &self.host_graph);
         let services = webapi_events::data_transfer::DragImageServices {
             document: &self.document,
             read_layout_zoom: host.read_layout_zoom.as_deref(),
@@ -28,7 +17,7 @@ impl DOMJavaScriptBindings {
             resolve_event_target: host.resolve_event_target.as_deref(),
             publish: &|change| graph.Publish([change]),
         };
-        webapi_events::data_transfer::SetDragImage(&services, &transfer, receiver, arguments)
+        webapi_events::data_transfer::SetDragImageOn(&*self.native_store, &services, receiver, arguments)
     }
 }
 

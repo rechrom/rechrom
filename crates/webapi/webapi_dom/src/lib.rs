@@ -11,7 +11,8 @@
 //! (`node_binding`, `range_binding`) implement the generated `<Name>Impl` traits and
 //! `bindings` routes the facade's host calls to them.
 //!
-//! Dependencies: `webapi_bindings`, `javascript`, `dom` and value roots
+//! Dependencies: `webapi_bindings`, `javascript`, `dom`, `interaction`
+//! (ScriptNativeObject, FrameSelection, editor values) and value roots
 //! only; never `webapi` or another `webapi_*` area (crates/webapi/README.md,
 //! `tools/crate_ladder`).
 #![allow(non_snake_case)]
@@ -47,3 +48,13 @@ pub mod shadow_root_binding;
 pub mod static_range;
 pub mod traversal;
 pub mod wrappers;
+
+// Group 11a: the Window store's ScriptNativeObject adapters and the routing
+// of this area's wrappers (platform objects, Range, DOMTokenList,
+// DOMStringMap, geometry and Element scrolling, execCommand), moved out of
+// the facade.
+pub mod editor_commands;
+pub mod fullscreen;
+pub mod geometry_wrappers;
+pub mod platform_objects;
+pub mod script_wrappers;

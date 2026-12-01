@@ -17,6 +17,37 @@ use crate::range_binding::RangeBinding;
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
 
+/// The brand check of node `index` for an interface the generated registry
+/// does not hold (the original host protocol's interface names).
+pub fn LegacyNodeImplements(document: &Document, index: usize, interface: &str) -> bool {
+    let node = document.Node(index);
+    match interface {
+        "Node" => true,
+        "Element" => node.Type() == DOMNodeType::kElement,
+        "HTMLElement" => node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kHTML,
+        "SVGElement" => node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kSVG,
+        "MathMLElement" => node.Type() == DOMNodeType::kElement && node.Namespace() == DOMNamespace::kMathML,
+        "Document" => node.Type() == DOMNodeType::kDocument,
+        "DocumentFragment" => node.Type() == DOMNodeType::kDocumentFragment,
+        "ShadowRoot" => document.ShadowHost(index).is_some(),
+        "CharacterData" => crate::node::IsCharacterData(node.Type()),
+        "ProcessingInstruction" => node.Type() == DOMNodeType::kProcessingInstruction,
+        "HTMLInputElement" => node.IsHTMLElement("input"),
+        "HTMLFormElement" => node.IsHTMLElement("form"),
+        "HTMLTextAreaElement" => node.IsHTMLElement("textarea"),
+        "HTMLSelectElement" => node.IsHTMLElement("select"),
+        "HTMLOptionElement" => node.IsHTMLElement("option"),
+        "HTMLImageElement" => node.IsHTMLElement("img"),
+        "HTMLTemplateElement" => node.IsHTMLElement("template"),
+        "HTMLDivElement" => node.IsHTMLElement("div"),
+        "HTMLLIElement" => node.IsHTMLElement("li"),
+        "HTMLPreElement" => {
+            matches!(node.Name(), "pre" | "listing" | "xmp") && node.IsHTMLElement(node.Name())
+        }
+        _ => false,
+    }
+}
+
 /// The interfaces whose receivers are live ranges, not nodes.
 pub fn IsRangeInterface(interface: &str) -> bool {
     matches!(interface, "Range" | "NodeRange" | "AbstractRange")

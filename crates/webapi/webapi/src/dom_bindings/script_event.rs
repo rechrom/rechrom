@@ -129,54 +129,15 @@ impl EventBindingHost for DOMJavaScriptBindings {
 }
 
 impl DOMJavaScriptBindings {
-
-    /// One member of the generated events-area interfaces on wrapper
-    /// `receiver`: the most derived registered interface declaring `member`
-    /// that the receiver implements (Blink installs a member once, on its
-    /// declaring interface) answers it. `None` when no events-area
-    /// interface binds it for this receiver, or its native implementation
-    /// declined; the hand-written Event members then answer.
-    pub(super) fn DispatchEventsMember(
-        &mut self,
-        receiver: HostObjectId,
-        operation: IDLOperation,
-        member: &str,
-        arguments: &[HostValue],
-    ) -> Option<HostResult> {
-        let table = GeneratedBindings();
-        let registry = &table.registry;
-        let mut selected: Option<&IDLInterfaceEntry> = None;
-        for &entry in registry.Declaring(member) {
-            if table.Area(entry.name) != Some(IDLArea::Events)
-                || !webapi_events::bindings::Implements(entry.name, &*self, receiver)
-            {
-                continue;
-            }
-            if selected.map_or(true, |current| registry.Inherits(entry.name, current.name)) {
-                selected = Some(entry);
-            }
-        }
-        let interface = selected?.name;
-        webapi_events::bindings::Dispatch(interface, self, receiver, operation, member, arguments)
-            .filter(|result| result.handled)
+    /// A member of the generated events-area interfaces
+    /// (`webapi_events::bindings::DispatchMostDerived`).
+    pub(super) fn DispatchEventsMember(&mut self, receiver: HostObjectId, operation: IDLOperation, member: &str, arguments: &[HostValue]) -> Option<HostResult> {
+        webapi_events::bindings::DispatchMostDerived(GeneratedInterfaces(), self, receiver, operation, member, arguments)
     }
 
-    /// The local wrapper id of an interface-typed argument: a wrapper of
-    /// this realm's host namespace, as it crossed or still lent with its
-    /// native owner.
+    /// The local wrapper id of an interface-typed argument
+    /// (`webapi_bindings::native_reference::LocalHostObject`).
     pub(super) fn LocalHostObject(&self, value: &HostValue) -> Option<HostObjectId> {
-        match value {
-            HostValue::Object(object) => Some(object.id),
-            HostValue::Retained(_, inner) => {
-                let namespace = webapi_bindings::native_reference::RetainedNamespace(value)?;
-                let local = self.HostObjectNamespace()?.Downgrade();
-                if namespace.Is(&local) {
-                    self.LocalHostObject(inner)
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        }
+        webapi_bindings::native_reference::LocalHostObject(value, &|| Some(self.HostObjectNamespace()?.Downgrade()))
     }
 }
