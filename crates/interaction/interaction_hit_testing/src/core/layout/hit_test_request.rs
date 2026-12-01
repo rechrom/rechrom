@@ -29,7 +29,7 @@ pub trait HitTestStopNode<L: ?Sized> {
     /// Identity of the canonical resident LayoutObject, matching the source
     /// stop-node pointer comparison independently of its painting layer.
     fn Identity(&self) -> usize;
-    fn NodeForHitTest(&self) -> Option<super::hit_test_result::NodeRef>;
+    fn NodeForHitTest(&self) -> Option<super::hit_test_result::HitTestNode>;
     fn PaintingLayer(&self) -> Option<&L>;
 }
 

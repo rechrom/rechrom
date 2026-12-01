@@ -21,7 +21,7 @@ use crate::{
             hit_test_location::HitTestLocation,
             hit_test_phase::HitTestPhase,
             hit_test_request::HitTestStopNode,
-            hit_test_result::{HitTestBoxFragment, HitTestResult, NodeRef},
+            hit_test_result::{HitTestBoxFragment, HitTestResult, HitTestNode},
         },
         paint::box_fragment_painter::*,
     },
@@ -76,12 +76,12 @@ pub trait ResidentHitTestServices<L: ?Sized> {
     fn ShouldPaintReplacedNormalFlowInline(&self, cursor: PaintFragmentCursor<'_>) -> bool;
     fn VisualOverflowRectIncludingFilters(&self, cursor: PaintFragmentCursor<'_>) -> PhysicalRect;
 
-    fn ResolveNode(&self, id: u64) -> Option<NodeRef>;
+    fn ResolveNode(&self, id: u64) -> Option<HitTestNode>;
     fn ResolveNativeNode(
         &self,
         node: &::layout::input::Node,
-    ) -> Option<NodeRef>;
-    fn DocumentElement(&self) -> Option<NodeRef>;
+    ) -> Option<HitTestNode>;
+    fn DocumentElement(&self) -> Option<HitTestNode>;
     fn ObjectBoundingBox(&self, cursor: PaintFragmentCursor<'_>) -> gfx::RectF;
     fn ContouredBorder(
         &self,
@@ -232,7 +232,7 @@ impl<'a, L: ?Sized> ResidentFragment<'a, L> {
     fn Node(
         &self,
         node: *mut ::layout::input::Node,
-    ) -> Option<NodeRef> {
+    ) -> Option<HitTestNode> {
         let node = unsafe { node.as_ref() }?;
         self.services.ResolveNativeNode(node)
     }
@@ -352,14 +352,14 @@ impl<L: ?Sized> PhysicalFragment<L> for ResidentFragment<'_, L> {
     fn ResultFragment(&self) -> &dyn HitTestBoxFragment {
         self
     }
-    fn NodeForHitTest(&self) -> Option<NodeRef> {
+    fn NodeForHitTest(&self) -> Option<HitTestNode> {
         let node = self.Physical().map_or_else(
             || self.Object().NodeForHitTest(),
             |fragment| fragment.NodeForHitTest(),
         );
         self.Node(node)
     }
-    fn GetNode(&self) -> Option<NodeRef> {
+    fn GetNode(&self) -> Option<HitTestNode> {
         let node = self
             .Physical()
             .map_or_else(|| self.Object().GetNode(), NativePhysicalFragment::GetNode);
@@ -470,7 +470,7 @@ impl<L: ?Sized> FragmentItem<L> for ResidentFragment<'_, L> {
     fn Style(&self) -> &dyn HitTestStyle {
         self
     }
-    fn NodeForHitTest(&self) -> Option<NodeRef> {
+    fn NodeForHitTest(&self) -> Option<HitTestNode> {
         self.Node(self.Item().NodeForHitTest())
     }
     fn LayoutObject(&self) -> &dyn CulledInlineLayout {
@@ -542,7 +542,7 @@ impl<L: ?Sized> FragmentGeometryQueries<L> for ResidentFragment<'_, L> {
     fn IsLayoutView(&self) -> bool {
         self.Object().IsLayoutView()
     }
-    fn DocumentElement(&self) -> Option<NodeRef> {
+    fn DocumentElement(&self) -> Option<HitTestNode> {
         self.services.DocumentElement()
     }
     fn ObjectBoundingBox(&self) -> gfx::RectF {
@@ -1099,7 +1099,7 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             }
         }
     }
-    fn LayoutAncestorNodes(&self) -> Box<dyn Iterator<Item = Option<NodeRef>> + '_> {
+    fn LayoutAncestorNodes(&self) -> Box<dyn Iterator<Item = Option<HitTestNode>> + '_> {
         Box::new(
             std::iter::successors(Some(self.Object()), |object| unsafe {
                 object.Parent().as_ref()
@@ -1110,8 +1110,8 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             }),
         )
     }
-    fn EnclosingLinkEventParentOrSelf(&self, node: &NodeRef) -> Option<NodeRef> {
-        crate::core::dom::node_hit_test::EnclosingLinkEventParentOrSelf(node)
+    fn EnclosingLinkEventParentOrSelf(&self, node: &HitTestNode) -> Option<dom::Element> {
+        crate::core::dom::node_hit_test::EnclosingLinkEventParentOrSelf(&node.document, node.node)
     }
     fn VisualOverflowRect(&self) -> PhysicalRect {
         self.services

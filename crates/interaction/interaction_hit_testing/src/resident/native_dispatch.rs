@@ -13,7 +13,7 @@ use crate::{
             hit_test_location::HitTestLocation,
             hit_test_phase::HitTestPhase,
             hit_test_request::HitTestStopNode,
-            hit_test_result::{HitTestResult, HitTestResultRequest, NodeRef},
+            hit_test_result::{HitTestResult, HitTestResultRequest, HitTestNode},
             layout_embedded_content_hit_test::{ChildFrameView, EmbeddedContentHitTestSource},
             layout_inline::{
                 self, InlineHitTestItem, InlineHitTestParentCursor, InlineHitTestRegion,
@@ -66,12 +66,12 @@ pub struct ResidentNativeHitTestSource<'a> {
     fragment: Option<ResidentFragment<'a, ()>>,
     inline_parent: Option<&'a ResidentInlineParent>,
     text_control: Option<ResidentTextControlNodes>,
-    embedded_owner: Option<NodeRef>,
+    embedded_owner: Option<HitTestNode>,
 }
 struct ResidentTextControlNodes {
-    control: NodeRef,
-    editor: NodeRef,
-    container: Option<NodeRef>,
+    control: HitTestNode,
+    editor: HitTestNode,
+    container: Option<HitTestNode>,
 }
 impl<'a> ResidentNativeHitTestSource<'a> {
     pub fn new(
@@ -293,7 +293,7 @@ impl<'r> LayoutInlineHitTestSource<'r, ()> for ResidentNativeHitTestSource<'_> {
     fn NewRegion(&self) -> Box<dyn InlineHitTestRegion> {
         self.services.NewInlineHitTestRegion()
     }
-    fn GetNode(&self) -> Option<NodeRef> {
+    fn GetNode(&self) -> Option<HitTestNode> {
         self.source
             .NodeId()
             .and_then(|id| self.services.ResolveNode(id))
@@ -421,7 +421,7 @@ impl<'r> EmbeddedContentHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
     fn PhysicalContentBoxRect(&self) -> PhysicalRect {
         self.source.PhysicalContentBoxRect()
     }
-    fn OwnerNode(&self) -> Option<NodeRef> {
+    fn OwnerNode(&self) -> Option<HitTestNode> {
         self.embedded_owner.clone()
     }
 }
@@ -437,7 +437,7 @@ impl<'r> TextControlHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
         // MayIntersect and first physical fragment, never virtual redispatch.
         native_hit_test::BlockNodeAtPoint(self, result, location, offset, phase)
     }
-    fn ControlNode(&self) -> Option<NodeRef> {
+    fn ControlNode(&self) -> Option<HitTestNode> {
         Some(
             self.text_control
                 .as_ref()
@@ -446,22 +446,22 @@ impl<'r> TextControlHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
                 .clone(),
         )
     }
-    fn InnerEditorNode(&self) -> NodeRef {
+    fn InnerEditorNode(&self) -> HitTestNode {
         self.text_control
             .as_ref()
             .expect("text control source")
             .editor
             .clone()
     }
-    fn ContainerNode(&self) -> Option<NodeRef> {
+    fn ContainerNode(&self) -> Option<HitTestNode> {
         self.text_control
             .as_ref()
             .expect("text control source")
             .container
             .clone()
     }
-    fn IsDescendantOfInnerEditor(&self, node: &NodeRef) -> bool {
-        node.NativeNodeOwner()
+    fn IsDescendantOfInnerEditor(&self, node: &HitTestNode) -> bool {
+        node.layout_object.as_ref()
             .and_then(|owner| unsafe { owner.Get().as_ref() })
             .is_some_and(|node| self.source.HitNodeIsDescendantOfInnerEditor(node))
     }
@@ -546,7 +546,7 @@ impl<'r> ReplacedHitTestSource<'r> for ResidentNativeHitTestSource<'_> {
         self.services
             .ContouredBorder(self.PaintCursor(), rect, inner, false)
     }
-    fn NodeForHitTest(&self) -> Option<NodeRef> {
+    fn NodeForHitTest(&self) -> Option<HitTestNode> {
         self.source
             .NodeForHitTestId()
             .and_then(|id| self.services.ResolveNode(id))

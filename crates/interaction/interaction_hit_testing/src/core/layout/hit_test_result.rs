@@ -29,14 +29,15 @@ use super::hit_test_request::{HitTestRequest, ListBasedHitTestBehavior};
 use crate::ui::gfx::geometry::quad_f::QuadFHitTestExt;
 
 // Source: hit_test_result.h:47-59,230-244
-// Member<Node>, Member<Scrollbar> and the KURL / Image / PositionWithAffinity
-// values are the concrete DOM-side handles of core/dom/node.rs; they retain
-// the live owners and copy no tree, layout object or media state.
+// Member<Node> / Member<Element> are the one dom::Node / dom::Element
+// handle. What Blink reaches from the node (node->GetDocument() and its
+// frame, node->GetLayoutObject()) is kept beside it: the Document as
+// `NodeContext`, the LayoutObject as `LayoutObjectOwner` (core/dom/node.rs).
 pub use crate::core::dom::node::{
-    DocumentRef, ElementRef, FrameRef, HTMLMapElement, HTMLMediaElement, Image, ImageContentRef,
-    ImageRef, ImageResourceContent, LayoutObjectRef, LocalFrame, MediaSrcObject, Node, NodeRef,
-    PositionWithAffinity, PositionWithAffinityValue, PseudoElementRef, Scrollbar, ScrollbarRef,
-    ShadowRoot, Url, KURL,
+    FrameRef, HTMLMapElement, HTMLMediaElement, Image, ImageContentRef, ImageRef,
+    ImageResourceContent, InteractionDocument, LayoutObjectOwner, LayoutObjectRef, LocalFrame,
+    MediaSrcObject, NodeContext, PositionWithAffinity, PositionWithAffinityValue,
+    PseudoElementRef, Scrollbar, ScrollbarRef, ShadowRoot, Url, KURL,
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HitTestPositionAnchor {
@@ -104,13 +105,33 @@ pub enum CaretPositionQuery {
     FirstInOrBefore,
 }
 
-// Source: hit_test_result.cc:699-700; layout_object.h:2237
-// A synchronous geometry query returns only the owning Layout object's source
-// UpdateHitTestResult output. It does not expose a mutable LayoutObject.
-pub struct HitTestNodeAndPosition {
-    pub node: NodeRef,
-    pub point: PhysicalOffset,
+/// What the hit traversal hands HitTestResult for one hit (layout_object.cc:
+/// 4590-4600, LayoutObject::UpdateHitTestResult): the LayoutObject's
+/// NodeForHitTest(), the LayoutObject itself (`this`) and the node's
+/// Document (Node::GetDocument). The result stores the three in separate
+/// fields and exposes only the node.
+#[derive(Clone)]
+pub struct HitTestNode {
+    pub node: dom::Node,
+    pub layout_object: Option<LayoutObjectOwner>,
+    pub document: Rc<NodeContext>,
 }
+impl HitTestNode {
+    /// `node` of `document`, with the LayoutObject Layout attached to it
+    /// (found from `near`'s native ancestors, else Layout's index).
+    pub fn ForNode(
+        document: &Rc<NodeContext>,
+        node: dom::Node,
+        near: Option<&LayoutObjectOwner>,
+    ) -> Self {
+        Self {
+            node,
+            layout_object: document.LayoutObjectFor(node, near),
+            document: document.clone(),
+        }
+    }
+}
+
 pub trait HitTestBoxFragment {
     fn OffsetFromOwnerLayoutBox(&self) -> PhysicalOffset;
 }
@@ -120,42 +141,50 @@ pub trait HitTestRegion {
 
 // Source: hit_test_result.h:65,257; hit_test_result.cc:570,666-684
 // The source linked hash set's insertion order and identity uniqueness are
-// preserved with a vector of shared owners plus an identity hash index.
+// preserved with a vector plus an identity index. Each entry keeps the
+// LayoutObject and Document its node was hit through.
 #[derive(Clone, Default)]
 pub struct NodeSet {
-    nodes: Vec<NodeRef>,
+    entries: Vec<HitTestNode>,
     identities: HashSet<u128>,
 }
 impl NodeSet {
-    fn insert(&mut self, node: NodeRef) {
-        let identity = node.DOMIdentity();
-        if self.identities.insert(identity) {
-            self.nodes.push(node);
+    fn insert(&mut self, node: HitTestNode) {
+        if self.identities.insert(node.node.Identity()) {
+            self.entries.push(node);
         }
     }
-    pub fn iter(&self) -> impl Iterator<Item = &NodeRef> {
-        self.nodes.iter()
+    pub fn iter(&self) -> impl Iterator<Item = &dom::Node> {
+        self.entries.iter().map(|entry| &entry.node)
+    }
+    /// The hit a node of the set was reached through.
+    pub fn Hit(&self, node: dom::Node) -> Option<&HitTestNode> {
+        self.entries.iter().find(|entry| entry.node == node)
     }
     pub fn len(&self) -> usize {
-        self.nodes.len()
+        self.entries.len()
     }
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.entries.is_empty()
     }
 }
 
-pub type HitTestResultRequest<'a, L> = HitTestRequest<'a, L, Node>;
+pub type HitTestResultRequest<'a, L> = HitTestRequest<'a, L, dom::Node>;
 
 // Source: hit_test_result.h:61-65,227-257
 pub struct HitTestResult<'a, L: ?Sized> {
     hit_test_request_: HitTestResultRequest<'a, L>,
     cacheable_: bool,
-    inner_node_: Option<NodeRef>,
-    inner_element_: Option<NodeRef>,
-    inner_possibly_pseudo_node_: Option<NodeRef>,
+    /// inner_node_->GetDocument() with its frame.
+    document_: Option<Rc<NodeContext>>,
+    inner_node_: Option<dom::Node>,
+    inner_element_: Option<dom::Element>,
+    inner_possibly_pseudo_node_: Option<dom::Node>,
+    /// The LayoutObject inner_possibly_pseudo_node_ was hit through.
+    inner_layout_object_: Option<LayoutObjectOwner>,
     point_in_inner_node_frame_: PhysicalOffset,
     local_point_: PhysicalOffset,
-    inner_url_element_: Option<NodeRef>,
+    inner_url_element_: Option<dom::Element>,
     scrollbar_: Option<ScrollbarRef>,
     is_over_embedded_content_view_: bool,
     is_over_resizer_: bool,
@@ -164,12 +193,16 @@ pub struct HitTestResult<'a, L: ?Sized> {
 }
 
 // Source: hit_test_result.cc:70-93
-fn HasImageSourceURL(node: &Node) -> bool {
-    let kind = node.Element().map(|element| element.Kind());
+fn HasImageSourceURL(
+    document: &NodeContext,
+    node: dom::Node,
+    layout: Option<LayoutObjectRef<'_>>,
+) -> bool {
+    let kind = document.Element(node).map(|element| document.Kind(element));
     if matches!(kind, Some(ElementKind::Image | ElementKind::InputImage)) {
         return true;
     }
-    let Some(layout) = node.Layout() else {
+    let Some(layout) = layout else {
         return false;
     };
     if layout.IsImage() && matches!(kind, Some(ElementKind::Embed | ElementKind::Object)) {
@@ -186,15 +219,17 @@ impl<L: ?Sized> Default for HitTestResult<'_, L> {
     fn default() -> Self {
         Self {
             hit_test_request_: HitTestRequest::new(
-                HitTestRequest::<L, Node>::kReadOnly
-                    | HitTestRequest::<L, Node>::kActive,
+                HitTestRequest::<L, dom::Node>::kReadOnly
+                    | HitTestRequest::<L, dom::Node>::kActive,
                 None,
                 None,
             ),
             cacheable_: true,
+            document_: None,
             inner_node_: None,
             inner_element_: None,
             inner_possibly_pseudo_node_: None,
+            inner_layout_object_: None,
             point_in_inner_node_frame_: PhysicalOffset::default(),
             local_point_: PhysicalOffset::default(),
             inner_url_element_: None,
@@ -204,13 +239,6 @@ impl<L: ?Sized> Default for HitTestResult<'_, L> {
             is_over_scroll_corner_: false,
             list_based_test_result_: RefCell::new(None),
         }
-    }
-}
-fn SameNodeOwner(a: &Option<NodeRef>, b: &Option<NodeRef>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => a.DOMIdentity() == b.DOMIdentity(),
-        (None, None) => true,
-        _ => false,
     }
 }
 
@@ -230,12 +258,14 @@ impl<L: ?Sized> Clone for HitTestResult<'_, L> {
         Self {
             hit_test_request_: self.hit_test_request_.clone(),
             cacheable_: self.cacheable_,
-            inner_node_: self.inner_node_.clone(),
-            inner_element_: self.inner_element_.clone(),
-            inner_possibly_pseudo_node_: self.inner_possibly_pseudo_node_.clone(),
+            document_: self.document_.clone(),
+            inner_node_: self.inner_node_,
+            inner_element_: self.inner_element_,
+            inner_possibly_pseudo_node_: self.inner_possibly_pseudo_node_,
+            inner_layout_object_: self.inner_layout_object_.clone(),
             point_in_inner_node_frame_: self.point_in_inner_node_frame_,
             local_point_: self.local_point_,
-            inner_url_element_: self.inner_url_element_.clone(),
+            inner_url_element_: self.inner_url_element_,
             scrollbar_: self.scrollbar_.clone(),
             is_over_embedded_content_view_: self.is_over_embedded_content_view_,
             is_over_resizer_: self.is_over_resizer_,
@@ -266,22 +296,19 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     pub fn EqualForCacheability(&self, other: &Self) -> bool {
         self.hit_test_request_
             .EqualForCacheability(&other.hit_test_request_)
-            && SameNodeOwner(&self.inner_node_, &other.inner_node_)
-            && SameNodeOwner(&self.inner_element_, &other.inner_element_)
-            && SameNodeOwner(
-                &self.inner_possibly_pseudo_node_,
-                &other.inner_possibly_pseudo_node_,
-            )
+            && self.inner_node_ == other.inner_node_
+            && self.inner_element_ == other.inner_element_
+            && self.inner_possibly_pseudo_node_ == other.inner_possibly_pseudo_node_
             && self.point_in_inner_node_frame_ == other.point_in_inner_node_frame_
             && self.local_point_ == other.local_point_
-            && SameNodeOwner(&self.inner_url_element_, &other.inner_url_element_)
+            && self.inner_url_element_ == other.inner_url_element_
             && SameOwner(&self.scrollbar_, &other.scrollbar_)
             && self.is_over_embedded_content_view_ == other.is_over_embedded_content_view_
     }
     // Source: hit_test_result.cc:150-153
     pub fn CacheValues(&mut self, other: &HitTestResult<'_, L>) {
         self.hit_test_request_ = HitTestRequest::new(
-            other.hit_test_request_.GetType() & !HitTestRequest::<L, Node>::kAvoidCache,
+            other.hit_test_request_.GetType() & !HitTestRequest::<L, dom::Node>::kAvoidCache,
             None,
             None,
         );
@@ -309,12 +336,14 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     }
     // Source: hit_test_result.cc:155-174
     pub fn PopulateFromCachedResult(&mut self, other: &HitTestResult<'_, L>) {
-        self.inner_node_ = other.inner_node_.clone();
-        self.inner_element_ = other.inner_element_.clone();
-        self.inner_possibly_pseudo_node_ = other.inner_possibly_pseudo_node_.clone();
+        self.document_ = other.document_.clone();
+        self.inner_node_ = other.inner_node_;
+        self.inner_element_ = other.inner_element_;
+        self.inner_possibly_pseudo_node_ = other.inner_possibly_pseudo_node_;
+        self.inner_layout_object_ = other.inner_layout_object_.clone();
         self.point_in_inner_node_frame_ = other.point_in_inner_node_frame_;
         self.local_point_ = other.local_point_;
-        self.inner_url_element_ = other.inner_url_element_.clone();
+        self.inner_url_element_ = other.inner_url_element_;
         self.scrollbar_ = other.scrollbar_.clone();
         self.is_over_embedded_content_view_ = other.is_over_embedded_content_view_;
         self.cacheable_ = other.cacheable_;
@@ -323,17 +352,54 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         *self.list_based_test_result_.get_mut() = other.list_based_test_result_.borrow().clone();
     }
     // Source: hit_test_result.h:87-90,92,103-128,145,151-162,182-183,202-204
-    pub fn InnerNode(&self) -> Option<&NodeRef> {
+    pub fn InnerNode(&self) -> Option<&dom::Node> {
         self.inner_node_.as_ref()
     }
-    pub fn InnerPossiblyPseudoNode(&self) -> Option<&NodeRef> {
+    pub fn InnerPossiblyPseudoNode(&self) -> Option<&dom::Node> {
         self.inner_possibly_pseudo_node_.as_ref()
     }
-    pub fn InnerElement(&self) -> Option<&NodeRef> {
+    pub fn InnerElement(&self) -> Option<&dom::Element> {
         self.inner_element_.as_ref()
     }
-    pub fn URLElement(&self) -> Option<&NodeRef> {
+    pub fn URLElement(&self) -> Option<&dom::Element> {
         self.inner_url_element_.as_ref()
+    }
+    /// inner_node_->GetDocument(), with its frame: the owner the result's
+    /// nodes are read through.
+    pub fn InnerNodeDocument(&self) -> Option<&Rc<NodeContext>> {
+        self.document_.as_ref()
+    }
+    /// The LayoutObject InnerPossiblyPseudoNode was hit through.
+    pub fn InnerLayoutObject(&self) -> Option<&LayoutObjectOwner> {
+        self.inner_layout_object_.as_ref()
+    }
+    /// The hit InnerPossiblyPseudoNode was set from, to set it again.
+    pub fn InnerPossiblyPseudoHit(&self) -> Option<HitTestNode> {
+        Some(HitTestNode {
+            node: self.inner_possibly_pseudo_node_?,
+            layout_object: self.inner_layout_object_.clone(),
+            document: self.document_.clone()?,
+        })
+    }
+    /// node->GetLayoutObject() for a node of this result: the hit
+    /// LayoutObject for InnerPossiblyPseudoNode, else the one Layout attached
+    /// to the node, found from the hit LayoutObject's ancestors first.
+    pub fn LayoutObjectFor(&self, node: dom::Node) -> Option<LayoutObjectOwner> {
+        if self.inner_possibly_pseudo_node_ == Some(node) {
+            return self.inner_layout_object_.clone();
+        }
+        self.document_
+            .as_ref()?
+            .LayoutObjectFor(node, self.inner_layout_object_.as_ref())
+    }
+    /// A node of this result's Document as a hit, with its LayoutObject.
+    pub fn HitFor(&self, node: dom::Node) -> Option<HitTestNode> {
+        let document = self.document_.as_ref()?;
+        Some(HitTestNode {
+            node,
+            layout_object: self.LayoutObjectFor(node),
+            document: document.clone(),
+        })
     }
     pub fn GetScrollbar(&self) -> Option<&ScrollbarRef> {
         self.scrollbar_.as_ref()
@@ -353,7 +419,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     pub fn LocalPoint(&self) -> &PhysicalOffset {
         &self.local_point_
     }
-    pub fn SetNodeAndPosition(&mut self, node: Option<NodeRef>, point: PhysicalOffset) {
+    pub fn SetNodeAndPosition(&mut self, node: Option<HitTestNode>, point: PhysicalOffset) {
         self.local_point_ = point;
         self.SetInnerNode(node);
     }
@@ -388,7 +454,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     // Source: hit_test_result.cc:186-195
     pub fn SetNodeAndFragmentPosition(
         &mut self,
-        node: Option<NodeRef>,
+        node: Option<HitTestNode>,
         fragment: Option<&dyn HitTestBoxFragment>,
         position: PhysicalOffset,
     ) {
@@ -398,161 +464,185 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         self.SetInnerNode(node);
     }
     // Source: hit_test_result.cc:197-201
-    pub fn OverrideNodeAndPosition(&mut self, node: Option<NodeRef>, position: PhysicalOffset) {
+    pub fn OverrideNodeAndPosition(&mut self, node: Option<HitTestNode>, position: PhysicalOffset) {
         self.local_point_ = position;
         self.SetInnerNode(node);
     }
     // Source: hit_test_result.cc:203-251
     pub fn GetPosition(&self) -> PositionWithAffinity {
-        let node = self.inner_possibly_pseudo_node_.as_ref()?;
-        debug_assert!(node.Document().IsPrePaintClean());
-        let layout = node.Layout()?;
+        let node = self.inner_possibly_pseudo_node_?;
+        let document = self.document_.as_ref()?;
+        let layout = document.Layout(self.inner_layout_object_.as_ref());
+        debug_assert!(layout.is_none_or(|layout| layout.IsPrePaintClean()));
+        let layout = layout?;
         assert!(!layout.LockedAncestorPreventingPaint());
         if layout.ChildPaintBlockedByDisplayLock() {
-            return node.CaretPosition(CaretPositionQuery::NodeOffsetZeroDefaultAffinity);
+            return document.CaretPosition(node, CaretPositionQuery::NodeOffsetZeroDefaultAffinity);
         }
-        if let Some(pseudo) = node.Pseudo() {
+        if let Some(pseudo) = document.Pseudo(node) {
             match pseudo.Kind() {
                 PseudoKind::Before | PseudoKind::Marker => {
-                    return pseudo
-                        .UltimateOriginatingElement()
-                        .CaretPosition(CaretPositionQuery::FirstMostForward);
+                    return document.CaretPosition(
+                        pseudo.UltimateOriginatingElement(),
+                        CaretPositionQuery::FirstMostForward,
+                    );
                 }
                 PseudoKind::After => {
-                    return pseudo
-                        .UltimateOriginatingElement()
-                        .CaretPosition(CaretPositionQuery::LastMostBackward);
+                    return document.CaretPosition(
+                        pseudo.UltimateOriginatingElement(),
+                        CaretPositionQuery::LastMostBackward,
+                    );
                 }
                 PseudoKind::CheckMark => {
-                    return self
-                        .inner_node_
-                        .as_ref()
-                        .expect("a pseudo has an originating node")
-                        .CaretPosition(CaretPositionQuery::FirstMostForward);
+                    return document.CaretPosition(
+                        self.inner_node_.expect("a pseudo has an originating node"),
+                        CaretPositionQuery::FirstMostForward,
+                    );
                 }
                 PseudoKind::Other => {}
             }
         }
-        layout.PositionForPoint(self.LocalPoint())
+        layout.PositionForPoint(node, self.LocalPoint())
     }
     // Source: hit_test_result.cc:253-280
     pub fn GetPositionForInnerNodeOrImageMapImage(&self) -> PositionWithAffinity {
-        let mut node = self.inner_possibly_pseudo_node_.clone();
-        if node.as_ref().is_some_and(|node| node.Pseudo().is_none()) {
+        let document = self.document_.as_ref()?;
+        let mut node = self.inner_possibly_pseudo_node_;
+        if node.is_some_and(|node| document.Pseudo(node).is_none()) {
             node = self.InnerNodeOrImageMapImage();
         }
         let node = node?;
-        debug_assert!(node.Document().IsPrePaintClean());
-        let layout = node.Layout()?;
+        let owner = self.LayoutObjectFor(node);
+        let layout = document.Layout(owner.as_ref());
+        debug_assert!(layout.is_none_or(|layout| layout.IsPrePaintClean()));
+        let layout = layout?;
         assert!(!layout.LockedAncestorPreventingPaint());
         if layout.ChildPaintBlockedByDisplayLock() {
-            return node.CaretPosition(CaretPositionQuery::NodeOffsetZeroDefaultAffinity);
+            return document.CaretPosition(node, CaretPositionQuery::NodeOffsetZeroDefaultAffinity);
         }
-        let position = layout.PositionForPoint(self.LocalPoint());
+        let position = layout.PositionForPoint(node, self.LocalPoint());
         if position.is_none() {
-            return node.CaretPosition(CaretPositionQuery::FirstInOrBefore);
+            return document.CaretPosition(node, CaretPositionQuery::FirstInOrBefore);
         }
         position
     }
     // Source: hit_test_result.cc:282-302
     pub fn SetToShadowHostIfInUAShadowRoot(&mut self) {
-        let Some(node) = self.inner_node_.clone() else {
+        let Some(node) = self.inner_node_ else {
             return;
         };
-        let mut root = node.ContainingShadowRoot();
+        let Some(document) = self.document_.clone() else {
+            return;
+        };
+        let mut root = document.ContainingShadowRoot(node);
         let mut shadow_host = None;
         while let Some(containing_root) = root.filter(|root| root.IsUserAgent()) {
             let host = containing_root.Host();
-            root = host.ContainingShadowRoot();
+            root = document.ContainingShadowRoot(host);
             shadow_host = Some(host);
-            self.OverrideNodeAndPosition(node.OwnerShadowHost(), self.local_point_);
+            let owner_host = document
+                .OwnerShadowHost(node)
+                .and_then(|host| self.HitFor(host));
+            self.OverrideNodeAndPosition(owner_host, self.local_point_);
         }
-        if shadow_host.is_some() {
-            self.OverrideNodeAndPosition(shadow_host, self.local_point_);
+        if let Some(host) = shadow_host {
+            let host = self.HitFor(host);
+            self.OverrideNodeAndPosition(host, self.local_point_);
         }
     }
     // Source: hit_test_result.cc:304-314
     pub fn GetScrollableContainer(&self) -> CompositorElementId {
-        self.inner_node_
-            .as_ref()
-            .and_then(|node| node.ScrollableAreaIds().next())
+        let (Some(node), Some(document)) = (self.inner_node_, self.document_.as_ref()) else {
+            return CompositorElementId::default();
+        };
+        let owner = self.LayoutObjectFor(node);
+        document
+            .Layout(owner.as_ref())
+            .and_then(|layout| layout.ScrollableAreaIds().next())
             .unwrap_or_default()
     }
     // Source: hit_test_result.cc:316-333
-    pub fn ImageAreaForImage(&self) -> Option<NodeRef> {
+    pub fn ImageAreaForImage(&self) -> Option<HitTestNode> {
         let inner = self
             .inner_node_
-            .as_ref()
             .expect("ImageAreaForImage requires an inner node");
-        let mut image = inner
-            .Element()
-            .filter(|element| element.Kind() == ElementKind::Image)
-            .map(|_| inner.clone());
-        if image.is_none() && inner.IsInShadowTree() {
-            if inner
-                .ContainingShadowRoot()
+        let document = self.document_.as_ref()?;
+        let is_image = |node: dom::Node| {
+            document
+                .Element(node)
+                .is_some_and(|element| document.Kind(element) == ElementKind::Image)
+        };
+        let mut image = is_image(inner).then_some(inner);
+        if image.is_none() && document.IsInShadowTree(inner) {
+            if document
+                .ContainingShadowRoot(inner)
                 .is_some_and(|root| root.IsUserAgent())
             {
-                image = inner.OwnerShadowHost().filter(|host| {
-                    host.Element()
-                        .is_some_and(|element| element.Kind() == ElementKind::Image)
-                });
+                image = document.OwnerShadowHost(inner).filter(|host| is_image(*host));
             }
         }
         let image = image?;
-        let layout = image.Layout().filter(|layout| layout.IsBox())?;
-        image
-            .Element()?
-            .ImageMap()?
-            .AreaForPoint(self.LocalPoint(), layout)
+        let image_layout = self.LayoutObjectFor(image);
+        let layout = document
+            .Layout(image_layout.as_ref())
+            .filter(|layout| layout.IsBox())?;
+        let map = document.ImageMap(document.Element(image)?)?;
+        let area = document.AreaForPoint(&map, self.LocalPoint(), layout)?;
+        Some(HitTestNode::ForNode(document, area, image_layout.as_ref()))
     }
     // Source: hit_test_result.cc:335-362
-    pub fn SetInnerNode(&mut self, node: Option<NodeRef>) {
-        let Some(mut node) = node else {
+    pub fn SetInnerNode(&mut self, node: Option<HitTestNode>) {
+        let Some(hit) = node else {
             self.inner_possibly_pseudo_node_ = None;
+            self.inner_layout_object_ = None;
             self.inner_node_ = None;
             self.inner_element_ = None;
             return;
         };
-        self.inner_possibly_pseudo_node_ = Some(node.clone());
-        if let Some(pseudo) = node.Pseudo() {
+        let document = hit.document;
+        let mut node = hit.node;
+        self.document_ = Some(document.clone());
+        self.inner_possibly_pseudo_node_ = Some(node);
+        self.inner_layout_object_ = hit.layout_object;
+        if let Some(pseudo) = document.Pseudo(node) {
             node = pseudo.InnerNodeForHitTesting();
         }
         self.inner_node_ = Some(node);
         if let Some(area) = self.ImageAreaForImage() {
-            self.inner_node_ = Some(area.clone());
-            self.inner_possibly_pseudo_node_ = Some(area);
+            self.inner_node_ = Some(area.node);
+            self.inner_possibly_pseudo_node_ = Some(area.node);
+            self.inner_layout_object_ = area.layout_object;
         }
-        let node = self.inner_node_.as_ref().unwrap();
-        self.inner_element_ = if node.Element().is_some() {
-            Some(node.clone())
-        } else {
-            node.FlatTreeParentElement()
-        };
+        let node = self.inner_node_.unwrap();
+        self.inner_element_ = document
+            .Element(node)
+            .or_else(|| document.FlatTreeParentElement(node));
     }
     // Source: hit_test_result.cc:364-371
-    pub fn InnerPossiblyPseudoElement(&self) -> Option<&NodeRef> {
-        if let Some(node) = &self.inner_possibly_pseudo_node_ {
-            if node
-                .Pseudo()
+    pub fn InnerPossiblyPseudoElement(&self) -> Option<dom::Node> {
+        if let (Some(node), Some(document)) =
+            (self.inner_possibly_pseudo_node_, self.document_.as_ref())
+        {
+            if document
+                .Pseudo(node)
                 .is_some_and(|pseudo| pseudo.SupportsHitTesting())
             {
                 return Some(node);
             }
         }
-        self.inner_element_.as_ref()
+        self.inner_element_.map(dom::Node::from)
     }
     // Source: hit_test_result.cc:373-379
-    pub fn SetURLElement(&mut self, node: Option<NodeRef>) {
-        debug_assert!(node.as_ref().is_none_or(|node| node.Element().is_some()));
-        self.inner_url_element_ = node;
+    pub fn SetURLElement(&mut self, element: Option<dom::Element>) {
+        self.inner_url_element_ = element;
     }
     pub fn SetScrollbar(&mut self, scrollbar: Option<ScrollbarRef>) {
         self.scrollbar_ = scrollbar;
     }
     // Source: hit_test_result.cc:381-385
     pub fn InnerNodeFrame(&self) -> Option<FrameRef> {
-        self.inner_node_.as_ref()?.Document().Frame()
+        self.inner_node_?;
+        self.document_.as_ref()?.Frame()
     }
     // Source: hit_test_result.cc:387-394
     pub fn IsSelected(&self, location: &HitTestLocation) -> bool {
@@ -562,40 +652,45 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     // Source: hit_test_result.cc:396-421
     pub fn Title(&self, direction: &mut TextDirection) -> Option<String> {
         *direction = TextDirection::kLtr;
-        let mut title_node = self.inner_node_.clone();
+        let document = self.document_.as_ref()?;
+        let mut title_node = self.inner_node_;
         while let Some(node) = title_node {
-            if let Some(element) = node.Element() {
-                if element.Kind().IsHtml() {
-                    if let Some((title, title_direction)) = element.DirectionalTitle() {
+            if let Some(element) = document.Element(node) {
+                if document.Kind(element).IsHtml() {
+                    let layout = self.LayoutObjectFor(node);
+                    if let Some((title, title_direction)) =
+                        document.DirectionalTitle(element, layout.as_ref())
+                    {
                         *direction = title_direction;
                         return Some(title);
                     }
-                } else if let Some(title) = element.Title() {
-                    if let Some(layout) = node.Layout() {
+                } else if let Some(title) = document.Title(element) {
+                    let layout = self.LayoutObjectFor(node);
+                    if let Some(layout) = document.Layout(layout.as_ref()) {
                         *direction = layout.Direction();
                     }
                     return Some(title);
                 }
             }
-            title_node = node.FlatTreeParent();
+            title_node = document.FlatTreeParent(node);
         }
         None
     }
     // Source: hit_test_result.cc:423-435
     pub fn AltDisplayString(&self) -> Option<String> {
+        let document = self.document_.as_ref()?;
         let node = self.InnerNodeOrImageMapImage()?;
-        let element = node.Element()?;
-        if element.Kind() == ElementKind::Image || element.Kind().IsInput() {
-            return element.Alt();
+        let element = document.Element(node)?;
+        let kind = document.Kind(element);
+        if kind == ElementKind::Image || kind.IsInput() {
+            return document.Alt(element);
         }
         None
     }
     // Source: hit_test_result.cc:437-448
     pub fn GetImage(&self) -> Option<ImageRef> {
-        Self::GetImageForNode(self.InnerNodeOrImageMapImage().as_deref())
-    }
-    pub fn GetImageForNode(node: Option<&Node>) -> Option<ImageRef> {
-        let content = Self::GetImageContent(node)?;
+        let node = self.InnerNodeOrImageMapImage()?;
+        let content = self.GetImageContent(node)?;
         if !content.ErrorOccurred() && content.HasImage() {
             return content.GetImage();
         }
@@ -609,36 +704,42 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         let node = self
             .InnerNodeOrImageMapImage()
             .expect("a loaded image has an image node");
+        let owner = self.LayoutObjectFor(node);
         gfx::ToEnclosingRect(
-            node.Layout()
+            self.document_
+                .as_ref()
+                .and_then(|document| document.Layout(owner.as_ref()))
                 .expect("a loaded image has layout")
                 .AbsoluteContentQuad()
                 .BoundingBox(),
         )
     }
     // Source: hit_test_result.cc:459-478
-    pub fn AbsoluteImageURLForNode(node: Option<&Node>) -> Url {
-        let node = node.filter(|node| HasImageSourceURL(*node))?;
-        if let Some(content) = Self::GetImageContent(Some(node)) {
+    pub fn AbsoluteImageURL(&self) -> Url {
+        let document = self.document_.as_ref()?;
+        let node = self.InnerNodeOrImageMapImage()?;
+        let owner = self.LayoutObjectFor(node);
+        if !HasImageSourceURL(document, node, document.Layout(owner.as_ref())) {
+            return None;
+        }
+        if let Some(content) = self.GetImageContent(node) {
             if content.IsAutomaticUpgrade() {
                 return content.Url();
             }
         }
-        let value = node
-            .Element()
-            .expect("an image source belongs to an element")
-            .ImageSourceURL();
+        let value = document.ImageSourceURL(
+            document
+                .Element(node)
+                .expect("an image source belongs to an element"),
+        );
         if value.is_empty() {
             return None;
         }
-        node.Document().CompleteURL(
+        document.CompleteURL(
             value.trim_matches(|c| {
                 matches!(c, '\u{0009}' | '\u{000a}' | '\u{000c}' | '\u{000d}' | ' ')
             }),
         )
-    }
-    pub fn AbsoluteImageURL(&self) -> Url {
-        Self::AbsoluteImageURLForNode(self.InnerNodeOrImageMapImage().as_deref())
     }
     // Source: hit_test_result.cc:480-484
     pub fn AbsoluteMediaURL(&self) -> Url {
@@ -663,76 +764,83 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     }
     // Source: hit_test_result.cc:510-519
     fn MediaElement(&self) -> Option<Rc<HTMLMediaElement>> {
-        let node = self.inner_node_.as_ref()?;
-        if !node.Layout().is_some_and(|layout| layout.IsMedia()) {
+        let node = self.inner_node_?;
+        let document = self.document_.as_ref()?;
+        let owner = self.LayoutObjectFor(node);
+        if !document
+            .Layout(owner.as_ref())
+            .is_some_and(|layout| layout.IsMedia())
+        {
             return None;
         }
-        node.Element()?.Media()
+        document.Media(document.Element(node)?)
     }
     // Source: hit_test_result.cc:521-539
     pub fn AbsoluteLinkURL(&self) -> Url {
-        self.inner_url_element_.as_ref()?.Element()?.HrefURL()
+        self.document_.as_ref()?.HrefURL(self.inner_url_element_?)
     }
     pub fn IsLiveLink(&self) -> bool {
         self.inner_url_element_
-            .as_ref()
-            .and_then(|node| node.Element())
-            .is_some_and(|element| element.IsLiveLink())
+            .zip(self.document_.as_ref())
+            .is_some_and(|(element, document)| document.IsLiveLink(element))
     }
     pub fn IsOverLink(&self) -> bool {
         self.inner_url_element_
-            .as_ref()
-            .and_then(|node| node.Element())
-            .is_some_and(|element| element.IsLink())
+            .zip(self.document_.as_ref())
+            .is_some_and(|(element, document)| document.IsLink(element))
     }
     pub fn TextContent(&self) -> String {
         self.inner_url_element_
-            .as_ref()
-            .and_then(|node| node.Element())
-            .map_or_else(String::new, |element| element.TextContent())
+            .zip(self.document_.as_ref())
+            .map_or_else(String::new, |(element, document)| {
+                document.TextContent(element)
+            })
     }
     // Source: hit_test_result.cc:541-557
     pub fn IsContentEditable(&self) -> bool {
-        let Some(node) = self.inner_node_.as_ref() else {
+        let (Some(node), Some(document)) = (self.inner_node_, self.document_.as_ref()) else {
             return false;
         };
-        if let Some(element) = node.Element() {
-            if element.Kind() == ElementKind::TextArea {
-                return !element.IsDisabledOrReadOnly();
+        if let Some(element) = document.Element(node) {
+            let kind = document.Kind(element);
+            if kind == ElementKind::TextArea {
+                return !document.IsDisabledOrReadOnly(element);
             }
-            if element.Kind().IsInput() {
-                return !element.IsDisabledOrReadOnly() && element.IsTextField();
+            if kind.IsInput() {
+                return !document.IsDisabledOrReadOnly(element) && document.IsTextField(element);
             }
         }
-        node.IsEditable()
+        document.IsEditable(node)
     }
     // Source: hit_test_result.cc:559-583
     fn AddNodeToListBasedTestResultInternal(
         &mut self,
-        node: Option<NodeRef>,
+        node: Option<HitTestNode>,
         _location: &HitTestLocation,
     ) -> (bool, ListBasedHitTestBehavior) {
         use ListBasedHitTestBehavior::*;
         if !self.GetHitTestRequest().ListBased() {
             return (false, kStopHitTesting);
         }
-        let Some(node) = node else {
+        let Some(hit) = node else {
             return (false, kContinueHitTesting);
         };
-        self.MutableListBasedTestResult().insert(node.clone());
+        let (node, document) = (hit.node, hit.document.clone());
+        self.MutableListBasedTestResult().insert(hit);
         if self.GetHitTestRequest().PenetratingList() {
             let mut behavior = kContinueHitTesting;
             if self.GetHitTestRequest().UseHitNodeCb() {
-                let _invalidation_disallowed = node.Document().DisallowInvalidation();
-                behavior = self.GetHitTestRequest().RunHitNodeCb(node.as_ref());
+                let _invalidation_disallowed = document.DisallowInvalidation();
+                behavior = self.GetHitTestRequest().RunHitNodeCb(&node);
             }
             return (false, behavior);
         }
         (true, kContinueHitTesting)
     }
     // Source: hit_test_result.cc:585-602
-    fn GetImageContent(node: Option<&Node>) -> Option<ImageContentRef> {
-        let layout = node?.Layout()?;
+    fn GetImageContent(&self, node: dom::Node) -> Option<ImageContentRef> {
+        let owner = self.LayoutObjectFor(node);
+        let layout = self.document_.as_ref()?.Layout(owner.as_ref())?;
         if layout.IsImage() || layout.IsSVGImage() {
             return layout.ImageContent();
         }
@@ -741,7 +849,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     // Source: hit_test_result.cc:604-616
     pub fn AddNodeToListBasedTestResult(
         &mut self,
-        node: Option<NodeRef>,
+        node: Option<HitTestNode>,
         location: &HitTestLocation,
         rect: &PhysicalRect,
     ) -> ListBasedHitTestBehavior {
@@ -759,7 +867,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     // Source: hit_test_result.cc:618-631
     pub fn AddNodeToListBasedTestResultQuad(
         &mut self,
-        node: Option<NodeRef>,
+        node: Option<HitTestNode>,
         location: &HitTestLocation,
         quad: &gfx::QuadF,
     ) -> ListBasedHitTestBehavior {
@@ -777,7 +885,7 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     // Source: hit_test_result.cc:633-645
     pub fn AddNodeToListBasedTestResultRegion(
         &mut self,
-        node: Option<NodeRef>,
+        node: Option<HitTestNode>,
         location: &HitTestLocation,
         region: &dyn HitTestRegion,
     ) -> ListBasedHitTestBehavior {
@@ -799,20 +907,22 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
             self.SetScrollbar(other.scrollbar_.clone());
         }
         if self.inner_node_.is_none() && other.inner_node_.is_some() {
-            self.inner_node_ = other.inner_node_.clone();
-            self.inner_element_ = other.inner_element_.clone();
-            self.inner_possibly_pseudo_node_ = other.inner_possibly_pseudo_node_.clone();
+            self.document_ = other.document_.clone();
+            self.inner_node_ = other.inner_node_;
+            self.inner_element_ = other.inner_element_;
+            self.inner_possibly_pseudo_node_ = other.inner_possibly_pseudo_node_;
+            self.inner_layout_object_ = other.inner_layout_object_.clone();
             self.local_point_ = other.local_point_;
             self.point_in_inner_node_frame_ = other.point_in_inner_node_frame_;
-            self.inner_url_element_ = other.inner_url_element_.clone();
+            self.inner_url_element_ = other.inner_url_element_;
             self.is_over_embedded_content_view_ = other.is_over_embedded_content_view_;
             self.is_over_resizer_ = other.is_over_resizer_;
             self.is_over_scroll_corner_ = other.is_over_scroll_corner_;
         }
         if let Some(nodes) = other.list_based_test_result_.borrow().as_ref() {
             let set = self.MutableListBasedTestResult();
-            for node in nodes.iter() {
-                set.insert(node.clone());
+            for hit in nodes.entries.iter() {
+                set.insert(hit.clone());
             }
         }
     }
@@ -830,32 +940,47 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
             .get_mut()
             .get_or_insert_with(NodeSet::default)
     }
-    // Source: hit_test_result.cc:687-703
+    // Source: hit_test_result.cc:687-703. The resolved node is one of the
+    // list-based nodes; it updates the result through the LayoutObject it
+    // was hit through (resolved_node->GetLayoutObject()->UpdateHitTestResult).
     pub fn ResolveRectBasedTest(
         &mut self,
-        resolved_node: &NodeRef,
+        resolved_node: dom::Node,
         resolved_point_in_main_frame: PhysicalOffset,
     ) -> HitTestLocation {
+        let listed = self
+            .list_based_test_result_
+            .borrow()
+            .as_ref()
+            .and_then(|set| set.Hit(resolved_node).cloned());
+        let hit = listed.or_else(|| self.HitFor(resolved_node));
         self.point_in_inner_node_frame_ = resolved_point_in_main_frame;
         self.SetInnerNode(None);
         *self.list_based_test_result_.get_mut() = None;
-        if let Some(layout) = resolved_node.Layout() {
-            if let Some(update) = layout.UpdateHitTestResult(PhysicalOffset::default()) {
-                self.SetNodeAndPosition(Some(update.node), update.point);
+        if let Some(hit) = hit {
+            let updates = hit
+                .document
+                .Layout(hit.layout_object.as_ref())
+                .is_some_and(|layout| layout.HasNodeForHitTest());
+            if updates {
+                self.SetNodeAndPosition(Some(hit), PhysicalOffset::default());
             }
         }
         HitTestLocation::FromPhysicalOffset(resolved_point_in_main_frame)
     }
     // Source: hit_test_result.cc:705-719
-    pub fn InnerNodeOrImageMapImage(&self) -> Option<NodeRef> {
-        let node = self.inner_node_.as_ref()?;
-        if let Some(element) = node.Element() {
-            if matches!(element.Kind(), ElementKind::Area | ElementKind::Map) {
-                if let Some(image) = element.ImageElement() {
+    pub fn InnerNodeOrImageMapImage(&self) -> Option<dom::Node> {
+        let node = self.inner_node_?;
+        let Some(document) = self.document_.as_ref() else {
+            return Some(node);
+        };
+        if let Some(element) = document.Element(node) {
+            if matches!(document.Kind(element), ElementKind::Area | ElementKind::Map) {
+                if let Some(image) = document.ImageElement(element) {
                     return Some(image);
                 }
             }
         }
-        Some(node.clone())
+        Some(node)
     }
 }

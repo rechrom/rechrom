@@ -15,14 +15,15 @@ pub fn NodeAtPoint<'r>(
     phase: HitTestPhase,
 ) -> bool {
     let stop = source.BlockNodeAtPoint(result, location, offset, phase);
+    let inner = result.InnerNode().and_then(|node| result.HitFor(*node));
     if result
         .GetHitTestRequest()
         .GetStopNode()
-        .is_some_and(|stop| SameNode(stop.NodeForHitTest().as_ref(), result.InnerNode()))
+        .is_some_and(|stop| SameNode(stop.NodeForHitTest().as_ref(), inner.as_ref()))
     {
         return stop;
     }
-    let node = result.InnerNode();
+    let node = inner.as_ref();
     let editor = source.InnerEditorNode();
     if SameNode(node, source.ControlNode().as_ref()) || SameNode(node, Some(&editor)) {
         HitInnerEditorElement(source, result, location, offset);

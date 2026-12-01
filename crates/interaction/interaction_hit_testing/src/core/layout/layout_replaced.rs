@@ -9,7 +9,7 @@ use foundation::PhysicalOffset;
 
 use super::{
     hit_test_request::{HitTestStopNode, ListBasedHitTestBehavior},
-    hit_test_result::NodeRef,
+    hit_test_result::HitTestNode,
 };
 use crate::platform::geometry::{contoured_rect::ContouredRectHitTest, path::PathHitTest};
 use foundation::{PhysicalRect, PhysicalSize};
@@ -53,7 +53,7 @@ pub trait ReplacedHitTestSource<'r> {
         rect: PhysicalRect,
         inner: bool,
     ) -> Box<dyn ContouredRectHitTest + '_>;
-    fn NodeForHitTest(&self) -> Option<NodeRef>;
+    fn NodeForHitTest(&self) -> Option<HitTestNode>;
     fn HitTestChildren(
         &self,
         result: &mut HitTestResult<'r, ()>,

@@ -3,7 +3,7 @@
 use super::super::{
     hit_test_location::HitTestLocation,
     hit_test_phase::HitTestPhase,
-    hit_test_result::{HitTestResult, NodeRef},
+    hit_test_result::{HitTestResult, HitTestNode},
 };
 use foundation::PhysicalOffset;
 pub trait TextControlHitTestSource<'r> {
@@ -14,19 +14,19 @@ pub trait TextControlHitTestSource<'r> {
         offset: PhysicalOffset,
         phase: HitTestPhase,
     ) -> bool;
-    fn ControlNode(&self) -> Option<NodeRef>;
-    fn InnerEditorNode(&self) -> NodeRef;
-    fn ContainerNode(&self) -> Option<NodeRef>;
-    fn IsDescendantOfInnerEditor(&self, node: &NodeRef) -> bool;
+    fn ControlNode(&self) -> Option<HitTestNode>;
+    fn InnerEditorNode(&self) -> HitTestNode;
+    fn ContainerNode(&self) -> Option<HitTestNode>;
+    fn IsDescendantOfInnerEditor(&self, node: &HitTestNode) -> bool;
     fn InnerEditorOffset(&self) -> Option<PhysicalOffset>;
 }
-pub(super) fn SameNode(a: Option<&NodeRef>, b: Option<&NodeRef>) -> bool {
+pub(super) fn SameNode(a: Option<&HitTestNode>, b: Option<&HitTestNode>) -> bool {
     match (a, b) {
-        (Some(a), Some(b)) => match (a.NativeNodeOwner(), b.NativeNodeOwner()) {
+        (Some(a), Some(b)) => match (a.layout_object.as_ref(), b.layout_object.as_ref()) {
             // Chromium compares Node*. Anonymous control shadow nodes may
             // share a projected DOM host while retaining distinct owners.
             (Some(a), Some(b)) => a.Get() == b.Get(),
-            _ => a.DOMIdentity() == b.DOMIdentity(),
+            _ => a.node == b.node,
         },
         (None, None) => true,
         _ => false,

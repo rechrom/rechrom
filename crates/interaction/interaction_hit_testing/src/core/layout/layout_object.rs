@@ -3,7 +3,7 @@
 use super::{
     hit_test_location::HitTestLocation,
     hit_test_phase::HitTestPhase,
-    hit_test_result::{HitTestResult, NodeRef},
+    hit_test_result::{HitTestResult, HitTestNode},
     native_hit_test::{NativeHitTestResult, NativeLayoutHitTestSource},
 };
 use foundation::PhysicalOffset;
@@ -12,7 +12,7 @@ use foundation::PhysicalOffset;
 // NodeForHitTest result; this helper owns the conditional result update.
 pub fn UpdateHitTestResult(
     result: &mut HitTestResult<'_, ()>,
-    node: Option<NodeRef>,
+    node: Option<HitTestNode>,
     point: PhysicalOffset,
 ) {
     if result.InnerNode().is_none() && node.is_some() {

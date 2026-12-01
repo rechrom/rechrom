@@ -2,18 +2,21 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the Chromium LICENSE file.
 // Source: third_party/blink/renderer/core/dom/node.cc:3018-3034
-use crate::core::layout::hit_test_result::{ElementKind, NodeRef};
+use crate::core::dom::node::NodeContext;
+use crate::core::layout::hit_test_result::ElementKind;
 
-pub fn EnclosingLinkEventParentOrSelf(node: &NodeRef) -> Option<NodeRef> {
-    let mut current = Some(node.clone());
+pub fn EnclosingLinkEventParentOrSelf(
+    document: &NodeContext,
+    node: dom::Node,
+) -> Option<dom::Element> {
+    let mut current = Some(node);
     while let Some(node) = current {
-        if node
-            .Element()
-            .is_some_and(|element| element.IsLink() && element.Kind() != ElementKind::Image)
-        {
-            return Some(node);
+        if let Some(element) = document.Element(node) {
+            if document.IsLink(element) && document.Kind(element) != ElementKind::Image {
+                return Some(element);
+            }
         }
-        current = node.FlatTreeParent();
+        current = document.FlatTreeParent(node);
     }
     None
 }

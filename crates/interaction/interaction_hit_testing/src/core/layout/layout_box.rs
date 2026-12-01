@@ -5,7 +5,7 @@
 use super::{
     hit_test_location::HitTestLocation,
     hit_test_request::ListBasedHitTestBehavior,
-    hit_test_result::{HitTestResult, NodeRef},
+    hit_test_result::{HitTestResult, HitTestNode},
 };
 use foundation::{gfx, PhysicalOffset, PhysicalRect, ToRoundedPoint};
 pub trait OverflowControlBox {
@@ -15,7 +15,7 @@ pub trait OverflowControlBox {
         result: &mut HitTestResult<'_, ()>,
         point: &gfx::Point,
     ) -> bool;
-    fn NodeForHitTest(&self) -> Option<NodeRef>;
+    fn NodeForHitTest(&self) -> Option<HitTestNode>;
 }
 pub fn HitTestOverflowControl(
     owner: &dyn OverflowControlBox,

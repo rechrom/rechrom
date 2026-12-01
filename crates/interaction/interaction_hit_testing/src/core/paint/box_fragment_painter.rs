@@ -18,7 +18,7 @@ use crate::core::layout::hit_test_location::HitTestLocation;
 use crate::core::layout::hit_test_phase::HitTestPhase;
 use crate::core::layout::hit_test_request::{HitTestStopNode, ListBasedHitTestBehavior};
 use crate::core::layout::hit_test_result::{
-    HitTestBoxFragment, HitTestResult, HitTestResultRequest, NodeRef,
+    HitTestBoxFragment, HitTestResult, HitTestResultRequest, HitTestNode,
 };
 use crate::core::layout::pointer_events_hit_rules::{EHitTesting, PointerEventsHitRules};
 use crate::platform::geometry::contoured_rect::ContouredRectHitTest;
@@ -109,7 +109,7 @@ pub trait FragmentGeometryQueries<L: ?Sized> {
     fn ChildPaintBlockedByDisplayLock(&self) -> bool;
     fn AtomicInlineItemHiddenForPaint(&self) -> bool;
     fn IsLayoutView(&self) -> bool;
-    fn DocumentElement(&self) -> Option<NodeRef>;
+    fn DocumentElement(&self) -> Option<HitTestNode>;
     fn ObjectBoundingBox(&self) -> gfx::RectF;
     fn OverflowClipRect(&self) -> PhysicalRect;
     fn OverflowClipMarginOutsets(&self) -> Option<[LayoutUnit; 4]>;
@@ -206,8 +206,8 @@ pub trait PhysicalFragment<L: ?Sized> {
     fn Style(&self) -> &dyn HitTestStyle;
     fn Geometry(&self) -> &dyn FragmentGeometryQueries<L>;
     fn ResultFragment(&self) -> &dyn HitTestBoxFragment;
-    fn NodeForHitTest(&self) -> Option<NodeRef>;
-    fn GetNode(&self) -> Option<NodeRef>;
+    fn NodeForHitTest(&self) -> Option<HitTestNode>;
+    fn GetNode(&self) -> Option<HitTestNode>;
     fn SelfOrContainerLayoutObject(&self) -> &dyn CulledInlineLayout;
     fn Children(&self) -> &dyn FragmentChildren<L>;
     fn Items(&self) -> Option<InlineCursor<'_, L>>;
@@ -219,7 +219,7 @@ pub trait PhysicalFragment<L: ?Sized> {
 pub trait FragmentItem<L: ?Sized> {
     fn Flags(&self) -> ItemFlags;
     fn Style(&self) -> &dyn HitTestStyle;
-    fn NodeForHitTest(&self) -> Option<NodeRef>;
+    fn NodeForHitTest(&self) -> Option<HitTestNode>;
     fn LayoutObject(&self) -> &dyn CulledInlineLayout;
     fn BoxFragment(&self) -> Option<PhysicalFragmentRef<'_, L>>;
     fn LineBoxFragment(&self) -> Option<PhysicalFragmentRef<'_, L>>;
@@ -457,7 +457,7 @@ pub trait HitTestBounds {
     fn Add<L: ?Sized>(
         &self,
         result: &mut HitTestResult<'_, L>,
-        node: Option<NodeRef>,
+        node: Option<HitTestNode>,
         location: &HitTestLocation,
     ) -> ListBasedHitTestBehavior;
 }
@@ -465,7 +465,7 @@ impl HitTestBounds for PhysicalRect {
     fn Add<L: ?Sized>(
         &self,
         result: &mut HitTestResult<'_, L>,
-        node: Option<NodeRef>,
+        node: Option<HitTestNode>,
         location: &HitTestLocation,
     ) -> ListBasedHitTestBehavior {
         result.AddNodeToListBasedTestResult(node, location, self)
@@ -475,7 +475,7 @@ impl HitTestBounds for gfx::QuadF {
     fn Add<L: ?Sized>(
         &self,
         result: &mut HitTestResult<'_, L>,
-        node: Option<NodeRef>,
+        node: Option<HitTestNode>,
         location: &HitTestLocation,
     ) -> ListBasedHitTestBehavior {
         result.AddNodeToListBasedTestResultQuad(node, location, self)
@@ -485,7 +485,7 @@ impl<L: ?Sized> HitTestContext<'_, '_, '_, L> {
     // Source: .h:230-237; .cc:2220-2230
     pub fn AddNodeToResult<B: HitTestBounds>(
         &mut self,
-        node: Option<NodeRef>,
+        node: Option<HitTestNode>,
         fragment: &dyn PhysicalFragment<L>,
         bounds: &B,
         offset: PhysicalOffset,
@@ -502,7 +502,7 @@ impl<L: ?Sized> HitTestContext<'_, '_, '_, L> {
     // Source: .h:238-246; .cc:2232-2241
     pub fn AddNodeToResultWithContentOffset<B: HitTestBounds>(
         &mut self,
-        node: Option<NodeRef>,
+        node: Option<HitTestNode>,
         container: &dyn PhysicalFragment<L>,
         bounds: &B,
         mut offset: PhysicalOffset,
@@ -750,7 +750,7 @@ impl<'a, L: ?Sized> BoxFragmentPainter<'a, L> {
                 .fragment
                 .GetNode()
                 .as_ref()
-                .is_some_and(|node| node.DOMIdentity() == element.DOMIdentity())
+                .is_some_and(|node| node.node == element.node)
             {
                 return hit.AddNodeToResultWithContentOffset(
                     Some(element),

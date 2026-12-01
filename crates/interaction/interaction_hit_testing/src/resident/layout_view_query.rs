@@ -8,7 +8,7 @@ use super::{
 };
 use crate::core::layout::{
     hit_test_location::HitTestLocation,
-    hit_test_result::{HitTestResult, HitTestResultRequest, NodeRef, ScrollbarRef},
+    hit_test_result::{HitTestResult, HitTestResultRequest, HitTestNode, ScrollbarRef},
     layout_embedded_content_hit_test::ChildFrameHitTestResult,
     layout_view::{self, LayoutViewHitTestSource, LayoutViewHitTestState},
     native_hit_test::NativeHitTestRequiredPort,
@@ -155,7 +155,7 @@ impl<'r> LayoutViewHitTestSource<'r> for PreparedResidentLayoutView<'_> {
         }
         Ok(inside)
     }
-    fn ScrollbarNode(&self, scrollbar: &ScrollbarRef) -> Result<Option<NodeRef>, Self::Error> {
+    fn ScrollbarNode(&self, scrollbar: &ScrollbarRef) -> Result<Option<HitTestNode>, Self::Error> {
         let owner = scrollbar.Owner();
         let Some(scrollbar) = (unsafe { owner.Get().as_ref() }) else {
             return Ok(None);
