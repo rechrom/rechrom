@@ -93,11 +93,171 @@ impl DOMJavaScriptBindings {
         Self::value(HostValue::Object(HostObjectRef { id }))
     }
 
-    /// Bind the generic EventTarget `target` as `document`'s FontFaceSet.
-    pub(super) fn BindFontFaceSet(&self, document: HostObjectId, target: HostObjectId) {
-        self.css_wrappers
+    /// FontFaceSource::fonts (font_face_source.idl, a host member of the
+    /// generated Document): FontFaceSetDocument::From(document), the
+    /// Document's one FontFaceSet, whose native object is a generic
+    /// EventTarget of the Window's store bound to the CSS wrapper key.
+    pub(super) fn DocumentFonts(&self, document: HostObjectId) -> HostResult {
+        let existing = self
+            .css_wrappers
+            .borrow()
+            .Id(CSSWrapperKey::FontFaceSet(document));
+        let id = match existing {
+            Some(id) => id,
+            None => {
+                let Some(id) = self.native_store.CreateGenericEventTarget() else {
+                    return Self::type_error("the Window execution context is destroyed");
+                };
+                self.css_wrappers
+                    .borrow_mut()
+                    .Bind(CSSWrapperKey::FontFaceSet(document), id);
+                id
+            }
+        };
+        self.FontFaceSetDocument(document);
+        Self::value(HostValue::Object(HostObjectRef { id }))
+    }
+
+    /// The Document's FontFaceSet ready state.
+    fn FontFaceSetDocument(
+        &self,
+        document: HostObjectId,
+    ) -> Rc<webapi_css::font_face_set::FontFaceSetDocument> {
+        self.font_face_sets
             .borrow_mut()
-            .Bind(CSSWrapperKey::FontFaceSet(document), target);
+            .entry(document)
+            .or_default()
+            .clone()
+    }
+
+    /// FontFaceSetDocument::ready (a host member of the generated
+    /// FontFaceSet, Promise<FontFaceSet> with [CallWith=ScriptState]),
+    /// prepared with the loader's current font-loading state.
+    pub(super) fn PrepareFontFaceSetReady(&mut self, receiver: HostObjectId) -> Option<HostContinuation> {
+        let Some(Some(CSSReceiver::FontFaceSet { document })) = self.CSSReceiverOf(receiver) else {
+            return None;
+        };
+        let document_id = self.document.borrow().GetDocument().Node(document).Id();
+        let state = self.FontFaceSetDocument(document_id);
+        let loading = webapi_css::font_face_set::IsLoading(self.services.host.read_font_loading.as_mut());
+        let fonts = self.native_store.NativeValue(receiver);
+        let ready = state.clone();
+        let continuation: HostContinuation =
+            Box::new(move |runtime| ready.Ready(loading, &fonts, runtime));
+        // A FontFaceSet first read after the load's last layout has no later
+        // layout to signal it: run its DidLayout now.
+        self.FontFaceSetDidLayout();
+        Some(continuation)
+    }
+
+    /// LocalFrameView::PerformPostLayoutTasks -> FontFaceSetDocument::
+    /// DidLayout (local_frame_view.cc:1894-1920; font_face_set_document.cc:
+    /// 78-87, 237-248): after the load event, a Document whose ready
+    /// property is pending and whose fonts finished loading posts the
+    /// FontLoading task that runs FireDoneEventIfPossible on the Window's
+    /// task source.
+    pub fn FontFaceSetDidLayout(&mut self) {
+        let (document_id, load_finished) = {
+            let owner = self.document.borrow();
+            let document = owner.GetDocument();
+            (
+                document.Node(document.Root()).Id(),
+                document.ReadyState() == dom::document_parser_lifecycle::DocumentReadyState::Complete,
+            )
+        };
+        if !load_finished {
+            return;
+        }
+        let Some(state) = self.font_face_sets.borrow().get(&document_id).cloned() else {
+            return;
+        };
+        let loading = webapi_css::font_face_set::IsLoading(self.services.host.read_font_loading.as_mut());
+        if !state.DidLayout(loading) {
+            return;
+        }
+        let fonts = self
+            .css_wrappers
+            .borrow()
+            .Id(CSSWrapperKey::FontFaceSet(document_id))
+            .map(|id| self.native_store.NativeValue(id))
+            .unwrap_or_default();
+        self.native_store.PostWindowTask(Box::new(move |runtime| {
+            // FireDoneEventIfPossible re-checks after the task's delay; the
+            // loader state was read when the task was posted.
+            state.FireDoneEvent(false, &fonts, runtime);
+        }));
+    }
+
+    /// DocumentOrShadowRoot::styleSheets ([SameObject] StyleSheetList of
+    /// the Document or ShadowRoot `scope`).
+    pub(super) fn StyleSheetListOf(&self, scope: HostObjectId) -> HostResult {
+        let id = self.CSSWrapperId(CSSWrapperKey::StyleSheetList(scope));
+        Self::value(HostValue::Object(HostObjectRef { id }))
+    }
+
+    /// DocumentOrShadowRoot::adoptedStyleSheets' getter (the Rechrom
+    /// FrozenArray spelling of its ObservableArray<CSSStyleSheet>): a new
+    /// Array of the adopted sheets' wrappers (TreeScope::
+    /// EnsureAdoptedStyleSheets, tree_scope.cc:447-454).
+    pub(super) fn AdoptedStyleSheetsOf(&self, scope: HostObjectId) -> HostResult {
+        let Some(index) = self.node(scope) else {
+            return Self::type_error("Illegal invocation");
+        };
+        let sheets = {
+            let owner = self.document.borrow();
+            webapi_css::style_sheet::AdoptedStyleSheets(owner.GetDocument(), index)
+        };
+        Self::value(HostValue::Array(
+            sheets
+                .into_iter()
+                .map(|sheet| {
+                    HostValue::Object(HostObjectRef {
+                        id: self.CSSWrapperId(CSSWrapperKey::StyleSheet(sheet)),
+                    })
+                })
+                .collect(),
+        ))
+    }
+
+    /// The adoptedStyleSheets setter (TreeScope::OnAdoptedStyleSheetSet,
+    /// tree_scope.cc:479-500): every element must be a CSSStyleSheet
+    /// (TypeError) and constructed (NotAllowedError); the scope then adopts
+    /// them in order.
+    pub(super) fn SetAdoptedStyleSheets(&mut self, scope: HostObjectId, sheets: &[HostValue]) -> HostResult {
+        let Some(index) = self.node(scope) else {
+            return Self::type_error("Illegal invocation");
+        };
+        let mut identities = Vec::with_capacity(sheets.len());
+        for sheet in sheets {
+            let key = match sheet {
+                HostValue::Object(sheet) => self.css_wrappers.borrow().Key(sheet.id),
+                _ => None,
+            };
+            match key {
+                Some(CSSWrapperKey::StyleSheet(webapi_css::style_sheet::StyleSheetRef::Constructed(identity))) => {
+                    identities.push(HostValue::Number(identity as f64))
+                }
+                Some(CSSWrapperKey::StyleSheet(_)) => {
+                    return webapi_bindings::dom_exception::DOMExceptionRecord(
+                        "NotAllowedError",
+                        "Can't adopt non-constructed stylesheets.",
+                    )
+                }
+                _ => {
+                    return Self::type_error(
+                        "Failed to set the 'adoptedStyleSheets' property: Failed to convert value to 'CSSStyleSheet'.",
+                    )
+                }
+            }
+        }
+        webapi_css::style_sheet::Call(
+            &self.document,
+            index,
+            "setAdoptedStyleSheets",
+            &identities,
+            self.services.host.invalidate_style.as_mut(),
+            self.services.host.emit_style_sheet.as_mut(),
+        )
     }
 
     /// The area receiver of CSS wrapper `id`: `None` when `id` is no CSS

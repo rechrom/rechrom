@@ -11,12 +11,11 @@
 // answered by the facade through `bindings::CallHostMember`:
 // getActiveUniform / getActiveAttrib / getShaderPrecisionFormat return
 // WebGLActiveInfo / WebGLShaderPrecisionFormat, interfaces Rechrom does not
-// expose (they stay plain records, as before). Members in neither list are
-// not installed: getParameter (its VIEWPORT / SCISSOR_BOX /
-// ALIASED_*_RANGE results are Int32Array / Float32Array, which no host
-// value carries), drawBuffers (sequence<GLenum> arguments do not cross yet)
-// and the non-standard __snapshot keep their hand-written script, and every
-// other member is not exposed yet.
+// expose (they stay plain records, as before); getParameter (its VIEWPORT /
+// SCISSOR_BOX / ALIASED_*_RANGE results are new Int32Array / Float32Array
+// objects the runtime creates) and readPixels (its [ViewReference] view is
+// filled in place) are prepared by `bindings::PrepareContextMember` and run
+// with the realm runtime. Members in neither list are not exposed yet.
 //
 // WebGLBuffer, WebGLProgram, WebGLShader, WebGLTexture, WebGLUniformLocation
 // and WebGLVertexArrayObject are bound for their interface objects only (the
@@ -107,9 +106,16 @@ const WEBGL2_NATIVE: &[&str] = &[
     "uniform4uiv",
     "createVertexArray",
     "bindVertexArray",
+    "drawBuffers",
 ];
 
-const BASE_HOST: &[&str] = &["getActiveUniform", "getActiveAttrib", "getShaderPrecisionFormat"];
+const BASE_HOST: &[&str] = &[
+    "getActiveUniform",
+    "getActiveAttrib",
+    "getShaderPrecisionFormat",
+    "getParameter",
+    "readPixels",
+];
 
 fn main() {
     let webgl2: Vec<&'static str> = BASE_NATIVE.iter().chain(WEBGL2_NATIVE).copied().collect();

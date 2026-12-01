@@ -38,6 +38,9 @@
 //   texImage2D overload set seven trait methods no implementation answers.
 //   A six-argument call then fails the argument-count check, as the
 //   hand-written binding's call did.
+// - readPixels carries the Rechrom [ViewReference] adaptation: its view
+//   crosses as itself so the implementation fills it in place, as
+//   ReadPixelsHelper writes into the DOMArrayBufferView's base address.
 
 // https://www.khronos.org/registry/webgl/specs/latest/1.0/#WebGLRenderingContextBase
 
@@ -617,7 +620,7 @@ interface mixin WebGLRenderingContextBase {
     void pixelStorei(GLenum pname, GLint param);
     void polygonOffset(GLfloat factor, GLfloat units);
 
-    void readPixels(
+    [ViewReference] void readPixels(
         GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type,
         [AllowShared, BufferSourceTypeNoSizeLimit] ArrayBufferView? pixels);
 

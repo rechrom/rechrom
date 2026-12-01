@@ -11,7 +11,7 @@ use super::*;
 use interaction::dispatch::bindings::script_invocation::ScriptNativeObject;
 use std::any::Any;
 
-struct NativeRange(dom::DOMRangeHandle);
+pub(super) struct NativeRange(pub(super) dom::DOMRangeHandle);
 
 impl ScriptNativeObject for NativeRange {
     fn AsAny(&self) -> &dyn Any {
@@ -28,7 +28,7 @@ impl DOMJavaScriptBindings {
         webapi_dom::dom_exception::ThrowRangeError(error)
     }
 
-    fn NativeRange(&self, id: HostObjectId) -> Option<Rc<NativeRange>> {
+    pub(super) fn NativeRange(&self, id: HostObjectId) -> Option<Rc<NativeRange>> {
         self.native_store
             .NativeFromValue(&HostValue::Object(HostObjectRef { id }))
     }

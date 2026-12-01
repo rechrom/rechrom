@@ -42,6 +42,9 @@ pub enum CSSReceiver {
     Rule(StyleSheetRef, usize),
     /// `document.fonts` of the Document node `document`.
     FontFaceSet { document: usize },
+    /// `styleSheets` of the Document or ShadowRoot node `scope`
+    /// (TreeScope::StyleSheets).
+    StyleSheetList { scope: usize },
     /// The CSSStyleSheet interface object itself (`new CSSStyleSheet()`):
     /// the constructor runs on the current Document node `document`.
     StyleSheetConstructor { document: usize },
@@ -103,6 +106,7 @@ pub fn Implements(interface: &str, receiver: &CSSReceiver) -> bool {
             | ("CSSRuleList", CSSReceiver::RuleList(_))
             | ("CSSRule" | "CSSStyleRule", CSSReceiver::Rule(..))
             | ("FontFaceSet", CSSReceiver::FontFaceSet { .. })
+            | ("StyleSheetList", CSSReceiver::StyleSheetList { .. })
     )
 }
 
@@ -194,6 +198,11 @@ pub fn Dispatch(
         ("FontFaceSet", CSSReceiver::FontFaceSet { document }) => {
             let mut binding = crate::font_face_set::FontFaceSetBinding { services, document };
             crate::idl::DispatchFontFaceSet(&mut binding, operation, member, arguments)
+                .map(CSSOperation::Done)
+        }
+        ("StyleSheetList", CSSReceiver::StyleSheetList { scope }) => {
+            let mut binding = crate::style_sheet::StyleSheetListBinding { services, scope };
+            crate::idl::DispatchStyleSheetList(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)
         }
         _ => None,

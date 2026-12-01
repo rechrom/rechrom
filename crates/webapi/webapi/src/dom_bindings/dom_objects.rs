@@ -30,6 +30,8 @@ const DOM_OBJECT_INTERFACES: &[&str] = &[
     "ResizeObserver",
     "ResizeObserverEntry",
     "ResizeObserverSize",
+    "NamedNodeMap",
+    "Attr",
 ];
 
 /// Root reason of a MutationObserver with registrations: Blink's
@@ -228,7 +230,9 @@ impl DOMJavaScriptBindings {
         let actual = self.DOMObjectInterface(receiver)?;
         Some(
             actual == interface
-                || (actual == "StaticRange" && matches!(interface, "NodeRange" | "AbstractRange")),
+                || (actual == "StaticRange" && matches!(interface, "NodeRange" | "AbstractRange"))
+                // attr.idl: `interface Attr : Node`.
+                || (actual == "Attr" && interface == "Node"),
         )
     }
 
@@ -318,6 +322,51 @@ impl DOMJavaScriptBindings {
                         member,
                         arguments,
                     )
+                }?;
+                Some(webapi_dom::operations::Run(&self.emit_mutation, dom_operation))
+            }
+            // Element.attributes' NamedNodeMap and its Attr nodes
+            // (`webapi_dom::named_node_map`): a NamedNodeMap's indexed and
+            // named properties, then the generated members, then an Attr's
+            // Node members.
+            "NamedNodeMap" | "Attr" => {
+                let dom_operation = {
+                    let owner = self.document.borrow();
+                    let document = owner.GetDocument();
+                    if interface == "NamedNodeMap" && operation == IDLOperation::Get {
+                        if let Some(result) = webapi_dom::named_node_map::IndexedOrNamedProperty(
+                            document,
+                            store,
+                            &self.attr_nodes,
+                            receiver,
+                            member,
+                        ) {
+                            return Some(result);
+                        }
+                    }
+                    webapi_dom::named_node_map::DispatchAttr(
+                        document,
+                        store,
+                        &self.attr_nodes,
+                        interface,
+                        receiver,
+                        operation,
+                        member,
+                        arguments,
+                    )
+                    .or_else(|| {
+                        (interface == "Attr").then(|| {
+                            webapi_dom::named_node_map::AttrNodeMember(
+                                document,
+                                store,
+                                &self.attr_nodes,
+                                receiver,
+                                operation,
+                                member,
+                                arguments,
+                            )
+                        })?
+                    })
                 }?;
                 Some(webapi_dom::operations::Run(&self.emit_mutation, dom_operation))
             }
@@ -505,7 +554,83 @@ impl DOMJavaScriptBindings {
     /// Whether `interface` is one of this module's interfaces (or a range
     /// interface a StaticRange implements).
     pub(super) fn IsDOMObjectInterface(interface: &str) -> bool {
-        DOM_OBJECT_INTERFACES.contains(&interface) || matches!(interface, "NodeRange" | "AbstractRange")
+        DOM_OBJECT_INTERFACES.contains(&interface)
+            || matches!(interface, "NodeRange" | "AbstractRange" | "Node")
+    }
+
+    /// Element::attributesForBindings (element.cc:1773-1782): the
+    /// element's one NamedNodeMap wrapper.
+    pub(super) fn ElementAttributes(&self, element: HostObjectId) -> HostResult {
+        let map = self.attr_nodes.NamedNodeMap(element);
+        Self::value(HostValue::Object(self.native_store.Wrap("NamedNodeMap", map)))
+    }
+
+    /// Whether wrapper `receiver` is a NamedNodeMap (its indexed and named
+    /// properties are intercepted).
+    pub(super) fn IsNamedNodeMap(&self, receiver: HostObjectId) -> bool {
+        self.DOMObjectInterface(receiver) == Some("NamedNodeMap")
+    }
+
+    /// An Attr's Node members (`webapi_dom::named_node_map::AttrNodeMember`):
+    /// `None` when `receiver` is no Attr.
+    pub(super) fn AttrNodeMember(
+        &self,
+        receiver: HostObjectId,
+        operation: IDLOperation,
+        member: &str,
+        arguments: &[HostValue],
+    ) -> Option<HostResult> {
+        if self.DOMObjectInterface(receiver) != Some("Attr") {
+            return None;
+        }
+        let dom_operation = {
+            let owner = self.document.borrow();
+            webapi_dom::named_node_map::AttrNodeMember(
+                owner.GetDocument(),
+                &*self.native_store,
+                &self.attr_nodes,
+                receiver,
+                operation,
+                member,
+                arguments,
+            )
+        };
+        Some(match dom_operation {
+            Some(operation) => webapi_dom::operations::Run(&self.emit_mutation, operation),
+            None => Self::type_error("Illegal invocation"),
+        })
+    }
+
+    /// Range::createContextualFragment (a host member of the generated
+    /// Range): the DOM area chooses the context element and records the
+    /// fragment's creation and parse (`webapi_dom::range::
+    /// CreateContextualFragment`), which the Page applies with its
+    /// fragment parser; answers the new DocumentFragment. `None` when
+    /// `receiver` is no live Range.
+    pub(super) fn CreateContextualFragment(
+        &self,
+        receiver: HostObjectId,
+        arguments: &[HostValue],
+    ) -> Option<HostResult> {
+        let range = self.NativeRange(receiver)?;
+        let markup = match arguments.first() {
+            Some(HostValue::String(text)) => text.clone(),
+            Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
+            _ => String::new(),
+        };
+        let created = {
+            let owner = self.document.borrow();
+            webapi_dom::range::CreateContextualFragment(owner.GetDocument(), &range.0, markup)
+        };
+        Some(match created {
+            Ok((mutations, fragment)) => {
+                for mutation in &mutations {
+                    (self.emit_mutation.borrow_mut())(mutation);
+                }
+                Self::value(HostValue::Object(HostObjectRef { id: fragment }))
+            }
+            Err(error) => error,
+        })
     }
 
     /// Whether node `receiver` is a Document.

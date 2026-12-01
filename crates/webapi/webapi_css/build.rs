@@ -6,14 +6,22 @@
 // interfaces into $OUT_DIR/webidl.js.
 //
 // `native` members are implemented by this area (`bindings::Dispatch` over
-// a `CSSReceiver`). Members in neither list keep their hand-written
-// bootstrap script (CSSStyleSheet.replace and FontFaceSet ready / check /
-// load, which need promises) or are not exposed yet (StyleSheet href,
-// media and disabled, whose CSSOM state is not projected).
+// a `CSSReceiver`); CSSStyleSheet.replace and FontFaceSet.load return their
+// value and the facade settles the promise with the realm runtime
+// (ToResolvedPromise), and `host` FontFaceSet.ready is the Document's
+// ReadyProperty (`font_face_set::FontFaceSetDocument`). Members in neither
+// list are not exposed yet (StyleSheet href, media and disabled, whose
+// CSSOM state is not projected).
 use webidl_codegen::Binding;
 
 fn main() {
     webidl_codegen::GenerateBindings(&[
+        // DocumentOrShadowRoot::styleSheets (style_sheet_list.cc).
+        Binding {
+            interface: "StyleSheetList",
+            native: &["item", "length"],
+            host: &[],
+        },
         Binding {
             interface: "CSSStyleDeclaration",
             native: &[
@@ -31,7 +39,7 @@ fn main() {
             interface: "CSSStyleSheet",
             native: &[
                 "constructor", "ownerRule", "cssRules", "insertRule", "deleteRule",
-                "replaceSync", "rules", "addRule", "removeRule",
+                "replace", "replaceSync", "rules", "addRule", "removeRule",
             ],
             host: &[],
         },
@@ -54,8 +62,8 @@ fn main() {
         },
         Binding {
             interface: "FontFaceSet",
-            native: &["status"],
-            host: &[],
+            native: &["status", "check", "load"],
+            host: &["ready"],
         },
         // The CSS namespace (css.idl, `css_namespace`): its operations
         // cross as `__idlStatic` calls.

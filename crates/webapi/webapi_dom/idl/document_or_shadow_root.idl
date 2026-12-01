@@ -24,14 +24,19 @@ interface mixin DocumentOrShadowRoot {
     // [Measure] Element? elementFromPoint(double x, double y);
     // [Measure] sequence<Element> elementsFromPoint(double x, double y);
     readonly attribute Element? activeElement;
-    // [SameObject] readonly attribute StyleSheetList styleSheets;
+    [SameObject] readonly attribute StyleSheetList styleSheets;
     // PointerLock API
     // https://w3c.github.io/pointerlock/
     // readonly attribute Element? pointerLockElement;
     // Fullscreen API
     // https://fullscreen.spec.whatwg.org/
     [LegacyLenientSetter] readonly attribute Element? fullscreenElement;
-    // [MeasureAs=AdoptedStyleSheets] attribute ObservableArray<CSSStyleSheet> adoptedStyleSheets;
+    // Rechrom: ObservableArray<CSSStyleSheet> is spelled FrozenArray (the
+    // generator has no observable array): the getter answers a new Array of
+    // the adopted sheets, the setter converts a sequence and the facade
+    // validates each sheet (TreeScope::OnAdoptedStyleSheetSet's
+    // NotAllowedError is thrown, [RaisesException=Setter]).
+    [MeasureAs=AdoptedStyleSheets, RaisesException=Setter] attribute FrozenArray<CSSStyleSheet> adoptedStyleSheets;
     // Picture-in-picture API
     // https://w3c.github.io/picture-in-picture/#documentorshadowroot-extension
     // [Measure] readonly attribute Element? pictureInPictureElement;

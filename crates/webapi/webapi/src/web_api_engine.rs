@@ -301,6 +301,14 @@ impl WebApiEngine {
         webapi_dom::observers::NotifyResizeObservers(&*host, runtime)
     }
 
+    /// LocalFrameView::PerformPostLayoutTasks -> FontFaceSetDocument::
+    /// DidLayout (local_frame_view.cc:1894-1920) for this Window's
+    /// Document: a pending document.fonts.ready whose fonts finished
+    /// loading resolves in a task of the Window.
+    pub fn FontFaceSetDidLayout(&self) {
+        self.dom.borrow_mut().FontFaceSetDidLayout();
+    }
+
     /// LocalFrameView::ClearResizeObserverLimit for this Window.
     pub fn ClearResizeObserverLimit(&self) {
         let host = self.dom.borrow().ObserverHost();

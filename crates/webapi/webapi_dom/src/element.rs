@@ -3,7 +3,7 @@
 //! crates/webapi/webapi/src/dom_bindings.rs, and the Element / ShadowRoot
 //! methods moved from its `call` arms (dispatched by `crate::operations`).
 
-use std::collections::HashMap;
+
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use dom::persistent_document::{DOMAttribute, DOMNamespace, DOMNode, DOMNodeType};
@@ -84,46 +84,6 @@ pub fn AttributeNames(document: &Document, index: usize, member: &str) -> DOMOpe
             }),
     );
     value(HostValue::Record(fields)).into()
-}
-
-/// NamedNodeMap (Element.attributes): one Attr record (name, localName,
-/// namespaceURI, prefix, value) per attribute in canonical order, or `None`
-/// for a non-element receiver. The facade owns the record wrapper ids.
-pub fn AttrRecords(node: &DOMNode) -> Option<Vec<HashMap<String, HostValue>>> {
-    if node.Type() != DOMNodeType::kElement {
-        return None;
-    }
-    Some(
-        node.Attributes()
-            .iter()
-            .map(|attribute| {
-                HashMap::from([
-                    ("name".into(), HostValue::String(QualifiedName(attribute))),
-                    (
-                        "localName".into(),
-                        HostValue::String(attribute.local_name.clone()),
-                    ),
-                    (
-                        "namespaceURI".into(),
-                        if attribute.namespace_uri.is_empty() {
-                            HostValue::Null(JavaScriptNull)
-                        } else {
-                            HostValue::String(attribute.namespace_uri.clone())
-                        },
-                    ),
-                    (
-                        "prefix".into(),
-                        if attribute.prefix.is_empty() {
-                            HostValue::Null(JavaScriptNull)
-                        } else {
-                            HostValue::String(attribute.prefix.clone())
-                        },
-                    ),
-                    ("value".into(), HostValue::String(attribute.value.clone())),
-                ])
-            })
-            .collect(),
-    )
 }
 
 /// ShadowRoot.referenceTarget getter and setter.

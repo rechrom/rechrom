@@ -1052,20 +1052,7 @@ impl Context {
     /// this context probed (`array_buffer_class`), as `array_buffer_copy`
     /// relies on.
     pub fn typed_array_info(&self, value: &Value) -> Option<(&'static str, usize)> {
-        const NAMES: [&str; 12] = [
-            "Uint8ClampedArray",
-            "Int8Array",
-            "Uint8Array",
-            "Int16Array",
-            "Uint16Array",
-            "Int32Array",
-            "Uint32Array",
-            "BigInt64Array",
-            "BigUint64Array",
-            "Float16Array",
-            "Float32Array",
-            "Float64Array",
-        ];
+        const NAMES: [&str; 12] = TYPED_ARRAY_NAMES;
         let Value::Object(object) = value else {
             return None;
         };
@@ -1424,6 +1411,33 @@ impl Context {
                 Value::Str(v) => v,
                 _ => unreachable!(),
             }
+        }
+    }
+    /// A new TypedArray of element type `name` ("Int32Array", ... as
+    /// `typed_array_info` names them) over a new ArrayBuffer holding a copy
+    /// of `bytes` (Blink's DOMTypedArray<T>::Create(span) + ToV8):
+    /// JS_NewTypedArray over JS_NewArrayBufferCopy, with the realm's
+    /// intrinsic prototype whatever author code did to the global.
+    pub fn new_typed_array_copy(&mut self, name: &str, bytes: &[u8]) -> JsResult<Value> {
+        const ELEMENT_SIZE_LOG2: [u8; 12] = [0, 0, 0, 1, 1, 2, 2, 3, 3, 1, 2, 3];
+        let Some(kind) = TYPED_ARRAY_NAMES.iter().position(|candidate| *candidate == name) else {
+            return Err(self.type_error("unknown typed array type"));
+        };
+        if bytes.len() % (1usize << ELEMENT_SIZE_LOG2[kind]) != 0 {
+            return Err(self.type_error("byte length is not a multiple of the element size"));
+        }
+        let buffer = self.new_array_buffer_copy(bytes)?;
+        let Value::Object(object) = &buffer else {
+            return Err(self.type_error("ArrayBuffer allocation failed"));
+        };
+        let mut arguments = [object.0.raw, JS_UNDEFINED, JS_UNDEFINED];
+        unsafe {
+            self.accept(JS_NewTypedArray(
+                self.owner.ctx,
+                1,
+                arguments.as_mut_ptr(),
+                kind as u32,
+            ))
         }
     }
     pub fn new_array_buffer_copy(&mut self, bytes: &[u8]) -> JsResult<Value> {
@@ -3496,3 +3510,20 @@ mod tests {
 
 mod clone;
 pub(in crate::quickjs_javascript_runtime) use clone::CloneFailure;
+
+/// quickjs.c's JSTypedArrayEnum order (JS_TYPED_ARRAY_UINT8C ..
+/// JS_TYPED_ARRAY_FLOAT64), which is also its typed array class order.
+const TYPED_ARRAY_NAMES: [&str; 12] = [
+    "Uint8ClampedArray",
+    "Int8Array",
+    "Uint8Array",
+    "Int16Array",
+    "Uint16Array",
+    "Int32Array",
+    "Uint32Array",
+    "BigInt64Array",
+    "BigUint64Array",
+    "Float16Array",
+    "Float32Array",
+    "Float64Array",
+];

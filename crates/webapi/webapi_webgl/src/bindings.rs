@@ -776,6 +776,86 @@ impl WebGL2RenderingContextImpl for WebGLContextBinding<'_> {
         self.context.BindVertexArray(vertex_array);
         Ok(())
     }
+
+    /// WebGL2RenderingContextBase::drawBuffers
+    /// (webgl2_rendering_context_base.cc:3330-3383): the engine validates
+    /// the buffers against the bound (default) framebuffer.
+    fn drawBuffers(&mut self, buffers: Vec<u32>) -> IDLResult<()> {
+        self.context.DrawBuffers(&buffers);
+        Ok(())
+    }
+}
+
+/// WebGLRenderingContextBase::getParameter
+/// (webgl_rendering_context_base.cc:3990-4200) and readPixels
+/// (webgl_rendering_context_base.cc:5273-5345), host members of the
+/// generated contexts ([CallWith=ScriptState] / a [ViewReference] view):
+/// the facade prepares them here and runs the continuation with the realm
+/// runtime, which creates getParameter's typed-array results
+/// (GetWebGLIntArrayParameter / GetWebGLFloatArrayParameter,
+/// webgl_rendering_context_base.cc:8041-8085: a new DOMInt32Array /
+/// DOMFloat32Array per call) and fills readPixels' destination view.
+/// `None` for any other member or receiver.
+pub fn PrepareContextMember(
+    contexts: &WebGLContexts,
+    context_id: HostObjectId,
+    member: &str,
+    arguments: &[HostValue],
+) -> Option<javascript::javascript_runtime::HostContinuation> {
+    let context = contexts.Context(context_id)?;
+    match member {
+        "getParameter" => {
+            let pname = match arguments.first() {
+                Some(HostValue::Number(value)) => *value as u32,
+                _ => return Some(Box::new(|_| webapi_bindings::host_result::type_error("Illegal invocation"))),
+            };
+            let result =
+                crate::rendering_context::CallWebGLContext(&context, member, arguments, &mut || {});
+            let kind = match pname {
+                webgl::VIEWPORT | webgl::SCISSOR_BOX => "Int32Array",
+                webgl::ALIASED_POINT_SIZE_RANGE | webgl::ALIASED_LINE_WIDTH_RANGE => "Float32Array",
+                _ => return Some(Box::new(move |_| result)),
+            };
+            Some(Box::new(move |runtime| match &result.value {
+                HostValue::Bytes(bytes) => runtime.CreateTypedArray(kind, bytes),
+                _ => result,
+            }))
+        }
+        "readPixels" => {
+            let number = |index: usize| match arguments.get(index) {
+                Some(HostValue::Number(value)) => *value,
+                _ => 0.0,
+            };
+            let (x, y, width, height) =
+                (number(0) as i32, number(1) as i32, number(2) as i32, number(3) as i32);
+            let (format, kind) = (number(4) as u32, number(5) as u32);
+            let pixels = arguments.get(6).cloned().unwrap_or_default();
+            Some(Box::new(move |runtime| {
+                // ReadPixelsHelper: a null destination is INVALID_VALUE.
+                let destination = match &pixels {
+                    HostValue::Null(_) | HostValue::Undefined(_) => None,
+                    view => Some((view, runtime.TypedArrayInfo(view).unwrap_or(("DataView", 0)))),
+                };
+                let Some((view, (view_type, byte_length))) = destination else {
+                    context.ReadPixels(x, y, width, height, format, kind, None);
+                    return HostResult::default();
+                };
+                if let Some(bytes) = context.ReadPixels(
+                    x,
+                    y,
+                    width,
+                    height,
+                    format,
+                    kind,
+                    Some((view_type, byte_length)),
+                ) {
+                    runtime.WriteTypedArray(view, &bytes);
+                }
+                HostResult::default()
+            }))
+        }
+        _ => None,
+    }
 }
 
 /// Whether wrapper `id` implements `interface`: the receiver and argument
@@ -811,12 +891,12 @@ pub fn Dispatch(
 }
 
 /// The host-answered context members: the generated `host` members
-/// (getActiveUniform, getActiveAttrib, getShaderPrecisionFormat, whose
-/// WebGLActiveInfo / WebGLShaderPrecisionFormat stay plain records) and the
-/// hand-written script's getParameter, drawBuffers and __snapshot. WebGL
-/// object wrapper arguments resolve to their engine names, then
-/// `rendering_context::CallWebGLContext` answers as before. Any other
-/// member is unhandled.
+/// getActiveUniform, getActiveAttrib and getShaderPrecisionFormat (whose
+/// WebGLActiveInfo / WebGLShaderPrecisionFormat stay plain records);
+/// getParameter and readPixels are prepared with the runtime
+/// ([`PrepareContextMember`]). WebGL object wrapper arguments resolve to
+/// their engine names, then `rendering_context::CallWebGLContext` answers
+/// as before. Any other member is unhandled.
 pub fn CallHostMember(
     contexts: &WebGLContexts,
     context_id: HostObjectId,
@@ -826,12 +906,7 @@ pub fn CallHostMember(
 ) -> HostResult {
     if !matches!(
         member,
-        "getActiveUniform"
-            | "getActiveAttrib"
-            | "getShaderPrecisionFormat"
-            | "getParameter"
-            | "drawBuffers"
-            | "__snapshot"
+        "getActiveUniform" | "getActiveAttrib" | "getShaderPrecisionFormat"
     ) {
         return unhandled();
     }

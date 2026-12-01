@@ -364,6 +364,45 @@ fn main() {
             },
         ]);
     }
+    // Group 9: Element.attributes (NamedNodeMap / Attr, `named_node_map`),
+    // Range.createContextualFragment (the facade records the DOM area's
+    // fragment-parsing mutations), FontFaceSource.fonts and
+    // DocumentOrShadowRoot.styleSheets / adoptedStyleSheets (the CSS area's
+    // objects, host members the facade answers).
+    {
+        for binding in &mut bindings {
+            match binding.interface {
+                "Element" => binding.host = Extend(binding.host, &["attributes"]),
+                "Document" => {
+                    binding.host =
+                        Extend(binding.host, &["fonts", "styleSheets", "adoptedStyleSheets"])
+                }
+                "ShadowRoot" => {
+                    binding.host = Extend(binding.host, &["styleSheets", "adoptedStyleSheets"])
+                }
+                "Range" => binding.host = Extend(binding.host, &["createContextualFragment"]),
+                _ => {}
+            }
+        }
+        bindings.extend([
+            Binding {
+                interface: "NamedNodeMap",
+                native: &[
+                    "length", "item", "getNamedItem", "getNamedItemNS", "setNamedItem",
+                    "setNamedItemNS", "removeNamedItem", "removeNamedItemNS",
+                ],
+                host: &[],
+            },
+            Binding {
+                interface: "Attr",
+                native: &[
+                    "namespaceURI", "prefix", "localName", "name", "value", "ownerElement",
+                    "specified",
+                ],
+                host: &[],
+            },
+        ]);
+    }
     webidl_codegen::GenerateBindings(&bindings);
 }
 

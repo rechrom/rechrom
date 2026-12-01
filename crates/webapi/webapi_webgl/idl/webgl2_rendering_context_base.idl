@@ -8,7 +8,8 @@
 // adaptation: the WebGL2 overloads of members the webgl area binds from
 // WebGLRenderingContextBase are commented out: bufferData(..., srcOffset,
 // length), the nine texImage2D overloads (PBO offset, TexImageSource,
-// srcData + srcOffset) and the srcOffset / srcLength forms of
+// srcData + srcOffset), the two readPixels overloads (destination offset,
+// PBO offset) and the srcOffset / srcLength forms of
 // uniform[1-4][fi]v and uniformMatrix[2-4]fv. The webgl engine has no
 // sub-range or PBO upload, and with them out a WebGL2 call with extra
 // arguments selects the WebGL1 overload (overload resolution clamps the
@@ -533,7 +534,8 @@ interface mixin WebGL2RenderingContextBase {
     void bindVertexArray(WebGLVertexArrayObject? vertexArray);
 
     /* Reading */
-    void readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type,
-        [AllowShared, BufferSourceTypeNoSizeLimit] ArrayBufferView dstData, GLintptr offset);
-    void readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, GLintptr offset);
+    // Rechrom: the readPixels overloads are commented out (see the header).
+    // void readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type,
+    //     [AllowShared, BufferSourceTypeNoSizeLimit] ArrayBufferView dstData, GLintptr offset);
+    // void readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, GLintptr offset);
 };

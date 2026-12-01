@@ -260,6 +260,8 @@ impl WindowWrapperStore {
                 | "PerformanceObserverEntryList"
                 | "GPU"
                 | "CustomElementRegistry"
+                | "NamedNodeMap"
+                | "Attr"
         ) {
             self.classes
                 .borrow_mut()

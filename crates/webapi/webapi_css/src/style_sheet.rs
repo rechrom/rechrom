@@ -21,7 +21,7 @@ use crate::bindings::{CSSBindingServices, CSSDoors};
 use crate::doors::{EmitStyleSheet, InvalidateStyle};
 use crate::idl::{
     CSSRuleImpl, CSSRuleListImpl, CSSStyleRuleImpl, CSSStyleSheetImpl, CSSStyleSheetInit,
-    StyleSheetImpl,
+    StyleSheetImpl, StyleSheetListImpl,
 };
 
 /// The host members `Call` implements.
@@ -604,6 +604,26 @@ impl CSSStyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
         let mut doors = self.services.doors.borrow_mut();
         ReplaceSync(self.services.document_owner, sheet, &text.ToText(), &mut doors)
     }
+    // cpp: css_style_sheet.cc CSSStyleSheet::replace (Chromium core/css at
+    // 6c1d401f, css_style_sheet.cc:556-573): a constructed sheet's text is
+    // replaced synchronously (SetText), and the result is
+    // ToResolvedPromise(this). The sheet's wrapper is returned; the facade
+    // settles the promise with the realm runtime. A non-constructed sheet
+    // is NotAllowedError (the generated wrapper rejects with it).
+    fn replace(&mut self, text: DOMString) -> IDLResult<HostValue> {
+        let sheet = self.Sheet()?;
+        if !matches!(sheet, StyleSheetRef::Constructed(_)) {
+            return Err(IDLException::DOM(
+                "NotAllowedError",
+                "Can't call replace on non-constructed CSSStyleSheets.",
+            ));
+        }
+        {
+            let mut doors = self.services.doors.borrow_mut();
+            ReplaceSync(self.services.document_owner, sheet, &text.ToText(), &mut doors)?;
+        }
+        Ok(HostValue::Object(self.services.wrappers.StyleSheet(sheet)))
+    }
     // CSSStyleSheet::rules() is cssRules().
     fn rules(&self) -> IDLResult<HostObjectRef> {
         self.cssRules()
@@ -635,6 +655,43 @@ impl CSSStyleSheetImpl for CSSStyleSheetBinding<'_, '_> {
     fn removeRule(&mut self, index: u32) -> IDLResult<()> {
         self.deleteRule(index)
     }
+}
+
+/// StyleSheetList of a Document or ShadowRoot (core/css/style_sheet_list.cc
+/// at 6c1d401f: StyleSheetList::item / length over
+/// TreeScope::StyleSheets()) behind the generated `StyleSheetListImpl`. The
+/// list is live: each call reads the scope's current sheets.
+pub struct StyleSheetListBinding<'s, 'a> {
+    pub services: &'s CSSBindingServices<'a>,
+    pub scope: usize,
+}
+
+impl StyleSheetListImpl for StyleSheetListBinding<'_, '_> {
+    // style_sheet_list.cc:51-56 StyleSheetList::item: null past the end.
+    fn item(&mut self, index: u32) -> IDLResult<Option<HostObjectRef>> {
+        let count = self.length()?;
+        Ok((index < count).then(|| {
+            self.services.wrappers.StyleSheet(StyleSheetRef::TreeScope {
+                scope: self.scope,
+                position: index as usize,
+            })
+        }))
+    }
+    // style_sheet_list.cc:44-49 StyleSheetList::length.
+    fn length(&self) -> IDLResult<u32> {
+        let owner = self.services.document_owner.borrow();
+        Ok(owner.GetDocument().StyleSheetsForNode(self.scope).len() as u32)
+    }
+}
+
+/// The constructed sheets adopted by the Document or ShadowRoot node
+/// `scope`, in order (TreeScope::EnsureAdoptedStyleSheets, tree_scope.cc:447-454).
+pub fn AdoptedStyleSheets(document: &dom::Document, scope: usize) -> Vec<StyleSheetRef> {
+    document
+        .AdoptedStyleSheetsForTreeScope(scope)
+        .iter()
+        .map(|sheet| StyleSheetRef::Constructed(sheet.Identity()))
+        .collect()
 }
 
 /// CSSRuleList of a sheet (core/css/css_rule_list.cc) behind the generated

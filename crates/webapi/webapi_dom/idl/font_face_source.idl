@@ -1,0 +1,14 @@
+// Copyright 2017 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/core/css/
+// font_face_source.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
+// (document.idl's `Document includes FontFaceSource`). FontFaceSet is the
+// CSS area's interface; `fonts` is a host member the facade answers with
+// the Document's FontFaceSet wrapper.
+
+// spec: https://drafts.csswg.org/css-font-loading/#font-face-source
+interface mixin FontFaceSource {
+  [MeasureAs=DocumentFonts] readonly attribute FontFaceSet fonts;
+};

@@ -253,12 +253,42 @@ pub fn ParseInnerHTMLFragment(
             message: "invalid innerHTML target",
         });
     }
+    // Range::createContextualFragment (Chromium core/dom/range.cc:1001-1054
+    // at 6c1d401f): a new DocumentFragment target whose `source_node_id`
+    // names the context element CreateContextualFragment parses with
+    // (core/html/parser/fragment_parser.cc:285-331).
+    let contextual = (mutation.source_node_id != 0
+        && document.Node(target).Type() == DOMNodeType::kDocumentFragment
+        && document.ShadowHost(target).is_none())
+    .then(|| document.FindNodeById(mutation.source_node_id))
+    .flatten();
     // cpp: ShadowRoot::SetInnerHTMLInternal supplies host() as the HTML
     // fragment context. A ShadowRoot itself has no element namespace.
     let context = document
-        .Node(document.ShadowHost(target).unwrap_or(target))
+        .Node(contextual.unwrap_or_else(|| document.ShadowHost(target).unwrap_or(target)))
         .clone();
     let fragment = ParseHTMLFragment(document, &context, &mutation.value);
+    if contextual.is_some() {
+        // fragment_parser.cc:314-328: pop <html> and <body> and remove
+        // <head> (RemoveElementPreservingChildren), continuing with the
+        // popped element's first child.
+        let mut position = 0;
+        loop {
+            let Some(child) = document.Node(fragment).Children().get(position).copied() else {
+                break;
+            };
+            let node = document.Node(child);
+            if node.IsHTMLElement("html") || node.IsHTMLElement("head") || node.IsHTMLElement("body") {
+                for grandchild in node.Children().to_vec() {
+                    document.Remove(grandchild);
+                    document.InsertBefore(fragment, grandchild, child);
+                }
+                document.Remove(child);
+            } else {
+                position += 1;
+            }
+        }
+    }
     if let Some(contents) = document.TemplateContents(target) {
         target = contents;
     }

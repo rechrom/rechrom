@@ -3216,6 +3216,13 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
         })();
         script_result(result)
     }
+    fn CreateTypedArray(&mut self, kind: &str, bytes: &[u8]) -> HostResult {
+        let result = (|| {
+            let _roots = SynchronizeHostGraph(self.context, self.state)?;
+            self.context.new_typed_array_copy(kind, bytes)
+        })();
+        script_result(result)
+    }
     fn TypedArrayInfo(&mut self, value: &HostValue) -> Option<(&'static str, usize)> {
         let value = to_js(self.context, self.state, value).ok()?;
         self.context.typed_array_info(&value)

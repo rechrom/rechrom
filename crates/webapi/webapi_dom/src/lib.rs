@@ -28,6 +28,7 @@ pub mod element;
 pub mod geometry;
 pub mod idl;
 pub mod mutation_observers;
+pub mod named_node_map;
 pub mod node;
 pub mod observers;
 pub mod operations;

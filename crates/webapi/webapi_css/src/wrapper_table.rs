@@ -27,6 +27,9 @@ pub enum CSSWrapperKey {
     Rule(StyleSheetRef, usize),
     /// `document.fonts` of the Document wrapper id.
     FontFaceSet(u64),
+    /// `styleSheets` of the Document or ShadowRoot wrapper id ([SameObject]
+    /// StyleSheetList, TreeScope::StyleSheets).
+    StyleSheetList(u64),
 }
 
 #[derive(Default)]
@@ -39,7 +42,7 @@ pub struct CSSWrapperTable {
 }
 
 impl CSSWrapperTable {
-    /// Record that declaration wrapper uid=197108(Administrator) gid=197121 groups=197121's interceptor object is being
+    /// Record that declaration wrapper `id`'s interceptor object is being
     /// created: false when it already was.
     pub fn MarkInterceptorCreated(&mut self, id: u64) -> bool {
         self.interceptors.insert(id)
@@ -47,6 +50,11 @@ impl CSSWrapperTable {
 
     pub fn Key(&self, id: u64) -> Option<CSSWrapperKey> {
         self.keys.get(&id).copied()
+    }
+
+    /// The wrapper id bound to `key`, if any.
+    pub fn Id(&self, key: CSSWrapperKey) -> Option<u64> {
+        self.ids.get(&key).copied()
     }
 
     /// The area receiver of CSS wrapper `id`: `None` when `id` is no CSS
@@ -76,6 +84,9 @@ impl CSSWrapperTable {
             CSSWrapperKey::FontFaceSet(document) => {
                 node(document).map(|document| CSSReceiver::FontFaceSet { document })
             }
+            CSSWrapperKey::StyleSheetList(scope) => {
+                node(scope).map(|scope| CSSReceiver::StyleSheetList { scope })
+            }
         })
     }
 
@@ -85,8 +96,9 @@ impl CSSWrapperTable {
         self.ids.insert(key, id);
     }
 
-    /// The interface whose prototype the wrapper takes (FontFaceSet takes
-    /// it when bound, its native object being a generic EventTarget).
+    /// The interface whose prototype the wrapper takes (FontFaceSet's
+    /// native object is a generic EventTarget bound to the key before its
+    /// wrapper exists).
     pub fn InterfaceName(&self, id: u64) -> Option<&'static str> {
         Some(match self.Key(id)? {
             CSSWrapperKey::InlineStyle(_) | CSSWrapperKey::ComputedStyle(_) => {
@@ -96,15 +108,18 @@ impl CSSWrapperTable {
             CSSWrapperKey::RuleList(_) => "CSSRuleList",
             // The projected CSSOM exposes style rules only.
             CSSWrapperKey::Rule(..) => "CSSStyleRule",
-            CSSWrapperKey::FontFaceSet(_) => return None,
+            CSSWrapperKey::FontFaceSet(_) => "FontFaceSet",
+            CSSWrapperKey::StyleSheetList(_) => "StyleSheetList",
         })
     }
 
-    /// Every CSS wrapper but CSSRuleList (whose indexed getter needs the
-    /// host property path) resolves its members on its prototype.
+    /// Every CSS wrapper but CSSRuleList and StyleSheetList (whose indexed
+    /// getters need the host property path) resolves its members on its
+    /// prototype.
     pub fn UsesOrdinaryProperties(&self, id: u64) -> bool {
-        self.Key(id)
-            .is_some_and(|key| !matches!(key, CSSWrapperKey::RuleList(_)))
+        self.Key(id).is_some_and(|key| {
+            !matches!(key, CSSWrapperKey::RuleList(_) | CSSWrapperKey::StyleSheetList(_))
+        })
     }
 }
 

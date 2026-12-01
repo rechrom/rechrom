@@ -953,6 +953,14 @@ pub trait JavaScriptHostRuntime {
     /// Web IDL "create a frozen array" (3.2.36): a new Array of `values`,
     /// frozen with SetIntegrityLevel(frozen).
     fn CreateFrozenArray(&mut self, values: &[HostValue]) -> HostResult;
+    /// A new TypedArray of element type `kind` ("Int32Array",
+    /// "Float32Array", "Uint8Array", ... as `TypedArrayInfo` names them)
+    /// over a new ArrayBuffer holding a copy of `bytes` (native-endian
+    /// elements): Blink's DOMTypedArray<T>::Create + ToV8 for an `any`
+    /// result that is a typed array (WebGLRenderingContextBase::
+    /// getParameter). The thrown TypeError for an unknown kind or a byte
+    /// length that is no multiple of the element size.
+    fn CreateTypedArray(&mut self, kind: &str, bytes: &[u8]) -> HostResult;
     // The current context is already executing a host continuation. Source
     // Page::Checkpoint must drain/report without borrowing its realm again.
     fn PerformMicrotaskCheckpoint(&mut self) -> Vec<JavaScriptException>;

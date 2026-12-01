@@ -378,13 +378,6 @@ pub fn CallWebGLContext(
             }
             _ => type_error("only the default framebuffer is supported"),
         },
-        "drawBuffers" => match object(0) {
-            Some(_) => {
-                context.DrawDefaultBuffer();
-                HostResult::default()
-            }
-            None => type_error("drawBuffers requires a buffer enum"),
-        },
         "clear" => match object(0) {
             Some(mask) => {
                 context.Clear(mask);
@@ -655,10 +648,6 @@ pub fn CallWebGLContext(
             ),
         ])),
         "getError" => host_result::value(HostValue::Number(f64::from(context.GetError()))),
-        "__snapshot" => context.Snapshot().map_or_else(
-            || host_result::value(HostValue::Null(JavaScriptNull)),
-            |snapshot| host_result::value(HostValue::Bytes(snapshot.pixels.into())),
-        ),
         _ => unhandled(),
     }
 }

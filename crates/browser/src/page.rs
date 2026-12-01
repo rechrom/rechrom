@@ -7157,6 +7157,11 @@ impl Page {
             return Ok(());
         }
         self.RunResizeObserverSteps()?;
+        // LocalFrameView::PerformPostLayoutTasks -> FontFaceSetDocument::
+        // DidLayout (local_frame_view.cc:1894-1920): document.fonts.ready.
+        if let Some(scripts) = self.scripts.as_ref() {
+            scripts.FontFaceSetDidLayout();
+        }
         // LocalFrameView::RunPaintLifecyclePhase pushes the artifact of every
         // lifecycle update that painted, also outside BeginMainFrame.
         let artifact = self.CurrentPaintArtifact().map(|artifact| Arc::clone(&artifact));

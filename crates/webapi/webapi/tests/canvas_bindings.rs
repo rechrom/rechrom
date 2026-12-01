@@ -102,7 +102,7 @@ fn webgl_context_is_real_reused_and_renders_a_triangle() {
         const position=gl.getAttribLocation(program,'position');gl.enableVertexAttribArray(position);
         gl.vertexAttribPointer(position,2,gl.FLOAT,false,0,0);gl.viewport(0,0,300,150);
         gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);gl.drawArrays(gl.TRIANGLES,0,3);
-        const pixels=gl.__snapshot(), center=(75*300+150)*4;
+        const pixels=new Uint8Array(4), center=0; gl.readPixels(150,75,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
         check(pixels[center]>240&&pixels[center+3]>240,'GPU triangle readback');
         check(gl.getError()===gl.NO_ERROR,'no WebGL error');
     "#);
@@ -151,7 +151,7 @@ fn webgl2_context_renders_indexed_geometry_with_uniforms_and_vao() {
         gl.uniform4fv(gl.getUniformLocation(program,'tint'),new Float32Array([1,0,0,1]));
         gl.viewport(0,0,32,32);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
         gl.drawElements(gl.TRIANGLES,3,gl.UNSIGNED_SHORT,0);
-        const pixels=gl.__snapshot(),center=(16*32+16)*4;
+        const pixels=new Uint8Array(4),center=0; gl.readPixels(16,16,1,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
         check(pixels[center]>240&&pixels[center+3]>240,'WebGL2 indexed triangle readback');
         check(gl.getError()===gl.NO_ERROR,'no WebGL2 error');
     "#);

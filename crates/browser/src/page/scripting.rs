@@ -301,6 +301,11 @@ impl PageScripts {
         }
         steps
     }
+    /// LocalFrameView::PerformPostLayoutTasks -> FontFaceSetDocument::
+    /// DidLayout (local_frame_view.cc:1894-1920) for the root Window.
+    pub(super) fn FontFaceSetDidLayout(&self) {
+        self.owners.web_api.FontFaceSetDidLayout();
+    }
     /// LocalFrameView::ClearResizeObserverLimit for the root Window.
     pub(super) fn ClearResizeObserverLimit(&self) {
         self.owners.web_api.ClearResizeObserverLimit();

@@ -72,6 +72,25 @@ impl DOMJavaScriptBindings {
         if interface == "DOMException" {
             return self.DOMExceptionMember(receiver, member);
         }
+        // An Attr's Node attributes (attr.idl: `Attr : Node`).
+        if interface == "Node" {
+            if let Some(result) = self.AttrNodeMember(receiver, IDLOperation::Get, member, &[]) {
+                return result;
+            }
+        }
+        // Host members of the generated Element / Document / ShadowRoot
+        // whose objects live in other areas or the Window's store:
+        // Element.attributes (NamedNodeMap), FontFaceSource.fonts,
+        // DocumentOrShadowRoot.styleSheets / adoptedStyleSheets.
+        match (interface.as_str(), member.as_str()) {
+            ("Element", "attributes") => return self.ElementAttributes(receiver),
+            ("Document", "fonts") => return self.DocumentFonts(receiver),
+            ("Document" | "ShadowRoot", "styleSheets") => return self.StyleSheetListOf(receiver),
+            ("Document" | "ShadowRoot", "adoptedStyleSheets") => {
+                return self.AdoptedStyleSheetsOf(receiver)
+            }
+            _ => {}
+        }
         if let Some(result) = self.ElementScrollAttribute(receiver, interface, member, None) {
             return result;
         }
@@ -372,6 +391,20 @@ impl DOMJavaScriptBindings {
         };
         if !self.ImplementsDOMInterface(receiver, interface) {
             return Self::type_error("Illegal invocation");
+        }
+        // An Attr's Node setters (nodeValue / textContent set its value).
+        if interface == "Node" {
+            let member = member.clone();
+            if let Some(result) = self.AttrNodeMember(receiver, IDLOperation::Set, &member, rest) {
+                return result;
+            }
+        }
+        // DocumentOrShadowRoot.adoptedStyleSheets' setter: the converted
+        // sequence crosses as its length, the [CEReactions] flag, then the
+        // sheets (`emit_js`'s sequence-typed attribute wire).
+        if member == "adoptedStyleSheets" && matches!(interface.as_str(), "Document" | "ShadowRoot") {
+            let sheets = rest.get(2..).unwrap_or(&[]).to_vec();
+            return self.SetAdoptedStyleSheets(receiver, &sheets);
         }
         // Setters of the generated events-area interfaces
         // (Event.returnValue / cancelBubble).

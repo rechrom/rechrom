@@ -321,10 +321,30 @@ impl Emitter<'_> {
                 } else {
                     format!("requireInterface(this, {q});")
                 };
-                let call = format!(
-                    "invoke({this}, '__domAttributeSet', {q}, {member_q}, {value}, {})",
-                    Has(&attribute.ext, "CEReactions")
-                );
+                // A sequence-typed attribute (FrozenArray<T>, the Rechrom
+                // spelling of an ObservableArray<T>) crosses as its length,
+                // then the [CEReactions] flag, then the converted elements,
+                // as an operation's last sequence argument does.
+                let sequence_item = match self.Unalias(&attribute.ty.ty) {
+                    IdlType::FrozenArray(item) | IdlType::Sequence(item) => Some(item.clone()),
+                    _ => None,
+                };
+                let call = if let Some(item) = sequence_item {
+                    let (inner, converted) = self.ConvertJS(&item, &[], "v", &prefix, &site);
+                    statements.push_str(&format!(
+                        "  const items = idlSequence(value, v => {{\n{inner}    return {converted}; }}, {});\n",
+                        Quote(&format!("{prefix} cannot be converted to a sequence."))
+                    ));
+                    format!(
+                        "invoke({this}, '__domAttributeSet', {q}, {member_q}, items.length, {}, ...items)",
+                        Has(&attribute.ext, "CEReactions")
+                    )
+                } else {
+                    format!(
+                        "invoke({this}, '__domAttributeSet', {q}, {member_q}, {value}, {})",
+                        Has(&attribute.ext, "CEReactions")
+                    )
+                };
                 let call = if crate::emit::RaisesOn(&attribute.ext, "Setter") {
                     format!("idlRaise({call})")
                 } else {

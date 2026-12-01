@@ -180,3 +180,74 @@ pub fn CallRange(
     };
     Some(value(result))
 }
+
+/// Range::createContextualFragment (Chromium core/dom/range.cc:1001-1054 at
+/// 6c1d401f): steps 2-6 choose the context element (the start container
+/// when it is an element, else its parent element; none for a Document or
+/// DocumentFragment start at offset 0; the body, else the document
+/// element, for none or <html>), then CreateContextualFragment
+/// (core/html/parser/fragment_parser.cc:285-331) parses `markup` with it
+/// into a new DocumentFragment of the range's document. Answers the two DOM
+/// mutations (kCreateFragment, then the fragment parser's kSetInnerHTML
+/// whose `source_node_id` is the context element) and the new fragment's
+/// node id.
+pub fn CreateContextualFragment(
+    document: &Document,
+    range: &DOMRangeHandle,
+    markup: String,
+) -> Result<(Vec<dom::dom_mutation::DOMMutation>, u64), HostResult> {
+    use dom::dom_mutation::{DOMMutation, DOMMutationType};
+    let Some(start) = document.Range(range).map(|range| range.start) else {
+        return Err(type_error("The range has no live boundary points."));
+    };
+    let Some(node) = document.FindNodeById(start.node_id) else {
+        return Err(type_error("The range has no live boundary points."));
+    };
+    let start_type = document.Node(node).Type();
+    let element = if start.offset == 0
+        && matches!(start_type, DOMNodeType::kDocument | DOMNodeType::kDocumentFragment)
+    {
+        None
+    } else if start_type == DOMNodeType::kElement {
+        Some(node)
+    } else {
+        document
+            .Node(node)
+            .Parent()
+            .filter(|parent| document.Node(*parent).Type() == DOMNodeType::kElement)
+    };
+    let element = match element {
+        Some(element) if !document.Node(element).IsHTMLElement("html") => Some(element),
+        // Optimization over spec (range.cc:1036-1046): the existing
+        // <body>; without one the document element stands in for the new
+        // HTMLBodyElement Blink creates.
+        _ => document.DocumentElement().map(|root| {
+            document
+                .Node(root)
+                .Children()
+                .iter()
+                .copied()
+                .find(|child| document.Node(*child).IsHTMLElement("body"))
+                .unwrap_or(root)
+        }),
+    };
+    let owner = match document.Node(node).OwnerDocumentNode() {
+        Some(owner) => owner.Id(),
+        None => document.Node(node).Id(),
+    };
+    let fragment = document.NextNodeId();
+    let create = DOMMutation {
+        mutation_type: DOMMutationType::kCreateFragment,
+        target_node_id: owner,
+        child_node_id: fragment,
+        ..Default::default()
+    };
+    let parse = DOMMutation {
+        mutation_type: DOMMutationType::kSetInnerHTML,
+        target_node_id: fragment,
+        source_node_id: element.map_or(0, |element| document.Node(element).Id()),
+        value: markup,
+        ..Default::default()
+    };
+    Ok((vec![create, parse], fragment))
+}

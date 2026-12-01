@@ -8,22 +8,18 @@
 /// member installers, ECMAScript-to-IDL conversions), at the top of the DOM
 /// bootstrap's scope (`ComposeDOMBootstrap`).
 pub const IDL_RUNTIME_SOURCE: &str = include_str!("idl_runtime.js");
-/// The members B2 group 8 left as script (its header names each and why),
-/// after the generated bindings.
-pub const PENDING_WEBIDL_SOURCE: &str = include_str!("pending_webidl.js");
 // cpp: webapi/animation_webidl.inc:1-119
 pub const ANIMATION_WEBIDL_SOURCE: &str = include_str!("animation_webidl.js");
 
 /// The realm's DOM bootstrap, one strict-mode scope: the Web IDL runtime,
 /// each area's generated `BOOTSTRAP_SOURCE` (webidl_codegen, build-script
 /// output) in dependency order (events, dom, css, html, window, webgpu,
-/// fetch, canvas, webgl), the pending script, and the runtime's capture of
-/// the installed members the host calls (`idlCompleteBootstrap`).
-/// `generated` is (area, source).
+/// fetch, canvas, webgl), and the runtime's capture of the installed
+/// members the host calls (`idlCompleteBootstrap`). `generated` is (area,
+/// source).
 pub fn ComposeDOMBootstrap(generated: &[(&str, &str)]) -> String {
     let mut source = String::with_capacity(
         IDL_RUNTIME_SOURCE.len()
-            + PENDING_WEBIDL_SOURCE.len()
             + generated.iter().map(|(_, g)| g.len() + 1).sum::<usize>()
             + 128,
     );
@@ -33,7 +29,6 @@ pub fn ComposeDOMBootstrap(generated: &[(&str, &str)]) -> String {
         source.push_str(part);
         source.push('\n');
     }
-    source.push_str(PENDING_WEBIDL_SOURCE);
     source.push_str("\nidlCompleteBootstrap();\n})()\n");
     source
 }

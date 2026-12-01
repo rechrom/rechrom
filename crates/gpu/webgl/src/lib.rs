@@ -36,6 +36,9 @@ pub const VIEWPORT: u32 = 0x0BA2;
 pub const SCISSOR_BOX: u32 = 0x0C10;
 pub const ALIASED_POINT_SIZE_RANGE: u32 = 0x846D;
 pub const ALIASED_LINE_WIDTH_RANGE: u32 = 0x846E;
+pub const NONE: u32 = 0;
+pub const BACK: u32 = 0x0405;
+pub const COLOR_ATTACHMENT0: u32 = 0x8CE0;
 
 struct Shader {
     shader_type: u32,
@@ -844,6 +847,37 @@ impl WebGLRenderingContextState {
     pub fn DrawDefaultBuffer(&self) {
         self.0.borrow_mut().gpu.DrawDefaultBuffer();
     }
+    /// WebGL2RenderingContextBase::drawBuffers (Chromium
+    /// modules/webgl/webgl2_rendering_context_base.cc:3330-3383 at
+    /// 6c1d401f) for the default framebuffer, the only one this context
+    /// binds: every buffer must be NONE, BACK or a COLOR_ATTACHMENTi below
+    /// MAX_COLOR_ATTACHMENTS (INVALID_ENUM), then exactly one buffer that is
+    /// BACK or NONE (INVALID_OPERATION). BACK draws the simulated back
+    /// buffer (COLOR_ATTACHMENT0).
+    pub fn DrawBuffers(&self, buffers: &[u32]) {
+        // MAX_COLOR_ATTACHMENTS of the command-buffer service (the
+        // WebGL 2 minimum).
+        const MAX_COLOR_ATTACHMENTS: u32 = 8;
+        let mut state = self.0.borrow_mut();
+        if state.lost {
+            return;
+        }
+        for &buffer in buffers {
+            let valid = matches!(buffer, NONE | BACK)
+                || (COLOR_ATTACHMENT0..COLOR_ATTACHMENT0 + MAX_COLOR_ATTACHMENTS).contains(&buffer);
+            if !valid {
+                state.SetError(INVALID_ENUM);
+                return;
+            }
+        }
+        if buffers.len() != 1 || !matches!(buffers[0], NONE | BACK) {
+            state.SetError(INVALID_OPERATION);
+            return;
+        }
+        if buffers[0] == BACK {
+            state.gpu.DrawDefaultBuffer();
+        }
+    }
     pub fn Clear(&self, mask: u32) {
         let mut state = self.0.borrow_mut();
         state.gpu.Clear(mask);
@@ -892,6 +926,91 @@ impl WebGLRenderingContextState {
     }
     pub fn Snapshot(&self) -> Option<CanvasPixelSnapshot> {
         self.0.borrow_mut().gpu.Readback().ok()
+    }
+    /// WebGLRenderingContextBase::ReadPixelsHelper with
+    /// ValidateReadPixelsFuncParameters / ValidateReadPixelsFormatAndType
+    /// (Chromium modules/webgl/webgl_rendering_context_base.cc:5155-5345 at
+    /// 6c1d401f) from the default framebuffer: `destination` is the view's
+    /// type name and byte length (`None`: no view, INVALID_VALUE). The
+    /// format / type pair must be RGBA / UNSIGNED_BYTE (the implementation
+    /// read format of this context is the same pair: other formats are
+    /// INVALID_ENUM, other combinations INVALID_OPERATION), an
+    /// UNSIGNED_BYTE read needs a Uint8Array or Uint8ClampedArray
+    /// (INVALID_OPERATION) large enough for `width` x `height` (pack
+    /// alignment 4 on 4-byte rows; INVALID_OPERATION), negative sizes are
+    /// INVALID_VALUE. The bytes to write, row 0 at `y` (GL's bottom-left
+    /// origin); pixels outside the drawing buffer read as zero.
+    pub fn ReadPixels(
+        &self,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        format: u32,
+        kind: u32,
+        destination: Option<(&str, usize)>,
+    ) -> Option<Vec<u8>> {
+        const ALPHA: u32 = 0x1906;
+        const RGB: u32 = 0x1907;
+        const RGBA: u32 = 0x1908;
+        const UNSIGNED_BYTE: u32 = 0x1401;
+        let mut state = self.0.borrow_mut();
+        if state.lost {
+            return None;
+        }
+        let Some((view_type, byte_length)) = destination else {
+            state.SetError(INVALID_VALUE);
+            return None;
+        };
+        if !matches!(format, ALPHA | RGB | RGBA) {
+            state.SetError(INVALID_ENUM);
+            return None;
+        }
+        if kind == UNSIGNED_BYTE && !matches!(view_type, "Uint8Array" | "Uint8ClampedArray") {
+            state.SetError(INVALID_OPERATION);
+            return None;
+        }
+        if format != RGBA || kind != UNSIGNED_BYTE {
+            state.SetError(INVALID_OPERATION);
+            return None;
+        }
+        if width < 0 || height < 0 {
+            state.SetError(INVALID_VALUE);
+            return None;
+        }
+        let (width, height) = (width as usize, height as usize);
+        let required = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(4))?;
+        if byte_length < required {
+            state.SetError(INVALID_OPERATION);
+            return None;
+        }
+        let mut bytes = vec![0u8; required];
+        if required == 0 {
+            return Some(bytes);
+        }
+        let Ok(snapshot) = state.gpu.Readback() else {
+            return Some(bytes);
+        };
+        // The snapshot is top-down; GL rows count from the bottom.
+        for row in 0..height {
+            let source_y = y as i64 + row as i64;
+            if source_y < 0 || source_y >= snapshot.height as i64 {
+                continue;
+            }
+            let source_row = snapshot.height as usize - 1 - source_y as usize;
+            for column in 0..width {
+                let source_x = x as i64 + column as i64;
+                if source_x < 0 || source_x >= snapshot.width as i64 {
+                    continue;
+                }
+                let from = source_row * snapshot.row_bytes + source_x as usize * 4;
+                let to = (row * width + column) * 4;
+                if let Some(pixel) = snapshot.pixels.get(from..from + 4) {
+                    bytes[to..to + 4].copy_from_slice(pixel);
+                }
+            }
+        }
+        Some(bytes)
     }
 }
 

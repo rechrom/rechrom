@@ -37,3 +37,21 @@ pub fn unhandled() -> HostResult {
 pub fn type_error(message: &str) -> HostResult {
     HostResult::Failure(JavaScriptExceptionKind::kTypeError, message)
 }
+
+/// ToResolvedPromise (Blink bindings/core/v8/script_promise.h) of a
+/// promise-returning member whose implementation answered its value
+/// synchronously: a promise resolved with `result`'s value in the current
+/// realm. An unhandled result, an exception or a DOMException record stays
+/// as it is; the generated wrapper turns those into a rejected promise
+/// (Web IDL 3.7.7, `idlRejected`).
+pub fn ToResolvedPromise(
+    result: HostResult,
+    runtime: &mut dyn javascript::javascript_runtime::JavaScriptHostRuntime,
+) -> HostResult {
+    let record = matches!(&result.value, HostValue::Record(fields)
+        if fields.iter().any(|(key, _)| key == "exceptionName"));
+    if !result.handled || result.thrown.is_some() || result.exception.is_some() || record {
+        return result;
+    }
+    runtime.PromiseResolve(&result.value)
+}

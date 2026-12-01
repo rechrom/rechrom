@@ -184,6 +184,11 @@ pub struct DOMJavaScriptBindings {
     element_internals: webapi_html::element_internals::ElementInternalsObjects,
     /// Each Document's DOMImplementation ([SameObject] implementation).
     dom_implementations: RefCell<HashMap<HostObjectId, Rc<dyn std::any::Any>>>,
+    /// The elements' NamedNodeMaps and Attr nodes (`webapi_dom::
+    /// named_node_map`).
+    attr_nodes: webapi_dom::named_node_map::AttrNodes,
+    /// Each Document's FontFaceSet ready state (`webapi_css::font_face_set`).
+    font_face_sets: RefCell<HashMap<HostObjectId, Rc<webapi_css::font_face_set::FontFaceSetDocument>>>,
     /// The document's DOMSelection ([SameObject] getSelection).
     selection_object: Rc<dyn std::any::Any>,
     /// The generated MutationObserver's delivery host; the observers owner
@@ -478,6 +483,8 @@ impl DOMJavaScriptBindings {
             dataset_wrappers: Default::default(),
             element_internals: Default::default(),
             dom_implementations: Default::default(),
+            attr_nodes: Default::default(),
+            font_face_sets: Default::default(),
             selection_object: Rc::new(dom_objects::SelectionOwner),
             _mutation_observer_host: mutation_observer_host,
             task_attribution_tracker: Default::default(),
@@ -1603,6 +1610,13 @@ impl DOMJavaScriptBindings {
                     return result;
                 }
             }
+            // Range::createContextualFragment (a host member: the DOM
+            // area's fragment-parsing mutations).
+            if member == "createContextualFragment" {
+                if let Some(result) = self.CreateContextualFragment(receiver, arguments) {
+                    return result;
+                }
+            }
             // Operations of the generated Range interfaces.
             if let Some(result) =
                 self.DispatchGeneratedRange(receiver, IDLOperation::Call, member, arguments)
@@ -1751,57 +1765,10 @@ impl DOMJavaScriptBindings {
                 };
                 Self::value(HostValue::Number(f64::from(length)))
             }
-            // CSSStyleSheet, document.styleSheets and adoptedStyleSheets live
-            // in the CSS area (Blink core/css).
+            // The CSS area's hand-written CSSStyleSheet members (Blink
+            // core/css); document.styleSheets, adoptedStyleSheets and
+            // document.fonts are generated host members (`css_wrappers`).
             // cpp: webapi/dom_bindings.cc:833-869
-            // document.styleSheets[i] (Document::StyleSheets item): the
-            // generated CSSStyleSheet wrapper of the scope's sheet.
-            "__styleSheet" => {
-                let Some(HostValue::Number(position)) = arguments.first() else {
-                    return Self::type_error("Illegal invocation");
-                };
-                let position = *position as usize;
-                drop(owner);
-                let id = self.CSSWrapperId(CSSWrapperKey::StyleSheet(
-                    webapi_css::style_sheet::StyleSheetRef::TreeScope { scope: index, position },
-                ));
-                Self::value(HostValue::Object(HostObjectRef { id }))
-            }
-            // adoptedStyleSheets[i]: the constructed sheet's wrapper.
-            "__adoptedStyleSheet" => {
-                drop(owner);
-                let identity = webapi_css::style_sheet::Call(
-                    &self.document,
-                    index,
-                    "adoptedStyleSheetIdentity",
-                    arguments,
-                    None,
-                    None,
-                );
-                let HostValue::Number(identity) = identity.value else {
-                    return identity;
-                };
-                let id = self.CSSWrapperId(CSSWrapperKey::StyleSheet(
-                    webapi_css::style_sheet::StyleSheetRef::Constructed(identity as u64),
-                ));
-                Self::value(HostValue::Object(HostObjectRef { id }))
-            }
-            // FontFaceSetDocument::From: the generic EventTarget the
-            // bootstrap created becomes the Document's FontFaceSet.
-            "__cssFontFaceSetBind" => {
-                if node.Type() != DOMNodeType::kDocument {
-                    return Self::type_error("Illegal invocation");
-                }
-                let Some(HostValue::Object(target)) = arguments.first() else {
-                    return Self::type_error("Illegal invocation");
-                };
-                if self.native_store.NativeTarget(target.id).is_none() {
-                    return Self::type_error("Illegal invocation");
-                }
-                drop(owner);
-                self.BindFontFaceSet(receiver, target.id);
-                HostResult::default()
-            }
             member if webapi_css::style_sheet::IsStyleSheetMember(member) => {
                 drop(owner);
                 // DocumentOrShadowRoot::setAdoptedStyleSheets
@@ -1840,28 +1807,6 @@ impl DOMJavaScriptBindings {
                     self.services.host.invalidate_style.as_mut(),
                     self.services.host.emit_style_sheet.as_mut(),
                 )
-            }
-            // NamedNodeMap: webapi_dom builds the Attr records; the facade
-            // owns their record wrapper ids.
-            "attributeList" => {
-                let Some(records) = webapi_dom::element::AttrRecords(node) else {
-                    return Self::type_error("attributes requires an element receiver");
-                };
-                let list = self.allocate_collection_id();
-                let mut fields = HashMap::from([(
-                    "length".into(),
-                    HostValue::Number(records.len() as f64),
-                )]);
-                for (position, record) in records.into_iter().enumerate() {
-                    let id = self.allocate_collection_id();
-                    self.StoreRecord(id, record);
-                    fields.insert(
-                        position.to_string(),
-                        HostValue::Object(HostObjectRef { id }),
-                    );
-                }
-                self.StoreRecord(list, fields);
-                Self::value(HostValue::Object(HostObjectRef { id: list }))
             }
             "hasFocus" => Self::value(HostValue::Boolean(
                 self.services
@@ -2184,6 +2129,66 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
                     return Some(Box::new(move |_| owner.MatchMedia(&arguments)));
                 }
             }
+        }
+        // WebGLRenderingContextBase getParameter / readPixels (generated
+        // host members): typed-array results and the destination view need
+        // the realm runtime (`webapi_webgl::bindings::PrepareContextMember`).
+        if call.receiver == 0 && call.operation == HostOperation::kCall && call.member == "__domInvoke" {
+            if let [value, HostValue::String(member), rest @ ..] = call.arguments {
+                if let Some(id) = self.LocalHostObject(value).filter(|id| self.webgl_contexts.Contains(*id)) {
+                    if let Some(continuation) =
+                        webapi_webgl::bindings::PrepareContextMember(&self.webgl_contexts, id, member, rest)
+                    {
+                        return Some(continuation);
+                    }
+                }
+            }
+        }
+        // FontFaceSet.ready (a host member: the Document's ready property)
+        // and the CSS area's promise-returning operations
+        // (CSSStyleSheet.replace, FontFaceSet.load), whose value the area
+        // answers and whose promise is ToResolvedPromise in the realm.
+        match webapi_bindings::wrapper_store::GeneratedCall::Read(call) {
+            Some(webapi_bindings::wrapper_store::GeneratedCall::Getter {
+                receiver,
+                interface: "FontFaceSet",
+                member: "ready",
+            }) => {
+                if let Some(continuation) =
+                    self.LocalHostObject(receiver).and_then(|id| self.PrepareFontFaceSetReady(id))
+                {
+                    return Some(continuation);
+                }
+            }
+            Some(webapi_bindings::wrapper_store::GeneratedCall::Operation {
+                receiver,
+                member: member @ ("replace" | "load"),
+                arguments,
+            }) => {
+                if let Some(id) = self.LocalHostObject(receiver).filter(|id| self.CSSReceiverOf(*id).is_some()) {
+                    let mut result = self
+                        .DispatchCSS(id, IDLOperation::Call, member, arguments)
+                        .unwrap_or_else(Self::unhandled);
+                    // The DOMException a member raised is thrown, which the
+                    // generated promise wrapper turns into a rejection.
+                    if let HostValue::Record(fields) = &result.value {
+                        if let [(name_key, name), (message_key, message)] = fields.as_slice() {
+                            if name_key == "exceptionName" && message_key == "message" {
+                                let thrown =
+                                    self.CreateNativeDOMExceptionValues(name.clone(), message.clone());
+                                result = HostResult {
+                                    thrown: Some(thrown),
+                                    ..Default::default()
+                                };
+                            }
+                        }
+                    }
+                    return Some(Box::new(move |runtime| {
+                        webapi_bindings::host_result::ToResolvedPromise(result, runtime)
+                    }));
+                }
+            }
+            _ => {}
         }
         // The fetch area's generated members (AbortController, AbortSignal,
         // Trusted Types) run with the script invocation.
@@ -2869,7 +2874,8 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
         (self.native_record_classes.borrow().contains_key(&id)
             && !self.native_store.IsInputIndexedObject(id)
             && !self.IsGeometryList(id)
-            && !self.IsTokenList(id))
+            && !self.IsTokenList(id)
+            && !self.IsNamedNodeMap(id))
             || self.webgl_contexts.WrapperInterfaceName(id).is_some()
             || self.UsesOrdinaryNodeProperties(id)
             || self.css_wrappers.borrow().UsesOrdinaryProperties(id)
