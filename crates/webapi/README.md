@@ -47,6 +47,8 @@ crates/webapi/
   webapi_canvas/          core/html/canvas + modules/canvas over `canvas`
   webapi_webgl/           modules/webgl over `webgl` (crates/gpu)
   webapi_webgpu/          modules/webgpu over `webgpu` (NotSupported GPU)
+  webapi_animation/       core/animation: Animation, KeyframeEffect,
+                          DocumentTimeline over `animation` (group 9c)
   value roots:            fileapi, intersection_observer, resize_observer
 
 crates/canvas/            canvas side engine (no script; its README)
@@ -1476,8 +1478,9 @@ glue that phase B's generated bindings replace:
   elements and ElementInternals).
 
 Since group 7b the generated bindings' Web IDL runtime is
-`webapi_bindings/src/idl_runtime.js`; the only hand-written API script left
-is `animation_webidl.js` (listed under B2 below).
+`webapi_bindings/src/idl_runtime.js`. Since group 9c no hand-written API
+script is left: `animation_webidl.js` is replaced by `webapi_animation`
+(below) and the Window bootstrap source is empty.
 
 ## Phase T: the facade keeps routing only
 
@@ -1615,15 +1618,9 @@ so a regression is attributable to one area.
   every timestamp (no navigation timing is recorded); reaction exceptions
   are reported through the realm's error channel, not the Window's error
   event.
-  - Still hand-written: `animation_webidl.js` (Animation, KeyframeEffect,
-    document.timeline, Element.animate / getAnimations,
-    Document.getAnimations), the Window bootstrap. Routing it needs a
-    translation of Blink core/animation (TimingCalculations, the Animation
-    play-state machine with its ready / finished promises and events,
-    EffectInput keyframe processing, DocumentTimeline and the per-frame
-    DocumentAnimations update before requestAnimationFrame callbacks) into
-    the CSS area over a Window-store trait and the existing
-    `doors::SampleAnimation`; it is not done yet.
+  - `animation_webidl.js` (Animation, KeyframeEffect, document.timeline,
+    Element.animate / getAnimations, Document.getAnimations) is gone since
+    group 9c (below); nothing hand-written is left.
 
 Group 9 (routed, the last pending script):
 
@@ -1693,6 +1690,47 @@ Group 9 (routed, the last pending script):
   non-constructed sheets; click() fires a trusted simulated click (and
   activation behaviour); innerText reads the rendered text.
 
+Group 9c (routed, the hand-written Web Animations script):
+
+- `webapi_animation` (new area, Blink core/animation): `idl/` holds
+  Chromium's animation, animation_effect, keyframe_effect,
+  animation_timeline, document_timeline and the timing / options
+  dictionaries (CSSNumberish trimmed to double, scroll-driven ranges
+  commented out). Animation, AnimationEffect, KeyframeEffect,
+  AnimationTimeline and DocumentTimeline are native
+  (`window_animations::AnimationBinding`) over Window-store objects bound
+  to engine ids; `effect_input` translates EffectInput::Convert (array and
+  property-indexed forms, over the runtime's iterator / property reads and
+  the new `OwnEnumerablePropertyNames`), `timing_input` TimingInput and
+  ParseTimingFunction (validated by the translated CSS parser). The facade
+  implements `AnimationStore` in `dom_bindings/window_store/animation_port.rs`
+  (AnimationPlaybackEvent from the events area, computed values for neutral
+  keyframes from the CSS area).
+- The timing model is the engine's: `animation::script_animation`
+  (animation.cc play-state machine, pending play / pause tasks, the
+  finished-state procedure and finish notification, ready / finished
+  promise generations, timing_calculations.cc, keyframe interval
+  selection, the document timeline clock). Effects sample into the
+  Animation cascade bucket (script animations composite after CSS
+  animations), never inline style. The Page drives
+  `UpdateAnimationTimingForAnimationFrame` before requestAnimationFrame
+  callbacks, `UpdatePendingAnimations` after them (ready promises settle in
+  a posted Window task) and `PostAnimate`; the facade dispatches the
+  queued finish / cancel AnimationPlaybackEvents before the rAF callbacks.
+- Element.animate / getAnimations (animatable.idl) and Document.timeline /
+  getAnimations (document_animation.idl, DocumentOrShadowRoot) are host
+  members of `webapi_dom` routed by `webapi_dom::animatable` to the
+  facade's `AnimatableStore`, which hands them to `webapi_animation`.
+- Behaviour changes (Blink-correct): animations start pending and commit
+  at the next frame; ready / finished are [SameObject]-per-generation
+  promises; finish / cancel are trusted AnimationPlaybackEvents;
+  getComputedTiming / getTiming / getKeyframes report Blink's values;
+  invalid easings, offsets and durations throw TypeError. Limits:
+  composite add / accumulate replace, commitStyles throws
+  NotSupportedError, pseudo-element targets and scroll timelines are not
+  supported, getAnimations lists script animations only (no CSSAnimation
+  objects), values that do not interpolate numerically flip at 50%.
+
 ## Rules
 
 Guards are tests in `tools/crate_ladder/tests/ladder.rs`.
@@ -1702,7 +1740,8 @@ Guards are tests in `tools/crate_ladder/tests/ladder.rs`.
   `interaction` belongs in an area package or the facade (guard:
   `webapi_bindings_names_no_engine`).
 - **Areas never call areas.** An area package (`webapi_dom`, `_events`,
-  `_html`, `_css`, `_window`, `_fetch`, `_canvas`, `_webgl`, `_webgpu`)
+  `_html`, `_css`, `_window`, `_fetch`, `_canvas`, `_webgl`, `_webgpu`,
+  `_animation`)
   depends on `webapi_bindings`, `javascript` (HostValue / HostResult),
   value roots and its direct upstream engines, never on another area or
   the facade. Shared needs move to `webapi_bindings` or a value root;
@@ -1710,7 +1749,7 @@ Guards are tests in `tools/crate_ladder/tests/ladder.rs`.
   `webapi_areas_never_name_areas`).
 - **Direct upstream access.** An area reads and mutates its upstream engine
   (`dom`, `cssom`, `style`, `interaction`, loader transports, `canvas`,
-  `webgl`) directly through that engine's public interface, as Blink
+  `webgl`, `animation`) directly through that engine's public interface, as Blink
   bindings call core objects. No adapter layer mirrors an upstream object
   model. Areas never name a Paint package, `skia` or a Layout internal
   package; Layout is reached through the `layout` facade if at all (today
