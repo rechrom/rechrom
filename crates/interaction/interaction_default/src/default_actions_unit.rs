@@ -392,7 +392,7 @@ impl NodeDefaultActions for DefaultActions<'_> {
         if raw_target != Some(node_id) {
             return;
         }
-        if crate::core::dom::node::Node::IsMiddleClickAutoscrollMouseDown(
+        if crate::core::dom::node::IsMiddleClickAutoscrollMouseDown(
             foundation::RuntimeEnabledFeatures::MiddleClickAutoscrollEnabled(),
             native.borrow().BaseEvent().r#type(),
             native.borrow().AsMouseEvent().is_some(),
