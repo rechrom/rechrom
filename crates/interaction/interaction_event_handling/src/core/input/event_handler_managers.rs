@@ -743,8 +743,7 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_> {
     // Source: gesture_manager.cc:137-138: event_target->GetDocument().
     // domWindow() of a node of this frame's Document.
     fn ViewForNode(&self, target: &EventTargetRef) -> Option<AbstractViewRef> {
-        self.document
-            .TargetNodeId(target)
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(target)
             .map(|_| self.document.WindowView())
     }
     // Source: gesture_manager.cc HandleGestureEventInFrame:
@@ -827,7 +826,7 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_> {
     // RegisterTapEvent(tapped_element), which reports to the view's
     // TapFriendlinessChecker when it has one (local_frame_view.cc).
     fn RegisterTapEvent(&self, node: &EventTargetRef) {
-        let Some(id) = self.document.TargetNodeId(node) else {
+        let Some(id) = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node) else {
             return;
         };
         if let Some(checker) = self
@@ -858,7 +857,7 @@ impl GestureFrame<FrameGestureHit> for GestureLocalFrame<'_, '_> {
     // ARIAWidget, web_node.cc:245-248): AXObjectCache's walk over the frame
     // Document (interaction_focus ax_object_cache).
     fn IsInsideFocusableElementOrARIAWidget(&self, node: &EventTargetRef) -> bool {
-        self.document.TargetNodeId(node).is_some_and(|id| {
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node).is_some_and(|id| {
             self.dispatcher
                 .GetDocumentFocus()
                 .IsInsideFocusableElementOrARIAWidget(id)

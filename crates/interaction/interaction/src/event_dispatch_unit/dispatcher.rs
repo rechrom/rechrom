@@ -6,8 +6,7 @@ pub(crate) use crate::editing_unit::editor_commands::{
 };
 pub use crate::event_handling_unit::input_errors::PointerInputError;
 pub(crate) use crate::{
-    event_dispatch_unit::dom_event::{DomEventPaths, DomEventTargets},
-    event_dispatch_unit::event::EventTargetResolver,
+    event_dispatch_unit::dom_event::{DomEventPaths, DomEventTargets, HostTargetId},
 };
 use crate::input_event::{
     CompositionEvent as HostCompositionEvent, FocusEvent, FocusEventType, TextInputEvent,
@@ -54,8 +53,9 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
         let event = EventRef::new(event);
         if scoped {
             ports::DispatchScoped(self, event, target);
-        } else {
-            ports::DispatchCanonical(self, event, target);
+        } else if let Some(target) = self.targets.ResolveTarget(target) {
+            // The focus unit names the element by id (seam until round B2).
+            ports::DispatchCanonical(self, event, &target);
         }
     }
 
@@ -107,7 +107,7 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
             self.units.event_dispatch.clock.as_ref(),
         );
         event.SetTrusted(true);
-        ports::DispatchCanonical(self, EventRef::new(event), 0);
+        ports::DispatchCanonical(self, EventRef::new(event), &self.targets.DomWindow());
     }
 }
 pub(crate) use dom::UserInteractionState;
@@ -310,10 +310,12 @@ impl WheelDocument for PageWheelDocumentQuery<'_, '_, '_, '_> {
                 }
             };
         WheelHitTestResult {
+            // The resident hit test still reports a node id (seam until
+            // round B2); it always names a node of `document`.
             inner_node: hit.as_ref().and_then(|hit| {
-                self.dispatcher
-                    .targets
-                    .TargetFromBorrowedDocument(document, hit.node_id)
+                document
+                    .FindNodeById(hit.node_id)
+                    .map(|index| self.dispatcher.targets.Target(document.NodeHandle(index)))
             }),
             over_scrollbar: hit.as_ref().is_some_and(|hit| hit.overflow_controls),
         }
@@ -363,7 +365,8 @@ impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_, '_> {
     }
 
     fn HasLayoutObject(&self, node: &EventTargetRef) -> bool {
-        let Some(node_id) = self.document.dispatcher.targets.NodeId(node) else {
+        // The frame geometry still names LayoutObjects by node id.
+        let Some(node_id) = HostTargetId(node) else {
             return false;
         };
         self.view
@@ -385,9 +388,9 @@ impl WheelTargetQuery for PageWheelTargetQuery<'_, '_, '_, '_> {
         target: &EventTargetRef,
         event: &EventRef,
     ) -> NativeDispatchEventResult {
-        let Some(target) = self.document.dispatcher.targets.NodeId(target) else {
+        if HostTargetId(target).is_none() {
             return NativeDispatchEventResult::kNotCanceled;
-        };
+        }
         event.borrow_mut().BaseEventMut().SetTrusted(true);
         let (native, result) =
             ports::DispatchCanonicalWithResult(self.document.dispatcher, event.clone(), target);
@@ -402,17 +405,14 @@ pub(crate) struct MouseRemovalRelations<'a> {
 }
 
 impl MouseRemovalRelations<'_> {
+    // EventTarget::ToNode in this Document (no DOM reborrow: the Document
+    // may be borrowed by its pre-unlink callback).
     fn Index(&self, target: &EventTargetRef) -> Option<usize> {
-        (self.targets.OwnerDocumentHandle(target) == Some(self.document.RootHandle()))
-            .then(|| self.targets.NodeId(target))
-            .flatten()
-            .and_then(|id| (id != 0).then_some(id))
-            .and_then(|id| self.document.FindNodeById(id))
+        target.ToNode()?.Index(self.document)
     }
 
     fn Target(&self, index: usize) -> Option<EventTargetRef> {
-        self.targets
-            .TargetFromBorrowedDocument(self.document, self.document.Node(index).Id())
+        Some(self.targets.Target(self.document.NodeHandle(index)))
     }
 }
 
@@ -479,12 +479,26 @@ impl PageBoundaryDOM<'_> {
         dom::persistent_document::DOMOwnerHandle,
         u64,
     )> {
-        Some((
-            self.listener_interest.borrow().as_ref()?.clone(),
-            self.targets.OwnerDocumentHandle(target)?,
-            self.targets.NodeId(target)?,
-        ))
+        let interest = self.listener_interest.borrow().as_ref()?.clone();
+        let (document, target) = ListenerKey(self.targets, target)?;
+        Some((interest, document, target))
     }
+}
+
+/// The WebAPI listener key of a Node or Window target: its Document node and
+/// host id (the u64 seam until WebAPI listeners are keyed by `dom::Node`).
+pub(crate) fn ListenerKey(
+    targets: &DomEventTargets,
+    target: &EventTargetRef,
+) -> Option<(dom::Node, u64)> {
+    let id = HostTargetId(target)?;
+    let document = match target.ToNode() {
+        Some(node) => targets.ReadDocument(|document| {
+            (document.ArenaId() == node.ArenaId()).then(|| document.RootHandle())
+        })?,
+        None => targets.WindowDocumentNode(target)?,
+    };
+    Some((document, id))
 }
 
 impl BoundaryEventDOM for PageBoundaryDOM<'_> {
@@ -536,8 +550,10 @@ impl crate::core::input::mouse_event_manager::MouseBoundaryEventDispatchPort
     for PageMouseBoundaryDispatch<'_, '_, '_>
 {
     fn DocumentWindow(&self, node: &EventTargetRef) -> Option<AbstractViewRef> {
-        let owner = self.dispatcher.document.borrow().GetDocument().RootHandle();
-        (self.dispatcher.targets.OwnerDocumentHandle(node) == Some(owner))
+        // node->GetDocument().domWindow(): only the current Document has
+        // this Window.
+        let owner = self.dispatcher.document.borrow().GetDocument().ArenaId();
+        (self.dispatcher.targets.DocumentArenaId(node) == Some(owner))
             .then(|| self.dispatcher.targets.WindowView())
     }
 
@@ -562,9 +578,9 @@ impl crate::core::input::mouse_event_manager::MouseBoundaryEventDispatchPort
         target: &EventTargetRef,
         event: &EventRef,
     ) -> NativeDispatchEventResult {
-        let Some(target) = self.dispatcher.targets.NodeId(target) else {
+        if HostTargetId(target).is_none() {
             return NativeDispatchEventResult::kNotCanceled;
-        };
+        }
         event.borrow_mut().BaseEventMut().SetTrusted(true);
         let (native, result) =
             ports::DispatchCanonicalWithResult(self.dispatcher, event.clone(), target);
@@ -589,8 +605,8 @@ impl crate::core::input::mouse_event_manager::MouseClickDispatchPort
     }
 
     fn SameDocument(&self, a: &EventTargetRef, b: &EventTargetRef) -> bool {
-        self.dispatcher.targets.OwnerDocumentHandle(a)
-            == self.dispatcher.targets.OwnerDocumentHandle(b)
+        // a->GetDocument() == b->GetDocument().
+        self.dispatcher.targets.DocumentArenaId(a) == self.dispatcher.targets.DocumentArenaId(b)
     }
 
     fn CommonAncestorForClick(
@@ -779,10 +795,9 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         // (frame_selection.cc:537-553) has no translated body yet; the
         // selection's DOM boundaries are moved by the Range fixup above.
         // ◆ EventHandlingUnit: EventHandler::NodeWillBeRemoved.
-        if let Some(target) = self
-            .targets
-            .TargetFromBorrowedDocument(document, document.Node(node).Id())
         {
+            // The removed Node as its EventTarget (no DOM reborrow).
+            let target = self.targets.Target(document.NodeHandle(node));
             let relations = MouseRemovalRelations {
                 document,
                 targets: &self.targets,
@@ -837,12 +852,7 @@ impl dom::node_removal_observer::DocumentNodeRemovalObserver for FrameDocumentOb
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        let Some(target) = self
-            .targets
-            .TargetFromBorrowedDocument(document, document.Node(node).Id())
-        else {
-            return;
-        };
+        let target = self.targets.Target(document.NodeHandle(node));
         units.event_handling.source_input.pointer.ElementRemoved(&target);
         let wheel = units.scrolling.native_wheel.borrow().clone();
         if let Some(wheel) = wheel {
@@ -1419,8 +1429,12 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
 
     /// Dispatches an already created Blink Event at `target`.
+    /// `target` is a node id (0 is the Window): the u64 seam.
     pub(crate) fn DispatchNative(&self, target: u64, event: EventRef) -> NativeDispatchEventResult {
-        ports::DispatchCanonical(self, event, target)
+        match self.targets.ResolveTarget(target) {
+            Some(target) => ports::DispatchCanonical(self, event, &target),
+            None => NativeDispatchEventResult::kNotCanceled,
+        }
     }
 
     pub(crate) fn DispatchCanonicalEventTarget(
@@ -1428,13 +1442,13 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         target: &EventTargetRef,
         event: EventRef,
     ) -> (NativeDispatchEventResult, DispatchEventResult) {
-        let Some(id) = self.targets.NodeId(target) else {
+        if HostTargetId(target).is_none() {
             return (
                 NativeDispatchEventResult::kNotCanceled,
                 DispatchEventResult::default(),
             );
-        };
-        ports::DispatchCanonicalWithResult(self, event, id)
+        }
+        ports::DispatchCanonicalWithResult(self, event, target)
     }
 
     pub(crate) fn FocusKeyboardTarget(
@@ -1442,7 +1456,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         target: &EventTargetRef,
         params: &interaction_focus::core::dom::focus_params::FocusParams,
     ) {
-        let Some(id) = self.targets.NodeId(target) else {
+        let Some(id) = HostTargetId(target) else {
             return;
         };
         self.focus_services.FocusWithParams(id, params, self);
@@ -1470,14 +1484,14 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         (),
         interaction_event_dispatch::core::events::simulated_event_util::RequiredSimulatedEventInput,
     > {
-        match self.targets.NodeId(target) {
+        match HostTargetId(target) {
             Some(id) => self.DispatchSimulatedClick(id, scope),
             None => Ok(()),
         }
     }
 
     pub(crate) fn KeyboardHadEventChanged(&self, target: &EventTargetRef) {
-        let Some(id) = self.targets.NodeId(target) else {
+        let Some(id) = HostTargetId(target) else {
             return;
         };
         if !self
@@ -1751,10 +1765,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     }
 
     pub(crate) fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool {
-        let Some(document) = self.targets.OwnerDocumentHandle(target) else {
-            return false;
-        };
-        let Some(target) = self.targets.NodeId(target) else {
+        let Some((document, target)) = ListenerKey(&self.targets, target) else {
             return false;
         };
         self.units.event_dispatch.listener_interest
@@ -1854,13 +1865,13 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             coordinates: self.MouseCoordinateContext(),
             result: Cell::new(None),
         };
-        let document_owner = self.document.borrow().GetDocument().RootHandle();
+        let document_owner = self.document.borrow().GetDocument().ArenaId();
         pointer.SendMousePointerBoundaryEvents(&dispatch, &boundary_dom, entered.clone(), event);
         crate::core::input::mouse_event_manager::MouseEventManager::WithState(mouse.clone())
             .SetElementUnderMouseWithDispatch(
                 &boundary_dom,
                 &dispatch,
-                &|target| self.targets.OwnerDocumentHandle(target) == Some(document_owner),
+                &|target| self.targets.DocumentArenaId(target) == Some(document_owner),
                 foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
                 entered.as_ref(),
                 event,
@@ -2006,9 +2017,8 @@ impl interaction_default::core::loader::frame_navigation_lifecycle::FrameLifecyc
 {
     fn DispatchReadyStateChanged(&self) {
         let target = {
-            let owner = self.document.borrow();
-            let document = owner.GetDocument();
-            document.Node(document.Root()).Id()
+            let document = self.document.borrow().GetDocument().RootHandle();
+            self.targets.Target(document)
         };
         // Source document.cc SetReadyState:
         // DispatchEvent(*Event::Create(event_type_names::kReadystatechange)).
@@ -2017,7 +2027,7 @@ impl interaction_default::core::loader::frame_navigation_lifecycle::FrameLifecyc
             self.units.event_dispatch.clock.as_ref(),
         );
         event.SetTrusted(true);
-        ports::DispatchCanonical(self, EventRef::new(event), target);
+        ports::DispatchCanonical(self, EventRef::new(event), &target);
     }
 }
 
@@ -2041,7 +2051,7 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
         scope: interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope,
     ) -> Result<(), interaction_event_dispatch::core::events::simulated_event_util::RequiredSimulatedEventInput>
     {
-        let Some(id) = self.targets.NodeId(target) else {
+        let Some(id) = HostTargetId(target) else {
             return Ok(());
         };
         match underlying {
@@ -2076,11 +2086,9 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
         &self,
         target: &EventTargetRef,
     ) -> Option<crate::core::input::event_handler::NodeRef> {
-        let id = self.targets.NodeId(target)?;
-        if id == 0 {
-            return None;
-        }
-        self.EventHandlerNodeForId(id)
+        // EventTarget::ToNode; the hit-testing Node is still built from the
+        // node id (seam until round B2).
+        self.EventHandlerNodeForId(target.ToNode()?.Id())
     }
     fn HoverElement(&self) -> Option<crate::core::input::event_handler::NodeRef> {
         let id = self.units.state.borrow().hovered_node_id?;
@@ -2103,9 +2111,7 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
                 self, node,
             )
             .expect("hover target belongs to the frame's Document");
-            self.targets
-                .NodeId(&target)
-                .expect("hover target retains its canonical node identity")
+            HostTargetId(&target).expect("hover target retains its canonical node identity")
         });
         let update = self
             .document

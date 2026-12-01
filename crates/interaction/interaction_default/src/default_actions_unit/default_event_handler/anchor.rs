@@ -93,9 +93,7 @@ impl AnchorDefaultActions for DefaultActions<'_, '_> {
             let event = event.borrow();
             let mouse = event.AsMouseEvent()?;
             (
-                self.context
-                    .event_targets
-                    .TargetNodeId(&event.BaseEvent().RawTarget()?)?,
+                interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(&event.BaseEvent().RawTarget()?)?,
                 *mouse.AbsoluteLocation(),
             )
         };

@@ -266,7 +266,7 @@ impl PageFocusNavigationSpecialOwners {
     }
 
     fn NodeId(&self, target: &EventTargetRef) -> Option<u64> {
-        self.targets.TargetNodeId(target)
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(target)
     }
 
     fn Read<T>(&self, node_id: u64, read: impl FnOnce(&Document, usize) -> T) -> Option<T> {

@@ -306,9 +306,8 @@ impl<'scope> KeyboardDocument<'scope> {
     /// node of another Document or a removed node (never resolves an old
     /// target by numeric ID in a different Document).
     pub fn Node(&self, target: EventTargetRef) -> Option<Rc<KeyboardNode<'scope>>> {
-        if self.document.TargetNodeId(&target)? == 0 {
-            return None;
-        }
+        // EventTarget::ToNode: the Window and other targets are not Nodes.
+        target.ToNode()?;
         self.document.ReadNode(&target, |_, _| ())?;
         Some(Rc::new(KeyboardNode {
             document: self.document.clone(),
@@ -334,8 +333,7 @@ impl<'scope> KeyboardDocument<'scope> {
     ) -> Option<Rc<KeyboardAccessKeyElement<'scope>>> {
         let element = self.document.ReadDocument(|document| {
             let element = document.GetElementByAccessKey(document.Root(), lowered_key)?;
-            self.document
-                .TargetFromBorrowedDocument(document, document.Node(element).Id())
+            Some(self.document.Target(document.NodeHandle(element)))
         })?;
         self.Node(element.clone())?;
         Some(Rc::new(KeyboardAccessKeyElement {

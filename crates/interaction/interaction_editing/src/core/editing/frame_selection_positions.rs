@@ -383,9 +383,9 @@ impl<'a> FrameSelectionPositions<'a> {
     }
     pub fn NodeId(&self, node: &EventTargetRef) -> Option<u64> {
         let owner = self.document.borrow();
-        (self.targets.OwnerDocumentHandle(node)
-            == Some(owner.GetDocument().RootHandle()))
-        .then(|| self.targets.TargetNodeId(node))
+        (self.targets.DocumentArenaId(node)
+            == Some(owner.GetDocument().ArenaId()))
+        .then(|| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node))
         .flatten()
     }
     pub fn NodeFact(

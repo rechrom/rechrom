@@ -64,7 +64,7 @@ impl<'e> DefaultEvent<'e> {
         let target = self.event.borrow().BaseEvent().target();
         target
             .as_ref()
-            .and_then(|target| self.targets.TargetNodeId(target))
+            .and_then(|target| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(target))
             .unwrap_or(0)
     }
 
@@ -81,7 +81,7 @@ impl<'e> DefaultEvent<'e> {
         Some(
             targets
                 .iter()
-                .filter_map(|target| self.targets.TargetNodeId(target))
+                .filter_map(|target| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(target))
                 .collect(),
         )
     }

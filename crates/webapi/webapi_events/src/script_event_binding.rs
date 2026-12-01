@@ -651,7 +651,7 @@ impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_
         self.Mouse(|mouse| {
             mouse
                 .relatedTarget()
-                .and_then(|target| target.NodeId())
+                .and_then(|target| target.ToNode().map(|node| node.Id()))
                 .map(|id| HostObjectRef { id })
         })
     }

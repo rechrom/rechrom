@@ -57,7 +57,9 @@ impl interaction_default::core::html::forms::file_input_type::FileInputDropOpera
         use interaction_event_dispatch::core::dom::events::event::{Event, EventRef};
         let mut event = Event::CreateBubble("cancel", self.dispatcher.EventClock());
         event.SetTrusted(true);
-        ports::DispatchCanonical(self.dispatcher, EventRef::new(event), self.node);
+        if let Some(target) = self.dispatcher.targets.ResolveTarget(self.node) {
+            ports::DispatchCanonical(self.dispatcher, EventRef::new(event), &target);
+        }
     }
     fn EnumerateDroppedDirectory(
         &self,

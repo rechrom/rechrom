@@ -131,6 +131,13 @@ it. No crate outside `dom` names it.
    `dom::Node` (drop `TargetIdentity`), `EventTarget::NodeId` returns
    `Option<dom::Node>`, delete `TargetNodeId`, `EventTargetForNode`,
    `NodeForEventTarget`; replace the unit `Node` namespace with functions.
+   Done in R1/B1: `EventTarget::ToNode() -> Option<dom::Node>`,
+   `DomEventTargets::Target(dom::Node)`, event paths hold `dom::Node`;
+   `TargetIdentity`, `TargetNodeId`, `TargetFromBorrowedDocument`,
+   `OwnerDocumentHandle` and the `EventTargetResolver` trait are gone. The
+   `u64` seams left for later rounds are `ResolveTarget(u64)` and
+   `HostTargetId(&EventTargetRef)`; `EventTargetForNode` /
+   `NodeForEventTarget` stay as the seam to the hit-testing `NodeRef` (B2).
 3. **Focus, hit testing, default actions**: `FocusElementRef`,
    `FocusElementIdentity`, hit-test `Node` / `NodeRef` / `ElementRef`,
    `interaction_default::Node` and the element ports become `dom::Node` /

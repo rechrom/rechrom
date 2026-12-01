@@ -26,7 +26,8 @@ pub type DOMEventPathSnapshotRef = Rc<super::node_event_targets::DomEventPathPro
 // Immutable projection of one source path entry. DOM's snapshot supplies the
 // path order, slot assignment, pseudo projection and scope-adjusted target.
 pub struct EventPathEntry {
-    pub node: EventTargetRef,
+    // NodeEventContext::node_ (node_event_context.h:72): Member<Node>.
+    pub node: dom::Node,
     pub current_target: EventTargetRef,
     pub tree_scope: TreeScopeRef,
     pub invocation_target_in_shadow_tree: bool,
@@ -40,7 +41,7 @@ pub struct EventPathEntry {
 // including closed-root visibility and the source preorder/postorder values.
 pub struct EventPathScope {
     pub identity: TreeScopeRef,
-    pub root_node: EventTargetRef,
+    pub root_node: dom::Node,
     pub parent: Option<TreeScopeRef>,
     pub target: Option<EventTargetRef>,
     pub is_closed_shadow_root: bool,
@@ -164,7 +165,8 @@ pub struct EventPathInitializationEffect {
 // of path/tree facts; copying EventPath itself remains disabled.
 pub struct EventPath {
     node_event_contexts_: Vec<NodeEventContext>,
-    node_: EventTargetRef,
+    // event_path.h:159 Member<Node> node_.
+    node_: dom::Node,
     event_type_: Option<String>,
     tree_scope_event_contexts_: Vec<TreeScopeEventContextRef>,
     window_event_context_: OnceCell<WindowEventContext>,
@@ -604,7 +606,7 @@ impl EventPath {
     pub fn HasEventListenersInPath(&self, event_type: &str) -> bool {
         self.node_event_contexts_.iter().any(|context| {
             self.snapshot_
-                .HasEventListeners(&context.GetNode(), event_type)
+                .HasEventListeners(context.GetNode(), event_type)
         })
     }
 
@@ -633,8 +635,13 @@ impl EventPath {
     pub fn NodeTargets(&self) -> Vec<EventTargetRef> {
         self.node_event_contexts_
             .iter()
-            .map(NodeEventContext::GetNode)
+            .map(|context| self.source_.Target(context.GetNode()))
             .collect()
+    }
+    /// The EventTarget a path Node is (Blink's implicit Node* ->
+    /// EventTarget* upcast, node.h:1392).
+    pub fn NodeTarget(&self, node: dom::Node) -> EventTargetRef {
+        self.source_.Target(node)
     }
     pub fn InitializeWith(&mut self, node: &EventTargetRef, event: &Event) {
         let snapshot = self.source_.Snapshot(node, Some(event));
@@ -642,10 +649,11 @@ impl EventPath {
     }
     pub fn ComposedPathForNode(&self, node: &EventTargetRef) -> Option<Vec<EventTargetRef>> {
         self.EnsureWindowEventContext();
+        let node = node.ToNode()?;
         let context = self
             .node_event_contexts_
             .iter()
-            .find(|context| Rc::ptr_eq(&context.GetNode(), node))?;
+            .find(|context| context.GetNode() == node)?;
         let scope = context.GetTreeScopeEventContext();
         let path = scope.borrow().EnsureEventPath(self);
         Some(path.as_ref().clone())

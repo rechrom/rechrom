@@ -321,9 +321,7 @@ impl<'a> DefaultActions<'a> {
         self.handler.Context()
     }
     fn NodeId(&self, target: &EventTargetRef) -> u64 {
-        self.Context()
-            .event_targets
-            .TargetNodeId(target)
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(target)
             .expect("retained Page target")
     }
 }

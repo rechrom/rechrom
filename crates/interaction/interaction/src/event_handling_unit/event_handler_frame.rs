@@ -17,7 +17,6 @@
 use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
 use crate::{
     event_dispatch_unit::dom_event::DomEventTargets,
-    event_dispatch_unit::event::EventTargetResolver,
     hit_testing_unit::pointer_hit_test::{PagePointerGeometry, PointerHitResult},
 };
 use crate::{
@@ -314,10 +313,10 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
             .nodes
             .EventTarget(&node)
             .expect("focus starting point belongs to the bound DOM owner");
-        let id = target.NodeId().expect("focus starting point is a Node");
+        let starting_point = target.ToNode().expect("focus starting point is a Node");
         let mut owner = self.owners.document.borrow_mut();
         let document = owner.GetDocumentMut();
-        let node = document.FindNodeById(id);
+        let node = starting_point.Index(document);
         document.SetSequentialFocusNavigationStartingPoint(node);
     }
     fn ShouldDiscardEventTargetingFrame(&self, event: &WebMouseEvent) -> bool {
@@ -466,11 +465,9 @@ impl PageEventHandlerNodes {
         }
     }
     pub fn NodeForTarget(&self, target: &EventTargetRef) -> Option<NodeRef> {
-        let id = self.targets.NodeId(target)?;
-        if id == 0 {
-            return None;
-        }
-        self.NodeForId(id)
+        // EventTarget::ToNode; the hit-testing Node is still built from the
+        // node id (seam until round B2).
+        self.NodeForId(target.ToNode()?.Id())
     }
     pub fn EventTarget(&self, node: &NodeRef) -> Option<EventTargetRef> {
         if !self.OwnsNode(node) {

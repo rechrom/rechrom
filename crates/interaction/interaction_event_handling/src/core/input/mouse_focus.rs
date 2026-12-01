@@ -70,7 +70,7 @@ impl<'a> FrameMouseFocus<'a> {
 
     /// The Document node id of the Element `target` names.
     fn Id(&self, target: &EventTargetRef) -> Option<u64> {
-        self.document.TargetNodeId(target)
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(target)
     }
 
     /// The EventTarget of the Document's node `id`.

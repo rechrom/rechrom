@@ -235,13 +235,14 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         frame.LoadDroppedURL(url, foreground, active);
     }
     fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool) {
-        let Some(id) = self.dispatcher.targets.TargetNodeId(target) else {
+        // EventTarget::ToNode.
+        let Some(node) = target.ToNode() else {
             return;
         };
         let changed = {
             let mut owner = self.dispatcher.document.borrow_mut();
             let d = owner.GetDocumentMut();
-            d.FindNodeById(id)
+            node.Index(d)
                 .is_some_and(|node| d.SetFileInputCanReceiveDroppedFiles(node, value))
         };
         if changed {
@@ -256,7 +257,7 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     ) -> Option<
         Rc<dyn interaction_default::core::html::forms::file_input_type::FileInputDropOperations + '_>,
     > {
-        let node = self.dispatcher.targets.TargetNodeId(target)?;
+        let node = crate::event_dispatch_unit::dom_event::HostTargetId(target)?;
         Some(Rc::new(crate::event_handling_unit::file_input_drop::DropFiles {
             dispatcher: &self.dispatcher,
             node,
@@ -293,10 +294,10 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         if interest.HasBlockingTouchHandler(d.RootHandle(), 0) {
             return true;
         }
-        let Some(id) = self.dispatcher.targets.TargetNodeId(node) else {
+        let Some(node) = node.ToNode() else {
             return false;
         };
-        let mut current = d.FindNodeById(id);
+        let mut current = node.Index(d);
         while let Some(index) = current {
             if interest.HasBlockingTouchHandler(d.RootHandle(), d.Node(index).Id()) {
                 return true;

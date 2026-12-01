@@ -147,13 +147,14 @@ impl<'d> dyn EditingEventDispatch + 'd {
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
         use crate::core::editing::local_frame_selection::{CompositionTextQuery, CompositionTextResult};
         use crate::core::editing::commands::editor_command_input_type::DeletionTargetGranularity;
-        let Some(node) = target.NodeId() else {
+        // EventTarget::ToNode; the editable checks still read by node id (C1).
+        let Some(node) = target.ToNode().map(|node| node.Id()) else {
             return Ok(None);
         };
         let identity = {
             let owner = self.Document().borrow();
             let document = owner.GetDocument();
-            if self.KeyboardTargets().OwnerDocumentHandle(&target) != Some(document.RootHandle())
+            if self.KeyboardTargets().DocumentArenaId(&target) != Some(document.ArenaId())
                 || !document.IsActive()
                 || !document
                     .FindNodeById(node)

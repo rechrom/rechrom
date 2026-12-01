@@ -111,7 +111,7 @@ impl<'listener: 'frame, 'frame> EventHandlerTextInput
         if self.failed.get() {
             return;
         }
-        if self.dispatcher.KeyboardTargets().TargetNodeId(target).is_none() {
+        if crate::event_dispatch_unit::dom_event::HostTargetId(target).is_none() {
             self.Fault(TextInputError::DetachedTarget);
             return;
         }

@@ -150,7 +150,7 @@ impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
 impl MouseDragNodePort for FrameMouseDrag<'_, '_> {
     fn SameDocument(&self, a: &EventTargetRef, b: &EventTargetRef) -> bool {
         let document = self.Document();
-        document.OwnerDocumentHandle(a) == document.OwnerDocumentHandle(b)
+        document.DocumentArenaId(a) == document.DocumentArenaId(b)
     }
 }
 impl MouseDragFramePort for FrameMouseDrag<'_, '_> {
@@ -226,10 +226,10 @@ impl MouseDragPort for FrameMouseDrag<'_, '_> {
         self.Drag().GetDragState().drag_src.replace(source.cloned());
     }
     fn DragSourceHasFrame(&self, source: &EventTargetRef) -> bool {
-        self.Document().TargetNodeId(source).is_some() && self.dispatcher.HasFrame()
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(source).is_some() && self.dispatcher.HasFrame()
     }
     fn DragSourceFrameIsDescendantOfFrame(&self, source: &EventTargetRef) -> bool {
-        self.Document().TargetNodeId(source).is_some()
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(source).is_some()
     }
     // mouse_event_manager.cc:1033-1040: the read-only hit test at the mouse
     // down position.

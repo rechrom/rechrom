@@ -158,7 +158,10 @@ pub trait EventTarget {
     fn SecurityOriginOwner(&self) -> Option<Rc<dyn foundation::security::SecurityOriginOwner>> {
         None
     }
-    fn NodeId(&self) -> Option<u64> {
+    /// EventTarget::ToNode (event_target.h:145; event_target.cc:394-396):
+    /// the Node this target is (node.h:1392), None for a Window or another
+    /// EventTarget.
+    fn ToNode(&self) -> Option<dom::Node> {
         None
     }
     fn IsPseudoElement(&self) -> bool {

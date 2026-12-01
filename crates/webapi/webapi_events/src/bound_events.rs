@@ -33,7 +33,7 @@ pub struct BoundEvent {
 pub fn NativeTargetId(target: &EventTargetRef) -> Option<HostObjectId> {
     match target.Kind() {
         EventTargetKind::Window => Some(0),
-        EventTargetKind::Node => target.NodeId(),
+        EventTargetKind::Node => target.ToNode().map(|node| node.Id()),
         EventTargetKind::Other => None,
     }
 }
@@ -94,7 +94,7 @@ pub fn EventPathTargets(native: &EventRef, current_target: HostObjectId) -> Vec<
         .into_iter()
         .filter_map(|target| match target.Kind() {
             EventTargetKind::Window => Some(0),
-            EventTargetKind::Node => target.NodeId(),
+            EventTargetKind::Node => target.ToNode().map(|node| node.Id()),
             // A generic EventTarget has a singleton path and no DOM
             // node identity; its binding identity is currentTarget.
             EventTargetKind::Other => Some(current_target),

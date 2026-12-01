@@ -148,9 +148,7 @@ impl TextSelection<'_> {
         )
     }
     fn Target(&self, event: &EventRef) -> Option<u64> {
-        self.dispatcher
-            .KeyboardTargets()
-            .TargetNodeId(&event.borrow().BaseEvent().RawTarget()?)
+        interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(&event.borrow().BaseEvent().RawTarget()?)
     }
     fn Editable(&self, selection: &ImeTypingSelection, rich: bool) -> bool {
         let document = self.dispatcher.KeyboardTargets().DocumentOwner();

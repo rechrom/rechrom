@@ -230,7 +230,7 @@ pub fn BindEventTimingEffects(timing: &WindowPerformanceTiming, deliver: Rc<dyn 
                 entry
                     .Target()
                     .filter(|target| target.IsConnected())
-                    .and_then(|target| target.NodeId())
+                    .and_then(|target| target.ToNode().map(|node| node.Id()))
                     .map_or(HostValue::Null(JavaScriptNull), |id| {
                         HostValue::Object(HostObjectRef { id })
                     }),

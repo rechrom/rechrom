@@ -63,7 +63,7 @@ pub fn DragLayoutObject(
     document: &Rc<DomEventTargets>,
     node: &EventTargetRef,
 ) -> Option<Rc<dyn DragLayoutCursor>> {
-    let object = layout.MouseCoordinateLayout(document.TargetNodeId(node)?)?;
+    let object = layout.MouseCoordinateLayout(interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)?)?;
     Some(Rc::new(FrameDragLayoutObject {
         object,
         document: document.clone(),
@@ -78,7 +78,7 @@ pub fn CachedImage(
     document: &Rc<DomEventTargets>,
     element: &EventTargetRef,
 ) -> Option<Rc<DOMImageResourceContent>> {
-    let object = layout.MouseCoordinateLayout(document.TargetNodeId(element)?)?;
+    let object = layout.MouseCoordinateLayout(interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(element)?)?;
     let resource = object.DragResourceImageFacts()?.resource_id?;
     document.ReadDocument(|d| d.ImageResourceContentById(resource))
 }
@@ -91,6 +91,6 @@ pub fn AbsoluteBoundingBoxIncludingDescendants(
     document: &Rc<DomEventTargets>,
     node: &EventTargetRef,
 ) -> Option<gfx::Rect> {
-    let object = layout.MouseCoordinateLayout(document.TargetNodeId(node)?)?;
+    let object = layout.MouseCoordinateLayout(interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)?)?;
     Some(layout.AbsoluteBoundingBoxIncludingDescendants(&object))
 }

@@ -57,8 +57,9 @@ pub(crate) fn CapsLockStateMayHaveChanged(
     dispatcher: &EventDispatcher<'_, '_>,
     target: &EventTargetRef,
 ) -> Result<(), &'static str> {
-    let targets = dispatcher.KeyboardTargets();
-    if targets.NodeId(target) != dispatcher.KeyboardState().borrow().focused_node_id {
+    if crate::event_dispatch_unit::dom_event::HostTargetId(target)
+        != dispatcher.KeyboardState().borrow().focused_node_id
+    {
         return Ok(());
     }
     NotifyCapsLockStateMayHaveChanged(&dispatcher.FrameSelection())

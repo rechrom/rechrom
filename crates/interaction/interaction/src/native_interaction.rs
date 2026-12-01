@@ -15,7 +15,9 @@ use std::{
     rc::Rc,
 };
 
-use interaction_event_dispatch::core::dom::events::event::{EventRef, EventTargetRef};
+use interaction_event_dispatch::core::dom::events::event::{
+    EventRef, EventTargetKind, EventTargetRef,
+};
 use interaction_event_dispatch::core::dom::events::event_dispatcher::{
     DispatchDocument, DispatchPathAccess, EventDispatchObserver, EventDispatcher,
     EventDispatcherContext, NodeDefaultActions, ScopedEventQueue, SimulatedEventFactory,
@@ -34,7 +36,7 @@ use interaction_input::public::common::input::web_pointer_event::TouchState;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 use interaction_input::public::common::input::web_pointer_properties::PointerType;
 
-use crate::event_dispatch_unit::event::{EventProjection, EventTargetResolver};
+use crate::event_dispatch_unit::event::EventProjection;
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
 use crate::input_event::{
     CompositionEvent, ConvertedWebInputEvent, FocusEvent, InputEvent, TextInputEvent,
@@ -224,7 +226,7 @@ pub trait InteractionFormSubmission {
 /// Distinct ports retain the same owners used by native manager-generated
 /// events. Their effects must use the assembly's InteractionOutputEmitter.
 pub struct InteractionDOMAssembly<'scope> {
-    pub targets: Rc<dyn EventTargetResolver>,
+    pub targets: Rc<crate::event_dispatch_unit::dom_event::DomEventTargets>,
     pub paths: Rc<dyn DispatchPathAccess>,
     pub defaults: Rc<dyn NodeDefaultActions + 'scope>,
     pub document: Rc<dyn DispatchDocument + 'scope>,
@@ -271,10 +273,15 @@ impl<'scope> InteractionDOMDispatch<'scope> {
         local_events: &dyn LocalEventDispatch,
     ) -> Result<InteractionResult, InteractionError> {
         let projection = EventProjection::FromCanonical(event);
+        // `target` is a WebAPI host id (0 is the Window): the u64 seam.
+        let target_node = self
+            .ports
+            .targets
+            .ResolveTarget(target)
+            .ok_or(InteractionError::UnresolvedTarget(target))?;
         Self::DispatchWithPorts(
             &projection,
-            target,
-            self.ports.targets.clone(),
+            &target_node,
             |projection, target_owner| {
                 let observer = PropagationSnapshot(Cell::new(false));
                 let hook = projection.DispatchHook(self.ports.nested_mouse.as_ref());
@@ -291,7 +298,7 @@ impl<'scope> InteractionDOMDispatch<'scope> {
                     observer: Some(&observer),
                 };
                 let canonical = projection.EventRef();
-                if target == 0 {
+                if target_owner.Kind() == EventTargetKind::Window {
                     local_events.DispatchWindowEvent(target_owner, &canonical);
                     observer.DidFinishPropagation(&canonical);
                 } else {
@@ -302,28 +309,28 @@ impl<'scope> InteractionDOMDispatch<'scope> {
         )
     }
 
-    /// Dispatches the Blink Event the projection names at `target` (0 is the
-    /// Window) inside the caller's synchronous dispatch scope, then reads the
-    /// result from that same Event: its final target (Blink keeps it unless
-    /// dispatch retargeted it out of a shadow tree) and defaultPrevented.
-    /// WebAPI's EventTarget keeps listener registration and selection.
+    /// Dispatches the Blink Event the projection names at `target_owner` (a
+    /// Node or the Window) inside the caller's synchronous dispatch scope,
+    /// then reads the result from that same Event: its final target (Blink
+    /// keeps it unless dispatch retargeted it out of a shadow tree) and
+    /// defaultPrevented. WebAPI's EventTarget keeps listener registration and
+    /// selection.
     pub(crate) fn DispatchWithPorts(
         projection: &EventProjection,
-        target: u64,
-        targets: Rc<dyn EventTargetResolver>,
+        target_owner: &EventTargetRef,
         dispatch: impl FnOnce(&EventProjection, &EventTargetRef) -> bool,
     ) -> Result<InteractionResult, InteractionError> {
-        let target_owner = targets
-            .ResolveTarget(target)
-            .ok_or(InteractionError::UnresolvedTarget(target))?;
         let event = projection.EventRef();
         event.borrow_mut().SetTarget(Some(target_owner.clone()));
-        let propagation_stopped = dispatch(projection, &target_owner);
+        let propagation_stopped = dispatch(projection, target_owner);
         let (target_node_id, default_prevented) = {
             let owner = event.borrow();
             let base = owner.BaseEvent();
             (
-                base.target().as_ref().and_then(|target| targets.NodeId(target)),
+                // The result names the target by its WebAPI host id.
+                base.target().as_ref().and_then(
+                    crate::event_dispatch_unit::dom_event::HostTargetId,
+                ),
                 base.defaultPrevented(),
             )
         };
