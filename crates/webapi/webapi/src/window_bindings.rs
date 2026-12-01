@@ -13,7 +13,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use webapi_window::doors::{AnimationTick, LocationNavigator, TaskRegistrationFlusher};
+use webapi_window::doors::{
+    AnimationTick, LocationNavigator, TaskRegistrationFlusher, WindowDocument,
+};
 use webapi_window::location::Location;
 use webapi_window::scripted_animation::ScriptedAnimationController;
 use webapi_window::task_queue::{
@@ -64,6 +66,10 @@ pub struct WindowJavaScriptBindings {
     dom_namespace: WeakJavaScriptHostObjectNamespace,
     window_dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
     window_namespace: WeakJavaScriptHostObjectNamespace,
+    // The current Document (LocalDOMWindow::document()): its viewport
+    // scroll and domain, typed (`WindowDocument`). Replaced with the
+    // Document on Window reuse.
+    document: Option<Rc<dyn WindowDocument>>,
     // Shared with the Window wrapper store, whose native XMLHttpRequests
     // start their loads here (`XMLHttpRequestLoaderHost`).
     xhr: Rc<RefCell<XMLHttpRequestLoader>>,
@@ -161,6 +167,7 @@ impl WindowJavaScriptBindings {
         Self {
             window_dom: dom.clone(),
             window_namespace: Default::default(),
+            document: None,
             dom,
             dom_namespace: Default::default(),
             xhr: Rc::new(RefCell::new(XMLHttpRequestLoader::new(xhr_transport))),
@@ -189,6 +196,10 @@ impl WindowJavaScriptBindings {
             idle_deadline_wrapper: None,
         }
     }
+    /// The Window's current Document (bound by WebApiEngine).
+    pub(crate) fn BindDocument(&mut self, document: Rc<dyn WindowDocument>) {
+        self.document = Some(document);
+    }
     pub fn SetIdleDeadlineWrapper(&mut self, wrapper: IdleDeadlineWrapper) {
         self.idle_deadline_wrapper = Some(wrapper);
     }
@@ -210,9 +221,11 @@ impl WindowJavaScriptBindings {
     pub fn InstallDocumentForReuse(
         &mut self,
         dom: Rc<RefCell<dyn JavaScriptHostBindings>>,
+        document: Rc<dyn WindowDocument>,
         namespace: &JavaScriptHostObjectNamespace,
         url: String,
     ) {
+        self.document = Some(document);
         self.document_id = dom
             .borrow()
             .DocumentHostObjectId()
@@ -390,62 +403,23 @@ impl WindowJavaScriptBindings {
         runtime: Option<&mut (dyn JavaScriptHostRuntime + 'r)>,
     ) -> Option<HostResult> {
         let (operation, member, arguments) = window_calls::WindowGlobalCall(call)?;
-        // CSSOM View's scroll offsets: the DOM bindings' viewport scroll
-        // door (`dom_bindings::viewport_scroll`).
-        let dom = self.dom.clone();
+        // CSSOM View's scroll offsets and LocalDOMWindow::scrollTo /
+        // scrollBy's write: the current Document's viewport
+        // (`WindowDocument`). A Window without one (a bindings-only fixture)
+        // reads 0 and scrolls nothing.
+        let document = self.document.clone();
         let mut scroll_offset = move |axis_x: bool| -> f64 {
-            let arguments = [
-                HostValue::Object(HostObjectRef { id: 0 }),
-                HostValue::String("viewportScrollOffset".into()),
-                HostValue::String(if axis_x { "x" } else { "y" }.into()),
-            ];
-            match dom
-                .borrow_mut()
-                .Invoke(&HostCall {
-                    receiver: 0,
-                    operation: HostOperation::kCall,
-                    member: "__domInvoke",
-                    symbol: HostSymbol::kNone,
-                    arguments: &arguments,
-                })
-                .value
-            {
-                HostValue::Number(offset) => offset,
-                _ => 0.0,
-            }
+            document.as_ref().map_or(0.0, |document| document.ViewportScrollOffset(axis_x))
         };
-        // LocalDOMWindow::scrollTo / scrollBy's write: the DOM bindings'
-        // viewport scroll door (`dom_bindings::viewport_scroll`, over
-        // webapi_window::viewport_scroll), which answers "" once the native
-        // offset changed or the message of an unsupported branch.
-        let dom = self.dom.clone();
+        let document = self.document.clone();
         let mut scroll_viewport = move |relative: bool,
                                         left: Option<f64>,
                                         top: Option<f64>,
                                         behavior: &str|
               -> Result<(), String> {
-            let coordinate =
-                |value: Option<f64>| value.map_or(HostValue::Undefined(Default::default()), HostValue::Number);
-            let arguments = [
-                HostValue::Object(HostObjectRef { id: 0 }),
-                HostValue::String("viewportScroll".into()),
-                HostValue::Boolean(relative),
-                coordinate(left),
-                coordinate(top),
-                HostValue::String(behavior.into()),
-            ];
-            let result = dom.borrow_mut().Invoke(&HostCall {
-                receiver: 0,
-                operation: HostOperation::kCall,
-                member: "__domInvoke",
-                symbol: HostSymbol::kNone,
-                arguments: &arguments,
-            });
-            match result.value {
-                _ if result.exception.is_some() => Err("Invalid viewport scroll request".into()),
-                HostValue::String(message) if !message.is_empty() => Err(message),
-                _ => Ok(()),
-            }
+            document.as_ref().map_or(Ok(()), |document| {
+                document.ScrollViewport(relative, left, top, behavior)
+            })
         };
         let runtime = runtime.filter(|_| {
             self.bound_realm
@@ -634,14 +608,12 @@ impl WindowJavaScriptBindings {
                 match name {
                     "URL" | "documentURI" => return string(self.location.Href().to_owned()),
                     "cookie" => return string(""),
+                    // Document::domain through the current Document.
                     "domain" => {
-                        return self.dom.borrow_mut().Invoke(&HostCall {
-                            receiver: 0,
-                            operation: HostOperation::kCall,
-                            member: "__documentDomainGet",
-                            symbol: HostSymbol::kNone,
-                            arguments: &[],
-                        });
+                        return self
+                            .document
+                            .as_ref()
+                            .map_or_else(unhandled, |document| string(document.Domain()));
                     }
                     _ => {}
                 }
@@ -660,13 +632,11 @@ impl WindowJavaScriptBindings {
                 {
                     return error("Invalid document.domain");
                 }
-                return self.dom.borrow_mut().Invoke(&HostCall {
-                    receiver: 0,
-                    operation: HostOperation::kCall,
-                    member: "__documentDomainSet",
-                    symbol: HostSymbol::kNone,
-                    arguments: args,
-                });
+                let Some(document) = self.document.as_ref() else {
+                    return unhandled();
+                };
+                document.SetDomain(domain.to_owned());
+                return HostResult::default();
             }
         }
         if webapi_window::window_objects::ALL.contains(&receiver) {

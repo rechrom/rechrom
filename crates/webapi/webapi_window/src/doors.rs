@@ -74,6 +74,33 @@ pub enum ViewportScrollBehavior {
     Smooth,
 }
 
+/// The Window's current Document (LocalDOMWindow::document(),
+/// core/frame/local_dom_window.h; a reused Window gets its new Document in
+/// DocumentLoader::CommitNavigation -> LocalDOMWindow::ClearForReuse, and
+/// the facade replaces this handle with it). The Window's own members read
+/// and write the Document state they need through it, typed, instead of
+/// calling the Document's bindings by member name.
+pub trait WindowDocument {
+    /// LocalDOMWindow::scrollX / scrollY (local_dom_window.cc): the layout
+    /// viewport's scroll offset on one axis, after the style/layout update.
+    fn ViewportScrollOffset(&self, axis_x: bool) -> f64;
+    /// LocalDOMWindow::scrollTo / scrollBy's write
+    /// (`viewport_scroll::ResolveViewportScroll`). `Err` carries the
+    /// message of a refused request.
+    fn ScrollViewport(
+        &self,
+        relative: bool,
+        left: Option<f64>,
+        top: Option<f64>,
+        behavior: &str,
+    ) -> Result<(), String>;
+    /// Document::domain (core/dom/document.cc): the origin's domain.
+    fn Domain(&self) -> String;
+    /// Document::setDomain's write once the Window checked the new value
+    /// against its Location (SecurityOrigin::SetDomainFromDOM).
+    fn SetDomain(&self, domain: String);
+}
+
 /// LocalDOMWindow updates style/layout before reading the layout viewport;
 /// the embedder returns current DOM-owned offsets.
 pub type ReadViewportScroll = Box<dyn FnMut() -> Option<ViewportScrollState>>;

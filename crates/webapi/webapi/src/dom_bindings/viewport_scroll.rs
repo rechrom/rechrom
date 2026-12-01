@@ -43,18 +43,11 @@ impl DOMJavaScriptBindings {
             }) == Some(node)
         };
         if scrolling_element {
-            let coordinate = |value: Option<f64>| {
-                value.map_or(HostValue::Undefined(Default::default()), HostValue::Number)
-            };
-            let _ = self.CallViewportScroll(
-                0,
-                "viewportScroll",
-                &[
-                    HostValue::Boolean(request.relative),
-                    coordinate(request.left),
-                    coordinate(request.top),
-                    HostValue::String(request.behavior.into()),
-                ],
+            let _ = self.ScrollViewport(
+                request.relative,
+                request.left,
+                request.top,
+                &*request.behavior,
             );
         } else {
             let host = &mut self.services.host;
@@ -93,64 +86,67 @@ impl DOMJavaScriptBindings {
         }))
     }
 
-    pub(super) fn CallViewportScroll(
-        &mut self,
-        receiver: HostObjectId,
-        member: &str,
-        arguments: &[HostValue],
-    ) -> Option<HostResult> {
-        if !matches!(member, "viewportScrollOffset" | "viewportScroll") {
-            return None;
-        }
-        if receiver != 0 {
-            return Some(Self::type_error("Illegal invocation"));
-        }
+    /// LocalDOMWindow::scrollX / scrollY (local_dom_window.cc): the layout
+    /// viewport's offset on one axis. LocalDOMWindow updates style/layout
+    /// before reading the layout viewport; the embedder returns current
+    /// DOM-owned offsets, so writes in the same JavaScript turn compose
+    /// before paint publication.
+    pub(crate) fn ViewportScrollOffset(&mut self, axis_x: bool) -> f64 {
         let Some(read) = self.services.host.read_viewport_scroll.as_mut() else {
-            return Some(if member == "viewportScrollOffset" {
-                Self::value(HostValue::Number(0.0))
-            } else {
-                Self::value(HostValue::String(
-                    "Viewport scrolling requires a connected host".into(),
-                ))
-            });
+            return 0.0;
         };
-        // LocalDOMWindow updates style/layout before reading the layout
-        // viewport. The embedder returns current DOM-owned offsets, so writes
-        // in the same JavaScript turn compose before paint publication.
-        let Some(state) = read() else {
-            return Some(Self::value(if member == "viewportScrollOffset" {
-                HostValue::Number(0.0)
-            } else {
-                HostValue::String(String::new())
-            }));
-        };
-        if member == "viewportScrollOffset" {
-            let axis_x = matches!(arguments.first(), Some(HostValue::String(axis)) if axis == "x");
-            return Some(Self::value(HostValue::Number(ViewportScrollOffset(
-                &state, axis_x,
-            ))));
+        match read() {
+            Some(state) => ViewportScrollOffset(&state, axis_x),
+            None => 0.0,
         }
-        let (offset, behavior) = match ResolveViewportScroll(&state, arguments) {
+    }
+
+    /// LocalDOMWindow::scrollTo / scrollBy's write, and the scrolling
+    /// element's Element::scrollTo (ScrollFrameTo / ScrollFrameBy): `Err`
+    /// carries the message of a request the viewport refuses.
+    pub(crate) fn ScrollViewport(
+        &mut self,
+        relative: bool,
+        left: Option<f64>,
+        top: Option<f64>,
+        behavior: &str,
+    ) -> Result<(), String> {
+        const NO_HOST: &str = "Viewport scrolling requires a connected host";
+        let Some(read) = self.services.host.read_viewport_scroll.as_mut() else {
+            return Err(NO_HOST.into());
+        };
+        let Some(state) = read() else {
+            return Ok(());
+        };
+        let coordinate = |value: Option<f64>| {
+            value.map_or(HostValue::Undefined(Default::default()), HostValue::Number)
+        };
+        let arguments = [
+            HostValue::Boolean(relative),
+            coordinate(left),
+            coordinate(top),
+            HostValue::String(behavior.into()),
+        ];
+        let (offset, behavior) = match ResolveViewportScroll(&state, &arguments) {
             Ok(resolved) => resolved,
             Err(ViewportScrollRefusal::InvalidRequest) => {
-                return Some(Self::type_error("Invalid viewport scroll request"));
+                return Err("Invalid viewport scroll request".into());
             }
             Err(ViewportScrollRefusal::Unsupported(message)) => {
-                return Some(Self::value(HostValue::String(message.into())));
+                return if message.is_empty() { Ok(()) } else { Err(message.into()) };
             }
         };
         if let Some(write) = self.services.host.write_viewport_scroll.as_mut() {
             write(state.target_node_id, offset, behavior);
-            return Some(Self::value(HostValue::String(String::new())));
+            return Ok(());
         }
         let Some(write) = self.services.host.write_scroll.as_mut() else {
-            return Some(Self::value(HostValue::String(
-                "Viewport scrolling requires a connected host".into(),
-            )));
+            return Err(NO_HOST.into());
         };
         // This synchronous host call changes the native offset. Its existing
         // owner handles invalidation, coalesced scroll events and presentation.
         write(state.target_node_id, offset);
-        Some(Self::value(HostValue::String(String::new())))
+        Ok(())
     }
 }
+

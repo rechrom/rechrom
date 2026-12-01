@@ -35,6 +35,8 @@ mod validity_states;
 mod dataset;
 mod fullscreen;
 mod mutation_scope;
+mod window_document;
+pub(crate) use window_document::WindowDocumentHandle;
 use host_graph::{DOMHostGraph, LiveCollectionIds};
 mod window_store;
 use window_store::{WindowDataTransfer, WindowFetch, WindowGPU, WindowMembers};
@@ -1412,9 +1414,6 @@ impl DOMJavaScriptBindings {
         if matches!(member, "__domHasInterface" | "__domAttributeSet") {
             return self.AttributeCall(receiver, member, arguments);
         }
-        if let Some(result) = self.CallViewportScroll(receiver, member, arguments) {
-            return result;
-        }
         if let Some(result) = self.CallDOMService(receiver, member, arguments) {
             return result;
         }
@@ -1955,8 +1954,8 @@ impl DOMJavaScriptBindings {
 
 impl DOMJavaScriptBindings {
     /// The host members of the generated interfaces answered with the
-    /// realm's doors: Document.createEvent, document.domain (for the Window
-    /// bindings), the animation script's sample, a bound Event's methods
+    /// realm's doors: Document.createEvent,
+    /// the animation script's sample, a bound Event's methods
     /// (`webapi_events::realm_events`) and Element.getClientRects /
     /// getBoundingClientRect.
     fn CallDOMService(
@@ -1974,23 +1973,6 @@ impl DOMJavaScriptBindings {
                 _ => String::new(),
             };
             return Some(webapi_events::bindings::CreateEventForDocument(self, &event_type));
-        }
-        if receiver == 0 && member == "__documentDomainGet" {
-            let owner = self.document.borrow();
-            let origin = owner.GetDocument().SecurityContext().Origin();
-            return Some(Self::value(HostValue::String(origin.Domain())));
-        }
-        if receiver == 0 && member == "__documentDomainSet" {
-            let Some(HostValue::String(domain)) = arguments.first() else {
-                return Some(Self::type_error("document.domain requires a string"));
-            };
-            self.document
-                .borrow()
-                .GetDocument()
-                .SecurityContext()
-                .Origin()
-                .SetDomainFromDOM(domain.clone());
-            return Some(HostResult::default());
         }
         // cpp: webapi/dom_bindings.cc:562-569
         if member == "animationSample" {

@@ -113,6 +113,10 @@ impl WebApiEngine {
             ),
         ));
         let navigation_effects = emit_effect.clone();
+        // The Window's current Document (its viewport scroll and domain).
+        window
+            .borrow_mut()
+            .BindDocument(crate::dom_bindings::WindowDocumentHandle(&dom));
         // The Window's Performance lives in its wrapper store: the clock,
         // the Event Timing feed and the realm global's `performance`.
         dom.borrow().BindPerformance(window.borrow().PerformanceTiming());
@@ -199,7 +203,12 @@ impl WebApiEngine {
         runtime.SelectDocumentHostObjectNamespace(realm, &namespace);
         self.dom.borrow().RebindForWindowReuse();
         let mut window = self.window.borrow_mut();
-        window.InstallDocumentForReuse(self.dom.clone(), &namespace, url);
+        window.InstallDocumentForReuse(
+            self.dom.clone(),
+            crate::dom_bindings::WindowDocumentHandle(&self.dom),
+            &namespace,
+            url,
+        );
         let effects = self.emit_effect.clone();
         window.SetLocationNavigator(Rc::new(move |navigation| {
             effects(WebApiEffect::Navigate(navigation))
