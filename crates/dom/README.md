@@ -52,8 +52,8 @@ impl PersistentDocument {
 - `dom::Node` is the former `DOMOwnerHandle` (same fields, same equality);
   `persistent_document::DOMOwnerHandle` is now a re-export alias and goes
   once its users are migrated.
-- The old plain-data `dom::Element` struct is now `dom::ProjectedElement`
-  (see "Copies to delete").
+- The old plain-data `dom::Element` struct (later `dom::ProjectedElement`)
+  is deleted (see "Copies to delete").
 
 ### Inventory
 
@@ -102,31 +102,22 @@ include imports and comments and are meant for sizing, not exactness.
 
 #### Copies to delete
 
-`dom::ProjectedElement` (formerly the plain-data `dom::Element`,
-`src/lib.rs`) is not a handle: it is an owned copy of one element.
-`layout_mapping/svg_clip_path_graph.rs` `project_resource_element` (~1134)
-copies every attribute into owned `String`s and encodes `ComputedStyle`
-values as 31 synthetic `data-computed-*` attributes (clip transform, font
-family/size/weight/italic, spacing, direction, language, ...), which the
-SVG clip-path/mask resource graph then parses back. This is a second model
-of the element and a reparse (AGENTS.md 1.6, 1.7). Delete it: the resource
-graph reads the live element and its `ComputedStyle` directly, as Blink's
-`SVGResources` / `LayoutSVGResourceClipper` do (round R1, task B5).
-
-Users of the struct: `svg_clip_path_graph.rs` (18 occurrences plus 6 `Child::`: the
-`ResourceElements` lazy cache, the attribute/length/transform readers, the
-projection itself) and `layout_object_tree_builder.rs` (3: `impl
-LayoutNodeView for ProjectedElement` and a test builder, beside the live
-`impl LayoutNodeView for DOMNode`). `dom::Child` (its child list) goes with
-it. No crate outside `dom` names it.
+Done (R1, B5): the owned element copy `dom::ProjectedElement` (with
+`dom::Child`), its `project_resource_element` builder, the synthetic
+computed-style attributes it encoded for the SVG clip-path/mask resource
+graph to parse back, the `ResourceElements` projection cache and the
+`LayoutNodeView` trait are deleted. `layout_mapping/svg_clip_path_graph.rs`
+reads the live `DOMNode` attributes and its stored `ComputedStyle` in place,
+as `LayoutSVGResourceClipper` / `LayoutSVGResourceMasker` read `Element` +
+`LayoutObject::StyleRef()`; the layout tree builder helpers take `&DOMNode`.
 
 ### Migration order
 
 1. **dom** (this round): `dom::Node` / `dom::Element` exist;
    `DOMOwnerHandle` is an alias. Next: rename the 150 in-crate uses and
    make `NodeHandle` / `RootHandle` / `NodeDocumentHandle` /
-   `OwnerDocumentNode` return `dom::Node` by name; delete
-   `ProjectedElement` (B5).
+   `OwnerDocumentNode` return `dom::Node` by name. `ProjectedElement` is
+   deleted (B5).
 2. **Event dispatch / EventTarget**: `DomEventTargets` keys node targets by
    `dom::Node` (drop `TargetIdentity`), `EventTarget::NodeId` returns
    `Option<dom::Node>`, delete `TargetNodeId`, `EventTargetForNode`,

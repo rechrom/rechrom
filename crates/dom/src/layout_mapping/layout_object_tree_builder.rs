@@ -1,8 +1,5 @@
-use crate::persistent_document::DOMNamespace;
+use crate::persistent_document::{DOMNamespace, DOMNode};
 use crate::svg_path_parser::ParseSVGPathDefault;
-#[cfg(test)]
-use crate::Child;
-use crate::ProjectedElement;
 use font_engine::text::implementation::character_break_iterator::LengthOfGraphemeCluster;
 use font_engine::text::implementation::unicode_category::Category;
 use foundation::{unicode, StringView};
@@ -30,54 +27,10 @@ unsafe extern "C" {
     ) -> std::ffi::c_ulong;
 }
 
-pub(super) trait LayoutNodeView {
-    fn node_name(&self) -> &str;
-    fn node_attribute(&self, name: &str) -> Option<&str>;
-    fn marker_container_sizes(
-        &self,
-    ) -> Option<layout_style::css::css_to_length_conversion_data::ContainerSizes> {
-        None
-    }
-    fn marker_length_values(
-        &self,
-    ) -> std::sync::Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues> {
-        style_parser::svg_length_parser::SVGMarkerLengthInputs::Parse(|name| {
-            self.node_attribute(name).map(str::to_owned)
-        })
-        .Fallback()
-    }
-}
-impl LayoutNodeView for ProjectedElement {
-    fn node_name(&self) -> &str {
-        &self.tag
-    }
-    fn node_attribute(&self, name: &str) -> Option<&str> {
-        self.attributes
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
-    }
-}
-impl LayoutNodeView for crate::persistent_document::DOMNode {
-    fn node_name(&self) -> &str {
-        self.Name()
-    }
-    fn node_attribute(&self, name: &str) -> Option<&str> {
-        self.FindAttribute(name).map(|a| a.value.as_str())
-    }
-    fn marker_container_sizes(
-        &self,
-    ) -> Option<layout_style::css::css_to_length_conversion_data::ContainerSizes> {
-        self.SVGLengthContainerSizes()
-    }
-    fn marker_length_values(
-        &self,
-    ) -> std::sync::Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues> {
-        self.SVGMarkerLengthValues()
-    }
-}
-pub(super) fn attribute<'a>(element: &'a impl LayoutNodeView, name: &str) -> Option<&'a str> {
-    element.node_attribute(name)
+// Element::getAttribute on the live node (LayoutTreeBuilder reads the
+// Element it attaches; there is no projected copy).
+pub(super) fn attribute<'a>(element: &'a DOMNode, name: &str) -> Option<&'a str> {
+    element.FindAttribute(name).map(|a| a.value.as_str())
 }
 
 pub(super) fn c_string_bytes(input: &str) -> Vec<u8> {
@@ -101,7 +54,7 @@ pub(super) fn lower_ascii(value: &str) -> String {
 }
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:33-41
-pub(super) fn attribute_number(element: &impl LayoutNodeView, name: &str, fallback: f64) -> f64 {
+pub(super) fn attribute_number(element: &DOMNode, name: &str, fallback: f64) -> f64 {
     let Some(value) = attribute(element, name) else {
         return fallback;
     };
@@ -109,7 +62,7 @@ pub(super) fn attribute_number(element: &impl LayoutNodeView, name: &str, fallba
 }
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:43-63
-pub(super) fn svg_number_list(element: &impl LayoutNodeView, name: &str) -> Vec<f64> {
+pub(super) fn svg_number_list(element: &DOMNode, name: &str) -> Vec<f64> {
     let Some(input) = attribute(element, name) else {
         return Vec::new();
     };
@@ -242,7 +195,7 @@ fn svg_viewport_length(value: &str) -> SvgViewportLength {
     }
 }
 
-pub(super) fn element_metadata_svg_viewport(node: &impl LayoutNodeView, data: &mut ElementData) {
+pub(super) fn element_metadata_svg_viewport(node: &DOMNode, data: &mut ElementData) {
     let initial = SvgViewportData::default();
     let length = |name, fallback| attribute(node, name).map_or(fallback, svg_viewport_length);
     data.svg_viewport = Some(SvgViewportData {
@@ -290,7 +243,7 @@ pub(super) fn list_marker_style(item: &ComputedStyle) -> ComputedStyle {
 }
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:63-75
-pub(super) fn attribute_integer(element: &impl LayoutNodeView, name: &str) -> Option<i32> {
+pub(super) fn attribute_integer(element: &DOMNode, name: &str) -> Option<i32> {
     let value = attribute(element, name)?;
     let bytes = c_string_bytes(value);
     let begin = bytes.as_ptr().cast::<std::ffi::c_char>();
@@ -303,7 +256,7 @@ pub(super) fn attribute_integer(element: &impl LayoutNodeView, name: &str) -> Op
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:78-89
 pub(super) fn positive_attribute_integer(
-    element: &impl LayoutNodeView,
+    element: &DOMNode,
     name: &str,
     fallback: u32,
 ) -> u32 {
@@ -325,7 +278,7 @@ pub(super) fn positive_attribute_integer(
 }
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:91-100
-pub(super) fn finite_attribute_number(element: &impl LayoutNodeView, name: &str) -> Option<f64> {
+pub(super) fn finite_attribute_number(element: &DOMNode, name: &str) -> Option<f64> {
     let value = attribute(element, name)?;
     if value.is_empty() {
         return None;
@@ -335,7 +288,7 @@ pub(super) fn finite_attribute_number(element: &impl LayoutNodeView, name: &str)
 }
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:102-135
-pub(super) fn frame_dimensions(element: &impl LayoutNodeView, name: &str) -> Vec<FrameDimension> {
+pub(super) fn frame_dimensions(element: &DOMNode, name: &str) -> Vec<FrameDimension> {
     let Some(input) = attribute(element, name) else {
         return Vec::new();
     };
@@ -373,7 +326,7 @@ pub(super) fn frame_dimensions(element: &impl LayoutNodeView, name: &str) -> Vec
 }
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:137-144
-pub(super) fn frame_border(element: &impl LayoutNodeView) -> Option<bool> {
+pub(super) fn frame_border(element: &DOMNode) -> Option<bool> {
     let value = lower_ascii(attribute(element, "frameborder")?);
     match value.as_str() {
         "no" | "0" => Some(false),
@@ -386,7 +339,7 @@ pub(super) fn frame_border(element: &impl LayoutNodeView) -> Option<bool> {
 // Document::ControlValue is source-owned by dom and not yet translated; pass
 // its result explicitly until that owner exists in Rust.
 pub(super) fn range_value_ratio_from_control_value(
-    node: &impl LayoutNodeView,
+    node: &DOMNode,
     live_value: &str,
 ) -> f64 {
     let minimum_attribute = finite_attribute_number(node, "min");
@@ -575,12 +528,12 @@ pub(super) fn cpp_max(a: f64, b: f64) -> f64 {
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:376-504
 pub(super) fn element_metadata_svg(
-    node: &impl LayoutNodeView,
+    node: &DOMNode,
     text_path: Option<SvgTextPathData>,
     data: &mut ElementData,
 ) {
-    data.svg_path_element = node.node_name() == "path";
-    if node.node_name() == "marker" {
+    data.svg_path_element = node.Name() == "path";
+    if node.Name() == "marker" {
         use layout::input::{SvgMarkerData, SvgMarkerOrient};
         let angle = |value: &str| {
             let value = value.trim_end_matches(|c: char| c.is_ascii_whitespace());
@@ -616,8 +569,8 @@ pub(super) fn element_metadata_svg(
             other => SvgMarkerOrient::Angle(angle(other)),
         };
         data.svg_marker = Some(SvgMarkerData {
-            lengths: node.marker_length_values(),
-            container_sizes: node.marker_container_sizes(),
+            lengths: node.SVGMarkerLengthValues(),
+            container_sizes: node.SVGLengthContainerSizes(),
             stroke_width_units: attribute(node, "markerUnits") != Some("userSpaceOnUse"),
             orient,
         });
@@ -629,17 +582,17 @@ pub(super) fn element_metadata_svg(
                 .ok()
         })
         .filter(|v| v.is_finite() && *v >= 0.);
-    if node.node_name() == "clipPath" {
+    if node.Name() == "clipPath" {
         data.svg_clip_path_object_bounding_box =
             Some(attribute(node, "clipPathUnits") == Some("objectBoundingBox"));
     }
 
-    if node.node_name() == "use" {
+    if node.Name() == "use" {
         data.svg_use = Some(SvgUseData::UnbuiltInstance);
     }
 
     // cpp: dom_to_layout/layout_object_tree_builder.cc:379-410
-    if matches!(node.node_name(), "svg" | "marker") {
+    if matches!(node.Name(), "svg" | "marker") {
         // LayoutSVGRoot::UnscaledNaturalSizingInfo reads SVGSVGElement's
         // intrinsic width/height independently from the viewBox. A viewBox
         // supplies only an aspect ratio; absolute width/height attributes
@@ -708,14 +661,14 @@ pub(super) fn element_metadata_svg(
         }
     }
 
-    if node.node_name() == "marker" {
+    if node.Name() == "marker" {
         data.natural_width = None;
         data.natural_height = None;
         data.natural_aspect_ratio = None;
     }
 
     // cpp: dom_to_layout/layout_object_tree_builder.cc:444-474
-    if node.node_name() == "rect" {
+    if node.Name() == "rect" {
         let x = attribute_number(node, "x", 0.0);
         let y = attribute_number(node, "y", 0.0);
         let rx_attribute = attribute(node, "rx");
@@ -739,12 +692,12 @@ pub(super) fn element_metadata_svg(
             rectangle_radius_y: cpp_min(ry, height / 2.0),
             ..SvgShapeData::default()
         });
-    } else if node.node_name() == "circle" || node.node_name() == "ellipse" {
+    } else if node.Name() == "circle" || node.Name() == "ellipse" {
         let rx = cpp_max(
             0.0,
             attribute_number(
                 node,
-                if node.node_name() == "circle" {
+                if node.Name() == "circle" {
                     "r"
                 } else {
                     "rx"
@@ -752,7 +705,7 @@ pub(super) fn element_metadata_svg(
                 0.0,
             ),
         );
-        let ry = if node.node_name() == "circle" {
+        let ry = if node.Name() == "circle" {
             rx
         } else {
             cpp_max(0.0, attribute_number(node, "ry", 0.0))
@@ -769,7 +722,7 @@ pub(super) fn element_metadata_svg(
             bounds_height: ry * 2.0,
             ..SvgShapeData::default()
         });
-    } else if node.node_name() == "line" {
+    } else if node.Name() == "line" {
         // cpp: dom_to_layout/layout_object_tree_builder.cc:237-243
         data.svg_shape = linear_svg_shape(
             vec![
@@ -784,15 +737,15 @@ pub(super) fn element_metadata_svg(
             ],
             false,
         );
-    } else if node.node_name() == "polyline" || node.node_name() == "polygon" {
+    } else if node.Name() == "polyline" || node.Name() == "polygon" {
         if let Some(points) = attribute(node, "points") {
             let path = format!("M {points}");
             if let Some(parsed) = ParseSVGPathDefault(&path) {
                 data.svg_shape =
-                    linear_svg_shape(parsed.flattened_points, node.node_name() == "polygon");
+                    linear_svg_shape(parsed.flattened_points, node.Name() == "polygon");
             }
         }
-    } else if node.node_name() == "path" {
+    } else if node.Name() == "path" {
         if let Some(path) = attribute(node, "d") {
             if let Some(parsed) = ParseSVGPathDefault(path) {
                 data.svg_shape = Some(SvgShapeData {
@@ -807,12 +760,12 @@ pub(super) fn element_metadata_svg(
         }
     }
 
-    if node.node_name() == "textPath" {
+    if node.Name() == "textPath" {
         data.svg_text_path = text_path;
     }
 
     // cpp: dom_to_layout/layout_object_tree_builder.cc:483-497
-    if matches!(node.node_name(), "text" | "tspan" | "textPath") {
+    if matches!(node.Name(), "text" | "tspan" | "textPath") {
         data.svg_x = svg_number_list(node, "x");
         data.svg_y = svg_number_list(node, "y");
         data.svg_dx = svg_number_list(node, "dx");
@@ -846,8 +799,8 @@ pub fn SVGShapeDataForResourceNode(
 // cpp: dom_to_layout/layout_object_tree_builder.cc:633-703
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:498-503
-pub(super) fn element_metadata_mathml(node: &impl LayoutNodeView, data: &mut ElementData) {
-    data.math_token_kind = match node.node_name() {
+pub(super) fn element_metadata_mathml(node: &DOMNode, data: &mut ElementData) {
+    data.math_token_kind = match node.Name() {
         "mn" => MathTokenKind::kNumber,
         "mtext" => MathTokenKind::kText,
         "ms" => MathTokenKind::kString,
@@ -863,12 +816,12 @@ pub(super) fn element_metadata_mathml(node: &impl LayoutNodeView, data: &mut Ele
 // This is the HTML branch only. The Rust DOM does not yet carry the C++
 // namespace identity needed to select this branch for every element.
 pub(super) fn element_kind_html(
-    node: &impl LayoutNodeView,
+    node: &DOMNode,
     element: &ElementData,
     style: &ComputedStyle,
     source: Option<&layout_style::style::computed_style::ComputedStyle>,
 ) -> NodeKind {
-    match node.node_name() {
+    match node.Name() {
         "br" => return NodeKind::kLineBreak,
         "wbr" => return NodeKind::kWordBreak,
         "img" if element.html_image_uses_fallback => {}
@@ -902,7 +855,7 @@ pub(super) fn element_kind_html(
     if list_item {
         return NodeKind::kListItem;
     }
-    match node.node_name() {
+    match node.Name() {
         "ruby" => NodeKind::kRuby,
         "rb" => NodeKind::kRubyBase,
         "rt" => NodeKind::kRubyAnnotation,
@@ -912,8 +865,8 @@ pub(super) fn element_kind_html(
 
 // cpp: dom_to_layout/layout_object_tree_builder.cc:681-703
 // The caller must select this branch using the source-owned DOM namespace.
-pub(super) fn element_kind_mathml(node: &impl LayoutNodeView) -> NodeKind {
-    match node.node_name() {
+pub(super) fn element_kind_mathml(node: &DOMNode) -> NodeKind {
+    match node.Name() {
         "mfrac" => NodeKind::kMathFraction,
         "msqrt" => NodeKind::kMathSquareRoot,
         "mroot" => NodeKind::kMathRoot,
@@ -1095,20 +1048,25 @@ pub(super) fn svg_clip_resource_binding(
 mod svg_text_path_tests {
     use super::*;
 
-    fn svg_element(tag: &str, attributes: Vec<(&str, &str)>, children: Vec<Child>) -> ProjectedElement {
-        ProjectedElement {
-            tag: tag.to_owned(),
-            namespace: DOMNamespace::kSVG,
-            id: None,
-            classes: Vec::new(),
-            inline_style: None,
-            attributes: attributes
+    // A real SVG element in a live document; the metadata readers take the
+    // DOMNode exactly as LayoutTreeBuilder hands it to them.
+    fn svg_element(
+        document: &mut crate::Document,
+        tag: &str,
+        attributes: Vec<(&str, &str)>,
+    ) -> usize {
+        document.CreateElement(
+            DOMNamespace::kSVG,
+            tag.into(),
+            attributes
                 .into_iter()
-                .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                .map(|(name, value)| crate::persistent_document::DOMAttribute {
+                    local_name: name.into(),
+                    value: value.into(),
+                    ..Default::default()
+                })
                 .collect(),
-            parent: None,
-            children,
-        }
+        )
     }
 
     #[test]
@@ -1144,21 +1102,23 @@ mod svg_text_path_tests {
 
     #[test]
     fn svg_viewport_defaults_and_valid_empty_viewboxes_are_preserved() {
-        let node = svg_element("svg", vec![], vec![]);
+        let mut owner = crate::DOM::new();
+        let document = owner.GetDocumentMut();
+        let node = svg_element(document, "svg", vec![]);
         let mut data = ElementData::default();
-        element_metadata_svg_viewport(&node, &mut data);
+        element_metadata_svg_viewport(document.Node(node), &mut data);
         assert_eq!(data.svg_viewport, Some(SvgViewportData::default()));
         for view_box in ["0 0 0 100", "0 0 100 0", "0 0 0 0"] {
             let node = svg_element(
+                document,
                 "svg",
                 vec![
                     ("viewBox", view_box),
                     ("preserveAspectRatio", "xMaxYMin slice"),
                 ],
-                vec![],
             );
             let mut data = ElementData::default();
-            element_metadata_svg(&node, None, &mut data);
+            element_metadata_svg(document.Node(node), None, &mut data);
             let view = data
                 .svg_view_box
                 .expect("a zero dimension remains a valid viewBox");
@@ -1169,9 +1129,9 @@ mod svg_text_path_tests {
             assert_eq!(data.natural_aspect_ratio, None);
         }
         for view_box in ["0 0 -1 100", "0 0 100 -1", "0 0 NaN 100", "0 0 100"] {
-            let node = svg_element("svg", vec![("viewBox", view_box)], vec![]);
+            let node = svg_element(document, "svg", vec![("viewBox", view_box)]);
             let mut data = ElementData::default();
-            element_metadata_svg(&node, None, &mut data);
+            element_metadata_svg(document.Node(node), None, &mut data);
             assert!(data.svg_view_box.is_none(), "{view_box}");
         }
     }
