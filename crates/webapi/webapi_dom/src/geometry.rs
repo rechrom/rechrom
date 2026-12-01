@@ -332,3 +332,74 @@ pub fn BoundingClientRect(read: Option<&mut ReadElementGeometry>, receiver: Host
     let (x, y, width, height) = result.unwrap_or_default();
     GeometryObject::Rect(Rc::new(DOMRectNative::new(x, y, width, height, true)))
 }
+
+/// Element.scrollTop / scrollLeft (element.cc:2678-2690 and the setters):
+/// the `scrollOffset` host call on element wrapper `receiver` (arena index
+/// `node`) with an axis ("x" / "y") and, for a write, the new value. A read
+/// synchronously updates layout through the used-metric door before reading
+/// the canonical offset; a write clamps to the scroll range and goes
+/// through the Page's scroll door (or the DOM's offset without one). The
+/// result is the offset in CSS pixels of the element's zoom.
+pub fn ElementScrollOffset(
+    document: &std::cell::RefCell<dom::DOM>,
+    receiver: HostObjectId,
+    node: usize,
+    arguments: &[HostValue],
+    mut read_metric: Option<&mut crate::doors::ReadUsedMetric>,
+    write_scroll: Option<&mut crate::doors::WriteElementScroll>,
+) -> HostResult {
+    let Some(HostValue::String(axis)) = arguments.first() else {
+        return webapi_bindings::host_result::type_error("Invalid scroll axis");
+    };
+    // Element::scrollTop/scrollLeft synchronously update layout before
+    // reading its canonical offset (element.cc:2678-2690). The existing
+    // native metric boundary performs that measurement/overflow clamp.
+    if let Some(read) = read_metric.as_deref_mut() {
+        let _ = read(
+            receiver,
+            if axis == "x" {
+                "minimumScrollLeft"
+            } else {
+                "minimumScrollTop"
+            },
+        );
+    }
+    let mut offset = document.borrow().GetDocument().ScrollOffsetFor(node);
+    let zoom = document
+        .borrow()
+        .GetDocument()
+        .ResolvedStyleFor(node)
+        .and_then(|resolved| resolved.ComputedStyle())
+        .map_or(1.0, |style| style.EffectiveZoom() as f64);
+    if let Some(HostValue::Number(value)) = arguments.get(1) {
+        let mut value = if value.is_finite() { *value } else { 0.0 };
+        if let Some(read) = read_metric.as_deref_mut() {
+            let (minimum, maximum) = if axis == "x" {
+                ("minimumScrollLeft", "maximumScrollLeft")
+            } else {
+                ("minimumScrollTop", "maximumScrollTop")
+            };
+            let minimum = read(receiver, minimum).unwrap_or(0.0);
+            let maximum = read(receiver, maximum).unwrap_or(minimum).max(minimum);
+            value = value.clamp(minimum, maximum);
+        }
+        if axis == "x" {
+            offset.x = value * zoom
+        } else {
+            offset.y = value * zoom
+        }
+        if let Some(write) = write_scroll {
+            write(receiver, offset)
+        } else {
+            document
+                .borrow_mut()
+                .GetDocumentMut()
+                .SetScrollOffset(node, offset)
+        }
+    }
+    webapi_bindings::host_result::value(HostValue::Number(if axis == "x" {
+        offset.x / zoom
+    } else {
+        offset.y / zoom
+    }))
+}

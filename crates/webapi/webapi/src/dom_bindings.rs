@@ -1586,58 +1586,11 @@ impl DOMJavaScriptBindings {
                 self.document.borrow().GetDocument().Node(index).Type() == DOMNodeType::kDocument
             });
             if is_document {
-                // Document::write cc:4820-4825 rejects XML before requesting
-                // a parser insertion point (including SVGDocument).
-                let html = {
-                    let owner = self.document.borrow();
-                    let d = owner.GetDocument();
-                    d.DocumentType(d.Root()) == dom::persistent_document::DOMDocumentType::kHTML
-                };
-                if !html {
-                    return Self::popup_error(&dom::error::DOMException {
-                        kind: dom::error::DOMExceptionKind::InvalidStateError,
-                        message: "Only HTML documents support write().",
-                    });
-                }
-                let mut markup = String::new();
-                for argument in arguments {
-                    match argument {
-                        HostValue::String(text) => markup.push_str(text),
-                        HostValue::String16(units) => {
-                            markup.push_str(&String::from_utf16_lossy(units))
-                        }
-                        _ => return Self::type_error("document.write requires strings"),
-                    }
-                }
-                if member == "writeln" {
-                    markup.push('\n');
-                }
-                let markup = &markup;
-                if self
-                    .document
-                    .borrow()
-                    .GetDocument()
-                    .ShouldIgnoreOpensAndWrites()
-                {
-                    return HostResult::default();
-                }
-                let _write_scope = self.document.borrow().GetDocument().EnterDocumentWrite();
-                let _frame_creation_context = self
-                    .document
-                    .borrow()
-                    .GetDocument()
-                    .EnterFrameOwnerCreationContext(
-                        dom::frame_owner_loading::FrameOwnerCreationContext::Script,
-                    );
-                if self
-                    .write_document
-                    .as_mut()
-                    .is_some_and(|write| write(markup))
-                {
-                    return HostResult::default();
-                }
-                return Self::type_error(
-                    "document.write requires an active parser insertion point",
+                return webapi_dom::document::DocumentWrite(
+                    &self.document,
+                    member,
+                    arguments,
+                    self.write_document.as_deref_mut(),
                 );
             }
         }

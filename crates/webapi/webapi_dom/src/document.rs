@@ -209,3 +209,53 @@ pub fn GetElementById(document: &Document, index: usize, arguments: &[HostValue]
     };
     NodeReference(document, document.FindElementByIdInTreeScope(index, id)).into()
 }
+
+/// Document.write / writeln (document.idl, DOMString... text) on the
+/// Document `document`: Document::write(isolate, text) concatenates the
+/// arguments, writeln appends a newline (document.cc), and the markup goes
+/// to the parser insertion point through `write` (the Page's
+/// document.write door), inside the document-write and script frame-owner
+/// creation scopes.
+pub fn DocumentWrite(
+    document: &std::cell::RefCell<dom::DOM>,
+    member: &str,
+    arguments: &[HostValue],
+    write: Option<&mut (dyn FnMut(&str) -> bool + '_)>,
+) -> HostResult {
+    // Document::write cc:4820-4825 rejects XML before requesting a parser
+    // insertion point (including SVGDocument).
+    let html = {
+        let owner = document.borrow();
+        let d = owner.GetDocument();
+        d.DocumentType(d.Root()) == dom::persistent_document::DOMDocumentType::kHTML
+    };
+    if !html {
+        return crate::dom_exception::ThrowDOMException(&dom::error::DOMException {
+            kind: dom::error::DOMExceptionKind::InvalidStateError,
+            message: "Only HTML documents support write().",
+        });
+    }
+    let mut markup = String::new();
+    for argument in arguments {
+        match argument {
+            HostValue::String(text) => markup.push_str(text),
+            HostValue::String16(units) => markup.push_str(&String::from_utf16_lossy(units)),
+            _ => return webapi_bindings::host_result::type_error("document.write requires strings"),
+        }
+    }
+    if member == "writeln" {
+        markup.push('\n');
+    }
+    if document.borrow().GetDocument().ShouldIgnoreOpensAndWrites() {
+        return HostResult::default();
+    }
+    let _write_scope = document.borrow().GetDocument().EnterDocumentWrite();
+    let _frame_creation_context = document
+        .borrow()
+        .GetDocument()
+        .EnterFrameOwnerCreationContext(dom::frame_owner_loading::FrameOwnerCreationContext::Script);
+    if write.is_some_and(|write| write(&markup)) {
+        return HostResult::default();
+    }
+    webapi_bindings::host_result::type_error("document.write requires an active parser insertion point")
+}

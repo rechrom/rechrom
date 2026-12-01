@@ -879,61 +879,16 @@ impl DOMJavaScriptBindings {
             let Some(node) = self.node(receiver) else {
                 return Some(Self::type_error("Scrolling requires an element"));
             };
-            let Some(HostValue::String(axis)) = arguments.first() else {
-                return Some(Self::type_error("Invalid scroll axis"));
-            };
-            // Element::scrollTop/scrollLeft synchronously update layout before
-            // reading its canonical offset (element.cc:2678-2690). The existing
-            // native metric boundary performs that measurement/overflow clamp.
-            if let Some(read) = self.services.host.read_metric.as_mut() {
-                let _ = read(
-                    receiver,
-                    if axis == "x" {
-                        "minimumScrollLeft"
-                    } else {
-                        "minimumScrollTop"
-                    },
-                );
-            }
-            let mut offset = self.document.borrow().GetDocument().ScrollOffsetFor(node);
-            let zoom = self
-                .document
-                .borrow()
-                .GetDocument()
-                .ResolvedStyleFor(node)
-                .and_then(|resolved| resolved.ComputedStyle())
-                .map_or(1.0, |style| style.EffectiveZoom() as f64);
-            if let Some(HostValue::Number(value)) = arguments.get(1) {
-                let mut value = if value.is_finite() { *value } else { 0.0 };
-                if let Some(read) = self.services.host.read_metric.as_mut() {
-                    let (minimum, maximum) = if axis == "x" {
-                        ("minimumScrollLeft", "maximumScrollLeft")
-                    } else {
-                        ("minimumScrollTop", "maximumScrollTop")
-                    };
-                    let minimum = read(receiver, minimum).unwrap_or(0.0);
-                    let maximum = read(receiver, maximum).unwrap_or(minimum).max(minimum);
-                    value = value.clamp(minimum, maximum);
-                }
-                if axis == "x" {
-                    offset.x = value * zoom
-                } else {
-                    offset.y = value * zoom
-                }
-                if let Some(write) = self.services.host.write_scroll.as_mut() {
-                    write(receiver, offset)
-                } else {
-                    self.document
-                        .borrow_mut()
-                        .GetDocumentMut()
-                        .SetScrollOffset(node, offset)
-                }
-            }
-            return Some(Self::value(HostValue::Number(if axis == "x" {
-                offset.x / zoom
-            } else {
-                offset.y / zoom
-            })));
+            // Element.scrollTop / scrollLeft (`webapi_dom::geometry`).
+            let host = &mut self.services.host;
+            return Some(webapi_dom::geometry::ElementScrollOffset(
+                &self.document,
+                receiver,
+                node,
+                arguments,
+                host.read_metric.as_mut(),
+                host.write_scroll.as_mut(),
+            ));
         }
         // Element geometry lives in the DOM area; Layout answers through the
         // Page's `webapi_dom::doors` callbacks.
