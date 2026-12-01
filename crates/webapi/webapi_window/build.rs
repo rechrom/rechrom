@@ -17,7 +17,12 @@
 // implements them over the Window's viewport, DOMTimer and
 // ScriptedAnimationController; the facade's realm global host routes the
 // generated calls (receiver: the global). Unbound Window members stay
-// answered by the realm global host or the Window bootstrap.
+// answered by the realm global host or the Window bootstrap. The
+// GlobalEventHandlers / WindowEventHandlers mixins (global_event_handlers.idl,
+// window_event_handlers.idl) are merged into Window: their EventHandler
+// attributes are generated as the Window's attribute event listener
+// accessors (`window_global::WindowEventHandlerAccess` answers the realm's
+// fixed `on*` globals before the bootstrap replaces them).
 // History (history.idl) is bound in full (`history::HistoryBinding` over
 // interaction's History, whose HistoryEnvironment the Page implements). Its
 // receiver is the Window's History wrapper in the native wrapper store, not
