@@ -97,6 +97,7 @@ pub mod length_box;
 pub mod length_functions;
 pub mod length_point;
 pub mod length_size;
+pub mod lifecycle_invalidation;
 pub mod math_functions;
 pub mod math_transform;
 pub mod native_path;
@@ -174,6 +175,7 @@ pub use length_functions::{
 };
 pub use length_point::LengthPoint;
 pub use length_size::LengthSize;
+pub use lifecycle_invalidation::LifecycleInvalidation;
 pub use math_transform::ItalicMathVariant;
 pub use overlay_scrollbar_clip_behavior::OverlayScrollbarClipBehavior;
 pub use paint_invalidation_reason::{

@@ -1,0 +1,170 @@
+# browser
+
+`browser::Page` is the assembly root (AGENTS.md 1.1): it owns the
+document-side engines, routes external inputs to them and runs the document
+lifecycle. It must not copy Style/Layout/Paint decisions or write another
+engine's fields.
+
+## Lifecycle invalidation: dissolving `page_mutation`
+
+`crates/page_mutation` is an umbrella enum (`PageMutation { DOMMutation,
+ResourceMutation(8 kinds), InteractionStateMutation, CSSOMMutation,
+ViewportMutation, ScrollMutation, AnimationTick }`) that every producer sends
+back to Page, where `PageState::ApplyMutation` (page.rs:3876) and
+`PageState::ApplyResourceMutation` (page.rs:4067) do each owner's work and
+then set Page's own flags. The agreed replacement:
+
+- The owner changes its objects synchronously, in place, through its own
+  Blink-named method or small property setter (`SetAttribute`,
+  `SetFocusedElement`, `SetScrollOffset`, `ImageNotifyFinished`, ...). Nobody
+  else writes its fields.
+- Invalidation detail stays in the owner's own dirty state, as Blink's
+  Document / StyleEngine / LayoutObject / ScrollableArea mark it.
+- The only value returned to Page is `foundation::LifecycleInvalidation`
+  (crates/foundation/src/lifecycle_invalidation.rs). Page merges it into its
+  lifecycle flags; it never re-derives the owner's decision.
+- An `Apply(XMutation)` exists per engine only at the Page boundary for
+  external inputs (resources, viewport, scroll, animation tick), as a thin
+  match over the same owner methods. No generic Apply trait.
+
+Line numbers below are at commit 107e2f9f.
+
+### Page flags and `LifecycleInvalidation`
+
+| Page state (PageState, page.rs:993-1094) | What Page does with it | `LifecycleInvalidation` field | Blink concept |
+|---|---|---|---|
+| `dirty` | `UpdateFrameIfNeededInternal` returns early when clear (page.rs:7501) | any field except a bare `animation_frame` (`needs_lifecycle()`) | Document::ScheduleLayoutTreeUpdate / LocalFrameView::ScheduleAnimation |
+| `styles_resolved = false` + `DocumentLifecycle::ScheduleVisualUpdate` | re-run `ResolveStyles`; blocks the retained fast path (page.rs:7587) | `style` | Node::SetNeedsStyleRecalc, document_lifecycle.h kVisualUpdatePending |
+| `layout_revision = None` + `DocumentLifecycle::ScheduleLayout` (`InvalidateLayoutOutput`, page.rs:2321) | layout geometry not current (page.rs:7661) | `layout` | LocalFrameView::SetNeedsLayout / ScheduleRelayout, kStyleClean |
+| `scroll_only = false` | revokes the retained offset-only update | `style \| layout \| paint` (`invalidates_retained_paint()`) | n/a (Rechrom fast path) |
+| `scroll_only = true` if Page was clean | retained scroll publication (`ApplyPendingScrollUpdates`, page.rs:3229) | `scroll_offset` alone | PaintLayerScrollableArea::UpdateScrollOffset (paint properties only) |
+| `paint_resources_dirty` | resource-only `PublishPaintResources` (page.rs:2344) | `paint_resources` | ImageResourceObserver::ImageChanged -> SetShouldDoFullPaintInvalidationWithoutLayoutChange |
+| `document.InvalidatePaint()` + dirty | full Paint over current geometry | `paint` (the `InvalidatePaint` call itself moves to the owner) | LayoutObject::SetShouldDoFullPaintInvalidation |
+| `dirty` only, scroll proof kept | targeted owner-marked repaint (caret, scrollbar, selection endpoint, child frame) | `visual_update` | LocalFrameView::ScheduleAnimation |
+| `animation_begin_frame_requested` | BeginFrame request without lifecycle | `animation_frame` | PageAnimator::ScheduleVisualUpdate |
+| `resource_references_dirty` (`ResourceReferenceDirty::{STYLE_SHEETS, IMAGES}`, page.rs:676) | document resource discovery walks | `active_style_sheets`, `image_sources` (qualify `style`) | StyleEngine::SetNeedsActiveStyleUpdate, ImageLoader::UpdateFromElement |
+
+Not fields, because they are owner state Page should stop holding:
+`scroll_updates` / `scroll_event_targets` / `compositor_scroll_updates`
+(the ScrollableArea's pending offsets and scroll-event targets),
+`pending_paint_mutations` (Paint's pending image revisions),
+`video_frame_resources` (the video element's producer resource),
+`document_fonts` (FontFaceCache), `constraints.images/fonts` (the resource
+memory cache and font catalog that Layout reads).
+
+### Use-site counts
+
+`PageMutation` / `ResourceMutation` names outside `crates/page_mutation`:
+
+- Production (crates/browser, crates/document/document_resources, apps):
+  `DOMMutation` 8, `ScrollMutation` 6, `InteractionStateMutation` 2,
+  `CSSOMMutation` 2, `ViewportMutation` 2, `AnimationTick` 2,
+  `ResourceMutation::*` 33 (ImageResourceReady 3, PlatformImageResourceReady
+  3, VideoFrameChanged 3, DocumentImageFrameChanged 5,
+  DocumentImageIntrinsicSizeChanged 4, FontResourceReady 2,
+  FontFaceResourceChanged 4, ResourceLoadFailed 7, plus 2 wrapper uses).
+- Tests: 21 files (crates/browser/src/{page_tests, page_resource_tests,
+  streaming_page_tests, page/layout_output_tests}.rs,
+  crates/browser/tests/*.rs x16, document_resources loading_tests.rs), about
+  95 names, mostly `page.Apply(PageMutation::DOMMutation(..))`.
+- Cargo dependents: browser, document_resources, apps/rechrom.
+- Name clashes that are not this enum and stay: `cssom::CSSOMMutation`
+  (cssom.rs:9), `layout::mutation::ScrollMutation` (layout_engine.rs:205),
+  `interaction_scrolling::ScrollMutation` (scrollable_area.rs:57),
+  `paint_record::PaintArtifact::ApplyResourceMutation` (artifact.rs:721,
+  takes a `PaintMutation`).
+
+### (B3) DOM and interaction state
+
+| Site | Writes today | Blink owner / method | Target engine and typed method | Invalidation |
+|---|---|---|---|---|
+| page.rs:3889 `ApplyMutation` DOMMutation arm -> `ApplyDOMMutation` (2522) / `TryApplyDOMMutationInTurn` (2398) | `DocumentEngine::ApplyDOMMutationInTurn`, then Page drains attribute lifecycle, popup lifecycle, image-loader updates (`UpdateHTMLImageLoader`, `LoadDeferredHTMLImage`), connected-subtree `PrepareNode/PrepareSubtree`, then `ApplyDocumentLifecycleEffectsWithResources` (2531) | Element::SetAttribute / ContainerNode::AppendChild etc.; ImageLoader::UpdateFromElement from Element::ParseAttribute; HTMLLinkElement / HTMLScriptElement insertion steps | `dom`/`document` DOM methods return `LifecycleInvalidation`; image-loader and connected-resource steps become the element's own insertion/attribute steps in `document_resources` / `script_loading` | `style` (+`active_style_sheets`,`image_sources` unless inline style: STYLE_ONLY), `layout` when `DocumentLayoutMutation::InvalidateGeometry` |
+| scripting.rs:727 `PageScripts::ApplyMutation` | DOM arm runs popup mutation + `TryApplyDOMMutationInTurn` in a script turn; other arms forward to `PageState::ApplyMutation` | same | same DOM methods; the turn stays the caller's | same |
+| scripting/owners.rs:132 WebApiEffect::DocumentMutation | `PageMutation::DOMMutation` (active doc) or `DocumentEngine::ApplyDOMMutation` (detached doc) | bindings call core DOM directly | `webapi` areas call DOM methods directly (already the detached-document path) | from DOM method |
+| page.rs:2669 `ApplyInteractionOutput` DocumentMutation / StateMutation | `PageMutation::DOMMutation`, `PageMutation::InteractionStateMutation` | EventHandler default actions write DOM; Document::SetFocusedElement / SetHoverElement / SetActiveElement | interaction default actions call DOM methods; state via the setters below | from DOM / setters |
+| pointer_scroll_controls.rs:496 `ApplyDOMMutation` | root: `PageMutation::DOMMutation`; child: `DocumentEngine::ApplyDOMMutation` + `MarkNavigationDirty` | scrollbar/control default action | DOM method directly for both frames | from DOM method |
+| apps/rechrom page_dom.rs:72, page_runtime.rs:2616 | `Page::Apply(PageMutation::DOMMutation(kParseDocument ..))` | n/a (embedder) | `Page::ParseDocument`-style typed public entry (external input) | n/a |
+| page.rs:5779 `Page::Apply` | public entry: kParseDocument special case, then scripts or state `ApplyMutation`, then `UpdateFrameIfNeeded` | n/a | removed; tests/apps call the typed entries | n/a |
+| page.rs:3901-3977 InteractionStateMutation arm | validates node ids, compares old/new `UserInteractionState`, writes `self.interaction`, `bindings.SetFocusedNode`, `document.InvalidatePaint()`, pushes `StyleStateMut().paint_style_nodes`, sets flags | Document::SetFocusedElement, SetHoverElement, SetActiveElement, `:focus-visible` (Element::SetNeedsStyleRecalc for user-action pseudo classes; LayoutTheme appearance repaint) | `dom` Document setters `SetFocusedElement`/`SetHoveredElement`/`SetActiveElement`/`SetFocusVisible`/`SetMultiSelectFocusedOption` record pseudo-class invalidation and paint nodes themselves; Interaction owns `UserInteractionState` | `style` if selector state changed; `paint` if `InteractionStateNeedsPaint` |
+| interaction_services.rs:872 `ApplyInteractionStateMutation` (called 304, 770) | second copy of the same arm for the interaction frame owner: writes state, bindings, `StyleStateMut().impact.paint`, `styles_resolved`, `dirty` | same | same setters; delete this copy | same |
+| interaction_services.rs:298 InteractionOutput::DocumentMutation | `dom_mutation::ApplyDOMTreeMutation` + `styles_resolved=false`, `dirty=true` | same as DOM | DOM method | from DOM method |
+| page.rs:614 `DidPumpParser` | `InvalidateLayoutOutput`, `InvalidateStyle`, drains attribute + popup lifecycle | HTMLDocumentParser appends nodes; each insertion marks its own style | parser's DOM insertions return invalidation; attribute/popup drains are DOM's own post-insertion steps | `style`+resources, `layout` |
+| page.rs:640 `DidApplyStyleSheet`, 2889 `SetStyleSheetReceiver` | `InvalidateStylePreservingGeometry`; receiver appends to the parser-lent Document then sets `layout_revision`, `styles_resolved`, resource dirty, `dirty` | StyleEngine::AddPendingBlockingSheet / SetNeedsActiveStyleUpdate | `DocumentEngine::AppendStyleSheetTo` returns invalidation | `style`+`active_style_sheets`+`image_sources`, `layout` if geometry |
+| page.rs:1240 `DragTargetStateChanged`, drag_image.rs:119 | `InvalidateStylePreservingGeometry` | DragController sets drag-over state on Element (`:-webkit-drag`) -> SetNeedsStyleRecalc | DOM setter for drag state | `style` |
+| page.rs:6373 `UpdateCaret` (6570-6585) | `LayoutMutation::SelectionPaint`, `document.InvalidatePaint()`, `editing_paint_dirty`, flags | FrameCaret / LayoutSelection::SetHasPendingSelection -> SetShouldDoFullPaintInvalidation | interaction editing owner marks Layout selection paint itself | `paint` |
+| frame_selection_host.rs:102-160 `RootApplyEffect`, 241 `MarkDirty` | `LayoutMutation::FormControl/Selection` paint invalidations, DOM display-lock notification, then `dirty` | FrameSelection / Editor -> LayoutObject paint invalidation | already owner-marked; return value only | `visual_update` |
+| local_frame_focus.rs:488, 529 | `page.dirty` / `MarkNavigationDirty` on focus change | FocusController::SetFocusedElement | Document focus setter | `visual_update` (style via setter) |
+| opening.rs:161 focus effect emitter | `dirty` for custom-scrollbar active-state | FocusController::FocusedFrameChanged -> scrollbar invalidation | Layout scrollbar owner marks paint | `visual_update` |
+| select_control_host.rs:170 | `LayoutMutation::FormControl(SetInputModifiedStyleOutsideStyleRecalc)`, `dirty`, `scroll_only=false` | LayoutObject::SetModifiedStyleOutsideStyleRecalc | Layout method returns invalidation | `paint` |
+| page.rs:2295 `RunTextOverflowLayoutInvalidationTasks` | `LayoutMutation::Selection(InvalidateTextOverflowLayoutForNode)`, `InvalidateLayoutOutput`, flags | SelectionEditor posted task -> SetNeedsLayout | Layout method returns invalidation (posted task stays Page routing) | `layout` |
+
+### (B4) Resources
+
+All producers are `document_resources` (`DocumentResourceFetcherClient::
+ApplyResourceMutation`, resource_fetcher.rs:34), implemented four times in
+page.rs (8468 LayoutFontResourceClient, 8486 ResourceClient, 8528
+ScopedResourceClient, 8563 JavaScriptResourceClient) all forwarding to
+`PageState::ApplyResourceMutation`, and once more for child frames in
+local_frame_navigation.rs:1214 `FrameResourceClient`, a second copy of the
+same owner work with different (partly missing) invalidation. Both copies
+collapse into the owner methods below; the client trait keeps only event
+dispatch.
+
+| Producer | Page site (root / child) | Writes today | Blink owner / method | Target engine and typed method | Invalidation |
+|---|---|---|---|---|---|
+| html_image_loader.rs:773 (broken-image placeholders; `SetPlatformImageResourcePublisher` has no caller) | page.rs:4069 / navigation.rs:1216 | `constraints.PushImage`, `dirty` | ImageResourceContent::CreateLoaded for the UA broken image | resource memory cache: `ResourceFetcher` owns the image list Layout reads (`AddImageResource`) | `visual_update` |
+| resource_fetcher.rs:608 image finished | page.rs:4073 / navigation.rs:1219 | `dom::image_resource::AddImageResourceWithContent` (DOM + `constraints`), `InvalidateLayoutOutput`, `styles_resolved=false`, flags | ImageResourceContent::UpdateImage -> NotifyObservers -> ImageLoader::ImageNotifyFinished, LayoutImage::ImageChanged, StyleFetchedImage clients | `DOMImageResourceContent::ImageNotifyFinished` (dom) updating its observers; the cache insert moves with the cache owner | `style`, `layout` |
+| resource_fetcher.rs:1575 video frame | page.rs:4090 / navigation.rs:1333 (panics) | validation, `Document::SetVideoFrameMetadata`, `PublishVideoFrame` (compositor surface), `paint_engine.SetForeignLayer`, `video_frame_resources`, `constraints` image upsert, flags | HTMLVideoElement / WebMediaPlayer::Repaint -> VideoFrameCompositor; LayoutVideo::IntrinsicSizeChanged | `dom` `HTMLVideoElement::SetCurrentFrame` (metadata, returns geometry change); Paint `SetForeignLayer` stays a Page route to the compositor publication | `paint_resources`, `layout` if geometry changed |
+| resource_fetcher.rs:1995, 2047 document-image frame | page.rs:4175 / navigation.rs:1277 | mutates the `PaintImage` in `constraints` (revision, metadata, container variant), `ImageResourceContent.SetImageSnapshot`, pushes `PaintMutation::ImageChanged`, flags; root skips `InvalidatePaintBatch` (page.rs:3884) | SVGImage animation frame -> ImageResourceContent::UpdateImage -> ImageChanged | `DOMImageResourceContent::UpdateImageFrame` (dom) owns snapshot+revision; Paint's `PaintMutation::ImageChanged` is the Paint-boundary `Apply` | `paint_resources` |
+| resource_fetcher.rs:2005, 2063 document-image intrinsic size | page.rs:4221 / navigation.rs:1307 | `constraints` image size/revision, `Document::UpdateImageResourceIntrinsicSize`, `InvalidateLayoutOutput`, `styles_resolved=false`, `document.InvalidateLayout()` | ImageResourceContent::UpdateImage(size changed) -> LayoutImage::IntrinsicSizeChanged, StyleImage clients | same dom content owner: `ImageSizeChanged` | `style`, `layout` |
+| font_face_resources.rs:606, 622 (FontFaceCache owner) | page.rs:4270 / navigation.rs:1228 | `font_engine` UpsertRule/RemoveRule, `constraints.fonts = ResolvedFaces`, `InvalidateLayoutOutput`, `styles_resolved=false`, `InvalidateLayoutGeometry` | FontFaceCache::Add/Remove -> CSSFontSelector::FontFaceInvalidated -> StyleEngine::FontsNeedUpdate | `font_engine` FontFaceCache method; style font-invalidation via StyleEngine::FontsNeedUpdate | `style`, `layout` |
+| resource_fetcher.rs:2239 font ready | page.rs:4295 / navigation.rs:1248 | `document_fonts.push`, `font_engine SetFaces`, `constraints.fonts`, same flags | FontResource::NotifyFinished -> CSSFontFace::FontLoaded -> FontsNeedUpdate (style_engine.cc:1353-1383) | `font_engine` catalog `FontLoaded`; Page's `document_fonts` copy disappears | `style`, `layout` |
+| resource_fetcher.rs:967, 1013, 1046, 1535, 1608 load failed | page.rs:4322 / navigation.rs:1262 | font: flags; image: `Document::SetImageResourceFailed` + flags; always `client.DidFailResource` | ResourceFetcher error -> ImageLoader::ImageNotifyFinished(error) / CSSFontFace::FontLoaded(error) | owner methods above with an error; `DidFailResource` stays a client notification | font: `style`,`layout`; image (if changed): `style`,`layout` |
+| page.rs:2930 `SetHTMLImageLoaderLayoutUpdate` | Page closure | `layout.Resources().UpdateHTMLImageResource`, `InvalidateLayoutOutput` or `ScheduleVisualUpdate`, flags | ImageLoader::UpdateLayoutObject -> LayoutImageResource::SetImageResource | Layout method returns invalidation | `layout` or `visual_update` |
+| canvas_2d.rs:88 `DidDraw` | Page | `paint_resources_dirty`, `dirty` | CanvasRenderingContext::DidDraw -> HTMLCanvasElement::DidDraw | canvas engine returns invalidation | `paint_resources` |
+| local_frame_navigation.rs:1180 child resource delivery, 1200 DidFinishLoad, 562 `MarkNavigationDirty` | child frame | domain/page `dirty`, `scroll_only=false`, child `ScheduleVisualUpdate` | Document::ScheduleVisualUpdate on the child | child owner returns invalidation, Page merges | `paint` |
+
+### (C2) CSSOM, viewport, scroll, animation tick
+
+| Site | Writes today | Blink owner / method | Target engine and typed method | Invalidation |
+|---|---|---|---|---|
+| page.rs:3056 `emit_style_sheet` -> page.rs:3978 CSSOMMutation arm | `resources.AddParsedStyleSheet`, `InvalidateStylePreservingGeometry` | Document.adoptedStyleSheets / CSSStyleSheet insert -> StyleEngine::SetNeedsActiveStyleUpdate | `cssom`/StyleEngine `AddParsedStyleSheet` returns invalidation | `style`+`active_style_sheets`+`image_sources` |
+| page.rs:3070 `invalidate_style` | `InvalidateStylePreservingGeometry` | CSSStyleSheet::DidMutate -> StyleEngine | same | same |
+| page.rs:6011 `ResizeViewport` -> 6073 ViewportMutation -> 3987 arm | `constraints.device_pixel_ratio/layout_zoom_factor/available_size/viewport`, font-engine DSF, `InvalidateLayoutGeometry`, `InvalidateLayoutOutput`, style + VIEWPORT resources | WebFrameWidgetImpl::SetVisualProperties -> LocalFrameView::SetLayoutSize / Resize -> Document::MediaQueryAffectingValueChanged | `layout` LocalFrameView-owned `SetLayoutSize`/`SetDeviceScaleFactor`; media-query evaluation in Style. Boundary `Apply(ViewportMutation)` stays as the external input | `layout`, `style`, `image_sources` if changed |
+| page.rs:5282 `SetPreferredColorScheme`, 5303 `SetForcedColors` | `constraints.preferred_color_scheme`, `layout.Resources().NotifyDocumentImageEnvironmentChanged`, `InvalidateStyle` | Page::SetMediaFeatureOverride -> Document::ColorSchemeChanged / MediaQueryAffectingValueChanged | Style media-value setters | `style`, `layout` |
+| page.rs:5154-5310 `SetBaseBackgroundColor`, `SetRegionCaptureCropId`, `SetTrackedElementSubRect`, `ClearTrackedElementSubRect`, `RecoverRetainedRaster` | `document.InvalidatePaint` or DOM setters, `paint_resources_dirty`, flags, `InvalidatePreparedArtifact` | LocalFrameView::SetBaseBackgroundColor; Element::SetRegionCaptureCropId | owner setters return invalidation | `paint` (+`paint_resources`) |
+| page.rs:5249 `SetSystemFontProvider`, 5265 `SystemFontsChanged` | `system_fonts` + `constraints`, `InvalidateLayoutOutput`, `InvalidateLayoutGeometry` | FontCache::Invalidate -> Page::AllVisitedStateChanged / FontsNeedUpdate | `font_engine` methods | `layout` |
+| page.rs:3028 `write_scroll` (Element.scrollTop), local_frame_scroll.rs:242/352 `ApplyScroll` (ScrollEffect::SetOffset), scroll.rs:628 `ApplyCompositorScrollDelta`, -> page.rs:4021 ScrollMutation arm | `document.ApplyScrollOffset` (DOM scalar), `InvalidateLayoutOutput`, `scroll_updates` queue, `scroll_event_targets`, `compositor_scroll_updates=false`, scroll-only flags | ScrollableArea::SetScrollOffset -> PaintLayerScrollableArea::UpdateScrollOffset (offset, paint properties, EnqueueScrollEvent) | Layout `ScrollableArea::SetScrollOffset(offset, ScrollType)` owns the offset, pending property update and scroll-event target; the DOM scalar becomes a read of it. Boundary `Apply(ScrollMutation)` only for compositor deltas | `scroll_offset` |
+| scroll.rs:250 `ApplyCompositorScrollOffset` (293) | `layout.ScrollMut().DidCompositorScroll`, then `PageMutation::ScrollMutation`, then duplicates the `scroll_updates` upsert, `compositor_scroll_updates=true`, flags | ScrollableArea::DidCompositorScroll | same Layout owner; delete the duplicated queue upsert | `scroll_offset` |
+| page.rs:2251 `ApplyNativeScrollResult` | `document.ApplyScrollOffset` per offset, `scroll_event_targets`, `InvalidatePaint`, `dirty` | ScrollRectToVisible -> ScrollableArea::SetScrollOffset | same Layout owner | `scroll_offset` (`paint` today) |
+| pointer_scroll_controls.rs:21, 179, 199, 246, 250, 504 | Layout pointer/scrollbar mutations, `InvalidatePaintForNode`, `dirty` | ScrollbarTheme / ScrollAnimatorMac timers -> Scrollbar::SetNeedsPaintInvalidation | Layout scrollbar owner returns invalidation | `visual_update` |
+| local_frame_scroll.rs:142 blocking-wheel invalidation | `blocking_wheel_registry_dirty`, `InvalidatePaint`, flags | EventHandlerRegistry::DidAdd/RemoveEventHandler -> ScrollingCoordinator | Layout event-registry owner | `paint` |
+| scroll.rs:405 ViewportScaleChanged, page_scale.rs:89 | `web_view_zoom`, `SyncVisualViewportPaintState`, `dirty` | VisualViewport::SetScaleAndLocation -> SetNeedsPaintPropertyUpdate | VisualViewport owner (Page-held `web_view_zoom` stays until it has an engine) | `scroll_offset` |
+| page.rs:4060 AnimationTick arm, layout_output_tests.rs:99/198, tests local_svg_masks.rs:545, svg_clip_resource_lifecycle.rs:226 | `ApplyAnimationMutation(Tick)` -> `ApplyAnimationOutput` (2546): document style batches through `DocumentEngine::ApplyAnimationMutation`, Paint `ApplyAnimationMutation`, `animation_begin_frame_requested` | DocumentAnimations::UpdateAnimationTimingForAnimationFrame -> Element::SetNeedsAnimationStyleRecalc | `animation` engine boundary `Apply(AnimationTick)`; DOM/Paint calls stay its outputs routed by Page | `style` (STYLE_ONLY), `animation_frame` |
+| page.rs:3881 `InvalidatePaintBatch` before every non-animation mutation | `AnimationMutation::InvalidatePaintBatch` | n/a (Rechrom animation paint batch proof) | Page lifecycle: revoke when the merged invalidation `invalidates_retained_paint()` | n/a |
+
+### (C4) What remains in Page
+
+- External-input routing: navigation/loader, host input, viewport/DSF,
+  BeginFrame, compositor effects (`ApplyCompositorWheelEffects`), resource
+  completions -> the owning engine's boundary `Apply`, script tasks.
+- Merging each returned `LifecycleInvalidation` into `dirty` /
+  `styles_resolved` / layout revision / `scroll_only` /
+  `paint_resources_dirty` and requesting the BeginFrame; the lifecycle
+  itself (`UpdateFrameIfNeededInternal`, `ResolveStyles`,
+  `LayoutWithContainerQueries`, `EnsureLayoutOutput`, PrePaint/Paint,
+  `PublishPaintResources`, `PushPaintArtifactAfterLifecycle`), including
+  its internal re-dirtying: page.rs:3627 (SVG resource changes), 3777
+  (container queries), 3872, 7203 (ResizeObserver loop limit), 7788 /
+  7935 / 8113 / 8340 (clearing), begin_frame.rs:92, 349 (stale presented
+  frame), local_frame_intersection.rs:127, 579 and navigation_api.rs:1646
+  (ScheduleAnimation requests), local_frame.rs:1079, 1331, 1403 (frame
+  attach/detach).
+- Cross-engine routes Chromium also performs outside the owners: video
+  surface publication (`PublishVideoFrame`), `DidFailResource` /
+  `DidDispatchClick` client notifications, posting compositor tasks.
+- Removed from Page: every `constraints.*` write for images/fonts, the
+  interaction-state arm and its interaction_services.rs copy, the child
+  `FrameResourceClient` copy, the `scroll_updates` queue upserts, the
+  `document_fonts` and `video_frame_resources` copies, and the
+  `page_mutation` crate with `Page::Apply`.
