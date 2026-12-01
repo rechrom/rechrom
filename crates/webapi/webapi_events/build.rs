@@ -76,6 +76,13 @@ fn main() {
             native: &["constructor", "media", "matches"],
             host: &[],
         },
+        // Group 9c: the trusted `finish` / `cancel` event of an Animation
+        // comes from `CreateAnimationPlaybackEvent`.
+        Binding {
+            interface: "AnimationPlaybackEvent",
+            native: &["constructor", "currentTime", "timelineTime"],
+            host: &[],
+        },
         Binding {
             interface: "PageTransitionEvent",
             native: &["constructor", "persisted"],

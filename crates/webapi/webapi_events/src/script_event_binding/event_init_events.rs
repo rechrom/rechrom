@@ -21,6 +21,7 @@ use interaction::dispatch::core::dom::events::event::{
     EventClock, EventInit as NativeEventInit, EventRef,
 };
 use interaction::dispatch::core::events::{
+    animation_playback_event::AnimationPlaybackEvent,
     hash_change_event::HashChangeEvent, media_query_list_event::MediaQueryListEvent,
     page_transition_event::PageTransitionEvent,
     progress_event::{ProgressEvent, ProgressEventInit as NativeProgressEventInit},
@@ -56,7 +57,50 @@ pub fn CreateMediaQueryListEvent(clock: &dyn EventClock, media: String, matches:
     EventRef::new(event)
 }
 
+/// The trusted AnimationPlaybackEvent of an Animation's `finish` / `cancel`
+/// (Animation::QueueFinishedEvent / Animation::cancel, animation.cc:
+/// 3331-3340, 3388-3434; animation_playback_event.cc:14-19).
+pub fn CreateAnimationPlaybackEvent(
+    clock: &dyn EventClock,
+    event_type: &str,
+    current_time: Option<f64>,
+    timeline_time: Option<f64>,
+) -> EventRef {
+    let mut event = AnimationPlaybackEvent::Create(event_type, current_time, timeline_time, clock);
+    event.BaseEventMut().SetTrusted(true);
+    EventRef::new(event)
+}
+
 use interaction::dispatch::core::dom::events::event::EventInterface as _;
+
+// cpp: third_party/blink/renderer/core/events/animation_playback_event.{h,cc}
+impl<H: EventBindingHost + ?Sized> idl::AnimationPlaybackEventImpl for ScriptEventBinding<'_, H> {
+    fn currentTime(&self) -> IDLResult<Option<f64>> {
+        self.Typed(AnimationPlaybackEvent::currentTime)
+    }
+    fn timelineTime(&self) -> IDLResult<Option<f64>> {
+        self.Typed(AnimationPlaybackEvent::timelineTime)
+    }
+    // animation_playback_event.cc:21-26.
+    fn Constructor(
+        &mut self,
+        kind: DOMString,
+        init: idl::AnimationPlaybackEventInit,
+    ) -> IDLResult<HostObjectRef> {
+        let event_init = EventInit(init.bubbles, init.cancelable, init.composed);
+        let (current_time, timeline_time) = (init.currentTime, init.timelineTime);
+        let event = WithEventClock(&*self.host, |clock| {
+            AnimationPlaybackEvent::WithInitializer(
+                kind.ToText(),
+                &event_init,
+                current_time,
+                timeline_time,
+                clock,
+            )
+        });
+        Ok(self.BindConstructed(EventRef::new(event)))
+    }
+}
 
 impl<H: EventBindingHost + ?Sized> ScriptEventBinding<'_, H> {
     /// The receiver's translated Event as Blink subclass `T` (the

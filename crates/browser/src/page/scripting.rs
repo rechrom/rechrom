@@ -555,6 +555,11 @@ impl PageScripts {
             .web_api
             .ApplyMutation(WebApiMutation::SetBeginFrameSource(source));
     }
+    /// PendingAnimations::Update's promise notifications settle in a
+    /// posted Window task (`webapi::WebApiEngine::PostAnimationNotifications`).
+    pub(super) fn PostAnimationNotifications(&self) {
+        self.owners.web_api.PostAnimationNotifications();
+    }
     pub(super) fn HasPendingAnimationFrames(&self) -> bool {
         self.owners.web_api.HasPendingAnimationFrames()
     }

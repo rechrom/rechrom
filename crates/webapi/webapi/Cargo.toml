@@ -44,6 +44,9 @@ canvas = { path = "../../canvas" }
 webapi_canvas = { path = "../webapi_canvas" }
 webapi_webgl = { path = "../webapi_webgl" }
 webapi_webgpu = { path = "../webapi_webgpu" }
+# Blink core/animation bindings (group 9c).
+webapi_animation = { path = "../webapi_animation" }
+cssom = { path = "../../cssom" }
 
 [dev-dependencies]
 html = { path = "../../document/html" }

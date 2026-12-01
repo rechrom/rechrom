@@ -3181,6 +3181,38 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
             },
         }
     }
+    fn OwnEnumerablePropertyNames(&mut self, value: &HostValue) -> HostResult {
+        let result: JsResult<Vec<HostValue>> = (|| {
+            let _roots = SynchronizeHostGraph(self.context, self.state)?;
+            let value = to_js_value(self.context, self.state, value)?;
+            let keys = self.context.own_enumerable_keys(&value)?;
+            let length_key = PropKey::Str(self.context.intern("length"));
+            let length = self.context.get_property(&keys, &length_key)?;
+            let length = match length {
+                Value::Int(n) => n.max(0) as u32,
+                Value::Float(n) => n.max(0.0) as u32,
+                _ => 0,
+            };
+            let mut names = Vec::with_capacity(length as usize);
+            for index in 0..length {
+                let name = self.context.get_property(&keys, &PropKey::Index(index))?;
+                names.push(HostValue::JavaScriptValue(JavaScriptValue::new_traced(name)));
+            }
+            Ok(names)
+        })();
+        match result {
+            Ok(names) => HostResult {
+                value: HostValue::Array(names),
+                ..Default::default()
+            },
+            Err(value) => HostResult {
+                thrown: Some(HostValue::JavaScriptValue(JavaScriptValue::new_traced(
+                    value,
+                ))),
+                ..Default::default()
+            },
+        }
+    }
     fn CreateFrozenArray(&mut self, values: &[HostValue]) -> HostResult {
         let result = (|| {
             let _roots = SynchronizeHostGraph(self.context, self.state)?;

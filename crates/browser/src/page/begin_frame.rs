@@ -474,10 +474,52 @@ impl Page {
                         begin_frame_sequence: args.sequence_number,
                         frame_time: args.frame_time,
                     });
+                // PageAnimator::ServiceScriptedAnimations: the document
+                // timeline takes the frame time (a DOMHighResTimeStamp) and
+                // DocumentAnimations::UpdateAnimationTimingForAnimationFrame
+                // runs before the requestAnimationFrame callbacks
+                // (page_animator.cc, document_animations.cc:189-207).
+                let timeline_time = self
+                    .state
+                    .window_performance_timing
+                    .MonotonicTimeToDOMHighResTimeStamp(args.frame_time);
+                self.state.ApplyAnimationMutation(
+                    animation::AnimationMutation::UpdateAnimationTimingForAnimationFrame {
+                        timeline_time,
+                    },
+                );
             }
             if let Some(scripts) = &mut self.scripts {
                 let _trace = browser_tracing::span("lifecycle", "Page.RunAnimationFrameCallbacks");
                 scripts.RunAnimationFrameCallbacks(args.frame_time)?;
+            }
+            {
+                // PendingAnimations::Update (pending_animations.cc:62-200):
+                // the script animations' pending play / pause tasks commit
+                // at this frame's timeline time; their ready promises settle
+                // in a posted task. PageAnimator::PostAnimate then unlocks
+                // the animation clock when no requestAnimationFrame waits.
+                let _trace = browser_tracing::span("lifecycle", "Page.UpdatePendingAnimations");
+                self.state
+                    .ApplyAnimationMutation(animation::AnimationMutation::UpdatePendingAnimations);
+                let notified = self
+                    .state
+                    .animation_engine
+                    .borrow()
+                    .ScriptAnimations()
+                    .HasNotifications();
+                let pending_raf = self
+                    .scripts
+                    .as_ref()
+                    .is_some_and(|scripts| scripts.HasPendingAnimationFrames());
+                if let Some(scripts) = &self.scripts {
+                    if notified {
+                        scripts.PostAnimationNotifications();
+                    }
+                }
+                self.state.ApplyAnimationMutation(animation::AnimationMutation::PostAnimate {
+                    next_frame_has_pending_raf: pending_raf,
+                });
             }
             let animation_done = profile.map(|start| start.elapsed());
             self.UpdateFrameAndStartVisibleDeferredImages()?;

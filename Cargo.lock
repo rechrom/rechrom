@@ -112,6 +112,7 @@ dependencies = [
  "browser_tracing",
  "compositor_animation",
  "cssom",
+ "scroll_animation",
 ]
 
 [[package]]
@@ -5319,6 +5320,7 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "canvas",
+ "cssom",
  "dom",
  "fileapi",
  "foundation",
@@ -5333,6 +5335,7 @@ dependencies = [
  "paint_skia",
  "skia",
  "style",
+ "webapi_animation",
  "webapi_bindings",
  "webapi_canvas",
  "webapi_css",
@@ -5344,6 +5347,20 @@ dependencies = [
  "webapi_webgpu",
  "webapi_window",
  "xhr_transport",
+]
+
+[[package]]
+name = "webapi_animation"
+version = "0.0.1"
+dependencies = [
+ "animation",
+ "browser_tracing",
+ "cssom",
+ "interaction",
+ "javascript",
+ "style",
+ "webapi_bindings",
+ "webidl_codegen",
 ]
 
 [[package]]

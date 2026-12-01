@@ -8,8 +8,6 @@
 /// member installers, ECMAScript-to-IDL conversions), at the top of the DOM
 /// bootstrap's scope (`ComposeDOMBootstrap`).
 pub const IDL_RUNTIME_SOURCE: &str = include_str!("idl_runtime.js");
-// cpp: webapi/animation_webidl.inc:1-119
-pub const ANIMATION_WEBIDL_SOURCE: &str = include_str!("animation_webidl.js");
 
 /// The realm's DOM bootstrap, one strict-mode scope: the Web IDL runtime,
 /// each area's generated `BOOTSTRAP_SOURCE` (webidl_codegen, build-script
@@ -33,7 +31,9 @@ pub fn ComposeDOMBootstrap(generated: &[(&str, &str)]) -> String {
     source
 }
 
-/// The realm's Window bootstrap (the Animation / KeyframeEffect script).
+/// The realm's Window bootstrap. Empty since group 9c: the Web Animations
+/// API (formerly the hand-written animation_webidl.js) is generated
+/// (`webapi_animation`) and installed with the DOM bootstrap.
 pub fn WindowBootstrapSource() -> String {
-    ANIMATION_WEBIDL_SOURCE.to_owned()
+    String::new()
 }

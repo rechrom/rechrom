@@ -947,6 +947,12 @@ pub trait JavaScriptHostRuntime {
     /// read once, each result's `value` read before `done`): an `Array` of
     /// the iterated values as `JavaScriptValue`s, or the thrown exception.
     fn IterateSequence(&mut self, value: &HostValue, method: &HostValue) -> HostResult;
+    /// Blink's GetOwnPropertyNames (bindings/core/v8/v8_binding_for_core.cc:
+    /// v8::Object::GetOwnPropertyNames with ONLY_ENUMERABLE | SKIP_SYMBOLS),
+    /// as EffectInput reads a keyframe object: the own enumerable
+    /// string-keyed property names of object `value` as an `Array` of
+    /// strings, or the thrown exception (a Proxy's ownKeys trap).
+    fn OwnEnumerablePropertyNames(&mut self, value: &HostValue) -> HostResult;
     /// OrdinarySetPrototypeOf(`value`, `prototype`) of an object or host
     /// wrapper; `prototype` is an object or null.
     fn SetPrototype(&mut self, value: &HostValue, prototype: &HostValue) -> HostResult;

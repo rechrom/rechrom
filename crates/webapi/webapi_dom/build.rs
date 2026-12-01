@@ -53,6 +53,9 @@ fn main() {
                 // runs the DOM owner's fullscreen stack and settles the
                 // promise with the change event in a Window task.
                 "requestFullscreen",
+                // animatable.idl (group 9c, `animatable`): Animatable::animate
+                // / getAnimations, handed to the animation area.
+                "animate", "getAnimations",
             ],
         },
         // `dom_token_list`: a wrapper of the Window's store over the
@@ -149,6 +152,10 @@ fn main() {
                 // Document::execCommand: the Page's editor command door
                 // after the value's Trusted Types check.
                 "execCommand",
+                // document_animation.idl / DocumentOrShadowRoot (group 9c,
+                // `animatable`): the animation area's DocumentTimeline and
+                // the Document's animations.
+                "timeline", "getAnimations",
             ],
         },
         // NodeList and HTMLCollection (node_list.idl, html_collection.idl):

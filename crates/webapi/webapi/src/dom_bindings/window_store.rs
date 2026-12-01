@@ -27,6 +27,8 @@ use interaction::{
 use javascript::javascript_runtime::{HostObjectTraceChange as C, WeakJavaScriptValue};
 use std::{any::Any, collections::HashSet, rc::Weak};
 
+// The Web Animations API's wiring (`webapi_animation`, group 9c).
+mod animation_port;
 mod close_watcher;
 mod form_data;
 mod navigation;
@@ -97,6 +99,9 @@ pub(super) struct WindowWrapperStore {
     // The Window's CustomElementRegistry (LocalDOMWindow::custom_elements_;
     // `webapi_html::custom_element_registry`).
     custom_elements: Rc<webapi_html::custom_element_registry::NativeCustomElementRegistry>,
+    // The Window's Animation / KeyframeEffect / DocumentTimeline objects
+    // (`webapi_animation::window_animations`, `animation_port`).
+    animation: webapi_animation::WindowAnimationState,
 }
 impl WindowWrapperStore {
     pub(super) fn new(
@@ -142,6 +147,7 @@ impl WindowWrapperStore {
             trusted_types: Default::default(),
             close_watcher_host: Default::default(),
             custom_elements: Default::default(),
+            animation: Default::default(),
         });
         let observer: Rc<dyn AbortSignalRegistryObserver> = owner.clone();
         assert!(owner
@@ -262,6 +268,9 @@ impl WindowWrapperStore {
                 | "CustomElementRegistry"
                 | "NamedNodeMap"
                 | "Attr"
+                | "Animation"
+                | "KeyframeEffect"
+                | "DocumentTimeline"
         ) {
             self.classes
                 .borrow_mut()

@@ -416,6 +416,14 @@ impl WebApiEngine {
     pub fn HasPendingAnimationFrames(&self) -> bool {
         self.window.borrow().HasPendingAnimationFrames()
             || self.dom.borrow().HasPendingMediaQueryChanges()
+            || self.dom.borrow().HasPendingAnimationEvents()
+    }
+
+    /// PendingAnimations::Update committed pending play / pause tasks after
+    /// the frame's callbacks: their ready promises settle in a posted task
+    /// (Animation::ResolvePromiseMaybeAsync while script is forbidden).
+    pub fn PostAnimationNotifications(&self) {
+        self.dom.borrow().PostAnimationNotifications();
     }
 
     pub fn NextTaskDeadline(&self, now: Instant) -> Option<Instant> {
@@ -433,6 +441,23 @@ impl WebApiEngine {
         frame_time: Instant,
         report_error: &mut dyn FnMut(&JavaScriptException),
     ) {
+        // DocumentAnimations::UpdateAnimationTimingForAnimationFrame's
+        // promise / finish notifications and microtask checkpoint, then the
+        // queued AnimationPlaybackEvents (animation-frame events), before
+        // the requestAnimationFrame callbacks (PageAnimator::
+        // ServiceScriptedAnimations).
+        if realm.IsValid() {
+            let dispatch = self.dom.borrow().AnimationFrameDispatch();
+            let mut dispatch = Some(dispatch);
+            if let Err(error) = runtime.WithHostRuntime(realm, &mut |runtime| {
+                if let Some(dispatch) = dispatch.take() {
+                    dispatch(runtime);
+                }
+            }) {
+                report_error(&error);
+            }
+            runtime.PerformMicrotaskCheckpoint();
+        }
         // ScriptedAnimationController::ServiceScriptedAnimations dispatches
         // the queued animation-frame events (MediaQueryList change) before
         // the requestAnimationFrame callbacks.

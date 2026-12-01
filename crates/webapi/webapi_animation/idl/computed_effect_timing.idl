@@ -1,0 +1,18 @@
+// Copyright 2018 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/core/animation/
+// computed_effect_timing.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen adaptation: CSSNumberish is trimmed to double (no CSS
+// Typed OM; document timelines only produce milliseconds).
+
+// https://w3.org/TR/web-animations-1/#dictdef-computedeffecttiming
+
+dictionary ComputedEffectTiming : EffectTiming {
+    double                endTime;
+    double                activeDuration;
+    double?               localTime;
+    double?               progress;
+    unrestricted double?  currentIteration;
+};

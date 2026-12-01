@@ -300,6 +300,9 @@ const ENGINES: &[Engine] = &[
             "webapi_webgpu",
             "webapi_html",
             "webapi_css",
+            // Blink core/animation's Web Animations API over the
+            // `animation` engine (group 9c).
+            "webapi_animation",
         ],
         uses: &[
             "dom",
@@ -315,6 +318,9 @@ const ENGINES: &[Engine] = &[
             // `webapi_canvas` bindings (the facade still names it for
             // SnapshotCanvasPaintResources).
             "canvas",
+            // The Document's script animations (Blink core/animation's
+            // timing model), below the `webapi_animation` bindings.
+            "animation",
         ],
     },
     // GPU engines (crates/gpu/README.md): Blink modules/webgl and

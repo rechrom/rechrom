@@ -208,6 +208,11 @@ impl DOMJavaScriptBindings {
         if webapi_window::performance::PERFORMANCE_INTERFACES.contains(&interface) {
             return self.PerformanceObjectImplements(receiver, interface);
         }
+        // The Window's Animation / KeyframeEffect / DocumentTimeline
+        // (webapi_animation).
+        if let Some(implements) = self.AnimationImplements(receiver, interface) {
+            return implements;
+        }
         // The Window's GPU (webapi_webgpu gpu.idl).
         if interface == "GPU" {
             return self.GPUImplements(receiver);

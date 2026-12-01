@@ -13,6 +13,9 @@ use cssom::CSSDeclaration;
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+pub mod script_animation;
+use script_animation::ScriptAnimations;
+
 /// Cascade bucket that owns an already-sampled effect value.
 ///
 /// This is the package-boundary equivalent of Blink's two retained
@@ -194,6 +197,18 @@ pub enum AnimationMutation {
     SynchronizeCSSAnimations(Vec<CSSAnimationDefinition>),
     InvalidatePaintBatch,
     CommitPaint,
+    /// DocumentAnimations::UpdateAnimationTimingForAnimationFrame at a
+    /// rendering opportunity, before requestAnimationFrame callbacks
+    /// (PageAnimator::ServiceScriptedAnimations): the document timeline's
+    /// clock takes `timeline_time` (the frame time as a DOMHighResTimeStamp,
+    /// milliseconds since the time origin) and the script animations update
+    /// their finished state and sample.
+    UpdateAnimationTimingForAnimationFrame { timeline_time: f64 },
+    /// PageAnimator::PostAnimate after the frame's callbacks.
+    PostAnimate { next_frame_has_pending_raf: bool },
+    /// PendingAnimations::Update after paint: the pending play / pause
+    /// tasks of script animations commit.
+    UpdatePendingAnimations,
 }
 
 #[derive(Clone)]
@@ -245,6 +260,9 @@ pub struct AnimationEngine {
     next_css_effect_id: u64,
     css_animations: BTreeMap<CSSAnimationKey, RetainedCSSAnimation>,
     published_property_flags: Vec<AnimationPropertyFlags>,
+    /// The Web Animations API animations of the document timeline
+    /// (`script_animation`).
+    script: ScriptAnimations,
 }
 
 struct RetainedCSSAnimation {
@@ -273,6 +291,7 @@ impl Default for AnimationEngine {
             next_css_effect_id: 1u64 << 63,
             css_animations: BTreeMap::new(),
             published_property_flags: Vec::new(),
+            script: ScriptAnimations::default(),
         }
     }
 }
@@ -639,7 +658,69 @@ impl AnimationEngine {
                     ..Default::default()
                 })
             }
+            AnimationMutation::UpdateAnimationTimingForAnimationFrame { timeline_time } => {
+                if !timeline_time.is_finite() {
+                    return Err(AnimationError::InvalidTime);
+                }
+                let _trace = browser_tracing::span(
+                    "animation",
+                    "Animation.UpdateAnimationTimingForAnimationFrame",
+                );
+                self.script.UpdateTime(timeline_time);
+                self.script.UpdateAnimationTimingForAnimationFrame();
+                Ok(self.ScriptOutput())
+            }
+            AnimationMutation::PostAnimate {
+                next_frame_has_pending_raf,
+            } => {
+                self.script.PostAnimate(next_frame_has_pending_raf);
+                Ok(AnimationOutput::default())
+            }
+            AnimationMutation::UpdatePendingAnimations => {
+                self.script.UpdatePendingAnimations();
+                Ok(self.ScriptOutput())
+            }
         }
+    }
+
+    /// Run one script (Web Animations API) operation on the document's
+    /// script animations at `now` (milliseconds since the time origin; the
+    /// animation clock follows it when it may update dynamically). The
+    /// returned output carries the changed samples for the Animation
+    /// cascade bucket; the notifications stay queued for
+    /// [`ScriptAnimations::TakeNotifications`].
+    pub fn RunScriptAnimations(
+        &mut self,
+        now: f64,
+        operation: &mut dyn FnMut(&mut ScriptAnimations),
+    ) -> AnimationOutput {
+        if now.is_finite() {
+            self.script.UpdateDynamicTime(now);
+        }
+        operation(&mut self.script);
+        self.ScriptOutput()
+    }
+
+    /// The document's script animations, for reads.
+    pub fn ScriptAnimations(&self) -> &ScriptAnimations {
+        &self.script
+    }
+
+    /// The script animations' queued samples as an output, with a frame
+    /// request while one of them needs servicing.
+    fn ScriptOutput(&mut self) -> AnimationOutput {
+        let samples = self.script.TakeSamples();
+        let mut output = AnimationOutput::default();
+        if !samples.is_empty() {
+            output
+                .document
+                .push(DocumentMutation::ApplyStyleBatch(samples.clone()));
+            self.RecordTargetedProperties(&samples, &mut output);
+        }
+        if self.script.NeedsAnimationFrame() {
+            output.effects.push(AnimationEffect::RequestBeginFrame);
+        }
+        output
     }
 
     fn ApplyTick(&mut self, tick: AnimationTick) -> Result<AnimationOutput, AnimationError> {

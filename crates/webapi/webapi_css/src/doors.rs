@@ -34,11 +34,6 @@ pub type InvalidateStyle = Box<dyn FnMut()>;
 /// Page installs the mutated sheet in the Document's style owner.
 pub type EmitStyleSheet = Box<dyn FnMut(cssom::CSSStyleSheet)>;
 
-/// One sampled Web Animations effect (element wrapper id, effect id, time,
-/// the effect's interpolated declarations): the Page applies them as the
-/// element's animation style (Blink ElementAnimations / CSSAnimationUpdate).
-pub type SampleAnimation = Box<dyn FnMut(HostObjectId, u64, f64, Vec<cssom::CSSDeclaration>)>;
-
 /// FontFaceSet status: true while at least one selected face still has
 /// transport or decode work in the connected resource loader.
 pub type ReadFontLoading = Box<dyn FnMut() -> bool>;

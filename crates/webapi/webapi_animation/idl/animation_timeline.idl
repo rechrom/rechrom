@@ -1,0 +1,20 @@
+// Copyright 2014 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+// Rechrom: copied from Chromium third_party/blink/renderer/core/animation/
+// animation_timeline.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+// webidl_codegen adaptation: CSSNumberish is trimmed to double (no CSS
+// Typed OM); getCurrentTime (RuntimeEnabled=ScrollTimelineCurrentTime,
+// returning a CSSNumericValue) is commented out.
+
+// https://w3.org/TR/web-animations-1/#the-animationtimeline-interface
+
+enum TimelinePhase { "inactive", "before", "active", "after" };
+[
+    Exposed=Window
+] interface AnimationTimeline {
+    readonly attribute double? currentTime;
+    readonly attribute double? duration;
+    // [RuntimeEnabled=ScrollTimelineCurrentTime] CSSNumericValue? getCurrentTime(optional DOMString rangeName = "cover");
+};
