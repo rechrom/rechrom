@@ -1287,8 +1287,35 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     deleter / enumerator in the runtime), HTMLOptionsCollection's mutators,
     table / select collections (rows, cells, tBodies, areas, options of
     datalist) are not generated.
-  - Html area: `custom_element_registry` (DefineInternal over dom's
-    definitions, the realm half behind `CustomElementScriptRegistry`).
+  - Group 8 (routed, the end of B2): the javascript runtime gained
+    IsConstructor, ToBoolean, Construct (native [[Construct]] with a
+    new.target), GetPropertyWithKey / WellKnownSymbol (symbol-keyed reads),
+    IterateSequence (Web IDL sequences over the iterator protocol, Blink
+    ScriptIterator order), SetPrototype, CreateFrozenArray and named
+    property deleters / enumerators (Storage and DOMStringMap); a wrapper the
+    collector freed is reported to its host before the next host call
+    answers (the ValidityState / DataTransfer re-read bug). Html area:
+    CustomElementRegistry (`customElements`, a Window store object) with
+    define / get / getName / whenDefined / upgrade, the reactions
+    (InvokeReactions, Definition::Upgrade with the construction stack,
+    Run*Callback), the backup element queue microtask, the createElement
+    upgrade and [HTMLConstructor] (`new MyElement()` creates the element);
+    HTMLMediaElement paused / play (NotSupportedError) / pause. Events area:
+    InputEvent, DataTransfer, DataTransferItemList (webidl_codegen binds an
+    unnamed indexed getter with [ImplementedAs]), DataTransferItem,
+    FileList, InputDeviceCapabilities; DataTransfer.types is a cached
+    FrozenArray host member, setDragImage the facade's; Document.createEvent
+    (`CreateEventForDocument`). Dom area: DOMStringMap and `dataset`
+    (`webapi_dom::dataset`, the facade's named-property wrapper),
+    Document.execCommand (host member; its value is a [CrossAreaUnion]).
+    Window area: PerformanceTiming (the Window-owned PERFORMANCE_TIMING
+    object) and Performance.timing, Window.trustedTypes and customElements
+    host members. NavigateEvent's Event attributes read its native base
+    event. dom_webidl.js and window_webidl.js are deleted: the DOM bootstrap
+    is the Web IDL runtime, the generated sources, `pending_webidl.js` and
+    `idlCompleteBootstrap` (the host's captures of original members,
+    fetch()'s Request construction, the fullscreen event and the
+    Performance.now fast path).
 - The facade routes the canvas and WebGL generated bindings (routed in
   phase B): `lib.rs` `DOMBootstrapSource` installs
   `webapi_canvas::bindings::BOOTSTRAP_SOURCE` at dom_webidl.js's
@@ -1447,8 +1474,8 @@ glue that phase B's generated bindings replace:
 
 Since group 7b the generated bindings' Web IDL runtime is
 `webapi_bindings/src/idl_runtime.js`; what is still hand-written bootstrap
-script (`dom_webidl.js`, `window_webidl.js`, `animation_webidl.js`) is
-listed under B2 below.
+script (`pending_webidl.js`, `animation_webidl.js`) is listed under B2
+below.
 
 ## Phase T: the facade keeps routing only
 
@@ -1546,31 +1573,26 @@ so a regression is attributable to one area.
 - **B2**: delete what remains of `dom_webidl.js` and give `webapi_webgpu`
   its NotSupported surface. The facade keeps `WebApiEngine`, the host-trait
   implementation, door injection and cross-area wiring.
-  Status after group 7b (B2 is not complete). Still hand-written script:
-  - `window_webidl.js`: CustomElementRegistry / `customElements`, the
-    reaction drain and the createElement / createElementNS upgrade hooks
-    (`custom_element_registry` is prepared; the realm half needs runtime
-    IsConstructor, @@iterator sequence conversion of observedAttributes /
-    disabledFeatures and construction with a native construction stack,
-    and a change to the `javascript` crate rebuilds every engine above
-    it), Performance.prototype.now (the realm global host's native number
-    operation, kept as the fast path) and Performance.timing (a
-    global-namespace object a store member cannot name).
-  - `dom_webidl.js`: the HTMLConstructor construction stack
-    (`constructHTMLElement`, `__domUpgradeCustomElement`, with the custom
-    elements), DataTransfer / DataTransferItemList / DataTransferItem /
-    FileList / InputDeviceCapabilities / InputEvent (`types` needs a
-    cached FrozenArray, InputEventInit.targetRanges StaticRange
-    boundaries, the store values need typed returns), the WebGL
-    getParameter / drawBuffers / `__snapshot` overrides, HTMLMediaElement
-    play / pause / paused (no media pipeline), Document.createEvent,
-    FontFaceSet ready / check / load and `document.fonts` (promises, face
-    matching), `trustedTypes` and execCommand, Range.
-    createContextualFragment, Element.attributes (no NamedNodeMap),
-    CSSStyleSheet.replace, adoptedStyleSheets, document.styleSheets (no
-    StyleSheetList), `dataset` (DOMStringMap needs a named-property
-    deleter / enumerator in the runtime) and the EventTarget / fullscreen
-    host wraps.
+  Status after group 8: B2 is complete except for the members left in
+  `webapi_bindings/src/pending_webidl.js` (its header names why each is too
+  large for the group): WebGL getParameter's typed-array results,
+  drawBuffers and `__snapshot` (no host value carries a typed array);
+  FontFaceSet ready / check / load and document.fonts (the ready promise
+  needs the Page's font-loading signal); Range.createContextualFragment
+  (needs a fragment-parsing mutation with a context element);
+  Element.attributes (NamedNodeMap / Attr not generated);
+  CSSStyleSheet.replace, adoptedStyleSheets (ObservableArray) and
+  document.styleSheets (StyleSheetList not generated). Not implemented
+  (they had no script either): HTMLElement click() / innerText,
+  HTMLOptionsCollection's mutators. Limits: PerformanceTiming reads the time
+  origin for every timestamp (no navigation timing is recorded); reaction
+  exceptions are reported through the realm's error channel, not the
+  Window's error event. Open regression: an element created by
+  document.createElement whose custom constructor makes a host call after
+  super() (attachInternals) is returned through a second wrapper, so the
+  constructor's expandos and prototype are missing on the returned object
+  (g7a/g7b `internals`, `states`, g8 `ce_lifecycle`); elements upgraded by
+  define / upgrade and `new` are not affected.
   - `animation_webidl.js`: Animation / KeyframeEffect (not in B2's list).
 
 ## Rules
