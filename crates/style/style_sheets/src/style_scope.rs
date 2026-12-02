@@ -16,7 +16,6 @@ use crate::{
         css_selector_parser::{CSSSelectorParser, SelectorParserContext, SelectorParserOptions},
     },
     production_css_value::ProductionCSSValueDispatch,
-    production_style_sheet::Backend,
     style_rule::StyleRule,
 };
 use std::rc::Rc;

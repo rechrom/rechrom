@@ -15,7 +15,7 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 use crate::css_origin_clean::OriginClean;
-use crate::production_style_sheet::{Backend, QuerySet};
+use crate::production_style_sheet::QuerySet;
 use crate::style_rule::{LayerName, LayerNameAsString, RuleType};
 use crate::style_scope::StyleScope;
 use crate::style_sheet_contents::StyleSheetContents;
