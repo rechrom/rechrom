@@ -1033,7 +1033,7 @@ fn paint_three_doors() {
         let mut files = Vec::new();
         crate_rust_files(&dir, &mut files);
         for file in files {
-            check_paint_names(&file, &mut found);
+            check_facade_names(&file, "paint", &paint_item_allowed, &mut found);
         }
     }
     assert!(
@@ -1077,7 +1077,11 @@ fn crate_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn check_paint_names(file: &Path, found: &mut Vec<String>) {
+/// Records in `found` every path in `file` that names the facade crate
+/// `krate` through a root segment `allowed(segment, in_test)` rejects.
+fn check_facade_names(file: &Path, krate: &str, allowed: &dyn Fn(&str, bool) -> bool, found: &mut Vec<String>) {
+    let module = format!("mod {krate}");
+    let prefix = format!("{krate}::");
     let text = std::fs::read_to_string(file).expect("read Rust source");
     let name = file.file_name().unwrap().to_string_lossy();
     let test_file = file.components().any(|c| c.as_os_str() == "tests")
@@ -1088,11 +1092,11 @@ fn check_paint_names(file: &Path, found: &mut Vec<String>) {
     let lines: Vec<&str> = text.lines().map(|line| line.split("//").next().unwrap_or("")).collect();
 
     // First pass: collect `use` statements (flattened) and note whether the
-    // file binds a local `paint`; second pass checks uses and expressions.
+    // file binds a local `krate`; second pass checks uses and expressions.
     let mut shadowed = lines.iter().any(|code| {
-        code.match_indices("mod paint").any(|(at, _)| {
+        code.match_indices(module.as_str()).any(|(at, _)| {
             !code[..at].chars().next_back().is_some_and(is_ident_char)
-                && !code[at + "mod paint".len()..].chars().next().is_some_and(is_ident_char)
+                && !code[at + module.len()..].chars().next().is_some_and(is_ident_char)
         })
     });
     let mut in_use = vec![false; lines.len()];
@@ -1117,13 +1121,13 @@ fn check_paint_names(file: &Path, found: &mut Vec<String>) {
         let mut paths = Vec::new();
         flatten_use_tree(statement.split(';').next().unwrap_or(""), "", &mut paths);
         let paths: Vec<String> = paths.iter().map(|path| path.trim().to_owned()).collect();
-        // A use leaf binding `paint` from elsewhere (`use super::paint;`,
+        // A use leaf binding `krate` from elsewhere (`use super::paint;`,
         // `use cc_paint as paint;`) shadows the crate in this file.
         let first = |path: &str| {
             let head = path.trim_start_matches("::").split("::").next().unwrap_or("");
             head.split_whitespace().next().unwrap_or("").to_owned()
         };
-        if paths.iter().any(|path| first(path) != "paint" && use_binding(path) == "paint") {
+        if paths.iter().any(|path| first(path) != krate && use_binding(path) == krate) {
             shadowed = true;
         }
         statements.push((start, paths));
@@ -1142,15 +1146,15 @@ fn check_paint_names(file: &Path, found: &mut Vec<String>) {
             let (_, paths) = statement_iter.next().unwrap();
             for path in paths {
                 let mut segments = path.trim_start_matches("::").split("::").map(str::trim);
-                if segments.next().and_then(|s| s.split_whitespace().next()) != Some("paint") {
+                if segments.next().and_then(|s| s.split_whitespace().next()) != Some(krate) {
                     continue;
                 }
-                let allowed = match segments.next() {
-                    Some(segment) => paint_item_allowed(segment.split_whitespace().next().unwrap_or(""), in_test),
+                let ok = match segments.next() {
+                    Some(segment) => allowed(segment.split_whitespace().next().unwrap_or(""), in_test),
                     // `use paint;` / `use paint as x;`
                     None => false,
                 };
-                if !allowed {
+                if !ok {
                     found.push(format!("{}:{}: use {path}", file.display(), number + 1));
                 }
             }
@@ -1159,7 +1163,7 @@ fn check_paint_names(file: &Path, found: &mut Vec<String>) {
         if in_use[number] {
             continue;
         }
-        for (at, _) in code.match_indices("paint::") {
+        for (at, _) in code.match_indices(prefix.as_str()) {
             let before = &code[..at];
             let absolute = before.ends_with("::")
                 && !before[..before.len() - 2].trim_end().chars().next_back().is_some_and(is_ident_char);
@@ -1167,10 +1171,415 @@ fn check_paint_names(file: &Path, found: &mut Vec<String>) {
             if !crate_path || (shadowed && !absolute) {
                 continue;
             }
-            let segment: String = code[at + "paint::".len()..].chars().take_while(|&c| is_ident_char(c)).collect();
-            if !paint_item_allowed(&segment, in_test) {
+            let segment: String = code[at + prefix.len()..].chars().take_while(|&c| is_ident_char(c)).collect();
+            if !allowed(&segment, in_test) {
                 found.push(format!("{}:{}: {}", file.display(), number + 1, code.trim()));
             }
         }
     }
+}
+
+/// Root items of the `style` facade other engines may name (AGENTS.md 1.3
+/// Style): the engine (its doors `new`, `Apply`, `Update`,
+/// `UpdateForElement` and `Query` are methods on it) and the values those
+/// doors carry.
+const STYLE_DOORS: &[&str] = &["StyleEngine", "StyleUpdateResult", "DocumentStyleError", "PreferredColorScheme"];
+
+/// Topic modules of the `style` facade other engines may name: the
+/// `StyleMutation` input, the `StyleQuery` read view and value topics.
+const STYLE_TOPICS: &[&str] = &["mutation", "queries", "media_queries", "editing_style", "responsive_image"];
+
+/// Facade items outside crates still name directly. They predate the
+/// three doors; each moves under a topic (`style::mutation` /
+/// `style::queries` or a CSSOM value topic) or behind a door. Remove an
+/// entry in the commit that removes its last outside use; do not add one.
+const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
+    // CSSOM sheet and declaration projections (webapi_css, browser,
+    // document_resources, document_image).
+    "CSSInlineDeclarationMutation",            // TODO(style-three-doors): remove
+    "CSSOMPropertyID",                         // TODO(style-three-doors): remove
+    "CSSStyleSheetImportRequest",              // TODO(style-three-doors): remove
+    "CSSStyleSheetImportRequests",             // TODO(style-three-doors): remove
+    "CSSStyleSheetRuleMutationError",          // TODO(style-three-doors): remove
+    "CSSSupportsCondition",                    // TODO(style-three-doors): remove
+    "CSSSupportsPropertyValue",                // TODO(style-three-doors): remove
+    "DeleteCSSStyleSheetRule",                 // TODO(style-three-doors): remove
+    "DocumentCSSOMContext",                    // TODO(style-three-doors): remove
+    "DocumentCSSOMSource",                     // TODO(style-three-doors): remove
+    "GetInlineCSSDeclaration",                 // TODO(style-three-doors): remove
+    "GetInlineCSSDeclarationWithContext",      // TODO(style-three-doors): remove
+    "GetInlineCSSPropertyPriority",            // TODO(style-three-doors): remove
+    "GetInlineCSSText",                        // TODO(style-three-doors): remove
+    "InsertCSSStyleSheetRule",                 // TODO(style-three-doors): remove
+    "ParseCSS",                                // TODO(style-three-doors): remove
+    "ParseCSSDeclarationList",                 // TODO(style-three-doors): remove
+    "ParseCSSWithBase",                        // TODO(style-three-doors): remove
+    "ProductionCSSDOMWrapperWorld",            // TODO(style-three-doors): remove
+    "SetInlineCSSDeclaration",                 // TODO(style-three-doors): remove
+    "SetInlineCSSDeclarationWithContext",      // TODO(style-three-doors): remove
+    "SetInlineCSSProperty",                    // TODO(style-three-doors): remove
+    "SetInlineCSSPropertyValue",               // TODO(style-three-doors): remove
+    "SetInlineCSSPropertyWithContext",         // TODO(style-three-doors): remove
+    "SetInlineCSSText",                        // TODO(style-three-doors): remove
+    // Value and parser modules re-exported from internal crates.
+    "css_markup",                              // TODO(style-three-doors): remove
+    "css_numeric_literal_value",               // TODO(style-three-doors): remove
+    "css_primitive_value",                     // TODO(style-three-doors): remove
+    "css_property_names",                      // TODO(style-three-doors): remove
+    "parser",                                  // TODO(style-three-doors): remove
+    "production_css_value",                    // TODO(style-three-doors): remove
+    "production_style_sheet",                  // TODO(style-three-doors): remove
+    "selector_document",                       // TODO(style-three-doors): remove
+];
+
+/// Facade items outside test code still names besides `style::testing`.
+const STYLE_OUTSIDE_TEST_ALLOWANCES: &[&str] = &[
+    "*",                     // TODO(style-three-doors): remove (browser incremental_style_tests.rs)
+    "document_style_engine", // TODO(style-three-doors): remove (browser page.rs tests)
+    "resolver",              // TODO(style-three-doors): remove (browser style_services.rs tests)
+];
+
+/// Whether `style::<segment>` may be named outside `crates/style/**`.
+fn style_item_allowed(segment: &str, in_test: bool) -> bool {
+    STYLE_DOORS.contains(&segment)
+        || STYLE_TOPICS.contains(&segment)
+        || STYLE_OUTSIDE_ALLOWANCES.contains(&segment)
+        || (in_test && (segment == "testing" || STYLE_OUTSIDE_TEST_ALLOWANCES.contains(&segment)))
+}
+
+/// Outside crates that depend on an internal Style package: (from, to,
+/// citation). Any dependency section counts. Remove an entry in the commit
+/// that removes its edge; a stale entry fails.
+const STYLE_INTERNAL_ALLOWED: &[(&str, &str, &str)] = &[
+    // FontFace parses its descriptors with the CSS parser (also a ladder
+    // `ALLOWED` edge): core/css/font_face.cc FontFace::Create ->
+    // AtRuleDescriptorParser.
+    ("dom", "style_parser", "third_party/blink/renderer/core/css/font_face.cc"),
+    // @font-face source loading compiles the descriptors it fetches:
+    // core/css/css_font_face_src_value.cc, core/css/font_face.cc
+    // FontFace::InitCSSFontFace.
+    ("document_resources", "style_parser", "third_party/blink/renderer/core/css/css_font_face_src_value.cc"),
+];
+
+/// The internal Style packages, lowest first. A package names only Style
+/// packages before it, so none names the `style` facade (last) and the
+/// order stays one-way. `style_invalidation` (InvalidationSet,
+/// StyleInvalidator) sits below `style_sheets` because RuleSet's
+/// RuleFeatureSet builds invalidation sets (core/css/rule_feature_set.cc).
+const STYLE_ORDER: &[&str] = &[
+    "style_model",
+    "style_parser",
+    "style_invalidation",
+    "style_sheets",
+    "style_match",
+    "style_resolve",
+    "style_recalc",
+    "style",
+];
+
+/// Adapter-layer type names still present in `crates/style`. S2 removes
+/// them (Blink has no backend/collaborator layer between StyleResolver,
+/// StyleCascade, RuleSet and the Document); a name not listed fails.
+/// Remove an entry when its name goes; do not add one.
+const STYLE_ADAPTER_NAME_ALLOWANCES: &[&str] = &[
+    // `trait *Backend`
+    "CascadeExpansionBackend",          // TODO(style-three-doors): remove
+    "StyleCascadeBackend",              // TODO(style-three-doors): remove
+    "StyleResolverBackend",             // TODO(style-three-doors): remove
+    "StyleResolverBaseStyleBackend",    // TODO(style-three-doors): remove
+    "StyleResolverRuleMatchingBackend", // TODO(style-three-doors): remove
+    "StyleResolverStateBackend",        // TODO(style-three-doors): remove
+    "StyleResolverViewportBackend",     // TODO(style-three-doors): remove
+    // `*Collaborators`
+    "ProductionBaseStyleCollaborators", // TODO(style-three-doors): remove
+    // `Persistent*`
+    "PersistentAttributeSource", // TODO(style-three-doors): remove
+    "PersistentDocument",        // TODO(style-three-doors): remove
+    "PersistentHashTrieMap",     // TODO(style-three-doors): remove
+    // `Production*`
+    "ProductionActiveInterpolations",            // TODO(style-three-doors): remove
+    "ProductionActiveInterpolationsMap",         // TODO(style-three-doors): remove
+    "ProductionAutoAppearanceFor",               // TODO(style-three-doors): remove
+    "ProductionBaseStyleCascade",                // TODO(style-three-doors): remove
+    "ProductionBaseStyleInputs",                 // TODO(style-three-doors): remove
+    "ProductionBaseStyleMetrics",                // TODO(style-three-doors): remove
+    "ProductionBaseStyleOutput",                 // TODO(style-three-doors): remove
+    "ProductionCSSDOMWrapperWorld",              // TODO(style-three-doors): remove
+    "ProductionCSSExecutionContext",             // TODO(style-three-doors): remove
+    "ProductionCSSReferrer",                     // TODO(style-three-doors): remove
+    "ProductionCSSStyleDeclaration",             // TODO(style-three-doors): remove
+    "ProductionCachedVariables",                 // TODO(style-three-doors): remove
+    "ProductionCascadeExpansionBackend",         // TODO(style-three-doors): remove
+    "ProductionCascadeFallback",                 // TODO(style-three-doors): remove
+    "ProductionCascadeInputs",                   // TODO(style-three-doors): remove
+    "ProductionCascadeOutput",                   // TODO(style-three-doors): remove
+    "ProductionCascadeResolver",                 // TODO(style-three-doors): remove
+    "ProductionCheckingContext",                 // TODO(style-three-doors): remove
+    "ProductionContainerChange",                 // TODO(style-three-doors): remove
+    "ProductionContainerEvaluation",             // TODO(style-three-doors): remove
+    "ProductionContainerQuery",                  // TODO(style-three-doors): remove
+    "ProductionContainerRuntime",                // TODO(style-three-doors): remove
+    "ProductionContainerSelector",               // TODO(style-three-doors): remove
+    "ProductionContainerSelectorCache",          // TODO(style-three-doors): remove
+    "ProductionContainerSizes",                  // TODO(style-three-doors): remove
+    "ProductionDeclarationCache",                // TODO(style-three-doors): remove
+    "ProductionElement",                         // TODO(style-three-doors): remove
+    "ProductionElementAnimations",               // TODO(style-three-doors): remove
+    "ProductionElementResolveContext",           // TODO(style-three-doors): remove
+    "ProductionElementRuleCollectorRuntime",     // TODO(style-three-doors): remove
+    "ProductionFontBuilder",                     // TODO(style-three-doors): remove
+    "ProductionFontFaceRule",                    // TODO(style-three-doors): remove
+    "ProductionFunctionHandle",                  // TODO(style-three-doors): remove
+    "ProductionFunctionRegistry",                // TODO(style-three-doors): remove
+    "ProductionFunctionRule",                    // TODO(style-three-doors): remove
+    "ProductionImplicitScopeRoots",              // TODO(style-three-doors): remove
+    "ProductionImportRule",                      // TODO(style-three-doors): remove
+    "ProductionIncrementalStyle",                // TODO(style-three-doors): remove
+    "ProductionInitialStyleHost",                // TODO(style-three-doors): remove
+    "ProductionInterpolationKind",               // TODO(style-three-doors): remove
+    "ProductionKeyframeRule",                    // TODO(style-three-doors): remove
+    "ProductionKeyframesRule",                   // TODO(style-three-doors): remove
+    "ProductionLengthData",                      // TODO(style-three-doors): remove
+    "ProductionMatchedPropertiesCache",          // TODO(style-three-doors): remove
+    "ProductionMediaQueryEvaluator",             // TODO(style-three-doors): remove
+    "ProductionMediaValue",                      // TODO(style-three-doors): remove
+    "ProductionMixinRule",                       // TODO(style-three-doors): remove
+    "ProductionNestedDeclarationsRule",          // TODO(style-three-doors): remove
+    "ProductionPartRuleScopes",                  // TODO(style-three-doors): remove
+    "ProductionProjectionRule",                  // TODO(style-three-doors): remove
+    "ProductionPseudoRequest",                   // TODO(style-three-doors): remove
+    "ProductionRequest",                         // TODO(style-three-doors): remove
+    "ProductionResolveBaseStyleInputs",          // TODO(style-three-doors): remove
+    "ProductionResolverBatch",                   // TODO(style-three-doors): remove
+    "ProductionResolverCollector",               // TODO(style-three-doors): remove
+    "ProductionResolverElement",                 // TODO(style-three-doors): remove
+    "ProductionResolverLock",                    // TODO(style-three-doors): remove
+    "ProductionResolverRulePass",                // TODO(style-three-doors): remove
+    "ProductionResolverRuleSetInput",            // TODO(style-three-doors): remove
+    "ProductionResolverRuleSets",                // TODO(style-three-doors): remove
+    "ProductionResolverShadowRoot",              // TODO(style-three-doors): remove
+    "ProductionResolverSlot",                    // TODO(style-three-doors): remove
+    "ProductionResolverState",                   // TODO(style-three-doors): remove
+    "ProductionResolverTreeScope",               // TODO(style-three-doors): remove
+    "ProductionRuleCollection",                  // TODO(style-three-doors): remove
+    "ProductionRuleCollectionCache",             // TODO(style-three-doors): remove
+    "ProductionRuleFeatureSet",                  // TODO(style-three-doors): remove
+    "ProductionRuleIdentity",                    // TODO(style-three-doors): remove
+    "ProductionRuleMatchCollection",             // TODO(style-three-doors): remove
+    "ProductionRuleMatchReport",                 // TODO(style-three-doors): remove
+    "ProductionRuleMatchingHost",                // TODO(style-three-doors): remove
+    "ProductionRuleMatchingInputs",              // TODO(style-three-doors): remove
+    "ProductionRuleSetDifference",               // TODO(style-three-doors): remove
+    "ProductionRuleSetInput",                    // TODO(style-three-doors): remove
+    "ProductionScope",                           // TODO(style-three-doors): remove
+    "ProductionScopeRule",                       // TODO(style-three-doors): remove
+    "ProductionSelectorBucket",                  // TODO(style-three-doors): remove
+    "ProductionSelectorBucketForComplexSubject", // TODO(style-three-doors): remove
+    "ProductionShadowRulePass",                  // TODO(style-three-doors): remove
+    "ProductionSheetBackend",                    // TODO(style-three-doors): remove
+    "ProductionStartingStyleContext",            // TODO(style-three-doors): remove
+    "ProductionStyleCascadeBackend",             // TODO(style-three-doors): remove
+    "ProductionStyleRecalcContext",              // TODO(style-three-doors): remove
+    "ProductionStyleRequest",                    // TODO(style-three-doors): remove
+    "ProductionStyleResolutionFailure",          // TODO(style-three-doors): remove
+    "ProductionStyleRule",                       // TODO(style-three-doors): remove
+    "ProductionStyleSheet",                      // TODO(style-three-doors): remove
+    "ProductionSupportsRule",                    // TODO(style-three-doors): remove
+    "ProductionSystemColorContext",              // TODO(style-three-doors): remove
+    "ProductionTransferredRule",                 // TODO(style-three-doors): remove
+    "ProductionTreeScope",                       // TODO(style-three-doors): remove
+    "ProductionURL",                             // TODO(style-three-doors): remove
+    "ProductionUnsupportedParsedFeature",        // TODO(style-three-doors): remove
+];
+
+/// Files of the `style` facade (relative to `crates/style/style`) that
+/// still allow `dead_code`. Remove an entry when its allowance goes.
+const STYLE_DEAD_CODE_ALLOWANCES: &[&str] = &[
+    "src/production_container_runtime.rs",        // TODO(style-three-doors): remove
+    "src/resolver/production_style_cascade.rs",   // TODO(style-three-doors): remove
+];
+
+/// Every `.rs` file under `dir`, nested crates included, skipping build
+/// output.
+fn all_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().is_some_and(|name| name != "target") {
+                all_rust_files(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// The package name and every path-dependency directory (any dependency
+/// section, dev-dependencies included) of the manifest `manifest`.
+fn manifest_path_deps(manifest: &Path) -> (String, Vec<PathBuf>) {
+    let dir = normalize(manifest.parent().unwrap());
+    let text = std::fs::read_to_string(manifest).unwrap();
+    let mut name = None;
+    let mut section = String::new();
+    let mut deps = Vec::new();
+    for raw in text.lines() {
+        let line = strip_comment(raw).trim();
+        if line.starts_with('[') {
+            section = line.to_owned();
+            continue;
+        }
+        if section == "[package]" && name.is_none() {
+            name = quoted_value(line, "name");
+        }
+        if let Some(path) = quoted_value(line, "path") {
+            if section != "[package]" && section != "[lib]" && !section.starts_with("[[") {
+                deps.push(normalize(&dir.join(path)));
+            }
+        }
+    }
+    let name = name.unwrap_or_else(|| dir.file_name().unwrap().to_string_lossy().into_owned());
+    (name, deps)
+}
+
+/// The Style engine's three doors (AGENTS.md 1.3 Style):
+///
+/// (a) outside `crates/style/**`, Rust source names the `style` facade only
+///     through `STYLE_DOORS`, `STYLE_TOPICS` and `style::testing` in test
+///     code (the same rules as `paint_three_doors`), plus the listed
+///     pre-door allowances; outside manifests name no internal Style
+///     package except `STYLE_INTERNAL_ALLOWED`;
+/// (b) `crates/style` declares no adapter layer: no `trait *Backend`, no
+///     `*Collaborators`, no `Persistent*` and no `Production*` names beyond
+///     the remaining `STYLE_ADAPTER_NAME_ALLOWANCES` (a trait stays only
+///     for a Blink virtual class or an embedder service), and no new
+///     `dead_code` allowance in the facade;
+/// (c) the Style packages follow `STYLE_ORDER` one way and none names the
+///     facade.
+#[test]
+fn style_three_doors() {
+    let style_root = normalize(&root().join("crates/style"));
+    let facade_dir = style_root.join("style");
+    let mut violations = Vec::new();
+
+    // (c) Every Style package is in STYLE_ORDER and names only earlier ones.
+    let mut on_disk: Vec<String> = std::fs::read_dir(&style_root)
+        .expect("read crates/style")
+        .flatten()
+        .filter(|entry| entry.path().join("Cargo.toml").exists())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    on_disk.sort();
+    let mut listed: Vec<String> = STYLE_ORDER.iter().map(|name| name.to_string()).collect();
+    listed.sort();
+    assert_eq!(on_disk, listed, "crates/style packages and STYLE_ORDER differ; update STYLE_ORDER and the Style tier");
+    let style_engine = engine_packages("Style");
+    for name in STYLE_ORDER {
+        assert!(style_engine.contains(name), "{name} is not a Style package in ENGINES");
+    }
+    for (rank, name) in STYLE_ORDER.iter().enumerate() {
+        let (_, deps) = manifest_path_deps(&style_root.join(name).join("Cargo.toml"));
+        for dep in deps.iter().filter(|dep| dep.parent() == Some(style_root.as_path())) {
+            let to = dep.file_name().unwrap().to_string_lossy().into_owned();
+            match STYLE_ORDER.iter().position(|other| *other == to) {
+                Some(to_rank) if to_rank < rank => {}
+                _ => violations.push(format!("{name} -> {to}: Style packages name only packages below them")),
+            }
+        }
+    }
+
+    // (a) Outside manifests: no internal Style package; outside source:
+    // the facade only through its doors and topics.
+    let mut manifests = Vec::new();
+    for top in ["crates", "apps", "tools"] {
+        manifests_under(&root().join(top), &mut manifests);
+    }
+    let mut used_allowances = BTreeSet::new();
+    let mut found = Vec::new();
+    for manifest in manifests {
+        let dir = normalize(manifest.parent().unwrap());
+        if dir.starts_with(&style_root) {
+            continue;
+        }
+        let (from, deps) = manifest_path_deps(&manifest);
+        for dep in deps.iter().filter(|dep| dep.parent() == Some(style_root.as_path()) && **dep != facade_dir) {
+            let to = dep.file_name().unwrap().to_string_lossy().into_owned();
+            match STYLE_INTERNAL_ALLOWED.iter().find(|(f, t, _)| *f == from && *t == to) {
+                Some(entry) => {
+                    used_allowances.insert((entry.0, entry.1));
+                }
+                None => violations.push(format!("{from} -> {to}: outside Style, depend on the `style` facade only")),
+            }
+        }
+        if !deps.contains(&facade_dir) {
+            continue;
+        }
+        let mut files = Vec::new();
+        crate_rust_files(&dir, &mut files);
+        for file in files {
+            check_facade_names(&file, "style", &style_item_allowed, &mut found);
+        }
+    }
+    for (from, to, _) in STYLE_INTERNAL_ALLOWED {
+        if !used_allowances.contains(&(*from, *to)) {
+            violations.push(format!("stale STYLE_INTERNAL_ALLOWED entry {from} -> {to}: remove it"));
+        }
+    }
+    if !found.is_empty() {
+        violations.push(format!(
+            "outside crates/style, name the style facade only through its doors (style::{{{}}}) and topics \
+             (style::{{{}}}::..; style::testing only in tests):",
+            STYLE_DOORS.join(", "),
+            STYLE_TOPICS.join(", ")
+        ));
+        violations.extend(found);
+    }
+
+    // (b) No adapter names in crates/style; no new dead_code in the facade.
+    let mut files = Vec::new();
+    all_rust_files(&style_root, &mut files);
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read Rust source");
+        let in_facade = file.starts_with(&facade_dir);
+        let relative = file.strip_prefix(&facade_dir).ok().map(|path| path.to_string_lossy().replace('\\', "/"));
+        for (number, line) in text.lines().enumerate() {
+            let code = line.split("//").next().unwrap_or("");
+            if in_facade && code.contains("dead_code") {
+                let relative = relative.as_deref().unwrap_or("");
+                if !STYLE_DEAD_CODE_ALLOWANCES.contains(&relative) {
+                    violations.push(format!(
+                        "{}:{}: no `dead_code` allowance in the style facade",
+                        file.display(),
+                        number + 1
+                    ));
+                }
+            }
+            let tokens: Vec<&str> =
+                code.split(|c: char| !is_ident_char(c)).filter(|token| !token.is_empty()).collect();
+            for (index, token) in tokens.iter().enumerate() {
+                let upper_after = |prefix: &str| {
+                    token.strip_prefix(prefix).and_then(|rest| rest.chars().next()).is_some_and(char::is_uppercase)
+                };
+                let adapter = (*token == "trait"
+                    && tokens.get(index + 1).is_some_and(|next| next.ends_with("Backend")))
+                    .then(|| tokens[index + 1])
+                    .or_else(|| {
+                        (token.ends_with("Collaborators") || upper_after("Persistent") || upper_after("Production"))
+                            .then_some(*token)
+                    });
+                if let Some(name) = adapter {
+                    if !STYLE_ADAPTER_NAME_ALLOWANCES.contains(&name) {
+                        violations.push(format!(
+                            "{}:{}: `{name}`: no backend / collaborator / Persistent / Production adapter names in \
+                             crates/style; name the Blink class",
+                            file.display(),
+                            number + 1
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    assert!(violations.is_empty(), "Style three doors (AGENTS.md 1.3 Style):\n{}", violations.join("\n"));
 }
