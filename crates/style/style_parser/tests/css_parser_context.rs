@@ -1,3 +1,5 @@
+// layout_style declares untranslated symbols that layout_base provides at link time.
+use layout_base as _;
 // CSSParserContext over the real ParserDocument, CSSUseCounter, execution
 // context and URL values, as Blink's css_parser_context_test.cc. Ported from
 // the mock-platform tests deleted in 26e0dee6.

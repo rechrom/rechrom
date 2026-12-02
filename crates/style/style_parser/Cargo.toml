@@ -9,3 +9,6 @@ foundation = { path = "../../foundation" }
 layout_style = { path = "../../layout/layout_style" }
 style_model = { path = "../style_model" }
 url = "2"
+
+[dev-dependencies]
+layout_base = { path = "../../layout/layout_base" }
