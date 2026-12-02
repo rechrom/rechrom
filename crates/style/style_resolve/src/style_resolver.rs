@@ -47,7 +47,6 @@ mod tests;
 pub use match_rules::{
     ActiveStyleSheetRuleSet, CSSDefaultStyleSheets, MatchedRuleIdentity, ScopedRuleCollectionCache,
 };
-use match_rules::PendingRuleCollector;
 use presentation_attribute_style::MathMLProperty;
 
 use std::cell::{Cell, OnceCell, RefCell};
@@ -92,7 +91,8 @@ use style_sheets::rule_set::RuleSet;
 use crate::cascade_filter::CascadeFilter;
 use crate::custom_properties::{CustomProperties, SubstitutionContext};
 use crate::element_rule_collector::{
-    RuleSetGroup, SearchTextRequest, StyleRecalcContext, StyleRequest,
+    ElementResolveContext, ElementRuleCollector, RuleSetGroup, SearchTextRequest,
+    StyleRecalcContext, StyleRequest,
 };
 use crate::layout_theme::SystemColorContext;
 use crate::matched_properties_cache::{
@@ -1747,27 +1747,6 @@ impl<'d> StyleResolver<'d> {
         }
     }
 
-    // cpp: ElementRuleCollector over the cascade's MatchResult
-    // (style_resolver.cc:1785-1795).
-    fn NewCollectorForCascade(
-        &self,
-        state: &StyleResolverState,
-        context: &StyleRecalcContext,
-        cascade: &ElementCascade,
-    ) -> PendingRuleCollector {
-        if self.collaborators.incremental_style.is_some() && !state.pseudo {
-            self.selectors
-                .borrow()
-                .ResetSubjectMatchFlags(state.element);
-        }
-        PendingRuleCollector::new(
-            state.element,
-            cascade.result.clone(),
-            context.clone(),
-            self.StateInsideLink(state),
-        )
-    }
-
     // cpp: StyleCascade::MutableMatchResult().AddMatchedProperties.
     fn AddCascadeMatchedProperties(
         &self,
@@ -1809,11 +1788,19 @@ impl<'d> StyleResolver<'d> {
             // Declarations: StyleCascade's apply prepends the same declaration
             // block for the document element (style_cascade/apply.rs).
         }
-        let mut collector = self.NewCollectorForCascade(state, context, cascade);
+        // cpp: style_resolver.cc:1785-1795: the ElementRuleCollector over the
+        // cascade's MatchResult, with the pseudo-element request.
+        if self.collaborators.incremental_style.is_some() && !state.pseudo {
+            self.selectors
+                .borrow()
+                .ResetSubjectMatchFlags(state.element);
+        }
+        let inside_link = self.StateInsideLink(state);
+        let mut collector_request = StyleRequest::Element();
         if self.IsPseudoElement(element) {
             self.EnsureUAStyleForPseudoElement(self.ElementPseudoIdForStyling(element));
         } else if request.id != PseudoId::kPseudoIdNone {
-            collector.SetPseudoElementStyleRequest(request);
+            collector_request = request.clone();
             self.EnsureUAStyleForPseudoElement(request.id);
         }
         if state.parent.is_none() {
@@ -1822,7 +1809,24 @@ impl<'d> StyleResolver<'d> {
             state.parent = Some(initial.clone());
             state.layout_parent = Some(initial);
         }
-        self.MatchAllRules(state, &mut collector);
+        if let Some((matching_element, matching_request)) =
+            self.RuleMatchingElement(state.element, &collector_request)
+        {
+            let element_context = ElementResolveContext::ForElement(matching_element);
+            let selector_filter = self.selector_backend.SelectorFilterForElement(matching_element);
+            let mut cascade_result = cascade.result.borrow_mut();
+            let mut collector = ElementRuleCollector::new(
+                &self.selector_backend,
+                self.collaborators.container_runtime,
+                &element_context,
+                context,
+                &*selector_filter,
+                &mut *cascade_result,
+                inside_link,
+            );
+            collector.SetPseudoElementStyleRequest(&matching_request);
+            self.MatchAllRules(state, &mut collector);
+        }
         let match_result = cascade.result.borrow().clone();
         if self.IsForPseudoElement(element, request) && match_result.GetMatchedProperties().is_empty()
         {
@@ -2754,27 +2758,37 @@ impl<'d> StyleResolver<'d> {
         let resolver =
             StyleResolver::new(inputs, StyleResolverCollaborators::ordinary(root_font_size));
         let state = resolver.NewStyleResolverState(element, &StyleRequest::Element());
-        let mut collector = PendingRuleCollector::new(
+        let recalc = StyleRecalcContext::ForElement(
+            document,
             element,
-            Rc::new(RefCell::new(MatchResult::default())),
-            StyleRecalcContext::ForElement(
-                document,
-                element,
-                resolver
-                    .collaborators
-                    .container_runtime
-                    .and_then(|runtime| runtime.NearestSizeContainer(element)),
-            ),
-            if resolver.IsLink(element) {
-                EInsideLink::kInsideUnvisitedLink
-            } else {
-                EInsideLink::kNotInsideLink
-            },
+            resolver
+                .collaborators
+                .container_runtime
+                .and_then(|runtime| runtime.NearestSizeContainer(element)),
         );
-        resolver.MatchAllRules(&state, &mut collector);
+        let inside_link = if resolver.IsLink(element) {
+            EInsideLink::kInsideUnvisitedLink
+        } else {
+            EInsideLink::kNotInsideLink
+        };
+        let mut result = MatchResult::default();
+        {
+            let element_context = ElementResolveContext::ForElement(element);
+            let selector_filter = resolver.selector_backend.SelectorFilterForElement(element);
+            let mut collector = ElementRuleCollector::new(
+                &resolver.selector_backend,
+                resolver.collaborators.container_runtime,
+                &element_context,
+                &recalc,
+                &*selector_filter,
+                &mut result,
+                inside_link,
+            );
+            resolver.MatchAllRules(&state, &mut collector);
+        }
         let failures = resolver.take_failures();
         if failures.is_empty() {
-            Ok(collector.result.borrow().clone())
+            Ok(result)
         } else {
             Err(failures)
         }

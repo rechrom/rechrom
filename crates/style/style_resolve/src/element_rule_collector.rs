@@ -465,18 +465,29 @@ impl<'a> Iterator for RuleSetIterator<'a> {
 // cpp: match_request.h:142-307. Borrowing the group keeps RuleData buckets
 // immutable for the complete matching operation, as required by Chromium.
 // `scope` is the ContainerNode and `vtt` the VTT originating Element.
+// `scoped_resolver` is the ScopedStyleResolver that owns the group's RuleSets:
+// Blink's collector reaches it per request through the scope's TreeScope
+// (TreeScope::GetScopedStyleResolver) for the cascade layer map and the
+// implicit @scope triggers (ScopedStyleResolver::ForEachImplicitScopeTrigger).
 pub struct MatchRequest<'a> {
     group: &'a RuleSetGroup,
     scope: Option<usize>,
     vtt: Option<usize>,
+    scoped_resolver: &'a ScopedStyleResolver,
     enabled: u32,
 }
 impl<'a> MatchRequest<'a> {
-    pub fn new(group: &'a RuleSetGroup, scope: Option<usize>, vtt: Option<usize>) -> Self {
+    pub fn new(
+        group: &'a RuleSetGroup,
+        scope: Option<usize>,
+        vtt: Option<usize>,
+        scoped_resolver: &'a ScopedStyleResolver,
+    ) -> Self {
         Self {
             group,
             scope,
             vtt,
+            scoped_resolver,
             enabled: group.single_scope | group.not_single_scope,
         }
     }
@@ -484,12 +495,14 @@ impl<'a> MatchRequest<'a> {
         group: &'a RuleSetGroup,
         scope: Option<usize>,
         vtt: Option<usize>,
+        scoped_resolver: &'a ScopedStyleResolver,
         collector: &ElementRuleCollector<'_, '_>,
     ) -> Self {
         let mut result = Self {
             group,
             scope,
             vtt,
+            scoped_resolver,
             enabled: group.not_single_scope,
         };
         for bundle in (RuleSetIterator {
@@ -638,15 +651,17 @@ struct CheckingContext {
 
 // cpp: element_rule_collector.cc:91-215. Keeps the actual checking context and
 // frame; only the source's precomputed values are duplicated in this wrapper.
-struct ContextWithStyleScopeFrame {
+// `scoped_resolver` is the request's ScopedStyleResolver.
+struct ContextWithStyleScopeFrame<'r> {
     _frame: Rc<StyleScopeFrame>,
     context: CheckingContext,
+    scoped_resolver: &'r ScopedStyleResolver,
     layer_map: Option<Rc<CascadeLayerMap>>,
     reject_starting_styles: bool,
     can_use_easy_selector_matching: bool,
 }
-impl ContextWithStyleScopeFrame {
-    fn new(collector: &ElementRuleCollector<'_, '_>, request: &MatchRequest<'_>) -> Self {
+impl<'r> ContextWithStyleScopeFrame<'r> {
+    fn new(collector: &ElementRuleCollector<'_, '_>, request: &MatchRequest<'r>) -> Self {
         let document = collector.selector_document_.document();
         let origin = collector.ContextUltimateOriginatingElementOrSelf();
         // StyleRecalcContext::style_scope_frame is not carried yet, so the
@@ -660,7 +675,7 @@ impl ContextWithStyleScopeFrame {
         } else {
             // The scope's ScopedStyleResolver and the document (user) layer
             // map are the same retained map for the selected TreeScope.
-            collector.scoped_resolver_.cascade_layer_map_.clone()
+            request.scoped_resolver.cascade_layer_map_.clone()
         };
         let request_id = collector.pseudo_style_request_.id;
         let argument = collector
@@ -707,6 +722,7 @@ impl ContextWithStyleScopeFrame {
         Self {
             _frame: frame,
             context: checking,
+            scoped_resolver: request.scoped_resolver,
             layer_map,
             reject_starting_styles: reject,
             can_use_easy_selector_matching: easy,
@@ -741,9 +757,13 @@ fn Properties(set: &CSSPropertyValueSet) -> Cow<'_, [style_parser::css_property_
     }
 }
 
+// cpp: element_rule_collector.h:126-329. Constructed once per element match
+// over its MatchResult (StyleResolver::ApplyBaseStyleNoCache); each
+// CollectMatching* call takes the MatchRequest naming the RuleSets, scope and
+// ScopedStyleResolver to match, as StyleResolver::MatchAllRules and
+// ScopedStyleResolver::CollectMatching*Rules issue them.
 pub struct ElementRuleCollector<'a, 'd> {
     selector_document_: &'a Rc<SelectorDocument<'d>>,
-    scoped_resolver_: &'a ScopedStyleResolver,
     container_runtime_: Option<&'a ProductionContainerRuntime<'a>>,
     context_: &'a ElementResolveContext,
     style_recalc_context_: StyleRecalcContext,
@@ -766,7 +786,6 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
     // cpp: element_rule_collector.cc:427-473
     pub fn new(
         selector_document: &'a Rc<SelectorDocument<'d>>,
-        scoped_resolver: &'a ScopedStyleResolver,
         container_runtime: Option<&'a ProductionContainerRuntime<'a>>,
         context: &'a ElementResolveContext,
         recalc: &StyleRecalcContext,
@@ -789,7 +808,6 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
             && filter.ParentStackIsConsistent(parent);
         Self {
             selector_document_: selector_document,
-            scoped_resolver_: scoped_resolver,
             container_runtime_: container_runtime,
             context_: context,
             style_recalc_context_: recalc.clone(),
@@ -1000,6 +1018,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         &self,
         checker: &SelectorChecker<'d>,
         c: &CheckingContext,
+        scoped_resolver: &ScopedStyleResolver,
         selector: CSSSelectorComplex<'_>,
         match_visited: bool,
         result: &mut CheckerMatchResult,
@@ -1027,7 +1046,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         actual.style_scope = c
             .style_scope
             .as_deref()
-            .map(|scope| self.scoped_resolver_.CheckerStyleScope(scope));
+            .map(|scope| scoped_resolver.CheckerStyleScope(scope));
         actual.style_scope_frame = c.style_scope_frame.clone();
         actual.pseudo_id = c.pseudo_id;
         actual.pseudo_argument = c.pseudo_argument.clone();
@@ -1071,7 +1090,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
         set: &RuleSet,
         sheet: u32,
         checker: &SelectorChecker<'d>,
-        context: &mut ContextWithStyleScopeFrame,
+        context: &mut ContextWithStyleScopeFrame<'_>,
     ) -> bool {
         if rules.is_empty() {
             return false;
@@ -1125,6 +1144,7 @@ impl<'a, 'd> ElementRuleCollector<'a, 'd> {
                 let matched = self.CheckerMatch(
                     checker,
                     &context.context,
+                    context.scoped_resolver,
                     selector,
                     !self.suppress_visited_ && data.LinkMatchType() == 2,
                     &mut result,
@@ -1890,7 +1910,6 @@ pub fn CollectRuleMatchesIntoWithPurpose<'d>(
     let selector_filter = session.SelectorFilterForElement(context.Element());
     let mut collector = ElementRuleCollector::new(
         &session,
-        &scoped_resolver,
         container_runtime,
         &context,
         &recalc,
@@ -1911,7 +1930,7 @@ pub fn CollectRuleMatchesIntoWithPurpose<'d>(
         collector.BeginAddingAuthorRulesForTreeScope(document.Root());
     }
     for group in &groups {
-        let request = MatchRequest::new(group, None, None);
+        let request = MatchRequest::new(group, None, None, &scoped_resolver);
         collector.CollectMatchingRules(&request, None);
         report.collector_invocations += 1;
     }
@@ -2013,7 +2032,6 @@ pub fn CollectShadowRuleMatchesIntoWithPurpose(
     let selector_filter = session.SelectorFilterForElement(context.Element());
     let mut collector = ElementRuleCollector::new(
         &session,
-        &scoped_resolver,
         container_runtime,
         &context,
         &recalc,
@@ -2035,7 +2053,7 @@ pub fn CollectShadowRuleMatchesIntoWithPurpose(
     };
     collector.BeginAddingAuthorRulesForTreeScope(matching_scope);
     for group in &groups {
-        let request = MatchRequest::new(group, Some(matching_scope), None);
+        let request = MatchRequest::new(group, Some(matching_scope), None, &scoped_resolver);
         match pass {
             ShadowRulePass::Host => collector.CollectMatchingShadowHostRules(&request),
             ShadowRulePass::Slotted => collector.CollectMatchingSlottedRules(&request),
@@ -2099,7 +2117,6 @@ pub fn AnyRuleCausesInvalidation(
     let mut result = MatchResult::default();
     let mut collector = ElementRuleCollector::new(
         session,
-        scoped_resolver,
         None,
         &context,
         &recalc,
@@ -2109,7 +2126,7 @@ pub fn AnyRuleCausesInvalidation(
     );
     collector.BeginAddingAuthorRulesForTreeScope(document.Root());
     for group in groups {
-        let request = MatchRequest::new(group, Some(document.Root()), None);
+        let request = MatchRequest::new(group, Some(document.Root()), None, scoped_resolver);
         if collector.CheckIfAnyRuleMatches(&request)
             || [
                 MatchFlag::kAffectedByDrag,
