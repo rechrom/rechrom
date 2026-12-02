@@ -11,7 +11,7 @@ use layout_style::style::{
     reference_clip_path_operation::ReferenceClipPathOperation,
     shape_clip_path_operation::ShapeClipPathOperation,
 };
-use paint_artifact::{
+use paint_shape::{
     basic_shape_path::InvalidBasicShape,
     path_hit_test::{PaintPathHitTest, PaintPathHitTestFactory},
 };
