@@ -135,22 +135,6 @@ impl DocumentStyleEngine {
             .clone()
     }
 
-    // StyleEngine.cc:591-597. The client preserves weak membership of the
-    // original TextTrack and borrows its current compiled CSSStyleSheet owners.
-    #[allow(dead_code)]
-    pub(crate) fn AddTextTrackOwner(
-        &mut self,
-        id: usize,
-        owner: Rc<dyn crate::vtt_style::TextTrackStyleOwner>,
-    ) {
-        self.text_track_owners.insert(id, owner);
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn RemoveTextTrackOwner(&mut self, id: usize) {
-        self.text_track_owners.remove(&id);
-    }
-
     pub fn new(owner: &DOM) -> Self {
         let cssom_document =
             Rc::new(crate::cssom_execution_context::DocumentCSSOMSource::default());
@@ -162,7 +146,6 @@ impl DocumentStyleEngine {
         Self {
             document: owner.GetDocument().RootHandle(),
             detached: false,
-            detach_scope: Default::default(),
             cssom_document,
             text_track_owners: HashMap::new(),
             selectors: Default::default(),
@@ -209,8 +192,6 @@ impl DocumentStyleEngine {
             media_query_cache: HashMap::new(),
             container_states: HashMap::new(),
             snapped_query_dependencies: Default::default(),
-            snapped_query_bound_dependencies: Default::default(),
-            snapped_query_snapshots: Default::default(),
             layout_container_nodes: HashSet::new(),
             invalidated_container_nodes: HashSet::new(),
             property_registry: Default::default(),
@@ -272,8 +253,6 @@ impl DocumentStyleEngine {
         self.layout_container_nodes = Default::default();
         self.invalidated_container_nodes = Default::default();
         *self.snapped_query_dependencies.borrow_mut() = Default::default();
-        self.snapped_query_bound_dependencies = Default::default();
-        self.snapped_query_snapshots = Default::default();
         self.resolver_dependencies = Default::default();
         // viewport_resolver_/media_query_evaluator_ and their cached results.
         self.environment = None;
@@ -285,26 +264,8 @@ impl DocumentStyleEngine {
         // FontFaceCache or an EnvironmentVariables parent/child owner.
         self.font_metrics = None;
         self.cssom_document.DidDetach();
-        self.detach_scope.Clear();
         self.diagnostics = Default::default();
         self.detached = true;
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn BeginDetachLayoutTreeScope(&self) -> crate::StyleDetachScope {
-        assert!(
-            !self.detached,
-            "active detach scope belongs to attached StyleEngine"
-        );
-        self.detach_scope.Begin()
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn DetachedFromParent(
-        &self,
-        parent: foundation::layout_detach::LayoutDetachedParent,
-    ) {
-        self.detach_scope.DetachedFromParent(parent);
     }
 
     pub(crate) fn EnsureAttached(&self) -> Result<(), DocumentStyleError> {
@@ -409,22 +370,6 @@ impl DocumentStyleEngine {
         }
         self.layout_container_nodes = seen;
         Ok(changed)
-    }
-
-    /// The document registration owner supplies actual syntax-computed reads.
-    #[allow(dead_code)]
-    pub(crate) fn SetRegisteredContainerProperties(
-        &mut self,
-        owner: &mut DOM,
-        resolver: Option<Rc<dyn RegisteredContainerPropertyResolver>>,
-    ) -> Result<(), DocumentStyleError> {
-        self.EnsureAttached()?;
-        if owner.GetDocument().RootHandle() != self.document {
-            return Err(DocumentStyleError::WrongDocument);
-        }
-        self.registered_container_properties = resolver;
-        owner.GetDocumentMut().InvalidateAllStyles();
-        Ok(())
     }
 
     /// The real page/style-engine owner supplies page color-scheme and
@@ -582,71 +527,6 @@ impl DocumentStyleEngine {
     #[cfg(test)]
     pub(crate) fn TranslatedRuleShadowStats(&self) -> TranslatedRuleShadowStats {
         self.translated_rule_shadow_stats
-    }
-
-    /// cpp: custom_scrollbar.cc:136-165; layout_object.cc:4732-4756;
-    /// element.cc:11335-11343; StyleRequest's scrollbar constructor.
-    ///
-    /// Resolves one native scrollbar part through the document's canonical
-    /// RuleSets and StyleResolver with the supplied live source-style owner.
-    /// This never reads or populates Element's generated-pseudo style cache.
-    /// The caller routes the returned owner to that same scrollbar part.
-    /// No production caller yet: LayoutScrollbar / CustomScrollbar style
-    /// resolution reaches it once custom scrollbars are connected.
-    #[allow(dead_code)]
-    pub(crate) fn ResolveScrollbarPartStyle(
-        &mut self,
-        owner: &mut DOM,
-        source_node: usize,
-        source_style: Persistent<ComputedStyle>,
-        part: crate::scrollbar_style::ScrollbarStylePart,
-        scrollbar: crate::scrollbar_style::ScrollbarStyleState,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
-        let Some(pseudo_id) = part.PseudoId() else {
-            return Ok(None);
-        };
-        let media = self.media_values.clone();
-        let user_agent = self.UserAgentStyleSheets();
-        let sheets = user_agent.ForDocument(owner.GetDocument());
-        self.ResolveUncachedScrollbarStyle(
-            owner.GetDocumentMut(),
-            &media,
-            sheets,
-            source_node,
-            source_style,
-            pseudo_id,
-            part,
-            Some(scrollbar),
-            scrollbar.page_active,
-            None,
-        )
-    }
-
-    /// Source: PaintLayerScrollableArea::UpdateScrollCornerStyle. Corners have
-    /// no Scrollbar owner; only :window-inactive consumes the page activity.
-    #[allow(dead_code)]
-    pub(crate) fn ResolveScrollbarCornerStyle(
-        &mut self,
-        owner: &mut DOM,
-        source_node: usize,
-        source_style: Persistent<ComputedStyle>,
-        page_active: bool,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
-        let media = self.media_values.clone();
-        let user_agent = self.UserAgentStyleSheets();
-        let sheets = user_agent.ForDocument(owner.GetDocument());
-        self.ResolveUncachedScrollbarStyle(
-            owner.GetDocumentMut(),
-            &media,
-            sheets,
-            source_node,
-            source_style,
-            PseudoId::kPseudoIdScrollbarCorner,
-            crate::scrollbar_style::ScrollbarStylePart::kNoPart,
-            None,
-            page_active,
-            None,
-        )
     }
 
     /// Update with explicit media values and UA sheets (crate tests and the

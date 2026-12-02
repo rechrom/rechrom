@@ -9,7 +9,7 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
-use foundation::{AtomicString, String};
+use foundation::AtomicString;
 use std::collections::HashMap;
 
 // cpp: style_rule_font_feature_values.h:14-19
@@ -175,13 +175,6 @@ impl FontFeatureValuesStorage {
     }
 }
 
-// The quoting decision belongs to css_parsing_utils::FontFamilyNeedsQuoting;
-// making it mandatory prevents this rule object from inventing a second CSS
-// font-family grammar.
-pub trait FontFamilySerializer {
-    fn SerializeFontFamily(family: &AtomicString) -> String;
-}
-
 // cpp: style_rule_font_feature_values.h:94-146
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StyleRuleFontFeatureValues {
@@ -217,18 +210,6 @@ impl StyleRuleFontFeatureValues {
     // cpp: style_rule_font_feature_values.cc:164-166
     pub fn SetFamilies(&mut self, families: Vec<AtomicString>) {
         self.families_ = families;
-    }
-    // cpp: style_rule_font_feature_values.cc:168-177
-    pub fn FamilyAsString<S: FontFamilySerializer>(&self) -> String {
-        let mut units = Vec::new();
-        for (index, family) in self.families_.iter().enumerate() {
-            let serialized = S::SerializeFontFamily(family);
-            units.extend_from_slice(serialized.Span16().unwrap_or_default());
-            if index + 1 < self.families_.len() {
-                units.extend_from_slice(&[b',' as u16, b' ' as u16]);
-            }
-        }
-        String::from_utf16(&units)
     }
     pub fn Storage(&self) -> &FontFeatureValuesStorage {
         &self.feature_values_storage_

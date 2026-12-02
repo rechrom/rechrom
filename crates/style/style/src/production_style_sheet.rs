@@ -2323,7 +2323,6 @@ impl crate::parser::css_supports_parser::CSSSupportsBackend for Backend {
             ua_sheet_mode: parser.GetMode() == CSSParserMode::kUASheetMode,
             runtime_context: None,
             usage_context: None,
-            ident_integer_parser: None,
         };
         CSSSelectorParser::SupportsComplexSelectorStream(stream, &context, &options)
     }
@@ -2810,7 +2809,6 @@ fn NewFunctionDeclarationsRule(properties: Rc<CSSPropertyValueSet<Self::ValueBac
             runtime_context: runtime
                 .map(|value| value as &dyn crate::css_selector::CSSSelectorRuntime),
             usage_context: None,
-            ident_integer_parser: None,
         };
         CSSSelectorParser::ConsumeSelector(
             stream,

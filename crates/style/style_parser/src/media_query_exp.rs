@@ -463,19 +463,6 @@ impl<V, U> MediaQueryExp<V, U> {
     pub fn Invalid() -> Self {
         Self::default()
     }
-    // cpp: third_party/blink/renderer/core/css/media_query_exp.cc:462-466
-    #[allow(dead_code)]
-    fn FromFeatureValue(media_feature: &foundation::String, value: &MediaQueryExpValue<V>) -> Self {
-        let atom = if media_feature.IsNull() {
-            foundation::AtomicString::default()
-        } else {
-            foundation::AtomicString::from_utf16(media_feature.Span16().unwrap_or_default())
-        };
-        Self::CreateWithBounds(
-            &atom,
-            &MediaQueryExpBounds::FromRight(&MediaQueryExpComparison::FromValue(value)),
-        )
-    }
     // cpp: third_party/blink/renderer/core/css/media_query_exp.cc:468-477,631-638
     pub fn CreateWithBounds(
         media_feature: &foundation::AtomicString,

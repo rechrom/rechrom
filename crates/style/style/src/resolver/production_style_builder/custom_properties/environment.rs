@@ -1,8 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Required owners for StyleCascade's environment-variable lookup and state.
 #![allow(non_snake_case)]
-// StyleEnvironmentVariables' EnvironmentVariableSource implementation lives
-// with its owner in `crate::style_environment_variables`.
 pub use style_resolve::custom_properties::{
     EnvironmentResolutionState, EnvironmentResolver, EnvironmentVariableResolver,
     EnvironmentVariableSource,

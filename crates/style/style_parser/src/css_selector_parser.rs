@@ -463,23 +463,7 @@ enum CSSCustomIdentValue {
 enum CSSIdentComponent {
     CustomIdent(CSSCustomIdentValue),
     String(AtomicString),
-    Integer(SelectorIdentIntegerValue),
-}
-#[derive(Clone)]
-pub enum SelectorIdentIntegerValue {
-    Literal(f64),
-    Expression(Rc<dyn CSSSelectorIdentIntegerExpression>),
-}
-pub trait CSSSelectorIdentIntegerExpression {
-    fn HasRandomFunctions(&self) -> bool;
-}
-/// Only mathematical integer functions require the value-parser collaborator.
-/// It receives translated tokens including the complete function component.
-pub trait CSSSelectorIdentIntegerParser {
-    fn ParseInteger(
-        &self,
-        tokens: &[super::css_parser_token::CSSParserToken],
-    ) -> Option<SelectorIdentIntegerValue>;
+    Integer(f64),
 }
 impl CSSCustomIdentValue {
     fn Value(&self) -> AtomicString {
@@ -583,7 +567,6 @@ pub struct SelectorParserOptions<'a> {
     pub ua_sheet_mode: bool,
     pub runtime_context: Option<&'a dyn CSSSelectorRuntime>,
     pub usage_context: Option<&'a dyn CSSSelectorUsageContext>,
-    pub ident_integer_parser: Option<&'a dyn CSSSelectorIdentIntegerParser>,
 }
 // cpp: css_selector_parser.h:109-120. Flags propagate even through discarded
 // forgiving arguments; :has() starts a separate accumulator for its argument.
@@ -1217,29 +1200,16 @@ impl<'c> Parser<'c> {
                     continue;
                 }
                 let token = guard.Peek().clone();
-                let integer = if token.GetType() == kNumberToken
-                    && token.GetNumericValueType() == NumericValueType::kIntegerValueType
-                {
-                    guard.ConsumeIncludingWhitespace();
-                    Some(SelectorIdentIntegerValue::Literal(token.NumericValue()))
-                } else if token.GetType() == kFunctionToken {
-                    if let Some(parser) = self.options.ident_integer_parser {
-                        let mut tokens = Vec::new();
-                        Self::take_component_tokens(&mut guard, &mut tokens);
-                        let value = parser.ParseInteger(&tokens);
-                        guard.ConsumeWhitespace();
-                        value
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                }?;
-                if matches!(&integer, SelectorIdentIntegerValue::Expression(expression) if expression.HasRandomFunctions())
+                // Only integer literals: no math-function integer parser is
+                // wired into the selector parser, so a function token fails
+                // the ident() as it did with the absent collaborator.
+                if token.GetType() != kNumberToken
+                    || token.GetNumericValueType() != NumericValueType::kIntegerValueType
                 {
                     return None;
                 }
-                values.push(CSSIdentComponent::Integer(integer));
+                guard.ConsumeIncludingWhitespace();
+                values.push(CSSIdentComponent::Integer(token.NumericValue()));
             }
             if values.is_empty() || !guard.Release() {
                 return None;
@@ -1264,22 +1234,6 @@ impl<'c> Parser<'c> {
         Some(CSSCustomIdentValue::Literal(
             s.ConsumeIncludingWhitespace().Value().ToAtomicString(),
         ))
-    }
-    fn take_component_tokens<T: TokenStreamTokenizer>(
-        s: &mut CSSParserTokenStream<'_, T>,
-        tokens: &mut Vec<super::css_parser_token::CSSParserToken>,
-    ) {
-        let token = s.Peek().clone();
-        if token.GetBlockType() == BlockType::kBlockStart {
-            tokens.push(token);
-            let mut guard = BlockGuard::new(s);
-            while !guard.AtEnd() {
-                Self::take_component_tokens(&mut guard, tokens);
-            }
-            tokens.push(guard.Peek().clone());
-        } else {
-            tokens.push(s.Consume().clone());
-        }
     }
     fn custom_ident<T: TokenStreamTokenizer>(
         &self,
@@ -3964,7 +3918,7 @@ mod tests {
         );
         assert!(matches!(&components[1], CSSIdentComponent::String(atom) if atom.Utf8() == "bar"));
         assert!(
-            matches!(&components[2], CSSIdentComponent::Integer(SelectorIdentIntegerValue::Literal(number)) if *number == -2.0)
+            matches!(&components[2], CSSIdentComponent::Integer(number) if *number == -2.0)
         );
         assert!(
             matches!(&components[3], CSSIdentComponent::CustomIdent(CSSCustomIdentValue::IdentFunction(values)) if values.len() == 1)

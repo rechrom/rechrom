@@ -5,8 +5,7 @@
 //! Commit owns update application order and receives its lifecycle phase as an
 //! injected guard. It does not parse, index rules, walk/match selectors,
 //! resolve the cascade, or reach backward into the Style orchestrator.
-
-pub mod post_style_update_scope;
-pub mod resolved_style_commit;
-
-pub use resolved_style_commit::{CommitResolvedStyles, ResolvedStyleCommitBackend};
+//!
+//! The generic PostStyleUpdateScope<B> and CommitResolvedStyles<B> had no
+//! backend implementation and were removed; the production commit currently
+//! lives in `style::document_style_engine::commit`.

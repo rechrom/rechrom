@@ -31,39 +31,17 @@
 
 #![allow(non_snake_case)]
 
-use super::cascade_filter::CascadeFilter;
 use super::match_result::{
     MatchResult, MatchedProperties, MatchedPropertiesData, MatchedPropertySet,
     MixinParameterBindings,
 };
-use super::style_resolver_state::{
-    ComputedStyleHandle, StyleResolverState, StyleResolverStateBackend,
-};
-use foundation::{EUserModify, HashInts};
+use super::style_resolver_state::ComputedStyleHandle;
+use foundation::HashInts;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_constants::PseudoId;
 use layout_style::style::computed_style_initial_values::ComputedStyleInitialValues;
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
-
-// These operations are owned by DOM and StyleAdjuster, whose types are
-// supplied by the existing state backend. No cache decisions are forwarded.
-pub trait MatchedPropertiesCacheBackend: StyleResolverStateBackend {
-    type ElementTypeForCache: Clone + Eq;
-    fn StyleUserModify(&self, style: &ComputedStyle) -> EUserModify;
-    fn BuilderUserModify(&self, builder: &ComputedStyleBuilder) -> EUserModify;
-    fn CacheEntryIsStyleAdjusted(&self, element_type: &Self::ElementTypeForCache) -> bool;
-    fn StyleAdjusterIsCacheCompatible(
-        &self,
-        parent_a: &ComputedStyle,
-        layout_parent_a: &ComputedStyle,
-        parent_b: &ComputedStyle,
-        layout_parent_b: &ComputedStyle,
-    ) -> bool;
-    fn ElementIsAtShadowBoundary(&self, element: &Self::Element) -> bool;
-    fn ElementCascadeFilter(&self, element: &Self::Element) -> CascadeFilter;
-}
-
 // cpp: matched_properties_cache.h:52-57
 pub struct CachedMatchedPropertiesKey {
     properties: Weak<dyn MatchedPropertySet>,
@@ -94,14 +72,6 @@ pub struct Entry<E, D = ()> {
     /// Typed computed-style data retained outside the computed style style owner.
     /// Eviction and weak-key cleanup release it with the source cache entry.
     pub additional_data: D,
-}
-impl<E, D> Entry<E, D> {
-    pub fn HasRunStyleAdjuster<B: MatchedPropertiesCacheBackend<ElementTypeForCache = E>>(
-        &self,
-        backend: &B,
-    ) -> bool {
-        backend.CacheEntryIsStyleAdjusted(&self.element_type)
-    }
 }
 // cpp: matched_properties_cache.h:45-57,98-117
 pub struct CachedMatchedProperties<E, D = ()> {
@@ -290,103 +260,7 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             clock_: 0,
         }
     }
-    // cpp: matched_properties_cache.cc:98-234
-    pub fn Find<B: MatchedPropertiesCacheBackend<ElementTypeForCache = E>>(
-        &mut self,
-        key: &Key<'_>,
-        element_type: &E,
-        style_type: PseudoId,
-        state: &StyleResolverState<'_, B>,
-        backend: &B,
-    ) -> Option<&Entry<E, D>> {
-        let item = self.cache_.get(&key.hash_)?;
-        if !item.CorrespondsTo(key.result_.GetMatchedProperties()) {
-            self.cache_entries_ = self.cache_entries_.wrapping_sub(item.entries.len() as u32);
-            self.cache_.remove(&key.hash_);
-            return None;
-        }
-        let parent = state.ParentStyle().expect("MPC requires parent style");
-        let parent_style = style(&parent);
-        let item = self
-            .cache_
-            .get_mut(&key.hash_)
-            .expect("bucket remains present");
-        let mut hit = None;
-        for index in (0..item.entries.len()).rev() {
-            let entry = &item.entries[index];
-            let adjusted = entry.HasRunStyleAdjuster(backend);
-            if adjusted && *element_type != entry.element_type {
-                continue;
-            }
-            if state.IsForHighlight() != entry.originating_element_computed_style.is_some() {
-                continue;
-            }
-            let cached_parent = style(&entry.parent_computed_style);
-            if state.IsForHighlight() {
-                let originating = state
-                    .OriginatingElementStyle()
-                    .expect("highlight has originating style");
-                let originating = style(&originating);
-                let cached_originating = style(
-                    entry
-                        .originating_element_computed_style
-                        .as_ref()
-                        .expect("highlight cache entry has originating style"),
-                );
-                if !parent_style.NonHighlightOriginatingElementDataEqual(cached_parent)
-                    || !originating.HighlightOriginatingElementDataEqual(cached_originating)
-                    || originating.DarkColorScheme() != cached_originating.DarkColorScheme()
-                    || originating.InsideLink() != cached_originating.InsideLink()
-                {
-                    continue;
-                }
-            } else {
-                if !parent_style.InheritedEqualIncludingInheritedVariables(cached_parent) {
-                    continue;
-                }
-                if adjusted {
-                    if style_type != style(&entry.computed_style).StyleType() {
-                        continue;
-                    }
-                    let layout_parent = state
-                        .LayoutParentStyle()
-                        .expect("adjusted MPC requires layout parent style");
-                    if !backend.StyleAdjusterIsCacheCompatible(
-                        parent_style,
-                        style(&layout_parent),
-                        cached_parent,
-                        style(&entry.layout_parent_style),
-                    ) {
-                        continue;
-                    }
-                }
-                if style(&entry.computed_style).HasExplicitInheritance()
-                    && parent.Get() != entry.parent_computed_style.Get()
-                    && !parent_style.NonInheritedEqual(cached_parent)
-                {
-                    continue;
-                }
-            }
-            if backend.ElementIsAtShadowBoundary(&state.GetElement())
-                && backend.StyleUserModify(cached_parent)
-                    != ComputedStyleInitialValues::InitialUserModify()
-            {
-                continue;
-            }
-            if cached_parent.IsEnsuredInDisplayNone() && !parent_style.IsEnsuredInDisplayNone() {
-                continue;
-            }
-            hit = Some(index);
-            break;
-        }
-        let index = hit?;
-        item.entries[index].last_used = self.clock_;
-        self.clock_ = self.clock_.wrapping_add(1);
-        item.RefreshKey(key.result_.GetMatchedProperties());
-        Some(&item.entries[index])
-    }
-
-    /// The same source lookup as [`Self::Find`], with the already-retained
+    /// cpp: matched_properties_cache.cc:98-234 (Find), with the already-retained
     /// StyleResolverState inputs passed explicitly.  This keeps the production
     /// StyleEngine boundary typed without introducing a second cache model.
     pub fn FindForNonHighlightWithStyles(
@@ -621,31 +495,6 @@ impl<E: Eq, D: Clone + Default> MatchedPropertiesCache<E, D> {
             return false;
         }
         if builder.HasElementDependentRandomFunctions() {
-            return false;
-        }
-        true
-    }
-    // cpp: matched_properties_cache.cc:369-409
-    pub fn IsCacheable<B: MatchedPropertiesCacheBackend<ElementTypeForCache = E>>(
-        state: &StyleResolverState<'_, B>,
-        backend: &B,
-    ) -> bool {
-        let parent = state
-            .ParentStyle()
-            .expect("MPC eligibility requires parent style");
-        let builder = state.StyleBuilder();
-        if !Self::IsStyleCacheable(&builder) {
-            return false;
-        }
-        if state.HasTreeScopedReference() {
-            return false;
-        }
-        if backend.ElementIsAtShadowBoundary(&state.GetElement())
-            && backend.BuilderUserModify(&builder) != backend.StyleUserModify(style(&parent))
-        {
-            return false;
-        }
-        if !backend.ElementCascadeFilter(&state.GetElement()).IsEmpty() {
             return false;
         }
         true

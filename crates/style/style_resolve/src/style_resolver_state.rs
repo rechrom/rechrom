@@ -25,7 +25,6 @@
 
 #![allow(non_snake_case, non_camel_case_types)]
 
-use super::font_builder::{FontBuilder, FontBuilderBackend};
 use super::style_resolver::{StyleResolver, StyleResolverBackend};
 use foundation::{
     gfx, AtomicString, CSSPropertyID, CSSValueID, EDisplay, EInsideLink, ETextOrientation,
@@ -66,9 +65,9 @@ pub enum ValueResolutionMode {
     Mutable,
 }
 
-/// FontBuilder's actual API consumed by this source pair. The existing
-/// font_builder module currently exposes only PropertySetFlag; its eventual
-/// FontBuilder implements this interface, rather than a second font model.
+/// FontBuilder's actual API consumed by this source pair; the production
+/// font builder (style::resolver::production_style_cascade) implements this
+/// interface, rather than a second font model.
 pub trait StyleResolverStateFontBuilder {
     fn CreateFont(&mut self, builder: &mut ComputedStyleBuilder, parent: Option<&ComputedStyle>);
     fn DidChangeEffectiveZoom(&mut self);
@@ -1131,25 +1130,5 @@ impl<B: StyleResolverStateBackend> Drop for StyleResolverState<'_, B> {
     fn drop(&mut self) {
         self.backend_
             .ClearAnimationUpdate(self.animation_update_.get_mut());
-    }
-}
-
-// The same FontBuilder instance is used by StyleResolverState; these forward
-// only its consumed methods, with no second flags or font description.
-impl<B: FontBuilderBackend> StyleResolverStateFontBuilder for FontBuilder<B> {
-    fn CreateFont(&mut self, builder: &mut ComputedStyleBuilder, parent: Option<&ComputedStyle>) {
-        FontBuilder::CreateFont(self, builder, parent);
-    }
-    fn DidChangeEffectiveZoom(&mut self) {
-        FontBuilder::DidChangeEffectiveZoom(self);
-    }
-    fn DidChangeWritingMode(&mut self) {
-        FontBuilder::DidChangeWritingMode(self);
-    }
-    fn DidChangeTextSizeAdjust(&mut self) {
-        FontBuilder::DidChangeTextSizeAdjust(self);
-    }
-    fn DidChangeTextOrientation(&mut self) {
-        FontBuilder::DidChangeTextOrientation(self);
     }
 }

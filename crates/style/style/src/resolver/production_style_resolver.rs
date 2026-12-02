@@ -312,28 +312,17 @@ fn ApplyProductionThemeAppearance(
     Ok(())
 }
 
-/// Typed document/platform boundary consumed by Chromium's forced-colors
-/// adjustment. Platform packages can retain their actual provider privately
-/// and expose only the resolved computed style color for one system keyword.
-pub(crate) trait ProductionSystemColorResolver {
-    fn ResolveSystemColor(
-        &self,
-        keyword: CSSValueID,
-        scheme: ColorScheme,
-        can_expose_accent_color: bool,
-    ) -> foundation::Color;
-}
-
+/// Document/platform system-color state consumed by Chromium's forced-colors
+/// adjustment. No platform LayoutTheme color owner is wired yet (the former
+/// resolver trait had no implementation), so resolution uses the defaults
+/// below.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct ProductionSystemColorContext<'a> {
-    pub resolver: Option<&'a dyn ProductionSystemColorResolver>,
-    pub can_expose_accent_color: bool,
-}
+pub(crate) struct ProductionSystemColorContext;
 
 // cpp: layout_theme.cc:626-743 DefaultSystemColor. These entries are the
 // platform-independent portion needed by the forced-colors UA sheet and the
 // three internal forced-color initial values. Platform-dependent selection,
-// accent and search colors require the typed resolver above.
+// accent and search colors need a platform LayoutTheme owner.
 fn DefaultForcedSystemColor(keyword: CSSValueID, scheme: ColorScheme) -> Option<foundation::Color> {
     use CSSValueID::*;
     let dark = scheme == ColorScheme::kDark;
@@ -407,25 +396,20 @@ fn DefaultForcedSystemColor(keyword: CSSValueID, scheme: ColorScheme) -> Option<
 pub(crate) fn ResolveProductionSystemColor(
     color: &StyleColor,
     scheme: ColorScheme,
-    system_colors: ProductionSystemColorContext<'_>,
+    _system_colors: ProductionSystemColorContext,
 ) -> Option<StyleColor> {
     // The initial internal forced colors may already contain a resolved
     // numeric value while retaining their system keyword. Chromium's member
     // implementation deliberately reads `color_keyword_` directly here.
     let keyword = color.GetSystemColorKeywordForResolution();
-    let resolved = system_colors
-        .resolver
-        .map(|resolver| {
-            resolver.ResolveSystemColor(keyword, scheme, system_colors.can_expose_accent_color)
-        })
-        .or_else(|| DefaultForcedSystemColor(keyword, scheme))?;
+    let resolved = DefaultForcedSystemColor(keyword, scheme)?;
     Some(StyleColor::from_color_and_keyword(resolved, keyword))
 }
 
 fn ResolveForcedSystemColor(
     color: &StyleColor,
     scheme: ColorScheme,
-    system_colors: ProductionSystemColorContext<'_>,
+    system_colors: ProductionSystemColorContext,
 ) -> Option<StyleColor> {
     ResolveProductionSystemColor(color, scheme, system_colors)
 }
@@ -437,7 +421,7 @@ fn ResolveForcedSystemColor(
 fn AdjustProductionStyleForForcedColors(
     builder: &mut ComputedStyleBuilder,
     media: &MediaValuesCachedData,
-    system_colors: ProductionSystemColorContext<'_>,
+    system_colors: ProductionSystemColorContext,
 ) -> Result<(), ()> {
     if !builder.InForcedColorsMode() || builder.ForcedColorAdjust() != EForcedColorAdjust::kAuto {
         return Ok(());
@@ -1260,7 +1244,7 @@ pub(crate) struct ProductionBaseStyleCollaborators<'a> {
     pub color_scheme_settings: ColorSchemeSettings,
     /// Borrowed computed style system-color owner used only while resolving this
     /// style. `None` selects Chromium's canonical LayoutTheme failure.
-    pub system_colors: ProductionSystemColorContext<'a>,
+    pub system_colors: ProductionSystemColorContext,
     /// Document::TextLinkColors custom text color. StyleResolver publishes
     /// the body's resolved current color here; UA quirks colors consume it.
     pub text_link_text_color: Option<foundation::Color>,

@@ -15,29 +15,12 @@
 // cc omitted: 5,7-10,12,97-121,123-151,200.
 // Omissions: preprocessor/namespace/forward/access/class scaffolding,
 // redundant default/copy operators and debug-only ToString.
+// The generic node-traversal predicates over StyleRecalcChangeDOMBackend
+// (ForChildren, Traverse*, ShouldRecalcStyleFor, ShouldUpdatePseudoElement)
+// had no implementation and were removed; the production recalc
+// (style::document_style_engine::recalc) uses the style-only predicates.
 
 use layout_style::style::computed_style::ComputedStyle;
-
-/// Only foreign DOM ownership and subtype views cross this boundary. Query
-/// dependency flags are read directly from the canonical ComputedStyle.
-pub trait StyleRecalcChangeDOMBackend {
-    type Node;
-    type Element;
-    type PseudoElement;
-    fn NodeElement(node: &Self::Node) -> Option<&Self::Element>;
-    fn ElementNode(element: &Self::Element) -> &Self::Node;
-    fn PseudoElementNode(element: &Self::PseudoElement) -> &Self::Node;
-    fn ElementComputedStyle(element: &Self::Element) -> Option<&ComputedStyle>;
-    fn PseudoElementComputedStyle(element: &Self::PseudoElement) -> &ComputedStyle;
-    fn NodeNeedsStyleRecalc(node: &Self::Node) -> bool;
-    fn NodeChildNeedsStyleRecalc(node: &Self::Node) -> bool;
-    fn NodeGetForceReattachLayoutTree(node: &Self::Node) -> bool;
-    fn NodeNeedsLayoutSubtreeUpdate(node: &Self::Node) -> bool;
-    // ComputedStyle's existing DOM ABI uses its foreign Element type. The DOM
-    // owner adapts its element to that ABI without substituting a style model.
-    fn CanMatchSizeContainerQueries(style: &ComputedStyle, element: &Self::Element) -> bool;
-}
-
 // cpp: style_recalc_change.h:25-81
 const SIZE: u16 = 1 << 0;
 const DESCENDANT_SIZE: u16 = 1 << 1;
@@ -85,16 +68,6 @@ impl StyleRecalcChange {
     // cpp: style_recalc_change.h:104-127
     pub fn IsEmpty(&self) -> bool {
         self.propagate_ == Propagate::kNo && self.flags_ == 0
-    }
-    pub fn ForChildren<B: StyleRecalcChangeDOMBackend>(&self, element: &B::Element) -> Self {
-        Self {
-            propagate_: if self.RecalcDescendants() {
-                Propagate::kRecalcDescendants
-            } else {
-                Propagate::kNo
-            },
-            flags_: self.FlagsForChildren::<B>(element),
-        }
     }
     pub fn ForPseudoElement(&self) -> Self {
         if self.propagate_ == Propagate::kUpdatePseudoElements {
@@ -214,56 +187,6 @@ impl StyleRecalcChange {
     fn RecalcAnchoredContainerQueryDependent(&self) -> bool {
         self.flags_ & ANCHORED_FLAGS != 0
     }
-    fn HasContainerQueryDependentRecalc(&self) -> bool {
-        self.flags_ & CONTAINER_FLAGS != 0
-    }
-    fn RecalcDescendantContentVisibility(&self) -> bool {
-        self.flags_ & CONTENT_VISIBILITY != 0
-    }
-
-    // cpp: style_recalc_change.cc:14-17
-    pub fn TraverseChildren<B: StyleRecalcChangeDOMBackend>(&self, element: &B::Element) -> bool {
-        self.RecalcChildren()
-            || self.HasContainerQueryDependentRecalc()
-            || B::NodeChildNeedsStyleRecalc(B::ElementNode(element))
-            || self.RecalcDescendantContentVisibility()
-    }
-    // cpp: style_recalc_change.cc:19-22
-    pub fn TraversePseudoElements<B: StyleRecalcChangeDOMBackend>(
-        &self,
-        element: &B::Element,
-    ) -> bool {
-        self.UpdatePseudoElements()
-            || self.HasContainerQueryDependentRecalc()
-            || B::NodeChildNeedsStyleRecalc(B::ElementNode(element))
-            || self.RecalcDescendantContentVisibility()
-    }
-    // cpp: style_recalc_change.cc:24-29
-    pub fn TraverseChild<B: StyleRecalcChangeDOMBackend>(&self, node: &B::Node) -> bool {
-        self.ShouldRecalcStyleFor::<B>(node)
-            || self.MarkReattachLayoutTree()
-            || B::NodeChildNeedsStyleRecalc(node)
-            || B::NodeGetForceReattachLayoutTree(node)
-            || self.HasContainerQueryDependentRecalc()
-            || B::NodeNeedsLayoutSubtreeUpdate(node)
-            || self.RecalcDescendantContentVisibility()
-    }
-    // cpp: style_recalc_change.cc:31-54
-    pub fn RecalcContainerQueryDependent<B: StyleRecalcChangeDOMBackend>(
-        &self,
-        node: &B::Node,
-    ) -> bool {
-        if !self.HasContainerQueryDependentRecalc() {
-            return false;
-        }
-        let Some(element) = B::NodeElement(node) else {
-            return false;
-        };
-        let Some(style) = B::ElementComputedStyle(element) else {
-            return true;
-        };
-        self.RecalcContainerQueryDependentStyle(style)
-    }
     /// Same source predicate for retained owners whose canonical style is
     /// already available, without reconstructing a foreign DOM Element.
     pub fn RecalcContainerQueryDependentStyle(&self, style: &ComputedStyle) -> bool {
@@ -275,68 +198,6 @@ impl StyleRecalcChange {
                 && style.DependsOnScrollStateContainerQueries())
             || (self.RecalcAnchoredContainerQueryDependent()
                 && style.DependsOnAnchoredContainerQueries())
-    }
-    // cpp: style_recalc_change.cc:56-67
-    pub fn ShouldRecalcStyleFor<B: StyleRecalcChangeDOMBackend>(&self, node: &B::Node) -> bool {
-        if self.IsSuppressed() {
-            return false;
-        }
-        if self.RecalcChildren() {
-            return true;
-        }
-        if B::NodeNeedsStyleRecalc(node) {
-            return true;
-        }
-        self.RecalcContainerQueryDependent::<B>(node)
-    }
-    // cpp: style_recalc_change.cc:69-95
-    pub fn ShouldUpdatePseudoElement<B: StyleRecalcChangeDOMBackend>(
-        &self,
-        pseudo: &B::PseudoElement,
-    ) -> bool {
-        if self.UpdatePseudoElements() {
-            return true;
-        }
-        let node = B::PseudoElementNode(pseudo);
-        if B::NodeNeedsStyleRecalc(node) {
-            return true;
-        }
-        if B::NodeChildNeedsStyleRecalc(node) {
-            return true;
-        }
-        if B::NodeNeedsLayoutSubtreeUpdate(node) {
-            return true;
-        }
-        if !self.HasContainerQueryDependentRecalc() {
-            return false;
-        }
-        let style = B::PseudoElementComputedStyle(pseudo);
-        (self.RecalcSizeContainerQueryDependent() && style.DependsOnSizeContainerQueries())
-            || (self.RecalcStyleContainerQueryDependent() && style.DependsOnStyleContainerQueries())
-            || (self.RecalcScrollStateContainerQueryDependent()
-                && style.DependsOnScrollStateContainerQueries())
-            || (self.RecalcAnchoredContainerQueryDependent()
-                && style.DependsOnAnchoredContainerQueries())
-    }
-    // cpp: style_recalc_change.cc:153-186
-    fn FlagsForChildren<B: StyleRecalcChangeDOMBackend>(&self, element: &B::Element) -> u16 {
-        if self.flags_ == 0 {
-            return 0;
-        }
-        let mut result = self.flags_ & !STYLE_CHILDREN;
-        if result & (SIZE_FLAGS | SUPPRESS) == SIZE {
-            if let Some(style) = B::ElementComputedStyle(element) {
-                if B::CanMatchSizeContainerQueries(style, element) {
-                    result &= !SIZE;
-                }
-            }
-        }
-        if result & SUPPRESS != 0 {
-            result &= !SUPPRESS;
-        } else {
-            result &= !MARK_REATTACH;
-        }
-        result
     }
     // cpp: style_recalc_change.cc:188-198
     pub fn IndependentInherit(&self, old_style: &ComputedStyle) -> bool {

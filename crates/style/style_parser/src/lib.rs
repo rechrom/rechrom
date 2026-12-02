@@ -47,7 +47,6 @@ pub mod container_query_parser;
 pub mod css_parser_token;
 pub mod css_parser_token_stream;
 pub mod css_property_parser;
-pub mod css_property_value_set_parser;
 pub mod css_selector_parser;
 pub mod css_supports_parser;
 pub mod css_syntax_definition;

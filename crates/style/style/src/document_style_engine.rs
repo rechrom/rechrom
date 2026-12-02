@@ -219,7 +219,6 @@ impl<'a> UserAgentStyleSheetInput<'a> {
 // Structural errors keep all previously rooted document styles.
 pub struct DocumentStyleEngine {
     detached: bool,
-    detach_scope: Rc<crate::style_detach_scope::StyleDetachState>,
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
     document: dom::Node,
     text_track_owners: HashMap<usize, Rc<dyn crate::vtt_style::TextTrackStyleOwner>>,
@@ -343,8 +342,6 @@ pub struct DocumentStyleEngine {
     >,
     container_states: HashMap<usize, ContainerState>,
     snapped_query_dependencies: std::cell::RefCell<HashSet<usize>>,
-    snapped_query_bound_dependencies: HashSet<usize>,
-    snapped_query_snapshots: HashMap<foundation::CompositorElementId, SnappedQueryScrollSnapshot>,
     layout_container_nodes: HashSet<usize>,
     invalidated_container_nodes: HashSet<usize>,
     property_registry: crate::property_registry::PropertyRegistry,
@@ -385,13 +382,11 @@ mod serialization_style_query_impl;
 mod commit;
 mod cssom_source;
 mod doors;
-mod html_source_media_query;
 mod invalidation;
 mod queries;
 mod recalc;
 mod resolve;
 mod sheets;
-mod snapped_query;
 
 use commit::*;
 use invalidation::*;
@@ -400,4 +395,3 @@ pub use queries::StyleQuery;
 use recalc::*;
 use resolve::*;
 use sheets::*;
-use snapped_query::*;
