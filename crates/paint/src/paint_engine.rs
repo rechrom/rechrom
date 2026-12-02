@@ -1428,7 +1428,11 @@ impl PaintEngine {
                     return LifecycleInvalidation::NONE;
                 }
                 self.animation_targeted_nodes = node_ids;
-                LifecycleInvalidation::PAINT
+                // AddPending{Transform,Opacity}Update only schedules a frame
+                // (local_frame_view.cc:5461-5487); the pending set is executed
+                // in place by PrePaint (pre_paint_tree_walk.cc:109), so the
+                // direct-update path stays admissible: no repaint.
+                LifecycleInvalidation::VISUAL_UPDATE
             }
             PaintMutation::CancelDeferredPropertyUpdates => {
                 self.animation_targeted_nodes.clear();
@@ -1442,8 +1446,15 @@ impl PaintEngine {
                 }
             }
             PaintMutation::SetCcLayer { node_id, layer } => {
-                self.SetForeignLayer(node_id, layer);
-                LifecycleInvalidation::PAINT
+                // HTMLMediaElement::SetCcLayer (html_media_element.cc:4791-4797)
+                // only marks a compositing update when the layer changes; a new
+                // frame on the same layer reaches the compositor through its
+                // surface, not through paint.
+                if self.SetForeignLayer(node_id, layer) {
+                    LifecycleInvalidation::VISUAL_UPDATE
+                } else {
+                    LifecycleInvalidation::NONE
+                }
             }
             PaintMutation::BlockingWheelEventHandlersChanged(targets) => {
                 if self.pre_paint.SetBlockingWheelEventHandlerTargets(targets) {
@@ -1492,12 +1503,14 @@ impl PaintEngine {
     /// Publish the resident compositor layer used by VideoPainter's normal
     /// foreground path. Passing `None` detaches the node without affecting
     /// unrelated paint resources or the package graph.
-    fn SetForeignLayer(&mut self, node_id: u64, layer: Option<Arc<dyn ForeignLayer>>) {
+    /// Returns whether the node's layer identity changed.
+    fn SetForeignLayer(&mut self, node_id: u64, layer: Option<Arc<dyn ForeignLayer>>) -> bool {
         self.foreign_layers_changed = true;
         if let Some(layer) = layer {
-            self.foreign_layers.insert(node_id, layer);
+            let previous = self.foreign_layers.insert(node_id, layer.clone());
+            !previous.is_some_and(|previous| Arc::ptr_eq(&previous, &layer))
         } else {
-            self.foreign_layers.remove(&node_id);
+            self.foreign_layers.remove(&node_id).is_some()
         }
     }
 
