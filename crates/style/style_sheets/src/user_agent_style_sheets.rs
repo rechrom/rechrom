@@ -45,7 +45,7 @@ impl MediaControlsResourceLoader {
 }
 
 // cpp: browser/user_agent_styles.h:14-25
-pub(crate) struct UserAgentStyleSheets {
+pub struct UserAgentStyleSheets {
     sheets_: Rc<Vec<Rc<CSSStyleSheet>>>,
     media_sheets_: OnceCell<Rc<Vec<Rc<CSSStyleSheet>>>>,
 }
@@ -87,7 +87,7 @@ impl UserAgentStyleSheets {
     }
 
     // cpp: browser/user_agent_styles.cc:46-47
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         // CSSDefaultStyleSheets::EnsureDefaultStyleSheetsForElement selects
         // this modules resource for every video/audio, independently of the
         // controls attribute or a MediaControls widget. The same sheet owns
@@ -102,7 +102,7 @@ impl UserAgentStyleSheets {
     }
 
     // cpp: browser/user_agent_styles.cc:49-52
-    pub(crate) fn ForDocument(&self, document: &dom::Document) -> &[Rc<CSSStyleSheet>] {
+    pub fn ForDocument(&self, document: &dom::Document) -> &[Rc<CSSStyleSheet>] {
         if !document.HasMediaElementsForStyle() {
             return self.sheets_.as_slice();
         }

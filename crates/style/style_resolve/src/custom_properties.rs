@@ -74,6 +74,42 @@ pub trait CustomPropertyRegistry {
     fn VisitRegistrations(&self, visitor: &mut dyn FnMut(&str, RegisteredCustomProperty<'_>));
 }
 
+// cpp: property_registry.h:16-114. The document's PropertyRegistry (sheet
+// layer, style_sheets) is the registration source custom-property resolution
+// reads.
+impl CustomPropertyRegistry for style_sheets::property_registry::PropertyRegistry {
+    fn Registration(&self, name: &str) -> Option<RegisteredCustomProperty<'_>> {
+        style_sheets::property_registry::PropertyRegistry::Registration(self, name).map(
+            |registration| RegisteredCustomProperty {
+                syntax: &registration.syntax,
+                inherits: registration.inherits,
+                initial: registration.initial.as_ref(),
+                initial_data: registration.initial_data.as_ref(),
+            },
+        )
+    }
+
+    fn MarkReferenced(&self, name: &str) {
+        style_sheets::property_registry::PropertyRegistry::MarkReferenced(self, name);
+    }
+
+    fn VisitRegistrations(&self, visitor: &mut dyn FnMut(&str, RegisteredCustomProperty<'_>)) {
+        for (name, registration) in
+            style_sheets::property_registry::PropertyRegistry::Registrations(self)
+        {
+            visitor(
+                name,
+                RegisteredCustomProperty {
+                    syntax: &registration.syntax,
+                    inherits: registration.inherits,
+                    initial: registration.initial.as_ref(),
+                    initial_data: registration.initial_data.as_ref(),
+                },
+            );
+        }
+    }
+}
+
 /// Converts registered values to computed representation using the current
 /// cascade's length owner.
 // cpp: style_builder_converter.cc:3548-3600,3686-3693.

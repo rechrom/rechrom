@@ -9,12 +9,18 @@ use crate::media_value_change::MediaValueChange;
 use std::collections::HashSet;
 use std::rc::Rc;
 
+// Kept (S2c): its production impl is the facade's SheetQueryMetadata, and
+// ActiveStyleSheet<S, R> is still instantiated with several S (the facade's
+// sheet metadata, `()` for RuleSet-only lists); made concrete with it.
 pub trait StyleSheetMediaQueries {
     fn HasMediaQueryResults(&self) -> bool;
     fn HasMediaQueries(&self) -> bool;
     fn HasDynamicViewportDependentMediaQueries(&self) -> bool;
 }
 
+// Kept (S2c): Blink RuleSetDiff is one class, but Rechrom has no production
+// Matches/CreateDiffRuleset yet; the facade passes an empty diff list (its
+// uninhabited NoRuleSetDiff), which takes the full old/new RuleSet branch.
 pub trait RuleSetDiff<R> {
     fn Matches(&self, old: &R, new: &R) -> bool;
     fn CreateDiffRuleset(&self) -> Option<Rc<R>>;

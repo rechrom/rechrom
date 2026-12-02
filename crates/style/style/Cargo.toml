@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 style_model = { path = "../style_model" }
 style_parser = { path = "../style_parser" }
-style_rules = { path = "../style_rules" }
+style_sheets = { path = "../style_sheets" }
 style_invalidation = { path = "../style_invalidation" }
 style_recalc = { path = "../style_recalc" }
 style_match = { path = "../style_match" }

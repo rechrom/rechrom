@@ -253,76 +253,76 @@ fn NumericBounds(
     ))
 }
 
-impl MediaQueryEvaluator<'_> {
-    // cpp: media_query_evaluator.cc:199-230 over a container condition.
-    // The evaluator must be built from the container's DocumentMediaValues
-    // (`resolver.values`), as Blink's ContainerQueryEvaluator builds its
-    // MediaQueryEvaluator from CSSContainerValues.
-    pub fn EvalContainerNode(
-        &self,
-        node: &ConditionalExpNode<Value, CSSUnparsedDeclarationValue>,
-        flags: Option<&mut MediaQueryResultFlags>,
-        resolver: &ContainerStyleResolver<'_>,
-    ) -> KleeneValue {
-        struct Handler<'e, 'a, 'r> {
-            evaluator: &'e MediaQueryEvaluator<'a>,
-            flags: Option<&'e mut MediaQueryResultFlags>,
-            resolver: &'e ContainerStyleResolver<'r>,
+// The container branches take the evaluator as their first argument: the
+// MediaQueryEvaluator class is the sheet layer's (style_sheets), and these
+// branches read the container's computed custom properties (resolver side).
+// cpp: media_query_evaluator.cc:199-230 over a container condition.
+// The evaluator must be built from the container's DocumentMediaValues
+// (`resolver.values`), as Blink's ContainerQueryEvaluator builds its
+// MediaQueryEvaluator from CSSContainerValues.
+pub fn EvalContainerNode(
+    evaluator: &MediaQueryEvaluator<'_>,
+    node: &ConditionalExpNode<Value, CSSUnparsedDeclarationValue>,
+    flags: Option<&mut MediaQueryResultFlags>,
+    resolver: &ContainerStyleResolver<'_>,
+) -> KleeneValue {
+    struct Handler<'e, 'a, 'r> {
+        evaluator: &'e MediaQueryEvaluator<'a>,
+        flags: Option<&'e mut MediaQueryResultFlags>,
+        resolver: &'e ContainerStyleResolver<'r>,
+    }
+    impl ConditionalExpNodeVisitor<Value, CSSUnparsedDeclarationValue> for Handler<'_, '_, '_> {
+        fn EvaluateMediaQueryFeatureExpNode(
+            &mut self,
+            feature: &MediaQueryExp<Value, CSSUnparsedDeclarationValue>,
+        ) -> KleeneValue {
+            EvalContainerFeature(self.evaluator, feature, self.flags.as_deref_mut(), self.resolver)
         }
-        impl ConditionalExpNodeVisitor<Value, CSSUnparsedDeclarationValue> for Handler<'_, '_, '_> {
-            fn EvaluateMediaQueryFeatureExpNode(
-                &mut self,
-                feature: &MediaQueryExp<Value, CSSUnparsedDeclarationValue>,
-            ) -> KleeneValue {
-                self.evaluator
-                    .EvalContainerFeature(feature, self.flags.as_deref_mut(), self.resolver)
-            }
+    }
+    node.Evaluate(&mut Handler {
+        evaluator,
+        flags,
+        resolver,
+    })
+}
+// cpp: media_query_evaluator.cc:1626-1715 (Eval(const MediaQueryExp&)):
+// style features, then anchored fallback, then the media feature map.
+fn EvalContainerFeature(
+    evaluator: &MediaQueryEvaluator<'_>,
+    feature: &MediaQueryExp<Value, CSSUnparsedDeclarationValue>,
+    flags: Option<&mut MediaQueryResultFlags>,
+    resolver: &ContainerStyleResolver<'_>,
+) -> KleeneValue {
+    let values = evaluator.GetMediaValues();
+    assert!(values.HasValues(), "container query requires MediaValues");
+    if feature.HasStyleRange()
+        || feature.HasMediaFeature() && IsVariableName(feature.MediaFeature())
+    {
+        return EvalStyleFeature(feature, flags, resolver);
+    }
+    if feature.HasMediaFeature() && feature.MediaFeature() == "fallback" {
+        if !values.HasAnchoredState() {
+            return KleeneValue::kUnknown;
         }
-        node.Evaluate(&mut Handler {
-            evaluator: self,
-            flags,
+        return Boolean(EvalFallbackFeature(
+            &feature.Bounds().right.value,
             resolver,
-        })
+        ));
     }
-    // cpp: media_query_evaluator.cc:1626-1715 (Eval(const MediaQueryExp&)):
-    // style features, then anchored fallback, then the media feature map.
-    fn EvalContainerFeature(
-        &self,
-        feature: &MediaQueryExp<Value, CSSUnparsedDeclarationValue>,
-        flags: Option<&mut MediaQueryResultFlags>,
-        resolver: &ContainerStyleResolver<'_>,
-    ) -> KleeneValue {
-        let values = self.GetMediaValues();
-        assert!(values.HasValues(), "container query requires MediaValues");
-        if feature.HasStyleRange()
-            || feature.HasMediaFeature() && IsVariableName(feature.MediaFeature())
-        {
-            return EvalStyleFeature(feature, flags, resolver);
-        }
-        if feature.HasMediaFeature() && feature.MediaFeature() == "fallback" {
-            if !values.HasAnchoredState() {
-                return KleeneValue::kUnknown;
-            }
-            return Boolean(EvalFallbackFeature(
-                &feature.Bounds().right.value,
-                resolver,
-            ));
-        }
-        if !feature.HasMediaFeature() {
-            resolver
-                .unsupported
-                .set(Some("container-query-non-media-feature"));
-            return KleeneValue::kUnknown;
-        }
-        let Some(bounds) = NumericBounds(feature.Bounds(), values) else {
-            resolver
-                .unsupported
-                .set(Some("container-query-value-conversion"));
-            return KleeneValue::kUnknown;
-        };
-        let numeric = MediaQueryExp::CreateWithBounds(feature.MediaFeature(), &bounds);
-        self.EvalFeature(&numeric, flags, None)
+    if !feature.HasMediaFeature() {
+        resolver
+            .unsupported
+            .set(Some("container-query-non-media-feature"));
+        return KleeneValue::kUnknown;
     }
+    let Some(bounds) = NumericBounds(feature.Bounds(), values) else {
+        resolver
+            .unsupported
+            .set(Some("container-query-value-conversion"));
+        return KleeneValue::kUnknown;
+    };
+    let numeric = MediaQueryExp::CreateWithBounds(feature.MediaFeature(), &bounds);
+    evaluator.EvalFeature(&numeric, flags, None)
 }
 
 #[cfg(test)]

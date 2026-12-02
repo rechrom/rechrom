@@ -10,6 +10,8 @@ use crate::cascade_layer::CascadeLayer;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
+// Kept (S2c): the production impl is RuleSet<B>, still generic over the
+// StyleRule<D> dependency parameter; made concrete with RuleSet in the next round.
 pub trait CascadeLayerRuleSet {
     fn CascadeLayers(&self) -> Option<&CascadeLayer>;
 }

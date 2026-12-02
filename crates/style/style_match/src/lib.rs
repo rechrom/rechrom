@@ -12,7 +12,7 @@ pub mod parser {
     pub use style_parser::*;
 }
 
-pub mod cascade_origin;
+pub use style_model::cascade_origin;
 pub mod check_pseudo_has;
 pub mod element_rule_collector;
 pub mod match_flags;
@@ -22,6 +22,6 @@ pub mod part_names;
 pub mod scrollbar_style;
 pub mod selector_checker;
 pub mod selector_document;
-pub mod selector_filter;
+pub use style_sheets::selector_filter;
 pub mod selector_query;
 pub mod style_scope_frame;

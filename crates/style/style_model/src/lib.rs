@@ -8,6 +8,7 @@
 //! invalidation traversal, cascade, DOM mutation, or lifecycle orchestration.
 
 pub mod at_rule_descriptors;
+pub mod cascade_origin;
 pub mod color_scheme_flags;
 pub mod color_space_gamut;
 pub mod container_state;
@@ -55,12 +56,6 @@ pub mod properties;
 pub mod property_bitsets;
 pub mod property_metadata;
 pub mod scripting;
-pub mod style_rule;
-pub mod style_rule_font_feature_values;
-pub mod style_rule_function_declarations;
-pub mod style_rule_keyframe;
-pub mod style_rule_namespace;
-pub mod style_rule_nested_declarations;
 pub mod valid_property_filter;
 pub mod vision_deficiency;
 pub mod web_preferences;

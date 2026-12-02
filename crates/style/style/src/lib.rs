@@ -3,7 +3,7 @@
 //! Style lifecycle facade and DOM/CSSOM adapters.
 //!
 //! Performance traces preserve the package boundaries used by the pipeline:
-//! `style_parser`, `style_rules`, `style_invalidation`, `style_walk`,
+//! `style_parser`, `style_rules` (the `style_sheets` crate), `style_invalidation`, `style_walk`,
 //! `style_match`, `style_resolve`, `style_diff`, and `style_commit`
 //! (`style_walk`, `style_diff` and `style_commit` are recorded around the
 //! `style_recalc` crate; the names outlive their former crates). The
@@ -15,10 +15,10 @@ pub use style_model::color_scheme_flags;
 pub use style_model::css_anchor_query_enums;
 pub use style_model::css_color_channel_keywords;
 pub use style_model::css_color_channel_map;
-pub use style_rules::active_style_sheets;
-pub use style_rules::cascade_layer;
-pub use style_rules::cascade_layer_map;
-pub use style_rules::cascade_layered;
+pub use style_sheets::active_style_sheets;
+pub use style_sheets::cascade_layer;
+pub use style_sheets::cascade_layer_map;
+pub use style_sheets::cascade_layered;
 pub use style_model::css_markup;
 pub mod css_numeric_literal_value;
 pub use style_model::css_origin_clean;
@@ -40,7 +40,7 @@ pub mod element_rule_collector;
 pub mod fixed_size_cache;
 pub mod font_feature_values_registry;
 pub use style_model::hash_tools;
-pub mod if_condition;
+pub use style_sheets::if_condition;
 pub use style_invalidation as invalidation;
 pub use style_model::kleene_value;
 pub mod media_queries;
@@ -56,28 +56,28 @@ mod production_interaction_features;
 mod production_line_features;
 pub(crate) mod production_rule_context;
 pub(crate) mod production_rule_matching;
-pub mod production_style_sheet;
-pub mod production_style_sheet_projection;
+pub use style_sheets::production_style_sheet;
+pub use style_sheets::production_style_sheet_projection;
 mod production_text_box_features;
 mod production_typography_features;
 pub mod properties;
 pub use style_model::property_bitsets;
 pub mod resolver;
-pub mod responsive_image;
+pub use style_sheets::responsive_image;
 pub mod rule_set;
 pub use style_match::scrollbar_style;
 pub use style_match::selector_checker;
 pub use style_match::selector_document;
 pub use style_match::selector_filter;
-pub use style_rules::seeker;
+pub use style_sheets::seeker;
 pub mod selector_query;
 pub use style_recalc::style_recalc_change;
 pub mod style_rule;
-pub use style_model::style_rule_font_feature_values;
+pub use style_sheets::style_rule_font_feature_values;
 pub mod style_rule_function_declarations;
-pub mod style_rule_import;
-pub mod style_rule_keyframe;
-pub use style_model::style_rule_namespace;
+pub use style_sheets::style_rule_import;
+pub use style_sheets::style_rule_keyframe;
+pub use style_sheets::style_rule_namespace;
 pub mod style_rule_nested_declarations;
 pub mod style_sheet_contents;
 pub use style_model::valid_property_filter;
@@ -112,7 +112,7 @@ pub mod mutation;
 pub mod queries;
 #[doc(hidden)]
 pub mod testing;
-mod user_agent_style_sheets;
+use style_sheets::user_agent_style_sheets;
 #[cfg(test)]
 mod document_style_engine_test;
 #[cfg(test)]
@@ -124,15 +124,15 @@ mod svg_presentation_pipeline_test;
 
 pub mod container_query;
 
-pub mod production_container_projection;
+pub use style_sheets::production_container_projection;
 
 pub mod css_syntax_definition;
 pub mod css_syntax_string_parser;
-pub mod property_registration;
+pub use style_sheets::property_registration;
 pub mod property_registry;
-pub mod style_scope;
+pub use style_sheets::style_scope;
 
-pub mod production_rule_effect_projection;
+pub use style_sheets::production_rule_effect_projection;
 
 pub mod css_math_expression_node;
 pub mod css_math_function_value;
@@ -154,7 +154,7 @@ pub mod form_control_color;
 
 pub mod vtt_style;
 
-pub mod cssom_execution_context;
+pub use style_sheets::cssom_execution_context;
 pub use cssom_execution_context::{DocumentCSSOMContext, DocumentCSSOMSource};
 pub use style_parser::production_css_execution_context::{
     CSSReferrerPolicy, ProductionCSSDOMWrapperWorld,

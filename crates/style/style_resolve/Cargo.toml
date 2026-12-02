@@ -11,3 +11,4 @@ layout_style = { path = "../../layout/layout_style" }
 style_model = { path = "../style_model" }
 style_match = { path = "../style_match" }
 style_parser = { path = "../style_parser" }
+style_sheets = { path = "../style_sheets" }

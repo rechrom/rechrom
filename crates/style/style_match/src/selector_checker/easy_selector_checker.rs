@@ -13,69 +13,10 @@ use layout_style::style::computed_style_constants::PseudoId;
 
 pub struct EasySelectorChecker;
 impl EasySelectorChecker {
+    // IsEasy (selector_checker-inl.h) classifies RuleData when the RuleSet is
+    // built; its body lives with the RuleSet in style_sheets.
     pub fn IsEasy(selector: CSSSelectorComplex<'_>) -> bool {
-        use MatchType::*;
-        use PseudoType::*;
-        use RelationType::*;
-        let mut descendant = false;
-        let mut pseudo = false;
-        for current in selector.SimpleSelectors() {
-            if !current.IsLastInComplexSelector()
-                && !matches!(current.Relation(), kSubSelector | kDescendant | kChild)
-            {
-                return false;
-            }
-            if current.Relation() == kDescendant {
-                descendant = true;
-            } else if current.Relation() == kChild && descendant {
-                return false;
-            }
-            if current.IsCoveredByBucketing() {
-                continue;
-            }
-            match current.Match() {
-                kTag | kUniversalTag | kId | kClass => (),
-                kAttributeExact | kAttributeSet => {
-                    if *current.Attribute().Prefix() == AtomicString::from_str("*") {
-                        return false;
-                    }
-                }
-                kPseudoClass => {
-                    if current.GetPseudoType() != kPseudoNot {
-                        return false;
-                    }
-                    let Some(list) = current.SelectorList() else {
-                        return false;
-                    };
-                    let mut complexes = list.ComplexSelectors();
-                    let Some(only) = complexes.next() else {
-                        return false;
-                    };
-                    if complexes.next().is_some()
-                        || !only.First().IsLastInComplexSelector()
-                        || only.First().Match() != kTag
-                    {
-                        return false;
-                    }
-                }
-                kPseudoElement => {
-                    if !matches!(
-                        current.GetPseudoType(),
-                        kPseudoBefore
-                            | kPseudoAfter
-                            | kPseudoMarker
-                            | kPseudoScrollbar
-                            | kPseudoSelection
-                    ) || pseudo
-                    {
-                        return false;
-                    }
-                    pseudo = true;
-                }
-                _ => return false,
-            }
-        }
-        true
+        style_sheets::easy_selector_checker::IsEasy(selector)
     }
     pub fn Match(
         backend: &SelectorDocument<'_>,

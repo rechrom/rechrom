@@ -10,7 +10,7 @@ use crate::cascade_layered::CascadeLayered;
 use foundation::{AtomicString, String};
 use std::collections::{hash_map::Entry, HashMap};
 use std::rc::Rc;
-use style_model::style_rule_font_feature_values::{
+use crate::style_rule_font_feature_values::{
     FontFeatureValuesStorage, StyleRuleFontFeatureValues,
 };
 
@@ -102,7 +102,7 @@ mod tests {
     use crate::active_style_sheets::ActiveStyleSheet;
     use crate::cascade_layer::CascadeLayer;
     use crate::cascade_layer_map::CascadeLayerRuleSet;
-    use style_model::style_rule_font_feature_values::FeatureIndicesWithPriority;
+    use crate::style_rule_font_feature_values::FeatureIndicesWithPriority;
 
     fn rule(families: &[&str], aliases: &[(&str, &[u32])]) -> Rc<StyleRuleFontFeatureValues> {
         Rc::new(StyleRuleFontFeatureValues::new(

@@ -86,7 +86,7 @@ pub fn ProjectContainerUnit(u: UnitType) -> CSSContainerUnit {
         UnitType::kQuirkyEms => CSSContainerUnit::kQuirkyEms,
     }
 }
-pub(crate) fn RestoreContainerUnit(u: CSSContainerUnit) -> UnitType {
+pub fn RestoreContainerUnit(u: CSSContainerUnit) -> UnitType {
     match u {
         CSSContainerUnit::kUnknown => UnitType::kUnknown,
         CSSContainerUnit::kNumber => UnitType::kNumber,
@@ -340,7 +340,7 @@ pub fn ProjectContainerVariableData(d: &values::CSSVariableData) -> CSSContainer
         is_attr_tainted: d.is_attr_tainted,
     }
 }
-pub(crate) fn RestoreContainerVariableData(
+pub fn RestoreContainerVariableData(
     d: &CSSContainerVariableData,
 ) -> values::CSSVariableData {
     values::CSSVariableData {
@@ -393,7 +393,7 @@ fn ProjectValue(v: &values::Value) -> Result<CSSContainerOperand, CSSContainerUn
         _ => return Err(CSSContainerUnsupportedReason::ValueClass),
     })
 }
-pub(crate) fn RestoreContainerOperand(o: &CSSContainerOperand) -> Option<Rc<values::Value>> {
+pub fn RestoreContainerOperand(o: &CSSContainerOperand) -> Option<Rc<values::Value>> {
     use CSSContainerOperand::*;
     Some(match o {
         Invalid | Ratio(..) => return None,

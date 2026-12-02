@@ -45,11 +45,9 @@ pub trait MatchedPropertySet {
     fn ModifiedSinceHashing(&self) -> bool;
 }
 
-pub trait MixinParameterBindings {
-    fn AsAny(&self) -> &dyn std::any::Any;
-    fn Equals(&self, other: &dyn MixinParameterBindings) -> bool;
-    fn GetHash(&self) -> u32;
-}
+// The bindings class belongs to the rule (style_rule.h); MatchResult only
+// stores and hashes it.
+pub use style_sheets::style_rule::MixinParameterBindings;
 
 pub trait TreeScope {}
 

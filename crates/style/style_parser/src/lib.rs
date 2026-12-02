@@ -31,9 +31,6 @@ pub use style_model::css_value_clamping_utils;
 pub use style_model::css_value_keywords;
 pub use style_model::kleene_value;
 pub use style_model::properties;
-pub use style_model::style_rule;
-pub use style_model::style_rule_font_feature_values;
-pub use style_model::style_rule_keyframe;
 pub use style_model::{
     production_corner_features, production_interaction_features, production_line_features,
     production_render_delay_features, production_text_box_features, production_typography_features,

@@ -412,7 +412,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     // Built-in UA special pseudos remain conservative. The warm discarded
     // ordinary probe may be omitted, but ordinary resolution must still run.
     let ua = vec![crate::ParseUserAgentCSS(include_str!(
-        "../../resources/user_agent/html.css"
+        "../../../style_sheets/resources/user_agent/html.css"
     ))];
     engine.UpdateWith(&mut owner, &media(), &ua).unwrap();
     assert!(!engine.matches[&target].complete);

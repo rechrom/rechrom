@@ -17,25 +17,16 @@ use foundation::AtomicString;
 use std::cmp::Ordering;
 use std::collections::{hash_map::Entry, HashMap};
 use std::rc::Rc;
-use style_model::style_rule::{StyleRuleDependencies, StyleRuleFunction};
+use crate::style_rule::{StyleRuleDependencies, StyleRuleFunction};
 
 pub type FunctionRuleMap<D> = HashMap<AtomicString, CascadeLayered<Rc<StyleRuleFunction<D>>>>;
 
-/// The source template only requires a name getter from the actual rule owner.
-/// No rule data or matching model is defined here.
-pub trait NameDefiningRule {
-    fn Name(&self) -> &AtomicString;
-}
-impl<D: StyleRuleDependencies> NameDefiningRule for StyleRuleFunction<D> {
-    fn Name(&self) -> &AtomicString {
-        StyleRuleFunction::Name(self)
-    }
-}
-
-pub fn AddNameDefiningRules<T: NameDefiningRule>(
-    input_rules: &[CascadeLayered<Rc<T>>],
+// The source template's only instantiation here is @function
+// (FunctionRuleMap); it reads the rule's name getter directly.
+pub fn AddNameDefiningRules<D: StyleRuleDependencies>(
+    input_rules: &[CascadeLayered<Rc<StyleRuleFunction<D>>>],
     cascade_layer_map: Option<&CascadeLayerMap>,
-    out: &mut HashMap<AtomicString, CascadeLayered<Rc<T>>>,
+    out: &mut FunctionRuleMap<D>,
 ) {
     for rule in input_rules {
         match out.entry(rule.value.Name().clone()) {

@@ -52,7 +52,7 @@ pub struct DocumentCSSOMSource {
     referrer_policy:
         std::cell::RefCell<Option<foundation::referrer_policy::ReferrerPolicyReadHandle>>,
 }
-pub(crate) struct DocumentCSSOMOwner {
+pub struct DocumentCSSOMOwner {
     identity: dom::Node,
     execution: Rc<std::cell::RefCell<Weak<ProductionCSSExecutionContext>>>,
     active_execution: Option<Rc<ProductionCSSExecutionContext>>,
@@ -78,17 +78,17 @@ impl DocumentCSSOMContext {
     pub fn DocumentIdentity(&self) -> u128 {
         self.document_identity
     }
-    pub(crate) fn ParserContext(&self) -> &Rc<CSSParserContext<Backend>> {
+    pub fn ParserContext(&self) -> &Rc<CSSParserContext<Backend>> {
         self.element_sheet.ParserContext()
     }
-    pub(crate) fn InlineMode(&self) -> CSSParserMode {
+    pub fn InlineMode(&self) -> CSSParserMode {
         if self.is_html_element && !self.in_quirks_mode {
             CSSParserMode::kHTMLStandardMode
         } else {
             CSSParserMode::kHTMLQuirksMode
         }
     }
-    pub(crate) fn ParseInline(
+    pub fn ParseInline(
         &self,
         text: &String,
     ) -> Rc<
@@ -179,24 +179,24 @@ pub struct InlineElement {
 // (css_parser_impl.cc:370-387): its Document, the Document's ElementSheet,
 // IsA<HTMLElement> and Document::InQuirksMode.
 impl InlineElement {
-    pub(crate) fn GetDocument(&self) -> DocumentHandle<Backend> {
+    pub fn GetDocument(&self) -> DocumentHandle<Backend> {
         self.source.document.clone()
     }
-    pub(crate) fn ElementSheetParserContext(&self) -> Rc<CSSParserContext<Backend>> {
+    pub fn ElementSheetParserContext(&self) -> Rc<CSSParserContext<Backend>> {
         self.sheet.ParserContext().clone()
     }
-    pub(crate) fn IsHTMLElement(&self) -> bool {
+    pub fn IsHTMLElement(&self) -> bool {
         self.source.is_html_element
     }
-    pub(crate) fn InQuirksMode(&self) -> bool {
+    pub fn InQuirksMode(&self) -> bool {
         self.source.in_quirks_mode
     }
-    pub(crate) fn ElementSheetContents(&mut self) -> &mut Rc<StyleSheetContents<Backend>> {
+    pub fn ElementSheetContents(&mut self) -> &mut Rc<StyleSheetContents<Backend>> {
         &mut self.sheet
     }
 }
 impl DocumentCSSOMSource {
-    pub(crate) fn DidDetach(&self) {
+    pub fn DidDetach(&self) {
         // Document::elem_sheet_ is not a StyleResolver member. Keep that
         // original compiled owner for later CSSOM on this detached Document.
         // Only the active Window/Style lease and fetcher binding are released.
@@ -219,7 +219,7 @@ impl DocumentCSSOMSource {
         );
         *self.referrer_policy.borrow_mut() = Some(policy);
     }
-    pub(crate) fn ContextForCurrentElement(
+    pub fn ContextForCurrentElement(
         &self,
         document: &dom::Document,
         element: usize,
@@ -351,7 +351,7 @@ impl DocumentCSSOMSource {
 }
 /// LocalDOMWindow.cc:583-608, KURL::StrippedForUseAsReferrer. The SecurityOrigin
 /// gate above is the original Window gate, independent of the mutable URL.
-pub(crate) fn StrippedReferrer(value: &str) -> String {
+pub fn StrippedReferrer(value: &str) -> String {
     let Ok(mut url) = url::Url::parse(value) else {
         return String::from("");
     };

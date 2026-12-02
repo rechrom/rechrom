@@ -110,7 +110,7 @@ const ENGINES: &[Engine] = &[
         internals: &[
             "style_model",
             "style_parser",
-            "style_rules",
+            "style_sheets",
             "style_invalidation",
             "style_recalc",
             "style_match",

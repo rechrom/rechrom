@@ -35,7 +35,7 @@ members = [
     "crates/cssom",
     "crates/style/style_model",
     "crates/style/style_parser",
-    "crates/style/style_rules",
+    "crates/style/style_sheets",
     "crates/style/style_invalidation",
     "crates/style/style_recalc",
     "crates/style/style_match",

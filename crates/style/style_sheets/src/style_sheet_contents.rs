@@ -29,7 +29,7 @@ use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::atomic::{AtomicU64, Ordering};
-use style_model::style_rule::{
+use crate::style_rule::{
     ReplaceStyleRuleInVector, StyleRule, StyleRuleBase, StyleRuleFontFace, StyleRuleMedia,
     StyleRulePropertySet,
 };
@@ -59,6 +59,8 @@ pub type RuleSetHandle<B> = Rc<RefCell<RuleSet<B>>>;
 
 /// Only calls owned by other Chromium classes enter through this boundary.
 /// The caller must assemble the actual parser, loader, diff and style engine.
+// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
+// and style_resolve are still generic over; made concrete with StyleRule<D>.
 pub trait StyleSheetContentsBackend: RuleSetBackend + 'static {
     type Platform: CSSParserContextPlatform;
     type CSSStyleSheet: 'static;

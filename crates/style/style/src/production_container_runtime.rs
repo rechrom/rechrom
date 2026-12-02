@@ -3,7 +3,7 @@
 //!
 //! Selection follows container_query_evaluator.cc:136-173 and selector feature
 //! collection follows container_selector.cc:15-106. Conditions stay owned by
-//! the translated `MediaQueryEvaluator::EvalContainerNode` path.
+//! the translated `media_query_container::EvalContainerNode` path.
 #![allow(non_snake_case, dead_code)]
 
 use crate::{
@@ -487,7 +487,12 @@ impl ProductionContainerRuntime<'_> {
         // container's CSSContainerValues.
         let evaluator = MediaQueryEvaluator::new(&values);
         let mut flags = MediaQueryResultFlags::default();
-        let value = evaluator.EvalContainerNode(condition, Some(&mut flags), &resolver);
+        let value = crate::media_queries::media_query_container::EvalContainerNode(
+            &evaluator,
+            condition,
+            Some(&mut flags),
+            &resolver,
+        );
         if attribute_state.0.get() {
             unsupported.set(Some("container-query-attr-dependency"));
         }

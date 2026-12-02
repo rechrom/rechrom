@@ -105,7 +105,7 @@ impl ContainerFeatureSet<'_> {
 }
 // CSSParserTokenStream owns block boundaries. Copy its tokens and exact lexemes;
 // recursion enters BlockGuard instead of discovering blocks from source text.
-pub(crate) fn CollectComponentTokens<T: TokenStreamTokenizer>(
+pub fn CollectComponentTokens<T: TokenStreamTokenizer>(
     s: &mut CSSParserTokenStream<'_, T>,
     comparison_ends: bool,
     tokens: &mut Vec<values::VariableToken>,

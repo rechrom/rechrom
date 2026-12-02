@@ -1,6 +1,8 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Document owners for the translated container feature evaluator. Snapshots
-//! are published by the layout/scroll/anchor owner, never inferred from viewport.
+//! Resolver-side container feature evaluation (ContainerQueryEvaluator) over
+//! the sheet layer's DocumentMediaValues and ContainerState
+//! (style_sheets::media_queries::media_values_dynamic): style() and
+//! anchored() features read the container's computed custom properties.
 use super::{
     color_space_gamut::ColorSpaceGamut,
     device_posture_provider::DevicePostureType,
@@ -20,11 +22,15 @@ use super::{
 use crate::{
     css_numeric_literal_value::{CSSNumericLiteralValue, IsLength},
     css_primitive_value::UnitType,
+    css_syntax_definition::SyntaxValueError,
     css_value::CSSValuePayload,
     parser::css_parser_token::CSSParserTokenType::*,
     production_css_value::{CSSUnparsedDeclarationValue, CSSVariableData, Value},
 };
-use style_resolve::custom_properties::{CustomProperties, SubstitutionContext};
+use style_resolve::custom_properties::{
+    ComputeRegisteredValue, CustomProperties, SubstitutionContext, VariableResolutionError,
+};
+use style_sheets::property_registry::PropertyRegistry;
 use foundation::{
     AtomicString, CSSValueID, IsHorizontalWritingMode, String, WritingDirectionMode, WritingMode,
 };
@@ -35,73 +41,12 @@ use layout_style::style::{
 };
 use std::{cell::Cell, rc::Rc};
 
-#[derive(Clone, PartialEq)]
-pub struct ContainerFallback {
-    pub name: Option<AtomicString>,
-    pub tactics: [TryTactic; 3],
-    pub area: PositionArea,
-}
-impl ContainerFallback {
-    pub fn None() -> Self {
-        Self {
-            name: None,
-            tactics: [TryTactic::kNone; 3],
-            area: PositionArea::default(),
-        }
-    }
-}
-/// The owner supplies all state together. Missing snapshot means unavailable
-/// layout state, which the condition visitor reports as Unknown.
-#[derive(Clone, PartialEq)]
-pub struct ContainerState {
-    pub width: Option<f64>,
-    pub scroll_state_available: bool,
-    pub anchored_state_available: bool,
-    pub height: Option<f64>,
-    pub stuck_horizontal: ContainerStuckPhysical,
-    pub stuck_vertical: ContainerStuckPhysical,
-    pub stuck_inline: ContainerStuckLogical,
-    pub stuck_block: ContainerStuckLogical,
-    pub snapped: ContainerSnappedFlags,
-    pub snapped_state_available: bool,
-    pub scrollable_horizontal: ContainerScrollableFlags,
-    pub scrollable_vertical: ContainerScrollableFlags,
-    pub scrollable_inline: ContainerScrollableFlags,
-    pub scrollable_block: ContainerScrollableFlags,
-    pub scrolled_horizontal: ContainerScrolled,
-    pub scrolled_vertical: ContainerScrolled,
-    pub scrolled_inline: ContainerScrolled,
-    pub scrolled_block: ContainerScrolled,
-    pub anchored_fallback: ContainerFallback,
-    pub abs_container_direction: WritingDirectionMode,
-}
-impl ContainerState {
-    /// Publishing size does not synthesize scroll or anchor observations.
-    pub fn SizeOnly(width: f64, height: f64, direction: WritingDirectionMode) -> Self {
-        Self {
-            width: Some(width),
-            height: Some(height),
-            scroll_state_available: false,
-            anchored_state_available: false,
-            stuck_horizontal: ContainerStuckPhysical::kNo,
-            stuck_vertical: ContainerStuckPhysical::kNo,
-            stuck_inline: ContainerStuckLogical::kNo,
-            stuck_block: ContainerStuckLogical::kNo,
-            snapped: 0,
-            snapped_state_available: false,
-            scrollable_horizontal: 0,
-            scrollable_vertical: 0,
-            scrollable_inline: 0,
-            scrollable_block: 0,
-            scrolled_horizontal: ContainerScrolled::kNone,
-            scrolled_vertical: ContainerScrolled::kNone,
-            scrolled_inline: ContainerScrolled::kNone,
-            scrolled_block: ContainerScrolled::kNone,
-            anchored_fallback: ContainerFallback::None(),
-            abs_container_direction: direction,
-        }
-    }
-}
+// The document/container MediaValues and the container snapshot are sheet-layer
+// values (media_values_dynamic.cc, css_container_values.cc).
+pub use style_sheets::media_queries::media_values_dynamic::{
+    ContainerFallback, ContainerState, DocumentMediaValues,
+};
+
 /// Registered properties are computed by their document registration owner.
 /// These required methods retain syntax/initial/inheritance semantics outside
 /// the evaluator and supply its real CSSValueFromComputedStyle read.
@@ -130,306 +75,6 @@ pub trait RegisteredContainerPropertyResolver {
     ) -> Option<Rc<Value>>;
 }
 
-pub struct DocumentMediaValues<'a> {
-    document: &'a dom::Document,
-    cached: MediaValuesCached,
-    container: Option<usize>,
-    style: Option<&'a ComputedStyle>,
-    root_style: Option<&'a ComputedStyle>,
-    state: Option<&'a ContainerState>,
-}
-impl<'a> DocumentMediaValues<'a> {
-    pub fn new(document: &'a dom::Document, media: &MediaValuesCachedData) -> Self {
-        Self {
-            document,
-            cached: MediaValuesCached::new(media),
-            container: None,
-            style: None,
-            root_style: None,
-            state: None,
-        }
-    }
-    pub fn ForContainer(
-        document: &'a dom::Document,
-        index: usize,
-        media: &MediaValuesCachedData,
-        style: &'a ComputedStyle,
-        state: Option<&'a ContainerState>,
-    ) -> Self {
-        let mut media = media.clone();
-        media.em_size = style.GetFontDescription().SpecifiedSize();
-        Self {
-            document,
-            cached: MediaValuesCached::new(&media),
-            container: Some(index),
-            style: Some(style),
-            root_style: Some(style),
-            state,
-        }
-    }
-    pub fn WithRootStyle(mut self, root_style: &'a ComputedStyle) -> Self {
-        self.root_style = Some(root_style);
-        self
-    }
-    pub fn ContainerElement(&self) -> Option<usize> {
-        self.container
-    }
-}
-// cpp: media_values_dynamic.cc / css_container_values.cc. The live document
-// owner (and, for containers, the container's style and state) supplies
-// these reads; device values come from the frame's MediaValuesCachedData.
-impl MediaValues for DocumentMediaValues<'_> {
-    fn DeviceWidth(&self) -> i32 {
-        self.cached.DeviceWidth()
-    }
-    fn DeviceHeight(&self) -> i32 {
-        self.cached.DeviceHeight()
-    }
-    fn DevicePixelRatio(&self) -> f32 {
-        self.cached.DevicePixelRatio()
-    }
-    fn DeviceSupportsHDR(&self) -> bool {
-        self.cached.DeviceSupportsHDR()
-    }
-    fn ColorBitsPerComponent(&self) -> i32 {
-        self.cached.ColorBitsPerComponent()
-    }
-    fn MonochromeBitsPerComponent(&self) -> i32 {
-        self.cached.MonochromeBitsPerComponent()
-    }
-    fn InvertedColors(&self) -> bool {
-        self.cached.InvertedColors()
-    }
-    fn PrimaryPointerType(&self) -> PointerType {
-        self.cached.PrimaryPointerType()
-    }
-    fn AvailablePointerTypes(&self) -> i32 {
-        self.cached.AvailablePointerTypes()
-    }
-    fn PrimaryHoverType(&self) -> HoverType {
-        self.cached.PrimaryHoverType()
-    }
-    fn OutputDeviceUpdateAbilityType(&self) -> OutputDeviceUpdateAbilityType {
-        self.cached.OutputDeviceUpdateAbilityType()
-    }
-    fn AvailableHoverTypes(&self) -> i32 {
-        self.cached.AvailableHoverTypes()
-    }
-    fn ThreeDEnabled(&self) -> bool {
-        self.cached.ThreeDEnabled()
-    }
-    fn MediaType(&self) -> String {
-        self.cached.MediaType()
-    }
-    fn DisplayMode(&self) -> DisplayMode {
-        self.cached.DisplayMode()
-    }
-    fn WindowShowState(&self) -> WindowShowState {
-        self.cached.WindowShowState()
-    }
-    fn Resizable(&self) -> bool {
-        self.cached.Resizable()
-    }
-    fn StrictMode(&self) -> bool {
-        self.cached.StrictMode()
-    }
-    fn HasValues(&self) -> bool {
-        self.cached.HasValues()
-    }
-    fn ColorGamut(&self) -> ColorSpaceGamut {
-        self.cached.ColorGamut()
-    }
-    fn GetPreferredColorScheme(&self) -> PreferredColorScheme {
-        self.cached.GetPreferredColorScheme()
-    }
-    fn GetPreferredContrast(&self) -> PreferredContrast {
-        self.cached.GetPreferredContrast()
-    }
-    fn PrefersReducedMotion(&self) -> bool {
-        self.cached.PrefersReducedMotion()
-    }
-    fn PrefersReducedData(&self) -> bool {
-        self.cached.PrefersReducedData()
-    }
-    fn PrefersReducedTransparency(&self) -> bool {
-        self.cached.PrefersReducedTransparency()
-    }
-    fn GetForcedColors(&self) -> ForcedColors {
-        self.cached.GetForcedColors()
-    }
-    fn GetNavigationControls(&self) -> NavigationControls {
-        self.cached.GetNavigationControls()
-    }
-    fn GetHorizontalViewportSegments(&self) -> i32 {
-        self.cached.GetHorizontalViewportSegments()
-    }
-    fn GetVerticalViewportSegments(&self) -> i32 {
-        self.cached.GetVerticalViewportSegments()
-    }
-    fn GetDevicePosture(&self) -> DevicePostureType {
-        self.cached.GetDevicePosture()
-    }
-    fn GetScripting(&self) -> Scripting {
-        self.cached.GetScripting()
-    }
-    fn ViewportWidth(&self) -> f64 {
-        self.cached.ViewportWidth()
-    }
-    fn ViewportHeight(&self) -> f64 {
-        self.cached.ViewportHeight()
-    }
-    fn GetDocument(&self) -> Option<&dom::Document> {
-        Some(self.document)
-    }
-    fn HasScrollState(&self) -> bool {
-        self.state.is_some_and(|state| state.scroll_state_available)
-    }
-    fn HasAnchoredState(&self) -> bool {
-        self.state
-            .is_some_and(|state| state.anchored_state_available)
-    }
-    fn GetWritingMode(&self) -> WritingMode {
-        self.style.map_or_else(
-            || self.cached.GetWritingMode(),
-            |s| s.GetWritingDirection().GetWritingMode(),
-        )
-    }
-    fn Width(&self) -> Option<f64> {
-        if self.container.is_some() {
-            self.state.and_then(|s| s.width)
-        } else {
-            Some(self.cached.ViewportWidth())
-        }
-    }
-    fn Height(&self) -> Option<f64> {
-        if self.container.is_some() {
-            self.state.and_then(|s| s.height)
-        } else {
-            Some(self.cached.ViewportHeight())
-        }
-    }
-    fn ComputeLength(&self, value: f64, unit: UnitType) -> f64 {
-        use UnitType::*;
-        let fallback = || self.cached.ComputeLength(value, unit);
-        if let Some(style) = self.style {
-            let root = self.root_style.unwrap_or(style);
-            let font_style = if matches!(unit, kRems | kRexs | kRchs | kRics | kRcaps | kRlhs) {
-                root
-            } else {
-                style
-            };
-            let font = unsafe { &*font_style.GetFont() };
-            let em = font_style.GetFontDescription().SpecifiedSize() as f64;
-            let zoom = font_style.EffectiveZoom() as f64;
-            let factor = match unit {
-                kEms | kRems | kQuirkyEms => Some(em),
-                kExs | kRexs => Some(
-                    unsafe { font.PrimaryFont().as_ref() }
-                        .filter(|d| d.GetFontMetrics().HasXHeight())
-                        .map_or(em / 2.0, |d| d.GetFontMetrics().XHeight() as f64 / zoom),
-                ),
-                kChs | kRchs => Some(
-                    unsafe { font.PrimaryFontWithDigitZero().as_ref() }
-                        .map_or(0.0, |d| d.GetFontMetrics().ZeroWidth() as f64 / zoom),
-                ),
-                kIcs | kRics => Some(
-                    unsafe { font.PrimaryFontWithCjkWater().as_ref() }
-                        .and_then(|d| *d.IdeographicInlineSize())
-                        .map_or(em, |v| v as f64 / zoom),
-                ),
-                kCaps | kRcaps => Some(
-                    unsafe { font.PrimaryFont().as_ref() }
-                        .map_or(0.0, |d| d.GetFontMetrics().CapHeight() as f64 / zoom),
-                ),
-                kLhs | kRlhs => Some(font_style.ComputedLineHeight() as f64 / zoom),
-                _ => None,
-            };
-            if let Some(factor) = factor {
-                return value * factor;
-            }
-        }
-        let width = self.Width();
-        let height = self.Height();
-        let horizontal = IsHorizontalWritingMode(self.GetWritingMode());
-        let inline = if horizontal { width } else { height };
-        let block = if horizontal { height } else { width };
-        let axis = match unit {
-            kContainerWidth => width,
-            kContainerHeight => height,
-            kContainerInlineSize => inline,
-            kContainerBlockSize => block,
-            kContainerMin => inline.zip(block).map(|(a, b)| a.min(b)),
-            kContainerMax => inline.zip(block).map(|(a, b)| a.max(b)),
-            _ => return fallback(),
-        };
-        axis.map_or_else(fallback, |size| value * size / 100.0)
-    }
-    fn StuckHorizontal(&self) -> ContainerStuckPhysical {
-        self.state
-            .expect("container state must be available before evaluation")
-            .stuck_horizontal
-    }
-    fn StuckVertical(&self) -> ContainerStuckPhysical {
-        self.state
-            .expect("container state must be available before evaluation")
-            .stuck_vertical
-    }
-    fn StuckInline(&self) -> ContainerStuckLogical {
-        self.state
-            .expect("container state must be available before evaluation")
-            .stuck_inline
-    }
-    fn StuckBlock(&self) -> ContainerStuckLogical {
-        self.state
-            .expect("container state must be available before evaluation")
-            .stuck_block
-    }
-    fn SnappedFlags(&self) -> ContainerSnappedFlags {
-        self.state
-            .expect("container state must be available before evaluation")
-            .snapped
-    }
-    fn ScrollableHorizontal(&self) -> ContainerScrollableFlags {
-        self.state
-            .expect("container state must be available before evaluation")
-            .scrollable_horizontal
-    }
-    fn ScrollableVertical(&self) -> ContainerScrollableFlags {
-        self.state
-            .expect("container state must be available before evaluation")
-            .scrollable_vertical
-    }
-    fn ScrollableInline(&self) -> ContainerScrollableFlags {
-        self.state
-            .expect("container state must be available before evaluation")
-            .scrollable_inline
-    }
-    fn ScrollableBlock(&self) -> ContainerScrollableFlags {
-        self.state
-            .expect("container state must be available before evaluation")
-            .scrollable_block
-    }
-    fn ScrolledHorizontal(&self) -> ContainerScrolled {
-        self.state
-            .expect("container state must be available before evaluation")
-            .scrolled_horizontal
-    }
-    fn ScrolledVertical(&self) -> ContainerScrolled {
-        self.state
-            .expect("container state must be available before evaluation")
-            .scrolled_vertical
-    }
-    fn ScrolledInline(&self) -> ContainerScrolled {
-        self.state
-            .expect("container state must be available before evaluation")
-            .scrolled_inline
-    }
-    fn ScrolledBlock(&self) -> ContainerScrolled {
-        self.state
-            .expect("container state must be available before evaluation")
-            .scrolled_block
-    }
-}
 
 pub struct ContainerStyleResolver<'a> {
     pub node: usize,
@@ -730,8 +375,8 @@ impl ContainerStyleResolver<'_> {
             name: None,
             tactics: [TryTactic::kNone; 3],
             area: v.area.ToPhysical(
-                &self.values.state.unwrap().abs_container_direction,
-                &self.values.style.unwrap().GetWritingDirection(),
+                &self.values.ContainerStateSnapshot().unwrap().abs_container_direction,
+                &self.values.ContainerStyle().unwrap().GetWritingDirection(),
             ),
         }
     }
@@ -1018,7 +663,7 @@ fn EvaluateContainerFeature(
             EvalStyleFeature(&exp, None, resolver)
         }
     } else {
-        if resolver.values.state.is_none()
+        if resolver.values.ContainerStateSnapshot().is_none()
             || (matches!(
                 feature.name.Utf8().as_str(),
                 "stuck" | "scrollable" | "scrolled"
@@ -1057,5 +702,115 @@ fn EvaluateContainerFeature(
         KleeneValue::kUnknown
     } else {
         result
+    }
+}
+// cpp: property_registry.h:16-114; style_builder_converter.cc:3548-3600 (registered values computed for style() container queries).
+impl RegisteredContainerPropertyResolver for PropertyRegistry {
+    fn IsRegistered(&self, name: &AtomicString) -> bool {
+        self.Registration(&name.Utf8()).is_some()
+    }
+    fn ComputeValue(
+        &self,
+        _node: usize,
+        name: &AtomicString,
+        specified: Option<&Value>,
+        custom: &CustomProperties,
+        context: SubstitutionContext<'_>,
+        media: &DocumentMediaValues<'_>,
+    ) -> RegisteredContainerPropertyResult {
+        let registration = self.Registration(&name.Utf8()).expect("registered query");
+        let has_random = Cell::new(false);
+        let unsupported = Cell::new(None);
+        let value = match specified {
+            None => registration.initial.clone(),
+            Some(v) if v.IsInitialValue() => registration.initial.clone(),
+            Some(v) => match v.Payload() {
+                CSSValuePayload::kUnparsedDeclarationClass(v) => {
+                    has_random.set(v.data.features & CSSVariableData::HAS_RANDOM_FUNCTIONS != 0);
+                    match custom.SubstituteWithContext(&v.data, context) {
+                        Ok(data) => match registration.syntax.ParseTokens(&data) {
+                            Ok(value) => Some(value),
+                            Err(SyntaxValueError::Invalid) => None,
+                            Err(SyntaxValueError::Unsupported(_)) => {
+                                unsupported.set(Some(
+                                    "CSSSyntaxDefinition registered query value consumer",
+                                ));
+                                None
+                            }
+                        },
+                        Err(VariableResolutionError::Unsupported(operation)) => {
+                            unsupported.set(Some(operation));
+                            None
+                        }
+                        Err(_) => None,
+                    }
+                }
+                _ => None,
+            },
+        };
+        let flags = Cell::new(0);
+        let value = value.and_then(|v| {
+            ComputeRegisteredValue(&v, &|n, u| {
+                flags.set(flags.get() | LengthConversionFlags(u));
+                Ok(media.ComputeLength(n, u))
+            })
+            .map_err(|error| {
+                if let VariableResolutionError::Unsupported(operation) = error {
+                    unsupported.set(Some(operation));
+                }
+            })
+            .ok()
+        });
+        RegisteredContainerPropertyResult {
+            value,
+            conversion_flags: flags.get(),
+            has_random: has_random.get(),
+            unsupported: unsupported.get(),
+        }
+    }
+
+    fn ComputedValue(
+        &self,
+        _node: usize,
+        name: &AtomicString,
+        custom: &CustomProperties,
+    ) -> Option<Rc<Value>> {
+        custom.registered_values.get(&name.Utf8()).cloned()
+    }
+}
+
+// cpp: css_to_length_conversion_data.h:293-342; media_query_evaluator.cc:1745-1779.
+fn LengthConversionFlags(unit: UnitType) -> u32 {
+    use crate::media_queries::media_query_container::StyleQueryConversionFlags as F;
+    use UnitType::*;
+    match unit {
+        kEms | kQuirkyEms => F::EM,
+        kExs | kChs | kIcs | kCaps => F::GLYPH,
+        kRems | kRexs | kRchs | kRics | kRcaps => F::ROOT_FONT,
+        kLhs => F::LINE_HEIGHT,
+        kRlhs => F::ROOT_LINE_HEIGHT,
+        kViewportWidth | kViewportHeight | kViewportInlineSize | kViewportBlockSize
+        | kViewportMin | kViewportMax => F::VIEWPORT,
+        kSmallViewportWidth
+        | kSmallViewportHeight
+        | kSmallViewportInlineSize
+        | kSmallViewportBlockSize
+        | kSmallViewportMin
+        | kSmallViewportMax
+        | kLargeViewportWidth
+        | kLargeViewportHeight
+        | kLargeViewportInlineSize
+        | kLargeViewportBlockSize
+        | kLargeViewportMin
+        | kLargeViewportMax => F::SMALL_LARGE_VIEWPORT,
+        kDynamicViewportWidth
+        | kDynamicViewportHeight
+        | kDynamicViewportInlineSize
+        | kDynamicViewportBlockSize
+        | kDynamicViewportMin
+        | kDynamicViewportMax => F::DYNAMIC_VIEWPORT,
+        kContainerWidth | kContainerHeight | kContainerInlineSize | kContainerBlockSize
+        | kContainerMin | kContainerMax => F::CONTAINER,
+        _ => 0,
     }
 }

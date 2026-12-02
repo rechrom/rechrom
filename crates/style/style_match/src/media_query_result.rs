@@ -1,1 +1,1 @@
-pub use style_rules::media_query_result::*;
+pub use style_sheets::media_query_result::*;

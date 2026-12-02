@@ -334,7 +334,7 @@ pub enum CSSInlineDeclarationMutation {
     ChangedIndependent(cssom::CSSInlineStyle),
 }
 
-pub(crate) struct ParsedInlineStyle {
+pub struct ParsedInlineStyle {
     mode: crate::parser::css_parser_mode::CSSParserMode,
     properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
     declarations:
@@ -342,10 +342,10 @@ pub(crate) struct ParsedInlineStyle {
 }
 
 impl ParsedInlineStyle {
-    pub(crate) fn Properties(&self) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>> {
+    pub fn Properties(&self) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>> {
         self.properties.clone()
     }
-    pub(crate) fn Declarations(
+    pub fn Declarations(
         &self,
     ) -> Rc<Rc<CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>>> {
         self.declarations
@@ -358,7 +358,7 @@ impl ParsedInlineStyle {
     }
 }
 
-pub(crate) fn RetainInlineProperties(
+pub fn RetainInlineProperties(
     style: &cssom::CSSInlineStyle,
     properties: Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>,
     mode: crate::parser::css_parser_mode::CSSParserMode,
@@ -392,13 +392,13 @@ fn RetainLazyInlineProperties(
     style
 }
 
-pub(crate) fn ResolveInlineStyle(
+pub fn ResolveInlineStyle(
     style: &cssom::CSSInlineStyle,
     mode: crate::parser::css_parser_mode::CSSParserMode,
 ) -> Rc<ParsedInlineStyle> {
     ResolveInlineStyleInternal(style, mode, None)
 }
-pub(crate) fn ResolveInlineStyleWithContext(
+pub fn ResolveInlineStyleWithContext(
     style: &cssom::CSSInlineStyle,
     context: &crate::DocumentCSSOMContext,
 ) -> Rc<ParsedInlineStyle> {
@@ -1103,7 +1103,7 @@ fn ProjectKeyframeRule(rule: &ProductionKeyframeRule) -> CSSKeyframeRule {
 /// Shared by style, descriptor and keyframe projections. Serialize the
 /// individual values, rather than asking the unfinished shorthand serializer
 /// to reconstruct author source. The exact source remains in declaration_text.
-pub(crate) fn ProjectDeclarations(
+pub fn ProjectDeclarations(
     properties: &CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>,
 ) -> Vec<CSSDeclaration> {
     match properties {

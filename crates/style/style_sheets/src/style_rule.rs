@@ -92,6 +92,15 @@ pub trait StyleRulePropertySet: Sized {
     fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<Self::CSSValue>>;
 }
 
+// cpp: style_rule.h (MixinParameterBindings). Bound mixin arguments that a
+// matched @apply rule carries into the cascade; MatchResult hashes and
+// compares them (match_result.h:287-291) through this object-safe view.
+pub trait MixinParameterBindings {
+    fn AsAny(&self) -> &dyn std::any::Any;
+    fn Equals(&self, other: &dyn MixinParameterBindings) -> bool;
+    fn GetHash(&self) -> u32;
+}
+
 // Source dependencies missing from this file's source pair, with no defaults.
 // Import/namespace/keyframe classes have their own mapped source files; their
 // handles are mandatory actual bodies, not empty stand-in rule implementations.

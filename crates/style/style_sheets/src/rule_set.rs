@@ -70,7 +70,7 @@ use style_model::css_selector::{
     QualifiedName, RelationType,
 };
 use style_model::css_selector_list::CSSSelectorList;
-use style_model::style_rule::{
+use crate::style_rule::{
     StyleRule, StyleRuleBase, StyleRuleDependencies, StyleRuleFontFace, StyleRuleFunction,
     StyleRulePage, StyleRuleProperty,
 };
@@ -92,6 +92,8 @@ pub struct Extent {
 
 // Required dependency on core/css/robin_hood_map.h. No replacement hashing
 // algorithm is supplied here: Insert must retain its fallible computed style contract.
+// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
+// and style_resolve are still generic over; made concrete with StyleRule<D>.
 pub trait RuleBucketTable: Sized {
     fn New(initial_capacity: usize) -> Self;
     fn Find(&self, key: &AtomicString) -> Option<&Extent>;
@@ -102,6 +104,8 @@ pub trait RuleBucketTable: Sized {
 
 // These are dependencies owned by selector/filter/evaluator/invalidation/DOM,
 // not alternate StyleRule or selector entities. All operations are required.
+// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
+// and style_resolve are still generic over; made concrete with StyleRule<D>.
 pub trait RuleSetStyleScope: Sized {
     fn From(&self) -> Option<&CSSSelectorList>;
     fn To(&self) -> Option<&CSSSelectorList>;
@@ -116,9 +120,13 @@ pub struct RuleSetSubstringPattern {
     pub id: i32,
 }
 
+// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
+// and style_resolve are still generic over; made concrete with StyleRule<D>.
+// Its SelectorIsEasy/CollectIdentifierHashes adapters are gone: RuleData calls
+// easy_selector_checker::IsEasy and selector_filter::CollectIdentifierHashes.
 pub trait RuleSetBackend:
     StyleRuleDependencies<
-    StyleScope: RuleSetStyleScope,
+    StyleScope: RuleSetStyleScope + crate::selector_filter::SelectorFilterScope,
     MediaQuerySet: MediaQuerySet + 'static,
 >
 {
@@ -130,13 +138,6 @@ pub trait RuleSetBackend:
     type SubstringSetMatcher;
     fn CueShadowPseudoId() -> AtomicString;
     fn StringForUAShadowPseudoId(pseudo_id: PseudoId) -> AtomicString;
-    fn SelectorIsEasy(selector: CSSSelectorComplex<'_>) -> bool;
-    fn CollectIdentifierHashes(
-        selector: CSSSelectorComplex<'_>,
-        scope: Option<&Self::StyleScope>,
-        backing: &mut Vec<u16>,
-        subject_filter: &mut u32,
-    );
     // inspector/invalidation_set_to_selector_map.h: SelectorScope lifecycle.
     fn BeginSelector(rule: &Rc<StyleRule<Self>>, selector_index: u32);
     fn EndSelector();
@@ -171,6 +172,8 @@ pub trait RuleSetBackend:
 
 // A GC base-pointer downcast retains its allocation. These owning projections
 // do the same without copying the inline enum payload into a fresh Rc.
+// Kept: Blink's To<StyleRuleX>/DynamicTo downcast template, one marker per
+// StyleRuleBase variant (4).
 pub trait TypedRuleKind<B: RuleSetBackend> {
     type Target;
     fn Get(rule: &StyleRuleBase<B>) -> Option<&Self::Target>;
@@ -230,11 +233,15 @@ inline_rule_kind!(FunctionRuleKind, Function, StyleRuleFunction);
 
 // Read-only sheets and mixin maps stay independent of the sheet's loader,
 // parser and client backend. Snapshots only clone handles, never rule payloads.
+// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
+// and style_resolve are still generic over; made concrete with StyleRule<D>.
 pub trait RuleSetSheetView<B: RuleSetBackend> {
     fn PreImportLayerStatementRules(&self) -> Vec<Rc<StyleRuleBase<B>>>;
     fn ImportRules(&self) -> Vec<Rc<StyleRuleBase<B>>>;
     fn ChildRules(&self) -> Vec<Rc<StyleRuleBase<B>>>;
 }
+// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
+// and style_resolve are still generic over; made concrete with StyleRule<D>.
 pub trait RuleSetMixinMapView<B: RuleSetBackend> {
     fn Mixins(&self) -> &HashMap<AtomicString, Rc<StyleRuleBase<B>>>;
     fn MapIdentifier(&self) -> Option<u64>;
@@ -258,6 +265,8 @@ pub type RuleSetConditionalLocals<B> = HashMap<String, Vec<RuleSetCQDependentVal
 // scope/property/binding/inspector classes. No default success or synthetic
 // rule/sheet is supplied. Implement CloneRule by StyleRuleBase::Clone using
 // the real StyleRuleCloneDependencies assembled by the caller.
+// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
+// and style_resolve are still generic over; made concrete with StyleRule<D>.
 pub trait RuleSetIngestionBackend: RuleSetBackend {
     fn CloneRule(
         rule: &StyleRuleBase<Self>,
@@ -265,12 +274,12 @@ pub trait RuleSetIngestionBackend: RuleSetBackend {
         bindings: Option<Rc<Self::MixinParameterBindings>>,
     ) -> Rc<StyleRuleBase<Self>>;
     fn MediaRuleQueries(
-        rule: &style_model::style_rule::StyleRuleMedia<Self>,
+        rule: &crate::style_rule::StyleRuleMedia<Self>,
     ) -> Option<Rc<Self::MediaQuerySet>>;
     fn ContainerRuleQueries(
-        rule: &style_model::style_rule::StyleRuleContainer<Self>,
+        rule: &crate::style_rule::StyleRuleContainer<Self>,
     ) -> Rc<Self::ContainerQuerySet>;
-    fn ScopeRuleScope(rule: &style_model::style_rule::StyleRuleScope<Self>)
+    fn ScopeRuleScope(rule: &crate::style_rule::StyleRuleScope<Self>)
         -> Rc<Self::StyleScope>;
     fn CopyContainerQueriesWithParent(
         queries: &Self::ContainerQuerySet,
@@ -507,7 +516,8 @@ impl<B: RuleSetBackend> RuleData<B> {
         &backing[start..start + self.bloom_hash_size as usize]
     }
     pub fn ComputeEntirelyCoveredByBucketing(&mut self) {
-        self.is_easy = B::SelectorIsEasy(self.Selector());
+        // cpp: rule_set.cc RuleData::ComputeEntirelyCoveredByBucketing (EasySelectorChecker::IsEasy).
+        self.is_easy = crate::easy_selector_checker::IsEasy(self.Selector());
         self.is_entirely_covered_by_bucketing = self
             .Selector()
             .SimpleSelectors()
@@ -527,7 +537,8 @@ impl<B: RuleSetBackend> RuleData<B> {
         }
         self.bloom_hash_pos = backing.len() as u32;
         let mut subject_filter = self.subject_filter;
-        B::CollectIdentifierHashes(self.Selector(), scope, backing, &mut subject_filter);
+        // cpp: rule_set.cc RuleData::ComputeBloomFilterHashes (SelectorFilter::CollectIdentifierHashes).
+        crate::selector_filter::CollectIdentifierHashes(self.Selector(), scope, backing, &mut subject_filter);
         self.subject_filter = subject_filter;
         self.bloom_hash_size = (backing.len() - self.bloom_hash_pos as usize).min(255) as u8;
         self.bloom_hash_pos = reuse_bloom_tail(backing, self.bloom_hash_pos, self.bloom_hash_size);
@@ -2617,7 +2628,7 @@ mod tests {
     struct TestBackend;
     struct TestProperties;
     struct TestQueries(bool);
-    impl style_model::style_rule::StyleRulePropertySet for TestProperties {
+    impl crate::style_rule::StyleRulePropertySet for TestProperties {
         type CSSValue = ();
         fn IsMutable(&self) -> bool {
             false
@@ -2647,6 +2658,14 @@ mod tests {
         }
         fn To(&self) -> Option<&CSSSelectorList> {
             self.to.as_deref()
+        }
+        fn Parent(&self) -> Option<&Self> {
+            self.parent.as_deref()
+        }
+    }
+    impl crate::selector_filter::SelectorFilterScope for TestScope {
+        fn From(&self) -> Option<&CSSSelectorList> {
+            self.from.as_deref()
         }
         fn Parent(&self) -> Option<&Self> {
             self.parent.as_deref()
@@ -2780,16 +2799,6 @@ mod tests {
         fn StringForUAShadowPseudoId(_: PseudoId) -> AtomicString {
             AtomicString::from_str("test-ua-shadow")
         }
-        fn SelectorIsEasy(_: CSSSelectorComplex<'_>) -> bool {
-            false
-        }
-        fn CollectIdentifierHashes(
-            _: CSSSelectorComplex<'_>,
-            _: Option<&TestScope>,
-            _: &mut Vec<u16>,
-            _: &mut u32,
-        ) {
-        }
         fn BeginSelector(_: &Rc<StyleRule<Self>>, _: u32) {}
         fn EndSelector() {}
         fn CollectFeaturesFromSelector(
@@ -2908,7 +2917,7 @@ mod tests {
             panic!("clone is unused by this fixture")
         }
         fn MediaRuleQueries(
-            rule: &style_model::style_rule::StyleRuleMedia<Self>,
+            rule: &crate::style_rule::StyleRuleMedia<Self>,
         ) -> Option<Rc<TestQueries>> {
             rule.MediaQueries().map(|query| {
                 QUERIES.with(|queries| {
@@ -2921,10 +2930,10 @@ mod tests {
                 })
             })
         }
-        fn ContainerRuleQueries(_: &style_model::style_rule::StyleRuleContainer<Self>) -> Rc<()> {
+        fn ContainerRuleQueries(_: &crate::style_rule::StyleRuleContainer<Self>) -> Rc<()> {
             panic!("unused container accessor")
         }
-        fn ScopeRuleScope(_: &style_model::style_rule::StyleRuleScope<Self>) -> Rc<TestScope> {
+        fn ScopeRuleScope(_: &crate::style_rule::StyleRuleScope<Self>) -> Rc<TestScope> {
             panic!("unused scope accessor")
         }
         fn CopyContainerQueriesWithParent(_: &(), _: Rc<()>) -> Rc<()> {
@@ -2991,7 +3000,7 @@ mod tests {
     }
     #[test]
     fn child_recursion_tracks_media_order_layers_and_starting_style_without_copying_rules() {
-        use style_model::style_rule::{
+        use crate::style_rule::{
             StyleRuleLayerBlock, StyleRuleLayerStatement, StyleRuleMedia, StyleRuleStartingStyle,
             StyleRuleSupports,
         };
@@ -3056,7 +3065,7 @@ mod tests {
     }
     #[test]
     fn mixin_cycles_bind_defaults_and_locals_then_merge_media_dependencies() {
-        use style_model::style_rule::{
+        use crate::style_rule::{
             StyleRuleApplyMixin, StyleRuleFunctionParameter, StyleRuleMixin,
         };
         BINDINGS.with(|seen| seen.borrow_mut().clear());

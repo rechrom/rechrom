@@ -1,1 +1,1 @@
-pub use style_model::style_rule::*;
+pub use style_sheets::style_rule::*;

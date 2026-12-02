@@ -1,5 +1,5 @@
 [package]
-name = "style_rules"
+name = "style_sheets"
 version = "0.0.1"
 edition = "2021"
 
@@ -10,3 +10,6 @@ style_model = { path = "../style_model" }
 layout_style = { path = "../../layout/layout_style" }
 style_invalidation = { path = "../style_invalidation" }
 style_parser = { path = "../style_parser" }
+dom = { path = "../../dom" }
+cssom = { path = "../../cssom" }
+url = "2"

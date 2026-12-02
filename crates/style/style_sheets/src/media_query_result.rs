@@ -28,6 +28,8 @@ use std::{any::Any, rc::Rc};
 // media_list.h owns the concrete query set. The result only retains and
 // returns it, so this is its complete dependency rather than a replacement
 // parser or evaluator.
+// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
+// and style_resolve are still generic over; made concrete with StyleRule<D>.
 pub trait MediaQuerySet: Any {
     fn AsAny(&self) -> &dyn Any;
 }

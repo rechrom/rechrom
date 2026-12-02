@@ -114,7 +114,7 @@ impl StyleRuleImport {
     }
     /// The loader's completion of the fetch this rule requested
     /// (cpp: style_rule_import.cc:84-148 publishes the child contents).
-    pub(crate) fn AttachImportedContents(&self, contents: Rc<StyleSheetContents<Backend>>) {
+    pub fn AttachImportedContents(&self, contents: Rc<StyleSheetContents<Backend>>) {
         *self.style_sheet.borrow_mut() = Some(contents);
     }
     pub fn MediaQueries(&self) -> Rc<QuerySet> {

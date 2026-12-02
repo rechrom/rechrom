@@ -65,7 +65,7 @@ use crate::kleene_value::{KleeneNot, KleeneOr, KleeneValue};
 use crate::parser::media_query_parser::MediaQueryFeatureFlags;
 use foundation::{AtomicString, CSSValueID, LayoutUnit, String};
 use std::rc::Rc;
-use style_match::media_query_result::MediaQueryResultFlags;
+use crate::media_query_result::MediaQueryResultFlags;
 
 /// The media query sets the evaluator reads (media_list.h MediaQuerySet).
 pub type MediaQuerySetValue = MediaQuerySet<CSSNumericLiteralValue>;

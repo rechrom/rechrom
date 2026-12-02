@@ -375,15 +375,15 @@ pub fn ParseCustomPropertyName(name_text: StringView) -> String {
 // types come from the actual backend. Member retains the source non-owning GC
 // edge for the query cache; shared rule results retain stable object identity.
 pub struct CSSParserImpl<'a> {
-    pub(crate) parsed_properties_: Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
-    pub(crate) context_: Option<&'a CSSParserContext<Backend>>,
-    pub(crate) style_sheet_: Option<&'a mut Rc<StyleSheetContents<Backend>>>,
-    pub(crate) observer_: Option<&'a mut SourceObserver>,
-    pub(crate) lazy_state_: Option<&'a mut Unavailable>,
-    pub(crate) arena_: Vec<CSSSelector>,
-    pub(crate) in_nested_style_rule_: bool,
-    pub(crate) in_mixin_: bool,
-    pub(crate) media_query_cache_: HashMap<String, Member<QuerySet>>,
+    pub parsed_properties_: Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
+    pub context_: Option<&'a CSSParserContext<Backend>>,
+    pub style_sheet_: Option<&'a mut Rc<StyleSheetContents<Backend>>>,
+    pub observer_: Option<&'a mut SourceObserver>,
+    pub lazy_state_: Option<&'a mut Unavailable>,
+    pub arena_: Vec<CSSSelector>,
+    pub in_nested_style_rule_: bool,
+    pub in_mixin_: bool,
+    pub media_query_cache_: HashMap<String, Member<QuerySet>>,
 }
 impl<'a> CSSParserImpl<'a> {
     pub const kRegularRules: AllowedRules = kRegularRules;

@@ -44,10 +44,10 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use style_model::css_selector::{CSSSelectorComplex, GetPseudoId, MatchType};
 use style_model::properties::css_property::CSSProperty;
-use style_model::style_rule::StyleRule;
+use style_sheets::style_rule::StyleRule;
 use style_model::valid_property_filter::ValidPropertyFilter;
-use style_rules::cascade_layer_map::CascadeLayerMap;
-use style_rules::rule_set::{Interval, RuleData, RuleSet, RuleSetBackend};
+use style_sheets::cascade_layer_map::CascadeLayerMap;
+use style_sheets::rule_set::{Interval, RuleData, RuleSet, RuleSetBackend};
 
 // Genuine external selector-checker mode and StyleRequest search-text enum.
 pub use crate::selector_checker::Mode as SelectorCheckerMode;
