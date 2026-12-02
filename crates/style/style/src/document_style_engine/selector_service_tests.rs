@@ -272,7 +272,7 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
 #[test]
 fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     let _heap = foundation::LayoutHeapScope::new();
-    let id = |rule_identity| crate::resolver::production_style_resolver::ProductionRuleIdentity {
+    let id = |rule_identity| crate::resolver::style_resolver::MatchedRuleIdentity {
         sheet_identity: 1,
         sheet_revision: 1,
         rule_identity,

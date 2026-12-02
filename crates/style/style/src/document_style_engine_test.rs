@@ -5596,7 +5596,7 @@ fn update_uses_flat_tree_style_parents_for_slot_assignment_and_fallback() {
         assert_eq!(document.AssignedSlot(unassigned), None);
         (slot, fallback, fallback_child, shadow_child)
     };
-    let initial = crate::resolver::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media(),
         crate::resolver::production_style_builder::ColorSchemeSettings::default(),
     );
@@ -5667,7 +5667,7 @@ fn update_consumes_ordered_manual_slot_owners_and_fallback_activation() {
         assert_eq!(document.AssignedNodes(primary), [second, first]);
         (primary, secondary, fallback)
     };
-    let initial = crate::resolver::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media(),
         crate::resolver::production_style_builder::ColorSchemeSettings::default(),
     );

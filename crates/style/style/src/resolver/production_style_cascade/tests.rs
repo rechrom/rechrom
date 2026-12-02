@@ -79,7 +79,7 @@ fn inputs<'a>(
         root_font_size: 16.0,
         color_scheme_settings: production_style_builder::ColorSchemeSettings::default(),
         system_colors:
-            super::super::production_style_resolver::ProductionSystemColorContext::default(),
+            style_resolve::layout_theme::SystemColorContext::default(),
         text_link_text_color: None,
         link_color: None,
         visited_link_color: None,
@@ -134,7 +134,7 @@ impl EnvironmentVariableResolver for TestEnvironment {
 fn translated_apply_writes_ordinary_properties_to_computed_style_style() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = media();
-    let initial = super::super::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );
@@ -157,7 +157,7 @@ fn translated_apply_writes_ordinary_properties_to_computed_style_style() {
 fn invalidatable_interpolation_stack_uses_animation_origin_and_effect_order() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = media();
-    let initial = super::super::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );
@@ -185,7 +185,7 @@ fn invalidatable_interpolation_stack_uses_animation_origin_and_effect_order() {
 fn transition_interpolation_callback_beats_important_author_declaration() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = media();
-    let initial = super::super::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );
@@ -213,7 +213,7 @@ fn transition_interpolation_callback_beats_important_author_declaration() {
 fn animated_custom_property_is_visible_to_dependent_longhand_in_same_cascade() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = media();
-    let initial = super::super::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );
@@ -274,7 +274,7 @@ fn animated_custom_property_is_visible_to_dependent_longhand_in_same_cascade() {
 fn translated_apply_reuses_typed_custom_env_and_attr_owners() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = media();
-    let initial = super::super::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );
@@ -341,7 +341,7 @@ fn length_registry(name: &str, inherits: bool, initial: &str) -> PropertyRegistr
 fn translated_cascade_computes_registered_custom_after_font_size() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = media();
-    let initial = super::super::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );
@@ -402,7 +402,7 @@ fn translated_cascade_keeps_registered_noninherit_initial_and_wide_keywords() {
         ("--size:unset", "5px"),
         ("--size:inherit", "33px"),
     ] {
-        let initial = super::super::production_style_resolver::InitialStyleForDocument(
+        let initial = crate::resolver::style_resolver::InitialStyleForDocument(
             &media,
             production_style_builder::ColorSchemeSettings::default(),
         );
@@ -432,7 +432,7 @@ fn translated_cascade_keeps_registered_noninherit_initial_and_wide_keywords() {
 fn translated_cascade_returns_cyclic_custom_map_atomically() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = media();
-    let initial = super::super::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );
@@ -461,7 +461,7 @@ fn translated_cascade_returns_cyclic_custom_map_atomically() {
 fn translated_apply_resolves_if_supports_media_and_style_conditions() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = media();
-    let initial = super::super::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );
@@ -516,7 +516,7 @@ fn document_function_registry_resolves_through_translated_style_cascade() {
     let mut data = MatchedPropertiesData::default();
     data.origin = CascadeOrigin::kAuthor;
     result.AddMatchedProperties(declarations, None, data);
-    let base = super::super::production_style_resolver::InitialStyleForDocument(
+    let base = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );
@@ -565,7 +565,7 @@ fn translated_mixin_bindings_resolve_arguments_through_style_cascade() {
         Some(expanded.1),
         data,
     );
-    let base = super::super::production_style_resolver::InitialStyleForDocument(
+    let base = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );
@@ -605,7 +605,7 @@ fn translated_apply_matches_document_style_engine_for_ordinary_properties() {
             .Get()
     };
 
-    let initial = super::super::production_style_resolver::InitialStyleForDocument(
+    let initial = crate::resolver::style_resolver::InitialStyleForDocument(
         &media,
         production_style_builder::ColorSchemeSettings::default(),
     );

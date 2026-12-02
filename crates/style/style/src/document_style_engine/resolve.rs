@@ -61,7 +61,7 @@ pub(super) struct MatchedRule {
     pub(super) user_agent_pseudo_sheet: bool,
     pub(super) specificity: u32,
     pub(super) proximity: u32,
-    pub(super) rule_identity: crate::resolver::production_style_resolver::ProductionRuleIdentity,
+    pub(super) rule_identity: crate::resolver::style_resolver::MatchedRuleIdentity,
     /// Exact entry emitted by SortAndTransferMatchedRules.
     pub(super) transferred: Option<crate::resolver::match_result::MatchedProperties>,
 }
@@ -104,7 +104,7 @@ pub(super) fn ConsumeProductionRuleCollection(
                     == Some(CSSUserAgentStyleSheetRole::kMarker),
             specificity: transferred.specificity,
             proximity: transferred.proximity,
-            rule_identity: crate::resolver::production_style_resolver::ProductionRuleIdentity {
+            rule_identity: crate::resolver::style_resolver::MatchedRuleIdentity {
                 sheet_identity: sheets[transferred.sheet_index].0.Identity(),
                 sheet_revision: sheets[transferred.sheet_index].0.Revision(),
                 rule_identity: transferred.rule_identity,
@@ -231,7 +231,7 @@ impl ResolverDependencyState {
     }
     pub(super) fn Merge(
         &mut self,
-        metrics: &crate::resolver::production_style_resolver::ProductionBaseStyleMetrics,
+        metrics: &crate::resolver::style_resolver::BaseStyleMetrics,
     ) {
         self.uses_root_relative_units |= metrics.uses_root_relative_units;
         self.uses_glyph_relative_units |= metrics.uses_glyph_relative_units;
@@ -1087,9 +1087,9 @@ impl DocumentStyleEngine {
         environment: Option<&dyn EnvironmentVariableResolver>,
         rule_sets: &ProductionResolverRuleSets,
         rule_collections: &Rc<
-            crate::resolver::production_style_resolver::ProductionRuleCollectionCache,
+            crate::resolver::style_resolver::ScopedRuleCollectionCache,
         >,
-        resolver_batch: &Rc<crate::resolver::production_style_resolver::ProductionResolverBatch>,
+        resolver_batch: &Rc<crate::resolver::style_resolver::CSSDefaultStyleSheets>,
         current_styles: &HashMap<usize, Persistent<ComputedStyle>>,
         current_custom: &HashMap<usize, Rc<CustomProperties>>,
     ) -> Result<Persistent<ComputedStyle>, DocumentStyleError> {
@@ -1124,7 +1124,7 @@ impl DocumentStyleEngine {
         let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
         let environment_state = CascadeEnvironment::new(environment);
         let mut collaborators =
-            crate::resolver::production_style_resolver::ProductionBaseStyleCollaborators::ordinary(
+            crate::resolver::style_resolver::StyleResolverCollaborators::ordinary(
                 font_root,
             );
         collaborators.pseudo_id = PseudoId::kPseudoIdOverscrollAreaParent;
@@ -1155,10 +1155,10 @@ impl DocumentStyleEngine {
         );
         collaborators.interaction = self.selectors.borrow().interaction;
         collaborators.color_scheme_settings = self.color_scheme_settings;
-        let output = crate::resolver::production_style_resolver::ApplyBaseStyleBuilderForElement(
-            crate::resolver::production_style_resolver::ProductionBaseStyleInputs {
+        let output = crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
+            crate::resolver::style_resolver::BaseStyleInputs {
                 matching:
-                    crate::resolver::production_style_resolver::ProductionRuleMatchingInputs {
+                    crate::resolver::style_resolver::RuleMatchingInputs {
                         document,
                         element_index: pseudo,
                         media,
@@ -1198,9 +1198,9 @@ impl DocumentStyleEngine {
         has_nested_marker: bool,
         production_rule_sets: Option<&ProductionResolverRuleSets>,
         rule_collections: &Rc<
-            crate::resolver::production_style_resolver::ProductionRuleCollectionCache,
+            crate::resolver::style_resolver::ScopedRuleCollectionCache,
         >,
-        resolver_batch: &Rc<crate::resolver::production_style_resolver::ProductionResolverBatch>,
+        resolver_batch: &Rc<crate::resolver::style_resolver::CSSDefaultStyleSheets>,
         current_styles: &HashMap<usize, Persistent<ComputedStyle>>,
         current_custom: &HashMap<usize, Rc<CustomProperties>>,
         root_style: Option<&ComputedStyle>,
@@ -1293,7 +1293,7 @@ impl DocumentStyleEngine {
             .borrow_mut()
             .BindDocument(document);
         let mut collaborators =
-            crate::resolver::production_style_resolver::ProductionBaseStyleCollaborators::ordinary(
+            crate::resolver::style_resolver::StyleResolverCollaborators::ordinary(
                 root,
             );
         collaborators.rule_collections = Some(rule_collections.clone());
@@ -1371,10 +1371,10 @@ impl DocumentStyleEngine {
         collaborators.selectors = Some(self.selectors.clone());
         collaborators.selector_backend = Some(selector_backend);
         collaborators.interaction = self.selectors.borrow().interaction;
-        match crate::resolver::production_style_resolver::ApplyBaseStyleBuilderForElement(
-            crate::resolver::production_style_resolver::ProductionBaseStyleInputs {
+        match crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
+            crate::resolver::style_resolver::BaseStyleInputs {
                 matching:
-                    crate::resolver::production_style_resolver::ProductionRuleMatchingInputs {
+                    crate::resolver::style_resolver::RuleMatchingInputs {
                         document,
                         element_index: index,
                         media,
@@ -1511,9 +1511,9 @@ impl DocumentStyleEngine {
         has_layout_context: bool,
         production_rule_sets: &ProductionResolverRuleSets,
         rule_collections: &Rc<
-            crate::resolver::production_style_resolver::ProductionRuleCollectionCache,
+            crate::resolver::style_resolver::ScopedRuleCollectionCache,
         >,
-        resolver_batch: &Rc<crate::resolver::production_style_resolver::ProductionResolverBatch>,
+        resolver_batch: &Rc<crate::resolver::style_resolver::CSSDefaultStyleSheets>,
         current_styles: &HashMap<usize, Persistent<ComputedStyle>>,
         current_custom: &HashMap<usize, Rc<CustomProperties>>,
         root_style: Option<&ComputedStyle>,

@@ -51,7 +51,7 @@ pub(crate) fn ApplyMatchResultWithFilter(
     // but cascade inheritance and relative-value resolution use the
     // InitialStyleForElement result as its parent.
     if inputs.is_document_element && inputs.parent.is_none() {
-        inputs.parent = Some(super::production_style_resolver::InitialStyleForDocument(
+        inputs.parent = Some(crate::resolver::style_resolver::InitialStyleForDocument(
             &inputs.media,
             inputs.color_scheme_settings,
         ));

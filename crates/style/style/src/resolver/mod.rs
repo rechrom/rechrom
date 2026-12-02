@@ -21,4 +21,3 @@ pub mod style_builder_converter;
 pub mod position_repeat_application;
 pub mod production_style_builder;
 pub(crate) mod production_style_cascade;
-pub(crate) mod production_style_resolver;
