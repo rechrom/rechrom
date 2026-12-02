@@ -145,8 +145,6 @@ impl PagePointerGeometryProvider {
                         editing: Default::default(),
                         lifecycle: Some(&lifecycle),
                         document: None,
-                        pre_paint: paint::PrePaintStep::Walk,
-                        animation_binding_nodes: None,
                     },
                     paint::Until::PrePaint,
                 );
