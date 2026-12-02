@@ -64,11 +64,11 @@ include imports and comments and are meant for sizing, not exactness.
 
 | Handle | Defined | Carries | Uses | Replacement |
 |---|---|---|---|---|
-| `DOMOwnerHandle` | `dom/src/persistent_document.rs` (now alias of `dom::Node`) | arena id + node id | 250 in 63 files: dom 150, browser 33, interaction_event_dispatch 10, interaction_default 10, webapi_events 9, style 8, document_loader 7, interaction 7, html 4, loader 3 | `dom::Node` (rename only) |
+| `DOMOwnerHandle` | `dom/src/persistent_document.rs` (now alias of `dom::Node`) | arena id + node id | 250 in 63 files: dom 150, browser 33, interaction_event_dispatch 10, interaction_default 10, webapi_events 9, style 8, document_loader 7, interaction 7, html 4, loader 3. R2-C3: none left in `crates/webapi` or Interaction's `EventListenerInterest` | `dom::Node` (rename only) |
 | bare `u64` node id + arena lookup | `PersistentDocument::FindNodeById` (`persistent_document.rs` ~9725) | node id only; arena implied by whichever owner the caller holds | `FindNodeById` 602 in 188 files: dom 166, browser 86, interaction_editing 74, interaction_default 61, interaction_focus 43, webapi_dom 38, interaction 24, webapi_html 20, style 19, webapi 16 | `dom::Node` / `Element` + `Index(&doc)` at engine boundaries; arena-internal code keeps `usize` indices |
 | `NodeHandle(index)` / `RootHandle()` / `NodeDocumentHandle(index)` | `persistent_document.rs` | produce `DOMOwnerHandle` | 91 / 260 / 30 (browser 71 `RootHandle`, interaction_editing 47, dom 43, style 19, interaction_event_dispatch 14, html 13) | stay; return `dom::Node` |
 | `TargetIdentity { owner: DOMOwnerHandle, id }` | `interaction_event_dispatch/src/core/dom/events/node_event_targets.rs:39` | document root handle + node id (0 = Window) | 14, 1 file | `dom::Node` (window keyed separately) |
-| `HostObjectId = u64` | `javascript/src/javascript_runtime.rs:9` | for nodes: the bare DOM node id; for other objects: a `WrapperStore` id | 445 in 58 files: webapi 166, webapi_events 87, javascript 65, webapi_webgl 29, webapi_dom 27, webapi_html 24, webapi_css 20 | node wrappers keyed by `dom::Node`; doors (`UpdateStyleForNode`, `ReadElementGeometry`, `WriteElementScroll`, ...) take `dom::Node` / `dom::Element` |
+| `HostObjectId = u64` | `javascript/src/javascript_runtime.rs:9` | for nodes: the bare DOM node id; for other objects: a `WrapperStore` id | 445 in 58 files: webapi 166, webapi_events 87, javascript 65, webapi_webgl 29, webapi_dom 27, webapi_html 24, webapi_css 20 | node wrappers keyed by `dom::Node`; doors take `dom::Node` / `dom::Element`. R2-C3: done for `UpdateStyleForNode`, `ReadElementGeometry`, `ReadUsedMetric`, `WriteElementScroll`, `ReadInnerText`, `ObserverTargets` and `read_document_focus` (the areas unwrap once: `webapi_dom::geometry::ElementFor`, observers `NativeNode` / `NativeElement`); still wrapper ids: `AnimationHost::UpdateStyle`, the HTML focus / click / form / FormData doors, `TextControlSelectionHost`, `FramePropertyGetter`, `CloseWatcherHost`, `ViewportScrollState::target_node_id`, `resolve_event_target` |
 | `layout::input::Node::InputId()` / `InputHitTestNodeOwner()` | `layout_base/src/internal/layout_node_metadata.rs:134` (`hit_test_node_owner_`) | the DOM node id a LayoutObject stands for | `InputId(` 147 (layout_base 112, browser 24, hit_testing 5); `InputHitTestNodeOwner` 5 | `LayoutObject::GetNode() -> Option<dom::Node>` (later round; layout's node metadata itself is not a DOM handle) |
 | observer target `fn NodeId(&self) -> u64` | `webapi/intersection_observer/src/observer.rs:12`, `webapi/resize_observer/src/lib.rs:53` | node id | 2 traits, 4 impls (browser `local_frame_intersection.rs`) | `fn Target(&self) -> dom::Element` |
 
@@ -142,5 +142,14 @@ as `LayoutSVGResourceClipper` / `LayoutSVGResourceMasker` read `Element` +
 5. **WebAPI**: node wrappers are keyed by `dom::Node` (the IDL object for
    Node/Element); `HostObjectId` stays only for non-node wrappers; the
    doors and observer targets take `dom::Node` / `dom::Element`.
+   Done in R2-C3: `DOMOwnerHandle` is gone from WebAPI;
+   `NativeTargetId` became `webapi_events::bound_events::ToV8Identity`,
+   the one EventTarget-to-wrapper mapping (`to_v8_traits.h`, shared with
+   composedPath); the layout lifecycle doors, `ObserverTargets` and the
+   document-focus door take `dom::Node` / `dom::Element`. A node
+   wrapper's `HostObjectId` is still its node id in the Window's arena,
+   so the unwrap (`FindNodeById(id)` then `NodeHandle` / `ElementHandle`)
+   stays at each binding entry (87 `FindNodeById` in `crates/webapi`)
+   until the runtime keys node wrappers by `dom::Node`.
 6. **Layout / browser**: `LayoutObject::GetNode()` returns `dom::Node`
    instead of the `InputId` u64; browser call sites follow each engine.
