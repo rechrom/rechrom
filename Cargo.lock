@@ -447,8 +447,8 @@ dependencies = [
  "compositor_values",
  "foundation",
  "image_resource",
+ "paint_artifact",
  "paint_input_types",
- "paint_model",
  "paint_skia",
  "scroll_animation",
  "skia",
@@ -548,8 +548,8 @@ dependencies = [
  "foundation",
  "getrandom 0.4.3",
  "layerize",
+ "paint_artifact",
  "paint_input_types",
- "paint_model",
  "paint_skia",
  "scroll_animation",
  "serde_json",
@@ -574,7 +574,7 @@ dependencies = [
  "cc_paint",
  "compositor_tree",
  "compositor_values",
- "paint_model",
+ "paint_artifact",
  "viz_common",
 ]
 
@@ -663,7 +663,7 @@ name = "compositor_tree"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "paint_model",
+ "paint_artifact",
  "scroll_snap",
 ]
 
@@ -681,7 +681,7 @@ dependencies = [
  "compositor_animation",
  "compositor_tree",
  "foundation",
- "paint_model",
+ "paint_artifact",
  "scroll_animation",
  "scroll_snap",
 ]
@@ -2211,7 +2211,8 @@ dependencies = [
  "layout_style",
  "navigation_history",
  "paint",
- "paint_model",
+ "paint_artifact",
+ "paint_shape",
  "url",
 ]
 
@@ -2311,7 +2312,8 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "paint",
- "paint_model",
+ "paint_artifact",
+ "paint_shape",
 ]
 
 [[package]]
@@ -2481,8 +2483,8 @@ dependencies = [
  "foundation",
  "getrandom 0.4.3",
  "paint",
+ "paint_artifact",
  "paint_input_types",
- "paint_model",
  "paint_skia",
  "scroll_animation",
  "serde_json",
@@ -3380,40 +3382,29 @@ version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "canvas",
+ "cc_paint",
  "foundation",
  "image_resource",
  "layout",
- "paint_chunk",
- "paint_commit",
+ "paint_artifact",
  "paint_input_types",
- "paint_model",
- "paint_record",
- "paint_reuse",
+ "paint_painter_base",
+ "paint_painters",
+ "paint_shape",
  "paint_walk",
  "prepaint",
 ]
 
 [[package]]
-name = "paint_chunk"
+name = "paint_artifact"
 version = "0.0.1"
 dependencies = [
+ "canvas_record",
  "foundation",
- "layout",
+ "image_resource",
  "paint_input_types",
- "paint_model",
-]
-
-[[package]]
-name = "paint_commit"
-version = "0.0.1"
-dependencies = [
- "browser_tracing",
- "foundation",
- "layout",
- "paint_input_types",
- "paint_model",
- "paint_record",
- "prepaint",
+ "scroll_snap",
+ "serde_json",
 ]
 
 [[package]]
@@ -3428,44 +3419,43 @@ dependencies = [
 ]
 
 [[package]]
-name = "paint_model"
+name = "paint_painter_base"
 version = "0.0.1"
 dependencies = [
  "foundation",
- "image_resource",
- "layout_geometry",
+ "layout",
  "layout_style",
+ "paint_artifact",
  "paint_input_types",
- "scroll_snap",
- "serde_json",
+ "prepaint",
 ]
 
 [[package]]
-name = "paint_record"
+name = "paint_painters"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "canvas",
- "cc_paint",
  "font_engine",
  "foundation",
  "image_resource",
  "layout",
  "layout_style",
- "paint_chunk",
+ "paint_artifact",
  "paint_input_types",
- "paint_model",
- "paint_reuse",
+ "paint_painter_base",
  "prepaint",
  "serde_json",
 ]
 
 [[package]]
-name = "paint_reuse"
+name = "paint_shape"
 version = "0.0.1"
 dependencies = [
- "paint_input_types",
- "paint_model",
+ "foundation",
+ "layout_geometry",
+ "layout_style",
+ "paint_artifact",
 ]
 
 [[package]]
@@ -3476,8 +3466,9 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "layout_style_paint",
+ "paint_artifact",
  "paint_input_types",
- "paint_model",
+ "paint_shape",
  "skia",
 ]
 
@@ -3488,9 +3479,9 @@ dependencies = [
  "browser_tracing",
  "foundation",
  "layout",
+ "paint_artifact",
  "paint_input_types",
- "paint_model",
- "paint_record",
+ "paint_painter_base",
  "prepaint",
 ]
 
@@ -3689,9 +3680,9 @@ dependencies = [
  "layout",
  "layout_geometry",
  "layout_style",
+ "paint_artifact",
  "paint_input_types",
- "paint_model",
- "paint_reuse",
+ "paint_shape",
 ]
 
 [[package]]
@@ -3854,8 +3845,8 @@ dependencies = [
  "foundation",
  "image_resource",
  "paint",
+ "paint_artifact",
  "paint_input_types",
- "paint_model",
  "skia",
  "viz_common",
 ]
@@ -4066,7 +4057,7 @@ dependencies = [
  "compositor_tree",
  "compositor_values",
  "foundation",
- "paint_model",
+ "paint_artifact",
  "raster",
  "renderer",
  "skia",
@@ -5070,7 +5061,7 @@ dependencies = [
  "compositor_tree",
  "compositor_values",
  "image_resource",
- "paint_model",
+ "paint_artifact",
  "scroll_animation",
 ]
 

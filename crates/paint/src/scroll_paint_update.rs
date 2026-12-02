@@ -5,7 +5,7 @@
 #![allow(non_snake_case)]
 
 use layout::fragment::ResidentBoxGeometry as _;
-use paint_model::{
+use paint_artifact::{
     display_item_id::DisplayItemIdType,
     geometry_mapper::{MapRectToRoot, MapRectWithTransforms, MultiplyTransforms},
     paint_property_tree::{
@@ -14,11 +14,8 @@ use paint_model::{
     },
     PaintRect,
 };
-use paint_record::{
-    paint_context,
-    paint_engine::{DisplayItem, PaintPhase},
-    paint_info, scrollable_area_painter, PaintRecording,
-};
+use paint_artifact::{artifact_access, DisplayItem, PaintPhase, PaintRecording};
+use paint_painter_base::{paint_context, paint_info, paint_object, PainterRegistry};
 use prepaint::fragment_data::PrePaintFragmentData;
 use prepaint::pre_paint_tree_walk::{
     PaintFragmentSource, PrePaintTreeWalk,
@@ -171,7 +168,7 @@ fn gather<'a>(
     };
     let local = data.PaintOffset();
     let snap = data.FlatReplay().paint_snap_offset;
-    let object = paint_record::paint_object::PaintObject::FromCursor(cursor, Default::default());
+    let object = paint_object::PaintObject::FromCursor(cursor, Default::default());
     nodes.push(CapturedOccurrence {
         cursor,
         data,
@@ -225,7 +222,7 @@ fn world_transform(
     if let Some(matrix) = worlds.get(&node.id) {
         return *matrix;
     }
-    let (parent_link, local) = paint_model::property_cell::with_access(|access| {
+    let (parent_link, local) = paint_artifact::property_cell::with_access(|access| {
         let state = node.state(access);
         (state.parent.clone(), state.matrix)
     });
@@ -338,7 +335,7 @@ fn mask_outputs(nodes: &[CapturedOccurrence<'_>]) -> Option<BTreeMap<u64, PaintR
         // (object_paint_properties.h:370-381), whose parent is the masked
         // content's effect.
         let mask_effect = node.data.PaintProperties()?.Mask().cloned()?;
-        let content_effect_id = paint_model::property_cell::with_access(|access| {
+        let content_effect_id = paint_artifact::property_cell::with_access(|access| {
             mask_effect.Parent(access).map(|parent| parent.id)
         })?;
         outputs.insert(
@@ -357,7 +354,7 @@ fn effect_mask_output(
     if let Some(bounds) = cache.get(&effect.id) {
         return Some(*bounds);
     }
-    let (parent, has_mask) = paint_model::property_cell::with_access(|access| {
+    let (parent, has_mask) = paint_artifact::property_cell::with_access(|access| {
         let state = effect.state(access);
         (state.parent.clone(), state.has_mask)
     });
@@ -391,7 +388,7 @@ fn clip_output(
         return Some(*bounds);
     }
     let (has_filter, parent, rect, transform, has_path) =
-        paint_model::property_cell::with_access(|access| {
+        paint_artifact::property_cell::with_access(|access| {
             let state = clip.state(access);
             (
                 state.pixel_moving_filter.is_some(),
@@ -488,7 +485,7 @@ impl RetainedScrollPaintState {
             HashMap::new();
         let recorded_clients: HashSet<(u64, u32)> = artifact
             .display_items
-            .get(&paint_record::artifact_access())
+            .get(&artifact_access())
             .iter()
             .filter(|item| !item.is_tombstone && item.draws_content)
             .map(|item| (item.id.client_id, item.id.fragment))
@@ -507,7 +504,7 @@ impl RetainedScrollPaintState {
             }
             let data = node.data;
             let mask_effect = data.PaintProperties()?.Mask().cloned()?;
-            let effect_id = paint_model::property_cell::with_access(|access| {
+            let effect_id = paint_artifact::property_cell::with_access(|access| {
                 mask_effect.Parent(access).map(|parent| parent.id)
             })?;
             let state = data.LocalBorderBoxProperties();
@@ -636,7 +633,7 @@ impl RetainedScrollPaintState {
                 controls: f
                     .ViewScrollbars()
                     .map(|scrollbars| {
-                        let object = paint_record::paint_object::PaintObject::FromCursor(
+                        let object = paint_object::PaintObject::FromCursor(
                             node.cursor,
                             Default::default(),
                         );
@@ -949,6 +946,7 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
     prepaint: &mut PrePaintTreeWalk,
     retained_scroll_state: &mut Option<RetainedScrollPaintState>,
     retained_scroll_state_initialized: &mut bool,
+    painters: &PainterRegistry,
 ) -> Result<ScrollPropertyUpdate, ScrollPaintInvalidation> {
     use ScrollPaintInvalidation::*;
     let started = browser_tracing::profile_input().then(std::time::Instant::now);
@@ -991,7 +989,7 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
     let retained = retained_scroll_state.as_ref().ok_or(MissingCoverage)?;
     if let Some((index, chunk)) = artifact
         .chunks
-        .get(&paint_record::artifact_access())
+        .get(&artifact_access())
         .iter()
         .enumerate()
         .find(|(_, chunk)| !chunk.CanMatchOldChunk())
@@ -1086,7 +1084,7 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
     // values captured with the retained state; a rejection is followed by the
     // ordinary lifecycle, which computes these same values.
     let store = &mut prepaint.property_node_store;
-    paint_model::property_cell::with_writer(|writer| store.ApplyRetainedScrollUpdate(writer, &updates));
+    paint_artifact::property_cell::with_writer(|writer| store.ApplyRetainedScrollUpdate(writer, &updates));
     // The ScrollTranslation values the walk's flat child contexts carry.
     prepaint.PropertyValuesChangedOutsideWalk();
     drop(property_trace);
@@ -1217,7 +1215,7 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
     let mut replacements: Vec<(
         usize,
         Vec<DisplayItem>,
-        Option<paint_record::ScrollbarDisplayItemData>,
+        Option<paint_artifact::ScrollbarDisplayItemData>,
     )> = Vec::new();
     let scrollbar_trace = browser_tracing::span("paint_record", "ScrollPaint.UpdateScrollbars");
     for (old, f) in retained.fragments.iter().zip(&nodes) {
@@ -1235,14 +1233,15 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
         // the paint offset, flat-to-property delta and property states the
         // capture recorded.
         let mut controls = PaintRecording::default();
-        let context = RefCell::new(paint_context::PaintContext::WithCaret(&mut controls, None));
-        scrollable_area_painter::ScrollableAreaPainter::new(
-            paint_record::paint_object::PaintObject::FromCursor(f.Cursor(), Default::default()),
-            &context,
-        )
-        .PaintOverflowControls(&paint_info::PaintInfo::new(&context, geometry.phase));
+        let mut paint_context = paint_context::PaintContext::WithCaret(&mut controls, None);
+        paint_context.BindPainterRegistry(painters);
+        let context = RefCell::new(paint_context);
+        (painters.paint_overflow_controls)(
+            paint_object::PaintObject::FromCursor(f.Cursor(), Default::default()),
+            &paint_info::PaintInfo::new(&context, geometry.phase),
+        );
         drop(context);
-        let access = paint_record::artifact_access();
+        let access = artifact_access();
         for record in controls.display_items.get(&access) {
             let key = (record.id.client_id, record.id.fragment, record.id.r#type.0);
             let indices = old_record_indices.get_or_insert_with(|| {
@@ -1325,7 +1324,7 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
     // instead of copying the whole list on each scroll step.
     if artifact
         .chunks
-        .get(&paint_record::artifact_access())
+        .get(&artifact_access())
         .iter()
         .any(|chunk| !chunk.is_moved_from_cached_subsequence)
     {
@@ -1340,14 +1339,14 @@ pub fn TryUpdateScrollPropertiesWithPrePaint(
             record.scrollbar = scrollbar;
             changed = true;
         }
-        let access = paint_record::artifact_access();
+        let access = artifact_access();
         let record = &artifact.display_items.get(&access)[index];
         if record.RecordOps(artifact) != ops.as_slice() {
             if record.record_source.is_some() {
                 // A drawing moved in from the cache shares its record
                 // allocation with earlier recordings: give it its own record.
                 let range = 0..ops.len();
-                artifact.display_items.make_mut()[index].record_source = Some(paint_record::RecordSource {
+                artifact.display_items.make_mut()[index].record_source = Some(paint_artifact::RecordSource {
                     ops: std::sync::Arc::new(ops),
                     range,
                 });

@@ -53,7 +53,14 @@ const ROOTS: &[(&str, Root)] = &[
     ("layout_style", Root::Value),
     ("paint_input_types", Root::Value),
     ("layout_style_paint", Root::Value),
-    ("paint_model", Root::Value),
+    // Blink platform/graphics/paint (PaintController, DisplayItem, PaintChunk,
+    // PaintArtifact, property trees, GeometryMapper): named by Paint and the
+    // cc side.
+    ("paint_artifact", Root::Value),
+    // Style-dependent shape builders over paint_artifact geometry (BasicShape
+    // and border-shape paths, ContouredBorderGeometry, path hit-test
+    // factories), named by Paint, paint_skia and Interaction.
+    ("paint_shape", Root::Value),
     ("paint_skia", Root::Value),
     ("css_parser", Root::Value),
     ("navigation_history", Root::Value),
@@ -148,10 +155,8 @@ const ENGINES: &[Engine] = &[
         internals: &[
             "prepaint",
             "paint_walk",
-            "paint_reuse",
-            "paint_record",
-            "paint_chunk",
-            "paint_commit",
+            "paint_painter_base",
+            "paint_painters",
         ],
         // HTMLCanvasPainter paints the canvas frame (core/paint/html_canvas_painter.cc).
         uses: &["layout", "canvas"],
@@ -256,7 +261,8 @@ const ENGINES: &[Engine] = &[
         // reads PrePaint's committed FragmentData / ObjectPaintProperties
         // through PaintLayerQueries, ClipPathClipper::HitTest and the
         // PaintLayer classification: core/paint/paint_layer.cc HitTestLayer,
-        // core/paint/clip_path_clipper.cc. Paint values come from paint_model.
+        // core/paint/clip_path_clipper.cc. Paint values come from paint_artifact
+        // and paint_shape.
         uses: &["dom", "cssom", "html", "layout", "paint"],
     },
     Engine {

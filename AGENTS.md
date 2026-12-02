@@ -200,16 +200,36 @@ internal.
   algorithms. It does not parse CSS, fetch resources, record final paint
   commands, raster or present.
 
-**Paint**: `prepaint` (property trees, coordinates, culling, invalidation) →
-`paint_walk` (paint order, phases, culling) → per object `paint_reuse` (cache
-and retained-state proofs) → `paint_record` (backend-neutral PaintOps) →
-`paint_chunk` (DisplayItem grouping) → `paint_commit` (completes the
-`PaintArtifact`). `paint` is the facade and lifecycle orchestrator.
-Shared roots: `paint_model` (property-tree, coordinate, path, low-level paint
-values and the recorded paint op `DisplayItem` / `PaintOpType`; names no
-Layout type), `paint_skia` (Skia path values for geometry
-services). core/paint code that reads Layout fragments (PaintLayer
-classification, fragment border edges and radii) lives in `prepaint`.
+**Paint**: `prepaint` (core/paint PrePaint: property trees, coordinates,
+culling, invalidation, retained-state proofs) → `paint_walk`
+(PaintLayerPainter, paint order, phases, culling; dispatch by object type) →
+the painter families (`paint_painters`, one temporary crate until it splits
+into `paint_painter_{box,inline,table,svg,forms,replaced,mathml}`), over
+`paint_painter_base` (core/paint painter infrastructure: PaintInfo,
+`PaintObject`, the `PaintContext` around the platform `GraphicsContext`,
+ScopedPaintState, ObjectPainter helpers and the `PainterRegistry`) → records
+into `paint_artifact`. `paint` is the facade and lifecycle orchestrator; it
+also completes and publishes the `PaintArtifact` (`paint_commit` module) and
+builds the cc::PaintRecord over it.
+Painters are registered like the Layout algorithms: each painter crate
+exposes `registration::Register(&mut PainterRegistry)` (a plain table of fn
+pointers whose unregistered entries panic with their name);
+`paint::CreatePainterRegistry` calls them once when the `PaintEngine` is
+built and binds the table into every recording's `PaintContext`. The walk,
+and a painter family calling another family, dispatch through it; calls
+inside one Blink painter family stay direct.
+Shared roots: `paint_artifact` (Blink platform/graphics/paint:
+PaintController, DisplayItem / DisplayItemList and the recorded paint op
+`DisplayItem` / `PaintOpType`, PaintChunker, the `PaintRecording` artifact,
+the subsequence cache and recorder scopes, paint property trees,
+GeometryMapper, CullRect, paths and filters; names no Layout crate — the
+painted object reaches its recorders as a `DisplayItemClient`),
+`paint_shape` (style-dependent shape builders over `paint_artifact`
+geometry: BasicShape and border-shape paths, ContouredBorderGeometry from
+ComputedStyle, path hit-test factories) and `paint_skia` (Skia path values
+for geometry services). core/paint code that reads Layout fragments
+(PaintLayer classification, fragment border edges and radii) lives in
+`prepaint`.
 `PaintEngine` has two doors: `Apply(PaintMutation) -> LifecycleInvalidation`
 (every outside input, changed in place, reporting the dirty phases) and
 `Update(PaintUpdateInput, Until) -> PaintUpdateResult` (`Until::PrePaint`,
@@ -219,8 +239,10 @@ containers). The caller only names the target; Paint decides how PrePaint
 starts (pending deferred updates, retained walk, direct scroll update) and
 returns direct-update outcomes in the result. Read-only queries are
 `PaintLifecycle`, `PaintPropertyUpdates` and `PaintLayerQueries`.
-Trace categories: `prepaint`, `paint_walk`, `paint_reuse`, `paint_record`,
-`paint_chunk`, `paint_commit`.
+Trace categories: `prepaint`, `paint_walk`, and for the recording counters
+and spans `paint_reuse` (cache hits), `paint_record` (ops and items),
+`paint_chunk` (chunking) and `paint_commit` (publication); these names
+outlive their former packages so traces stay comparable.
 
 - Output is the `PaintArtifact` (display items, paint chunks naming the live
   property nodes, resource-dependency indices), borrowed by Layerize. Paint owns no network,
@@ -246,7 +268,7 @@ Trace categories: `prepaint`, `paint_walk`, `paint_reuse`, `paint_record`,
 - Paint property nodes belong to the document sequence that built them.
   Their mutable members (change markers, cc node ids), the GeometryMapper
   cache generations and the root sentinels are sequence-confined
-  (`paint_model::property_cell`): node members are read and written through
+  (`paint_artifact::property_cell`): node members are read and written through
   the `PropertyAccess` proof; other threads may only hold and drop the
   `Arc`s.
 - A property node is one live object per ObjectPaintProperties slot, updated
@@ -304,7 +326,7 @@ with `ProxyImpl` receiving the commit.
   RasterBufferProvider, the UI-resource raster capability) live under
   `crates/compositor/`. They
   carry only source-aligned values and algorithms used by both sides, depend
-  only on each other and on value crates (`paint_model` geometry,
+  only on each other and on value crates (`paint_artifact` geometry,
   `foundation`, `skia`, `browser_tracing`, `image_resource`), and never own
   Page, facade or thread lifecycle. Every other `crates/compositor` package
   is impl-only: neither Layerize nor any crate outside the compositor family

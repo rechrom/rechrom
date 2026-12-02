@@ -5,7 +5,9 @@
 //! Page connects DOM mutation notifications and the style/layout/paint lifecycle;
 //! each engine owns its state and invalidation, like LocalFrameView lifecycle wiring.
 pub(crate) mod canvas_2d;
-use paint::{PaintLifecycle as _, PaintPropertyUpdates as _};
+use paint::{
+    DocumentImageContainerRecords as _, PaintLifecycle as _, PaintPropertyUpdates as _,
+};
 use layout::fragment::ResidentBoxGeometry as _;
 use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;

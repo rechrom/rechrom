@@ -16,14 +16,13 @@ DEFAULT_CHROMIUM = REPO.parent / "src"
 
 PACKAGE_RESPONSIBILITIES = (
     ("layout_fragment/prepaint", "exports source Layout fragments, style facts, scroll facts, and retained revisions"),
-    ("layoutng_foundation/paint_model", "owns shared paint identities and Chromium compositing-reason constants"),
-    ("paint_model", "owns property-tree, geometry-mapping, cull-rect, clip, and filter value types"),
+    ("layoutng_foundation/paint_artifact", "owns shared paint identities and Chromium compositing-reason constants"),
+    ("paint_artifact", "owns property-tree, geometry-mapping, cull-rect, clip and filter values, PaintController, display items, chunking, the subsequence cache and the PaintArtifact"),
+    ("paint_shape", "builds style-dependent shape paths and contoured borders over paint_artifact geometry"),
     ("prepaint", "builds paint properties, updates cull rects, and computes paint invalidation"),
     ("paint_walk", "walks paint layers/fragments in paint order and selects paint phases"),
-    ("paint_record", "records display items and drawing operations through PaintController and painters"),
-    ("paint_chunk", "groups display items by property state and carries hit-test/capture metadata"),
-    ("paint_reuse", "compares retained pre-paint state and admits reusable paint output"),
-    ("paint_commit", "assembles the PaintArtifact and publishes scroll paint updates"),
+    ("paint_painter_base", "owns PaintInfo, PaintObject, the paint context, ScopedPaintState and the PainterRegistry"),
+    ("paint_painters", "records display items and drawing operations through the painter families"),
     ("paint", "orchestrates the complete Paint phase across the responsibility packages above"),
 )
 

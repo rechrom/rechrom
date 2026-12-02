@@ -43,7 +43,7 @@ pub enum PaintMutation {
     ScrollOffsetChanged,
     /// VisualViewport setters mark needs_paint_property_update_ (core/frame/visual_viewport.cc:409,436,614,633,654);
     /// PrePaint pulls it (visual_viewport.cc:145). Replaces SetVisualViewportState.
-    VisualViewportChanged(paint_model::PaintVisualViewportState),
+    VisualViewportChanged(paint_artifact::PaintVisualViewportState),
     /// HTMLMediaElement::SetCcLayer (core/html/media/html_media_element.cc:4791-4797); VideoPainter pulls the layer
     /// (core/paint/video_painter.cc:84-90). Replaces SetForeignLayer.
     SetCcLayer {

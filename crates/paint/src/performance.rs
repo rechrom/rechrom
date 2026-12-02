@@ -8,8 +8,8 @@
 pub struct PaintPerformanceSnapshot {
     pub prepaint: prepaint::PrePaintUpdateStats,
     pub walk: paint_walk::PaintWalkMetrics,
-    pub reuse: paint_reuse::PaintReuseMetrics,
-    pub record: paint_record::PaintRecordMetrics,
-    pub chunk: paint_chunk::PaintChunkMetrics,
-    pub commit: paint_commit::PaintCommitMetrics,
+    pub reuse: paint_artifact::PaintReuseMetrics,
+    pub record: paint_artifact::PaintRecordMetrics,
+    pub chunk: paint_artifact::PaintChunkMetrics,
+    pub commit: crate::paint_commit::PaintCommitMetrics,
 }
