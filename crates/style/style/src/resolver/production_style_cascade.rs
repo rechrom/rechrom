@@ -2582,7 +2582,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
             .as_ref()
             .map(|context| context.Mode())
             .unwrap_or(CSSParserMode::kHTMLStandardMode);
-        Rc::new(ResolverValue::<Self>::new(
+        Rc::new(ResolverValue::new(
             CSSValuePayload::kUnparsedDeclarationClass(
                 production_css_value::CSSUnparsedDeclarationValue {
                     data,
@@ -2942,7 +2942,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         }
         drop(guard);
         stream.ConsumeWhitespace();
-        Rc::new(ResolverValue::<Self>::new(CSSValuePayload::kFunctionClass(
+        Rc::new(ResolverValue::new(CSSValuePayload::kFunctionClass(
             production_css_value::CSSFunctionValue {
                 function_id: CSSValueID::kIdent,
                 arguments: production_css_value::CSSValueList::new(
@@ -3675,7 +3675,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         feature: &Self::MediaQueryFeatureExpNode,
     ) -> Rc<ResolverValue> {
         let value = feature.ReferenceValue();
-        Rc::new(ResolverValue::<Self>::new(
+        Rc::new(ResolverValue::new(
             CSSValuePayload::kUnparsedDeclarationClass(
                 production_css_value::CSSUnparsedDeclarationValue {
                     data: value.data.clone(),
