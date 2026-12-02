@@ -178,16 +178,13 @@ pub fn ApplyInlineProperties(
     setup_trace.set("properties", properties.len() as f64);
     // The element context owns the input's parent handle (moved, not
     // re-rooted); only the root needs a second handle for the state.
-    let element = Rc::new(ElementResolveContext {
-        node: inputs.subject_node,
-        parent: inputs.parent.take(),
-        root: inputs.root_style.take(),
-        pseudo_id: inputs.pseudo_id,
-    });
-    let request = StyleRequest {
-        pseudo_id: inputs.pseudo_id,
-        originating_style: None,
-    };
+    let element = Rc::new(ElementResolveContext::new(
+        inputs.subject_node,
+        inputs.parent.take(),
+        inputs.root_style.take(),
+        inputs.pseudo_id,
+    ));
+    let request = StyleRequest::Pseudo(inputs.pseudo_id, None);
     let media = std::mem::take(&mut inputs.media);
     let state = StyleResolverState::new(
         &inputs,
@@ -273,12 +270,12 @@ pub fn ApplyMatchResultWithFilter(
     // InitialStyleForElement result as its parent; the caller supplies it as
     // `inputs.parent`.
     let parent = inputs.parent.clone();
-    let element = Rc::new(ElementResolveContext {
-        node: inputs.subject_node,
-        parent: parent.clone(),
-        root: inputs.root_style.clone(),
-        pseudo_id: inputs.pseudo_id,
-    });
+    let element = Rc::new(ElementResolveContext::new(
+        inputs.subject_node,
+        parent.clone(),
+        inputs.root_style.clone(),
+        inputs.pseudo_id,
+    ));
     if inputs.is_document_element {
         PrependDocumentElementUserAgentDeclarations(&mut inputs.match_result);
     }
@@ -288,12 +285,12 @@ pub fn ApplyMatchResultWithFilter(
     // branches on the translated state path instead of inferring them from the
     // final builder after the cascade has started.
     let request = StyleRequest {
-        pseudo_id: inputs.pseudo_id,
         originating_style: inputs.originating_style.clone().or_else(|| {
             (inputs.pseudo_id != PseudoId::kPseudoIdNone)
                 .then(|| parent.clone())
                 .flatten()
         }),
+        ..StyleRequest::Pseudo(inputs.pseudo_id, None)
     };
     let state = StyleResolverState::new(
         &inputs,

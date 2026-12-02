@@ -15,7 +15,7 @@ use style_sheets::media_queries::{
     web_preferences::{HoverType, OutputDeviceUpdateAbilityType, PointerType},
     window_show_state::WindowShowState,
 };
-use crate::media_query_container::*;
+use crate::media_queries::media_query_container::*;
 use style_sheets::media_queries::{
     container_state::*, media_values::MediaValues, MediaValuesCached, MediaValuesCachedData,
 };
@@ -755,7 +755,7 @@ fn ComputeRegisteredContainerValue(
 
 // cpp: css_to_length_conversion_data.h:293-342; media_query_evaluator.cc:1745-1779.
 fn LengthConversionFlags(unit: UnitType) -> u32 {
-    use crate::media_query_container::StyleQueryConversionFlags as F;
+    use crate::media_queries::media_query_container::StyleQueryConversionFlags as F;
     use UnitType::*;
     match unit {
         kEms | kQuirkyEms => F::EM,

@@ -1610,7 +1610,7 @@ impl<'a> StyleResolverState<'a> {
         ) {
             return false;
         }
-        let (Some(document), Some(node)) = (self.document, element.node) else {
+        let (Some(document), Some(node)) = (self.document, element.element) else {
             self.unsupported("base-appearance-owner");
             return false;
         };
@@ -1670,7 +1670,7 @@ impl<'a> StyleResolverState<'a> {
             self.unsupported("container-query-owner");
             return None;
         };
-        let Some(subject) = element.node else {
+        let Some(subject) = element.element else {
             self.unsupported("container-query-subject");
             return None;
         };
@@ -1679,15 +1679,15 @@ impl<'a> StyleResolverState<'a> {
                 subject,
                 pseudo,
                 selector,
-                nearest_size_container.and_then(|element| element.node),
+                nearest_size_container.and_then(|element| element.element),
             )
             .map(|node| {
-                Rc::new(ElementResolveContext {
-                    node: Some(node),
-                    parent: None,
-                    root: element.root.clone(),
-                    pseudo_id: PseudoId::kPseudoIdNone,
-                })
+                Rc::new(ElementResolveContext::new(
+                    Some(node),
+                    None,
+                    element.root_element_style.clone(),
+                    PseudoId::kPseudoIdNone,
+                ))
             })
     }
     pub(crate) fn QueryFindContainer(
@@ -1700,13 +1700,8 @@ impl<'a> StyleResolverState<'a> {
             self.unsupported("container-query-owner");
             return None;
         };
-        let node = runtime.FindContainer(starting.and_then(|element| element.node), selector)?;
-        Some(Rc::new(ElementResolveContext {
-            node: Some(node),
-            parent: None,
-            root: None,
-            pseudo_id: PseudoId::kPseudoIdNone,
-        }))
+        let node = runtime.FindContainer(starting.and_then(|element| element.element), selector)?;
+        Some(Rc::new(ElementResolveContext::ForElement(node)))
     }
     pub(crate) fn NearestContainerChange(&self) -> ProductionContainerChange {
         ProductionContainerChange::NearestContainer
@@ -1725,7 +1720,7 @@ impl<'a> StyleResolverState<'a> {
             self.unsupported("container-query-owner");
             return false;
         };
-        let Some(node) = container.node else {
+        let Some(node) = container.element else {
             self.unsupported("container-query-container");
             return false;
         };

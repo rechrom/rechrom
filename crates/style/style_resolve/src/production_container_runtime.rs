@@ -7,11 +7,19 @@
 #![allow(non_snake_case, dead_code)]
 
 use crate::{
+    custom_properties::{
+        AttributeResolutionState, AttributeResolver, CustomProperties,
+        EnvironmentVariableResolver, SubstitutionContext,
+    },
     kleene_value::KleeneValue,
+    media_queries::production_container_query::{
+        ContainerState, ContainerStyleResolver, DocumentMediaValues,
+    },
     production_attribute_source::PersistentAttributeSource,
-    production_container_query::{ContainerState, ContainerStyleResolver, DocumentMediaValues},
     production_css_value::{CSSUnparsedDeclarationValue, Value},
+    style_resolver_state::ComputedStyleHandle,
 };
+use style_match::{match_result::MatchResult, media_query_result::MediaQueryResultFlags};
 use style_sheets::media_queries::{
     conditional_exp_node::ConditionalExpNodeVisitor,
     media_query_evaluator::MediaQueryEvaluator,
@@ -20,17 +28,9 @@ use style_sheets::media_queries::{
 };
 use style_sheets::property_registry::PropertyRegistry;
 
-// cpp: container_query.h ContainerQuery, over the production CSSValue classes.
-pub type ContainerQuery =
-    style_parser::container_query::ContainerQuery<Value, CSSUnparsedDeclarationValue>;
-use style_match::{match_result::MatchResult, media_query_result::MediaQueryResultFlags};
-use crate::{
-    custom_properties::{
-        AttributeResolutionState, AttributeResolver, CustomProperties,
-        EnvironmentVariableResolver, SubstitutionContext,
-    },
-    style_resolver_state::ComputedStyleHandle,
-};
+/// The typed container query that RuleSet container intervals carry
+/// (style_rule.h StyleRuleContainer::GetContainerQuery).
+pub use style_sheets::style_rule::ContainerQuery;
 use dom::persistent_document::{DOMNamespace, DOMNodeType};
 use foundation::{AtomicString, IsHorizontalWritingMode};
 use layout_style::style::{computed_style::ComputedStyle, computed_style_constants::PseudoId};
@@ -482,7 +482,7 @@ impl ProductionContainerRuntime<'_> {
         // container's CSSContainerValues.
         let evaluator = MediaQueryEvaluator::new(&values);
         let mut flags = MediaQueryResultFlags::default();
-        let value = crate::media_query_container::EvalContainerNode(
+        let value = crate::media_queries::media_query_container::EvalContainerNode(
             &evaluator,
             condition,
             Some(&mut flags),

@@ -1,5 +1,6 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Typed literal/raw-string branches of CSSAttrType and attribute lookup.
+//! The live-DOM attribute source for attr() substitution and container
+//! style() queries (StyleCascade reads Element::getAttribute).
 #![allow(non_snake_case)]
 use foundation::{AtomicString, String};
 pub use crate::custom_properties::{

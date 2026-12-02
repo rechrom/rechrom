@@ -1,88 +1,26 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //!
-//! Production bridge from the translated RuleSet buckets to the retained
-//! SelectorChecker over the live dom Document.
-//!
-//! Ordinary element and generated-pseudo rules use this bridge as their
-//! production candidate and selector-matching path. Unsupported selectors
-//! remain unsupported by the parser and matcher.
+//! StyleEngine's RuleSet invalidation (style_engine.cc
+//! ApplyRuleSetInvalidationForTreeScope / ApplyRuleSetInvalidationForElement):
+//! changed RuleSets are probed against each candidate element through the
+//! translated ElementRuleCollector (`style_resolve::element_rule_collector`).
 #![allow(non_snake_case)]
 
-use crate::active_style_sheets::ActiveStyleSheet;
-use crate::cascade_layer_map::CascadeLayerMap;
 use crate::css_selector::{CSSSelector, MatchType, PseudoType, RelationType};
-use crate::element_rule_collector::{
-    AddRuleSetToRuleSetGroupList, ElementRuleCollector, MatchRequest,
-};
-use crate::part_names::PartNames;
-use crate::selector_document::SelectorDocumentState;
-use crate::production_element_rule_collector::{
-    ProductionElementResolveContext, ProductionElementRuleCollectorRuntime,
-    ProductionStyleRecalcContext, ProductionTreeScope,
-};
-use crate::production_rule_context::ProductionPseudoRequest;
-use crate::production_container_runtime::ProductionContainerRuntime;
-use style_match::{
-    cascade_origin::CascadeOrigin,
-    match_result::{MatchResult, MatchedProperties},
-};
 use crate::rule_set::RuleSet;
-use dom::persistent_document::{CompatibilityMode, DOMNamespace, DOMNodeType};
+use crate::selector_document::SelectorDocumentState;
+use dom::persistent_document::{CompatibilityMode, DOMNamespace};
 use dom::Document;
-use foundation::{AtomicString, EInsideLink};
-use layout_style::style::computed_style_constants::PseudoId;
-use std::{
-    collections::{HashMap, HashSet},
-    rc::Rc,
+use std::{collections::HashSet, rc::Rc};
+use style_resolve::element_rule_collector::{
+    AddRuleSetToRuleSetGroupList, AnyRuleCausesInvalidation, ScopedStyleResolver,
 };
-
-#[derive(Clone)]
-pub(crate) struct ProductionTransferredRule {
-    pub sheet_index: usize,
-    pub rule_identity: usize,
-    pub specificity: u32,
-    pub proximity: u32,
-    pub matched: MatchedProperties,
-}
-
-pub(crate) struct ProductionRuleSetInput {
-    pub sheet_index: usize,
-    pub rule_set: Rc<RuleSet>,
-    /// Parent element of the CSSStyleSheet owner (or adopted-sheet shadow
-    /// host), matching ScopedStyleResolver::ImplicitScopeTrigger.
-    pub implicit_scope_trigger: Option<usize>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct ProductionRuleMatchReport {
-    pub collector_invocations: usize,
-    pub transferred_property_sets: usize,
-    pub candidates_considered: usize,
-    pub selector_matches: usize,
-}
-
-/// One matched rule's declarations with its cascade origin, retained for
-/// StyleResolver::StyleRulesForElement (style_resolver.cc:2445-2458) like an
-/// entry of Blink's StyleRuleList. Built here by the collector; read by
-/// `crate::serialization_style_query`.
-pub(crate) struct SerializationDeclaration {
-    pub origin: CascadeOrigin,
-    pub properties: Rc<
-        style_parser::css_property_value_set::CSSPropertyValueSetRuleHandle,
-    >,
-}
-
-pub(crate) struct ProductionRuleMatchCollection {
-    pub serialization_declarations: Vec<SerializationDeclaration>,
-    pub report: ProductionRuleMatchReport,
-    pub rules: Vec<ProductionTransferredRule>,
-}
 
 /// RuleSet's strongest subject-compound key. Both normal collection and
 /// changed-RuleSet invalidation use this as a lossless precondition before
 /// invoking SelectorChecker.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum ProductionSelectorBucket {
+pub(crate) enum SelectorBucket {
     Id(String),
     Class(String),
     Attribute(String),
@@ -91,16 +29,16 @@ pub(crate) enum ProductionSelectorBucket {
     Universal,
 }
 
-pub(crate) fn ProductionSelectorBucketForComplexSubject(
+pub(crate) fn SelectorBucketForComplexSubject(
     subject: crate::css_selector::CSSSelectorComplex<'_>,
-) -> ProductionSelectorBucket {
+) -> SelectorBucket {
     let mut class_name = None;
     let mut attribute = None;
     let mut tag = None;
     for selector in subject.SimpleSelectors() {
         match selector.Match() {
             MatchType::kId => {
-                return ProductionSelectorBucket::Id(selector.Value().Utf8());
+                return SelectorBucket::Id(selector.Value().Utf8());
             }
             MatchType::kClass if class_name.is_none() => {
                 class_name = Some(selector.Value().Utf8());
@@ -129,13 +67,13 @@ pub(crate) fn ProductionSelectorBucketForComplexSubject(
         }
     }
     class_name
-        .map(ProductionSelectorBucket::Class)
-        .or_else(|| attribute.map(ProductionSelectorBucket::Attribute))
-        .or_else(|| tag.map(ProductionSelectorBucket::Tag))
-        .unwrap_or(ProductionSelectorBucket::Universal)
+        .map(SelectorBucket::Class)
+        .or_else(|| attribute.map(SelectorBucket::Attribute))
+        .or_else(|| tag.map(SelectorBucket::Tag))
+        .unwrap_or(SelectorBucket::Universal)
 }
 
-impl ProductionSelectorBucket {
+impl SelectorBucket {
     pub(crate) fn Matches(&self, document: &Document, index: usize, quirks: bool) -> bool {
         let node = document.Node(index);
         match self {
@@ -179,13 +117,12 @@ impl ProductionSelectorBucket {
 /// its first match and retains dynamic-state flags even for a nonmatching rule.
 /// UA implementation elements use the collector's cross-tree bucket. Author
 /// scope, :host, ::part and ::slotted retain the owner's separate path.
-pub(crate) fn InvalidateProductionRuleSets(
+pub(crate) fn InvalidateRuleSets(
     rule_sets: &[Rc<RuleSet>],
     document: &Document,
     selectors: &mut SelectorDocumentState,
     elements: &[usize],
 ) -> Option<HashSet<usize>> {
-    use style_match::match_flags::MatchFlag;
     let mut trace = browser_tracing::span(
         "style_invalidation",
         "StyleEngine.InvalidateProductionRuleSets",
@@ -227,7 +164,7 @@ pub(crate) fn InvalidateProductionRuleSets(
             // pseudo declarations are routed by the normal collector.
             let reason = if rules.ScopeForRule(data).is_some() {
                 Some("scope")
-            } else if ProductionUnsupportedParsedFeature(&data.Rule().Selectors().CopySelectors())
+            } else if UnsupportedParsedFeature(&data.Rule().Selectors().CopySelectors())
                 .is_some()
             {
                 Some("selector")
@@ -275,10 +212,10 @@ pub(crate) fn InvalidateProductionRuleSets(
     let subject_buckets = unique_rule_sets
         .iter()
         .flat_map(|rules| rules.AllRuleData())
-        .map(|data| ProductionSelectorBucketForComplexSubject(data.Selector()))
+        .map(|data| SelectorBucketForComplexSubject(data.Selector()))
         .collect::<HashSet<_>>();
     let checks_every_element =
-        invalidates_parts || subject_buckets.contains(&ProductionSelectorBucket::Universal);
+        invalidates_parts || subject_buckets.contains(&SelectorBucket::Universal);
     trace.set("subject_buckets", subject_buckets.len() as f64);
     trace.set("checks_every_element", f64::from(checks_every_element));
     // cpp: StyleEngine::ApplyRuleSetInvalidationForTreeScope descends into
@@ -294,9 +231,7 @@ pub(crate) fn InvalidateProductionRuleSets(
     }
     trace.set("groups", groups.len() as f64);
     let session = selectors.BindDocument(document);
-    let runtime = ProductionElementRuleCollectorRuntime::new(&session);
-    let tree_scope = Rc::new(ProductionTreeScope(document.Root()));
-    let scope_root = Rc::new(document.Root());
+    let scoped_resolver = ScopedStyleResolver::Empty();
     let mut invalidated = HashSet::new();
     if invalidates_parts {
         invalidated.extend(
@@ -320,41 +255,15 @@ pub(crate) fn InvalidateProductionRuleSets(
             continue;
         }
         candidate_elements += 1;
-        let context = ProductionElementResolveContext { element: index };
-        let recalc = ProductionStyleRecalcContext::ForElement(document, index, None);
-        let filter = runtime.SelectorFilterForElement(index);
-        let mut result = MatchResult::default();
-        let mut collector = ElementRuleCollector::<_>::new(
-            &runtime,
-            &context,
-            &recalc,
-            &filter,
-            &mut result,
-            EInsideLink::kNotInsideLink,
-        );
-        collector.BeginAddingAuthorRulesForTreeScope(tree_scope.clone());
-        for group in &groups {
-            let request = MatchRequest::new(group, Some(scope_root.clone()), None);
-            if collector.CheckIfAnyRuleMatches(&request)
-                || [
-                    MatchFlag::kAffectedByDrag,
-                    MatchFlag::kAffectedByFocusWithin,
-                    MatchFlag::kAffectedByHover,
-                    MatchFlag::kAffectedByActive,
-                ]
-                .into_iter()
-                .any(|flag| collector.MatchedResult().HasFlag(flag))
-            {
-                invalidated.insert(index);
-                // The retained output stores ::placeholder's computed style
-                // on its originating control. Resolve that same owner when
-                // Chromium's collector invalidates its real UA element.
-                if document.ShadowPseudoId(index) == Some("-webkit-input-placeholder") {
-                    if let Some(host) = document.OwnerShadowHost(index) {
-                        invalidated.insert(host);
-                    }
+        if AnyRuleCausesInvalidation(&session, &scoped_resolver, &groups, index) {
+            invalidated.insert(index);
+            // The retained output stores ::placeholder's computed style
+            // on its originating control. Resolve that same owner when
+            // Chromium's collector invalidates its real UA element.
+            if document.ShadowPseudoId(index) == Some("-webkit-input-placeholder") {
+                if let Some(host) = document.OwnerShadowHost(index) {
+                    invalidated.insert(host);
                 }
-                break;
             }
         }
     }
@@ -373,7 +282,7 @@ pub(crate) fn InvalidateProductionRuleSets(
 /// the shared capability gate. Selector-list arguments are checked
 /// recursively; this keeps `:is(input:autofill)` behind the same typed gate as
 /// a direct `input:autofill` selector.
-pub(crate) fn ProductionUnsupportedParsedFeature(
+pub(crate) fn UnsupportedParsedFeature(
     selectors: &[CSSSelector],
 ) -> Option<std::string::String> {
     use PseudoType::*;
@@ -430,7 +339,7 @@ pub(crate) fn ProductionUnsupportedParsedFeature(
             ) {
                 return Some(selector.Value().Utf8());
             }
-            if let Some(feature) = ProductionUnsupportedParsedFeature(&list.CopySelectors()) {
+            if let Some(feature) = UnsupportedParsedFeature(&list.CopySelectors()) {
                 return Some(feature);
             }
             continue;
@@ -446,449 +355,13 @@ pub(crate) fn ProductionUnsupportedParsedFeature(
     None
 }
 
-/// Build the StyleScope identity -> stylesheet-owner trigger table used by
-/// StyleScopeData::TriggersScope. Multiple CSSStyleSheet clients may share one
-/// RuleSet, so every trigger remains in the value vector.
-pub(crate) fn ProductionImplicitScopeRoots<'a>(
-    inputs: impl IntoIterator<Item = (&'a RuleSet, Option<usize>)>,
-) -> HashMap<usize, Vec<usize>> {
-    let mut implicit_scope_roots = HashMap::<usize, Vec<usize>>::new();
-    for (rule_set, trigger) in inputs {
-        let Some(trigger) = trigger else { continue };
-        for interval in rule_set.ScopeIntervals() {
-            let Some(scope_root) = interval.value.as_deref() else {
-                continue;
-            };
-            let mut scope = Some(scope_root);
-            let mut has_implicit_scope = false;
-            while let Some(current) = scope {
-                if current.IsImplicit() {
-                    has_implicit_scope = true;
-                }
-                scope = current.Parent();
-            }
-            if has_implicit_scope {
-                let roots = implicit_scope_roots
-                    .entry(scope_root as *const _ as usize)
-                    .or_default();
-                if !roots.contains(&trigger) {
-                    roots.push(trigger);
-                }
-            }
-        }
-    }
-    implicit_scope_roots
-}
-
-/// The source StyleResolver shadow pass that selected a scoped RuleSet.
-/// Scope selection stays with the caller; this bridge owns the translated
-/// ElementRuleCollector invocation and matched-property transfer.
-pub(crate) enum ProductionShadowRulePass {
-    Host,
-    Slotted,
-    Part(PartNames),
-    /// StyleResolver::MatchElementScopeRules collects ordinary element rules
-    /// and :host::part rules into one sort/transfer batch.
-    ElementScope(Option<PartNames>),
-}
-
-fn PartAttributeNames(document: &Document, element: usize) -> Option<PartNames> {
-    if !document.IsInShadowTree(element) {
-        return None;
-    }
-    let value = &document
-        .Node(element)
-        .AttributesWithoutUpdate()
-        .iter()
-        .find(|attribute| attribute.local_name == "part" && attribute.namespace_uri.is_empty())?
-        .value;
-    // SpaceSplitString/DOMTokenList use Infra ASCII whitespace. Rust's
-    // split_ascii_whitespace additionally accepts vertical tab, which Blink
-    // deliberately does not treat as a token separator.
-    let names = value
-        .split(|character| matches!(character, '\t' | '\n' | '\u{000c}' | '\r' | ' '))
-        .filter(|name| !name.is_empty())
-        .map(AtomicString::from_str)
-        .collect::<Vec<_>>();
-    (!names.is_empty()).then(|| PartNames::FromNames(names))
-}
-
-/// cpp: resolver/style_resolver.cc:946-955,969-1030;
-///      part_names.cc:22-48.
-///
-/// Returns each outer TreeScope that can address `element` through ::part,
-/// paired with the exact part-name set visible in that scope. Every host's
-/// retained exportparts NamesMap is queued after matching its own scope and
-/// before advancing to its owner host. An absent or empty map terminates the
-/// chain; names are never implicitly forwarded.
-pub(crate) fn ProductionPartRuleScopes(
-    document: &Document,
-    element: usize,
-) -> Vec<(usize, PartNames)> {
-    let Some(mut current_names) = PartAttributeNames(document, element) else {
-        return Vec::new();
-    };
-    let mut result = Vec::new();
-    let mut owner_shadow_host = document.OwnerShadowHost(element);
-    while let Some(host) = owner_shadow_host {
-        result.push((document.TreeScopeRoot(host), current_names.clone()));
-        let Some(map) = document.PartNamesMap(host).filter(|map| !map.IsEmpty()) else {
-            break;
-        };
-        current_names.PushMap(map);
-        owner_shadow_host = document.OwnerShadowHost(host);
-    }
-    result
-}
-
-/// Runs the production element through translated RuleSet buckets and writes
-/// the collector's transferred property sets directly into `cascade_result`.
-///
-/// Inputs are one cascade origin in active-sheet order. The collector owns
-/// candidate selection, selector matching, sorting, and transfer.
-pub(crate) fn CollectProductionRuleMatchesInto<'d>(
-    inputs: &[ProductionRuleSetInput],
-    document: &'d Document,
-    element_index: usize,
-    selectors: &mut SelectorDocumentState,
-    origin: CascadeOrigin,
-    pseudo: &ProductionPseudoRequest,
-    container_runtime: Option<&'d ProductionContainerRuntime<'d>>,
-    cascade_result: &mut MatchResult,
-) -> ProductionRuleMatchCollection {
-    CollectProductionRuleMatchesIntoWithPurpose(
-        inputs,
-        document,
-        element_index,
-        selectors,
-        origin,
-        pseudo,
-        container_runtime,
-        cascade_result,
-        false,
-    )
-}
-
-pub(crate) fn CollectProductionRuleMatchesIntoWithPurpose<'d>(
-    inputs: &[ProductionRuleSetInput],
-    document: &'d Document,
-    element_index: usize,
-    selectors: &mut SelectorDocumentState,
-    origin: CascadeOrigin,
-    pseudo: &ProductionPseudoRequest,
-    container_runtime: Option<&'d ProductionContainerRuntime<'d>>,
-    cascade_result: &mut MatchResult,
-    for_serialization: bool,
-) -> ProductionRuleMatchCollection {
-    let node = document.Node(element_index);
-    if node.Type() != DOMNodeType::kElement || inputs.is_empty() {
-        return ProductionRuleMatchCollection {
-            serialization_declarations: Vec::new(),
-            report: ProductionRuleMatchReport::default(),
-            rules: Vec::new(),
-        };
-    }
-
-    // cpp: selector_checker.cc:MatchesUAShadowElement. ::placeholder is not a
-    // virtual pseudo request. Blink matches the retained implementation
-    // element in the text control's UA shadow tree, then crosses kUAShadow to
-    // the host for the originating compound.
-    let placeholder_request;
-    let (matching_element, matching_pseudo) = if pseudo.id == PseudoId::kPseudoIdPlaceholder {
-        let Some(placeholder) =
-            document.UAShadowPseudoElement(element_index, "-webkit-input-placeholder")
-        else {
-            return ProductionRuleMatchCollection {
-                serialization_declarations: Vec::new(),
-                report: ProductionRuleMatchReport::default(),
-                rules: Vec::new(),
-            };
-        };
-        placeholder_request = ProductionPseudoRequest::Element();
-        (placeholder, &placeholder_request)
-    } else {
-        (element_index, pseudo)
-    };
-
-    let mut report = ProductionRuleMatchReport::default();
-
-    let mut groups = Vec::new();
-    for input in inputs {
-        AddRuleSetToRuleSetGroupList(input.rule_set.clone(), &mut groups);
-    }
-    let author_layer_map = (origin == CascadeOrigin::kAuthor).then(|| {
-        let active = inputs
-            .iter()
-            .map(|input| ActiveStyleSheet::new(Rc::new(()), Some(input.rule_set.clone())))
-            .collect::<Vec<_>>();
-        Rc::new(CascadeLayerMap::new(&active))
-    });
-
-    // cpp: scoped_style_resolver.cc:453-485. Detect every implicit scope,
-    // including implicit parents that do not directly own a StyleRule, and
-    // attach the trigger set to the interval's full scope chain. The same
-    // StyleScope may be shared by multiple CSSStyleSheet clients, so this is a
-    // vector rather than a single reconstructed root.
-    let implicit_scope_roots = ProductionImplicitScopeRoots(
-        inputs
-            .iter()
-            .map(|input| (input.rule_set.as_ref(), input.implicit_scope_trigger)),
-    );
-
-    let session = selectors.BindDocument(document);
-    let runtime = ProductionElementRuleCollectorRuntime::with_production_inputs(
-        &session,
-        author_layer_map,
-        implicit_scope_roots,
-        container_runtime,
-    );
-    let context = ProductionElementResolveContext {
-        element: matching_element,
-    };
-    let recalc = ProductionStyleRecalcContext::ForStyleRequest(
-        document,
-        element_index,
-        pseudo.id,
-        container_runtime.and_then(|runtime| {
-            runtime.NearestSizeContainerForStyleRequest(element_index, pseudo.id)
-        }),
-    );
-    let first_result = cascade_result.GetMatchedProperties().len();
-    let selector_filter = runtime.SelectorFilterForElement(context.element);
-    let mut collector = ElementRuleCollector::<_>::new(
-        &runtime,
-        &context,
-        &recalc,
-        &selector_filter,
-        cascade_result,
-        EInsideLink::kNotInsideLink,
-    );
-    if for_serialization {
-        collector.SetMode(crate::selector_checker::Mode::kCollectingStyleRules);
-        collector.SetSuppressVisited(true);
-    }
-    collector.SetPseudoElementStyleRequest(matching_pseudo);
-    collector.SetMatchingUARules(origin == CascadeOrigin::kUserAgent);
-    if origin == CascadeOrigin::kAuthor {
-        // All active document sheets belong to the document tree scope.  The
-        // translated StyleCascade consults this exact MatchResult ownership
-        // when applying author declarations; the previous manual cascade did
-        // not observe the missing scope entry.
-        collector.BeginAddingAuthorRulesForTreeScope(Rc::new(ProductionTreeScope(document.Root())));
-    }
-    for group in &groups {
-        let request = MatchRequest::new(group, None, None);
-        collector.CollectMatchingRules(&request, None);
-        report.collector_invocations += 1;
-    }
-    report.candidates_considered = collector.CandidatesConsidered();
-    report.selector_matches = collector.MatchedRulesForTest().len();
-    collector.SortAndTransferMatchedRules(origin, false, None);
-    report.transferred_property_sets =
-        collector.MatchedResult().GetMatchedProperties().len() - first_result;
-
-    let serialization_declarations = if for_serialization {
-        collector
-            .MatchedStyleRuleList()
-            .unwrap_or_default()
-            .into_iter()
-            .map(
-                |rule| SerializationDeclaration {
-                    origin: origin,
-                    properties: rule.Properties().clone(),
-                },
-            )
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let rules = collector
-        .MatchedRulesForTest()
-        .iter()
-        .zip(collector.MatchedResult().GetMatchedProperties()[first_result..].iter())
-        .map(|(rule, matched)| ProductionTransferredRule {
-            sheet_index: inputs[rule.StyleSheetIndex()].sheet_index,
-            rule_identity: Rc::as_ptr(rule.Rule()) as usize,
-            specificity: rule.Specificity(),
-            proximity: rule.Proximity(),
-            matched: matched.clone(),
-        })
-        .collect();
-    ProductionRuleMatchCollection {
-        report,
-        rules,
-        serialization_declarations,
-    }
-}
-
-/// cpp: resolver/style_resolver.cc:715-802,862-879,929-1031;
-/// element_rule_collector.cc:1085-1165.
-///
-/// Runs one already-selected shadow-tree scope through the exact translated
-/// special bucket. `scope_root` is the TreeScope that owns `inputs`: the
-/// attached ShadowRoot for `:host`/`::slotted`, or the outer scope root for
-/// `::part`. Selecting the relevant scoped resolver remains the StyleResolver
-/// owner's job, as it does in Blink.
-pub(crate) fn CollectProductionShadowRuleMatchesInto(
-    inputs: &[ProductionRuleSetInput],
-    document: &Document,
-    element_index: usize,
-    selectors: &mut SelectorDocumentState,
-    scope_root: usize,
-    pass: &ProductionShadowRulePass,
-    container_runtime: Option<&ProductionContainerRuntime<'_>>,
-    cascade_result: &mut MatchResult,
-) -> ProductionRuleMatchCollection {
-    CollectProductionShadowRuleMatchesIntoWithPurpose(
-        inputs,
-        document,
-        element_index,
-        selectors,
-        scope_root,
-        pass,
-        container_runtime,
-        cascade_result,
-        false,
-    )
-}
-
-pub(crate) fn CollectProductionShadowRuleMatchesIntoWithPurpose(
-    inputs: &[ProductionRuleSetInput],
-    document: &Document,
-    element_index: usize,
-    selectors: &mut SelectorDocumentState,
-    scope_root: usize,
-    pass: &ProductionShadowRulePass,
-    container_runtime: Option<&ProductionContainerRuntime<'_>>,
-    cascade_result: &mut MatchResult,
-    for_serialization: bool,
-) -> ProductionRuleMatchCollection {
-    let node = document.Node(element_index);
-    if node.Type() != DOMNodeType::kElement || inputs.is_empty() {
-        return ProductionRuleMatchCollection {
-            serialization_declarations: Vec::new(),
-            report: ProductionRuleMatchReport::default(),
-            rules: Vec::new(),
-        };
-    }
-    debug_assert_eq!(document.TreeScopeRoot(scope_root), scope_root);
-
-    let mut groups = Vec::new();
-    for input in inputs {
-        AddRuleSetToRuleSetGroupList(input.rule_set.clone(), &mut groups);
-    }
-    let active = inputs
-        .iter()
-        .map(|input| ActiveStyleSheet::new(Rc::new(()), Some(input.rule_set.clone())))
-        .collect::<Vec<_>>();
-    let author_layer_map = Some(Rc::new(CascadeLayerMap::new(&active)));
-
-    let implicit_scope_roots = ProductionImplicitScopeRoots(
-        inputs
-            .iter()
-            .map(|input| (input.rule_set.as_ref(), input.implicit_scope_trigger)),
-    );
-    let session = selectors.BindDocument(document);
-    let runtime = ProductionElementRuleCollectorRuntime::with_production_inputs(
-        &session,
-        author_layer_map,
-        implicit_scope_roots,
-        container_runtime,
-    );
-    let context = ProductionElementResolveContext {
-        element: element_index,
-    };
-    let recalc = ProductionStyleRecalcContext::ForElement(
-        document,
-        element_index,
-        container_runtime.and_then(|runtime| runtime.NearestSizeContainer(element_index)),
-    );
-    let first_result = cascade_result.GetMatchedProperties().len();
-    let selector_filter = runtime.SelectorFilterForElement(context.element);
-    let mut collector = ElementRuleCollector::<_>::new(
-        &runtime,
-        &context,
-        &recalc,
-        &selector_filter,
-        cascade_result,
-        EInsideLink::kNotInsideLink,
-    );
-    if for_serialization {
-        collector.SetMode(crate::selector_checker::Mode::kCollectingStyleRules);
-        collector.SetSuppressVisited(true);
-    }
-    // StyleResolver::MatchElementScopeRules selects the corresponding source
-    // RuleSets but begins the transfer/matching scope on the instance itself.
-    // Conflating these scopes silently drops SVG use rules in conservative recalc.
-    let matching_scope = if matches!(pass, ProductionShadowRulePass::ElementScope(_)) {
-        document.TreeScopeRoot(element_index)
-    } else {
-        scope_root
-    };
-    collector.BeginAddingAuthorRulesForTreeScope(Rc::new(ProductionTreeScope(matching_scope)));
-    for group in &groups {
-        let request = MatchRequest::new(group, Some(Rc::new(matching_scope)), None);
-        match pass {
-            ProductionShadowRulePass::Host => collector.CollectMatchingShadowHostRules(&request),
-            ProductionShadowRulePass::Slotted => collector.CollectMatchingSlottedRules(&request),
-            ProductionShadowRulePass::Part(names) => {
-                collector.CollectMatchingPartPseudoRules(&request, Some(names))
-            }
-            ProductionShadowRulePass::ElementScope(names) => {
-                collector.CollectMatchingRules(&request, None);
-                if let Some(names) = names {
-                    collector.CollectMatchingPartPseudoRules(&request, Some(names));
-                }
-            }
-        }
-    }
-
-    let mut report = ProductionRuleMatchReport {
-        collector_invocations: groups.len(),
-        candidates_considered: collector.CandidatesConsidered(),
-        selector_matches: collector.MatchedRulesForTest().len(),
-        ..Default::default()
-    };
-    collector.SortAndTransferMatchedRules(CascadeOrigin::kAuthor, false, None);
-    report.transferred_property_sets =
-        collector.MatchedResult().GetMatchedProperties().len() - first_result;
-    let serialization_declarations = if for_serialization {
-        collector
-            .MatchedStyleRuleList()
-            .unwrap_or_default()
-            .into_iter()
-            .map(
-                |rule| SerializationDeclaration {
-                    origin: CascadeOrigin::kAuthor,
-                    properties: rule.Properties().clone(),
-                },
-            )
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let rules = collector
-        .MatchedRulesForTest()
-        .iter()
-        .zip(collector.MatchedResult().GetMatchedProperties()[first_result..].iter())
-        .map(|(rule, matched)| ProductionTransferredRule {
-            sheet_index: inputs[rule.StyleSheetIndex()].sheet_index,
-            rule_identity: Rc::as_ptr(rule.Rule()) as usize,
-            specificity: rule.Specificity(),
-            proximity: rule.Proximity(),
-            matched: matched.clone(),
-        })
-        .collect();
-    ProductionRuleMatchCollection {
-        report,
-        rules,
-        serialization_declarations,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
+    use layout_style::style::computed_style_constants::PseudoId;
+    use style_match::{cascade_origin::CascadeOrigin, match_result::MatchResult, part_names::PartNames};
+    use style_resolve::element_rule_collector::*;
     use crate::production_style_sheet::{ParseStyleSheet, ProductionMediaQueryEvaluator};
     use crate::{
         media_queries::{production_container_query::ContainerState, MediaValuesCachedData},
@@ -950,8 +423,8 @@ mod tests {
 
         let mut selectors = SelectorDocumentState::default();
         let mut result = MatchResult::default();
-        let collection = CollectProductionRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let collection = CollectRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
                 implicit_scope_trigger: None,
@@ -960,7 +433,7 @@ mod tests {
             element,
             &mut selectors,
             CascadeOrigin::kAuthor,
-            &ProductionPseudoRequest::Element(),
+            &StyleRequest::Element(),
             None,
             &mut result,
         );
@@ -1003,8 +476,8 @@ mod tests {
         document.AppendChild(document.Root(), element);
 
         let mut result = MatchResult::default();
-        let collection = CollectProductionRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let collection = CollectRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
                 implicit_scope_trigger: None,
@@ -1013,7 +486,7 @@ mod tests {
             element,
             &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
-            &ProductionPseudoRequest::Pseudo(PseudoId::kPseudoIdBefore, None),
+            &StyleRequest::Pseudo(PseudoId::kPseudoIdBefore, None),
             None,
             &mut result,
         );
@@ -1027,8 +500,8 @@ mod tests {
         assert_eq!(result.GetMatchedProperties().len(), 1);
 
         let mut result = MatchResult::default();
-        let collection = CollectProductionRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let collection = CollectRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
                 implicit_scope_trigger: None,
@@ -1037,7 +510,7 @@ mod tests {
             element,
             &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
-            &ProductionPseudoRequest::Pseudo(PseudoId::kPseudoIdFirstLetter, None),
+            &StyleRequest::Pseudo(PseudoId::kPseudoIdFirstLetter, None),
             None,
             &mut result,
         );
@@ -1063,7 +536,7 @@ mod tests {
             let sheet = parse(&format!(".hit{pseudo}{{color:red}}"));
             let rules =
                 Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
-            let invalidated = InvalidateProductionRuleSets(
+            let invalidated = InvalidateRuleSets(
                 &[rules],
                 document,
                 &mut SelectorDocumentState::default(),
@@ -1104,8 +577,8 @@ mod tests {
         document.AppendChild(document.Root(), input);
 
         let mut result = MatchResult::default();
-        let collection = CollectProductionRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let collection = CollectRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set,
                 implicit_scope_trigger: None,
@@ -1114,7 +587,7 @@ mod tests {
             input,
             &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
-            &ProductionPseudoRequest::Pseudo(PseudoId::kPseudoIdPlaceholder, None),
+            &StyleRequest::Pseudo(PseudoId::kPseudoIdPlaceholder, None),
             None,
             &mut result,
         );
@@ -1173,20 +646,20 @@ mod tests {
         );
         document.AppendChild(document.Root(), element);
 
-        let input = [ProductionRuleSetInput {
+        let input = [RuleSetInput {
             sheet_index: 0,
             rule_set,
             implicit_scope_trigger: None,
         }];
         let mut selectors = SelectorDocumentState::default();
         let mut initial = MatchResult::default();
-        let report = CollectProductionRuleMatchesInto(
+        let report = CollectRuleMatchesInto(
             &input,
             document,
             element,
             &mut selectors,
             CascadeOrigin::kAuthor,
-            &ProductionPseudoRequest::Element(),
+            &StyleRequest::Element(),
             None,
             &mut initial,
         )
@@ -1196,13 +669,13 @@ mod tests {
 
         document.SetResolvedStyle(element, Default::default());
         let mut subsequent = MatchResult::default();
-        let report = CollectProductionRuleMatchesInto(
+        let report = CollectRuleMatchesInto(
             &input,
             document,
             element,
             &mut selectors,
             CascadeOrigin::kAuthor,
-            &ProductionPseudoRequest::Element(),
+            &StyleRequest::Element(),
             None,
             &mut subsequent,
         )
@@ -1247,8 +720,8 @@ mod tests {
         let shadow = document.AttachShadowRoot(host, DOMShadowRootMode::kOpen);
 
         let mut result = MatchResult::default();
-        let collection = CollectProductionShadowRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let collection = CollectShadowRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set,
                 implicit_scope_trigger: None,
@@ -1257,7 +730,7 @@ mod tests {
             host,
             &mut SelectorDocumentState::default(),
             shadow,
-            &ProductionShadowRulePass::Host,
+            &ShadowRulePass::Host,
             None,
             &mut result,
         );
@@ -1309,8 +782,8 @@ mod tests {
         document.AppendChild(host, light);
 
         let mut result = MatchResult::default();
-        let collection = CollectProductionShadowRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let collection = CollectShadowRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set,
                 implicit_scope_trigger: None,
@@ -1319,7 +792,7 @@ mod tests {
             light,
             &mut SelectorDocumentState::default(),
             shadow,
-            &ProductionShadowRulePass::Slotted,
+            &ShadowRulePass::Slotted,
             None,
             &mut result,
         );
@@ -1363,7 +836,7 @@ mod tests {
         let ordinary = document.CreateElementDefault(DOMNamespace::kHTML, "span".into());
         document.AppendChild(shadow, ordinary);
 
-        let invalidated = InvalidateProductionRuleSets(
+        let invalidated = InvalidateRuleSets(
             &[rule_set],
             document,
             &mut SelectorDocumentState::default(),
@@ -1392,8 +865,8 @@ mod tests {
         document.AppendChild(shadow, inner);
 
         let mut result = MatchResult::default();
-        let collection = CollectProductionShadowRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let collection = CollectShadowRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set,
                 implicit_scope_trigger: None,
@@ -1402,7 +875,7 @@ mod tests {
             inner,
             &mut SelectorDocumentState::default(),
             document.Root(),
-            &ProductionShadowRulePass::Part(PartNames::FromNames([
+            &ShadowRulePass::Part(PartNames::FromNames([
                 AtomicString::from_str("label"),
             ])),
             None,
@@ -1457,7 +930,7 @@ mod tests {
         );
         document.AppendChild(inner_shadow, target);
 
-        let scopes = ProductionPartRuleScopes(document, target);
+        let scopes = PartRuleScopes(document, target);
         assert_eq!(
             scopes.iter().map(|(scope, _)| *scope).collect::<Vec<_>>(),
             vec![middle_shadow, outer_shadow, document.Root()]
@@ -1484,8 +957,8 @@ mod tests {
         let mut selectors = SelectorDocumentState::default();
         for (scope, names) in &scopes {
             let mut result = MatchResult::default();
-            let collection = CollectProductionShadowRuleMatchesInto(
-                &[ProductionRuleSetInput {
+            let collection = CollectShadowRuleMatchesInto(
+                &[RuleSetInput {
                     sheet_index: 0,
                     rule_set: rule_set.clone(),
                     implicit_scope_trigger: None,
@@ -1494,7 +967,7 @@ mod tests {
                 target,
                 &mut selectors,
                 *scope,
-                &ProductionShadowRulePass::Part(names.clone()),
+                &ShadowRulePass::Part(names.clone()),
                 None,
                 &mut result,
             );
@@ -1507,7 +980,7 @@ mod tests {
         }
 
         document.RemoveAttributeDefault(middle, "exportparts");
-        let stopped = ProductionPartRuleScopes(document, target);
+        let stopped = PartRuleScopes(document, target);
         assert_eq!(
             stopped.iter().map(|(scope, _)| *scope).collect::<Vec<_>>(),
             vec![middle_shadow, outer_shadow]
@@ -1531,7 +1004,7 @@ mod tests {
             }],
         );
         document.AppendChild(shadow, target);
-        let scopes = ProductionPartRuleScopes(document, target);
+        let scopes = PartRuleScopes(document, target);
         assert_eq!(scopes.len(), 1);
         assert!(scopes[0]
             .1
@@ -1615,20 +1088,20 @@ mod tests {
         );
         document.AppendChild(document.Root(), outside);
 
-        let input = [ProductionRuleSetInput {
+        let input = [RuleSetInput {
             sheet_index: 0,
             rule_set,
             implicit_scope_trigger: None,
         }];
         let mut selectors = SelectorDocumentState::default();
         let mut result = MatchResult::default();
-        let collection = CollectProductionRuleMatchesInto(
+        let collection = CollectRuleMatchesInto(
             &input,
             document,
             hit,
             &mut selectors,
             CascadeOrigin::kAuthor,
-            &ProductionPseudoRequest::Element(),
+            &StyleRequest::Element(),
             None,
             &mut result,
         );
@@ -1650,13 +1123,13 @@ mod tests {
 
         for element in [blocked, outside] {
             let mut result = MatchResult::default();
-            let collection = CollectProductionRuleMatchesInto(
+            let collection = CollectRuleMatchesInto(
                 &input,
                 document,
                 element,
                 &mut selectors,
                 CascadeOrigin::kAuthor,
-                &ProductionPseudoRequest::Element(),
+                &StyleRequest::Element(),
                 None,
                 &mut result,
             );
@@ -1720,8 +1193,8 @@ mod tests {
         };
 
         let mut result = MatchResult::default();
-        let collection = CollectProductionRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let collection = CollectRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
                 implicit_scope_trigger: Some(container),
@@ -1730,7 +1203,7 @@ mod tests {
             element,
             &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
-            &ProductionPseudoRequest::Element(),
+            &StyleRequest::Element(),
             Some(&runtime),
             &mut result,
         );
@@ -1746,8 +1219,8 @@ mod tests {
         // The same shared StyleScope without an owner trigger must not become
         // document-wide; the independent true container rule still matches.
         let mut ownerless_result = MatchResult::default();
-        let ownerless = CollectProductionRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let ownerless = CollectRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
                 implicit_scope_trigger: None,
@@ -1756,7 +1229,7 @@ mod tests {
             element,
             &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
-            &ProductionPseudoRequest::Element(),
+            &StyleRequest::Element(),
             Some(&runtime),
             &mut ownerless_result,
         );
@@ -1776,8 +1249,8 @@ mod tests {
             ..runtime
         };
         let mut narrow_result = MatchResult::default();
-        let narrow = CollectProductionRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let narrow = CollectRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set: rule_set.clone(),
                 implicit_scope_trigger: Some(container),
@@ -1786,7 +1259,7 @@ mod tests {
             element,
             &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
-            &ProductionPseudoRequest::Element(),
+            &StyleRequest::Element(),
             Some(&narrow_runtime),
             &mut narrow_result,
         );
@@ -1811,8 +1284,8 @@ mod tests {
         let instance = document.SVGUseInstanceRoot(host).unwrap();
         assert_ne!(document.TreeScopeRoot(instance), document.Root());
         let mut result = MatchResult::default();
-        let collection = CollectProductionShadowRuleMatchesInto(
-            &[ProductionRuleSetInput {
+        let collection = CollectShadowRuleMatchesInto(
+            &[RuleSetInput {
                 sheet_index: 0,
                 rule_set,
                 implicit_scope_trigger: None,
@@ -1821,7 +1294,7 @@ mod tests {
             instance,
             &mut SelectorDocumentState::default(),
             document.Root(),
-            &ProductionShadowRulePass::ElementScope(None),
+            &ShadowRulePass::ElementScope(None),
             None,
             &mut result,
         );

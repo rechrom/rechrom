@@ -45,16 +45,14 @@ use crate::{
         CSSPropertyValueSetRuleHandle, MutableCSSPropertyValueSet,
     },
     css_value::CSSValuePayload,
-    element_rule_collector::{ElementRuleCollector, MatchRequest, RuleSetGroup, SearchTextRequest},
+    element_rule_collector::{
+        ElementResolveContext, ElementRuleCollector, ImplicitScopeRoots, MatchRequest,
+        RuleSetGroup, ScopedStyleResolver, SearchTextRequest, StyleRecalcContext, StyleRequest,
+    },
     media_queries::{forced_colors::ForcedColors, MediaValuesCachedData},
     selector_document::{SelectorDocument, SelectorDocumentState},
     production_css_value::{self},
     production_container_runtime::ProductionContainerRuntime,
-    production_element_rule_collector::{
-        ProductionElementResolveContext, ProductionElementRuleCollectorRuntime,
-        ProductionStyleRecalcContext, ProductionTreeScope,
-    },
-    production_rule_context::ProductionPseudoRequest,
     properties::css_property::CSSProperty,
     property_registry::PropertyRegistry,
     resolver::{
@@ -856,13 +854,13 @@ struct ProductionResolverState {
 /// the complete no-cache operation.
 #[derive(Clone)]
 struct ProductionStyleRequest {
-    pseudo: ProductionPseudoRequest,
+    pseudo: StyleRequest,
     parent_override: Option<Persistent<ComputedStyle>>,
     layout_parent_override: Option<Persistent<ComputedStyle>>,
 }
 
 impl ProductionStyleRequest {
-    fn new(pseudo: ProductionPseudoRequest) -> Self {
+    fn new(pseudo: StyleRequest) -> Self {
         Self {
             pseudo,
             parent_override: None,
@@ -954,11 +952,11 @@ struct ProductionResolverCollector<'d> {
     result: Rc<RefCell<MatchResult>>,
     pending_inputs: Vec<ProductionResolverRuleSetInput>,
     pending_passes: Vec<ProductionResolverRulePass>,
-    vtt_origin: Option<Rc<usize>>,
-    scope: Option<Rc<ProductionTreeScope>>,
+    vtt_origin: Option<usize>,
+    scope: Option<usize>,
     matching_ua: bool,
-    pseudo: ProductionPseudoRequest,
-    recalc: ProductionStyleRecalcContext,
+    pseudo: StyleRequest,
+    recalc: StyleRecalcContext,
     inside_link: EInsideLink,
 }
 
@@ -1037,7 +1035,7 @@ impl ProductionRuleCollection {
             })
             .collect();
         let implicit_roots = Rc::new(
-            crate::production_rule_matching::ProductionImplicitScopeRoots(
+            ImplicitScopeRoots(
                 inputs
                     .iter()
                     .map(|input| (input.rule_set.as_ref(), input.implicit_scope_trigger)),
@@ -2977,8 +2975,7 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
         collector: &mut Self::ElementRuleCollector,
         scope: &Self::TreeScope,
     ) {
-        let scope = Rc::new(ProductionTreeScope(scope.root));
-        collector.scope = Some(scope.clone());
+        collector.scope = Some(scope.root);
         // Keep MatchResult's tree-scope table in lockstep with Chromium's
         // StyleResolver call. Inline style can be the only author input, so
         // delaying this until a scoped RuleSet is transferred leaves its
@@ -2986,7 +2983,9 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
         collector
             .result
             .borrow_mut()
-            .BeginAddingAuthorRulesForTreeScope(scope);
+            .BeginAddingAuthorRulesForTreeScope(Rc::new(crate::element_rule_collector::TreeScope(
+                scope.root,
+            )));
     }
     fn NewScopedRuleTreeScope(
         &self,
@@ -3105,12 +3104,8 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
         preparation_trace.set("cache_hit", cache_hit as u8 as f64);
         preparation_trace.set("rule_sets", collector.pending_inputs.len() as f64);
         drop(preparation_trace);
-        let runtime = ProductionElementRuleCollectorRuntime::with_production_backend(
-            self.selector_backend.clone(),
-            prepared.layers.clone(),
-            prepared.implicit_roots.clone(),
-            self.cascade.container_runtime,
-        );
+        let scoped_resolver =
+            ScopedStyleResolver::new(prepared.layers.clone(), prepared.implicit_roots.clone());
         let mut matching_element = collector.element.index;
         let mut matching_pseudo = collector.pseudo.clone();
         if collector.pseudo.id == PseudoId::kPseudoIdPlaceholder {
@@ -3128,17 +3123,19 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
             // Blink. The outer StyleRequest still owns the resulting pseudo
             // style type; the nested ElementRuleCollector matches that actual
             // element as a normal element.
-            matching_pseudo = ProductionPseudoRequest::Element();
+            matching_pseudo = StyleRequest::Element();
         }
-        let context = ProductionElementResolveContext {
+        let context = ElementResolveContext {
             element: matching_element,
         };
         let recalc = collector.recalc.clone();
         let mut result = collector.result.borrow_mut();
         let first_result = result.GetMatchedProperties().len();
-        let selector_filter = runtime.SelectorFilterForElement(context.element);
-        let mut actual = ElementRuleCollector::<_>::new(
-            &runtime,
+        let selector_filter = self.selector_backend.SelectorFilterForElement(context.Element());
+        let mut actual = ElementRuleCollector::new(
+            &self.selector_backend,
+            &scoped_resolver,
+            self.cascade.container_runtime,
             &context,
             &recalc,
             &selector_filter,
@@ -3155,9 +3152,9 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
             let scope = if is_vtt_embedded_style {
                 None
             } else {
-                collector.scope.as_ref().map(|scope| Rc::new(scope.0))
+                collector.scope
             };
-            let request = MatchRequest::new(group, scope, collector.vtt_origin.clone());
+            let request = MatchRequest::new(group, scope, collector.vtt_origin);
             for pass in &collector.pending_passes {
                 match pass {
                     ProductionResolverRulePass::Normal => {
@@ -3185,7 +3182,7 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
         let candidates_considered = actual.CandidatesConsidered();
         let selector_matches = actual.MatchedRulesForTest().len();
         if let Some(trace) = matching_trace.as_mut() {
-            trace.set("node_index", context.element as f64);
+            trace.set("node_index", context.Element() as f64);
             trace.set("candidates", candidates_considered as f64);
             trace.set("matches", selector_matches as f64);
             trace.set("collector_calls", collector_calls as f64);
@@ -3194,7 +3191,7 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
         let _transfer_trace = profile
             .then(|| browser_tracing::span("style_match", "StyleResolver.TransferMatchedRules"));
         let inputs = &collector.pending_inputs[..];
-        actual.SortAndTransferMatchedRules(origin, is_vtt_embedded_style, None);
+        actual.SortAndTransferMatchedRules(origin, is_vtt_embedded_style);
         let transferred_property_sets =
             actual.MatchedResult().GetMatchedProperties().len() - first_result;
         {
@@ -3257,7 +3254,7 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
         _: Option<&Self::PartNames>,
     ) {
         if let Some(origin) = vtt_originating_element {
-            collector.vtt_origin = Some(self.selector_backend.handle(origin.index));
+            collector.vtt_origin = Some(origin.index);
             for rules in group.RuleSets() {
                 collector
                     .pending_inputs
@@ -3270,7 +3267,7 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
             }
             return;
         }
-        let scope_root = collector.scope.as_ref().map(|scope| scope.0);
+        let scope_root = collector.scope;
         for rules in group.RuleSets() {
             if let Some(input) = std::iter::once(&self.html_user_agent_rules)
                 .chain(self.html_quirks_user_agent_rules.iter())
@@ -3426,7 +3423,7 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
 
 impl StyleResolverBaseStyleBackend for ProductionRuleMatchingHost<'_> {
     type StyleRequest = ProductionStyleRequest;
-    type StyleRecalcContext = ProductionStyleRecalcContext;
+    type StyleRecalcContext = StyleRecalcContext;
     type StyleCascade = ProductionBaseStyleCascade;
     type MatchResult = MatchResult;
     type CacheKey = MatchedPropertiesCacheKey;
@@ -3632,14 +3629,14 @@ impl StyleResolverBaseStyleBackend for ProductionRuleMatchingHost<'_> {
     }
     fn NewStyleRequest(&self) -> Self::StyleRequest {
         ProductionStyleRequest::new(if self.cascade.pseudo_id == PseudoId::kPseudoIdNone {
-            ProductionPseudoRequest::Element()
+            StyleRequest::Element()
         } else if self.cascade.originating_pseudo_id != PseudoId::kPseudoIdNone {
-            ProductionPseudoRequest::NestedPseudo(
+            StyleRequest::NestedPseudo(
                 self.cascade.originating_pseudo_id,
                 self.cascade.pseudo_id,
             )
         } else {
-            let mut request = ProductionPseudoRequest::Pseudo(
+            let mut request = StyleRequest::Pseudo(
                 self.cascade.pseudo_id,
                 self.cascade.pseudo_argument.clone(),
             );
@@ -3679,11 +3676,11 @@ impl StyleResolverBaseStyleBackend for ProductionRuleMatchingHost<'_> {
         let mut context =
             self.cascade
                 .subject_node
-                .map_or_else(ProductionStyleRecalcContext::default, |node| {
+                .map_or_else(StyleRecalcContext::default, |node| {
                     let size_container = self.cascade.container_runtime.and_then(|runtime| {
                         runtime.NearestSizeContainerForStyleRequest(node, self.cascade.pseudo_id)
                     });
-                    ProductionStyleRecalcContext::ForStyleRequest(
+                    StyleRecalcContext::ForStyleRequest(
                         self.document,
                         node,
                         self.cascade.pseudo_id,
@@ -4575,7 +4572,7 @@ impl StyleResolverBaseStyleBackend for ProductionRuleMatchingHost<'_> {
             vtt_origin: None,
             scope: None,
             matching_ua: false,
-            pseudo: ProductionPseudoRequest::Element(),
+            pseudo: StyleRequest::Element(),
             recalc: context.clone(),
             inside_link: self.StateInsideLink(state),
         }
@@ -4611,7 +4608,7 @@ impl StyleResolverBaseStyleBackend for ProductionRuleMatchingHost<'_> {
             vtt_origin: None,
             scope: None,
             matching_ua: false,
-            pseudo: ProductionPseudoRequest::Element(),
+            pseudo: StyleRequest::Element(),
             recalc: context.clone(),
             inside_link: self.StateInsideLink(state),
         }
@@ -5523,7 +5520,7 @@ fn NamespaceURIFor(namespace: DOMNamespace) -> AtomicString {
 }
 
 /// Executes the translated `StyleResolver::MatchAllRules` body while routing
-/// selector checks and transfer through `ProductionElementRuleCollectorRuntime`.
+/// selector checks and transfer through the translated `ElementRuleCollector`.
 /// Unsupported document features are reported after the trial, so callers
 /// never consume a partially matched result as if it were complete.
 #[cfg(test)]
@@ -5579,8 +5576,8 @@ pub(crate) fn MatchAllRulesForElement(
         vtt_origin: None,
         scope: None,
         matching_ua: false,
-        pseudo: ProductionPseudoRequest::Element(),
-        recalc: ProductionStyleRecalcContext::ForElement(
+        pseudo: StyleRequest::Element(),
+        recalc: StyleRecalcContext::ForElement(
             inputs.document,
             inputs.element_index,
             host.cascade
@@ -5975,7 +5972,7 @@ mod tests {
     }
 
     #[test]
-    fn production_element_and_pseudo_hosts_share_selector_handles_but_not_sessions() {
+    fn production_element_and_pseudo_hosts_share_selector_state_but_not_sessions() {
         let _heap = foundation::LayoutHeapScope::new();
         let media = MediaValuesCachedData::default();
         let owner = html::html_parser::ParseHTML(
@@ -5986,8 +5983,6 @@ mod tests {
         let second = element_with_id(document, "second");
         let selectors = Rc::new(RefCell::new(SelectorDocumentState::default()));
         let original = selectors.borrow_mut().BindDocument(document);
-        let first_handle = original.handle(first);
-        let second_handle = original.handle(second);
         for (subject, pseudo) in [
             (first, PseudoId::kPseudoIdNone),
             (second, PseudoId::kPseudoIdNone),
@@ -6011,8 +6006,6 @@ mod tests {
                 .borrow_mut()
                 .BindDocument(document);
             assert!(!Rc::ptr_eq(&original, &current));
-            assert!(Rc::ptr_eq(&first_handle, &current.handle(first)));
-            assert!(Rc::ptr_eq(&second_handle, &current.handle(second)));
         }
         let standalone =
             ProductionRuleMatchingHost::new(document, &media, ua_rule_set("", &media), Vec::new());

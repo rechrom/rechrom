@@ -76,47 +76,8 @@ pub enum ValueResolutionMode {
     Mutable,
 }
 
-/// cpp: element_resolve_context.h ElementResolveContext. The element (a
-/// document node index), its parent and root element styles, and the pseudo
-/// type the styled element represents.
-#[derive(Clone)]
-pub struct ElementResolveContext {
-    pub(crate) node: Option<usize>,
-    pub(crate) parent: Option<ComputedStyleHandle>,
-    pub(crate) root: Option<ComputedStyleHandle>,
-    pub(crate) pseudo_id: PseudoId,
-}
-impl ElementResolveContext {
-    pub fn new(
-        node: Option<usize>,
-        parent: Option<ComputedStyleHandle>,
-        root: Option<ComputedStyleHandle>,
-        pseudo_id: PseudoId,
-    ) -> Self {
-        Self {
-            node,
-            parent,
-            root,
-            pseudo_id,
-        }
-    }
-}
-
-/// cpp: style_request.h StyleRequest: the requested pseudo-element and the
-/// originating element's style.
-#[derive(Clone)]
-pub struct StyleRequest {
-    pub pseudo_id: PseudoId,
-    pub originating_style: Option<ComputedStyleHandle>,
-}
-impl Default for StyleRequest {
-    fn default() -> Self {
-        Self {
-            pseudo_id: PseudoId::kPseudoIdNone,
-            originating_style: None,
-        }
-    }
-}
+// ElementResolveContext and StyleRequest are shared with ElementRuleCollector.
+pub use crate::element_rule_collector::{ElementResolveContext, StyleRequest};
 
 // Source: core/css/css_to_length_conversion_data.h:157-184,404-411.
 // Keep the production converter's actual viewport-unit environment in the
@@ -254,29 +215,29 @@ impl<'a> StyleResolverState<'a> {
         element: Rc<ElementResolveContext>,
         request: &StyleRequest,
     ) -> Self {
-        let pseudo_id = request.pseudo_id;
+        let pseudo_id = request.id;
         let mut styled_element = Some(element.clone());
         if pseudo_id != PseudoId::kPseudoIdNone {
             // cpp: Element::GetStyledPseudoElement.
-            styled_element = Some(Rc::new(ElementResolveContext {
-                node: element.node,
-                parent: element.parent.clone(),
-                root: element.root.clone(),
+            styled_element = Some(Rc::new(ElementResolveContext::new(
+                element.element,
+                element.parent_style.clone(),
+                element.root_element_style.clone(),
                 pseudo_id,
-            }));
+            )));
         }
         let is_for_highlight = IsHighlightPseudoElement(pseudo_id);
         let mut parent = None;
         let mut layout_parent = None;
         if !is_for_highlight {
-            parent = element.parent.clone();
-            layout_parent = element.parent.clone();
+            parent = element.parent_style.clone();
+            layout_parent = element.parent_style.clone();
         }
         if layout_parent.is_none() {
             layout_parent = parent.clone();
         }
         let has_seed = custom_properties.is_some();
-        let root_style = element.root.clone();
+        let root_style = element.root_element_style.clone();
         let state = Self {
             element_context_: element,
             style_builder_: RefCell::new(None),
@@ -431,24 +392,24 @@ impl<'a> StyleResolverState<'a> {
         element: &ElementResolveContext,
     ) -> Option<Rc<ElementResolveContext>> {
         let runtime = self.container_runtime?;
-        let node = element.node?;
+        let node = element.element?;
         let context = if element.pseudo_id == PseudoId::kPseudoIdNone {
             runtime.FlatTreeParentElement(node)?
         } else {
             node
         };
-        Some(Rc::new(ElementResolveContext {
-            node: Some(context),
-            parent: None,
-            root: element.root.clone(),
-            pseudo_id: PseudoId::kPseudoIdNone,
-        }))
+        Some(Rc::new(ElementResolveContext::new(
+            Some(context),
+            None,
+            element.root_element_style.clone(),
+            PseudoId::kPseudoIdNone,
+        )))
     }
     // cpp: css_to_length_conversion_data.cc ContainerSizes(Element*).
     fn NewContainerSizes(&self, element: Option<Rc<ElementResolveContext>>) -> ContainerSizes {
         let Some((runtime, node)) = self
             .container_runtime
-            .zip(element.and_then(|element| element.node))
+            .zip(element.and_then(|element| element.element))
         else {
             return ContainerSizes::default();
         };
@@ -615,7 +576,7 @@ impl<'a> StyleResolverState<'a> {
         self.element_context_.clone()
     }
     pub fn RootElementStyle(&self) -> Option<ComputedStyleHandle> {
-        self.element_context_.root.clone()
+        self.element_context_.root_element_style.clone()
     }
     pub fn ElementLinkState(&self) -> EInsideLink {
         EInsideLink::kNotInsideLink

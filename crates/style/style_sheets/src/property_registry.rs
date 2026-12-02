@@ -5,7 +5,7 @@
 #![allow(non_snake_case)]
 // Custom-property resolution and container style() queries read this
 // registry directly (style_resolve::custom_properties,
-// style_resolve::production_container_query).
+// style_resolve::media_queries::production_container_query).
 use crate::{
     css_syntax_component::{CSSSyntaxComponent, CSSSyntaxRepeat as R, CSSSyntaxType as T},
     css_syntax_definition::{CSSSyntaxDefinition, SyntaxValueError},

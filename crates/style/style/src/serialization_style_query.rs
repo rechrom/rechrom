@@ -31,7 +31,7 @@ impl SerializationRuleScope {
         }
     }
 }
-pub(crate) use crate::production_rule_matching::SerializationDeclaration;
+pub(crate) use style_resolve::element_rule_collector::SerializationDeclaration;
 /// The immutable matched list pins original rule declarations, like Blink's
 /// StyleRuleList. Computed values borrow the Element's original ComputedStyle.
 pub struct SerializationStyleQuery<'a> {
