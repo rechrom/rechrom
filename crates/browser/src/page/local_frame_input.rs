@@ -151,6 +151,7 @@ impl PagePointerGeometry for ChildInputGeometry {
         let result = runtime
             .style
             .borrow()
+            .Query()
             .ChildrenOrSiblingsAffectedByActiveOrHover(
                 runtime.document.borrow().GetDocument(),
                 node,

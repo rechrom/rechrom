@@ -517,7 +517,7 @@ pub(crate) fn PublishContainerSizes(
             document
                 .FindNodeById(size.node_id)
                 .and_then(|node| document.ElementHandle(node))
-                .map(|element| (element, size.width as f32, size.height as f32))
+                .map(|element| (element, size.width, size.height))
         })
         .collect::<Vec<_>>();
     engine.Apply(
