@@ -41,10 +41,7 @@ use crate::layout_theme::SystemColorContext;
 use crate::production_container_runtime::ProductionContainerRuntime;
 use crate::production_style_builder::{ColorSchemeSettings, ElementStyleResources, FontMetricsResolver};
 use crate::style_cascade::apply::{CascadeFallback, StyleCascadeInputs};
-use foundation::{
-    gfx, CSSPropertyID, CSSValueID, EDisplay, EInsideLink, ETextOrientation, Persistent,
-    WritingMode,
-};
+use foundation::{gfx, CSSValueID, EInsideLink, ETextOrientation, Persistent, WritingMode};
 use layout_style::style::color_scheme::mojom::blink::ColorScheme;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_base::IsAtShadowBoundary;

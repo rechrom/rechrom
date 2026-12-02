@@ -36,6 +36,9 @@ use style_parser::css_property_value_set::{CSSPropertyValueSet, CSSPropertyValue
 // These three interfaces are the exact information MatchResult consumes from
 // the owning CSS/DOM objects. Keeping them here avoids making resolver depend
 // on a browser Page or a particular DOM storage implementation.
+// Kept: Blink CSSPropertyValueSet is virtual (Immutable/Mutable subclasses);
+// matched sets arrive as the plain set (inline style, presentation hints) or
+// as a rule's Immutable/Mutable handle.
 pub trait MatchedPropertySet {
     fn AsAny(&self) -> &dyn std::any::Any;
     fn Equals(&self, other: &dyn MatchedPropertySet) -> bool;
@@ -47,6 +50,8 @@ pub trait MatchedPropertySet {
 // stores and hashes it.
 pub use style_sheets::style_rule::MixinParameterBindings;
 
+// Kept: Blink TreeScope is the base of Document and ShadowRoot; MatchResult
+// keeps each author scope by identity.
 pub trait TreeScope {}
 
 // Property storage lives in style_model while this object-safe matching view
