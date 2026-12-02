@@ -17,15 +17,19 @@
 // cpp: third_party/blink/renderer/core/css/invalidation/style_invalidator.cc
 // Recursive checkpoints restore the source's vector size and flags. Rc retains
 // sets while the queue is traversed; tracing and platform scaffolding are omitted.
+// The traversal walks the live dom::Document (node = arena index); the Node
+// style bits it reads and writes are the pass's NodeStyleFlags.
 
-use super::invalidation_dom::{InvalidationDom, StyleChangeType};
+use super::element::{FirstElementChild, HasComputedStyle, IsElementNode, NextElementSibling};
+use super::element::ParentOrShadowHostNode;
 use super::invalidation_flags::InvalidationFlags;
-use super::invalidation_set::{InvalidationElement, InvalidationSetRef};
+use super::invalidation_set::InvalidationSetRef;
+use super::node_style_flags::{NodeStyleFlags, StyleChangeType};
 use super::pending_invalidations::PendingInvalidationMap;
-use std::hash::Hash;
+use dom::Document;
 
-pub struct StyleInvalidator<'a, N> {
-    pending_invalidation_map_: &'a mut PendingInvalidationMap<N>,
+pub struct StyleInvalidator<'a> {
+    pending_invalidation_map_: &'a mut PendingInvalidationMap,
     invalidation_sets_: Vec<InvalidationSetRef>,
     pending_nth_sets_: Vec<InvalidationSetRef>,
     invalidation_flags_: InvalidationFlags,
@@ -69,11 +73,12 @@ impl SiblingData {
     }
 
     // cpp: style_invalidator.cc:131-175
-    fn MatchCurrentInvalidationSets<N: Clone + Eq + Hash, D: InvalidationDom<Node = N>>(
+    fn MatchCurrentInvalidationSets(
         &mut self,
-        element: &N,
-        invalidator: &mut StyleInvalidator<'_, N>,
-        dom: &mut D,
+        element: usize,
+        invalidator: &mut StyleInvalidator<'_>,
+        document: &Document,
+        flags: &mut NodeStyleFlags,
     ) -> bool {
         let mut needs_recalc = false;
         debug_assert!(!invalidator.WholeSubtreeInvalid());
@@ -85,7 +90,7 @@ impl SiblingData {
             }
             let set = self.invalidation_entries_[index].invalidation_set_.borrow();
             index += 1;
-            if !set.InvalidatesElement(&*dom.element(element).expect("element traversal")) {
+            if !set.InvalidatesElement(document, element) {
                 continue;
             }
             if set.InvalidatesSelf() {
@@ -93,7 +98,7 @@ impl SiblingData {
             }
             if let Some(descendants) = set.SiblingDescendants() {
                 if descendants.borrow().WholeSubtreeInvalid() {
-                    dom.set_needs_style_recalc(element, StyleChangeType::SubtreeStyleChange);
+                    flags.SetNeedsStyleRecalc(element, StyleChangeType::SubtreeStyleChange);
                     return true;
                 }
                 if !descendants.borrow().IsEmpty() {
@@ -105,9 +110,9 @@ impl SiblingData {
     }
 }
 
-impl<'a, N: Clone + Eq + Hash> StyleInvalidator<'a, N> {
+impl<'a> StyleInvalidator<'a> {
     // cpp: style_invalidator.cc:52-56
-    pub fn new(pending_invalidation_map: &'a mut PendingInvalidationMap<N>) -> Self {
+    pub fn new(pending_invalidation_map: &'a mut PendingInvalidationMap) -> Self {
         Self {
             pending_invalidation_map_: pending_invalidation_map,
             invalidation_sets_: Vec::new(),
@@ -116,39 +121,41 @@ impl<'a, N: Clone + Eq + Hash> StyleInvalidator<'a, N> {
         }
     }
 
-    // cpp: style_invalidator.cc:24-50
-    pub fn Invalidate<D: InvalidationDom<Node = N>>(
+    // cpp: style_invalidator.cc:24-50. The Document node is `document.Root()`;
+    // `root_element` is Document::documentElement().
+    pub fn Invalidate(
         &mut self,
-        document: &N,
-        root_element: Option<N>,
-        dom: &mut D,
+        document: &Document,
+        root_element: Option<usize>,
+        flags: &mut NodeStyleFlags,
     ) {
         let mut trace = browser_tracing::span("style_invalidation", "StyleInvalidator.Invalidate");
         trace.set("pending_nodes", self.pending_invalidation_map_.len() as f64);
         trace.set("has_root", root_element.is_some() as u8 as f64);
+        let document_node = document.Root();
         let mut siblings = SiblingData::default();
-        if dom.needs_style_invalidation(document) {
-            debug_assert!(root_element == dom.document_element(document));
-            self.PushInvalidationSetsForContainerNode(document, &mut siblings, dom);
-            dom.clear_needs_style_invalidation(document);
+        if flags.NeedsStyleInvalidation(document_node) {
+            debug_assert!(root_element == document.DocumentElement());
+            self.PushInvalidationSetsForContainerNode(document_node, &mut siblings, flags);
+            flags.ClearNeedsStyleInvalidation(document_node);
             debug_assert!(siblings.IsEmpty());
         }
         if let Some(root) = root_element {
-            self.InvalidateElement(&root, &mut siblings, dom);
+            self.InvalidateElement(root, &mut siblings, document, flags);
             if !siblings.IsEmpty() {
-                let mut child = dom.next_element_sibling(&root);
+                let mut child = NextElementSibling(document, root);
                 while let Some(element) = child {
-                    self.InvalidateElement(&element, &mut siblings, dom);
-                    child = dom.next_element_sibling(&element);
+                    self.InvalidateElement(element, &mut siblings, document, flags);
+                    child = NextElementSibling(document, element);
                 }
             }
             let mut ancestor = Some(root);
             while let Some(node) = ancestor {
-                dom.clear_child_needs_style_invalidation(&node);
-                ancestor = dom.parent_or_shadow_host_node(&node);
+                flags.ClearChildNeedsStyleInvalidation(node);
+                ancestor = ParentOrShadowHostNode(document, node);
             }
         }
-        dom.clear_child_needs_style_invalidation(document);
+        flags.ClearChildNeedsStyleInvalidation(document_node);
         self.pending_invalidation_map_.clear();
         self.pending_nth_sets_.clear();
     }
@@ -211,49 +218,34 @@ impl<'a, N: Clone + Eq + Hash> StyleInvalidator<'a, N> {
     }
 
     // cpp: style_invalidator.cc:78-117
-    fn MatchesCurrentInvalidationSets<D: InvalidationDom<Node = N>>(
-        &self,
-        element: &N,
-        dom: &D,
-    ) -> bool {
-        self.invalidation_sets_.iter().any(|set| {
-            set.borrow()
-                .InvalidatesElement(&*dom.element(element).expect("element traversal"))
-        })
+    fn MatchesCurrentInvalidationSets(&self, element: usize, document: &Document) -> bool {
+        self.invalidation_sets_
+            .iter()
+            .any(|set| set.borrow().InvalidatesElement(document, element))
     }
-    fn MatchesCurrentInvalidationSetsAsSlotted<D: InvalidationDom<Node = N>>(
-        &self,
-        element: &N,
-        dom: &D,
-    ) -> bool {
+    fn MatchesCurrentInvalidationSetsAsSlotted(&self, element: usize, document: &Document) -> bool {
         debug_assert!(self.InvalidatesSlotted());
         self.invalidation_sets_.iter().any(|set| {
             let value = set.borrow();
-            value.InvalidatesSlotted()
-                && value.InvalidatesElement(&*dom.element(element).expect("assigned element"))
+            value.InvalidatesSlotted() && value.InvalidatesElement(document, element)
         })
     }
-    fn MatchesCurrentInvalidationSetsAsParts<D: InvalidationDom<Node = N>>(
-        &self,
-        element: &N,
-        dom: &D,
-    ) -> bool {
+    fn MatchesCurrentInvalidationSetsAsParts(&self, element: usize, document: &Document) -> bool {
         debug_assert!(self.InvalidatesParts());
         self.invalidation_sets_.iter().any(|set| {
             let value = set.borrow();
-            value.InvalidatesParts()
-                && value.InvalidatesElement(&*dom.element(element).expect("part element"))
+            value.InvalidatesParts() && value.InvalidatesElement(document, element)
         })
     }
 
     // cpp: style_invalidator.cc:177-218
-    fn PushInvalidationSetsForContainerNode<D: InvalidationDom<Node = N>>(
+    fn PushInvalidationSetsForContainerNode(
         &mut self,
-        node: &N,
+        node: usize,
         siblings: &mut SiblingData,
-        dom: &D,
+        flags: &NodeStyleFlags,
     ) {
-        let Some(pending) = self.pending_invalidation_map_.get(node) else {
+        let Some(pending) = self.pending_invalidation_map_.get(&node) else {
             // Blink emits a diagnostic, then returns; retain its recovery branch.
             return;
         };
@@ -267,7 +259,7 @@ impl<'a, N: Clone + Eq + Hash> StyleInvalidator<'a, N> {
                 siblings.PushInvalidationSet(set);
             }
         }
-        if dom.style_change_type(node) == StyleChangeType::SubtreeStyleChange {
+        if flags.GetStyleChangeType(node) == StyleChangeType::SubtreeStyleChange {
             return;
         }
         for set in &descendant_sets {
@@ -277,15 +269,16 @@ impl<'a, N: Clone + Eq + Hash> StyleInvalidator<'a, N> {
 
     // cpp: style_invalidator.cc:220-234. Evaluate both: siblings can mark a
     // subtree even when the descendant match already returned true.
-    fn CheckInvalidationSetsAgainstElement<D: InvalidationDom<Node = N>>(
+    fn CheckInvalidationSetsAgainstElement(
         &mut self,
-        element: &N,
+        element: usize,
         siblings: &mut SiblingData,
-        dom: &mut D,
+        document: &Document,
+        flags: &mut NodeStyleFlags,
     ) -> bool {
-        let current = self.MatchesCurrentInvalidationSets(element, dom);
-        let sibling =
-            !siblings.IsEmpty() && siblings.MatchCurrentInvalidationSets(element, self, dom);
+        let current = self.MatchesCurrentInvalidationSets(element, document);
+        let sibling = !siblings.IsEmpty()
+            && siblings.MatchCurrentInvalidationSets(element, self, document, flags);
         current || sibling
     }
 
@@ -302,98 +295,113 @@ impl<'a, N: Clone + Eq + Hash> StyleInvalidator<'a, N> {
     }
 
     // cpp: style_invalidator.cc:236-268
-    fn InvalidateShadowRootChildren<D: InvalidationDom<Node = N>>(
+    fn InvalidateShadowRootChildren(
         &mut self,
-        element: &N,
-        dom: &mut D,
+        element: usize,
+        document: &Document,
+        flags: &mut NodeStyleFlags,
     ) {
-        let Some(root) = dom.shadow_root(element) else {
+        let Some(root) = document.ShadowRoot(element) else {
             return;
         };
         if !self.TreeBoundaryCrossing()
-            && !dom.child_needs_style_invalidation(&root)
-            && !dom.needs_style_invalidation(&root)
+            && !flags.ChildNeedsStyleInvalidation(root)
+            && !flags.NeedsStyleInvalidation(root)
         {
             return;
         }
         let checkpoint = self.Checkpoint();
         let mut siblings = SiblingData::default();
-        if !self.WholeSubtreeInvalid() && dom.needs_style_invalidation(&root) {
+        if !self.WholeSubtreeInvalid() && flags.NeedsStyleInvalidation(root) {
             debug_assert!(siblings.IsEmpty());
-            self.PushInvalidationSetsForContainerNode(&root, &mut siblings, dom);
+            self.PushInvalidationSetsForContainerNode(root, &mut siblings, flags);
         }
         self.PushNthSiblingInvalidationSets(&mut siblings);
-        for child in dom.element_children(&root) {
-            self.InvalidateElement(&child, &mut siblings, dom);
-        }
-        dom.clear_child_needs_style_invalidation(&root);
-        dom.clear_needs_style_invalidation(&root);
+        self.InvalidateElementChildren(root, &mut siblings, document, flags);
+        flags.ClearChildNeedsStyleInvalidation(root);
+        flags.ClearNeedsStyleInvalidation(root);
         self.Restore(checkpoint);
     }
 
     // cpp: style_invalidator.cc:270-284
-    fn InvalidateChildren<D: InvalidationDom<Node = N>>(&mut self, element: &N, dom: &mut D) {
-        if dom.shadow_root(element).is_some() {
-            self.InvalidateShadowRootChildren(element, dom);
+    fn InvalidateChildren(&mut self, element: usize, document: &Document, flags: &mut NodeStyleFlags) {
+        if document.ShadowRoot(element).is_some() {
+            self.InvalidateShadowRootChildren(element, document, flags);
         }
         let mut siblings = SiblingData::default();
         self.PushNthSiblingInvalidationSets(&mut siblings);
-        for child in dom.element_children(element) {
-            self.InvalidateElement(&child, &mut siblings, dom);
+        self.InvalidateElementChildren(element, &mut siblings, document, flags);
+    }
+
+    // cpp: style_invalidator.cc:236-284, the child loop shared by
+    // InvalidateShadowRootChildren and InvalidateChildren:
+    // `for (Element* child = ElementTraversal::FirstChild(node); child;
+    //  child = ElementTraversal::NextSibling(*child))`, read from the live DOM
+    // without collecting the children first.
+    fn InvalidateElementChildren(
+        &mut self,
+        node: usize,
+        siblings: &mut SiblingData,
+        document: &Document,
+        flags: &mut NodeStyleFlags,
+    ) {
+        let mut child = FirstElementChild(document, node);
+        while let Some(element) = child {
+            self.InvalidateElement(element, siblings, document, flags);
+            child = NextElementSibling(document, element);
         }
     }
 
     // cpp: style_invalidator.cc:286-329
-    fn InvalidateElement<D: InvalidationDom<Node = N>>(
+    fn InvalidateElement(
         &mut self,
-        element: &N,
+        element: usize,
         siblings: &mut SiblingData,
-        dom: &mut D,
+        document: &Document,
+        flags: &mut NodeStyleFlags,
     ) {
         siblings.Advance();
         let checkpoint = self.Checkpoint();
         if !self.WholeSubtreeInvalid() {
-            if dom.style_change_type(element) == StyleChangeType::SubtreeStyleChange {
+            if flags.GetStyleChangeType(element) == StyleChangeType::SubtreeStyleChange {
                 self.SetWholeSubtreeInvalid();
-            } else if self.CheckInvalidationSetsAgainstElement(element, siblings, dom) {
-                dom.set_needs_style_recalc(element, StyleChangeType::LocalStyleChange);
+            } else if self.CheckInvalidationSetsAgainstElement(element, siblings, document, flags) {
+                flags.SetNeedsStyleRecalc(element, StyleChangeType::LocalStyleChange);
             }
-            if dom.needs_style_invalidation(element) {
-                self.PushInvalidationSetsForContainerNode(element, siblings, dom);
+            if flags.NeedsStyleInvalidation(element) {
+                self.PushInvalidationSetsForContainerNode(element, siblings, flags);
             }
-            if dom.is_html_slot(element) && self.InvalidatesSlotted() {
-                self.InvalidateSlotDistributedElements(element, dom);
+            if document.IsSlotSupportingAssignment(element) && self.InvalidatesSlotted() {
+                self.InvalidateSlotDistributedElements(element, document, flags);
             }
         }
         if (!self.WholeSubtreeInvalid()
             && self.HasInvalidationSets()
-            && dom
-                .element(element)
-                .expect("element traversal")
-                .HasComputedStyle())
-            || dom.child_needs_style_invalidation(element)
+            && HasComputedStyle(document, element))
+            || flags.ChildNeedsStyleInvalidation(element)
         {
-            self.InvalidateChildren(element, dom);
+            self.InvalidateChildren(element, document, flags);
         } else {
             self.ClearPendingNthSiblingInvalidationSets();
         }
-        dom.clear_child_needs_style_invalidation(element);
-        dom.clear_needs_style_invalidation(element);
+        flags.ClearChildNeedsStyleInvalidation(element);
+        flags.ClearNeedsStyleInvalidation(element);
         self.Restore(checkpoint);
     }
 
     // cpp: style_invalidator.cc:331-347
-    fn InvalidateSlotDistributedElements<D: InvalidationDom<Node = N>>(
+    fn InvalidateSlotDistributedElements(
         &self,
-        slot: &N,
-        dom: &mut D,
+        slot: usize,
+        document: &Document,
+        flags: &mut NodeStyleFlags,
     ) {
-        for node in dom.flattened_assigned_nodes(slot) {
-            if dom.needs_style_recalc(&node) || dom.element(&node).is_none() {
+        for node in document.FlattenedAssignedNodes(slot) {
+            if flags.NeedsStyleRecalc(node) || !IsElementNode(document, node) {
                 continue;
             }
-            if self.MatchesCurrentInvalidationSetsAsSlotted(&node, dom) {
-                dom.set_needs_style_recalc(&node, StyleChangeType::LocalStyleChange);
+            if self.MatchesCurrentInvalidationSetsAsSlotted(node, document) {
+                flags.SetNeedsStyleRecalc(node, StyleChangeType::LocalStyleChange);
             }
         }
     }

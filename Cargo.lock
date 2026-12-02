@@ -4720,6 +4720,7 @@ name = "style_invalidation"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
+ "dom",
  "foundation",
  "style_model",
 ]

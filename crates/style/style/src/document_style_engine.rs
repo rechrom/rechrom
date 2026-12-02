@@ -3272,8 +3272,8 @@ impl DocumentStyleEngine {
                 let mut whole_scope = false;
                 let mut pending =
                     crate::invalidation::pending_invalidations::PendingInvalidations::default();
-                let mut invalidation_dom =
-                    crate::persistent_invalidation::PersistentInvalidationDom::new(document);
+                let mut node_style_flags =
+                    crate::invalidation::node_style_flags::NodeStyleFlags::default();
                 for (sheet, _) in active_sheets.iter() {
                     let Some(rules) = self
                         .translated_rule_sets
@@ -3309,8 +3309,9 @@ impl DocumentStyleEngine {
                                             descendants: vec![set.clone()],
                                             siblings: Vec::new(),
                                         },
-                                        &root,
-                                        &mut invalidation_dom,
+                                        root,
+                                        document,
+                                        &mut node_style_flags,
                                     );
                                 }
                             }
@@ -3342,15 +3343,12 @@ impl DocumentStyleEngine {
                     }
                 }
                 {
-                    use crate::invalidation::invalidation_dom::InvalidationDom;
-                    let root = document.Root();
-                    let element = invalidation_dom.document_element(&root);
                     crate::invalidation::style_invalidator::StyleInvalidator::new(
                         pending.GetPendingInvalidationMap(),
                     )
-                    .Invalidate(&root, element, &mut invalidation_dom);
-                    for (index, change) in invalidation_dom.changes {
-                        if change == crate::invalidation::invalidation_dom::StyleChangeType::SubtreeStyleChange {
+                    .Invalidate(document, document.DocumentElement(), &mut node_style_flags);
+                    for (index, change) in node_style_flags.StyleChanges() {
+                        if change == crate::invalidation::node_style_flags::StyleChangeType::SubtreeStyleChange {
                             AddSubtree(document, index, &mut candidates);
                         } else {
                             candidates.insert(index);
@@ -6108,7 +6106,7 @@ impl DocumentStyleEngine {
         candidates: &mut HashSet<usize>,
     ) -> bool {
         use crate::invalidation::{
-            invalidation_dom::{InvalidationDom, StyleChangeType},
+            node_style_flags::{NodeStyleFlags, StyleChangeType},
             invalidation_set::InvalidationLists,
         };
         use crate::production_style_sheet::AttributeInvalidationKey as Key;
@@ -6177,7 +6175,7 @@ impl DocumentStyleEngine {
         if work.is_empty() {
             return true;
         }
-        let mut dom = crate::persistent_invalidation::PersistentInvalidationDom::new(document);
+        let mut flags = NodeStyleFlags::default();
         let mut pending =
             crate::invalidation::pending_invalidations::PendingInvalidations::default();
         for (root, set) in work {
@@ -6186,17 +6184,16 @@ impl DocumentStyleEngine {
                     descendants: vec![set],
                     siblings: Vec::new(),
                 },
-                &root,
-                &mut dom,
+                root,
+                document,
+                &mut flags,
             );
         }
-        let root = document.Root();
-        let element = dom.document_element(&root);
         crate::invalidation::style_invalidator::StyleInvalidator::new(
             pending.GetPendingInvalidationMap(),
         )
-        .Invalidate(&root, element, &mut dom);
-        for (index, change) in dom.changes {
+        .Invalidate(document, document.DocumentElement(), &mut flags);
+        for (index, change) in flags.StyleChanges() {
             if change == StyleChangeType::SubtreeStyleChange {
                 AddSubtree(document, index, candidates);
             } else {
@@ -6371,7 +6368,7 @@ impl DocumentStyleEngine {
         candidates: &mut HashSet<usize>,
     ) {
         use crate::invalidation::{
-            invalidation_dom::{InvalidationDom, StyleChangeType},
+            node_style_flags::{NodeStyleFlags, StyleChangeType},
             invalidation_set::InvalidationLists,
         };
         let mut descendants = Vec::new();
@@ -6427,7 +6424,7 @@ impl DocumentStyleEngine {
         if descendants.is_empty() {
             return;
         }
-        let mut dom = crate::persistent_invalidation::PersistentInvalidationDom::new(document);
+        let mut flags = NodeStyleFlags::default();
         let mut pending =
             crate::invalidation::pending_invalidations::PendingInvalidations::default();
         pending.ScheduleInvalidationSetsForNode(
@@ -6435,16 +6432,15 @@ impl DocumentStyleEngine {
                 descendants,
                 siblings: Vec::new(),
             },
-            &anchor,
-            &mut dom,
+            anchor,
+            document,
+            &mut flags,
         );
-        let root = document.Root();
-        let element = dom.document_element(&root);
         crate::invalidation::style_invalidator::StyleInvalidator::new(
             pending.GetPendingInvalidationMap(),
         )
-        .Invalidate(&root, element, &mut dom);
-        for (index, change) in dom.changes {
+        .Invalidate(document, document.DocumentElement(), &mut flags);
+        for (index, change) in flags.StyleChanges() {
             if change == StyleChangeType::SubtreeStyleChange {
                 AddSubtree(document, index, candidates);
             } else {

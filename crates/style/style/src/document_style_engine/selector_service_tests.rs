@@ -287,16 +287,6 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     );
     assert!(connected.contains(&shadow_style));
     assert!(!connected.contains(&child));
-
-    // The invalidator can keep a fact while visiting additional elements;
-    // sparse storage growth cannot revoke its stable typed owner.
-    use crate::invalidation::invalidation_dom::InvalidationDom;
-    let dom = crate::persistent_invalidation::PersistentInvalidationDom::new(document);
-    let held = dom.element(&target).unwrap();
-    for index in connected {
-        let _ = dom.element(&index);
-    }
-    assert!(std::ptr::eq(&*held, &*dom.element(&target).unwrap()));
 }
 
 #[test]
