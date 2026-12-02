@@ -18,7 +18,6 @@ pub use style_rules::cascade_layer;
 pub use style_rules::cascade_layer_map;
 pub use style_rules::cascade_layered;
 pub mod css_default_style_sheets;
-pub mod css_global_rule_set;
 pub mod css_keyframe_rule;
 pub mod css_keyframes_rule;
 pub use style_model::css_markup;
@@ -73,7 +72,6 @@ pub use style_match::selector_checker;
 pub use style_match::selector_filter;
 pub use style_rules::seeker;
 pub mod selector_query;
-pub mod style_engine;
 pub mod style_environment_variables;
 pub use style_walk::style_recalc_change;
 pub use style_walk::style_recalc_context;
@@ -89,7 +87,6 @@ pub mod style_rule_location;
 pub use style_model::style_rule_namespace;
 pub mod style_rule_nested_declarations;
 pub use style_model::style_rule_view_transition;
-pub mod style_sheet_collection;
 pub mod style_sheet_contents;
 pub use style_model::valid_property_filter;
 pub use style_model::vision_deficiency;
@@ -108,12 +105,6 @@ pub use production_style_sheet_projection::{
     ParseCSSDeclarationList, ParseCSSWithBase, ParseUserAgentCSS, ParseUserAgentCSSWithRole,
     RemoveInlineCSSPropertyValue, SetCSSDeclaration, SetInlineCSSDeclaration, SetInlineCSSProperty,
     SetInlineCSSPropertyValue,
-};
-pub use style_engine::{
-    AllowMarkForReattachFromRebuildLayoutTreeScope, AllowMarkStyleDirtyFromRecalcScope,
-    AncestorAnalysis, AttachScrollMarkersScope, DOMRemovalScope, DetachLayoutTreeScope,
-    InApplyAnimationUpdateScope, InEnsureComputedStyleScope, InvalidationScope,
-    SkipStyleRecalcScope, StyleSheetKey,
 };
 pub use vision_deficiency::{CreateVisionDeficiencyFilterUrl, VisionDeficiency};
 

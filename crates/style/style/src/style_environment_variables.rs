@@ -3,24 +3,18 @@
 // found in the LICENSE file.
 // cpp: third_party/blink/renderer/core/css/style_environment_variables.h
 // cpp: third_party/blink/renderer/core/css/style_environment_variables.cc
-// cpp: third_party/blink/renderer/core/css/document_style_environment_variables.h
-// cpp: third_party/blink/renderer/core/css/document_style_environment_variables.cc
 // Source commit: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // Source ledger (physical / effective / mapped / omitted / pending):
 //   style_environment_variables.h: 187 / 100 / 75 / 25 / 0.
 //   style_environment_variables.cc: 314 / 259 / 238 / 21 / 0.
-//   document_style_environment_variables.h: 67 / 35 / 15 / 20 / 0.
-//   document_style_environment_variables.cc: 135 / 95 / 49 / 46 / 0.
 // Effective excludes comments/blanks; braces retained. Production pending 0.
 // Base and document observation/invalidation algorithms execute locally.
+// The DocumentStyleEnvironmentVariables subclass was removed with the dead
+// generic StyleEngine backend it reached through (S0a).
 // style_environment_variables.h mapped: 25,29-32,37-40,48-53,60-63,66-67,70,73-79,87-88,90,95-100,103,106-109,121,124-128,131,134-135,139-140,143,147-148,150,157-161,163,165,168,172,175-176,178-183.
 // style_environment_variables.h omitted: 5-6,8-14,16,18,89,111,113-118,152-154,174,185,187.
 // style_environment_variables.cc mapped: 17,19,23-51,53-54,58-60,63-67,70-111,114,117,119-123,125-126,128-129,131-132,134-135,137-138,140,143,146,148-155,157-165,167-171,173-175,177-185,187-189,191-194,196-198,200-203,205-213,215-218,220-225,227-231,233-249,251-261,263-264,266,270-273,275-276,278-280,282-284,286-288,290-291,294-297,299-300,303-306,308-312.
 // style_environment_variables.cc omitted: 5,7-9,11,13,56,112-113,116,124,127,130,133,136,139,141-142,145,267,314.
-// document_style_environment_variables.h mapped: 21-22,26-27,38-40,42,47-48,50,55,61-63.
-// document_style_environment_variables.h omitted: 5-6,8-12,14,16-17,23,29-32,52,57,59,65,67.
-// document_style_environment_variables.cc mapped: 19-23,28-30,32-35,37-41,43-44,48-50,52-53,55-60,97-98,100-101,103-104,106,111-113,115,124-125,127-129,131-133.
-// document_style_environment_variables.cc omitted: 5,7-15,17,24-25,45,62-64,66-74,78-92,94-95,114,126,135.
 // Omitted: preprocessing/includes/namespace/access/forward/friend scaffolding,
 // GC Trace/default destructor, DCHECK/unreachable exhaustive-enum guards,
 // and the document UseCounter-only function/branch. No production logic omitted.
@@ -28,13 +22,11 @@
 // rectangle calculations belong to its callers, not this class. The viewport
 // segment feature checks are DCHECK only, with no production feature gate.
 
-use crate::style_engine::{StyleEngine, StyleEngineBackend};
 use crate::style_rule::StyleRuleDependencies;
 use foundation::{AtomicString, String};
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
-use std::ops::Deref;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -412,100 +404,3 @@ impl<B: StyleEnvironmentVariablesBackend> StyleEnvironmentVariables<B> {
     }
 }
 
-/// Required Document/Settings and FontSizeFunctions owner operations. All
-/// preferred-scale branches and document observer state execute below.
-pub trait DocumentStyleEnvironmentVariablesBackend: StyleEnvironmentVariablesBackend {
-    type Document: 'static;
-    type Settings;
-    type EngineBackend: StyleEngineBackend<Document = Self::Document>;
-    fn DocumentStyleEngine(document: &Self::Document) -> Rc<StyleEngine<Self::EngineBackend>>;
-    fn DocumentExecutionContext(document: &Self::Document) -> Option<Rc<Self::FeatureContext>>;
-    fn DocumentSettings(document: &Self::Document) -> Option<&Self::Settings>;
-    fn TextScaleMetaTagPresent(document: &Self::Document) -> bool;
-    fn AccessibilityFontScaleFactor(settings: &Self::Settings) -> f64;
-    fn DefaultFontSize(settings: &Self::Settings) -> i32;
-    fn ScaleAllFontsIfNoMetaTextScaleTag(settings: &Self::Settings) -> bool;
-    fn IsAndroid() -> bool;
-    fn SnapToClosestFontScaleBucket(factor: f64) -> f64;
-}
-
-struct DocumentObserver<B: DocumentStyleEnvironmentVariablesBackend> {
-    seen_variables_: RefCell<HashSet<AtomicString>>,
-    document_: Rc<B::Document>,
-}
-impl<B: DocumentStyleEnvironmentVariablesBackend> EnvironmentObserver<B> for DocumentObserver<B> {
-    // cpp: document_style_environment_variables.cc:19-30
-    fn DidResolve(&self, name: &AtomicString) {
-        self.seen_variables_.borrow_mut().insert(name.clone());
-    }
-    // cpp: document_style_environment_variables.cc:43-53
-    fn DidInvalidate(&self, name: &AtomicString) {
-        if self.seen_variables_.borrow().contains(name) {
-            B::DocumentStyleEngine(&self.document_).EnvironmentVariableChanged();
-        }
-    }
-    // cpp: document_style_environment_variables.cc:32-35
-    fn GetFeatureContext(&self) -> Option<Rc<B::FeatureContext>> {
-        B::DocumentExecutionContext(&self.document_)
-    }
-}
-
-pub struct DocumentStyleEnvironmentVariables<B: DocumentStyleEnvironmentVariablesBackend> {
-    variables_: Rc<StyleEnvironmentVariables<B>>,
-    document_: Rc<B::Document>,
-}
-impl<B: DocumentStyleEnvironmentVariablesBackend> Deref for DocumentStyleEnvironmentVariables<B> {
-    type Target = StyleEnvironmentVariables<B>;
-    fn deref(&self) -> &Self::Target {
-        &self.variables_
-    }
-}
-impl<B: DocumentStyleEnvironmentVariablesBackend> DocumentStyleEnvironmentVariables<B> {
-    // cpp: document_style_environment_variables.cc:55-60
-    pub fn new(parent: Rc<StyleEnvironmentVariables<B>>, document: Rc<B::Document>) -> Rc<Self> {
-        let observer = Rc::new(DocumentObserver::<B> {
-            seen_variables_: RefCell::new(HashSet::new()),
-            document_: document.clone(),
-        });
-        let variables = StyleEnvironmentVariables::WithParentAndObserver(parent, Some(observer));
-        let instance = Rc::new(Self {
-            variables_: variables,
-            document_: document,
-        });
-        instance.UpdatePreferredTextScaleFromDocument();
-        instance
-    }
-
-    pub fn AsEnvironmentVariables(&self) -> Rc<StyleEnvironmentVariables<B>> {
-        self.variables_.clone()
-    }
-
-    // cpp: document_style_environment_variables.cc:19-41
-    pub fn ResolveVariableWithMetrics(
-        &self,
-        name: &AtomicString,
-        indices: &[u32],
-        _record_metrics: bool,
-    ) -> Option<Rc<VariableData<B>>> {
-        self.variables_.ResolveVariable(name, indices)
-    }
-
-    // cpp: document_style_environment_variables.cc:97-133
-    pub fn UpdatePreferredTextScaleFromDocument(&self) {
-        let Some(settings) = B::DocumentSettings(&self.document_) else {
-            return;
-        };
-        let scale_factor = if B::TextScaleMetaTagPresent(&self.document_) {
-            B::SnapToClosestFontScaleBucket(B::AccessibilityFontScaleFactor(settings))
-                * (f64::from(B::DefaultFontSize(settings)) / 16.0)
-        } else if B::IsAndroid() && !B::ScaleAllFontsIfNoMetaTextScaleTag(settings) {
-            B::SnapToClosestFontScaleBucket(B::AccessibilityFontScaleFactor(settings))
-        } else {
-            1.0
-        };
-        self.SetVariable(
-            UADefinedVariable::kPreferredTextScale,
-            &String::Number(scale_factor),
-        );
-    }
-}

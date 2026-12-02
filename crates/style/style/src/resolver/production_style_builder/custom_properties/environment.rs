@@ -3,10 +3,7 @@
 #![allow(non_snake_case)]
 use crate::production_css_value::CSSVariableData;
 use crate::{
-    style_environment_variables::{
-        DocumentStyleEnvironmentVariables, DocumentStyleEnvironmentVariablesBackend,
-        StyleEnvironmentVariables, StyleEnvironmentVariablesBackend,
-    },
+    style_environment_variables::{StyleEnvironmentVariables, StyleEnvironmentVariablesBackend},
     style_rule::StyleRuleDependencies,
 };
 use foundation::AtomicString;
@@ -23,15 +20,6 @@ where
 {
     fn ResolveVariable(&self, name: &AtomicString, indices: &[u32]) -> Option<Rc<CSSVariableData>> {
         StyleEnvironmentVariables::ResolveVariable(self, name, indices)
-    }
-}
-impl<B> EnvironmentVariableSource for DocumentStyleEnvironmentVariables<B>
-where
-    B: DocumentStyleEnvironmentVariablesBackend,
-    B::RuleDependencies: StyleRuleDependencies<CSSVariableData = CSSVariableData>,
-{
-    fn ResolveVariable(&self, name: &AtomicString, indices: &[u32]) -> Option<Rc<CSSVariableData>> {
-        StyleEnvironmentVariables::ResolveVariable(std::ops::Deref::deref(self), name, indices)
     }
 }
 
