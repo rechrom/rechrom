@@ -383,7 +383,7 @@ pub struct CustomPropertyMemoryDiagnostics {
 mod serialization_style_query_impl;
 
 mod commit;
-mod cssom;
+mod cssom_source;
 mod doors;
 mod html_source_media_query;
 mod invalidation;
