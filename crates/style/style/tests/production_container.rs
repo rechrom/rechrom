@@ -254,10 +254,7 @@ fn scroll_state_snapshots_and_computed_font_units_use_the_selected_owner() {
         values.ComputeLength(2.0, style::css_primitive_value::UnitType::kEms),
         40.0
     );
-    use style::media_queries::media_query_evaluator::MediaQueryFrameValues;
-    assert!(values
-        .CreateDynamicIfFrameExists()
-        .unwrap()
+    assert!(style::media_queries::MediaQueryEvaluator::new(&values)
         .GetDocument()
         .is_some());
 }

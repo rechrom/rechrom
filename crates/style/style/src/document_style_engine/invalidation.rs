@@ -1324,7 +1324,7 @@ impl DocumentStyleEngine {
     )> {
         let selector_session = self.selectors.borrow_mut().BindDocument(document);
         let values = DocumentMediaValues::new(document, media);
-        let evaluator = crate::media_queries::media_query_backend::ForMediaValues(&values);
+        let evaluator = crate::media_queries::MediaQueryEvaluator::new(&values);
         let mut matches = vec![];
         let document_scope = document.TreeScopeRoot(index) == document.Root();
         if document_scope && self.rule_candidate_index.is_none() {

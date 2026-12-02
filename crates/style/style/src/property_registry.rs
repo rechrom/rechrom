@@ -9,13 +9,13 @@ use crate::{
     css_syntax_definition::{CSSSyntaxDefinition, SyntaxValueError},
     css_value::CSSValuePayload,
     media_queries::{
-        media_query_backend::ParseMediaQuerySet,
         media_values::MediaValues,
         production_container_query::{
             DocumentMediaValues, RegisteredContainerPropertyResolver,
             RegisteredContainerPropertyResult,
         },
     },
+    parser::media_query_parser::ParseMediaQuerySet,
     production_container_projection::RestoreContainerVariableData,
     production_css_value::{CSSVariableData, Value},
 };
@@ -184,7 +184,7 @@ impl PropertyRegistry {
         sheets: &[(S, CascadeOrigin)],
         values: &DocumentMediaValues<'_>,
     ) -> bool {
-        let evaluator = crate::media_queries::media_query_backend::ForMediaValues(values);
+        let evaluator = crate::media_queries::MediaQueryEvaluator::new(values);
         let mut layers = HashMap::new();
         for (sheet, origin) in sheets {
             let sheet = sheet.borrow();

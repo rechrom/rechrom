@@ -73,7 +73,7 @@ use crate::production_container_runtime::{
 };
 use crate::{
     if_condition::{IfCondition, IfConditionEvaluator},
-    production_container_parser::{ContainerCondition, ContainerSet},
+    parser::container_query_parser::{ContainerCondition, ContainerSet},
 };
 use dom::persistent_document::{DOMInputType, DOMNamespace};
 use font_engine::{FontDescription, LayoutLocale};
@@ -3241,7 +3241,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
             crate::style_rule::StyleRuleBase::Media(rule) => {
                 rule.MediaQueries().is_none_or(|set| {
                     let values = MediaValuesCached::new(&self.media);
-                    crate::media_queries::media_query_backend::ForMediaValues(&values).Eval(set)
+                    crate::media_queries::MediaQueryEvaluator::new(&values).Eval(set)
                 })
             }
             _ => {
@@ -3811,7 +3811,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         query: &Self::MediaQuerySet,
     ) -> bool {
         let values = MediaValuesCached::new(&self.media);
-        crate::media_queries::media_query_backend::ForMediaValues(&values).Eval(query)
+        crate::media_queries::MediaQueryEvaluator::new(&values).Eval(query)
     }
     fn IsSimpleSum(&self, text: String) -> bool {
         IsSimpleLengthSum(&text)
@@ -5035,7 +5035,7 @@ mod tests {
 
         let media_text = String::from("(width > 500px)");
         let media_queries = crate::parser::media_query_parser::MediaQueryParser::new(
-            crate::media_queries::media_query_backend::MediaQueryFeatureFlags::default(),
+            crate::parser::media_query_parser::MediaQueryFeatureFlags::default(),
         )
         .ParseMediaQuerySet(StringView::from(&media_text));
         let media_rule = crate::style_rule::StyleRuleBase::<ProductionSheetBackend>::Media(
@@ -5052,7 +5052,7 @@ mod tests {
         );
         let container_text = String::from("(width > 400px)");
         let container_queries = crate::parser::container_query_parser::ContainerQueryParser::new(
-            crate::production_container_parser::ProductionContainerBackend::new(&context),
+            &context,
         )
         .ParseContainerQuerySetString(&container_text)
         .expect("production container parser retains the typed query set");

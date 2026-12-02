@@ -30,16 +30,15 @@
 // MediaQuerySet lives in media_list.h/.cc in the current Chromium checkout.
 // - media_list.h:45-68; media_list.cc:60-74,80-161: complete set runtime.
 // Omitted: media_list.cc:76-78 GC Trace; MediaList DOM wrapper .cc:163-end.
-// Required parsing dependency: MediaQuerySetParser supplied by media query parser.
+// Parsing dependency: the concrete MediaQueryParser (media_list.cc:63-73).
 #![allow(non_snake_case)]
+use super::css_numeric_literal_value::CSSNumericLiteralValue;
 use super::media_query::MediaQuery;
 use super::media_query_exp::MediaQueryExpSerialization;
-use foundation::String;
+use super::media_query_parser::MediaQueryParser;
+use foundation::{String, StringView};
 use std::rc::Rc;
 
-pub trait MediaQuerySetParser<V, U = V> {
-    fn ParseMediaQuerySet(&mut self, text: &String) -> MediaQuerySet<V, U>;
-}
 pub struct MediaQuerySet<V, U = V> {
     queries_: Vec<Rc<MediaQuery<V, U>>>,
 }
@@ -61,24 +60,34 @@ impl<V, U> MediaQuerySet<V, U> {
     pub fn FromQueries(queries: Vec<Rc<MediaQuery<V, U>>>) -> Self {
         Self { queries_: queries }
     }
-    pub fn CreateFromString(text: &String, parser: &mut impl MediaQuerySetParser<V, U>) -> Self {
-        if text.empty() {
-            Self::Create()
-        } else {
-            parser.ParseMediaQuerySet(text)
-        }
-    }
     pub fn QueryVector(&self) -> &[Rc<MediaQuery<V, U>>] {
         &self.queries_
     }
 }
 impl<V: MediaQueryExpSerialization, U: MediaQueryExpSerialization> MediaQuerySet<V, U> {
+    // cpp: media_list.cc:148-161
+    pub fn MediaText(&self) -> String {
+        let mut text = String::from("");
+        for (i, query) in self.queries_.iter().enumerate() {
+            if i != 0 {
+                text.push_str(", ");
+            }
+            text.push_string(&query.CssText());
+        }
+        text
+    }
+}
+impl MediaQuerySet<CSSNumericLiteralValue> {
+    // cpp: media_list.cc:63-73
+    pub fn CreateFromString(text: &String, parser: &mut MediaQueryParser) -> Self {
+        if text.empty() {
+            Self::Create()
+        } else {
+            parser.ParseMediaQuerySet(StringView::from(text))
+        }
+    }
     // cpp: media_list.cc:80-109
-    pub fn CopyAndAdd(
-        &self,
-        text: &String,
-        parser: &mut impl MediaQuerySetParser<V, U>,
-    ) -> Option<Self> {
+    pub fn CopyAndAdd(&self, text: &String, parser: &mut MediaQueryParser) -> Option<Self> {
         let result = Self::CreateFromString(text, parser);
         if result.queries_.len() != 1 {
             return None;
@@ -95,7 +104,7 @@ impl<V: MediaQueryExpSerialization, U: MediaQueryExpSerialization> MediaQuerySet
     pub fn CopyAndRemove(
         self: &Rc<Self>,
         text: &String,
-        parser: &mut impl MediaQuerySetParser<V, U>,
+        parser: &mut MediaQueryParser,
     ) -> Option<Rc<Self>> {
         let result = Self::CreateFromString(text, parser);
         if result.queries_.len() != 1 {
@@ -112,16 +121,5 @@ impl<V: MediaQueryExpSerialization, U: MediaQueryExpSerialization> MediaQuerySet
             return None;
         }
         Some(Rc::new(Self::FromQueries(queries)))
-    }
-    // cpp: media_list.cc:148-161
-    pub fn MediaText(&self) -> String {
-        let mut text = String::from("");
-        for (i, query) in self.queries_.iter().enumerate() {
-            if i != 0 {
-                text.push_str(", ");
-            }
-            text.push_string(&query.CssText());
-        }
-        text
     }
 }

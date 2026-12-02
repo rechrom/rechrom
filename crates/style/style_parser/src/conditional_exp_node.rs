@@ -22,6 +22,9 @@ use crate::kleene_value::{KleeneAnd, KleeneNot, KleeneOr, KleeneValue};
 use foundation::{AtomicString, String};
 use std::rc::Rc;
 
+// Kept: Blink ConditionalExpNodeVisitor is a virtual visitor with several
+// subclasses (MediaQueryEvaluator handlers, expression collectors,
+// ContainerSelector feature collection).
 pub trait ConditionalExpNodeVisitor<V, U = V> {
     // cpp: conditional_exp_node.h:29-38
     fn EvaluateNavigationExpNode<N>(&mut self, _node: &N) -> KleeneValue {

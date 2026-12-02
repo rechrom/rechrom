@@ -117,7 +117,7 @@ pub fn ParseAtPropertyDescriptor<T: TokenStreamTokenizer>(
         D::InitialValue => {
             let mut tokens = Vec::new();
             let mut important = None;
-            crate::production_container_parser::CollectComponentTokens(
+            crate::parser::container_query_parser::CollectComponentTokens(
                 s,
                 false,
                 &mut tokens,

@@ -610,7 +610,7 @@ impl DocumentStyleEngine {
         sheet_scopes: &[Option<usize>],
     ) -> bool {
         let values = DocumentMediaValues::new(document, media);
-        let evaluator = crate::media_queries::media_query_backend::ForMediaValues(&values);
+        let evaluator = crate::media_queries::MediaQueryEvaluator::new(&values);
         let mut active = Vec::new();
         for (index, (sheet, origin)) in sheets.iter().enumerate() {
             if *origin != CascadeOrigin::kAuthor
@@ -718,7 +718,7 @@ impl DocumentStyleEngine {
         sheet_scopes: &[Option<usize>],
     ) -> Option<ProductionResolverRuleSets> {
         let values = DocumentMediaValues::new(document, media);
-        let evaluator = crate::media_queries::media_query_backend::ForMediaValues(&values);
+        let evaluator = crate::media_queries::MediaQueryEvaluator::new(&values);
         let mut html_user_agent = None;
         let mut html_quirks_user_agent = None;
         let mut forced_colors_user_agent = None;

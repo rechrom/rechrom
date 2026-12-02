@@ -811,7 +811,7 @@ impl DocumentStyleEngine {
         trace.set("sheets", sheets.len() as f64);
         let node = document.Node(index);
         let values = DocumentMediaValues::new(document, media);
-        let evaluator = crate::media_queries::media_query_backend::ForMediaValues(&values);
+        let evaluator = crate::media_queries::MediaQueryEvaluator::new(&values);
         let owner_media_rejected = sheets
             .iter()
             .enumerate()

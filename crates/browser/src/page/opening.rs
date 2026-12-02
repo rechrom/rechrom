@@ -701,7 +701,7 @@ impl PageLoaderHost<'_> {
                             &values,
                         );
                     let queries =
-                        style::media_queries::media_query_backend::ParseMediaQuerySet(condition);
+                        style::parser::media_query_parser::ParseMediaQuerySet(condition);
                     evaluator.EvalSet(&queries)
                 }),
             },

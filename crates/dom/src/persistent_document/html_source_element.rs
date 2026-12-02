@@ -1,7 +1,7 @@
 //! HTMLSourceElement's typed dynamic class and parsed media owner.
 //! Chromium 6c1d401f html_source_element.cc:61-85,157-162,179-186.
 use super::*;
-use style_parser::production_media_query::{CompileHTMLSourceMediaQuery, HTMLSourceMediaQuerySet};
+use style_parser::media_query_parser::{CompileHTMLSourceMediaQuery, HTMLSourceMediaQuerySet};
 #[derive(Clone, Default)]
 pub(super) struct HTMLSourceElementData {
     media: Option<Rc<HTMLSourceMediaQuerySet>>,

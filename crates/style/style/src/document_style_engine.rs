@@ -9,7 +9,6 @@ use crate::{
     css_selector_list::CSSSelectorList,
     css_value::CSSValuePayload,
     media_queries::{
-        media_query_backend::ParseMediaQuerySet,
         production_container_query::{
             ContainerState, ContainerStyleResolver, DocumentMediaValues,
             EvaluateContainerCondition, RegisteredContainerPropertyResolver, RequiredContainerType,
@@ -17,6 +16,7 @@ use crate::{
         MediaValuesCachedData,
     },
     parser::{
+        media_query_parser::ParseMediaQuerySet,
         css_parser_mode::CSSParserMode,
         css_selector_parser::{CSSSelectorParser, SelectorParserContext},
         production_property_parser::ParseProperty,
