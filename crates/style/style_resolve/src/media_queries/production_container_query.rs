@@ -3,7 +3,7 @@
 //! the sheet layer's DocumentMediaValues and ContainerState
 //! (style_sheets::media_queries::media_values_dynamic): style() and
 //! anchored() features read the container's computed custom properties.
-use super::{
+use style_sheets::media_queries::{
     color_space_gamut::ColorSpaceGamut,
     device_posture_provider::DevicePostureType,
     display_mode::DisplayMode,
@@ -15,19 +15,19 @@ use super::{
     web_preferences::{HoverType, OutputDeviceUpdateAbilityType, PointerType},
     window_show_state::WindowShowState,
 };
-use super::{
-    container_state::*, media_query_container::*, media_values::MediaValues, MediaValuesCached,
-    MediaValuesCachedData,
+use super::media_query_container::*;
+use style_sheets::media_queries::{
+    container_state::*, media_values::MediaValues, MediaValuesCached, MediaValuesCachedData,
 };
-use crate::{
+use style_model::css_primitive_value::UnitType;
+use style_parser::{
     css_numeric_literal_value::{CSSNumericLiteralValue, IsLength},
-    css_primitive_value::UnitType,
     css_syntax_definition::SyntaxValueError,
     css_value::CSSValuePayload,
-    parser::css_parser_token::CSSParserTokenType::*,
     production_css_value::{CSSUnparsedDeclarationValue, CSSVariableData, Value},
 };
-use style_resolve::custom_properties::{
+use style_sheets::parser::css_parser_token::CSSParserTokenType::*;
+use crate::custom_properties::{
     ComputeRegisteredValue, CustomProperties, SubstitutionContext, VariableResolutionError,
 };
 use style_sheets::property_registry::PropertyRegistry;
@@ -116,25 +116,25 @@ impl ContainerNumericContext<'_> {
                 .clone()
         } else {
             match self.custom.SubstituteWithContext(data,self.substitution) {
-            Ok(data)=>data,Err(style_resolve::custom_properties::VariableResolutionError::Unsupported(op))=>{
+            Ok(data)=>data,Err(crate::custom_properties::VariableResolutionError::Unsupported(op))=>{
                 self.unsupported.set(Some(op));return None},Err(_)=>return None,
         }
         };
         let mut stream =
-            crate::parser::css_parser_token_stream::CSSParserTokenStream::FromTokenizer(
-                crate::parser::production_property_parser::VariableTokenReplay::new(&resolved),
+            style_sheets::parser::css_parser_token_stream::CSSParserTokenStream::FromTokenizer(
+                style_sheets::parser::production_property_parser::VariableTokenReplay::new(&resolved),
             );
         stream.ConsumeWhitespace();
         if stream.Peek().GetType() == kFunctionToken {
-            let expression = match crate::css_math_expression_node::ConsumeMathFunction(&mut stream)
+            let expression = match style_parser::css_math_expression_node::ConsumeMathFunction(&mut stream)
             {
                 Ok(expression) => expression,
-                Err(crate::css_math_expression_node::MathError::UnsupportedFunction) => {
+                Err(style_parser::css_math_expression_node::MathError::UnsupportedFunction) => {
                     self.unsupported
                         .set(Some("CSSMathExpressionNode extended math functions"));
                     return None;
                 }
-                Err(crate::css_math_expression_node::MathError::UnsupportedTypedArithmetic) => {
+                Err(style_parser::css_math_expression_node::MathError::UnsupportedTypedArithmetic) => {
                     self.unsupported
                         .set(Some("CSSMathType typed exponent arithmetic"));
                     return None;
@@ -146,7 +146,7 @@ impl ContainerNumericContext<'_> {
             }
             // CSSSyntaxDefinition::CreateNumericSyntax excludes frequency.
             if expression.Category()
-                == crate::css_math_expression_node::CalculationResultCategory::Frequency
+                == style_parser::css_math_expression_node::CalculationResultCategory::Frequency
             {
                 return None;
             }
@@ -156,7 +156,7 @@ impl ContainerNumericContext<'_> {
                     &mut |v, u| {
                         self.CanonicalNumeric(v, u)
                             .map(|n| n.DoubleValue())
-                            .ok_or(crate::css_math_expression_node::MathError::MissingLengthContext)
+                            .ok_or(style_parser::css_math_expression_node::MathError::MissingLengthContext)
                     },
                     None,
                 )
@@ -254,7 +254,7 @@ impl ContainerNumericContext<'_> {
                     .ComputeValue(
                         &mut |v, u| {
                             self.CanonicalNumeric(v, u).map(|n| n.DoubleValue()).ok_or(
-                                crate::css_math_expression_node::MathError::MissingLengthContext,
+                                style_parser::css_math_expression_node::MathError::MissingLengthContext,
                             )
                         },
                         None,
@@ -317,7 +317,7 @@ impl<'a> ContainerStyleResolver<'a> {
         }
         let data=specified.and_then(|value|match value.Payload(){
             CSSValuePayload::kUnparsedDeclarationClass(value)=>match self.custom.SubstituteWithContext(&value.data,self.substitution){
-                Ok(data)=>Some(Rc::new(data)),Err(style_resolve::custom_properties::VariableResolutionError::Unsupported(op))=>{
+                Ok(data)=>Some(Rc::new(data)),Err(crate::custom_properties::VariableResolutionError::Unsupported(op))=>{
                     self.unsupported.set(Some(op));None},Err(_)=>None},
             CSSValuePayload::kInitialClass(_)=>None,
             _=>{self.unsupported.set(Some("StyleResolver custom property specified value class"));None},
@@ -349,9 +349,9 @@ impl<'a> ContainerStyleResolver<'a> {
             return registry.ComputedValue(self.node, name, self.custom);
         }
         self.custom.Get(&name.Utf8()).map(|data| {
-            crate::production_css_value::unparsed(
+            style_parser::production_css_value::unparsed(
                 data.as_ref().clone(),
-                crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
+                style_sheets::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
             )
         })
     }
@@ -381,7 +381,7 @@ impl ContainerStyleResolver<'_> {
         }
     }
     pub fn ConvertSinglePositionTryFallback(&self, value: &Value, allow_any: bool) -> ContainerFallback {
-        use style_resolve::style_builder_converter::{
+        use crate::style_builder_converter::{
             ExtractPositionAreaSpan, IsRepeatedPositionAreaValue,
         };
         let identifier = |v: &Value| match v.Payload() {
@@ -461,12 +461,12 @@ impl ContainerStyleResolver<'_> {
     }
 }
 
-use super::media_query_exp::{
+use style_sheets::media_queries::media_query_exp::{
     MediaQueryExp, MediaQueryExpBounds, MediaQueryExpComparison, MediaQueryExpValue,
     MediaQueryOperator,
 };
-use crate::kleene_value::{KleeneAnd, KleeneNot, KleeneOr, KleeneValue};
-use crate::production_container_projection::{
+use style_model::kleene_value::{KleeneAnd, KleeneNot, KleeneOr, KleeneValue};
+use style_sheets::production_container_projection::{
     RestoreContainerOperand, RestoreContainerVariableData,
 };
 use cssom::{
@@ -648,10 +648,10 @@ fn EvaluateContainerFeature(
                 MediaQueryExp::CreateStyleRange(
                     Rc::new(CSSUnparsedDeclarationValue {
                         data: Rc::new(RestoreContainerVariableData(reference)),
-                        mode: crate::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
-                        base_url: crate::production_css_value::ProductionURL::Null,
+                        mode: style_sheets::parser::css_parser_mode::CSSParserMode::kHTMLStandardMode,
+                        base_url: style_parser::production_css_value::ProductionURL::Null,
                         resource_fetch_restriction:
-                            crate::css_resource_fetch_restriction::ResourceFetchRestriction::kNone,
+                            style_model::css_resource_fetch_restriction::ResourceFetchRestriction::kNone,
                     }),
                     &bounds,
                     resolver.RangeQueriesEnabled(),
@@ -690,8 +690,8 @@ fn EvaluateContainerFeature(
             &MediaQueryExpComparison::new(&left, Op(feature.left.operator)),
             &MediaQueryExpComparison::new(&right, Op(feature.right.operator)),
         );
-        super::media_query_evaluator::MediaQueryEvaluator::new(resolver.values).EvalNode(
-            &super::conditional_exp_node::ConditionalExpNode::Feature(
+        style_sheets::media_queries::media_query_evaluator::MediaQueryEvaluator::new(resolver.values).EvalNode(
+            &style_sheets::media_queries::conditional_exp_node::ConditionalExpNode::Feature(
                 MediaQueryExp::CreateWithBounds(&feature.name, &bounds),
             ),
             None,

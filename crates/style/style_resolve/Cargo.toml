@@ -5,6 +5,11 @@ edition = "2021"
 
 [dependencies]
 browser_tracing = { path = "../../tracing" }
+# ContainerQueryEvaluator, ElementRuleCollector and StyleResolver read the live
+# DOM directly, as Blink's read Element. dom/cssom depend on no style_* crate
+# but style_parser.
+cssom = { path = "../../cssom" }
+dom = { path = "../../dom" }
 font_engine = { path = "../../font_engine" }
 foundation = { path = "../../foundation" }
 layout_style = { path = "../../layout/layout_style" }

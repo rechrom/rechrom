@@ -44,6 +44,11 @@ pub mod media_queries {
     }
 
     pub use style_parser::media_query_set;
+
+    // Container branches of MediaQueryEvaluator / ContainerQueryEvaluator,
+    // which read computed custom properties.
+    pub mod media_query_container;
+    pub mod production_container_query;
 }
 
 pub mod parser {
@@ -77,6 +82,8 @@ pub mod longhand_dispatch;
 pub mod matched_properties_cache;
 pub mod persistent_hash_trie;
 pub mod position_repeat_application;
+pub mod production_attribute_source;
+pub mod production_container_runtime;
 pub mod production_style_builder;
 pub mod selector_filter_parent_scope;
 pub mod style_adjuster;
