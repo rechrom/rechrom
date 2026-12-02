@@ -50,16 +50,22 @@ impl PageState {
             minimum_layout_scroll_offset: Default::default(),
             maximum_layout_scroll_offset: Default::default(),
         };
-        self.paint_engine
-            .borrow_mut()
-            .SetVisualViewportState(paint::PaintVisualViewportState {
+        // Every caller either runs PrePaint next (the lifecycle and the
+        // synchronous pointer-geometry update) or schedules the visual update
+        // itself (page scale and compositor scale deltas set Page `dirty`),
+        // as VisualViewport::SetScaleAndLocation does through
+        // MainFrameScrollOffsetChanged/ScheduleAnimation; the PrePaint
+        // consumes the property dirty bits Paint marks here.
+        let _consumed_by_pre_paint = self.ApplyPaintMutation(paint::PaintMutation::VisualViewportChanged(
+            paint::PaintVisualViewportState {
                 unique_id: self.visual_viewport_identity,
                 scale: zoom.Scale(),
                 offset: facts.visual_scroll_offset,
                 size: facts.size,
                 contents_size: facts.layout_viewport_size,
                 maximum_scroll_offset: zoom.MaximumScrollOffset(&facts),
-            });
+            },
+        ));
     }
 }
 impl Page {

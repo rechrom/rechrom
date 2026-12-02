@@ -5,7 +5,7 @@
 //! Page connects DOM mutation notifications and the style/layout/paint lifecycle;
 //! each engine owns its state and invalidation, like LocalFrameView lifecycle wiring.
 pub(crate) mod canvas_2d;
-use paint::{PaintLifecycle as _, PaintPropertyUpdates as _, PaintResourceUpdates as _};
+use paint::{PaintLifecycle as _, PaintPropertyUpdates as _};
 use layout::fragment::ResidentBoxGeometry as _;
 use crate::interaction_services::PageInteraction;
 mod main_compositor_effect;
@@ -859,12 +859,63 @@ struct CompositorAnimationInstallation {
 const COMPOSITOR_TRANSFORM_ANIMATION_SALT: u64 = 0x5452_414e_5346_4f52;
 const COMPOSITOR_OPACITY_ANIMATION_SALT: u64 = 0x4f50_4143_4954_5900;
 
-fn CompositorAnimationIdentity(effect_id: u64, property: &'static str) -> u64 {
+/// The typed compositor target property of a Page-installed KeyframeModel,
+/// ordered like cc's TargetProperty::Type (cc/trees/target_property.h) so it
+/// can key Page's installation map. Blink keys these by the typed
+/// CompositorTargetProperty / CSSPropertyID, never by a property string
+/// (compositor_animations.cc). `paint::CompositedAnimationProperty` derives
+/// no ordering, so this wrapper supplies cc's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CompositedPropertyKey(paint::CompositedAnimationProperty);
+
+impl CompositedPropertyKey {
+    fn TargetProperty(self) -> i32 {
+        match self.0 {
+            paint::CompositedAnimationProperty::Transform => {
+                layerize::commit::animation::AnimationTargetProperty::TRANSFORM as i32
+            }
+            paint::CompositedAnimationProperty::Opacity => {
+                layerize::commit::animation::AnimationTargetProperty::OPACITY as i32
+            }
+        }
+    }
+    /// The animation engine's compositor-driven property list is keyed by
+    /// CSS property name; convert once at that crate boundary.
+    fn CSSPropertyName(self) -> &'static str {
+        match self.0 {
+            paint::CompositedAnimationProperty::Transform => "transform",
+            paint::CompositedAnimationProperty::Opacity => "opacity",
+        }
+    }
+    fn FromCurve(curve: &animation::CompositorPropertyCurve) -> Self {
+        Self(match curve {
+            animation::CompositorPropertyCurve::Transform(_) => {
+                paint::CompositedAnimationProperty::Transform
+            }
+            animation::CompositorPropertyCurve::Opacity(_) => {
+                paint::CompositedAnimationProperty::Opacity
+            }
+        })
+    }
+}
+
+impl PartialOrd for CompositedPropertyKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for CompositedPropertyKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.TargetProperty().cmp(&other.TargetProperty())
+    }
+}
+
+fn CompositorAnimationIdentity(effect_id: u64, property: CompositedPropertyKey) -> u64 {
     effect_id
-        ^ match property {
-            "transform" => COMPOSITOR_TRANSFORM_ANIMATION_SALT,
-            "opacity" => COMPOSITOR_OPACITY_ANIMATION_SALT,
-            _ => unreachable!("unsupported compositor animation property"),
+        ^ match property.0 {
+            paint::CompositedAnimationProperty::Transform => COMPOSITOR_TRANSFORM_ANIMATION_SALT,
+            paint::CompositedAnimationProperty::Opacity => COMPOSITOR_OPACITY_ANIMATION_SALT,
         }
 }
 
@@ -892,8 +943,10 @@ fn CompositorPropertyAnimationMutation(
     candidate: &animation::CompositorAnimationCandidate,
     binding: &paint::CompositedAnimationPropertyBinding,
     start_time: Option<scroll_animation::TimeTicks>,
-) -> Option<(&'static str, layerize::commit::animation::PropertyAnimationMutation)> {
-    let (property, curve, target_property) = match binding.property {
+) -> Option<(CompositedPropertyKey, layerize::commit::animation::PropertyAnimationMutation)> {
+    let property = CompositedPropertyKey(binding.property);
+    let target_property = property.TargetProperty();
+    let curve = match binding.property {
         paint::CompositedAnimationProperty::Transform => {
             let animation::CompositorPropertyCurve::Transform(keyframes) = candidate
                 .curves
@@ -912,11 +965,7 @@ fn CompositorPropertyAnimationMutation(
                     CompositorAnimationTimingFunction(&candidate.timing.easing),
                 );
             }
-            (
-                "transform",
-                layerize::commit::animation::CompositorAnimationCurve::Transform(curve),
-                layerize::commit::animation::AnimationTargetProperty::TRANSFORM as i32,
-            )
+            layerize::commit::animation::CompositorAnimationCurve::Transform(curve)
         }
         paint::CompositedAnimationProperty::Opacity => {
             let animation::CompositorPropertyCurve::Opacity(keyframes) = candidate
@@ -936,11 +985,7 @@ fn CompositorPropertyAnimationMutation(
                     CompositorAnimationTimingFunction(&candidate.timing.easing),
                 );
             }
-            (
-                "opacity",
-                layerize::commit::animation::CompositorAnimationCurve::Float(curve),
-                layerize::commit::animation::AnimationTargetProperty::OPACITY as i32,
-            )
+            layerize::commit::animation::CompositorAnimationCurve::Float(curve)
         }
     };
     let identity = CompositorAnimationIdentity(candidate.effect_id, property);
@@ -1055,13 +1100,12 @@ struct PageState {
     /// continue to consume the separate PaintImage fallback; Browser retains
     /// this producer value for VideoFrameSubmitter/compositor publication.
     video_frame_resources: RefCell<HashMap<u64, image_resource::VideoFrameResource>>,
-    pending_paint_mutations: RefCell<Vec<paint::paint_engine::PaintMutation>>,
     layout_revision: Cell<Option<u64>>,
     #[cfg(test)]
     full_layout_lifecycles: Cell<usize>,
     animation_engine: RefCell<animation::AnimationEngine>,
     compositor_driven_animations: RefCell<
-        BTreeMap<(animation::CSSAnimationKey, &'static str), CompositorAnimationInstallation>,
+        BTreeMap<(animation::CSSAnimationKey, CompositedPropertyKey), CompositorAnimationInstallation>,
     >,
     pending_property_animation_replacements:
         RefCell<Vec<layerize::commit::animation::PropertyAnimationMutation>>,
@@ -1800,12 +1844,9 @@ impl PageState {
         // them on the document sequence instead of choosing one arbitrarily.
         let candidates = self.animation_engine.borrow().CompositorCandidates();
         let mut eligible =
-            BTreeMap::<(animation::CSSAnimationKey, &'static str), Option<(u64, u64)>>::new();
+            BTreeMap::<(animation::CSSAnimationKey, CompositedPropertyKey), Option<(u64, u64)>>::new();
         for candidate in &candidates {
-            for property in candidate.curves.iter().map(|curve| match curve {
-                animation::CompositorPropertyCurve::Transform(_) => "transform",
-                animation::CompositorPropertyCurve::Opacity(_) => "opacity",
-            }) {
+            for property in candidate.curves.iter().map(CompositedPropertyKey::FromCurve) {
                 eligible
                     .entry((candidate.key, property))
                     .and_modify(|value| *value = None)
@@ -1840,11 +1881,7 @@ impl PageState {
                     };
                     let binding = paint::CompositedAnimationPropertyBinding {
                         node_id: key.node_id,
-                        property: match *property {
-                            "transform" => paint::CompositedAnimationProperty::Transform,
-                            "opacity" => paint::CompositedAnimationProperty::Opacity,
-                            _ => unreachable!("unsupported compositor animation property"),
-                        },
+                        property: property.0,
                         element_id: foundation::CompositorElementId::new(installed.element_id),
                     };
                     let start_time = candidate.sample_time.map(|sample_time| {
@@ -2154,7 +2191,6 @@ impl PageState {
             discovered_style_image_revision: Cell::new(0),
             paint_resources_dirty: Cell::new(false),
             video_frame_resources: RefCell::new(HashMap::new()),
-            pending_paint_mutations: RefCell::new(Vec::new()),
             layout_revision: Cell::new(None),
             #[cfg(test)]
             full_layout_lifecycles: Cell::new(0),
@@ -2315,13 +2351,25 @@ impl PageState {
         std::cell::Ref::filter_map(self.paint_engine.borrow(), |paint| paint.GetPaintResult()).ok()
     }
 
+    /// The one door through which Page changes Paint (AGENTS.md 1.6, "Live
+    /// objects change only through their owner"): PaintEngine changes its
+    /// own objects in place, synchronously, and reports the lifecycle phases
+    /// it made dirty. The caller decides whether that value reaches Page's
+    /// lifecycle flags (`ApplyInvalidation`) or is consumed by the PrePaint
+    /// it is about to run.
+    fn ApplyPaintMutation(&self, mutation: paint::PaintMutation) -> foundation::LifecycleInvalidation {
+        self.paint_engine.borrow_mut().Apply(mutation)
+    }
+
     /// Resource-only update of the PaintController-owned artifact, in place
     /// (ImageResourceContent observers invalidate only the sampling records).
+    /// Document-image frames already reached the artifact through
+    /// `PaintMutation::ImageChanged` when they arrived; this publishes the
+    /// rest of the resource catalog Page decided changed.
     fn PublishPaintResources(&self) {
-        let pending = std::mem::take(&mut *self.pending_paint_mutations.borrow_mut());
-        let update = if pending.is_empty() {
+        let resources = {
             let constraints = self.constraints.borrow();
-            paint::paint_engine::PaintResourceUpdate::Snapshot(Arc::new(PaintResources {
+            Arc::new(PaintResources {
                 fonts: constraints.fonts.clone(),
                 images: constraints.images.clone(),
                 canvases: constraints.canvases.clone(),
@@ -2332,11 +2380,12 @@ impl PageState {
                 paints_opaque_base_background: self.should_paint_base_background_color.get(),
                 should_clear_document_background: self.should_clear_document_background.get(),
                 viewport: constraints.viewport,
-            }))
-        } else {
-            paint::paint_engine::PaintResourceUpdate::Mutations(pending)
+            })
         };
-        if !self.paint_engine.borrow_mut().PublishResourceUpdate(update) {
+        let invalidation = self.ApplyPaintMutation(paint::PaintMutation::ResourcesChanged(resources));
+        // The retained resource-only path runs only with a committed artifact;
+        // a request for a full paint means the update was rejected.
+        if invalidation.paint {
             dom::error::logic_error("paint resource update rejected");
         }
         self.paint_resources_dirty.set(false);
@@ -2496,10 +2545,19 @@ impl PageState {
             let effects = self.document.ApplyAnimationMutation(mutation);
             self.ApplyInvalidation(effects.invalidation);
         }
+        // LocalFrameView::SetNeedsUpdateDeferredPaintProperties /
+        // ExecuteAllPendingUpdates (local_frame_view.cc): the deferred
+        // transform/opacity property updates are scheduled on, or cancelled
+        // from, Paint's own pending set when the animation output arrives.
         for mutation in output.paint {
-            self.paint_engine
-                .borrow_mut()
-                .ApplyAnimationMutation(mutation);
+            let mutation = match mutation {
+                animation::PaintMutation::SetTargetedProperties { node_ids } => {
+                    paint::PaintMutation::ScheduleDeferredPropertyUpdates { node_ids }
+                }
+                animation::PaintMutation::Commit => paint::PaintMutation::CancelDeferredPropertyUpdates,
+            };
+            let invalidation = self.ApplyPaintMutation(mutation);
+            self.ApplyInvalidation(invalidation);
         }
         for effect in output.effects {
             match effect {
@@ -2535,13 +2593,17 @@ impl PageState {
                             trace.set(
                                 "sample_compositor_transform",
                                 compositor_driven.keys().any(|(key, property)| {
-                                    key.node_id == sample.node_id && *property == "transform"
+                                    key.node_id == sample.node_id
+                                        && property.0
+                                            == paint::CompositedAnimationProperty::Transform
                                 }) as u8 as f64,
                             );
                             trace.set(
                                 "sample_compositor_opacity",
                                 compositor_driven.keys().any(|(key, property)| {
-                                    key.node_id == sample.node_id && *property == "opacity"
+                                    key.node_id == sample.node_id
+                                        && property.0
+                                            == paint::CompositedAnimationProperty::Opacity
                                 }) as u8 as f64,
                             );
                             for declaration in &sample.declarations {
@@ -3957,21 +4019,29 @@ impl document_resources::DocumentResourceHost for PageState {
         let foreign_layer = self
             .PublishVideoFrame(node_id, &resource)
             .unwrap_or_else(|error| panic!("video child Surface publication failed: {error}"));
-        self.paint_engine
-            .borrow_mut()
-            .SetForeignLayer(node_id, Some(foreign_layer));
+        // VideoFrameCompositor / WebMediaPlayerImpl hand the new cc layer to
+        // the element's paint owner (HTMLVideoElement::SetCcLayer ->
+        // LayoutVideo paint invalidation); Paint updates its foreign layer in
+        // place.
+        let invalidation = self.ApplyPaintMutation(paint::PaintMutation::SetCcLayer {
+            node_id,
+            layer: Some(foreign_layer),
+        });
+        self.ApplyInvalidation(invalidation);
         self.video_frame_resources
             .borrow_mut()
             .insert(node_id, resource);
     }
     fn DocumentImageFrameChanged(&self, frame: Arc<image_resource::DocumentImageFrame>) {
-        self.pending_paint_mutations
-            .borrow_mut()
-            .push(paint::paint_engine::PaintMutation::ImageChanged {
-                image_id: frame.resource_id,
-                revision: frame.revision,
-                frame,
-            });
+        // LayoutObject::ImageChanged (layout_object.cc:4662-4674,
+        // layout_image.cc:139-196) marks the observers' paint invalidation
+        // synchronously; nothing is queued for a later lifecycle.
+        let invalidation = self.ApplyPaintMutation(paint::PaintMutation::ImageChanged {
+            image_id: frame.resource_id,
+            revision: frame.revision,
+            frame,
+        });
+        self.ApplyInvalidation(invalidation);
     }
     fn DidFailResource(&self, url: &str, error: &str) {
         self.client.borrow_mut().DidFailResource(url, error)
@@ -7005,21 +7075,13 @@ impl Page {
         let mut already_installed = 0usize;
         let mut unsupported_mutation = 0usize;
         for binding in bindings {
-            let property = match binding.property {
-                paint::CompositedAnimationProperty::Transform => "transform",
-                paint::CompositedAnimationProperty::Opacity => "opacity",
-            };
+            let property = CompositedPropertyKey(binding.property);
             let mut matching = candidates.iter().filter(|candidate| {
                 candidate.key.node_id == binding.node_id
-                    && candidate.curves.iter().any(|curve| {
-                        matches!(
-                            (property, curve),
-                            (
-                                "transform",
-                                animation::CompositorPropertyCurve::Transform(_)
-                            ) | ("opacity", animation::CompositorPropertyCurve::Opacity(_))
-                        )
-                    })
+                    && candidate
+                        .curves
+                        .iter()
+                        .any(|curve| CompositedPropertyKey::FromCurve(curve) == property)
             });
             let Some(candidate) = matching.next() else {
                 missing_candidate += 1;
@@ -7097,7 +7159,7 @@ impl Page {
             self.state
                 .animation_engine
                 .borrow_mut()
-                .SetCompositorDriven(key, [property.to_owned()]);
+                .SetCompositorDriven(key, [property.CSSPropertyName().to_owned()]);
             self.state
                 .compositor_driven_animations
                 .borrow_mut()
@@ -7662,13 +7724,17 @@ impl Page {
         );
         drop(editing_trace);
         let prepare_trace = browser_tracing::span("lifecycle", "Page.PreparePaintInputs");
-        self.state
-            .paint_engine
-            .borrow_mut()
-            .SetBlockingWheelEventHandlerTargets(
-                local_frame_scroll::InteractionScrollOwner::Root(Rc::downgrade(&self.state))
-                    .BlockingWheelTargets(),
-            );
+        // EventHandlerRegistry's blocking wheel targets feed the PrePaint that
+        // runs next in this lifecycle (PaintPropertyTreeBuilder reads
+        // LocalFrameView's blocking wheel event handler state while building
+        // hit-test data); that PrePaint consumes the dirty bits Paint marks,
+        // so Page schedules nothing for them.
+        let _consumed_by_pre_paint =
+            self.state
+                .ApplyPaintMutation(paint::PaintMutation::BlockingWheelEventHandlersChanged(
+                    local_frame_scroll::InteractionScrollOwner::Root(Rc::downgrade(&self.state))
+                        .BlockingWheelTargets(),
+                ));
         let child_paint = self
             .state
             .local_frames
@@ -7683,8 +7749,10 @@ impl Page {
         // the package-boundary equivalent: the retained PaintArtifact must
         // first publish the new image record, otherwise the direct property
         // update can animate a layer whose drawable content is still empty.
-        let direct_animation_update_admissible = !self.state.paint_resources_dirty.get()
-            && self.state.pending_paint_mutations.borrow().is_empty();
+        // Such a frame reached Paint through `PaintMutation::ImageChanged`
+        // when it arrived, and the invalidation its owners returned set
+        // `paint_resources_dirty`; that dirty state is the whole gate.
+        let direct_animation_update_admissible = !self.state.paint_resources_dirty.get();
         trace.set(
             "animation_direct_update_admissible",
             direct_animation_update_admissible as u8 as f64,
@@ -7767,7 +7835,6 @@ impl Page {
                 frame.compositor_scroll_sequence = self.processed_compositor_scroll_sequence;
                 self.state.MarkLayoutCurrent();
                 self.state.document.borrow_mut().DidCommitPaint();
-                debug_assert!(self.state.pending_paint_mutations.borrow().is_empty());
                 self.state
                     .ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
                 self.state.scroll_only.set(false);
@@ -7994,7 +8061,6 @@ impl Page {
         let commit_trace = browser_tracing::span("lifecycle", "Page.DidCommitPaint");
         self.state.document.borrow_mut().DidCommitPaint();
         self.state.paint_resources_dirty.set(false);
-        self.state.pending_paint_mutations.borrow_mut().clear();
         self.state
             .ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
         self.state.scroll_only.set(false);

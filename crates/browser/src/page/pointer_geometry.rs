@@ -112,15 +112,16 @@ impl PagePointerGeometryProvider {
                     &child_layouts,
                 );
                 state.SyncVisualViewportPaintState();
-                state
-                    .paint_engine
-                    .borrow_mut()
-                    .SetBlockingWheelEventHandlerTargets(
+                // The PrePaint below consumes the dirty bits Paint marks for
+                // the new blocking wheel targets; nothing is scheduled.
+                let _consumed_by_pre_paint = state.ApplyPaintMutation(
+                    paint::PaintMutation::BlockingWheelEventHandlersChanged(
                         super::local_frame_scroll::InteractionScrollOwner::Root(Rc::downgrade(
                             &state,
                         ))
                         .BlockingWheelTargets(),
-                    );
+                    ),
+                );
                 // PublishPaintDataWithEngine drains the pending typed layout
                 // mutations before proving that the resident geometry can be
                 // retained. That drain is allowed to schedule layout and

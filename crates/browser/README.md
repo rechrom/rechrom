@@ -54,7 +54,8 @@ only its flags.
 Not fields, because they are owner state Page should stop holding:
 `scroll_updates` / `scroll_event_targets` / `compositor_scroll_updates`
 (the ScrollableArea's pending offsets and scroll-event targets),
-`pending_paint_mutations` (Paint's pending image revisions),
+`pending_paint_mutations` (Paint's pending image revisions; removed: image
+frames now reach Paint synchronously through `PaintEngine::Apply`),
 `video_frame_resources` (the video element's producer resource),
 `document_fonts` (FontFaceCache), `constraints.images/fonts` (the resource
 memory cache and font catalog that Layout reads).
