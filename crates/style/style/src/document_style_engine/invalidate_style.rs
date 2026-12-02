@@ -676,7 +676,7 @@ impl DocumentStyleEngine {
                                     // media change invalidates selectors that
                                     // entered or left the active RuleSet, not
                                     // every selector in the owning sheet.
-                                    let difference = ProductionRuleSetDifference(old, current);
+                                    let difference = RuleSetDifference(old, current);
                                     // The media attribute on <style>/<link> is
                                     // owner metadata, outside StyleSheetContents.
                                     // Its truth-value can change while the
