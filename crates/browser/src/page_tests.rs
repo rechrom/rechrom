@@ -910,7 +910,7 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
         assert_eq!(target, first_pixels);
         let snapshot = page.CurrentFrame().unwrap().fragments.clone();
         let old_pixels = crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-            &paint::paint_engine::Paint(&snapshot),
+            &paint::testing::Paint(&snapshot),
             160,
             96,
         );
@@ -930,7 +930,7 @@ fn scrolling_preserves_old_fragment_snapshots_caret_and_late_resource_discovery(
         assert_ne!(
             old_pixels,
             crate::paint_artifact_raster::RasterizePaintArtifactTransparent(
-                &paint::paint_engine::Paint(&snapshot),
+                &paint::testing::Paint(&snapshot),
                 160,
                 96
             ),

@@ -1082,7 +1082,11 @@ fn check_paint_names(file: &Path, found: &mut Vec<String>) {
     }
     let mut statement_iter = statements.iter().peekable();
     for (number, code) in lines.iter().enumerate() {
-        if code.contains("#[cfg(test)]") {
+        // `#[cfg(test)]` or a compound predicate naming `test`
+        // (`#[cfg(all(test, feature = ".."))]`).
+        if code.contains("#[cfg(test)]")
+            || (code.contains("#[cfg(") && (code.contains("(test,") || code.contains("(test)")))
+        {
             in_test = true;
         }
         if statement_iter.peek().is_some_and(|(start, _)| *start == number) {

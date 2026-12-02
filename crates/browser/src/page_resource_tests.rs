@@ -242,7 +242,7 @@ fn body() {
         &dom::UserInteractionState::default(),
         &constraints.borrow(),
     );
-    let items = paint::paint_engine::Paint(&fragments);
+    let items = paint::testing::Paint(&fragments);
     trace.borrow_mut().push(format!("url\t{current_url}"));
     for source in [
         "rect.svg",

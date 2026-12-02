@@ -177,7 +177,7 @@ fn body() {
             } else {
                 vec![0.0; 10]
             };
-            let rects = paint::paint_engine::FragmentClientRects(&fragments, node.Id());
+            let rects = paint::testing::FragmentClientRects(&fragments, node.Id());
             values.push(rects.len() as f64);
             for r in rects {
                 values.extend([r.x, r.y, r.width, r.height]);

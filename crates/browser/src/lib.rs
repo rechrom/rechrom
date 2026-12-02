@@ -433,7 +433,7 @@ mod tests {
         assert_eq!(shapes, 2);
         {
             use paint::artifact::DisplayItemType;
-            let list = paint::paint_engine::Paint(&root);
+            let list = paint::testing::Paint(&root);
             assert!(list
                 .items
                 .iter()
