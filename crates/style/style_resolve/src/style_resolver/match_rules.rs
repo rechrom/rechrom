@@ -3,14 +3,15 @@
 // 661-1332 (rule matching: MatchUARules, MatchUserRules,
 // MatchPresentationalHints, MatchAuthorRules and their scoped helpers) over the
 // live DOM, the document's active RuleSets and the concrete
-// ElementRuleCollector.
+// ElementRuleCollector. As in Blink, MatchAllRules and its helpers call the
+// element's one ElementRuleCollector directly; each call carries its
+// MatchRequest (RuleSetGroup, scope, ScopedStyleResolver).
 #![allow(non_snake_case)]
 
 use super::*;
 
 use crate::element_rule_collector::{
-    ElementResolveContext, ElementRuleCollector, ImplicitScopeRoots, MatchRequest,
-    ScopedStyleResolver, TreeScope,
+    ElementRuleCollector, ImplicitScopeRoots, MatchRequest, ScopedStyleResolver,
 };
 use style_match::part_names::PartNames;
 use style_sheets::active_style_sheets::ActiveStyleSheet;
@@ -55,18 +56,21 @@ pub struct MatchedRuleIdentity {
 // RuleSetGroups and CascadeLayerMap of its TreeScope's active sheets across
 // style recalcs; this cache retains the same immutable preparation for each
 // exact list of active RuleSets and origin. Live selector, container, scope
-// activation and match-result state stay in each collector.
+// activation and match-result state stay in the element's collector; each
+// CollectMatching* call reads this state through its MatchRequest.
 #[derive(Default)]
 pub struct ScopedRuleCollectionCache {
     entries: RefCell<Vec<Rc<ScopedRuleCollection>>>,
 }
 
+// cpp: ScopedStyleResolver (scoped_style_resolver.h:60-160): one TreeScope's
+// active sheets, their RuleSetGroups and its ScopedStyleResolver state
+// (cascade layer map, implicit @scope triggers).
 pub(super) struct ScopedRuleCollection {
     origin: CascadeOrigin,
     inputs: Vec<ActiveStyleSheetRuleSet>,
     groups: Vec<RuleSetGroup>,
-    layers: Option<Rc<CascadeLayerMap>>,
-    implicit_roots: Rc<std::collections::HashMap<usize, Vec<usize>>>,
+    resolver: ScopedStyleResolver,
 }
 
 impl ScopedRuleCollection {
@@ -89,17 +93,75 @@ impl ScopedRuleCollection {
                 group
             })
             .collect();
-        let implicit_roots = Rc::new(ImplicitScopeRoots(
+        let implicit_roots = ImplicitScopeRoots(
             inputs
                 .iter()
                 .map(|input| (input.rule_set.as_ref(), input.implicit_scope_trigger)),
-        ));
+        );
         Self {
             origin,
             inputs: inputs.to_vec(),
             groups,
-            layers,
-            implicit_roots,
+            resolver: ScopedStyleResolver::new(layers, implicit_roots),
+        }
+    }
+
+    // The matched rule's sheet identity: MatchedRule::StyleSheetIndex
+    // addresses this scope's RuleSetGroups in active-sheet order.
+    fn SheetIdentity(&self, style_sheet_index: usize) -> Option<(u64, u64)> {
+        self.inputs
+            .get(style_sheet_index)
+            .map(|input| (input.sheet_identity, input.sheet_revision))
+    }
+
+    // cpp: scoped_style_resolver.cc ScopedStyleResolver::
+    // CollectMatchingElementScopeRules: one MatchRequest per RuleSetGroup,
+    // ordinary rules and then, for an outer scope, ::part rules.
+    fn CollectMatchingElementScopeRules(
+        &self,
+        collector: &mut ElementRuleCollector<'_, '_>,
+        scope: usize,
+        part_names: Option<&PartNames>,
+    ) {
+        for group in &self.groups {
+            let request = MatchRequest::new(group, Some(scope), None, &self.resolver);
+            collector.CollectMatchingRules(&request, None);
+            if let Some(names) = part_names {
+                collector.CollectMatchingPartPseudoRules(&request, Some(names));
+            }
+        }
+    }
+
+    // cpp: ScopedStyleResolver::CollectMatchingShadowHostRules.
+    fn CollectMatchingShadowHostRules(
+        &self,
+        collector: &mut ElementRuleCollector<'_, '_>,
+        scope: usize,
+    ) {
+        for group in &self.groups {
+            let request = MatchRequest::new(group, Some(scope), None, &self.resolver);
+            collector.CollectMatchingShadowHostRules(&request);
+        }
+    }
+
+    // cpp: ScopedStyleResolver::CollectMatchingSlottedRules.
+    fn CollectMatchingSlottedRules(&self, collector: &mut ElementRuleCollector<'_, '_>, scope: usize) {
+        for group in &self.groups {
+            let request = MatchRequest::new(group, Some(scope), None, &self.resolver);
+            collector.CollectMatchingSlottedRules(&request);
+        }
+    }
+
+    // cpp: ScopedStyleResolver::CollectMatchingPartPseudoRules.
+    fn CollectMatchingPartPseudoRules(
+        &self,
+        collector: &mut ElementRuleCollector<'_, '_>,
+        scope: usize,
+        part_names: &PartNames,
+    ) {
+        for group in &self.groups {
+            let request = MatchRequest::new(group, Some(scope), None, &self.resolver);
+            collector.CollectMatchingPartPseudoRules(&request, Some(part_names));
         }
     }
 
@@ -177,68 +239,6 @@ impl CSSDefaultStyleSheets {
         }
         sheets.media_controls_inputs = Rc::new(normal.into_iter().chain(forced).collect());
         sheets
-    }
-}
-
-/// One deferred ElementRuleCollector pass recorded between
-/// ClearMatchedRules and SortAndTransferMatchedRules.
-#[derive(Clone)]
-pub(super) enum PendingRulePass {
-    Normal,
-    Host,
-    Slotted,
-    Part(PartNames),
-    ElementScope(Option<PartNames>),
-}
-
-/// StyleResolver's handle on the element's ElementRuleCollector.
-///
-/// Blink calls ScopedStyleResolver::CollectMatching*Rules on one
-/// ElementRuleCollector that receives each MatchRequest directly. The
-/// concrete ElementRuleCollector borrows the ScopedStyleResolver (cascade
-/// layers and implicit scope roots of the RuleSets being matched) and the
-/// MatchResult for its whole lifetime, and its StyleSheetIndex addresses the
-/// prepared RuleSetGroups. So the collection requests of one
-/// ClearMatchedRules..SortAndTransferMatchedRules batch are recorded here and
-/// run, in the same order, on one ElementRuleCollector built over that
-/// batch's prepared rule collection when the batch is transferred.
-pub(super) struct PendingRuleCollector {
-    pub(super) element: usize,
-    pub(super) result: Rc<RefCell<MatchResult>>,
-    pending_inputs: Vec<ActiveStyleSheetRuleSet>,
-    pending_passes: Vec<PendingRulePass>,
-    vtt_origin: Option<usize>,
-    scope: Option<usize>,
-    matching_ua: bool,
-    pub(super) pseudo: StyleRequest,
-    recalc: StyleRecalcContext,
-    inside_link: EInsideLink,
-}
-
-impl PendingRuleCollector {
-    pub(super) fn new(
-        element: usize,
-        result: Rc<RefCell<MatchResult>>,
-        recalc: StyleRecalcContext,
-        inside_link: EInsideLink,
-    ) -> Self {
-        Self {
-            element,
-            result,
-            pending_inputs: Vec::new(),
-            pending_passes: Vec::new(),
-            vtt_origin: None,
-            scope: None,
-            matching_ua: false,
-            pseudo: StyleRequest::Element(),
-            recalc,
-            inside_link,
-        }
-    }
-
-    // cpp: ElementRuleCollector::SetPseudoElementStyleRequest.
-    pub(super) fn SetPseudoElementStyleRequest(&mut self, request: &StyleRequest) {
-        self.pseudo = request.clone();
     }
 }
 
@@ -396,12 +396,16 @@ impl<'d> StyleResolver<'d> {
             })
     }
 
-    // cpp: style_resolver.cc:401-407
-    fn GetPseudoId(&self, element: usize, collector: Option<&PendingRuleCollector>) -> PseudoId {
+    // cpp: style_resolver.cc:401-407. `request_pseudo_id` is
+    // collector->GetPseudoId(): the StyleRequest's pseudo id
+    // (StyleResolverState::pseudo_id). It is read from the state because the
+    // collector matches ::placeholder as its UA-shadow element with an
+    // element request (see RuleMatchingElement).
+    fn GetPseudoId(&self, element: usize, request_pseudo_id: PseudoId) -> PseudoId {
         if self.IsPseudoElement(element) {
             return self.ElementPseudoIdForStyling(element);
         }
-        collector.map_or(PseudoId::kPseudoIdNone, |collector| collector.pseudo.id)
+        request_pseudo_id
     }
 
     // ---- Shared UA declarations (style_resolver.cc:571-629) ----
@@ -465,293 +469,152 @@ impl<'d> StyleResolver<'d> {
         Some(self.declarations.Resolve(self.document, element, mode))
     }
 
-    // ---- ElementRuleCollector operations ----
 
-    // cpp: ElementRuleCollector::ClearMatchedRules.
-    pub(super) fn ClearMatchedRules(&self, collector: &mut PendingRuleCollector) {
-        collector.vtt_origin = None;
-        collector.pending_inputs.clear();
-        collector.pending_passes.clear();
-    }
+    // ---- ElementRuleCollector setup and transfer ----
 
-    // cpp: ElementRuleCollector::BeginAddingAuthorRulesForTreeScope. Keep
-    // MatchResult's tree-scope table in lockstep with Chromium's call: inline
-    // style can be the only author input.
-    pub(super) fn BeginAddingAuthorRulesForTreeScope(
+    // cpp: selector_checker.cc MatchesUAShadowElement. ::placeholder is not a
+    // virtual pseudo request: Blink styles the retained implementation element
+    // in the text control's UA shadow tree, and the ElementRuleCollector
+    // matches that element as a normal element (crossing kUAShadow to the
+    // host for the originating compound). The outer StyleRequest still owns
+    // the resulting pseudo style type. Returns the element and StyleRequest the
+    // collector matches, or None when the placeholder element is missing.
+    pub(super) fn RuleMatchingElement(
         &self,
-        collector: &mut PendingRuleCollector,
-        scope: usize,
-    ) {
-        collector.scope = Some(scope);
-        collector
-            .result
-            .borrow_mut()
-            .BeginAddingAuthorRulesForTreeScope(Rc::new(TreeScope(scope)));
-    }
-
-    // The RuleSets owned by the ScopedStyleResolver of `resolver`'s TreeScope.
-    fn AddScopedRuleSets(&self, resolver: usize, collector: &mut PendingRuleCollector) {
-        if collector.pending_inputs.is_empty() {
-            collector.pending_inputs.extend(
-                self.author_rule_sets
-                    .iter()
-                    .filter(|input| {
-                        input.tree_scope_root.unwrap_or(self.document.Root()) == resolver
-                    })
-                    .cloned(),
-            );
+        element: usize,
+        request: &StyleRequest,
+    ) -> Option<(usize, StyleRequest)> {
+        if request.id != PseudoId::kPseudoIdPlaceholder {
+            return Some((element, request.clone()));
         }
+        let Some(placeholder) = self
+            .document
+            .UAShadowPseudoElement(element, "-webkit-input-placeholder")
+        else {
+            self.unsupported("base:missing-placeholder-ua-shadow-owner");
+            return None;
+        };
+        Some((placeholder, StyleRequest::Element()))
     }
 
-    // cpp: ScopedStyleResolver::CollectMatchingShadowHostRules.
-    fn CollectMatchingShadowHostRules(&self, resolver: usize, collector: &mut PendingRuleCollector) {
-        self.AddScopedRuleSets(resolver, collector);
-        collector.pending_passes.push(PendingRulePass::Host);
-    }
-
-    // cpp: ScopedStyleResolver::CollectMatchingSlottedRules.
-    fn CollectMatchingSlottedRules(&self, resolver: usize, collector: &mut PendingRuleCollector) {
-        self.AddScopedRuleSets(resolver, collector);
-        collector.pending_passes.push(PendingRulePass::Slotted);
-    }
-
-    // cpp: ScopedStyleResolver::CollectMatchingPartPseudoRules.
-    fn CollectMatchingPartPseudoRules(
-        &self,
-        resolver: usize,
-        collector: &mut PendingRuleCollector,
-        names: &PartNames,
-    ) {
-        self.AddScopedRuleSets(resolver, collector);
-        collector
-            .pending_passes
-            .push(PendingRulePass::Part(names.clone()));
-    }
-
-    // cpp: ScopedStyleResolver::CollectMatchingElementScopeRules.
-    fn CollectMatchingElementScopeRules(
-        &self,
-        resolver: usize,
-        collector: &mut PendingRuleCollector,
-        names: Option<&PartNames>,
-    ) {
-        self.AddScopedRuleSets(resolver, collector);
-        collector
-            .pending_passes
-            .push(PendingRulePass::ElementScope(names.cloned()));
-    }
-
-    // cpp: ElementRuleCollector::CollectMatchingRules over one MatchRequest.
-    // The group's RuleSets are matched with their active-sheet owners.
-    fn CollectMatchingRules(
-        &self,
-        collector: &mut PendingRuleCollector,
-        group: &RuleSetGroup,
-        vtt_originating_element: Option<usize>,
-    ) {
-        if let Some(origin) = vtt_originating_element {
-            collector.vtt_origin = Some(origin);
-            for rules in group.RuleSets() {
-                collector
-                    .pending_inputs
-                    .push(self.vtt_style_sheets.InputForRules(rules));
-            }
-            if !group.RuleSets().is_empty() {
-                collector.pending_passes.push(PendingRulePass::Normal);
-            }
-            return;
+    // cpp: TreeScope::GetScopedStyleResolver for the TreeScope rooted at
+    // `resolver`: its active author RuleSets with their retained
+    // RuleSetGroups, cascade layer map and implicit @scope triggers. None when
+    // the scope owns no active sheet (nothing to collect).
+    fn ScopedRuleCollectionFor(&self, resolver: usize) -> Option<Rc<ScopedRuleCollection>> {
+        let inputs = self
+            .author_rule_sets
+            .iter()
+            .filter(|input| input.tree_scope_root.unwrap_or(self.document.Root()) == resolver)
+            .cloned()
+            .collect::<Vec<_>>();
+        if inputs.is_empty() {
+            return None;
         }
-        let scope_root = collector.scope;
-        for rules in group.RuleSets() {
-            if let Some(input) = std::iter::once(&self.html_user_agent_rules)
-                .chain(self.collaborators.html_quirks_user_agent_rules.iter())
-                .chain(self.collaborators.forced_colors_user_agent_rules.iter())
-                .chain(self.collaborators.pseudo_element_user_agent_rules.iter())
-                .chain(self.collaborators.fullscreen_user_agent_rules.iter())
-                .chain(self.default_style_sheets.media_controls_inputs.iter())
-                .chain(self.svg_user_agent_rules.iter())
-                .chain(self.mathml_user_agent_rules.iter())
-                .find(|input| Rc::ptr_eq(rules, &input.rule_set))
-            {
-                collector.pending_inputs.push(input.clone());
-            } else if let Some(input) = self.author_rule_sets.iter().find(|input| {
-                Rc::ptr_eq(rules, &input.rule_set)
-                    && scope_root.is_none_or(|scope| {
-                        input.tree_scope_root.unwrap_or(self.document.Root()) == scope
-                    })
-            }) {
-                collector.pending_inputs.push(input.clone());
-            }
-        }
-        if !group.RuleSets().is_empty() {
-            collector.pending_passes.push(PendingRulePass::Normal);
-        }
-    }
-
-    // cpp: ElementRuleCollector::SortAndTransferMatchedRules. Runs the
-    // batch's recorded collection requests on one ElementRuleCollector over
-    // the prepared rule collection, then transfers the sorted rules.
-    pub(super) fn SortAndTransferMatchedRules(
-        &self,
-        collector: &mut PendingRuleCollector,
-        origin: CascadeOrigin,
-        is_vtt_embedded_style: bool,
-    ) {
-        if collector.pending_inputs.is_empty() {
-            return;
-        }
-        static PROFILE_RULES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let profile = *PROFILE_RULES.get_or_init(|| {
-            std::env::var_os("BROWSER_PROFILE_STYLE_RULES").is_some_and(|value| value == "1")
-        });
-        let setup_trace =
-            profile.then(|| browser_tracing::span("style_match", "StyleResolver.SetupCollector"));
         let mut preparation_trace =
             browser_tracing::span("style_match", "StyleResolver.PrepareRuleCollection");
         let (prepared, cache_hit) =
             if let Some(cache) = self.collaborators.rule_collections.as_ref() {
-                cache.Prepare(&collector.pending_inputs, origin)
+                cache.Prepare(&inputs, CascadeOrigin::kAuthor)
             } else {
                 (
-                    Rc::new(ScopedRuleCollection::new(&collector.pending_inputs, origin)),
+                    Rc::new(ScopedRuleCollection::new(&inputs, CascadeOrigin::kAuthor)),
                     false,
                 )
             };
         preparation_trace.set("cache_hit", cache_hit as u8 as f64);
-        preparation_trace.set("rule_sets", collector.pending_inputs.len() as f64);
-        drop(preparation_trace);
-        let scoped_resolver =
-            ScopedStyleResolver::new(prepared.layers.clone(), prepared.implicit_roots.clone());
-        let mut matching_element = collector.element;
-        let mut matching_pseudo = collector.pseudo.clone();
-        if collector.pseudo.id == PseudoId::kPseudoIdPlaceholder {
-            let Some(placeholder) = self
-                .document
-                .UAShadowPseudoElement(collector.element, "-webkit-input-placeholder")
-            else {
-                self.unsupported("base:missing-placeholder-ua-shadow-owner");
-                collector.pending_inputs.clear();
-                collector.pending_passes.clear();
-                return;
-            };
-            matching_element = placeholder;
-            // ::placeholder is represented by an actual UA-shadow Element in
-            // Blink. The outer StyleRequest still owns the resulting pseudo
-            // style type; the nested ElementRuleCollector matches that actual
-            // element as a normal element.
-            matching_pseudo = StyleRequest::Element();
-        }
-        let context = ElementResolveContext::ForElement(matching_element);
-        let recalc = collector.recalc.clone();
-        let mut result = collector.result.borrow_mut();
-        let first_result = result.GetMatchedProperties().len();
-        let selector_filter = self
-            .selector_backend
-            .SelectorFilterForElement(context.Element());
-        let mut actual = ElementRuleCollector::new(
-            &self.selector_backend,
-            &scoped_resolver,
-            self.collaborators.container_runtime,
-            &context,
-            &recalc,
-            &selector_filter,
-            &mut result,
-            collector.inside_link,
-        );
-        actual.SetPseudoElementStyleRequest(&matching_pseudo);
-        actual.SetMatchingUARules(collector.matching_ua);
-        drop(setup_trace);
-        let mut matching_trace =
-            profile.then(|| browser_tracing::span("style_match", "StyleResolver.MatchRuleBuckets"));
-        let mut collector_calls = 0usize;
-        for group in &prepared.groups {
-            let scope = if is_vtt_embedded_style {
-                None
-            } else {
-                collector.scope
-            };
-            let request = MatchRequest::new(group, scope, collector.vtt_origin);
-            for pass in &collector.pending_passes {
-                match pass {
-                    PendingRulePass::Normal => actual.CollectMatchingRules(&request, None),
-                    PendingRulePass::Host => actual.CollectMatchingShadowHostRules(&request),
-                    PendingRulePass::Slotted => actual.CollectMatchingSlottedRules(&request),
-                    PendingRulePass::Part(names) => {
-                        actual.CollectMatchingPartPseudoRules(&request, Some(names))
-                    }
-                    PendingRulePass::ElementScope(names) => {
-                        actual.CollectMatchingRules(&request, None);
-                        if let Some(names) = names {
-                            actual.CollectMatchingPartPseudoRules(&request, Some(names));
-                        }
-                    }
-                }
-                collector_calls += 1;
-            }
-        }
-        let candidates_considered = actual.CandidatesConsidered();
-        let selector_matches = actual.MatchedRulesForTest().len();
-        if let Some(trace) = matching_trace.as_mut() {
-            trace.set("node_index", context.Element() as f64);
-            trace.set("candidates", candidates_considered as f64);
-            trace.set("matches", selector_matches as f64);
-            trace.set("collector_calls", collector_calls as f64);
-        }
-        drop(matching_trace);
-        let _transfer_trace = profile
+        preparation_trace.set("rule_sets", inputs.len() as f64);
+        Some(prepared)
+    }
+
+    // cpp: CSSDefaultStyleSheets: the active UA sheet that owns `rules`.
+    fn UserAgentSheetForRules(&self, rules: &Rc<RuleSet>) -> Option<&ActiveStyleSheetRuleSet> {
+        std::iter::once(&self.html_user_agent_rules)
+            .chain(self.collaborators.html_quirks_user_agent_rules.iter())
+            .chain(self.collaborators.forced_colors_user_agent_rules.iter())
+            .chain(self.collaborators.pseudo_element_user_agent_rules.iter())
+            .chain(self.collaborators.fullscreen_user_agent_rules.iter())
+            .chain(self.default_style_sheets.media_controls_inputs.iter())
+            .chain(self.svg_user_agent_rules.iter())
+            .chain(self.mathml_user_agent_rules.iter())
+            .find(|input| Rc::ptr_eq(rules, &input.rule_set))
+    }
+
+    // cpp: style_resolver.cc:1214-1217,1240-1246: collector.CollectMatchingRules
+    // over a UA RuleSetGroup. UA sheets have no TreeScope, cascade layers or
+    // implicit @scope owners, so the request's ScopedStyleResolver is empty.
+    fn CollectMatchingUARules(
+        &self,
+        collector: &mut ElementRuleCollector<'_, 'd>,
+        group: &RuleSetGroup,
+    ) -> usize {
+        let scoped_resolver = ScopedStyleResolver::Empty();
+        collector.CollectMatchingRules(&MatchRequest::new(group, None, None, &scoped_resolver), None);
+        // The collector calls StyleEngine reports count groups with an active
+        // UA sheet; absent optional sheets are the shared empty RuleSet.
+        group
+            .RuleSets()
+            .iter()
+            .any(|rules| self.UserAgentSheetForRules(rules).is_some()) as usize
+    }
+
+    // cpp: ElementRuleCollector::SortAndTransferMatchedRules. After the
+    // transfer, StyleResolver records each matched rule's sheet identity and
+    // the batch's metrics for StyleEngine; `sheet_for_index` maps a
+    // MatchedRule::StyleSheetIndex to the active sheet the batch matched.
+    fn SortAndTransferMatchedRules(
+        &self,
+        collector: &mut ElementRuleCollector<'_, 'd>,
+        origin: CascadeOrigin,
+        is_vtt_embedded_style: bool,
+        collector_calls: usize,
+        sheet_for_index: impl Fn(usize) -> Option<(u64, u64)>,
+    ) {
+        let _transfer_trace = ProfileStyleRules()
             .then(|| browser_tracing::span("style_match", "StyleResolver.TransferMatchedRules"));
-        let inputs = &collector.pending_inputs[..];
-        actual.SortAndTransferMatchedRules(origin, is_vtt_embedded_style);
-        let transferred_property_sets =
-            actual.MatchedResult().GetMatchedProperties().len() - first_result;
+        let first_result = collector.MatchedResult().GetMatchedProperties().len();
+        collector.SortAndTransferMatchedRules(origin, is_vtt_embedded_style);
+        let matched_rules = collector.MatchedRulesForTest();
         {
             let mut metrics = self.base_style_metrics.borrow_mut();
             metrics.collector_calls += collector_calls;
-            metrics.candidates_considered += candidates_considered;
-            metrics.selector_matches += selector_matches;
-            metrics.transferred_property_sets += transferred_property_sets;
+            metrics.selector_matches += matched_rules.len();
+            metrics.transferred_property_sets +=
+                collector.MatchedResult().GetMatchedProperties().len() - first_result;
         }
-        self.matched_signatures.borrow_mut().extend(
-            actual.MatchedRulesForTest().iter().filter_map(|rule| {
-                inputs.get(rule.StyleSheetIndex()).map(|input| {
+        self.matched_signatures
+            .borrow_mut()
+            .extend(matched_rules.iter().filter_map(|rule| {
+                sheet_for_index(rule.StyleSheetIndex()).map(|(sheet_identity, sheet_revision)| {
                     (
                         MatchedRuleIdentity {
-                            sheet_identity: input.sheet_identity,
-                            sheet_revision: input.sheet_revision,
+                            sheet_identity,
+                            sheet_revision,
                             rule_identity: Rc::as_ptr(rule.Rule()) as usize,
                         },
                         rule.Specificity(),
                         rule.Proximity(),
                     )
                 })
-            }),
-        );
-        drop(actual);
-        drop(result);
-        collector.pending_inputs.clear();
-        collector.pending_passes.clear();
+            }));
     }
 
-    // cpp: ElementRuleCollector::AddElementStyleProperties.
-    pub(super) fn AddElementStyleProperties(
+    // SortAndTransferMatchedRules for an author batch over one scope's
+    // RuleSetGroups; `passes` is the number of CollectMatching* calls per
+    // group.
+    fn SortAndTransferScopedRules(
         &self,
-        collector: &mut PendingRuleCollector,
-        properties: Option<&Rc<CSSPropertyValueSetRuleHandle>>,
-        origin: CascadeOrigin,
-        is_cacheable: bool,
-        is_inline_style: bool,
+        collector: &mut ElementRuleCollector<'_, 'd>,
+        scoped: Option<&ScopedRuleCollection>,
+        passes: usize,
     ) {
-        let Some(properties) = properties else { return };
-        let mut data = MatchedPropertiesData::default();
-        data.origin = origin;
-        data.set_is_inline_style(is_inline_style);
-        collector
-            .result
-            .borrow_mut()
-            .AddMatchedProperties(properties.clone(), None, data);
-        if !is_cacheable {
-            collector.result.borrow_mut().SetIsCacheable(false);
-        }
+        self.SortAndTransferMatchedRules(
+            collector,
+            CascadeOrigin::kAuthor,
+            false,
+            scoped.map_or(0, |scoped| scoped.groups.len() * passes),
+            |index| scoped.and_then(|scoped| scoped.SheetIdentity(index)),
+        );
     }
 
     // ---- StyleResolver rule matching ----
@@ -808,7 +671,7 @@ impl<'d> StyleResolver<'d> {
     }
 
     // cpp: style_resolver.cc:718-732
-    fn MatchHostRules(&self, element: usize, collector: &mut PendingRuleCollector) {
+    fn MatchHostRules(&self, element: usize, collector: &mut ElementRuleCollector<'_, 'd>) {
         let resolver = self
             .document
             .ShadowRoot(element)
@@ -816,14 +679,17 @@ impl<'d> StyleResolver<'d> {
         let Some(resolver) = resolver else {
             return;
         };
-        self.ClearMatchedRules(collector);
-        self.BeginAddingAuthorRulesForTreeScope(collector, resolver);
-        self.CollectMatchingShadowHostRules(resolver, collector);
-        self.SortAndTransferMatchedRules(collector, CascadeOrigin::kAuthor, false);
+        collector.ClearMatchedRules();
+        collector.BeginAddingAuthorRulesForTreeScope(resolver);
+        let scoped = self.ScopedRuleCollectionFor(resolver);
+        if let Some(scoped) = &scoped {
+            scoped.CollectMatchingShadowHostRules(collector, resolver);
+        }
+        self.SortAndTransferScopedRules(collector, scoped.as_deref(), 1);
     }
 
     // cpp: style_resolver.cc:737-769
-    fn MatchSlottedRulesForUAHost(&self, element: usize, collector: &mut PendingRuleCollector) {
+    fn MatchSlottedRulesForUAHost(&self, element: usize, collector: &mut ElementRuleCollector<'_, 'd>) {
         if PseudoIdForShadowElementName(self.ShadowPseudoId(element)) == PseudoId::kPseudoIdNone {
             return;
         }
@@ -836,7 +702,7 @@ impl<'d> StyleResolver<'d> {
     }
 
     // cpp: style_resolver.cc:775-802
-    fn MatchSlottedRules(&self, element: usize, collector: &mut PendingRuleCollector) {
+    fn MatchSlottedRules(&self, element: usize, collector: &mut ElementRuleCollector<'_, 'd>) {
         self.MatchSlottedRulesForUAHost(element, collector);
         let mut resolvers = Vec::new();
         let Some(mut slot) = self.document.AssignedSlot(element) else {
@@ -852,10 +718,14 @@ impl<'d> StyleResolver<'d> {
             slot = next_slot;
         }
         for (slot, resolver) in resolvers.into_iter().rev() {
-            self.ClearMatchedRules(collector);
-            self.BeginAddingAuthorRulesForTreeScope(collector, self.TreeScopeOf(slot));
-            self.CollectMatchingSlottedRules(resolver, collector);
-            self.SortAndTransferMatchedRules(collector, CascadeOrigin::kAuthor, false);
+            let scope = self.TreeScopeOf(slot);
+            collector.ClearMatchedRules();
+            collector.BeginAddingAuthorRulesForTreeScope(scope);
+            let scoped = self.ScopedRuleCollectionFor(resolver);
+            if let Some(scoped) = &scoped {
+                scoped.CollectMatchingSlottedRules(collector, scope);
+            }
+            self.SortAndTransferScopedRules(collector, scoped.as_deref(), 1);
         }
     }
 
@@ -875,13 +745,21 @@ impl<'d> StyleResolver<'d> {
             .expect("VTT stylesheet producer prepares the original private originating element")
     }
 
-    // cpp: style_resolver.cc:814-860
-    fn MatchVTTRules(&self, element: usize, collector: &mut PendingRuleCollector) {
+    // cpp: style_resolver.cc:814-860. Each full RuleSetGroup is matched as
+    // soon as it fills. VTT requests use no cascade layers
+    // (ContextWithStyleScopeFrame) and VTT sheets have no implicit @scope
+    // owner, so their ScopedStyleResolver is empty.
+    fn MatchVTTRules(&self, element: usize, collector: &mut ElementRuleCollector<'_, 'd>) {
         let Some(text_track) = self.GetTextTrackFromElement(element) else {
             return;
         };
+        let scoped_resolver = ScopedStyleResolver::Empty();
         let mut started = false;
         let mut vtt_originating_element = None;
+        // The group's RuleSets in StyleSheetIndex order, for the sheet
+        // identities StyleEngine records.
+        let mut rule_sets: Vec<Rc<RuleSet>> = Vec::new();
+        let mut collector_calls = 0usize;
         let mut group_index = 0;
         let mut group = RuleSetGroup::new(group_index);
         group_index += 1;
@@ -889,15 +767,20 @@ impl<'d> StyleResolver<'d> {
             text_track,
             &mut |style: &Rc<cssom::CSSStyleSheet>| {
                 if !started {
-                    self.ClearMatchedRules(collector);
+                    collector.ClearMatchedRules();
                     vtt_originating_element = Some(self.EnsureVTTOriginatingElement());
                     started = true;
                 }
                 // cpp: StyleEngine::RuleSetForSheet.
                 let rules = self.vtt_style_sheets.RuleSetForSheet(style, self.media);
+                rule_sets.push(rules.clone());
                 group.AddRuleSet(rules);
                 if group.IsFull() {
-                    self.CollectMatchingRules(collector, &group, vtt_originating_element);
+                    collector.CollectMatchingRules(
+                        &MatchRequest::new(&group, None, vtt_originating_element, &scoped_resolver),
+                        None,
+                    );
+                    collector_calls += 1;
                     group = RuleSetGroup::new(group_index);
                     group_index += 1;
                 }
@@ -905,32 +788,64 @@ impl<'d> StyleResolver<'d> {
         );
         if started {
             if !group.IsEmpty() {
-                self.CollectMatchingRules(collector, &group, vtt_originating_element);
+                collector.CollectMatchingRules(
+                    &MatchRequest::new(&group, None, vtt_originating_element, &scoped_resolver),
+                    None,
+                );
+                collector_calls += 1;
             }
-            self.SortAndTransferMatchedRules(collector, CascadeOrigin::kAuthor, true);
+            self.SortAndTransferMatchedRules(
+                collector,
+                CascadeOrigin::kAuthor,
+                true,
+                collector_calls,
+                |index| {
+                    rule_sets.get(index).map(|rules| {
+                        let input = self.vtt_style_sheets.InputForRules(rules);
+                        (input.sheet_identity, input.sheet_revision)
+                    })
+                },
+            );
         }
     }
 
-    // cpp: style_resolver.cc:862-879
-    fn MatchHostPartRules(&self, element: usize, collector: &mut PendingRuleCollector) {
+    // cpp: style_resolver.cc:862-879. The ::part rules join the element
+    // scope's batch over the same RuleSetGroups; returns the number of
+    // collection passes added.
+    fn MatchHostPartRules(
+        &self,
+        element: usize,
+        scoped: &ScopedRuleCollection,
+        scope: usize,
+        collector: &mut ElementRuleCollector<'_, 'd>,
+    ) -> usize {
         let Some(part) = self.GetPart(element) else {
-            return;
+            return 0;
         };
         if part.Len() == 0 || !self.IsInShadowTree(element) {
-            return;
+            return 0;
         }
-        if let Some(resolver) = self.ScopedStyleResolverFor(self.TreeScopeOf(element)) {
-            self.CollectMatchingPartPseudoRules(resolver, collector, &part);
+        if self
+            .ScopedStyleResolverFor(self.TreeScopeOf(element))
+            .is_none()
+        {
+            return 0;
         }
+        scoped.CollectMatchingPartPseudoRules(collector, scope, &part);
+        1
     }
 
     // cpp: style_resolver.cc:881-890
-    fn MatchStyleAttribute(&self, element: usize, collector: &mut PendingRuleCollector) {
-        if self.IsStyledElement(element) && collector.pseudo.id == PseudoId::kPseudoIdNone {
+    fn MatchStyleAttribute(
+        &self,
+        element: usize,
+        request_pseudo_id: PseudoId,
+        collector: &mut ElementRuleCollector<'_, 'd>,
+    ) {
+        if self.IsStyledElement(element) && request_pseudo_id == PseudoId::kPseudoIdNone {
             if let Some(inline_style) = self.InlineStyle(element) {
-                self.AddElementStyleProperties(
-                    collector,
-                    Some(&inline_style),
+                collector.AddElementStyleProperties(
+                    Some((*inline_style).clone()),
                     CascadeOrigin::kAuthor,
                     true,
                     true,
@@ -940,20 +855,31 @@ impl<'d> StyleResolver<'d> {
     }
 
     // cpp: style_resolver.cc:894-915
-    fn MatchElementScopeRules(&self, element: usize, collector: &mut PendingRuleCollector) {
+    fn MatchElementScopeRules(
+        &self,
+        element: usize,
+        request_pseudo_id: PseudoId,
+        collector: &mut ElementRuleCollector<'_, 'd>,
+    ) {
         let element_scope_resolver = self.ScopedResolverFor(element);
         let spr = self.UAShadowPseudoCascading(element);
-        self.BeginAddingAuthorRulesForTreeScope(collector, self.TreeScopeOf(element));
+        // ElementRuleCollector::ScopedRuleTreeScope: the element's own
+        // TreeScope scopes the batch, also when an SVG <use> instance matches
+        // the corresponding element's ScopedStyleResolver.
+        let scope = self.TreeScopeOf(element);
+        collector.BeginAddingAuthorRulesForTreeScope(scope);
         if let Some(element_scope_resolver) = element_scope_resolver {
-            // ElementRuleCollector::ScopedRuleTreeScope only scopes the
-            // collector's rule tree; the deferred batch carries the scope.
-            self.ClearMatchedRules(collector);
-            self.CollectMatchingElementScopeRules(element_scope_resolver, collector, None);
-            self.MatchHostPartRules(element, collector);
-            self.SortAndTransferMatchedRules(collector, CascadeOrigin::kAuthor, false);
+            collector.ClearMatchedRules();
+            let scoped = self.ScopedRuleCollectionFor(element_scope_resolver);
+            let mut passes = 0;
+            if let Some(scoped) = &scoped {
+                scoped.CollectMatchingElementScopeRules(collector, scope, None);
+                passes = 1 + self.MatchHostPartRules(element, scoped, scope, collector);
+            }
+            self.SortAndTransferScopedRules(collector, scoped.as_deref(), passes);
         }
         if !spr.cascade_style_attribute_in_parent_scope {
-            self.MatchStyleAttribute(element, collector);
+            self.MatchStyleAttribute(element, request_pseudo_id, collector);
         }
     }
 
@@ -970,7 +896,12 @@ impl<'d> StyleResolver<'d> {
     }
 
     // cpp: style_resolver.cc:917-1032
-    fn MatchOuterScopeRules(&self, matching_element: usize, collector: &mut PendingRuleCollector) {
+    fn MatchOuterScopeRules(
+        &self,
+        matching_element: usize,
+        request_pseudo_id: PseudoId,
+        collector: &mut ElementRuleCollector<'_, 'd>,
+    ) {
         #[derive(PartialEq, Eq)]
         enum MatchingState {
             kDone,
@@ -998,26 +929,29 @@ impl<'d> StyleResolver<'d> {
             }
             let tree_scope = self.TreeScopeOf(element);
             if let Some(resolver) = self.ScopedStyleResolverFor(tree_scope) {
-                self.ClearMatchedRules(collector);
-                self.BeginAddingAuthorRulesForTreeScope(collector, resolver);
-                if state == MatchingState::kPart {
-                    self.CollectMatchingPartPseudoRules(
-                        resolver,
-                        collector,
-                        current_part_names
-                            .as_ref()
-                            .expect("part state requires part names"),
-                    );
-                } else {
-                    self.CollectMatchingElementScopeRules(
-                        resolver,
-                        collector,
-                        current_part_names.as_ref(),
-                    );
+                collector.ClearMatchedRules();
+                collector.BeginAddingAuthorRulesForTreeScope(resolver);
+                let scoped = self.ScopedRuleCollectionFor(resolver);
+                if let Some(scoped) = &scoped {
+                    if state == MatchingState::kPart {
+                        scoped.CollectMatchingPartPseudoRules(
+                            collector,
+                            resolver,
+                            current_part_names
+                                .as_ref()
+                                .expect("part state requires part names"),
+                        );
+                    } else {
+                        scoped.CollectMatchingElementScopeRules(
+                            collector,
+                            resolver,
+                            current_part_names.as_ref(),
+                        );
+                    }
                 }
-                self.SortAndTransferMatchedRules(collector, CascadeOrigin::kAuthor, false);
+                self.SortAndTransferScopedRules(collector, scoped.as_deref(), 1);
                 if style_attribute_cascaded_in_parent_scope {
-                    self.MatchStyleAttribute(matching_element, collector);
+                    self.MatchStyleAttribute(matching_element, request_pseudo_id, collector);
                 }
             }
             if state == MatchingState::kShadowPseudo {
@@ -1050,24 +984,29 @@ impl<'d> StyleResolver<'d> {
     // cpp: style_resolver.cc:1036-1039; h:341. ElementRuleCollector::
     // AddTryStyleProperties / AddTryTacticsStyleProperties read the
     // StyleRecalcContext's position-try set, which Rechrom does not carry yet.
-    fn MatchPositionTryRules(&self, _collector: &mut PendingRuleCollector) {}
+    fn MatchPositionTryRules(&self, _collector: &mut ElementRuleCollector<'_, 'd>) {}
 
     // cpp: style_resolver.cc:1041-1051; h:342
-    fn MatchAuthorRules(&self, element: usize, collector: &mut PendingRuleCollector) {
+    fn MatchAuthorRules(
+        &self,
+        element: usize,
+        request_pseudo_id: PseudoId,
+        collector: &mut ElementRuleCollector<'_, 'd>,
+    ) {
         let originating_element = self.UltimateOriginatingElementOrSelf(element);
         self.MatchHostRules(originating_element, collector);
         self.MatchSlottedRules(originating_element, collector);
-        self.MatchElementScopeRules(element, collector);
-        self.MatchOuterScopeRules(originating_element, collector);
+        self.MatchElementScopeRules(element, request_pseudo_id, collector);
+        self.MatchOuterScopeRules(originating_element, request_pseudo_id, collector);
         self.MatchVTTRules(element, collector);
         self.MatchPositionTryRules(collector);
     }
 
     // cpp: style_resolver.cc:1053-1058; h:339. StyleEngine has no user
     // stylesheets, so ScopedStyleResolver::CollectMatchingUserRules adds none.
-    fn MatchUserRules(&self, collector: &mut PendingRuleCollector) {
-        self.ClearMatchedRules(collector);
-        self.SortAndTransferMatchedRules(collector, CascadeOrigin::kUser, false);
+    fn MatchUserRules(&self, collector: &mut ElementRuleCollector<'_, 'd>) {
+        collector.ClearMatchedRules();
+        collector.SortAndTransferMatchedRules(CascadeOrigin::kUser, false);
     }
 
     // cpp: style_resolver.cc:1062-1074
@@ -1107,12 +1046,8 @@ impl<'d> StyleResolver<'d> {
     // never view-source or JSON documents (kViewSourceUASheet and
     // kJSONUASheet), and no view transition is active
     // (kViewTransitionUASheet).
-    fn ForEachUARulesForElement<F>(
-        &self,
-        element: usize,
-        collector: Option<&PendingRuleCollector>,
-        mut func: F,
-    ) where
+    fn ForEachUARulesForElement<F>(&self, element: usize, request_pseudo_id: PseudoId, mut func: F)
+    where
         F: FnMut(Rc<RuleSet>, UASheetCacheKeyIndex),
     {
         if self.IsHTMLElement(element)
@@ -1154,7 +1089,7 @@ impl<'d> StyleResolver<'d> {
                 UASheetCacheKeyIndex::kForcedColorsUASheet,
             );
         }
-        let pseudo_id = self.GetPseudoId(element, collector);
+        let pseudo_id = self.GetPseudoId(element, request_pseudo_id);
         if pseudo_id == PseudoId::kPseudoIdNone {
             return;
         }
@@ -1169,10 +1104,15 @@ impl<'d> StyleResolver<'d> {
     }
 
     // cpp: style_resolver.cc:1158-1248; h:338
-    pub(super) fn MatchUARules(&self, element: usize, collector: &mut PendingRuleCollector) {
-        collector.matching_ua = true;
+    fn MatchUARules(
+        &self,
+        element: usize,
+        request_pseudo_id: PseudoId,
+        collector: &mut ElementRuleCollector<'_, 'd>,
+    ) {
+        collector.SetMatchingUARules(true);
         let mut cache_key = 0u32;
-        self.ForEachUARulesForElement(element, Some(&*collector), |_, index| {
+        self.ForEachUARulesForElement(element, request_pseudo_id, |_, index| {
             cache_key |= 1 << index as u32;
         });
         let can_use_cache =
@@ -1190,7 +1130,7 @@ impl<'d> StyleResolver<'d> {
                     index
                 }
             };
-            self.ForEachUARulesForElement(element, Some(&*collector), |rules, _| {
+            self.ForEachUARulesForElement(element, request_pseudo_id, |rules, _| {
                 cache[index].1.AddRuleSet(rules);
             });
             index
@@ -1201,7 +1141,7 @@ impl<'d> StyleResolver<'d> {
         #[cfg(debug_assertions)]
         {
             let mut reference = RuleSetGroup::new(0);
-            self.ForEachUARulesForElement(element, Some(&*collector), |rules, _| {
+            self.ForEachUARulesForElement(element, request_pseudo_id, |rules, _| {
                 reference.AddRuleSet(rules);
             });
             debug_assert_eq!(rule_set_group.RuleSets().len(), reference.RuleSets().len());
@@ -1212,9 +1152,21 @@ impl<'d> StyleResolver<'d> {
                 .all(|(a, b)| Rc::ptr_eq(a, b)));
         }
         if !rule_set_group.IsEmpty() {
-            self.ClearMatchedRules(collector);
-            self.CollectMatchingRules(collector, rule_set_group, None);
-            self.SortAndTransferMatchedRules(collector, CascadeOrigin::kUserAgent, false);
+            collector.ClearMatchedRules();
+            let collector_calls = self.CollectMatchingUARules(collector, rule_set_group);
+            self.SortAndTransferMatchedRules(
+                collector,
+                CascadeOrigin::kUserAgent,
+                false,
+                collector_calls,
+                |index| {
+                    rule_set_group
+                        .RuleSets()
+                        .get(index)
+                        .and_then(|rules| self.UserAgentSheetForRules(rules))
+                        .map(|input| (input.sheet_identity, input.sheet_revision))
+                },
+            );
         }
         drop(cache);
         if self.IsInMediaUAShadow(element) {
@@ -1237,37 +1189,44 @@ impl<'d> StyleResolver<'d> {
                     *cache_key = Some(rule_set);
                 }
             }
-            self.ClearMatchedRules(collector);
-            self.CollectMatchingRules(
+            collector.ClearMatchedRules();
+            let group = self.media_controls_cached_rule_set_group_.borrow();
+            let collector_calls = self.CollectMatchingUARules(collector, &group);
+            self.SortAndTransferMatchedRules(
                 collector,
-                &self.media_controls_cached_rule_set_group_.borrow(),
-                None,
+                CascadeOrigin::kUserAgent,
+                false,
+                collector_calls,
+                |index| {
+                    group
+                        .RuleSets()
+                        .get(index)
+                        .and_then(|rules| self.UserAgentSheetForRules(rules))
+                        .map(|input| (input.sheet_identity, input.sheet_revision))
+                },
             );
-            self.SortAndTransferMatchedRules(collector, CascadeOrigin::kUserAgent, false);
         }
-        collector.matching_ua = false;
+        collector.SetMatchingUARules(false);
     }
 
     // cpp: style_resolver.cc:1250-1276; h:340
     fn MatchPresentationalHints(
         &self,
         state: &StyleResolverState,
-        collector: &mut PendingRuleCollector,
+        collector: &mut ElementRuleCollector<'_, 'd>,
     ) {
         let element = state.element;
         if self.IsStyledElement(element) && !state.pseudo {
             let properties = self.PresentationAttributeStyle(element);
-            self.AddElementStyleProperties(
-                collector,
-                properties.as_deref(),
+            collector.AddElementStyleProperties(
+                properties.as_deref().cloned(),
                 CascadeOrigin::kAuthorPresentationalHint,
                 true,
                 false,
             );
             let additional_properties = self.AdditionalPresentationAttributeStyle(element);
-            self.AddElementStyleProperties(
-                collector,
-                additional_properties.as_deref(),
+            collector.AddElementStyleProperties(
+                additional_properties.as_deref().cloned(),
                 CascadeOrigin::kAuthorPresentationalHint,
                 true,
                 false,
@@ -1279,9 +1238,8 @@ impl<'d> StyleResolver<'d> {
                     } else {
                         self.RightToLeftDeclaration()
                     };
-                self.AddElementStyleProperties(
-                    collector,
-                    Some(&direction),
+                collector.AddElementStyleProperties(
+                    Some((*direction).clone()),
                     CascadeOrigin::kAuthorPresentationalHint,
                     true,
                     false,
@@ -1296,16 +1254,35 @@ impl<'d> StyleResolver<'d> {
     pub(super) fn MatchAllRules(
         &self,
         state: &StyleResolverState,
-        collector: &mut PendingRuleCollector,
+        collector: &mut ElementRuleCollector<'_, 'd>,
     ) {
         let _trace = browser_tracing::span("style_match", "StyleResolver.MatchAllRules");
         let element = state.element;
-        self.MatchUARules(element, collector);
+        // collector.GetPseudoId() before the ::placeholder matching swap:
+        // ApplyBaseStyleNoCache sets the pseudo-element request only for an
+        // element that is not itself a PseudoElement.
+        let request_pseudo_id = if self.IsPseudoElement(element) {
+            PseudoId::kPseudoIdNone
+        } else {
+            state.pseudo_id
+        };
+        let candidates_before = collector.CandidatesConsidered();
+        self.MatchUARules(element, request_pseudo_id, collector);
         self.MatchUserRules(collector);
         self.MatchPresentationalHints(state, collector);
-        self.MatchAuthorRules(element, collector);
+        self.MatchAuthorRules(element, request_pseudo_id, collector);
         if self.IsStyledElement(element) && !state.pseudo {
-            self.BeginAddingAuthorRulesForTreeScope(collector, self.TreeScopeOf(element));
+            collector.BeginAddingAuthorRulesForTreeScope(self.TreeScopeOf(element));
         }
+        self.base_style_metrics.borrow_mut().candidates_considered +=
+            collector.CandidatesConsidered() - candidates_before;
     }
+}
+
+// BROWSER_PROFILE_STYLE_RULES=1 adds the per-transfer rule-matching span.
+fn ProfileStyleRules() -> bool {
+    static PROFILE_RULES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PROFILE_RULES.get_or_init(|| {
+        std::env::var_os("BROWSER_PROFILE_STYLE_RULES").is_some_and(|value| value == "1")
+    })
 }
