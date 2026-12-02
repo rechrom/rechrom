@@ -1,2 +1,2 @@
 //! Compatibility re-export; the shared geometry owner is PaintModel.
-pub use paint_model::source_geometry::*;
+pub use paint_artifact::source_geometry::*;

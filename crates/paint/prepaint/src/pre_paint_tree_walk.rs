@@ -46,19 +46,19 @@ use crate::contoured_border_geometry::{
     ConicRoundedRectPath, ExpandCornerRadiiEdges, IncludedBorderEdges,
     OutsetCornerRadiiWithCorrection, ResolveCornerRadii,
 };
-use paint_model::geometry_mapper::{
+use paint_artifact::geometry_mapper::{
     MapRectToRoot, MultiplyTransforms, ResolveLocalTransformAroundReferenceBox,
     ResolvePaintTransform, ResolveTransformReferenceRect, TranslationTransform,
 };
 use crate::paint_order::ClassifyFragmentPaintLayer;
-use paint_model::paint_property_tree::{
+use paint_artifact::paint_property_tree::{
     ClipPaintPropertyNode, EffectAnimationState, EffectPaintPropertyNode, PaintBackfaceVisibility,
     PaintCompositorStickyConstraint, PaintPropertyChangeType, PaintPropertyKey,
     PaintPropertyNodeStore, PaintPropertyOwner, PaintPropertyRole,
     ScrollPaintPropertyNode, TransformAnimationState,
     TransformPaintPropertyNode,
 };
-use paint_model::{DisplayMaskLayer, ResolveDocumentImageContainerKey};
+use paint_artifact::{DisplayMaskLayer, ResolveDocumentImageContainerKey};
 
 mod paint_property_tree_builder;
 
@@ -186,16 +186,16 @@ impl<'a> std::ops::Deref for PaintFragmentSource<'a> {
         }
     }
 }
-use paint_model::PaintRect;
+use paint_artifact::PaintRect;
 
 // Source: paint_property_tree_builder.cc:935-937,1286-1288. IDs come from the
 // original FragmentData/box owner, never a dump-local property label.
 fn TransformCompositorState(
     fragment: &FragmentPaintData,
     role: PaintPropertyRole,
-) -> paint_model::paint_property_tree::TransformCompositorState {
+) -> paint_artifact::paint_property_tree::TransformCompositorState {
     use foundation::{CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace as Ns};
-    let mut value = paint_model::paint_property_tree::TransformCompositorState::default();
+    let mut value = paint_artifact::paint_property_tree::TransformCompositorState::default();
     value.is_for_svg_child = role == PaintPropertyRole::SvgLocalTransform
         && fragment.paint.SourceKind() != NodeKind::kSvgRoot;
     value.is_frame_paint_offset_translation =
@@ -232,7 +232,7 @@ fn ScrollElementIdForStickyClient(
 ) -> foundation::CompositorElementId {
     let mut transform = Some(parent.clone());
     while let Some(node) = transform {
-        let found = paint_model::property_cell::with_access(|access| {
+        let found = paint_artifact::property_cell::with_access(|access| {
             let mut scroll = node.ScrollNode(access);
             while let Some(candidate) = scroll {
                 let state = candidate.state(access);
@@ -246,7 +246,7 @@ fn ScrollElementIdForStickyClient(
         if let Some(element_id) = found {
             return element_id;
         }
-        transform = paint_model::property_cell::with_access(|access| node.Parent(access).cloned());
+        transform = paint_artifact::property_cell::with_access(|access| node.Parent(access).cloned());
     }
     Default::default()
 }
@@ -255,7 +255,7 @@ fn StickyElementIdForClient(
     parent: &Arc<TransformPaintPropertyNode>,
     owner_client_id: u64,
 ) -> foundation::CompositorElementId {
-    paint_model::property_cell::with_access(|access| {
+    paint_artifact::property_cell::with_access(|access| {
         let mut transform = Some(parent);
         while let Some(node) = transform {
             let state = node.state(access);
@@ -342,9 +342,9 @@ fn EffectCompositorState(
     backdrop_mask: bool,
     is_in_tainted_subtree: bool,
     is_in_drawable_canvas_subtree: bool,
-) -> paint_model::paint_property_tree::EffectCompositorState {
+) -> paint_artifact::paint_property_tree::EffectCompositorState {
     use foundation::{CompositorElementIdFromUniqueObjectId, CompositorElementIdNamespace as Ns};
-    let mut value = paint_model::paint_property_tree::EffectCompositorState::default();
+    let mut value = paint_artifact::paint_property_tree::EffectCompositorState::default();
     value.is_in_tainted_subtree = is_in_tainted_subtree;
     value.is_in_drawable_canvas_subtree = is_in_drawable_canvas_subtree;
     if fragment.ViewPropertyFragmentUniqueId() != 0 {
@@ -380,7 +380,7 @@ pub struct PropertyTreeState {
     pub clip_id: u64,
     pub effect_id: u64,
     pub scroll_id: u64,
-    pub nodes: paint_model::paint_property_tree::PropertyTreeState,
+    pub nodes: paint_artifact::paint_property_tree::PropertyTreeState,
 }
 
 /// Direct reference to Chromium's canonical FragmentData sidecar. The source
@@ -492,7 +492,7 @@ pub struct PaintTreeNode<'a> {
     pub needs_reorder_overlay_overflow_controls: Cell<bool>,
     /// PaintLayer::PreviousPaintResult for the current traversal. Persistent
     /// cache reuse is carried by SubsequenceMarkers at the recording boundary.
-    pub previous_paint_result: Cell<paint_model::PaintResult>,
+    pub previous_paint_result: Cell<paint_artifact::PaintResult>,
     pub applies_transform: bool,
     pub applies_root_clip: bool,
     pub applies_overflow_clip: bool,
@@ -521,18 +521,18 @@ pub struct PaintTreeNode<'a> {
     pub contents_properties: PropertyTreeState,
     /// The composited fixed background paints in the LayoutView transform,
     /// while its BackgroundClip remains in this box's local transform space.
-    pub fixed_background_properties: Option<paint_model::paint_property_tree::PropertyTreeState>,
+    pub fixed_background_properties: Option<paint_artifact::paint_property_tree::PropertyTreeState>,
     /// ScrollableAreaPainter's optional border-box clip for controls that
     /// extend outside the pixel-snapped border box.
-    pub overflow_controls_properties: Option<paint_model::paint_property_tree::PropertyTreeState>,
+    pub overflow_controls_properties: Option<paint_artifact::paint_property_tree::PropertyTreeState>,
     /// Overlay scrollbars animate opacity independently from page contents.
     /// These are ObjectPaintProperties' horizontal/vertical scrollbar effects.
     pub horizontal_scrollbar_properties:
-        Option<paint_model::paint_property_tree::PropertyTreeState>,
-    pub vertical_scrollbar_properties: Option<paint_model::paint_property_tree::PropertyTreeState>,
+        Option<paint_artifact::paint_property_tree::PropertyTreeState>,
+    pub vertical_scrollbar_properties: Option<paint_artifact::paint_property_tree::PropertyTreeState>,
     /// Mask source uses a separate DstIn effect and the pre-MaskClip output
     /// clip, matching PaintLayerPainter::PaintFragmentWithPhase(kMask).
-    pub mask_properties: Option<paint_model::paint_property_tree::PropertyTreeState>,
+    pub mask_properties: Option<paint_artifact::paint_property_tree::PropertyTreeState>,
     pub children: Vec<Box<PaintTreeNode<'a>>>,
 }
 
@@ -541,13 +541,13 @@ pub struct PaintTreeNode<'a> {
 /// A changed cull rect exposes potentially unrecorded pixels only when the
 /// previous traversal reported that it may have clipped this layer.
 fn CullRectChangeNeedsRepaint(
-    previous_result: paint_model::PaintResult,
+    previous_result: paint_artifact::PaintResult,
     old_self: Option<Option<PaintRect>>,
     old_contents: Option<Option<PaintRect>>,
     new_self: Option<PaintRect>,
     new_contents: Option<PaintRect>,
 ) -> bool {
-    previous_result == paint_model::PaintResult::kMayBeClippedByCullRect
+    previous_result == paint_artifact::PaintResult::kMayBeClippedByCullRect
         && (old_self.is_some_and(|old| old != new_self)
             || old_contents.is_some_and(|old| old != new_contents))
 }
@@ -626,7 +626,7 @@ impl<'a> PaintTreeNode<'a> {
             needs_reorder_overlay_overflow_controls: Cell::new(false),
             // Source: paint_layer.cc:187. A new layer is conservative until
             // its first complete PaintLayerPainter traversal finishes.
-            previous_paint_result: Cell::new(paint_model::PaintResult::kMayBeClippedByCullRect),
+            previous_paint_result: Cell::new(paint_artifact::PaintResult::kMayBeClippedByCullRect),
             applies_transform: false,
             applies_root_clip: false,
             applies_overflow_clip: false,
@@ -928,7 +928,7 @@ impl PaintTreeNode<'_> {
 // though its own Filter changed taint.
 fn OwnFilterOriginTainted(node: &PaintTreeNode<'_>) -> bool {
     HasOwnPropertyRole(node, PaintPropertyRole::Filter)
-        && paint_model::property_cell::with_access(|access| {
+        && paint_artifact::property_cell::with_access(|access| {
             node.properties.nodes.effect.state(access).filters.origin_tainted()
         })
 }
@@ -965,7 +965,7 @@ pub struct CompositedAnimationPropertyBinding {
 pub struct PrePaintTreeWalk {
     pub next_property_id: u64,
     pub property_node_store: PaintPropertyNodeStore,
-    visual_viewport_state: Option<paint_model::PaintVisualViewportState>,
+    visual_viewport_state: Option<paint_artifact::PaintVisualViewportState>,
     visual_viewport_scroll_offset:
         Option<(foundation::CompositorElementId, foundation::gfx::Vector2dF)>,
     /// The slot keys `RegisterProperty` handed out in this pass.
@@ -1770,7 +1770,7 @@ impl PrePaintTreeWalk {
         if let Some((_, world)) = self.transform_world_memo.get(&key) {
             return *world;
         }
-        let (parent, matrix) = paint_model::property_cell::with_access(|access| {
+        let (parent, matrix) = paint_artifact::property_cell::with_access(|access| {
             let state = node.state(access);
             (state.parent.clone(), state.matrix)
         });
@@ -1843,19 +1843,6 @@ fn PixelSnappedRect(rect: &PaintRect, scale: f64) -> PaintRect {
     }
 }
 
-pub fn EnclosingRectInPropertySpace(rect: PaintRect, delta: Offset) -> PaintRect {
-    let local = PaintRect {
-        x: rect.x + delta.x,
-        y: rect.y + delta.y,
-        ..rect
-    }
-    .enclosing();
-    PaintRect {
-        x: local.x - delta.x,
-        y: local.y - delta.y,
-        ..local
-    }
-}
 
 pub fn PixelSnappedRectInPropertySpace(rect: &PaintRect, delta: Offset, scale: f64) -> PaintRect {
     let mut snapped = PixelSnappedRect(&PropertySpaceRect(*rect, delta), scale);
@@ -2346,8 +2333,8 @@ fn ResolveComputedShapeClipPath(
             reference.height as f32 * reference_scale,
         ),
     );
-    let mut sink = paint_model::basic_shape_commands::BasicShapeCommands::default();
-    paint_model::style_shape_path::BuildStyleShapePath(
+    let mut sink = paint_shape::basic_shape_commands::BasicShapeCommands::default();
+    paint_shape::style_shape_path::BuildStyleShapePath(
         shape,
         rect,
         if svg_effect_child { 1. / zoom } else { 1. },
@@ -2355,7 +2342,7 @@ fn ResolveComputedShapeClipPath(
     );
     let even_odd = sink.even_odd;
     let resolved = sink.Finish();
-    let commands = paint_model::basic_shape_commands::IntoPaintCommands(&resolved);
+    let commands = paint_shape::basic_shape_commands::IntoPaintCommands(&resolved);
     let bounds = resolved.Bounds();
     let bounds = PaintRect {
         x: f64::from(bounds.x()),
@@ -4060,7 +4047,7 @@ impl PreviousVisit {
             filter_origin_tainted: properties
                 .and_then(|properties| properties.Filter())
                 .is_some_and(|filter| {
-                    paint_model::property_cell::with_access(|access| {
+                    paint_artifact::property_cell::with_access(|access| {
                         filter.state(access).filters.origin_tainted()
                     })
                 }),
@@ -4303,7 +4290,7 @@ fn ChildContextDigest(context: &ChildContext) -> u64 {
     // node itself (PaintPropertyTreeBuilder's is_in_tainted_subtree and
     // drawable-canvas inputs): a change of either in place reaches them
     // like a context change.
-    paint_model::property_cell::with_access(|a| {
+    paint_artifact::property_cell::with_access(|a| {
         let effect = &context.properties.nodes.effect;
         (effect.IsInTaintedSubtree(a), effect.IsInDrawableCanvasSubtree(a))
     })
@@ -4478,7 +4465,7 @@ fn ReparentEffect(
     parent: &Arc<EffectPaintPropertyNode>,
     store: &mut PaintPropertyNodeStore,
 ) -> bool {
-    let state = paint_model::property_cell::with_access(|access| {
+    let state = paint_artifact::property_cell::with_access(|access| {
         let state = effect.state(access);
         (!state
             .parent
@@ -4493,7 +4480,7 @@ fn ReparentEffect(
     let Some(state) = state else {
         return false;
     };
-    paint_model::property_cell::with_writer(|writer| store.UpdateEffectNode(writer, effect, state));
+    paint_artifact::property_cell::with_writer(|writer| store.UpdateEffectNode(writer, effect, state));
     true
 }
 
@@ -4514,7 +4501,7 @@ fn LogicalEffectIsCurrent(
         return false;
     };
     if let Some(outermost) = OutermostOwnEffect(data) {
-        return paint_model::property_cell::with_access(|access| {
+        return paint_artifact::property_cell::with_access(|access| {
             outermost
                 .state(access)
                 .parent
@@ -4579,7 +4566,7 @@ fn RebindInheritedEffect(
         return;
     };
     if let Some(outermost) = OutermostOwnEffect(data) {
-        let parented_to_old = paint_model::property_cell::with_access(|access| {
+        let parented_to_old = paint_artifact::property_cell::with_access(|access| {
             outermost
                 .state(access)
                 .parent
@@ -4615,7 +4602,7 @@ fn RebindInheritedEffect(
     // SAFETY: single PrePaint writer after the walk; no live reference.
     unsafe { cursor.PrePaintDataMut::<PrePaintFragmentData>() }.SetLocalBorderBoxProperties(state);
     for scrollbar in &scrollbars {
-        let parented_to_old = paint_model::property_cell::with_access(|access| {
+        let parented_to_old = paint_artifact::property_cell::with_access(|access| {
             scrollbar
                 .state(access)
                 .parent
@@ -4818,7 +4805,7 @@ impl PrePaintTreeWalk {
     /// Returns whether the scalar state changed (VisualViewport's setters
     /// mark needs_paint_property_update_ only on a change,
     /// core/frame/visual_viewport.cc:409,436,614,633,654).
-    pub fn SetVisualViewportState(&mut self, state: paint_model::PaintVisualViewportState) -> bool {
+    pub fn SetVisualViewportState(&mut self, state: paint_artifact::PaintVisualViewportState) -> bool {
         assert!(state.scale.is_finite() && state.scale > 0.);
         let changed = self.visual_viewport_state != Some(state);
         self.visual_viewport_state = Some(state);
@@ -4834,12 +4821,12 @@ impl PrePaintTreeWalk {
     pub fn ExportCompositorViewport(
         &self,
         root: &FragmentPaintData,
-    ) -> Option<paint_model::PaintCompositorViewport> {
+    ) -> Option<paint_artifact::PaintCompositorViewport> {
         if !root.paint.IsLayoutView() {
             return None;
         }
-        Some(paint_model::PaintCompositorViewport {
-            mode: paint_model::PaintCompositorViewportMode::SingleLayoutViewport,
+        Some(paint_artifact::PaintCompositorViewport {
+            mode: paint_artifact::PaintCompositorViewportMode::SingleLayoutViewport,
             viewport_clip: self.property_node_store.viewport_clip()?.clone(),
             overscroll_elasticity_transform: self
                 .property_node_store
@@ -5058,7 +5045,7 @@ impl PrePaintTreeWalk {
             .as_ref()
             .filter(|previous| previous.record.is_paint_layer)
             .and_then(|_| cursor.OwnPaintLayer())
-            .map_or(paint_model::PaintResult::kMayBeClippedByCullRect, |layer| {
+            .map_or(paint_artifact::PaintResult::kMayBeClippedByCullRect, |layer| {
                 layer.PreviousPaintResult()
             });
         let mut invalidation_context = ctx.invalidation;
@@ -6015,7 +6002,7 @@ impl PrePaintTreeWalk {
     }
     pub(crate) fn viewport_contents_clip_for_special_paint(
         &self,
-    ) -> std::sync::Arc<paint_model::paint_property_tree::ClipPaintPropertyNode> {
+    ) -> std::sync::Arc<paint_artifact::paint_property_tree::ClipPaintPropertyNode> {
         self.root_fixed_position
             .as_ref()
             .expect("resident root fixed-position context")
@@ -6026,7 +6013,7 @@ impl PrePaintTreeWalk {
     }
     pub(crate) fn viewport_properties_for_special_paint(
         &self,
-    ) -> paint_model::paint_property_tree::PropertyTreeState {
+    ) -> paint_artifact::paint_property_tree::PropertyTreeState {
         self.viewport_properties.nodes.clone()
     }
     /// Install current native views before entering the root lifecycle. Old
@@ -6079,7 +6066,7 @@ impl PrePaintTreeWalk {
         let replaced = owner.ViewReplacedContent().unwrap();
         let mut properties = base.properties.clone();
         if view.cross_origin_to_parent {
-            let candidate = paint_model::property_cell::with_access(|access| {
+            let candidate = paint_artifact::property_cell::with_access(|access| {
                 let mut effect = Some(&properties.nodes.effect);
                 let mut candidate = None;
                 while let Some(current) = effect {
@@ -6139,7 +6126,7 @@ impl PrePaintTreeWalk {
         // LayoutView's actual ScrollTranslation while restoring the fixed
         // context's pre-scroll transform; this non-owning source-node reference
         // is represented by an immutable source Arc lease.
-        let scroll_translation = paint_model::property_cell::with_access(|access| {
+        let scroll_translation = paint_artifact::property_cell::with_access(|access| {
             let mut scroll_translation = Some(&base.properties.nodes.transform);
             while let Some(node) = scroll_translation {
                 if node.ScrollNode(access).is_some() && node.id != 0 {
@@ -6355,7 +6342,7 @@ macro_rules! update_property {
             pub(crate) fn $name(&mut self, node: $node) -> Arc<$node> {
                 let key = self.PropertySlotKey(node.id);
                 let store = &mut self.property_node_store;
-                let (node, change) = paint_model::property_cell::with_writer(|writer| {
+                let (node, change) = paint_artifact::property_cell::with_writer(|writer| {
                     store.$update(writer, key, node)
                 });
                 self.own_change_log.push(change);
@@ -6390,7 +6377,7 @@ impl PrePaintTreeWalk {
     fn WalkTree(&mut self, root: PaintFragmentSource<'_>, source_lease: PaintFragmentLease) {
         // Property changes up to here are not the walk's own (see
         // root_context_changed below).
-        let walk_start_epoch = paint_model::property_cell::PropertyChangeEpoch();
+        let walk_start_epoch = paint_artifact::property_cell::PropertyChangeEpoch();
         self.active_blocking_wheel_targets = self.root_blocking_wheel_targets.clone();
         // Layout keeps its Paint publication state across a replacement
         // LayoutResult (LayoutPaintState::AdoptReplacementResult), as Chromium
@@ -6475,7 +6462,7 @@ impl PrePaintTreeWalk {
             if let Some(rect) = viewport {
                 let id = self.property_node_store.SlotId(Some(viewport_clip_key));
                 let clip =
-                    ClipPaintPropertyNode::new(Default::default(), id, paint_model::paint_property_tree::ClipPaintPropertyNodeState {
+                    ClipPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                         layout_clip_rects: Default::default(),
                         parent: Some(self.viewport_properties.nodes.clip.clone()),
                         local_transform_space: PropertyTreeState::default().nodes.transform,
@@ -6487,7 +6474,7 @@ impl PrePaintTreeWalk {
                     })
                     .with_layout_clips();
                 let store = &mut self.property_node_store;
-                let (clip, _) = paint_model::property_cell::with_writer(|writer| {
+                let (clip, _) = paint_artifact::property_cell::with_writer(|writer| {
                     store.UpdateClip(writer, Some(viewport_clip_key), clip)
                 });
                 self.viewport_properties.clip_id = clip.id;
@@ -6512,7 +6499,7 @@ impl PrePaintTreeWalk {
                 (self.visual_viewport_scroll_offset, self.visual_viewport_state);
             let store = &mut self.property_node_store;
             let (_, _, visual_scroll_translation) =
-                paint_model::property_cell::with_writer(|writer| {
+                paint_artifact::property_cell::with_writer(|writer| {
                     store.ensure_single_layout_viewport_nodes(
                         writer,
                         viewport,
@@ -6566,7 +6553,7 @@ impl PrePaintTreeWalk {
         // viewport update above changes in place; every build maps its cull
         // rects from them, so no earlier child context stays current.
         self.root_context_changed =
-            paint_model::property_cell::PropertyChangeEpoch() != walk_start_epoch;
+            paint_artifact::property_cell::PropertyChangeEpoch() != walk_start_epoch;
         if self.root_context_changed {
             self.child_context_generation = self.child_context_generation.wrapping_add(1);
         }
@@ -7038,7 +7025,7 @@ impl PrePaintTreeWalk {
         }
         // An Effect allocated for a 2D scale transform (4985-4992).
         if properties.Effect().is_some_and(|effect| {
-            paint_model::property_cell::with_access(|access| {
+            paint_artifact::property_cell::with_access(|access| {
                 effect.state(access).NeedsEffectFor2DScaleTransform()
             })
         }) {
@@ -7048,7 +7035,7 @@ impl PrePaintTreeWalk {
         // transform has 3D operations; keep the direct update to values that
         // cannot change it.
         let (old_matrix, old_backface, is_running_animation_on_compositor) =
-            paint_model::property_cell::with_access(|access| {
+            paint_artifact::property_cell::with_access(|access| {
                 let state = current.state(access);
                 (
                     state.matrix,
@@ -7123,7 +7110,7 @@ impl PrePaintTreeWalk {
             &resolved,
         );
         let store = &mut self.property_node_store;
-        let change = paint_model::property_cell::with_writer(|writer| {
+        let change = paint_artifact::property_cell::with_writer(|writer| {
             store.DirectlyUpdateTransform(
                 writer,
                 &current,
@@ -7158,11 +7145,11 @@ impl PrePaintTreeWalk {
             let previous_paint_result = if record.is_paint_layer {
                 cursor
                     .OwnPaintLayer()
-                    .map_or(paint_model::PaintResult::kMayBeClippedByCullRect, |layer| {
+                    .map_or(paint_artifact::PaintResult::kMayBeClippedByCullRect, |layer| {
                         layer.PreviousPaintResult()
                     })
             } else {
-                paint_model::PaintResult::kMayBeClippedByCullRect
+                paint_artifact::PaintResult::kMayBeClippedByCullRect
             };
             let [moves_pixels, perspective, active_animation, non_composited] =
                 record.cull_decision_inputs;
@@ -7393,8 +7380,8 @@ impl PrePaintTreeWalk {
                     rejection = 2;
                     break;
                 };
-                if !paint_model::property_cell::with_access(|access| current.HasActiveTransformAnimation(access))
-                    || paint_model::property_cell::with_access(|access| current.state(access).direct_compositing_reasons)
+                if !paint_artifact::property_cell::with_access(|access| current.HasActiveTransformAnimation(access))
+                    || paint_artifact::property_cell::with_access(|access| current.state(access).direct_compositing_reasons)
                         != CompositingReasonFinder::TransformReasons(fragment, role, false)
                 {
                     rejection = 3;
@@ -7415,7 +7402,7 @@ impl PrePaintTreeWalk {
                     &TranslationTransform(-flat.paint_snap_offset.x, -flat.paint_snap_offset.y),
                     &resolved,
                 );
-                let change = paint_model::property_cell::with_access(|access| {
+                let change = paint_artifact::property_cell::with_access(|access| {
                     current.DirectTransformAndOriginChange(
                         access,
                         matrix,
@@ -7454,7 +7441,7 @@ impl PrePaintTreeWalk {
                     reasons.PutAll(CompositingReasonFinder::AdditionalEffectCompositingTrigger(
                         fragment,
                     ));
-                    if paint_model::property_cell::with_access(|access| {
+                    if paint_artifact::property_cell::with_access(|access| {
                         !current.HasActiveOpacityAnimation(access)
                             || current.state(access).direct_compositing_reasons != reasons
                     })
@@ -7463,7 +7450,7 @@ impl PrePaintTreeWalk {
                         break;
                     }
                     let opacity = MaskAdjustedOpacity(style);
-                    let change = paint_model::property_cell::with_access(|access| {
+                    let change = paint_artifact::property_cell::with_access(|access| {
                         current.ComputeOpacityChange(access, opacity, Self::OPACITY_ANIMATION)
                     });
                     if !matches!(
@@ -7500,7 +7487,7 @@ impl PrePaintTreeWalk {
         let mut update = DirectCompositedAnimationPropertyUpdate::default();
         for (_, (node, matrix, node_id)) in transform_proposals {
             let store = &mut self.property_node_store;
-            paint_model::property_cell::with_writer(|writer| {
+            paint_artifact::property_cell::with_writer(|writer| {
                 store.DirectlyUpdateTransform(
                     writer,
                     &node,
@@ -7512,7 +7499,7 @@ impl PrePaintTreeWalk {
                 )
             });
             update.transforms.push(node);
-            let element_id = paint_model::property_cell::with_access(|access| {
+            let element_id = paint_artifact::property_cell::with_access(|access| {
                 update.transforms.last().unwrap().state(access).compositor.compositor_element_id
             });
             if foundation::CompositorElementId::IsValidInternalValue(element_id.GetInternalValue())
@@ -7526,11 +7513,11 @@ impl PrePaintTreeWalk {
         }
         for (_, (node, opacity, node_id)) in effect_proposals {
             let store = &mut self.property_node_store;
-            paint_model::property_cell::with_writer(|writer| {
+            paint_artifact::property_cell::with_writer(|writer| {
                 store.DirectlyUpdateOpacity(writer, &node, opacity, Self::OPACITY_ANIMATION)
             });
             update.effects.push(node);
-            let element_id = paint_model::property_cell::with_access(|access| {
+            let element_id = paint_artifact::property_cell::with_access(|access| {
                 update.effects.last().unwrap().state(access).compositor.compositor_element_id
             });
             if foundation::CompositorElementId::IsValidInternalValue(element_id.GetInternalValue())
@@ -7596,7 +7583,7 @@ impl PrePaintTreeWalk {
             seen: &mut HashSet<u64>,
             output: &mut Vec<CompositedAnimationPropertyBinding>,
         ) {
-            paint_model::property_cell::with_access(|access| {
+            paint_artifact::property_cell::with_access(|access| {
             let mut node = node;
             while let Some(current) = node {
                 let element_id = current.state(access).compositor.compositor_element_id;
@@ -7622,7 +7609,7 @@ impl PrePaintTreeWalk {
             seen: &mut HashSet<u64>,
             output: &mut Vec<CompositedAnimationPropertyBinding>,
         ) {
-            paint_model::property_cell::with_access(|access| {
+            paint_artifact::property_cell::with_access(|access| {
             let mut node = node;
             while let Some(current) = node {
                 let element_id = current.state(access).compositor.compositor_element_id;
@@ -7674,13 +7661,13 @@ impl PrePaintTreeWalk {
                     ("applies_opacity", applies_opacity as u8 as f64),
                     (
                         "active_transform",
-                        paint_model::property_cell::with_access(|access| {
+                        paint_artifact::property_cell::with_access(|access| {
                             state.transform.HasActiveTransformAnimation(access)
                         }) as u8 as f64,
                     ),
                     (
                         "active_opacity",
-                        paint_model::property_cell::with_access(|access| {
+                        paint_artifact::property_cell::with_access(|access| {
                             state.effect.HasActiveOpacityAnimation(access)
                         }) as u8 as f64,
                     ),
@@ -7807,14 +7794,14 @@ mod tests {
         };
         let expanded = PaintRect { width: 20.0, ..old };
         assert!(CullRectChangeNeedsRepaint(
-            paint_model::PaintResult::kMayBeClippedByCullRect,
+            paint_artifact::PaintResult::kMayBeClippedByCullRect,
             Some(Some(old)),
             Some(Some(old)),
             Some(expanded),
             Some(old),
         ));
         assert!(!CullRectChangeNeedsRepaint(
-            paint_model::PaintResult::kFullyPainted,
+            paint_artifact::PaintResult::kFullyPainted,
             Some(Some(old)),
             Some(Some(old)),
             Some(expanded),
@@ -8365,7 +8352,7 @@ mod tests {
 
     #[test]
     fn backdrop_effect_appends_foreground_filters_but_not_box_reflection() {
-        use paint_model::cc::paint::filter_operation::FilterType;
+        use paint_artifact::cc::paint::filter_operation::FilterType;
 
         let mut fragment = FragmentPaintData::default();
         fragment.paint.has_source = true;
@@ -8499,9 +8486,9 @@ mod tests {
                 )
         };
 
-        let incomplete = build(false, paint_model::PaintResult::kMayBeClippedByCullRect);
+        let incomplete = build(false, paint_artifact::PaintResult::kMayBeClippedByCullRect);
         assert!(incomplete.cull_rect.is_some());
-        let fully_painted = build(false, paint_model::PaintResult::kFullyPainted);
+        let fully_painted = build(false, paint_artifact::PaintResult::kFullyPainted);
         assert!(fully_painted.cull_rect.is_none());
         assert!(
             !fully_painted
@@ -8511,7 +8498,7 @@ mod tests {
                 .children
                 .subtree_should_use_infinite_cull_rect
         );
-        let active = build(true, paint_model::PaintResult::kMayBeClippedByCullRect);
+        let active = build(true, paint_artifact::PaintResult::kMayBeClippedByCullRect);
         assert!(active.cull_rect.is_none());
         assert!(
             !active
@@ -9351,7 +9338,7 @@ mod tests {
                 .expect("scroll node")
                 .compositor
                 .composited_scrolling_preference,
-            paint_model::paint_property_tree::PaintCompositedScrollingPreference::NotPreferred
+            paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::NotPreferred
         );
 
         let preferred = build(true, true);
@@ -9363,7 +9350,7 @@ mod tests {
                 .expect("scroll node")
                 .compositor
                 .composited_scrolling_preference,
-            paint_model::paint_property_tree::PaintCompositedScrollingPreference::Preferred
+            paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::Preferred
         );
     }
 

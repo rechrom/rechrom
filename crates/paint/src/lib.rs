@@ -1,9 +1,12 @@
 //! Public Paint facade.
 //!
 //! `paint` is the only Paint package other engines depend on (besides the
-//! shared roots `paint_model` and `paint_skia`). It owns the lifecycle
-//! orchestration of `prepaint` → `paint_walk` → `paint_reuse` →
-//! `paint_record` → `paint_chunk` → `paint_commit`; none of those packages is
+//! shared roots `paint_artifact`, `paint_shape` and `paint_skia`). It owns
+//! the lifecycle orchestration of `prepaint` → `paint_walk` → the painters
+//! (`paint_painters` over `paint_painter_base`, reached through the
+//! `PainterRegistry` built once by [`CreatePainterRegistry`]) → recording
+//! into `paint_artifact`, and completes and publishes the artifact
+//! (`paint_commit`, the former commit package). None of those packages is
 //! re-exported whole.
 //!
 //! # Module scheme
@@ -27,15 +30,16 @@ mod layout_object_counter;
 mod paint_event;
 #[allow(dead_code)]
 mod paint_timing;
+mod paint_commit;
 mod paint_engine;
 mod performance;
+mod scroll_paint_update;
 
 pub mod mutation;
 pub mod queries;
 
-pub(crate) use paint_commit::scroll_paint_update;
-pub(crate) use paint_model::display_item_id;
-pub(crate) use paint_record::PaintController;
+pub(crate) use paint_artifact::display_item_id;
+pub(crate) use paint_artifact::PaintController;
 pub(crate) use paint_walk::paint_layer_painter;
 pub(crate) use prepaint::client_rects;
 pub(crate) use prepaint::pre_paint_tree_walk;
@@ -50,6 +54,7 @@ pub use paint_engine::{
 /// The committed `PaintArtifact` (PaintController's output,
 /// paint_controller.h) and the values its readers name.
 pub mod artifact {
+    pub use crate::paint_commit::DocumentImageContainerRecords;
     pub use crate::paint_engine::drag_image;
     pub use crate::paint_engine::{
         artifact_access, downcast_document_paint_record, ArtifactAccess, ArtifactAccessScope,
@@ -65,7 +70,7 @@ pub mod artifact {
         PaintTrackedElementSubRect, PaintTrackedElementSubRectType, RasterEffectOutset,
         RecordedDisplayItem, RecordedDisplayItemKind, ScrollbarDisplayItemData,
     };
-    pub use paint_model::{
+    pub use paint_artifact::{
         cc, display_item_id, paint_clip_path, paint_property_tree, property_cell,
         property_node_geometry,
     };
@@ -77,7 +82,17 @@ pub mod artifact {
 pub mod testing {
     pub use crate::paint_engine::FragmentClientRectsByNode;
     pub use crate::performance::PaintPerformanceSnapshot;
-    pub use paint_model::geometry_mapper;
+    pub use paint_artifact::geometry_mapper;
     pub use prepaint::pre_paint_tree_walk::PrePaintUpdateStats;
     pub use prepaint::CullRectUpdater;
+}
+
+/// The painter table every recording dispatches through: each painter
+/// crate's `registration::Register`, called once in a fixed order (as
+/// `layout::CreateLayoutRegistry` registers the Layout algorithms). The
+/// PaintEngine builds it at construction.
+pub(crate) fn CreatePainterRegistry() -> paint_painter_base::PainterRegistry {
+    let mut registry = paint_painter_base::PainterRegistry::default();
+    paint_painters::registration::Register(&mut registry);
+    registry
 }

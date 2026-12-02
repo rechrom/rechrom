@@ -974,7 +974,7 @@ pub trait LayerTreeViewTransitionRequest {
 // gfx::RectF inclusive intersection is a geometry primitive, including zero
 // area intersections at touching edges (ordinary Intersect excludes those).
 pub fn InclusiveIntersectRectF(rect: &mut RectF, other: RectF) -> bool {
-    paint_model::source_geometry::InclusiveIntersectRectF(rect, other)
+    paint_artifact::source_geometry::InclusiveIntersectRectF(rect, other)
 }
 
 // components/viz/common/traced_value.cc:14-18,29-35. These are trace-output

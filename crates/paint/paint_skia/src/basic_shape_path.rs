@@ -4,7 +4,7 @@ use foundation::{
     WindRule,
 };
 use layout_style::style::basic_shapes::BasicShape;
-use paint_model::basic_shape_path::{BasicShapePathSink, BuildBasicShapePath, InvalidBasicShape};
+use paint_shape::basic_shape_path::{BasicShapePathSink, BuildBasicShapePath, InvalidBasicShape};
 use skia::{
     include::core::SkPathTypes::{SkPathDirection, SkPathFillType},
     src::core::{
@@ -91,7 +91,7 @@ pub(super) fn FromBasicShape(
 }
 
 struct BorderBuilder;
-impl paint_model::border_shape_path::BorderShapePathSink for BorderBuilder {
+impl paint_shape::border_shape_path::BorderShapePathSink for BorderBuilder {
     type Path = SkPath;
     fn BasicShape(
         &self,
@@ -132,7 +132,7 @@ pub(super) fn BorderShapeOuterPath(
     style: &layout_style::style::computed_style::ComputedStyle,
     reference: RectF,
 ) -> Result<SkPath, InvalidBasicShape> {
-    paint_model::border_shape_path::OuterPath(style, reference, &BorderBuilder)
+    paint_shape::border_shape_path::OuterPath(style, reference, &BorderBuilder)
 }
 
 #[cfg(test)]
@@ -172,9 +172,11 @@ mod tests {
     fn css_shape_command_sink_matches_native_svg_arc_primitives() {
         use foundation::{LengthPoint, LengthSize};
         use layout_style::style::style_shape::{ArcSegment, Segment, StyleShape};
-        use paint_model::{
-            basic_shape_commands::BasicShapeCommands,
+        use paint_artifact::{
             paint_clip_path::{PaintPath, PaintPathFillType},
+        };
+        use paint_shape::{
+            basic_shape_commands::BasicShapeCommands,
         };
         let reference = RectF::new(
             PointF::new(17.25, 9.75),
@@ -227,7 +229,7 @@ mod tests {
                     );
                 }
                 let lowered = crate::path::FromPaintPath(&PaintPath::from_commands(
-                    paint_model::basic_shape_commands::IntoPaintCommands(&resolved),
+                    paint_shape::basic_shape_commands::IntoPaintCommands(&resolved),
                     PaintPathFillType::EvenOdd,
                 ));
                 assert!(

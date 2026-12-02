@@ -17,7 +17,7 @@ pub use paint::artifact::{
     DisplayItem as PaintOp, PaintArtifact, PaintChunk, RecordedDisplayItem as DisplayItem,
     RecordedDisplayItemKind,
 };
-use paint_model::paint_property_tree;
+use paint_artifact::paint_property_tree;
 // cc/paint values (PaintRecord, PaintOpBuffer, DisplayItemList facets) are
 // commit vocabulary shared with the impl half.
 pub use crate::commit::paint::*;
@@ -46,7 +46,7 @@ mod layer_services;
 pub use layer_services::*;
 mod subset;
 mod validation;
-pub use paint_model::paint_property_tree::PaintPropertyChangeType as PaintPropertyChange;
+pub use paint_artifact::paint_property_tree::PaintPropertyChangeType as PaintPropertyChange;
 pub use subset::PaintChunkSubset;
 pub use validation::{PaintInputError, ValidateArtifact};
 // Skia CPU paint platform (moved from compositor/src/runtime/paint/services.rs).
@@ -163,8 +163,8 @@ pub struct PropertyNodeIdentity(usize);
 /// handles take the proof per call; LayerizeEngine runs on the document
 /// sequence that owns the nodes).
 #[inline]
-pub(crate) fn read<T>(f: impl FnOnce(&paint_model::property_cell::PropertyAccess) -> T) -> T {
-    paint_model::property_cell::with_access(f)
+pub(crate) fn read<T>(f: impl FnOnce(&paint_artifact::property_cell::PropertyAccess) -> T) -> T {
+    paint_artifact::property_cell::with_access(f)
 }
 
 
@@ -255,10 +255,10 @@ macro_rules! node_handle {
                 PropertyNodeIdentity(Arc::as_ptr(&self.node) as *const u8 as usize)
             }
             pub fn cc_node_id(&self, sequence_number: i32) -> i32 {
-                paint_model::property_cell::with_access(|a| self.node.lifecycle.cc_node_id(a, sequence_number))
+                paint_artifact::property_cell::with_access(|a| self.node.lifecycle.cc_node_id(a, sequence_number))
             }
             pub fn set_cc_node_id(&self, sequence_number: i32, node_id: i32) {
-                paint_model::property_cell::with_access(|a| self.node.lifecycle.set_cc_node_id(a, sequence_number, node_id));
+                paint_artifact::property_cell::with_access(|a| self.node.lifecycle.set_cc_node_id(a, sequence_number, node_id));
             }
         }
         impl<R> PartialEq for $handle<R> {
@@ -377,7 +377,7 @@ impl<R> PropertyTreeState<R> {
     pub fn clear_changed_to_root(&self, sequence_number: i32) {
         // PropertyTreeState::ClearChangedToRoot order (transform, clip,
         // effect) on the live nodes, without assembling a source state.
-        paint_model::property_cell::with_access(|a| {
+        paint_artifact::property_cell::with_access(|a| {
             self.transform_.node.ClearChangedToRoot(a, sequence_number);
             self.clip_.node.ClearChangedToRoot(a, sequence_number);
             self.effect_.node.ClearChangedToRoot(a, sequence_number);
@@ -386,22 +386,22 @@ impl<R> PropertyTreeState<R> {
 }
 
 fn clear_scroll_changed(node: &paint_property_tree::ScrollPaintPropertyNode, sequence_number: i32) {
-    paint_model::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
+    paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
 }
 
 fn clear_transform_changed(
     node: &paint_property_tree::TransformPaintPropertyNode,
     sequence_number: i32,
 ) {
-    paint_model::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
+    paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
 }
 
 fn clear_clip_changed(node: &paint_property_tree::ClipPaintPropertyNode, sequence_number: i32) {
-    paint_model::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
+    paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
 }
 
 fn clear_effect_changed(node: &paint_property_tree::EffectPaintPropertyNode, sequence_number: i32) {
-    paint_model::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
+    paint_artifact::property_cell::with_access(|a| node.ClearChangedToRoot(a, sequence_number));
 }
 
 // This is a direct native value projection, independent of a complete PAC

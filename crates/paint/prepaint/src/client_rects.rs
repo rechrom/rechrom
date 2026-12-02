@@ -11,8 +11,8 @@ use layout::paint::FragmentPaintData;
 use layout::input::Position;
 use paint_input_types::layout_input::{Offset, TransformMatrix};
 use layout::paint::PaintFragmentCursor;
-use paint_model::geometry_mapper::{MapRectToRoot, MultiplyTransforms, TranslationTransform};
-use paint_model::PaintRect;
+use paint_artifact::geometry_mapper::{MapRectToRoot, MultiplyTransforms, TranslationTransform};
+use paint_artifact::PaintRect;
 use std::collections::HashMap;
 
 const NONE: usize = usize::MAX;

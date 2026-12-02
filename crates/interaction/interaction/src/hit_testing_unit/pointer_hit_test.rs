@@ -88,7 +88,7 @@ pub struct PreparedPointerHitTest<'a> {
     pub layout: LayoutOutput<'a>,
     pub fragments: PaintFragmentCursor<'a>,
     pub paint: paint::queries::PaintQuery<'a>,
-    pub paths: &'a dyn paint_model::path_hit_test::PaintPathHitTestFactory,
+    pub paths: &'a dyn paint_shape::path_hit_test::PaintPathHitTestFactory,
     pub child_frames: &'a dyn PreparedLocalChildFrameQueries,
     pub viewport: &'a dyn ResidentQueryViewport,
     pub text_settings: Option<&'a InteractionTextSettings>,

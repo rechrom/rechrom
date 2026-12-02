@@ -2,8 +2,8 @@
 //! out of this crate; the lowering itself is cc_paint's).
 use super::*;
 use crate::commit::main_paint_config::{CpuPaintFeatures, SkiaPaintDiagnostics};
-use paint_model::paint_op::PaintOpType as N;
-use paint_model::PaintRect;
+use paint_artifact::paint_op::PaintOpType as N;
+use paint_artifact::PaintRect;
 use std::sync::Arc;
 
 #[test]
@@ -31,9 +31,9 @@ fn lowering_retains_prepaint_canonical_filter_owner() {
     )
     .unwrap();
     let canonical_filters =
-        paint_model::property_filter_operations::PropertyFilterOperations::Ready {
-            operations: paint_model::cc::paint::filter_operations::FilterOperations::new(vec![
-                paint_model::cc::paint::filter_operation::FilterOperation::CreateOpacityFilter(0.5),
+        paint_artifact::property_filter_operations::PropertyFilterOperations::Ready {
+            operations: paint_artifact::cc::paint::filter_operations::FilterOperations::new(vec![
+                paint_artifact::cc::paint::filter_operation::FilterOperation::CreateOpacityFilter(0.5),
             ]),
             origin_tainted: false,
         };

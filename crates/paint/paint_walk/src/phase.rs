@@ -1,4 +1,4 @@
-use paint_model::PaintPhase;
+use paint_artifact::PaintPhase;
 
 // Source: core/paint/box_fragment_painter.cc:1805-1836.
 pub const ATOMIC_PHASES: [PaintPhase; 5] = [

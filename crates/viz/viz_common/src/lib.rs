@@ -40,7 +40,7 @@ pub type FrameTransform =
     compositor_values::transform::Transform<cc_paint::skia_region::SkRegion>;
 pub type SoftwareFrameValues = compositor_render_pass::FrameValues<
     FrameTransform,
-    paint_model::cc::paint::filter_operations::FilterOperations,
+    paint_artifact::cc::paint::filter_operations::FilterOperations,
     cc_paint::skia_region::SkPath,
     copy_output_request::CopyOutputRequest,
     cc_paint::ContentDisplayItemList<cc_paint::skia_region::SkRegion>,

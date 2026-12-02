@@ -21,13 +21,13 @@ pub trait EffectTreeFilters: FilterOperations {
     fn HasZoomFilter(&self) -> bool;
 }
 
-impl EffectTreeFilters for paint_model::cc::paint::filter_operations::FilterOperations {
+impl EffectTreeFilters for paint_artifact::cc::paint::filter_operations::FilterOperations {
     fn AllowsLCDText(&self) -> bool {
         Self::AllowsLCDText(self)
     }
 
     fn HasZoomFilter(&self) -> bool {
-        self.HasFilterOfType(paint_model::cc::paint::filter_operation::FilterType::ZOOM)
+        self.HasFilterOfType(paint_artifact::cc::paint::filter_operation::FilterType::ZOOM)
     }
 }
 

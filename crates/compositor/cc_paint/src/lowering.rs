@@ -9,7 +9,7 @@ use crate::{
     geometry::{RRectF, RectF, Vector2dF},
     skia_backend::RecordSkiaBackend,
 };
-use paint_model::{
+use paint_artifact::{
     cc::paint::{blend_mode::BlendMode, color::Color4f, tile_mode::TileMode},
     paint_op::PaintOpType as N,
     PaintRect,
@@ -84,9 +84,9 @@ fn rrect(r: PaintRect, radii: paint_input_types::paint_input::PaintCornerRadii) 
     }
 }
 fn clip_path<R: RecordSkiaBackend>(
-    path: Arc<paint_model::paint_clip_path::PaintPath>,
+    path: Arc<paint_artifact::paint_clip_path::PaintPath>,
 ) -> Arc<CpuClipPath<R>> {
-    let authored = paint_model::paint_clip_path::PaintClipPath::from_path(path);
+    let authored = paint_artifact::paint_clip_path::PaintClipPath::from_path(path);
     Arc::new(CpuClipPath::<R>::FromPaintPath(&authored))
 }
 fn flags<R: RecordSkiaBackend>(op: &PaintOp) -> CpuPaintFlags<R> {
@@ -100,7 +100,7 @@ fn flags<R: RecordSkiaBackend>(op: &PaintOp) -> CpuPaintFlags<R> {
     f.setAntiAlias(op.antialias);
     f.setBlendMode(blend(op.blend_mode));
     f.setDynamicRangeLimit(
-        paint_model::cc::paint::paint_flags::DynamicRangeLimitMixture::new(
+        paint_artifact::cc::paint::paint_flags::DynamicRangeLimitMixture::new(
             op.dynamic_range_limit.standard_mix,
             op.dynamic_range_limit.constrained_high_mix,
         ),
@@ -180,7 +180,7 @@ pub fn LowerPaintRecord<R: RecordSkiaBackend>(
                 output.push(CpuPaintOp::DrawRect(rect(op.rect), f));
             }
             N::kStrokeLine
-                if op.decoration_paint_pass != paint_model::display_item::DecorationPaintPass::Html =>
+                if op.decoration_paint_pass != paint_artifact::display_item::DecorationPaintPass::Html =>
             {
                 LowerSvgDecoratedLine(source, &mut output)
             }
@@ -197,7 +197,7 @@ pub fn LowerPaintRecord<R: RecordSkiaBackend>(
 // Source: decoration_line_painter.cc:55-100.  SVG stroke PaintFlags apply to
 // the filled outline produced by the decoration's own StyledStrokeData.
 fn LowerSvgDecoratedLine<R: RecordSkiaBackend>(source: PaintSource, out: &mut Vec<CpuPaintOp<R>>) {
-    use paint_model::{
+    use paint_artifact::{
         cc::paint::paint_flags::{Cap, Join},
         paint_clip_path::{Offset, PaintPath, PaintPathCommand, PaintPathFillType, PaintPathVerb},
     };
@@ -244,7 +244,7 @@ fn LowerSvgDecoratedLine<R: RecordSkiaBackend>(source: PaintSource, out: &mut Ve
     ) else {
         return;
     };
-    if op.decoration_paint_pass == paint_model::display_item::DecorationPaintPass::SvgStroke {
+    if op.decoration_paint_pass == paint_artifact::display_item::DecorationPaintPass::SvgStroke {
         let dash: Vec<f32> = op
             .dash_intervals
             .iter()
@@ -271,9 +271,9 @@ fn LowerSvgDecoratedLine<R: RecordSkiaBackend>(source: PaintSource, out: &mut Ve
             op.shadow_offset.y as f32,
         ));
         if op.blur_radius > 0. {
-            let mut ops = paint_model::cc::paint::filter_operations::FilterOperations::default();
+            let mut ops = paint_artifact::cc::paint::filter_operations::FilterOperations::default();
             ops.Append(
-                &paint_model::cc::paint::filter_operation::FilterOperation::CreateBlurFilter(
+                &paint_artifact::cc::paint::filter_operation::FilterOperation::CreateBlurFilter(
                     (op.blur_radius * 0.5) as f32,
                 ),
             );
@@ -307,13 +307,13 @@ fn LowerSvgDecoratedLine<R: RecordSkiaBackend>(source: PaintSource, out: &mut Ve
 // the decoration itself is a DrawRect with Repeat-X/Decal-Y PaintRecordShader.
 #[derive(Clone, Copy, PartialEq)]
 struct WavyParams {
-    wave: paint_model::wavy_geometry::WaveDefinition,
+    wave: paint_artifact::wavy_geometry::WaveDefinition,
     thickness: f32,
 }
 
 struct WavyGeometry<R: RecordSkiaBackend> {
     params: WavyParams,
-    path: paint_model::paint_clip_path::PaintPath,
+    path: paint_artifact::paint_clip_path::PaintPath,
     bounds: [f32; 4],
     tile_record_color: Option<Color4f>,
     tile_record: CpuPaintRecord<R>,
@@ -327,12 +327,12 @@ fn GetWavyGeometry<R: RecordSkiaBackend>(
         .as_ref()
         .is_none_or(|geometry| geometry.params != params)
     {
-        let path = paint_model::wavy_geometry::WavyPath(&params.wave);
+        let path = paint_artifact::wavy_geometry::WavyPath(&params.wave);
         let stroke_bounds = R::StrokeBounds(&path, params.thickness, 0.3)?;
         *cache = Some(WavyGeometry {
             params,
             path,
-            bounds: paint_model::wavy_geometry::WavyPatternRect(
+            bounds: paint_artifact::wavy_geometry::WavyPatternRect(
                 &params.wave,
                 [
                     stroke_bounds.x(),
@@ -361,7 +361,7 @@ impl<R: RecordSkiaBackend> WavyGeometry<R> {
             let mut stroke = CpuPaintFlags::default();
             stroke.setAntiAlias(true);
             stroke.setColor(color);
-            stroke.setStyle(paint_model::cc::paint::paint_flags::Style::kStroke_Style);
+            stroke.setStyle(paint_artifact::cc::paint::paint_flags::Style::kStroke_Style);
             stroke.setStrokeWidth(self.params.thickness);
             tile.push(CpuPaintOp::DrawPath {
                 path: Arc::new(R::FromPaintPath(&self.path)),
@@ -375,7 +375,7 @@ impl<R: RecordSkiaBackend> WavyGeometry<R> {
 }
 
 fn IsSimpleSolidFillPaint(op: &PaintOp) -> bool {
-    op.decoration_paint_pass == paint_model::display_item::DecorationPaintPass::SvgFill
+    op.decoration_paint_pass == paint_artifact::display_item::DecorationPaintPass::SvgFill
         && op.paint_shader.is_none()
         && op.canonical_filters.is_empty()
         && !op.is_shadow
@@ -398,8 +398,8 @@ fn LowerWavy<R: RecordSkiaBackend>(
     let Some(geometry) = GetWavyGeometry(cache, WavyParams { wave, thickness }) else {
         return;
     };
-    if op.decoration_paint_pass == paint_model::display_item::DecorationPaintPass::SvgStroke
-        || (op.decoration_paint_pass == paint_model::display_item::DecorationPaintPass::SvgFill
+    if op.decoration_paint_pass == paint_artifact::display_item::DecorationPaintPass::SvgStroke
+        || (op.decoration_paint_pass == paint_artifact::display_item::DecorationPaintPass::SvgFill
             && !IsSimpleSolidFillPaint(op))
     {
         LowerSvgWavy(source, &wave, thickness, geometry.bounds, out);
@@ -426,9 +426,9 @@ fn LowerWavy<R: RecordSkiaBackend>(
             op.shadow_offset.y as f32,
         ));
         if op.blur_radius > 0. {
-            let mut ops = paint_model::cc::paint::filter_operations::FilterOperations::default();
+            let mut ops = paint_artifact::cc::paint::filter_operations::FilterOperations::default();
             ops.Append(
-                &paint_model::cc::paint::filter_operation::FilterOperation::CreateBlurFilter(
+                &paint_artifact::cc::paint::filter_operation::FilterOperation::CreateBlurFilter(
                     (op.blur_radius * 0.5) as f32,
                 ),
             );
@@ -489,12 +489,12 @@ fn LowerWavy<R: RecordSkiaBackend>(
 // effect; an SVG fill pass draws the first outline directly.
 fn LowerSvgWavy<R: RecordSkiaBackend>(
     source: PaintSource,
-    wave: &paint_model::wavy_geometry::WaveDefinition,
+    wave: &paint_artifact::wavy_geometry::WaveDefinition,
     thickness: f32,
     bounds: [f32; 4],
     out: &mut Vec<CpuPaintOp<R>>,
 ) {
-    use paint_model::cc::paint::paint_flags::{Cap, Join};
+    use paint_artifact::cc::paint::paint_flags::{Cap, Join};
     let op = source.op();
     let vertical = op.rect.width == 0. && op.rect.height != 0.;
     let width = if vertical {
@@ -502,10 +502,10 @@ fn LowerSvgWavy<R: RecordSkiaBackend>(
     } else {
         op.rect.width as f32
     };
-    let centerline = paint_model::wavy_geometry::WavyCenterlinePath(
+    let centerline = paint_artifact::wavy_geometry::WavyCenterlinePath(
         wave,
         width,
-        paint_model::paint_clip_path::Offset {
+        paint_artifact::paint_clip_path::Offset {
             x: 0.0,
             y: op.wavy_offset + 0.5,
         },
@@ -522,7 +522,7 @@ fn LowerSvgWavy<R: RecordSkiaBackend>(
     ) else {
         return;
     };
-    if op.decoration_paint_pass == paint_model::display_item::DecorationPaintPass::SvgStroke {
+    if op.decoration_paint_pass == paint_artifact::display_item::DecorationPaintPass::SvgStroke {
         let dash: Vec<f32> = op
             .dash_intervals
             .iter()
@@ -545,7 +545,7 @@ fn LowerSvgWavy<R: RecordSkiaBackend>(
 
     let [_, top, _, bottom] = bounds;
     let svg_outset =
-        if op.decoration_paint_pass == paint_model::display_item::DecorationPaintPass::SvgStroke {
+        if op.decoration_paint_pass == paint_artifact::display_item::DecorationPaintPass::SvgStroke {
             op.stroke_width as f32 * 0.5
         } else {
             0.0
@@ -557,9 +557,9 @@ fn LowerSvgWavy<R: RecordSkiaBackend>(
             op.shadow_offset.y as f32,
         ));
         if op.blur_radius > 0. {
-            let mut ops = paint_model::cc::paint::filter_operations::FilterOperations::default();
+            let mut ops = paint_artifact::cc::paint::filter_operations::FilterOperations::default();
             ops.Append(
-                &paint_model::cc::paint::filter_operation::FilterOperation::CreateBlurFilter(
+                &paint_artifact::cc::paint::filter_operation::FilterOperation::CreateBlurFilter(
                     (op.blur_radius * 0.5) as f32,
                 ),
             );
@@ -612,8 +612,8 @@ fn LowerSvgWavy<R: RecordSkiaBackend>(
     out.push(CpuPaintOp::Restore);
 }
 
-fn svg_cap(value: paint_input_types::paint_input::SvgStrokeLineCap) -> paint_model::cc::paint::paint_flags::Cap {
-    use paint_model::cc::paint::paint_flags::Cap;
+fn svg_cap(value: paint_input_types::paint_input::SvgStrokeLineCap) -> paint_artifact::cc::paint::paint_flags::Cap {
+    use paint_artifact::cc::paint::paint_flags::Cap;
     match value {
         paint_input_types::paint_input::SvgStrokeLineCap::kButt => Cap::kButt_Cap,
         paint_input_types::paint_input::SvgStrokeLineCap::kRound => Cap::kRound_Cap,
@@ -621,8 +621,8 @@ fn svg_cap(value: paint_input_types::paint_input::SvgStrokeLineCap) -> paint_mod
     }
 }
 
-fn svg_join(value: paint_input_types::paint_input::SvgStrokeLineJoin) -> paint_model::cc::paint::paint_flags::Join {
-    use paint_model::cc::paint::paint_flags::Join;
+fn svg_join(value: paint_input_types::paint_input::SvgStrokeLineJoin) -> paint_artifact::cc::paint::paint_flags::Join {
+    use paint_artifact::cc::paint::paint_flags::Join;
     match value {
         paint_input_types::paint_input::SvgStrokeLineJoin::kMiter => Join::kMiter_Join,
         paint_input_types::paint_input::SvgStrokeLineJoin::kRound => Join::kRound_Join,
@@ -630,19 +630,19 @@ fn svg_join(value: paint_input_types::paint_input::SvgStrokeLineJoin) -> paint_m
     }
 }
 
-fn ResolvedWavyDefinition(op: &PaintOp, thickness: f32) -> paint_model::wavy_geometry::WaveDefinition {
+fn ResolvedWavyDefinition(op: &PaintOp, thickness: f32) -> paint_artifact::wavy_geometry::WaveDefinition {
     if op.wavy_wavelength > 0.
         && op.wavy_wavelength.is_finite()
         && op.wavy_control_point_distance.is_finite()
         && op.wavy_phase.is_finite()
     {
-        paint_model::wavy_geometry::WaveDefinition {
+        paint_artifact::wavy_geometry::WaveDefinition {
             wavelength: op.wavy_wavelength as f32,
             control_point_distance: op.wavy_control_point_distance as f32,
             phase: op.wavy_phase as f32,
         }
     } else {
-        paint_model::wavy_geometry::MakeWave(thickness)
+        paint_artifact::wavy_geometry::MakeWave(thickness)
     }
 }
 
@@ -664,14 +664,14 @@ mod wavy_tests {
         op.wavy_wavelength = 0.0;
         assert_eq!(
             ResolvedWavyDefinition(&op, 2.0),
-            paint_model::wavy_geometry::MakeWave(2.0)
+            paint_artifact::wavy_geometry::MakeWave(2.0)
         );
     }
 
     #[test]
     fn simple_svg_fill_excludes_effectful_paint_flags() {
         let mut op = PaintOp {
-            decoration_paint_pass: paint_model::display_item::DecorationPaintPass::SvgFill,
+            decoration_paint_pass: paint_artifact::display_item::DecorationPaintPass::SvgFill,
             ..PaintOp::default()
         };
         assert!(IsSimpleSolidFillPaint(&op));
@@ -679,9 +679,9 @@ mod wavy_tests {
         op.is_shadow = true;
         assert!(!IsSimpleSolidFillPaint(&op));
         op.is_shadow = false;
-        op.blend_mode = paint_model::paint_property_tree::PaintBlendMode::kMultiply;
+        op.blend_mode = paint_artifact::paint_property_tree::PaintBlendMode::kMultiply;
         assert!(!IsSimpleSolidFillPaint(&op));
-        op.blend_mode = paint_model::paint_property_tree::PaintBlendMode::kNormal;
+        op.blend_mode = paint_artifact::paint_property_tree::PaintBlendMode::kNormal;
         op.paint_shader = Some(Default::default());
         assert!(!IsSimpleSolidFillPaint(&op));
     }
@@ -852,7 +852,7 @@ fn LowerMask<R: RecordSkiaBackend>(
         });
         if layer.clip_radii.HasRadius() {
             out.push(CpuPaintOp::ClipPath {
-                path: clip_path::<R>(paint_model::paint_clip_path::rounded_bounds(
+                path: clip_path::<R>(paint_artifact::paint_clip_path::rounded_bounds(
                     layer.clip_rect,
                     layer.clip_radii,
                 )),
@@ -900,7 +900,7 @@ fn LowerMask<R: RecordSkiaBackend>(
     out.push(CpuPaintOp::Restore);
 }
 fn LowerBoxShadow<R: RecordSkiaBackend>(source: PaintSource, out: &mut Vec<CpuPaintOp<R>>) {
-    use paint_model::cc::paint::draw_looper::{kOverrideAlphaFlag, DrawLooperBuilder, Point};
+    use paint_artifact::cc::paint::draw_looper::{kOverrideAlphaFlag, DrawLooperBuilder, Point};
     let op = source.op();
     // Source: third_party/blink/renderer/core/paint/box_painter_base.cc:276-377,502-578.
     let mut builder = DrawLooperBuilder::default();
@@ -933,7 +933,7 @@ fn LowerBoxShadow<R: RecordSkiaBackend>(source: PaintSource, out: &mut Vec<CpuPa
             out.push(CpuPaintOp::DrawRRect(inner, f));
         } else {
             out.push(CpuPaintOp::ClipPath {
-                path: clip_path::<R>(paint_model::paint_clip_path::rounded_bounds(
+                path: clip_path::<R>(paint_artifact::paint_clip_path::rounded_bounds(
                     op.rect,
                     op.corner_radii,
                 )),
@@ -991,7 +991,7 @@ fn LowerBoxShadow<R: RecordSkiaBackend>(source: PaintSource, out: &mut Vec<CpuPa
         }
         if hole.width > 0. && hole.height > 0. {
             out.push(CpuPaintOp::ClipPath {
-                path: clip_path::<R>(paint_model::paint_clip_path::rounded_bounds(hole, radii)),
+                path: clip_path::<R>(paint_artifact::paint_clip_path::rounded_bounds(hole, radii)),
                 difference: true,
                 antialias: true,
             });
@@ -1053,8 +1053,8 @@ fn OutsetWithCornerCorrection(value: &mut RRectF, outset: f32) {
     }
 }
 
-fn blend(m: paint_model::paint_property_tree::PaintBlendMode) -> BlendMode {
-    use paint_model::paint_property_tree::PaintBlendMode::*;
+fn blend(m: paint_artifact::paint_property_tree::PaintBlendMode) -> BlendMode {
+    use paint_artifact::paint_property_tree::PaintBlendMode::*;
     match m {
         kNormal => BlendMode::kSrcOver,
         kPlusLighter => BlendMode::kPlus,

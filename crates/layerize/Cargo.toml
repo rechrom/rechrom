@@ -27,11 +27,11 @@ skia = { path = "../skia" }
 # Blink ContentLayerClient (PictureLayer client) and PAC layerization policy.
 compositor_layerize = { path = "compositor_layerize" }
 # The PaintArtifact handoff (boundary 5): display items and chunks. Property
-# nodes, PaintRect, clip paths and cc/paint values come from paint_model.
+# nodes, PaintRect, clip paths and cc/paint values come from paint_artifact.
 paint = { path = "../paint" }
 # PaintModel's geometry-mapper matrix facets and Paint's Skia path compiler,
 # implemented by the shared Transform / SkRegion value backends.
-paint_model = { path = "../paint/paint_model" }
+paint_artifact = { path = "../paint/paint_artifact" }
 paint_skia = { path = "../paint/paint_skia" }
 paint_input_types = { path = "../layout/paint_input_types" }
 foundation = { path = "../foundation" }

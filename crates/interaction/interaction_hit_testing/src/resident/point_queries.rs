@@ -23,7 +23,7 @@ use ::layout::editing::DocumentSelectionPosition;
 use ::layout::paint::{FragmentPaintData, PaintFragmentCursor};
 use ::layout::input::{Display, FloatSide, NodeKind, Offset};
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
-use paint_model::path_hit_test::PaintPathHitTestFactory;
+use paint_shape::path_hit_test::PaintPathHitTestFactory;
 use std::cell::Cell;
 
 /// The two live DOM facts consumed by this point-query contract. Neither DOM
@@ -111,19 +111,19 @@ fn LocalPoint(
         .then(|| fragment.ViewStyle())
         .and_then(|style| style.transform().map(|transform| (style, transform)));
     if let Some((style, transform)) = transform_style {
-        let reference_rect = paint_model::geometry_mapper::ResolveTransformReferenceRect(
+        let reference_rect = paint_artifact::geometry_mapper::ResolveTransformReferenceRect(
             style.transform_reference_box(),
             fragment.ViewSize(),
             fragment.Borders(),
             fragment.Padding(),
         );
-        let matrix = paint_model::geometry_mapper::ResolveTransformAroundReferenceBox(
+        let matrix = paint_artifact::geometry_mapper::ResolveTransformAroundReferenceBox(
             &transform,
             absolute,
             reference_rect,
             style.transform_origin().as_ref(),
         );
-        point = paint_model::geometry_mapper::MapPointWithTransform(point, &matrix, true)?;
+        point = paint_artifact::geometry_mapper::MapPointWithTransform(point, &matrix, true)?;
     }
     if fragment.ViewEstablishesPaintState() {
         if let Some(transform) = fragment
@@ -131,7 +131,7 @@ fn LocalPoint(
             .SvgShape()
             .and_then(|shape| shape.local_transform.as_ref())
         {
-            point = paint_model::geometry_mapper::MapPointWithTransform(point, transform, true)?;
+            point = paint_artifact::geometry_mapper::MapPointWithTransform(point, transform, true)?;
         }
     }
     Some((point, absolute))

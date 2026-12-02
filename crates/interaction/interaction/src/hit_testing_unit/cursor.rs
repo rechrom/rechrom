@@ -515,7 +515,7 @@ pub struct PreparedResidentCursorQuery<'a> {
     pub layout: LayoutOutput<'a>,
     pub fragments: PaintFragmentCursor<'a>,
     pub paint: paint::queries::PaintQuery<'a>,
-    pub paths: &'a dyn paint_model::path_hit_test::PaintPathHitTestFactory,
+    pub paths: &'a dyn paint_shape::path_hit_test::PaintPathHitTestFactory,
     pub lifecycle_clean: bool,
     pub child_frames: &'a dyn PreparedLocalChildFrameQueries,
     pub native_paths: std::sync::Arc<dyn foundation::native_path::NativePathFactory>,

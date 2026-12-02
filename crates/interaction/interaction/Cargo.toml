@@ -9,7 +9,9 @@ publish = false
 # paint::queries::PaintQuery, and the PaintArtifact's wheel hit-test regions.
 paint = { path = "../../paint" }
 # Property nodes, GeometryMapper, contoured rects and path hit-test values.
-paint_model = { path = "../../paint/paint_model" }
+paint_artifact = { path = "../../paint/paint_artifact" }
+# BasicShape / border-shape paths and the path hit-test factory (paint_shape).
+paint_shape = { path = "../../paint/paint_shape" }
 # The resident editing adapters call the translated InlineCursor,
 # OffsetMapping, and PhysicalBoxFragment editing queries through the Layout
 # facade, which compiles the same production assembly as Browser.

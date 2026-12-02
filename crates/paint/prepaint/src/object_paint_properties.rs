@@ -55,14 +55,14 @@
 use std::sync::Arc;
 
 use paint_input_types::layout_input::TransformMatrix;
-use paint_model::paint_property_tree::{
+use paint_artifact::paint_property_tree::{
     ClipPaintPropertyNode, ClipPaintPropertyNodeState, EffectAnimationState,
     EffectPaintPropertyNode, EffectPaintPropertyNodeState, PaintPropertyChangeType,
     PaintPropertyNodeLifecycle, PaintPropertyRole, ScrollPaintPropertyNode,
     ScrollPaintPropertyNodeState, TransformAnimationState, TransformPaintPropertyNode,
     TransformPaintPropertyNodeState,
 };
-use paint_model::property_cell::PropertyWriter;
+use paint_artifact::property_cell::PropertyWriter;
 
 /// The Create / in-place Update pair of one paint property node kind
 /// (transform_paint_property_node.h:150-185, clip_paint_property_node.h:

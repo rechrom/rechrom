@@ -26,7 +26,7 @@ compositor_animation = { path = "compositor_animation" }
 compositor_values = { path = "compositor_values" }
 viz_common = { path = "../viz/viz_common" }
 cc_raster = { path = "cc_raster" }
-paint_model = { path = "../paint/paint_model" }
+paint_artifact = { path = "../paint/paint_artifact" }
 paint_skia = { path = "../paint/paint_skia" }
 foundation = { path = "../foundation" }
 skia = { path = "../skia" }

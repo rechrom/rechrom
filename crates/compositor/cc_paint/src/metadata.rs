@@ -4,7 +4,7 @@
 use super::*;
 use crate::{geometry::Path as _, skia_backend::RecordSkiaBackend};
 use compositor_values::surface_id::ContentColorUsage;
-use paint_model::cc::paint::{
+use paint_artifact::cc::paint::{
     paint_flags::{Cap, Style},
     paint_op::{MetadataFlags, PaintOpMetadata, PaintOpMetadataFields},
     paint_op_buffer::PaintOpBufferMetadata,
@@ -155,15 +155,15 @@ pub fn flag_images<R: RecordSkiaBackend>(
     }
 }
 pub fn filter_has_images(
-    filter: &dyn paint_model::cc::paint::filter_operation::PaintFilter,
+    filter: &dyn paint_artifact::cc::paint::filter_operation::PaintFilter,
 ) -> bool {
-    use paint_model::cc::paint::filter_operation::PaintFilterReplay::*;
+    use paint_artifact::cc::paint::filter_operation::PaintFilterReplay::*;
     match filter.ReplayGraph() {
         Operations(ops) => ops
             .operations()
             .iter()
             .filter_map(|o| {
-                (o.r#type() == paint_model::cc::paint::filter_operation::FilterType::REFERENCE)
+                (o.r#type() == paint_artifact::cc::paint::filter_operation::FilterType::REFERENCE)
                     .then(|| o.image_filter().as_deref())
                     .flatten()
             })
@@ -255,7 +255,7 @@ impl<'a, R: RecordSkiaBackend> MetadataFields<'a, R> {
     pub fn new(op: CpuPaintOpRef<'a, R>) -> Self {
         let path = match op {
             CpuPaintOpRef::PaintRecord { op, .. } if !op.path.is_empty() => {
-                let authored = paint_model::paint_clip_path::PaintClipPath::from_authored(
+                let authored = paint_artifact::paint_clip_path::PaintClipPath::from_authored(
                     &op.path,
                     &[],
                     op.even_odd,
@@ -305,11 +305,11 @@ impl<R: RecordSkiaBackend> MetadataFlags<ContentColorUsage> for MetadataFlagView
         match self.0 {
             CpuPaintOpRef::PaintRecord { op, .. } => matches!(
                 op.r#type,
-                paint_model::paint_op::PaintOpType::kStrokePath
-                    | paint_model::paint_op::PaintOpType::kStrokeRect
-                    | paint_model::paint_op::PaintOpType::kStrokeEllipse
-                    | paint_model::paint_op::PaintOpType::kStrokeLine
-                    | paint_model::paint_op::PaintOpType::kStrokeWavyLine
+                paint_artifact::paint_op::PaintOpType::kStrokePath
+                    | paint_artifact::paint_op::PaintOpType::kStrokeRect
+                    | paint_artifact::paint_op::PaintOpType::kStrokeEllipse
+                    | paint_artifact::paint_op::PaintOpType::kStrokeLine
+                    | paint_artifact::paint_op::PaintOpType::kStrokeWavyLine
             ),
             _ => flags(self.0).is_some_and(|f| f.getStyle() == Style::kStroke_Style),
         }
@@ -397,7 +397,7 @@ impl<R: RecordSkiaBackend> PaintOpMetadataFields<ContentColorUsage> for Metadata
     fn IsDiscardableImage(&self, usage: &mut ContentColorUsage) -> bool {
         match self.op {
             CpuPaintOpRef::PaintRecord { op, record }
-                if op.r#type == paint_model::paint_op::PaintOpType::kDrawImageRect =>
+                if op.r#type == paint_artifact::paint_op::PaintOpType::kDrawImageRect =>
             {
                 image_usage(record, op.resource_id, usage)
             }

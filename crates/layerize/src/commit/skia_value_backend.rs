@@ -16,15 +16,15 @@ pub trait MainSkiaBackend: RecordSkiaBackend<Path: MainLayerPath> {
 /// The Skia value backend main paint conversion is generic over: cc/paint's
 /// backend with the cc::FilterOperations filter value.
 pub trait PaintSkiaBackend:
-    MainSkiaBackend<Filters = paint_model::cc::paint::filter_operations::FilterOperations>
+    MainSkiaBackend<Filters = paint_artifact::cc::paint::filter_operations::FilterOperations>
 {
 }
 impl<R> PaintSkiaBackend for R where
-    R: MainSkiaBackend<Filters = paint_model::cc::paint::filter_operations::FilterOperations>
+    R: MainSkiaBackend<Filters = paint_artifact::cc::paint::filter_operations::FilterOperations>
 {
 }
 
 // The production backend's main facet (the value type is cc_paint's).
 impl MainSkiaBackend for cc_paint::skia_region::SkRegion {
-    type Filters = paint_model::cc::paint::filter_operations::FilterOperations;
+    type Filters = paint_artifact::cc::paint::filter_operations::FilterOperations;
 }

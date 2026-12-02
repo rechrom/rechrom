@@ -220,17 +220,17 @@ impl<R: RoundedRectTransformBackend> compositor_tree::transform::PropertyTreeTra
     }
 }
 impl<R: RoundedRectTransformBackend>
-    paint_model::geometry_mapper_source::matrix::GeometryMapperMatrix for Transform<R>
+    paint_artifact::geometry_mapper_source::matrix::GeometryMapperMatrix for Transform<R>
 {
     fn ToGeometryMapperMatrix(
         &self,
-    ) -> paint_model::geometry_mapper_source::matrix::SharedGeometryTransform {
-        paint_model::geometry_mapper_source::matrix::SharedGeometryTransform::FromSource(
+    ) -> paint_artifact::geometry_mapper_source::matrix::SharedGeometryTransform {
+        paint_artifact::geometry_mapper_source::matrix::SharedGeometryTransform::FromSource(
             self.source.clone(),
         )
     }
     fn FromGeometryMapperMatrix(
-        value: paint_model::geometry_mapper_source::matrix::SharedGeometryTransform,
+        value: paint_artifact::geometry_mapper_source::matrix::SharedGeometryTransform,
     ) -> Self {
         Self {
             source: value.into_source(),

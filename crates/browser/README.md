@@ -79,7 +79,7 @@ memory cache and font catalog that Layout reads).
 - Name clashes that are not this enum and stay: `cssom::CSSOMMutation`
   (cssom.rs:9), `layout::mutation::ScrollMutation` (layout_engine.rs:205),
   `interaction_scrolling::ScrollMutation` (scrollable_area.rs:57),
-  `paint_record::PaintArtifact::ApplyResourceMutation` (artifact.rs:721,
+  `paint_artifact::PaintRecording::ApplyResourceMutation` (artifact.rs,
   takes a `PaintMutation`).
 
 ### (B3) DOM and interaction state

@@ -21,4 +21,4 @@ compositor_animation = { path = "../compositor_animation" }
 # gfx::Transform arithmetic (foundation) and the PaintModel geometry-mapper
 # and FloatClipRect facets gfx::Transform implements.
 foundation = { path = "../../foundation" }
-paint_model = { path = "../../paint/paint_model" }
+paint_artifact = { path = "../../paint/paint_artifact" }

@@ -1,11 +1,11 @@
 //! Lossless lowering at the backend boundary. Curves stay native SkPath verbs;
 //! rounded rectangles use SkRRect normalization, just as Chromium PathBuilder.
-use paint_model::paint_clip_path::PaintPath;
+use paint_artifact::paint_clip_path::PaintPath;
 use skia::src::core::SkPath::SkPath;
 
 pub fn FromPaintPath(path: &PaintPath) -> SkPath {
     {
-        use paint_model::paint_clip_path::{PaintPathFillType, PaintPathGeometry, PaintPathVerb};
+        use paint_artifact::paint_clip_path::{PaintPathFillType, PaintPathGeometry, PaintPathVerb};
         use skia::{
             include::core::SkPathTypes::{SkPathDirection, SkPathFillType},
             src::core::{

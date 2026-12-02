@@ -29,7 +29,7 @@ use paint::queries::clip_path_clipper::{
     ClipContentKind, ClipPathContent, ClipPathGeometry, ClipPathLocation, ClipPathReference,
     ClipPathResource,
 };
-use paint_model::path_hit_test::{PaintPathHitTest, PaintPathHitTestFactory};
+use paint_shape::path_hit_test::{PaintPathHitTest, PaintPathHitTestFactory};
 
 struct BorrowedPaintPath<'a>(&'a dyn PaintPathHitTest);
 impl PathHitTest for BorrowedPaintPath<'_> {
@@ -55,7 +55,7 @@ impl ClipPathLocation for HitTestLocation {
     }
     fn IntersectsContouredRect(
         &self,
-        rect: &paint_model::contoured_rect::ContouredRect,
+        rect: &paint_artifact::contoured_rect::ContouredRect,
         factory: &dyn PaintPathHitTestFactory,
     ) -> bool {
         HitTestLocation::IntersectsContouredRect(
@@ -102,10 +102,10 @@ impl ClipPathGeometry<HitTestLocation> for ResidentClipGeometry<'_> {
     fn ContouredBorderReferenceBox(
         &self,
         geometry: GeometryBox,
-    ) -> paint_model::contoured_rect::ContouredRect {
+    ) -> paint_artifact::contoured_rect::ContouredRect {
         let owner = self.source.PaintIdentity();
         let outsets = owner.ReferenceBoxBorderBoxOutsets(geometry);
-        paint_model::contoured_rect::border::GeometryBoxReference(
+        paint_shape::contoured_border::GeometryBoxReference(
             self.source.Style(),
             owner.ClipPathBorderBox(),
             geometry,

@@ -1,7 +1,7 @@
 //! Borrowing view over the producer's actual Arc<PaintArtifact>. Indices are
 //! the canonical subset's own storage, never copies of chunks or node trees.
 //! Chunks and display items are read under the caller's document-sequence
-//! proof (paint_record::artifact_access).
+//! proof (paint_artifact::artifact_access).
 use super::{DisplayItem, PaintArtifact, PaintChunk};
 use ::paint::artifact::ArtifactAccess;
 use std::sync::Arc;
@@ -189,7 +189,7 @@ impl crate::adapter::paint_artifact_compositor::ArtifactChunkSubset for PaintChu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paint_model::display_item_id::{DisplayItemId, DisplayItemIdType};
+    use paint_artifact::display_item_id::{DisplayItemId, DisplayItemIdType};
 
     fn item() -> DisplayItem {
         DisplayItem {

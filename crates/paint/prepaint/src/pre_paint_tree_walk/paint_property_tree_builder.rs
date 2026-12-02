@@ -36,7 +36,7 @@ pub(super) struct PaintPropertyTreeBuilder<'a> {
     /// takes the shared proof for its expression and each slot `Update` the
     /// exclusive one (`PrePaintTreeWalk::Update*Property`).
     walk: &'a mut PrePaintTreeWalk,
-    previous_paint_result: paint_model::PaintResult,
+    previous_paint_result: paint_artifact::PaintResult,
     // The node's offset in its paint-tree parent from its source cursor;
     // fixtures without a cursor use their recorded offset.
     link_offset: Option<Offset>,
@@ -55,7 +55,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
     pub(super) fn new(walk: &'a mut PrePaintTreeWalk) -> Self {
         Self {
             walk,
-            previous_paint_result: paint_model::PaintResult::kMayBeClippedByCullRect,
+            previous_paint_result: paint_artifact::PaintResult::kMayBeClippedByCullRect,
             link_offset: None,
             source_cursor: None,
             own_key_start: 0,
@@ -139,7 +139,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
     fn WriteFragmentData(
         &mut self,
         local_paint_offset: Offset,
-        local_border_box_properties: &paint_model::paint_property_tree::PropertyTreeState,
+        local_border_box_properties: &paint_artifact::paint_property_tree::PropertyTreeState,
     ) {
         let Some(slot) = self.source_cursor.and_then(|cursor| cursor.PrePaintSlot()) else {
             self.own_slot_nodes.clear();
@@ -188,7 +188,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
 
     pub(super) fn with_previous_paint_result(
         mut self,
-        previous_paint_result: paint_model::PaintResult,
+        previous_paint_result: paint_artifact::PaintResult,
     ) -> Self {
         self.previous_paint_result = previous_paint_result;
         self
@@ -353,7 +353,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         };
         node.scroll_offset = scroll_offset;
         let (inherited_tainted_subtree, inherited_drawable_canvas_subtree) =
-            paint_model::property_cell::with_access(|a| {
+            paint_artifact::property_cell::with_access(|a| {
                 let effect = &parent_properties.nodes.effect;
                 (effect.IsInTaintedSubtree(a), effect.IsInDrawableCanvasSubtree(a))
             });
@@ -576,7 +576,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 } else {
                     None
                 };
-                let transform_node = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_model::paint_property_tree::TransformPaintPropertyNodeState {
+                let transform_node = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::TransformPaintPropertyNodeState {
                     compositor,
                     scroll_parent_scroll_translation,
                     parent: Some(parent_transform),
@@ -794,14 +794,14 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     }
                     node.properties.clip_id = self.walk.RegisterProperty(fragment, PaintPropertyRole::ClipPathClip);
                     node.properties.nodes.clip = self.UpdateClipProperty(
-                        ClipPaintPropertyNode::new(Default::default(), node.properties.clip_id, paint_model::paint_property_tree::ClipPaintPropertyNodeState {
+                        ClipPaintPropertyNode::new(Default::default(), node.properties.clip_id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                             layout_clip_rects: Default::default(),
                             parent: Some(node.properties.nodes.clip.clone()),
                             local_transform_space: node.properties.nodes.transform.clone(),
                             rect: Some(PropertySpaceRect(path_bounds, property_space_delta)),
                             radii: PaintCornerRadii::default(),
                             clip_path: Some(Arc::new(
-                                paint_model::paint_clip_path::PaintClipPath::from_authored(
+                                paint_artifact::paint_clip_path::PaintClipPath::from_authored(
                                     &node.local_clip_path,
                                     &node.local_clip_path_children,
                                     node.clip_path_even_odd,
@@ -832,7 +832,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             let backdrop_filter_clip = if node.applies_backdrop_filter {
                 let id = self.walk.RegisterProperty(fragment, PaintPropertyRole::BackdropFilterClip);
                 Some(self.UpdateClipProperty(
-                    ClipPaintPropertyNode::new(Default::default(), id, paint_model::paint_property_tree::ClipPaintPropertyNodeState {
+                    ClipPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                         layout_clip_rects: Default::default(),
                         parent: Some(node.properties.nodes.clip.clone()),
                         local_transform_space: node.properties.nodes.transform.clone(),
@@ -908,7 +908,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     });
             let filter_space_origin = Offset::default();
             let mut backdrop_filters = if node.applies_backdrop_filter {
-                paint_model::property_filter_operations::PropertyFilterOperations::from_authored(
+                paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
                     &backdrop_filter_inputs,
                     filter_reference_box,
                     filter_viewport,
@@ -943,7 +943,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             compositor.filter_output_bounds = filter_reference_box
                 .and_then(|reference| backdrop_filters.reference_output_bounds(reference));
             node.properties.nodes.effect = self.UpdateEffectProperty(
-                EffectPaintPropertyNode::new(Default::default(), node.properties.effect_id, paint_model::paint_property_tree::EffectPaintPropertyNodeState {
+                EffectPaintPropertyNode::new(Default::default(), node.properties.effect_id, paint_artifact::paint_property_tree::EffectPaintPropertyNodeState {
                     compositor,
 
                     self_or_ancestor_participates_in_view_transition: false,
@@ -961,11 +961,11 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     backdrop_filter_has_reference: backdrop_filter_has_reference
                         && !backdrop_filter_disallowed,
                     backdrop_filter_bounds: backdrop_filter_clip.as_ref().map(|clip| {
-                        let (rect, radii) = paint_model::property_cell::with_access(|a| {
+                        let (rect, radii) = paint_artifact::property_cell::with_access(|a| {
                             let state = clip.state(a);
                             (state.rect, state.radii)
                         });
-                        paint_model::paint_clip_path::rounded_bounds(
+                        paint_artifact::paint_clip_path::rounded_bounds(
                             rect.expect("source finite backdrop bounds"),
                             radii,
                         )
@@ -992,13 +992,13 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             node.is_stacking_context = true;
             let mask_id = self.walk.RegisterProperty(fragment, PaintPropertyRole::Mask);
             let mask_effect = self.UpdateEffectProperty(
-                EffectPaintPropertyNode::new(Default::default(), mask_id, paint_model::paint_property_tree::EffectPaintPropertyNodeState {
+                EffectPaintPropertyNode::new(Default::default(), mask_id, paint_artifact::paint_property_tree::EffectPaintPropertyNodeState {
                     compositor: EffectCompositorState(
                         fragment,
                         PaintPropertyRole::Mask,
                         false,
                         false,
-                        paint_model::property_cell::with_access(|a| {
+                        paint_artifact::property_cell::with_access(|a| {
                             node.properties.nodes.effect.IsInTaintedSubtree(a)
                         }),
                         is_in_drawable_canvas_subtree,
@@ -1026,7 +1026,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 .with_filter_presence()
                 .with_inherited_view_transition(),
             );
-            node.mask_properties = Some(paint_model::paint_property_tree::PropertyTreeState {
+            node.mask_properties = Some(paint_artifact::paint_property_tree::PropertyTreeState {
                 transform: node.properties.nodes.transform.clone(),
                 clip: mask_output_clip.clone(),
                 effect: mask_effect,
@@ -1035,7 +1035,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             let clip_id = self.walk.RegisterProperty(fragment, PaintPropertyRole::MaskClip);
             node.properties.clip_id = clip_id;
             node.properties.nodes.clip = self.UpdateClipProperty(
-                ClipPaintPropertyNode::new(Default::default(), clip_id, paint_model::paint_property_tree::ClipPaintPropertyNodeState {
+                ClipPaintPropertyNode::new(Default::default(), clip_id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                     layout_clip_rects: Default::default(),
                     parent: Some(mask_output_clip),
                     local_transform_space: node.properties.nodes.transform.clone(),
@@ -1074,7 +1074,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 }
                 node.properties.clip_id = self.walk.RegisterProperty(fragment, PaintPropertyRole::CssClip);
                 node.properties.nodes.clip = self.UpdateClipProperty(
-                    ClipPaintPropertyNode::new(Default::default(), node.properties.clip_id, paint_model::paint_property_tree::ClipPaintPropertyNodeState {
+                    ClipPaintPropertyNode::new(Default::default(), node.properties.clip_id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                         layout_clip_rects: Default::default(),
                         parent: Some(node.properties.nodes.clip.clone()),
                         local_transform_space: node.properties.nodes.transform.clone(),
@@ -1159,7 +1159,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     });
             let filter_space_origin = Offset::default();
             let mut filters =
-                paint_model::property_filter_operations::PropertyFilterOperations::from_authored(
+                paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
                     &node.recording_filters,
                     Some(filter_reference_box),
                     filter_viewport,
@@ -1185,7 +1185,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 PaintPropertyRole::Filter,
                 !filter_reasons.IsEmpty(),
                 false,
-                paint_model::property_cell::with_access(|a| {
+                paint_artifact::property_cell::with_access(|a| {
                     node.properties.nodes.effect.IsInTaintedSubtree(a)
                 }) || filter_taints_subtree,
                 is_in_drawable_canvas_subtree,
@@ -1194,7 +1194,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             // UpdateFilter follows UpdateEffect and has its own persistent
             // ObjectPaintProperties slot (paint_property_tree_builder.cc:2630).
             node.properties.nodes.effect = self.UpdateEffectProperty(
-                EffectPaintPropertyNode::new(Default::default(), node.properties.effect_id, paint_model::paint_property_tree::EffectPaintPropertyNodeState {
+                EffectPaintPropertyNode::new(Default::default(), node.properties.effect_id, paint_artifact::paint_property_tree::EffectPaintPropertyNodeState {
                     compositor,
                     backdrop_filter_bounds: None,
                     self_or_ancestor_participates_in_view_transition: false,
@@ -1229,7 +1229,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             }) {
                 node.properties.clip_id = self.walk.RegisterProperty(fragment, PaintPropertyRole::PixelMovingFilterClipExpander);
                 node.properties.nodes.clip = self.UpdateClipProperty(
-                    ClipPaintPropertyNode::new(Default::default(), node.properties.clip_id, paint_model::paint_property_tree::ClipPaintPropertyNodeState {
+                    ClipPaintPropertyNode::new(Default::default(), node.properties.clip_id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                         layout_clip_rects: Default::default(),
                         parent: Some(node.properties.nodes.clip.clone()),
                         local_transform_space: node.properties.nodes.transform.clone(),
@@ -1281,7 +1281,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             }
             let id = self.walk.RegisterProperty(fragment, PaintPropertyRole::BackgroundClip);
             let clip = self.UpdateClipProperty(
-                ClipPaintPropertyNode::new(Default::default(), id, paint_model::paint_property_tree::ClipPaintPropertyNodeState {
+                ClipPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                     layout_clip_rects: Default::default(),
                     parent: Some(node.properties.nodes.clip.clone()),
                     local_transform_space: node.properties.nodes.transform.clone(),
@@ -1297,7 +1297,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 .with_layout_clips(),
             );
             node.fixed_background_properties =
-                Some(paint_model::paint_property_tree::PropertyTreeState {
+                Some(paint_artifact::paint_property_tree::PropertyTreeState {
                     transform: self.walk.viewport_properties.nodes.transform.clone(),
                     clip,
                     effect: node.properties.nodes.effect.clone(),
@@ -1373,7 +1373,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             if controls_outside_border {
                 let id = self.walk.RegisterProperty(fragment, PaintPropertyRole::OverflowControlsClip);
                 let clip = self.UpdateClipProperty(
-                    ClipPaintPropertyNode::new(Default::default(), id, paint_model::paint_property_tree::ClipPaintPropertyNodeState {
+                    ClipPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                         layout_clip_rects: Default::default(),
                         parent: Some(node.properties.nodes.clip.clone()),
                         local_transform_space: node.properties.nodes.transform.clone(),
@@ -1386,7 +1386,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     .with_layout_clips(),
                 );
                 node.overflow_controls_properties =
-                    Some(paint_model::paint_property_tree::PropertyTreeState {
+                    Some(paint_artifact::paint_property_tree::PropertyTreeState {
                         transform: node.properties.nodes.transform.clone(),
                         clip,
                         effect: node.properties.nodes.effect.clone(),
@@ -1512,7 +1512,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 node.local_inner_border_radius_radii = resolved_clip_radii;
                 let id = self.walk.RegisterProperty(fragment, PaintPropertyRole::InnerBorderRadiusClip);
                 node.properties.nodes.clip = self.UpdateClipProperty(
-                    ClipPaintPropertyNode::new(Default::default(), id, paint_model::paint_property_tree::ClipPaintPropertyNodeState {
+                    ClipPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                         layout_clip_rects: Default::default(),
                         parent: Some(node.properties.nodes.clip.clone()),
                         local_transform_space: node.properties.nodes.transform.clone(),
@@ -1559,7 +1559,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 }
             }
             node.properties.nodes.clip = self.UpdateClipProperty(
-                ClipPaintPropertyNode::new(Default::default(), node.properties.clip_id, paint_model::paint_property_tree::ClipPaintPropertyNodeState {
+                ClipPaintPropertyNode::new(Default::default(), node.properties.clip_id, paint_artifact::paint_property_tree::ClipPaintPropertyNodeState {
                     layout_clip_rects: Default::default(),
                     parent: Some(node.properties.nodes.clip.clone()),
                     local_transform_space: node.properties.nodes.transform.clone(),
@@ -1605,13 +1605,13 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 scroll_node = Some(self.UpdateScrollProperty(ScrollPaintPropertyNode::new(
                     Default::default(),
                     node.properties.scroll_id,
-                    paint_model::paint_property_tree::ScrollPaintPropertyNodeState {
+                    paint_artifact::paint_property_tree::ScrollPaintPropertyNodeState {
                     // Source: core/paint/paint_property_tree_builder.cc:3570-3648,
                     // 4611-4628. A non-none source scroll-snap payload remains
                     // unsupported; PaintInput rejects it rather than inventing one.
                     compositor: {
                         let mut state =
-                            paint_model::paint_property_tree::ScrollCompositorState::default();
+                            paint_artifact::paint_property_tree::ScrollCompositorState::default();
                         let direct_reasons =
                             CompositingReasonFinder::DirectReasonsForPaintProperties(fragment);
                         state.composited_scrolling_preference =
@@ -1619,15 +1619,15 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                                 fragment,
                                 direct_reasons,
                             ) {
-                                paint_model::paint_property_tree::PaintCompositedScrollingPreference::Preferred
+                                paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::Preferred
                             } else if scroll_container
                                 .as_ref()
                                 .and_then(|scroll| scroll.prefers_non_composited_scrolling)
                                 == Some(true)
                             {
-                                paint_model::paint_property_tree::PaintCompositedScrollingPreference::NotPreferred
+                                paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::NotPreferred
                             } else {
-                                paint_model::paint_property_tree::PaintCompositedScrollingPreference::Default
+                                paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::Default
                             };
                         state.prevent_scroll_axis_locking =
                             fragment.paint.PreventScrollAxisLocking();
@@ -1653,7 +1653,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                                         ScrollSnapAxisPaintData as Axis,
                                         ScrollSnapStrictnessPaintData as Strictness,
                                     };
-                                    use paint_model::paint_property_tree::{
+                                    use paint_artifact::paint_property_tree::{
                                         PaintScrollSnapAxis as PaintAxis,
                                         PaintScrollSnapStrictness as PaintStrictness,
                                         PaintScrollSnapType,
@@ -1772,10 +1772,10 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     scrollbar_reasons = CompositingReasonFinder::ActiveOpacityAnimation();
                 }
                 let effect = self.UpdateEffectProperty(
-                    EffectPaintPropertyNode::new(Default::default(), id, paint_model::paint_property_tree::EffectPaintPropertyNodeState {
-                        compositor: paint_model::paint_property_tree::EffectCompositorState {
+                    EffectPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::EffectPaintPropertyNodeState {
+                        compositor: paint_artifact::paint_property_tree::EffectCompositorState {
                             compositor_element_id: axis.compositor_element_id,
-                            is_in_tainted_subtree: paint_model::property_cell::with_access(
+                            is_in_tainted_subtree: paint_artifact::property_cell::with_access(
                                 |a| node.properties.nodes.effect.IsInTaintedSubtree(a),
                             ),
                             is_in_drawable_canvas_subtree,
@@ -1804,7 +1804,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                     .with_filter_presence()
                     .with_inherited_view_transition(),
                 );
-                let state = paint_model::paint_property_tree::PropertyTreeState {
+                let state = paint_artifact::paint_property_tree::PropertyTreeState {
                     transform: border_box_properties.nodes.transform.clone(),
                     clip: node.overflow_controls_properties.as_ref().map_or_else(
                         || border_box_properties.nodes.clip.clone(),
@@ -1863,7 +1863,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         let mut child_transforms: Vec<TransformMatrix> = node.transforms.to_vec();
         let preserves_3d = style.is_some_and(|style| style.preserves_3d());
         let mut child_rendering_context_id = if preserves_3d {
-            paint_model::property_cell::with_access(|a| {
+            paint_artifact::property_cell::with_access(|a| {
                 node.properties.nodes.transform.RenderingContextId(a)
             })
         } else {
@@ -1899,7 +1899,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
                 &MultiplyTransforms(&perspective, &TranslationTransform(-pivot.x, -pivot.y)),
             );
             let id = self.walk.RegisterProperty(fragment, PaintPropertyRole::Perspective);
-            child_properties.nodes.transform = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_model::paint_property_tree::TransformPaintPropertyNodeState {
+            child_properties.nodes.transform = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::TransformPaintPropertyNodeState {
                 compositor: TransformCompositorState(fragment, PaintPropertyRole::Perspective),
                 scroll_parent_scroll_translation: None,
                 parent: Some(child_properties.nodes.transform.clone()),
@@ -1923,7 +1923,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
         // replaced element rather than wrapping its scroll node.
         if let Some(matrix) = svg_view_box {
             let id = self.walk.RegisterProperty(fragment, PaintPropertyRole::ReplacedContentTransform);
-            child_properties.nodes.transform = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_model::paint_property_tree::TransformPaintPropertyNodeState {
+            child_properties.nodes.transform = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::TransformPaintPropertyNodeState {
                 compositor: TransformCompositorState(
                     fragment,
                     PaintPropertyRole::ReplacedContentTransform,
@@ -1951,7 +1951,7 @@ impl<'a> PaintPropertyTreeBuilder<'a> {
             || scroll_origin.y != 0.0;
         if has_scroll_translation {
             let id = self.walk.RegisterProperty(fragment, PaintPropertyRole::ScrollTranslation);
-            child_properties.nodes.transform = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_model::paint_property_tree::TransformPaintPropertyNodeState {
+            child_properties.nodes.transform = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::TransformPaintPropertyNodeState {
                 compositor: TransformCompositorState(
                     fragment,
                     PaintPropertyRole::ScrollTranslation,

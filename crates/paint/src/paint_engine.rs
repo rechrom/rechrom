@@ -9,7 +9,7 @@ pub mod drag_image;
 
 // Immutable resource catalog retained by compositor PaintRecord leases.
 pub use paint_input_types::PaintResources;
-pub use layout::paint::RasterEffectOutset;
+pub use paint_artifact::RasterEffectOutset;
 
 pub use paint_input_types::paint_input::{
     PaintCornerRadii, PaintFilterOperation, PaintMaskComposite, PaintMaskMode, PaintShader,
@@ -17,20 +17,21 @@ pub use paint_input_types::paint_input::{
     SvgStrokeLineJoin,
 };
 
-pub use paint_model::PaintPhase;
+pub use paint_artifact::PaintPhase;
 
-pub use paint_record::paint_context::PaintContext;
-pub use paint_record::PaintOpType as DisplayItemType;
+pub use paint_painter_base::PaintContext;
+pub use paint_artifact::PaintOpType as DisplayItemType;
 
-pub use paint_model::PaintRect;
+pub use paint_artifact::PaintRect;
 
-pub use paint_record::{
-    CaretGeometry, CaretPosition, DecorationPaintPass, DisplayItem, DisplayItemList,
-    DisplayMaskLayer, EditingPaintState, ForeignLayer, ForeignLayerDisplayItemData,
+pub use paint_painter_base::{CaretPosition, EditingPaintState};
+pub use paint_artifact::{
+    CaretGeometry, DecorationPaintPass, DisplayItem, DisplayItemList,
+    DisplayMaskLayer, ForeignLayer, ForeignLayerDisplayItemData,
     ForeignLayerSize, NewForeignLayerDisplayItem, RecordForeignLayer, RecordedDisplayItem,
     RecordedDisplayItemKind, ScrollbarDisplayItemData,
 };
-use paint_record::{PaintControllerPersistentData, PaintRecording};
+use paint_artifact::{PaintControllerPersistentData, PaintRecording};
 
 // Public producer analysis also serves canonical PaintRecords downstream.
 pub use image_resource::{
@@ -40,10 +41,10 @@ pub use image_resource::{
     PaintImageMetadataUnavailable as ImageMetadataUnavailable,
 };
 pub use paint_input_types::layout_input::PaintImage as LayoutPaintImage;
-pub use paint_record::drawing_display_item::CalculateRectKnownToBeOpaqueForRecord;
+pub use paint_artifact::drawing_display_item::CalculateRectKnownToBeOpaqueForRecord;
 
 pub use crate::display_item_id::DisplayItemId as PaintChunkId;
-pub use paint_chunk::{
+pub use paint_artifact::{
     PaintChunk, PaintChunkBackgroundColorInfo, PaintChunkCompositorData, PaintChunks,
     PaintFrameToken, PaintHitTestData, PaintHitTestOpaqueness, PaintLayerSelectionData,
     PaintRegionCaptureData, PaintSelectionBound, PaintSelectionBoundType, PaintTrackedElementRect,
@@ -51,13 +52,15 @@ pub use paint_chunk::{
     PaintTrackedElementSubRectType,
 };
 
-pub use paint_commit::{artifact_access, artifact_writer, ArtifactAccess, ArtifactAccessScope};
-pub use paint_commit::{
+pub use paint_artifact::{artifact_access, artifact_writer, ArtifactAccess, ArtifactAccessScope};
+pub use crate::paint_commit::{
     DocumentPaintArtifactRecord, DocumentRecordArtifact, NewDocumentPaintArtifactRecord,
     PaintRecordForArtifact, PaintRecordForItem, ImageDependencyIndex, ImagePaintDependency, PaintArtifact,
     PaintCompositorViewport, PaintCompositorViewportMode, PaintOutput,
 };
-use paint_commit::ResourceMutation;
+use paint_artifact::ResourceMutation;
+#[cfg(test)]
+use crate::paint_commit::DocumentImageContainerRecords as _;
 
 #[cfg(test)]
 #[test]
@@ -145,7 +148,7 @@ fn artifact_property_updates_share_ops_and_real_op_edits_isolate_old_frames() {
         "only the changed chunk directory detaches"
     );
     let artifacts = artifact_access();
-    paint_model::property_cell::with_access(|a| {
+    paint_artifact::property_cell::with_access(|a| {
         assert_eq!(old.chunks.get(&artifacts)[0].properties.transform.Matrix(a).values[13], 0.0);
         assert_eq!(
             scrolling.chunks.get(&artifacts)[0].properties.transform.Matrix(a).values[13],
@@ -422,8 +425,8 @@ struct PreparedPrePaint {
 /// not a copied compositor tree or a replacement PaintArtifact.
 #[derive(Clone, Debug, Default)]
 pub struct CompositedAnimationPropertyUpdate {
-    pub transforms: Vec<Arc<paint_model::paint_property_tree::TransformPaintPropertyNode>>,
-    pub effects: Vec<Arc<paint_model::paint_property_tree::EffectPaintPropertyNode>>,
+    pub transforms: Vec<Arc<paint_artifact::paint_property_tree::TransformPaintPropertyNode>>,
+    pub effects: Vec<Arc<paint_artifact::paint_property_tree::EffectPaintPropertyNode>>,
     pub bindings: Vec<prepaint::CompositedAnimationPropertyBinding>,
 }
 
@@ -438,8 +441,8 @@ pub struct CompositedAnimationPropertyUpdate {
 fn OwnAnimatedPropertyStarts(
     data: &prepaint::fragment_data::PrePaintFragmentData,
 ) -> (
-    Option<Arc<paint_model::paint_property_tree::TransformPaintPropertyNode>>,
-    Option<Arc<paint_model::paint_property_tree::EffectPaintPropertyNode>>,
+    Option<Arc<paint_artifact::paint_property_tree::TransformPaintPropertyNode>>,
+    Option<Arc<paint_artifact::paint_property_tree::EffectPaintPropertyNode>>,
 ) {
     let (Some(properties), Some(state)) =
         (data.PaintProperties(), data.LocalBorderBoxPropertiesRef())
@@ -452,7 +455,7 @@ fn OwnAnimatedPropertyStarts(
     let effect = properties
         .Effect()
         .is_some_and(|effect| {
-            paint_model::property_cell::with_access(|a| effect.state(a).opacity != 1.0)
+            paint_artifact::property_cell::with_access(|a| effect.state(a).opacity != 1.0)
         })
         .then(|| state.effect.clone());
     (transform, effect)
@@ -463,7 +466,7 @@ fn CollectCompositedAnimationPropertyUpdate(
     root: layout::paint::PaintFragmentCursor<'_>,
     targeted_nodes: &[u64],
 ) -> Option<CompositedAnimationPropertyUpdate> {
-    use paint_model::paint_property_tree::{
+    use paint_artifact::paint_property_tree::{
         EffectPaintPropertyNode, PaintPropertyChangeType, TransformPaintPropertyNode,
     };
     use std::collections::HashSet;
@@ -493,7 +496,7 @@ fn CollectCompositedAnimationPropertyUpdate(
                 return;
             }
             let (active, element_id, has_direct_reasons, parent) =
-                paint_model::property_cell::with_access(|a| {
+                paint_artifact::property_cell::with_access(|a| {
                     let state = node.state(a);
                     (
                         state.HasActiveTransformAnimation(),
@@ -514,7 +517,7 @@ fn CollectCompositedAnimationPropertyUpdate(
                             element_id,
                         });
                 }
-                match paint_model::property_cell::with_access(|a| node.lifecycle.node_changed(a)) {
+                match paint_artifact::property_cell::with_access(|a| node.lifecycle.node_changed(a)) {
                     PaintPropertyChangeType::Unchanged => {}
                     PaintPropertyChangeType::ChangedOnlyCompositedValues => {
                         self.transforms.push(node.clone());
@@ -543,7 +546,7 @@ fn CollectCompositedAnimationPropertyUpdate(
                 return;
             }
             let (active, element_id, has_direct_reasons, parent) =
-                paint_model::property_cell::with_access(|a| {
+                paint_artifact::property_cell::with_access(|a| {
                     let state = node.state(a);
                     (
                         state.HasActiveOpacityAnimation(),
@@ -564,7 +567,7 @@ fn CollectCompositedAnimationPropertyUpdate(
                             element_id,
                         });
                 }
-                match paint_model::property_cell::with_access(|a| node.lifecycle.node_changed(a)) {
+                match paint_artifact::property_cell::with_access(|a| node.lifecycle.node_changed(a)) {
                     PaintPropertyChangeType::Unchanged
                     | PaintPropertyChangeType::ChangedOnlyCompositedValues => {}
                     PaintPropertyChangeType::ChangedOnlySimpleValues if has_direct_reasons => {
@@ -645,14 +648,15 @@ fn RecordPaint(
     source_lease: layout::paint::PaintFragmentLease,
     editing: EditingPaintState,
     previous: Option<Arc<PaintArtifact>>,
-    previous_subsequences: paint_record::SubsequencesData,
+    previous_subsequences: paint_artifact::SubsequencesData,
     foreign_layers: &foundation::TrustedIdentityHashMap<u64, Arc<dyn ForeignLayer>>,
     lifecycle: Option<&dyn PaintLifecycleObserver>,
     prepared: Option<PreparedPrePaint>,
     reuse_admissible: bool,
+    painters: &paint_painter_base::PainterRegistry,
 ) -> (
     Option<PaintRecording>,
-    paint_record::SubsequencesData,
+    paint_artifact::SubsequencesData,
     crate::performance::PaintPerformanceSnapshot,
 ) {
     let mut trace = browser_tracing::span("paint", "Paint.RecordPaint");
@@ -791,14 +795,15 @@ fn RecordPaint(
         previous_subsequences,
     );
     paint_context.BindForeignLayers(foreign_layers);
+    paint_context.BindPainterRegistry(painters);
     paint_context.drag_caret_local_rect = drag_caret_geometry;
     // RecordPaint's root cursor is the documentElement Layout result. Preserve
     // its exact computed opacity as the document-global Paint Timing fact used
     // by every nested PaintLayerPainter scope.
     paint_context.SetDocumentElementIsInvisible(fragments.paint.style.opacity() == 0.0);
-    paint_context.BindPaintTimingRoot(paint_record::paint_object::PaintObject::FromCursor(
+    paint_context.BindPaintTimingRoot(paint_painter_base::paint_object::PaintObject::FromCursor(
         fragments.Cursor(),
-        paint_record::paint_object::PaintWalkContext::default(),
+        paint_painter_base::paint_object::PaintWalkContext::default(),
     ));
     if let Some((rect, shape)) = caret_geometry {
         paint_context.caret_local_rect = Some(rect);
@@ -905,11 +910,11 @@ fn RecordPaint(
     let (record, chunk) = {
         let access = artifact_access();
         (
-            paint_record::PaintRecordMetrics {
+            paint_artifact::PaintRecordMetrics {
                 paint_ops: output.items.len(),
                 display_items: output.display_items.get(&access).len(),
             },
-            paint_chunk::MeasureChunks(
+            paint_artifact::MeasureChunks(
                 output
                     .chunks
                     .get(&access)
@@ -937,7 +942,7 @@ fn RecordPaint(
     );
     {
         let _trace = browser_tracing::span("paint_commit", "PaintCommit.BuildMetadata");
-        paint_commit::FinalizeArtifact(&mut output);
+        crate::paint_commit::FinalizeArtifact(&mut output);
     }
     pre_paint.CommitWalk();
     trace.set("items", output.items.len() as f64);
@@ -1011,7 +1016,20 @@ pub struct PaintEngine {
     /// direct scroll-translation update (paint_property_tree_builder.cc:
     /// 3769-3828). Consumed by that Update.
     scroll_offset_changed: bool,
+    /// The painter entry points (`CreatePainterRegistry`), filled once when
+    /// the engine is built and bound into every recording's PaintContext.
+    painters: RegisteredPainters,
 }
+
+/// The PaintEngine's painter table, registered once at construction.
+struct RegisteredPainters(paint_painter_base::PainterRegistry);
+
+impl Default for RegisteredPainters {
+    fn default() -> Self {
+        Self(crate::CreatePainterRegistry())
+    }
+}
+
 impl PaintEngine {
     pub fn new() -> Self {
         Self::default()
@@ -1051,6 +1069,7 @@ impl PaintEngine {
             lifecycle,
             prepared,
             reuse_admissible,
+            &self.painters.0,
         );
         // This recording consumed every PrePaint walk so far; the retained
         // scroll path may again trust the live dirty bits against it.
@@ -1065,7 +1084,7 @@ impl PaintEngine {
             self.retained_scroll_state_initialized = false;
         }
         self.performance = performance;
-        let property_epoch = paint_model::property_cell::PropertyChangeEpoch();
+        let property_epoch = paint_artifact::property_cell::PropertyChangeEpoch();
         let property_values_changed =
             std::mem::replace(&mut self.published_property_epoch, property_epoch) != property_epoch;
         let artifact = match result {
@@ -1075,7 +1094,7 @@ impl PaintEngine {
             Some(mut recording) => {
                 recording.canvas_document = document;
                 self.repainted_since_commit = true;
-                paint_commit::CommitArtifact(recording)
+                crate::paint_commit::CommitArtifact(recording)
             }
             // LocalFrameView::PaintTree without a repaint keeps the current
             // artifact object (local_frame_view.cc:3185-3227), and nothing
@@ -1554,6 +1573,7 @@ impl PaintEngine {
             &mut self.pre_paint,
             &mut self.retained_scroll_state,
             &mut self.retained_scroll_state_initialized,
+            &self.painters.0,
         );
         trace.set("records_reused", result.is_ok() as u8 as f64);
         if result.is_ok() {
@@ -1616,7 +1636,7 @@ impl PaintEngine {
             std::collections::HashSet::new()
         };
         let recording_revision = current.recording_revision;
-        self.performance.commit = paint_commit::PaintCommitMetrics {
+        self.performance.commit = crate::paint_commit::PaintCommitMetrics {
             clients: clients.len(),
             recording_revision,
         };
@@ -1789,7 +1809,7 @@ impl PaintEngine {
     fn ApplyResourceMutation(
         &mut self,
         mutation: ResourceMutation,
-    ) -> Option<paint_commit::ResourceMutationResult> {
+    ) -> Option<crate::paint_commit::ResourceMutationResult> {
         let artifact = self.persistent_data.GetPaintArtifactMut()?;
         let artifact = Arc::make_mut(artifact);
         artifact.ApplyResourceMutation(mutation)

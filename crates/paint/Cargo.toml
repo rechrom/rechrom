@@ -6,14 +6,16 @@ edition = "2021"
 [dependencies]
 canvas = { path = "../canvas" }
 browser_tracing = { path = "../tracing" }
+# cc::PaintRecord: the record a published recording or one of its
+# DrawingDisplayItems hands cc (paint_commit.rs).
+cc_paint = { path = "../compositor/cc_paint" }
 foundation = { path = "../foundation" }
 layout = { path = "../layout/layout" }
 paint_input_types = { path = "../layout/paint_input_types" }
 image_resource = { path = "../image_resource" }
-paint_model = { path = "paint_model" }
+paint_artifact = { path = "paint_artifact" }
+paint_painter_base = { path = "paint_painter_base" }
+paint_painters = { path = "paint_painters" }
+paint_shape = { path = "paint_shape" }
 paint_walk = { path = "paint_walk" }
-paint_reuse = { path = "paint_reuse" }
-paint_record = { path = "paint_record" }
-paint_chunk = { path = "paint_chunk" }
 prepaint = { path = "prepaint" }
-paint_commit = { path = "paint_commit" }

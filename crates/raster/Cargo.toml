@@ -17,7 +17,7 @@ foundation = { path = "../foundation" }
 font_engine = { path = "../font_engine" }
 image_resource = { path = "../image_resource" }
 paint_input_types = { path = "../layout/paint_input_types" }
-paint_model = { path = "../paint/paint_model" }
+paint_artifact = { path = "../paint/paint_artifact" }
 skia = { path = "../skia" }
 
 [features]

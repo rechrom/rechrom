@@ -1398,7 +1398,7 @@ fn color(value: command::Color) -> SkColor4f {
 }
 
 fn forced_dark_background_color(value: command::Color) -> command::Color {
-    let filtered = paint_model::dark_mode_filter::InvertColorIfEnabled(
+    let filtered = paint_artifact::dark_mode_filter::InvertColorIfEnabled(
         true,
         paint_input_types::layout_input_types::Color::default(),
         paint_input_types::layout_input_types::Color {
@@ -1407,7 +1407,7 @@ fn forced_dark_background_color(value: command::Color) -> command::Color {
             blue: value.blue,
             alpha: value.alpha,
         },
-        paint_model::dark_mode_filter::ElementRole::kBackground,
+        paint_artifact::dark_mode_filter::ElementRole::kBackground,
     );
     command::Color {
         red: filtered.red,
@@ -1447,8 +1447,8 @@ fn css_blend(mode: PaintBlendMode) -> SkBlendMode {
     }
 }
 
-fn sk_blend_mode(mode: paint_model::cc::paint::blend_mode::BlendMode) -> SkBlendMode {
-    use paint_model::cc::paint::blend_mode::BlendMode as Paint;
+fn sk_blend_mode(mode: paint_artifact::cc::paint::blend_mode::BlendMode) -> SkBlendMode {
+    use paint_artifact::cc::paint::blend_mode::BlendMode as Paint;
     match mode {
         Paint::kClear => SkBlendMode::kClear,
         Paint::kSrc => SkBlendMode::kSrc,
@@ -1607,8 +1607,8 @@ fn converted_rrect(value: &compositor_tree::geometry::RRectF) -> SkRRect {
     result
 }
 
-fn translated_tile_mode(value: paint_model::cc::paint::tile_mode::TileMode) -> SkTileMode {
-    use paint_model::cc::paint::tile_mode::TileMode as Paint;
+fn translated_tile_mode(value: paint_artifact::cc::paint::tile_mode::TileMode) -> SkTileMode {
+    use paint_artifact::cc::paint::tile_mode::TileMode as Paint;
     match value {
         Paint::kClamp => SkTileMode::kClamp,
         Paint::kRepeat => SkTileMode::kRepeat,
@@ -1843,20 +1843,20 @@ fn converted_paint_core(flags: &CpuPaintFlags<SkRegion>, alpha: f32) -> SkPaint 
     paint.setDither(flags.isDither());
     paint.setBlendMode(sk_blend_mode(flags.getBlendMode()));
     paint.setStyle(match flags.getStyle() {
-        paint_model::cc::paint::paint_flags::Style::kFill_Style => Style::kFill_Style,
-        paint_model::cc::paint::paint_flags::Style::kStroke_Style => Style::kStroke_Style,
+        paint_artifact::cc::paint::paint_flags::Style::kFill_Style => Style::kFill_Style,
+        paint_artifact::cc::paint::paint_flags::Style::kStroke_Style => Style::kStroke_Style,
     });
     paint.setStrokeWidth(flags.getStrokeWidth());
     paint.setStrokeMiter(flags.getStrokeMiter());
     paint.setStrokeCap(match flags.getStrokeCap() {
-        paint_model::cc::paint::paint_flags::Cap::kButt_Cap => Cap::kButt_Cap,
-        paint_model::cc::paint::paint_flags::Cap::kRound_Cap => Cap::kRound_Cap,
-        paint_model::cc::paint::paint_flags::Cap::kSquare_Cap => Cap::kSquare_Cap,
+        paint_artifact::cc::paint::paint_flags::Cap::kButt_Cap => Cap::kButt_Cap,
+        paint_artifact::cc::paint::paint_flags::Cap::kRound_Cap => Cap::kRound_Cap,
+        paint_artifact::cc::paint::paint_flags::Cap::kSquare_Cap => Cap::kSquare_Cap,
     });
     paint.setStrokeJoin(match flags.getStrokeJoin() {
-        paint_model::cc::paint::paint_flags::Join::kMiter_Join => Join::kMiter_Join,
-        paint_model::cc::paint::paint_flags::Join::kRound_Join => Join::kRound_Join,
-        paint_model::cc::paint::paint_flags::Join::kBevel_Join => Join::kBevel_Join,
+        paint_artifact::cc::paint::paint_flags::Join::kMiter_Join => Join::kMiter_Join,
+        paint_artifact::cc::paint::paint_flags::Join::kRound_Join => Join::kRound_Join,
+        paint_artifact::cc::paint::paint_flags::Join::kBevel_Join => Join::kBevel_Join,
     });
     paint
 }
@@ -1897,8 +1897,8 @@ fn converted_restore_paint(flags: &CpuPaintFlags<SkRegion>, alpha: f32) -> io::R
     Ok(paint)
 }
 
-fn filter_tile_mode(mode: paint_model::cc::paint::filter_operation::BlurTileMode) -> SkTileMode {
-    use paint_model::cc::paint::filter_operation::BlurTileMode as Source;
+fn filter_tile_mode(mode: paint_artifact::cc::paint::filter_operation::BlurTileMode) -> SkTileMode {
+    use paint_artifact::cc::paint::filter_operation::BlurTileMode as Source;
     match mode {
         Source::kClamp => SkTileMode::kClamp,
         Source::kRepeat => SkTileMode::kRepeat,
@@ -1992,13 +1992,13 @@ fn svg_arithmetic_filter_variants(
 }
 
 fn translated_filter_operations_in_space(
-    operations: &paint_model::cc::paint::filter_operations::FilterOperations,
+    operations: &paint_artifact::cc::paint::filter_operations::FilterOperations,
     matrix: &SkM44,
     mut input: Option<Arc<dyn SkImageFilter>>,
     mut linear_rgb: bool,
 ) -> io::Result<TranslatedFilterValue> {
-    use paint_model::cc::paint::filter_operation::FilterType;
-    use paint_model::cc::paint::render_surface_filters::{ColorMatrixKind, CssColorMatrix};
+    use paint_artifact::cc::paint::filter_operation::FilterType;
+    use paint_artifact::cc::paint::render_surface_filters::{ColorMatrixKind, CssColorMatrix};
     use skia::src::effects::{colorfilters, imagefilters};
 
     let scale_x = matrix.rc(0, 0).hypot(matrix.rc(0, 1));
@@ -2123,7 +2123,7 @@ fn translated_filter_operations_in_space(
 }
 
 fn translated_filter_operations(
-    operations: &paint_model::cc::paint::filter_operations::FilterOperations,
+    operations: &paint_artifact::cc::paint::filter_operations::FilterOperations,
     matrix: &SkM44,
     input: Option<Arc<dyn SkImageFilter>>,
 ) -> io::Result<Option<Arc<dyn SkImageFilter>>> {
@@ -2266,7 +2266,7 @@ fn translated_command_filters(
     matrix: &SkM44,
 ) -> io::Result<Option<Arc<dyn SkImageFilter>>> {
     use command::PaintFilterType;
-    use paint_model::cc::paint::render_surface_filters::{ColorMatrixKind, CssColorMatrix};
+    use paint_artifact::cc::paint::render_surface_filters::{ColorMatrixKind, CssColorMatrix};
     use skia::src::effects::{colorfilters, imagefilters};
 
     let scale_x = matrix.rc(0, 0).hypot(matrix.rc(0, 1));
@@ -2413,19 +2413,19 @@ fn translated_command_filters(
 /// used by the destination Canvas; no render-pass, resource or target owner is
 /// retained by the returned immutable filter graph.
 pub fn BuildTranslatedFilterOperations(
-    operations: &paint_model::cc::paint::filter_operations::FilterOperations,
+    operations: &paint_artifact::cc::paint::filter_operations::FilterOperations,
     matrix: &SkM44,
 ) -> io::Result<Option<Arc<dyn SkImageFilter>>> {
     translated_filter_operations(operations, matrix, None)
 }
 
 fn translated_filter_graph(
-    filter: &dyn paint_model::cc::paint::filter_operation::PaintFilter,
+    filter: &dyn paint_artifact::cc::paint::filter_operation::PaintFilter,
     matrix: &SkM44,
     input: Option<Arc<dyn SkImageFilter>>,
     input_linear_rgb: bool,
 ) -> io::Result<TranslatedFilterValue> {
-    use paint_model::cc::paint::filter_operation::PaintFilterReplay;
+    use paint_artifact::cc::paint::filter_operation::PaintFilterReplay;
     match filter.ReplayGraph() {
         PaintFilterReplay::Operations(operations) => {
             translated_filter_operations_in_space(operations, matrix, input, input_linear_rgb)
@@ -2489,7 +2489,7 @@ fn translated_filter_graph(
 }
 
 fn translated_filter_graph_srgb(
-    filter: &dyn paint_model::cc::paint::filter_operation::PaintFilter,
+    filter: &dyn paint_artifact::cc::paint::filter_operation::PaintFilter,
     matrix: &SkM44,
     input: Option<Arc<dyn SkImageFilter>>,
 ) -> io::Result<Option<Arc<dyn SkImageFilter>>> {
@@ -3126,8 +3126,8 @@ fn decoded_pattern_local_matrix(
 
 fn translated_reference_filter(
     operation: &paint_input_types::paint_input::PaintFilterOperation,
-    reference_box: paint_model::PaintRect,
-    reference_viewport: Option<paint_model::PaintRect>,
+    reference_box: paint_artifact::PaintRect,
+    reference_viewport: Option<paint_artifact::PaintRect>,
     reference_origin: paint_input_types::layout_input::Offset,
     reference_scale: f64,
     matrix: &SkM44,
@@ -3893,7 +3893,7 @@ fn luma_image_filter(
 #[derive(Clone)]
 struct TranslatedLooperPaint(SkPaint);
 
-impl paint_model::cc::paint::draw_looper::LooperPaint for TranslatedLooperPaint {
+impl paint_artifact::cc::paint::draw_looper::LooperPaint for TranslatedLooperPaint {
     fn setAlpha(&mut self, alpha: u8) {
         self.0.setAlphaf(f32::from(alpha) * (1. / 255.));
     }
@@ -3909,8 +3909,8 @@ impl paint_model::cc::paint::draw_looper::LooperPaint for TranslatedLooperPaint 
 
     fn setColorFilterSRGBBlend(
         &mut self,
-        color: paint_model::cc::paint::color::Color4f,
-        mode: paint_model::cc::paint::blend_mode::BlendMode,
+        color: paint_artifact::cc::paint::color::Color4f,
+        mode: paint_artifact::cc::paint::blend_mode::BlendMode,
     ) {
         let color = SkColor4f {
             fR: color.red,
@@ -4526,19 +4526,19 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
     /// already built by PrePaint; Raster never becomes a second filter owner.
     fn execute_display_item(
         &mut self,
-        item: &paint_model::display_item::DisplayItem,
+        item: &paint_artifact::display_item::DisplayItem,
         resources: &ResourceContext<'_>,
         alpha: f32,
         record: Option<&PaintRecord>,
         params: Option<&mut RasterPlaybackParams<'_, SkRegion>>,
     ) {
-        if item.r#type == paint_model::paint_op::PaintOpType::kCustomData {
+        if item.r#type == paint_artifact::paint_op::PaintOpType::kCustomData {
             if let Err(error) = self.replay_canvas_custom_data(item.custom_data_id) {
                 self.error.get_or_insert(error);
             }
             return;
         }
-        if item.r#type == paint_model::paint_op::PaintOpType::kSaveLayerFilter
+        if item.r#type == paint_artifact::paint_op::PaintOpType::kSaveLayerFilter
             && !item.text_shadow_filters.is_empty()
         {
             if self.error.is_some() {
@@ -4607,7 +4607,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                 stop.color.alpha *= alpha;
             }
         }
-        if item.r#type != paint_model::paint_op::PaintOpType::kSaveLayerFilter
+        if item.r#type != paint_artifact::paint_op::PaintOpType::kSaveLayerFilter
             || item.canonical_filters.is_empty()
         {
             if command.image_orientation == ImageOrientation::kDefault {
@@ -5194,8 +5194,8 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         folded_alpha: f32,
         record: &CpuPaintRecord<SkRegion>,
         tile_rect: &compositor_tree::geometry::RectF,
-        tile_mode_x: paint_model::cc::paint::tile_mode::TileMode,
-        tile_mode_y: paint_model::cc::paint::tile_mode::TileMode,
+        tile_mode_x: paint_artifact::cc::paint::tile_mode::TileMode,
+        tile_mode_y: paint_artifact::cc::paint::tile_mode::TileMode,
         local_matrix: Option<&compositor_values::transform::Transform<SkRegion>>,
         params: &mut RasterPlaybackParams<'_, SkRegion>,
     ) -> io::Result<()> {
@@ -5404,8 +5404,8 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         // by the shader's scale/translation and clipped by the DrawRect. Route
         // that source-equivalent case through Skia's image blitter instead of
         // rebuilding the general per-pixel shader pipeline for every cc tile.
-        if tile_mode_x == paint_model::cc::paint::tile_mode::TileMode::kDecal
-            && tile_mode_y == paint_model::cc::paint::tile_mode::TileMode::kDecal
+        if tile_mode_x == paint_artifact::cc::paint::tile_mode::TileMode::kDecal
+            && tile_mode_y == paint_artifact::cc::paint::tile_mode::TileMode::kDecal
             && shader_matrix.isScaleTranslate()
         {
             shader_trace.set("direct_image", 1.);
@@ -6392,7 +6392,7 @@ impl DisplayCanvas for TranslatedCanvas<'_, '_> {
     }
 }
 
-impl paint_model::cc::paint::draw_looper::LooperCanvas for TranslatedCanvas<'_, '_> {
+impl paint_artifact::cc::paint::draw_looper::LooperCanvas for TranslatedCanvas<'_, '_> {
     type Matrix = SkM44;
 
     fn getSaveCount(&self) -> i32 {
@@ -6449,7 +6449,7 @@ impl CpuPaintCanvas<SkRegion> for TranslatedCanvas<'_, '_> {
         if local_ctm {
             self.simple(CommandKind::kSave);
         }
-        use paint_model::cc::paint::paint_op_buffer_iterator::{FoldedOp, PlaybackFoldingIterator};
+        use paint_artifact::cc::paint::paint_op_buffer_iterator::{FoldedOp, PlaybackFoldingIterator};
         for item in PlaybackFoldingIterator::new(buffer, offsets) {
             if self.error.is_some() {
                 break;
@@ -7094,7 +7094,7 @@ pub fn ReplayDisplayItemListIntoTranslatedTarget(
 /// (third_party/blink/renderer/core/svg/graphics/svg_image.cc). Raster never
 /// receives the producer's PaintArtifact (chunks, property nodes).
 fn rasterize_paint_ops(
-    ops: &[paint_model::display_item::DisplayItem],
+    ops: &[paint_artifact::display_item::DisplayItem],
     resources: Option<&paint_input_types::PaintResources>,
     width: u32,
     height: u32,
@@ -7105,7 +7105,7 @@ fn rasterize_paint_ops(
 }
 
 fn rasterize_paint_ops_xy(
-    ops: &[paint_model::display_item::DisplayItem],
+    ops: &[paint_artifact::display_item::DisplayItem],
     resources: Option<&paint_input_types::PaintResources>,
     width: u32,
     height: u32,
@@ -7162,7 +7162,7 @@ fn rasterize_paint_ops_xy(
 /// is a standalone inspection/export entry point; production tile raster
 /// continues to enter through [`RasterEngine`] with compositor-selected work.
 pub fn RasterizePaintOps(
-    ops: &[paint_model::display_item::DisplayItem],
+    ops: &[paint_artifact::display_item::DisplayItem],
     resources: Option<&paint_input_types::PaintResources>,
     width: u32,
     height: u32,
@@ -7173,7 +7173,7 @@ pub fn RasterizePaintOps(
 
 /// Rasterize one Paint recording's ops onto an opaque white scaled target.
 pub fn RasterizePaintOpsWithScale(
-    ops: &[paint_model::display_item::DisplayItem],
+    ops: &[paint_artifact::display_item::DisplayItem],
     resources: Option<&paint_input_types::PaintResources>,
     width: u32,
     height: u32,
@@ -7185,7 +7185,7 @@ pub fn RasterizePaintOpsWithScale(
 
 /// Rasterize one Paint recording's ops onto a transparent RGBA target.
 pub fn RasterizePaintOpsTransparent(
-    ops: &[paint_model::display_item::DisplayItem],
+    ops: &[paint_artifact::display_item::DisplayItem],
     resources: Option<&paint_input_types::PaintResources>,
     width: u32,
     height: u32,
@@ -7747,7 +7747,7 @@ mod tests {
                 SvgFilterPrimitive, SvgFilterPrimitiveKind, SvgFilterRegion, SvgFilterUnits,
             },
         };
-        use paint_model::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
+        use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
         use paint::artifact::PaintArtifact;
 
         let reference = PaintFilterOperation {
@@ -7779,7 +7779,7 @@ mod tests {
             height: 16.0,
         };
         let canonical_filters =
-            paint_model::property_filter_operations::PropertyFilterOperations::from_authored(
+            paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
                 &[reference],
                 Some(box_rect),
                 Some(box_rect),
@@ -7833,7 +7833,7 @@ mod tests {
                 SvgFilterPrimitive, SvgFilterPrimitiveKind, SvgFilterRegion, SvgFilterUnits,
             },
         };
-        use paint_model::PaintRect;
+        use paint_artifact::PaintRect;
 
         let reference = PaintFilterOperation {
             r#type: PaintFilterType::kReference,
@@ -7862,7 +7862,7 @@ mod tests {
             height: 16.0,
             ..Default::default()
         };
-        let canonical = paint_model::property_filter_operations::PropertyFilterOperations::from_authored(
+        let canonical = paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
             &[reference],
             Some(reference_box),
             Some(reference_box),
@@ -7901,7 +7901,7 @@ mod tests {
                 SvgFilterPrimitive, SvgFilterPrimitiveKind, SvgFilterRegion, SvgFilterUnits,
             },
         };
-        use paint_model::PaintRect;
+        use paint_artifact::PaintRect;
 
         let reference = PaintFilterOperation {
             r#type: PaintFilterType::kReference,
@@ -7939,7 +7939,7 @@ mod tests {
             height: 16.0,
             ..Default::default()
         };
-        let canonical = paint_model::property_filter_operations::PropertyFilterOperations::from_authored(
+        let canonical = paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
             &[reference],
             Some(reference_box),
             Some(reference_box),
@@ -7962,7 +7962,7 @@ mod tests {
             layout_input::{Offset, PaintShadow},
             layout_input_types::Color,
         };
-        use paint_model::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
+        use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
         use paint::artifact::PaintArtifact;
 
         let artifact = PaintArtifact {
@@ -8039,7 +8039,7 @@ mod tests {
                 SvgFilterUnits,
             },
         };
-        use paint_model::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
+        use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
         use paint::artifact::PaintArtifact;
 
         let variants = svg_arithmetic_filter_variants(
@@ -8108,7 +8108,7 @@ mod tests {
             ..Default::default()
         };
         let canonical_filters =
-            paint_model::property_filter_operations::PropertyFilterOperations::from_authored(
+            paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
                 &[reference],
                 Some(reference_box),
                 Some(reference_box),
@@ -8162,7 +8162,7 @@ mod tests {
                 SvgFilterUnits,
             },
         };
-        use paint_model::PaintRect;
+        use paint_artifact::PaintRect;
 
         let flood = |result: &str, color: Color, origin_tainted| SvgFilterPrimitive {
             input: SvgFilterInput::kSourceGraphic,
@@ -8200,7 +8200,7 @@ mod tests {
                 ..Default::default()
             };
             let canonical =
-                paint_model::property_filter_operations::PropertyFilterOperations::from_authored(
+                paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
                     &[operation],
                     Some(reference_box),
                     Some(reference_box),
@@ -8261,7 +8261,7 @@ mod tests {
                 SvgFilterUnits, SvgLightSource, SvgLightingType, SvgTurbulenceType,
             },
         };
-        use paint_model::PaintRect;
+        use paint_artifact::PaintRect;
 
         let kinds = [
             SvgFilterPrimitiveKind::kDropShadow {
@@ -8415,7 +8415,7 @@ mod tests {
                 ..Default::default()
             };
             let canonical =
-                paint_model::property_filter_operations::PropertyFilterOperations::from_authored(
+                paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
                     &[reference],
                     Some(reference_box),
                     Some(reference_box),
@@ -8441,7 +8441,7 @@ mod tests {
                 PaintReflectionMaskLayer,
             },
         };
-        use paint_model::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
+        use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
         use paint::artifact::PaintArtifact;
 
         let render = |reflection_has_mask, reflection_mask_layers| {
@@ -8454,7 +8454,7 @@ mod tests {
                 ..Default::default()
             };
             let canonical_filters =
-                paint_model::property_filter_operations::PropertyFilterOperations::from_authored(
+                paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
                     &[reflection],
                     None,
                     None,
@@ -8555,11 +8555,11 @@ mod tests {
             layout_input_types::Color,
             paint_input::{PaintFilterOperation, PaintFilterType},
         };
-        use paint_model::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
+        use paint_artifact::{display_item::DisplayItem, paint_op::PaintOpType as DisplayItemType, PaintRect};
         use paint::artifact::PaintArtifact;
 
         let canonical_filters =
-            paint_model::property_filter_operations::PropertyFilterOperations::from_authored(
+            paint_artifact::property_filter_operations::PropertyFilterOperations::from_authored(
                 &[PaintFilterOperation {
                     r#type: PaintFilterType::kOpacity,
                     amount: 0.5,
@@ -9197,7 +9197,7 @@ pub fn ImageBitmapRespectingOrientation(
 /// with the SVG document lifecycle.
 #[derive(Clone, Copy)]
 pub struct DocumentPaintRecord<'a> {
-    pub ops: &'a [paint_model::display_item::DisplayItem],
+    pub ops: &'a [paint_artifact::display_item::DisplayItem],
     pub resources: Option<&'a paint_input_types::PaintResources>,
     pub record_size: image_resource::IntrinsicSize,
 }

@@ -43,7 +43,7 @@ pub trait RasterInvalidationChunk<M: RasterInvalidationTypes + ?Sized>: PaintChu
     fn IsForeignLayerType(&self) -> bool;
 }
 /// The document-sequence proof under which an artifact's chunks and display
-/// items are read (paint_record::artifact_access): obtained once per
+/// items are read (paint_artifact::artifact_access): obtained once per
 /// invalidation pass, never per item.
 pub use ::paint::artifact::ArtifactAccess;
 pub trait RasterInvalidationArtifact<M: RasterInvalidationTypes + ?Sized> {

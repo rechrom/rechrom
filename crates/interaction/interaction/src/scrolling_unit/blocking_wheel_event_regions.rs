@@ -10,7 +10,7 @@ use super::wheel_event_regions::{
 };
 use dom::{persistent_document::DOMNodeType, Document};
 use paint::artifact::PaintArtifact;
-use paint_model::PaintRect;
+use paint_artifact::PaintRect;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockingWheelEventRegions {

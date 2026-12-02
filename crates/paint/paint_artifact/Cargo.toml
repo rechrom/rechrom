@@ -1,0 +1,17 @@
+[package]
+name = "paint_artifact"
+version = "0.0.1"
+edition = "2021"
+
+# Blink platform/graphics/paint: PaintController, DisplayItem*, PaintChunker,
+# the PaintArtifact (PaintRecording), the subsequence cache, paint property
+# trees, GeometryMapper and CullRect. A value root: it names no Layout crate,
+# only the roots below (compositor/cc packages name it in turn).
+[dependencies]
+# CanvasDocumentIdentity of the canvas child records an artifact retains.
+canvas_record = { path = "../../canvas/canvas_record" }
+foundation = { path = "../../foundation" }
+image_resource = { path = "../../image_resource" }
+paint_input_types = { path = "../../layout/paint_input_types" }
+scroll_snap = { path = "../../compositor/scroll_snap" }
+serde_json = "1"

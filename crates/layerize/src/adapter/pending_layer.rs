@@ -274,7 +274,7 @@ pub trait PendingLayerColor {
 }
 
 /// Chunks and display items are read under the document-sequence proof
-/// (paint_record::artifact_access), obtained once per layerization step.
+/// (paint_artifact::artifact_access), obtained once per layerization step.
 pub use ::paint::artifact::ArtifactAccess;
 pub trait PendingPaintArtifact<B: PendingLayerTypes> {
     fn PaintChunk<'a>(&'a self, access: &'a ArtifactAccess, index: usize)

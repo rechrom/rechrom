@@ -169,7 +169,7 @@ const CLASSIFICATION: &[(&str, Class)] = &[
 /// Skia values, base types, image and canvas values, viz frame values).
 const SHARED_ROOT_VALUE_DEPENDENCIES: &[&str] =
     &[
-        "paint_model",
+        "paint_artifact",
         "paint_skia",
         "paint_input_types",
         "browser_tracing",

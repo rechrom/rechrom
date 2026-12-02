@@ -8,9 +8,9 @@ use super::{
     PaintLifecyclePhase, PaintRect,
 };
 use paint_input_types::layout_input::{Offset, Size};
-use paint_model::paint_flags::{PaintFlag, PaintFlags};
-use paint_model::paint_property_tree::PropertyTreeState;
-use paint_record::PaintRecording;
+use paint_artifact::paint_flags::{PaintFlag, PaintFlags};
+use paint_artifact::paint_property_tree::PropertyTreeState;
+use paint_artifact::PaintRecording;
 use std::{cell::RefCell, sync::Arc};
 
 /// An independently recorded PaintRecord and its source raster coordinate
@@ -67,6 +67,7 @@ impl PaintEngine {
         lifecycle: &dyn PaintLifecycleObserver,
     ) -> Option<DragImageRecording> {
         let foreign_layers = &self.foreign_layers;
+        let painters = &self.painters.0;
         let next_property_id = self.pre_paint.next_property_id;
         self.pre_paint.WithSpecialPaint(
             layer_client_id,
@@ -77,8 +78,8 @@ impl PaintEngine {
                 // LocalFrameView::PaintOutsideOfLifecycle, source.cc:4521-4530;
                 // pinned kPaintTimingIngnoreOutOfLifecyclePaints is enabled.
                 let _ignore_timing = (layer_client_id == 0).then(|| {
-                    let scope = paint_record::ignore_paint_timing_scope::IgnorePaintTimingScope::new();
-                    paint_record::ignore_paint_timing_scope::IgnorePaintTimingScope::IncrementIgnoreDepth();
+                    let scope = paint_artifact::ignore_paint_timing_scope::IgnorePaintTimingScope::new();
+                    paint_artifact::ignore_paint_timing_scope::IgnorePaintTimingScope::IncrementIgnoreDepth();
                     scope
                 });
                 // The special paint scope hands out the overridden layer and
@@ -89,6 +90,7 @@ impl PaintEngine {
                 output.resources = source.DocumentResources().cloned();
                 let mut paint_context = PaintContext::WithEditing(&mut output, editing);
                 paint_context.BindForeignLayers(foreign_layers);
+                paint_context.BindPainterRegistry(painters);
                 paint_context.SetDocumentElementIsInvisible(source.paint.style.opacity() == 0.0);
                 paint_context.SetNextPropertyId(next_property_id);
                 let context = RefCell::new(paint_context);
@@ -104,7 +106,7 @@ impl PaintEngine {
                 context.borrow_mut().Finish();
                 drop(context);
                 lifecycle.AdvanceTo(PaintLifecyclePhase::PaintClean);
-                paint_commit::FinalizeArtifact(&mut output);
+                crate::paint_commit::FinalizeArtifact(&mut output);
                 // Node-image source adds first-fragment PaintOffset once. Selection
                 // image paints LocalFrameView and uses painting_rect's own origin.
                 let paint_offset = if layer_client_id == 0 {
@@ -116,9 +118,9 @@ impl PaintEngine {
                     // data_transfer.cc:131-134 adds FirstFragment().PaintOffset().
                     // The recorded ops are in the flat replay space, so read
                     // the FragmentData offset in that convention.
-                    let layer_paint_offset = paint_record::paint_object::PaintObject::FromCursor(
+                    let layer_paint_offset = paint_painter_base::paint_object::PaintObject::FromCursor(
                         layer_cursor,
-                        paint_record::paint_object::PaintWalkContext::default(),
+                        paint_painter_base::paint_object::PaintWalkContext::default(),
                     )
                     .FlatPaintOffset();
                     Offset {
@@ -133,7 +135,7 @@ impl PaintEngine {
                         data.LocalBorderBoxProperties()
                     });
                 DragImageRecording {
-                    artifact: paint_commit::CommitArtifact(output),
+                    artifact: crate::paint_commit::CommitArtifact(output),
                     layout_size: Size {
                         width: rect.width,
                         height: rect.height,

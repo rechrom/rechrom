@@ -296,14 +296,14 @@ impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>>
         &self,
         state: &paint::PropertyTreeState<R>,
     ) -> Option<Arc<::paint::artifact::paint_property_tree::PaintCanvasChildState>> {
-        paint_model::property_cell::with_access(|a| {
+        paint_artifact::property_cell::with_access(|a| {
             state.effect().node().state(a).compositor.canvas_child_state.clone()
         })
     }
     fn ScrollContentsRect(&self, state: &paint::PropertyTreeState<R>) -> Option<Rect> {
         use crate::adapter::pending_layer::PendingTransformNode;
         let translation = state.transform().PropertyTreeNearestScrollTranslationNode();
-        paint_model::property_cell::with_access(|a| {
+        paint_artifact::property_cell::with_access(|a| {
             translation.node().ScrollNode(a).map(|scroll| scroll.ContentsRect(a))
         })
             .map(|contents| {
@@ -652,7 +652,7 @@ impl<R: PaintSkiaBackend, F: LayerizeFamily<Skia = R>> crate::adapter::paint_art
         c: &paint::ClipNode<R>,
         previous: &Option<Arc<::paint::artifact::paint_clip_path::PaintClipPath>>,
     ) -> bool {
-        paint_model::property_cell::with_access(|a| c.node().ClipPathEquals(a, previous.as_ref()))
+        paint_artifact::property_cell::with_access(|a| c.node().ClipPathEquals(a, previous.as_ref()))
     }
 }
 
@@ -812,14 +812,14 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
         trace.set("transform_updates", update.transforms.len() as f64);
         trace.set("effect_updates", update.effects.len() as f64);
         if let Some(node) = update.transforms.first() {
-            let values = paint_model::property_cell::with_access(|a| node.Matrix(a).values);
+            let values = paint_artifact::property_cell::with_access(|a| node.Matrix(a).values);
             trace.set("transform_x", values[12]);
             trace.set("transform_y", values[13]);
         }
         if let Some(node) = update.effects.first() {
             trace.set(
                 "opacity",
-                paint_model::property_cell::with_access(|a| node.state(a).opacity) as f64,
+                paint_artifact::property_cell::with_access(|a| node.state(a).opacity) as f64,
             );
         }
         // Per node, as FragmentPaintPropertyTreeBuilder::UpdateTransform /
@@ -831,7 +831,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
         for node in &update.transforms {
             let transform = paint::TransformNode::<R>::from_arc(node.clone());
             if pac.DirectlyUpdateTransform(&transform, context) {
-                paint_model::property_cell::with_access(|a| node.lifecycle.CompositorSimpleValuesUpdated(a));
+                paint_artifact::property_cell::with_access(|a| node.lifecycle.CompositorSimpleValuesUpdated(a));
             } else {
                 rejected += 1;
             }
@@ -839,7 +839,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
         for node in &update.effects {
             let effect = paint::EffectNode::<R>::from_arc(node.clone());
             if pac.DirectlyUpdateCompositedOpacityValue(&effect, context) {
-                paint_model::property_cell::with_access(|a| node.lifecycle.CompositorSimpleValuesUpdated(a));
+                paint_artifact::property_cell::with_access(|a| node.lifecycle.CompositorSimpleValuesUpdated(a));
             } else {
                 rejected += 1;
             }
@@ -926,15 +926,15 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
                 .expect("validated native viewport")
                 .scroll_translation_nodes
             {
-                if paint_model::property_cell::with_access(|a| node.lifecycle.node_changed(a))
+                if paint_artifact::property_cell::with_access(|a| node.lifecycle.node_changed(a))
                     !=::paint::artifact::paint_property_tree::PaintPropertyChangeType::ChangedOnlySimpleValues
-                    || !paint_model::property_cell::with_access(|a| node.HasDirectCompositingReasons(a))
+                    || !paint_artifact::property_cell::with_access(|a| node.HasDirectCompositingReasons(a))
                 {
                     continue;
                 }
                 let transform = paint::TransformNode::<R>::from_arc(node.clone());
                 if pac.DirectlyUpdateScrollOffsetTransform(&transform, context.layer) {
-                    paint_model::property_cell::with_access(|a| node.lifecycle.CompositorSimpleValuesUpdated(a));
+                    paint_artifact::property_cell::with_access(|a| node.lifecycle.CompositorSimpleValuesUpdated(a));
                     direct_scroll_updates += 1;
                 }
             }
@@ -946,7 +946,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
                 .scroll_translation_nodes
                 .iter()
                 .any(|node| {
-                    paint_model::property_cell::with_access(|a| node.lifecycle.node_changed(a))
+                    paint_artifact::property_cell::with_access(|a| node.lifecycle.node_changed(a))
                         == ::paint::artifact::paint_property_tree::PaintPropertyChangeType::ChangedOnlySimpleValues
                 });
             browser_tracing::instant(
@@ -1081,7 +1081,7 @@ impl<R: PaintSkiaBackend> CpuMainPaintServices<R> {
             .expect("validated native viewport")
             .scroll_translation_nodes
         {
-            let Some((element, matrix)) = paint_model::property_cell::with_access(|a| {
+            let Some((element, matrix)) = paint_artifact::property_cell::with_access(|a| {
                 let scroll = scroll_translation.ScrollNode(a)?;
                 Some((scroll.GetCompositorElementId(a), *scroll_translation.Matrix(a)))
             }) else {

@@ -3,7 +3,7 @@
 //! Transform value it implements (coherence: the trait is Paint's).
 use crate::transform::{RoundedRectTransformBackend, Transform};
 use compositor_tree::geometry::{RectF, Vector2dF};
-use paint_model::geometry_mapper_source::traits::FloatClipRectTransform;
+use paint_artifact::geometry_mapper_source::traits::FloatClipRectTransform;
 impl<R: RoundedRectTransformBackend> FloatClipRectTransform for Transform<R> {
     fn IsIdentityOr2dTranslation(&self) -> bool {
         // Same predicate as the compositor's ConversionTransform impl.

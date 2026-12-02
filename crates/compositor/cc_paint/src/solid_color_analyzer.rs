@@ -1,10 +1,10 @@
 //! Thin actual Skia no-pixels/value binding for canonical Paint solid analysis.
-//! Classification remains entirely in paint_model::cc::paint::solid_color_analyzer.
+//! Classification remains entirely in paint_artifact::cc::paint::solid_color_analyzer.
 #![allow(non_snake_case)]
 use super::{CpuPaintOp, CpuPaintOpBuffer, CpuPaintOpRef};
 use crate::skia_region::SkRegion;
-use paint_model::cc::paint::blend_mode::BlendMode;
-use paint_model::cc::paint::solid_color_analyzer::*;
+use paint_artifact::cc::paint::blend_mode::BlendMode;
+use paint_artifact::cc::paint::solid_color_analyzer::*;
 use skia::{
     include::{core::SkClipOp::SkClipOp, utils::SkNoDrawCanvas::SkNoDrawCanvas},
     src::core::{SkCanvas::SkCanvas, SkM44::SkM44, SkRect::SkRect as Rect},
@@ -220,8 +220,8 @@ impl AnalysisShape for RRectShape {
     }
 }
 pub struct Flags<'a>(CpuPaintOpRef<'a, SkRegion>);
-fn blend(m: paint_model::paint_property_tree::PaintBlendMode) -> BlendMode {
-    use paint_model::paint_property_tree::PaintBlendMode::*;
+fn blend(m: paint_artifact::paint_property_tree::PaintBlendMode) -> BlendMode {
+    use paint_artifact::paint_property_tree::PaintBlendMode::*;
     match m {
         kNormal => BlendMode::kSrcOver,
         kMultiply => BlendMode::kMultiply,
@@ -261,8 +261,8 @@ impl AnalysisFlags for Flags<'_> {
                 op.paint_shader.is_some()
                     || matches!(
                         op.r#type,
-                        paint_model::paint_op::PaintOpType::kDrawGradientRect
-                            | paint_model::paint_op::PaintOpType::kDrawTiledGradient
+                        paint_artifact::paint_op::PaintOpType::kDrawGradientRect
+                            | paint_artifact::paint_op::PaintOpType::kDrawTiledGradient
                     )
             }
             CpuPaintOpRef::Converted(
@@ -313,18 +313,18 @@ impl AnalysisFlags for Flags<'_> {
         match self.0 {
             CpuPaintOpRef::PaintRecord { op, .. } => !matches!(
                 op.r#type,
-                paint_model::paint_op::PaintOpType::kStrokeRect
-                    | paint_model::paint_op::PaintOpType::kStrokeEllipse
-                    | paint_model::paint_op::PaintOpType::kStrokePath
-                    | paint_model::paint_op::PaintOpType::kStrokeLine
-                    | paint_model::paint_op::PaintOpType::kStrokeWavyLine
+                paint_artifact::paint_op::PaintOpType::kStrokeRect
+                    | paint_artifact::paint_op::PaintOpType::kStrokeEllipse
+                    | paint_artifact::paint_op::PaintOpType::kStrokePath
+                    | paint_artifact::paint_op::PaintOpType::kStrokeLine
+                    | paint_artifact::paint_op::PaintOpType::kStrokeWavyLine
             ),
             CpuPaintOpRef::Converted(
                 CpuPaintOp::DrawRect(_, f)
                 | CpuPaintOp::DrawPath { flags: f, .. }
                 | CpuPaintOp::DrawRRect(_, f)
                 | CpuPaintOp::DrawDRRect { flags: f, .. },
-            ) => f.getStyle() == paint_model::cc::paint::paint_flags::Style::kFill_Style,
+            ) => f.getStyle() == paint_artifact::cc::paint::paint_flags::Style::kFill_Style,
             _ => panic!("source flagged shape required"),
         }
     }
@@ -442,7 +442,7 @@ impl SolidColorBackend<CpuPaintOpBuffer<SkRegion>> for CpuSolidColorBackend {
         match op {
             CpuPaintOpRef::PaintRecord { op, .. } => matches!(
                 op.r#type,
-                paint_model::paint_op::PaintOpType::kClipOutRect
+                paint_artifact::paint_op::PaintOpType::kClipOutRect
             ),
             CpuPaintOpRef::Converted(CpuPaintOp::ClipRect { difference, .. }) => *difference,
             _ => panic!("source ClipRect required"),
@@ -454,7 +454,7 @@ impl SolidColorBackend<CpuPaintOpBuffer<SkRegion>> for CpuSolidColorBackend {
         canvas: &mut NoDrawCanvas,
         _original: &Matrix,
     ) {
-        use paint_model::paint_op::PaintOpType as T;
+        use paint_artifact::paint_op::PaintOpType as T;
         match op {
             CpuPaintOpRef::PaintRecord { op, .. } => match op.r#type {
                 T::kSave => canvas.save(),

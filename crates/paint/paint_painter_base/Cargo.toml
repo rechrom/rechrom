@@ -1,0 +1,15 @@
+[package]
+name = "paint_painter_base"
+version = "0.0.1"
+edition = "2021"
+
+# core/paint painter infrastructure (PaintInfo, PaintObject, the paint
+# context, ScopedPaintState, the PainterRegistry) shared by the painter
+# families and the paint walk.
+[dependencies]
+foundation = { path = "../../foundation" }
+layout = { path = "../../layout/layout" }
+layout_style = { path = "../../layout/layout_style" }
+paint_artifact = { path = "../paint_artifact" }
+paint_input_types = { path = "../../layout/paint_input_types" }
+prepaint = { path = "../prepaint" }

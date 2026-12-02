@@ -21,7 +21,7 @@ use crate::{
     runtime::types::PaintSkiaBackend,
     third_party::blink::renderer::platform::graphics::paint::geometry_mapper_transform_cache::WithTransformCache,
 };
-use paint_model::paint_property_tree;
+use paint_artifact::paint_property_tree;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TransformCompositingBoundaryType {
@@ -66,7 +66,7 @@ fn can_merge_for_fixed_position<R: PaintSkiaBackend>(
     super::read(|a| first.node().CanMergeForFixedPosition(a, second.node()))
 }
 
-fn source_rect(value: paint_model::PaintRect) -> Rect {
+fn source_rect(value: paint_artifact::PaintRect) -> Rect {
     ToEnclosingRect(RectF::new(
         value.x as f32,
         value.y as f32,
@@ -248,7 +248,7 @@ impl<R: PaintSkiaBackend> PendingPropertyTreeState for PropertyTreeState<R> {
         super::read(|a| self.effect_.node().RequiresCompositingForCanvasChild(a))
     }
     fn ChangedToRoot(&self, change: Self::PaintPropertyChange) -> bool {
-        paint_model::property_cell::with_access(|a| self.as_source().ChangedToRoot(a, change))
+        paint_artifact::property_cell::with_access(|a| self.as_source().ChangedToRoot(a, change))
     }
     fn SameEffectNode(&self, other: &Self) -> bool {
         self.effect_ == other.effect_

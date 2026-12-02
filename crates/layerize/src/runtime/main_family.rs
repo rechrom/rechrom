@@ -82,7 +82,7 @@ impl<F: LayerizeFamily> PropertyTreeManagerTypes for F {
     }
     fn RootScrollNode() -> paint::ScrollNode<Sk<F>> {
         ::paint::artifact::paint_property_tree::PropertyTreeState::WithRoot(|root| {
-            paint::ScrollNode::from_arc(paint_model::property_cell::with_access(|a| {
+            paint::ScrollNode::from_arc(paint_artifact::property_cell::with_access(|a| {
                 root.transform
                     .ScrollNode(a)
                     .expect("native ScrollRoot")
@@ -93,7 +93,7 @@ impl<F: LayerizeFamily> PropertyTreeManagerTypes for F {
     fn ScrollNodeForTransform(
         t: &paint::TransformNode<Sk<F>>,
     ) -> Option<paint::ScrollNode<Sk<F>>> {
-        paint_model::property_cell::with_access(|a| {
+        paint_artifact::property_cell::with_access(|a| {
             t.node()
                 .ScrollNode(a)
                 .map(|s| paint::ScrollNode::from_arc(s.clone()))

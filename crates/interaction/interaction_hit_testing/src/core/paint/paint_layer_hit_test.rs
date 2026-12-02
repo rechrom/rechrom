@@ -227,12 +227,12 @@ impl LayerClipRect {
 pub trait LayerTransformNode: TransformPaintPropertyNode {
     fn NativeOwner(
         &self,
-    ) -> &std::sync::Arc<paint_model::paint_property_tree::TransformPaintPropertyNode>;
+    ) -> &std::sync::Arc<paint_artifact::paint_property_tree::TransformPaintPropertyNode>;
     fn Identity(&self) -> usize;
 }
 pub trait LayerRadiusClip {
     /// Owned: the clip state is read under the document sequence proof.
-    fn LocalTransformSpace(&self) -> std::sync::Arc<paint_model::paint_property_tree::TransformPaintPropertyNode>;
+    fn LocalTransformSpace(&self) -> std::sync::Arc<paint_artifact::paint_property_tree::TransformPaintPropertyNode>;
     fn IntersectsQuad(&self, quad: &gfx::QuadF) -> bool;
 }
 pub trait LayerPaintProperties {

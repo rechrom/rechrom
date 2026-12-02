@@ -4,7 +4,7 @@ use crate::{pre_paint_tree_walk::PrePaintTreeWalk, resident_hit_test::ResidentPa
 use foundation::{gfx, OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect};
 use layout::paint::PaintFragmentCursor;
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
-use paint_model::{
+use paint_artifact::{
     geometry_mapper_source::{
         float_clip_rect::FloatClipRect,
         geometry_mapper::GeometryMapper,

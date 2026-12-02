@@ -12,7 +12,7 @@ compositor_tree = { path = "../compositor/compositor_tree" }
 compositor_values = { path = "../compositor/compositor_values" }
 foundation = { path = "../foundation" }
 skia = { path = "../skia" }
-paint_model = { path = "../paint/paint_model" }
+paint_artifact = { path = "../paint/paint_artifact" }
 viz = { path = "../viz" }
 raster = { path = "../raster" }
 

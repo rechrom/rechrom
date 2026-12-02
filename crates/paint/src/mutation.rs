@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 pub use crate::paint_engine::{ForeignLayer, ForeignLayerSize, PaintResources};
-pub use paint_model::PaintVisualViewportState;
+pub use paint_artifact::PaintVisualViewportState;
 
 /// Every outside input to Paint. Each variant cites the Chromium call it stands for
 /// (revision 6c1d401fcca5e1b0030563a90c2f2bba168e0c15).
@@ -44,7 +44,7 @@ pub enum PaintMutation {
     ScrollOffsetChanged,
     /// VisualViewport setters mark needs_paint_property_update_ (core/frame/visual_viewport.cc:409,436,614,633,654);
     /// PrePaint pulls it (visual_viewport.cc:145). Replaces SetVisualViewportState.
-    VisualViewportChanged(paint_model::PaintVisualViewportState),
+    VisualViewportChanged(paint_artifact::PaintVisualViewportState),
     /// HTMLMediaElement::SetCcLayer (core/html/media/html_media_element.cc:4791-4797); VideoPainter pulls the layer
     /// (core/paint/video_painter.cc:84-90). Replaces SetForeignLayer.
     SetCcLayer {

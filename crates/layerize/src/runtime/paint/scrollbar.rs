@@ -28,7 +28,7 @@ pub struct Scrollbar {
 
 impl Scrollbar {
     pub fn from_paint(value: &paint::artifact::ScrollbarDisplayItemData) -> Self {
-        let rect = |r: paint_model::PaintRect| {
+        let rect = |r: paint_artifact::PaintRect| {
             Rect::new(
                 r.x.round() as i32,
                 r.y.round() as i32,

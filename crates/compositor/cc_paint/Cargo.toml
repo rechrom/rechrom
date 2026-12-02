@@ -15,7 +15,7 @@ compositor_values = { path = "../compositor_values" }
 foundation = { path = "../../foundation" }
 image_resource = { path = "../../image_resource" }
 paint_input_types = { path = "../../layout/paint_input_types" }
-paint_model = { path = "../../paint/paint_model" }
+paint_artifact = { path = "../../paint/paint_artifact" }
 paint_skia = { path = "../../paint/paint_skia" }
 scroll_animation = { path = "../scroll_animation" }
 skia = { path = "../../skia" }
