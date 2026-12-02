@@ -20,8 +20,16 @@ pub fn InnerText(
     read: Option<&mut crate::doors::ReadInnerText>,
     element: HostObjectId,
 ) -> HostResult {
+    // The wrapper's native Element (read before the door, which borrows
+    // the Document itself).
+    let native = {
+        let owner = document_owner.borrow();
+        let document = owner.GetDocument();
+        document.FindNodeById(element).and_then(|index| document.ElementHandle(index))
+    };
     let units = read
-        .and_then(|read| read(element))
+        .zip(native)
+        .and_then(|(read, native)| read(native))
         .or_else(|| {
             let owner = document_owner.borrow();
             let document = owner.GetDocument();

@@ -82,6 +82,26 @@ pub trait ObserverHost {
     fn PostTask(&self, task: Box<dyn FnOnce(&mut dyn JavaScriptHostRuntime)>) -> bool;
     /// ExecutionContext::IsContextDestroyed.
     fn IsContextDestroyed(&self) -> bool;
+    /// The Window's Document owner (LocalDOMWindow::document()).
+    fn Document(&self) -> Option<Rc<RefCell<dom::DOM>>>;
+}
+
+/// V8Node::ToWrappable: the native node of wrapper `wrapper`, a
+/// `dom::Node` of the Window's Document arena (a node wrapper's identity is
+/// its node's id there).
+fn NativeNode(host: &dyn ObserverHost, wrapper: u64) -> Option<dom::Node> {
+    let document = host.Document()?;
+    let owner = document.borrow();
+    let document = owner.GetDocument();
+    document.FindNodeById(wrapper).map(|index| document.NodeHandle(index))
+}
+
+/// V8Element::ToWrappable: the native Element of wrapper `wrapper`.
+fn NativeElement(host: &dyn ObserverHost, wrapper: u64) -> Option<dom::Element> {
+    let document = host.Document()?;
+    let owner = document.borrow();
+    let document = owner.GetDocument();
+    document.FindNodeById(wrapper).and_then(|index| document.ElementHandle(index))
 }
 
 /// This area's per-Window observer state in the Window's store.
@@ -431,10 +451,9 @@ impl IntersectionObserverBinding<'_> {
         NativeOf(self.host.as_ref(), self.receiver)
     }
     fn Target(&self, target: HostObjectRef, operation: &str) -> IDLResult<Rc<dyn IntersectionObserverTarget>> {
-        self.host
-            .ObserverState()
-            .Targets()?
-            .IntersectionTarget(target.id)
+        let targets = self.host.ObserverState().Targets()?;
+        NativeNode(self.host.as_ref(), target.id)
+            .and_then(|node| targets.IntersectionTarget(node))
             .ok_or_else(|| {
                 IDLException::TypeError(format!(
                     "Failed to execute '{operation}' on 'IntersectionObserver': parameter 1 is not of type 'Element'."
@@ -472,8 +491,8 @@ impl IntersectionObserverImpl for IntersectionObserverBinding<'_> {
         let targets = self.host.ObserverState().Targets()?;
         let root = match &options.root {
             HostValue::Object(root) => Some(
-                targets
-                    .IntersectionTarget(root.id)
+                NativeNode(self.host.as_ref(), root.id)
+                    .and_then(|root| targets.IntersectionTarget(root))
                     .ok_or(IDLException::NotImplemented)?,
             ),
             _ => None,
@@ -730,10 +749,9 @@ impl ResizeObserverBinding<'_> {
         NativeOf(self.host.as_ref(), self.receiver)
     }
     fn Target(&self, target: HostObjectRef, operation: &str) -> IDLResult<Rc<dyn ResizeObserverTarget>> {
-        self.host
-            .ObserverState()
-            .Targets()?
-            .ResizeTarget(target.id)
+        let targets = self.host.ObserverState().Targets()?;
+        NativeElement(self.host.as_ref(), target.id)
+            .and_then(|element| targets.ResizeTarget(element))
             .ok_or_else(|| {
                 IDLException::TypeError(format!(
                     "Failed to execute '{operation}' on 'ResizeObserver': parameter 1 is not of type 'Element'."

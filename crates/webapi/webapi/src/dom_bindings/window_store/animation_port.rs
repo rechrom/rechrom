@@ -66,7 +66,7 @@ impl webapi_animation::AnimationStore for WindowWrapperStore {
             .iter()
             .filter_map(|property| {
                 let result = webapi_css::computed_style::GetPropertyValue(
-                    &document, node, index, property, None, None,
+                    &document, index, property, None, None,
                 )?;
                 match result.value {
                     HostValue::String(value) if !value.is_empty() => Some(cssom::CSSDeclaration {

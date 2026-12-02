@@ -29,11 +29,15 @@ pub struct BoundEvent {
     pub stop_immediate_propagation: bool,
 }
 
-/// The binding identity of a dispatch target (Window is object 0).
-pub fn NativeTargetId(target: &EventTargetRef) -> Option<HostObjectId> {
+/// ToV8Traits<EventTarget>::ToV8 (bindings/core/v8/to_v8_traits.h): the
+/// wrapper of a dispatch target. The Window is the realm's global object 0;
+/// a Node target is its `dom::Node`, the native object of its wrapper, whose
+/// wrapper identity is the node's id in this Window's Document arena. A
+/// generic EventTarget has no wrapper reachable from the target alone.
+pub fn ToV8Identity(target: &EventTargetRef) -> Option<HostObjectId> {
     match target.Kind() {
         EventTargetKind::Window => Some(0),
-        EventTargetKind::Node => target.ToNode().map(|node| node.Id()),
+        EventTargetKind::Node => target.ToNode().map(dom::Node::Id),
         EventTargetKind::Other => None,
     }
 }
@@ -53,7 +57,7 @@ impl BoundEvent {
                 .BaseEvent()
                 .target()
                 .as_ref()
-                .and_then(NativeTargetId)
+                .and_then(ToV8Identity)
         } else {
             Some(self.target)
         }
@@ -68,18 +72,18 @@ impl BoundEvent {
         let base = owner.BaseEvent();
         let mut targets = Vec::new();
         if finished {
-            targets.extend(base.target().as_ref().and_then(NativeTargetId));
+            targets.extend(base.target().as_ref().and_then(ToV8Identity));
         } else {
             if base.HasEventPath() {
                 let path = base.GetEventPath();
                 let nodes = path.borrow().NodeTargets();
-                targets.extend(nodes.iter().filter_map(NativeTargetId));
+                targets.extend(nodes.iter().filter_map(ToV8Identity));
             }
             targets.push(self.target);
             targets.push(self.current_target);
         }
-        targets.extend(owner.Submitter().as_ref().and_then(NativeTargetId));
-        targets.extend(owner.relatedTarget().as_ref().and_then(NativeTargetId));
+        targets.extend(owner.Submitter().as_ref().and_then(ToV8Identity));
+        targets.extend(owner.relatedTarget().as_ref().and_then(ToV8Identity));
         targets.retain(|&id| id != 0);
         targets
     }
@@ -93,11 +97,10 @@ pub fn EventPathTargets(native: &EventRef, current_target: HostObjectId) -> Vec<
         .composedPath(true)
         .into_iter()
         .filter_map(|target| match target.Kind() {
-            EventTargetKind::Window => Some(0),
-            EventTargetKind::Node => target.ToNode().map(|node| node.Id()),
             // A generic EventTarget has a singleton path and no DOM
             // node identity; its binding identity is currentTarget.
             EventTargetKind::Other => Some(current_target),
+            EventTargetKind::Window | EventTargetKind::Node => ToV8Identity(&target),
         })
         .collect()
 }
@@ -211,7 +214,7 @@ impl BoundEvents {
         let project = |target: Option<EventTargetRef>| {
             target
                 .as_ref()
-                .and_then(NativeTargetId)
+                .and_then(ToV8Identity)
                 .unwrap_or(fallback_target)
         };
         let phase = match base.eventPhase() {

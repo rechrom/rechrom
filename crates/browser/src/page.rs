@@ -2957,10 +2957,10 @@ impl PageState {
                     compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll,
                 );
             })),
-            write_scroll: Some(Box::new(move |target_node_id, offset| {
+            write_scroll: Some(Box::new(move |element: dom::Element, offset| {
                 scroll.ProgrammaticAnimations().CancelAll();
                 scroll.SetScrollOffset(document::ScrollMutation {
-                    target_node_id,
+                    target_node_id: element.Id(),
                     offset,
                     scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
                 });
@@ -2968,10 +2968,10 @@ impl PageState {
             // The Web Animations API's door (`web_animations`): the
             // Document's AnimationEngine.
             animation: Some(state.WebAnimationHost()),
-            update_style: Some(Box::new(move |id| {
+            update_style: Some(Box::new(move |node: dom::Node| {
                 style.ResolveStyles();
                 let mut document = style.document.borrow_mut();
-                let Some(node) = document.GetDocument().FindNodeById(id) else {
+                let Some(node) = node.Index(document.GetDocument()) else {
                     return;
                 };
                 crate::style_services::EnsureComputedStyleForNode(
@@ -3025,7 +3025,8 @@ impl PageState {
                     snap: !native.GetScrollSnapType().is_none,
                 })
             })),
-            read_metric: Some(Box::new(move |id, name| {
+            read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
+                let id = element.Id();
                 if !metric.EnsureLayoutOutputForNode(id) {
                     return None;
                 }
@@ -3036,19 +3037,20 @@ impl PageState {
             })),
             // Element::innerText (element_inner_text.cc:502-513):
             // UpdateStyleAndLayoutForNode, then the collector.
-            read_inner_text: Some(Box::new(move |id| {
-                inner_text.EnsureLayoutOutputForNode(id);
+            read_inner_text: Some(Box::new(move |element: dom::Element| {
+                inner_text.EnsureLayoutOutputForNode(element.Id());
                 let layout = inner_text.layout_engine.borrow();
                 let owner = inner_text.document.borrow();
                 local_frame_window::ElementInnerTextFromLayout(
                     layout.Output().as_ref(),
                     owner.GetDocument(),
-                    id,
+                    element,
                 )
             })),
             dispatch_synthetic: None,
             submit_form: None,
-            read_geometry: Some(Box::new(move |id| {
+            read_geometry: Some(Box::new(move |element: dom::Element| {
+                let id = element.Id();
                 if !geometry.EnsureLayoutOutputForNode(id) {
                     return Vec::new();
                 }

@@ -15,7 +15,7 @@ pub(super) struct DOMHostGraph {
     document: Rc<RefCell<DOM>>,
     streams: RefCell<
         HashMap<
-            dom::persistent_document::DOMOwnerHandle,
+            dom::Node,
             Rc<dom::node_references::NodeReferenceQueue>,
         >,
     >,

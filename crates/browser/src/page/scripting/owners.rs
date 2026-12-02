@@ -195,7 +195,7 @@ pub(super) struct PageWindowDocumentOwners {
     _executor: javascript::script_engine::ScriptExecutorHandle,
 }
 impl webapi::dom_bindings::NativeDOMDocumentOwner for PageWindowDocumentOwners {
-    fn DocumentIdentity(&self) -> dom::persistent_document::DOMOwnerHandle {
+    fn DocumentIdentity(&self) -> dom::Node {
         self.document.borrow().GetDocument().RootHandle()
     }
 }

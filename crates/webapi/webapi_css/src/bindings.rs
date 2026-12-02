@@ -33,7 +33,7 @@ pub enum CSSReceiver {
     /// arena index and its wrapper id, which the DOM mutation targets).
     InlineStyle { element: usize, element_id: HostObjectId },
     /// `getComputedStyle(element)`: CSSComputedStyleDeclaration.
-    ComputedStyle { element: usize, element_id: HostObjectId },
+    ComputedStyle { element: usize },
     /// A CSSStyleSheet (also its StyleSheet members).
     StyleSheet(StyleSheetRef),
     /// `sheet.cssRules` / `sheet.rules`.
@@ -140,10 +140,10 @@ pub fn Dispatch(
                 _ => CSSOperation::Done(result),
             })
         }
-        ("CSSStyleDeclaration", CSSReceiver::ComputedStyle { element, element_id }) => {
+        ("CSSStyleDeclaration", CSSReceiver::ComputedStyle { element }) => {
             let mut binding =
                 crate::computed_style::ComputedStyleDeclarationBinding::new(
-                    services, element, element_id,
+                    services, element,
                 );
             crate::idl::DispatchCSSStyleDeclaration(&mut binding, operation, member, arguments)
                 .map(CSSOperation::Done)

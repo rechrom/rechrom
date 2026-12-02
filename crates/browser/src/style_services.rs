@@ -463,7 +463,7 @@ pub(crate) fn CreateLayoutBindingsHost(
     });
     let geometry = measure.clone();
     DOMBindingsHost {
-        update_style: Some(Box::new(move |id| {
+        update_style: Some(Box::new(move |node: dom::Node| {
             let mut document = resolve_document.borrow_mut();
             let constraints = resolve_constraints.borrow();
             let mut engine = style::StyleEngine::new(&document);
@@ -473,7 +473,7 @@ pub(crate) fn CreateLayoutBindingsHost(
                 &constraints,
                 style::PreferredColorScheme::kLight,
             );
-            if let Some(node) = document.GetDocument().FindNodeById(id) {
+            if let Some(node) = node.Index(document.GetDocument()) {
                 EnsureComputedStyleForNode(
                     &mut engine,
                     &mut document,
@@ -484,7 +484,8 @@ pub(crate) fn CreateLayoutBindingsHost(
                 );
             }
         })),
-        read_metric: Some(Box::new(move |id, name| {
+        read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
+            let id = element.Id();
             let layout = measure();
             let layout = layout.borrow();
             let metric = layout::output::LayoutMetric::try_from(name).ok()?;
@@ -493,7 +494,8 @@ pub(crate) fn CreateLayoutBindingsHost(
                 .Node(id)
                 .map_or(Some(0.), |node| node.Metric(metric))
         })),
-        read_geometry: Some(Box::new(move |id| {
+        read_geometry: Some(Box::new(move |element: dom::Element| {
+            let id = element.Id();
             let layout = geometry();
             let layout = layout.borrow();
             let frame_layout_zoom = geometry_constraints.borrow().layout_zoom_factor as f32;
@@ -670,7 +672,7 @@ pub(crate) fn CreateStyleBindingsHost(
     let user_agent = UserAgentStyleSheets::new();
     let engine = RefCell::new(style::StyleEngine::new(&document.borrow()));
     DOMBindingsHost {
-        update_style: Some(Box::new(move |id| {
+        update_style: Some(Box::new(move |node: dom::Node| {
             let mut heap_scope = foundation::LayoutHeapScope::new();
             let mut owner = document.borrow_mut();
             let environment = environment.borrow();
@@ -679,7 +681,7 @@ pub(crate) fn CreateStyleBindingsHost(
                 .borrow_mut()
                 .Update(&mut *owner, &environment, sheets)
                 .unwrap_or_else(|error| panic!("StyleEngine update failed: {error}"));
-            if let Some(node) = owner.GetDocument().FindNodeById(id) {
+            if let Some(node) = node.Index(owner.GetDocument()) {
                 engine
                     .borrow_mut()
                     .EnsureComputedStyle(&mut *owner, &environment, sheets, node)

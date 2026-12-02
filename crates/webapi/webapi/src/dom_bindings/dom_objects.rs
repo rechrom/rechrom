@@ -41,6 +41,9 @@ impl webapi_dom::observers::ObserverHost for window_store::WindowWrapperStore {
     fn IsContextDestroyed(&self) -> bool {
         webapi_bindings::wrapper_store::NativeObjectStore::IsContextDestroyed(self)
     }
+    fn Document(&self) -> Option<Rc<RefCell<DOM>>> {
+        webapi_fetch::wrapper_store::FetchExecutionContext::Document(self)
+    }
 }
 
 impl DOMJavaScriptBindings {

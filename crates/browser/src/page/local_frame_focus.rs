@@ -1076,11 +1076,11 @@ impl LocalFrameDomain {
     pub(super) fn DocumentFocusState(
         &self,
         token: u64,
-        identity: u128,
+        document_node: dom::Node,
     ) -> Option<webapi::dom_bindings::DocumentFocusState> {
         let page = self.page.upgrade()?;
         let document = self.Document(token)?;
-        if document.borrow().GetDocument().RootHandle().Identity() != identity {
+        if document.borrow().GetDocument().RootHandle() != document_node {
             return None;
         }
         let engine = self.FocusInteraction(token)?;

@@ -10,26 +10,25 @@
 
 use foundation::paint_rect::PaintRect;
 use foundation::LayoutOffset;
-use javascript::javascript_runtime::HostObjectId;
 
 /// Document::UpdateStyleAndLayoutTreeForElement, then ensure the element's
 /// computed style (getComputedStyle, Element.checkVisibility, ...).
-pub type UpdateStyleForNode = Box<dyn FnMut(HostObjectId)>;
+pub type UpdateStyleForNode = Box<dyn FnMut(dom::Node)>;
 
 /// Document::UpdateStyleAndLayoutForNode, then Element::getClientRects:
 /// the element's border-box rects in CSS pixels, empty without a box.
-pub type ReadElementGeometry = Box<dyn FnMut(HostObjectId) -> Vec<PaintRect>>;
+pub type ReadElementGeometry = Box<dyn FnMut(dom::Element) -> Vec<PaintRect>>;
 
 /// Document::UpdateStyleAndLayoutForNode, then one used layout metric of
 /// the element (offsetWidth, clientHeight, scrollWidth, borderBoxWidth,
 /// contentHeight, ...). `None` means the metric is not applicable (for
 /// example CSS width on a non-replaced inline); CSSOM then serializes the
 /// computed value.
-pub type ReadUsedMetric = Box<dyn FnMut(HostObjectId, &str) -> Option<f64>>;
+pub type ReadUsedMetric = Box<dyn FnMut(dom::Element, &str) -> Option<f64>>;
 
 /// Element::setScrollLeft / setScrollTop: the Page routes the new offset
 /// through the element's scrollable area.
-pub type WriteElementScroll = Box<dyn FnMut(HostObjectId, LayoutOffset)>;
+pub type WriteElementScroll = Box<dyn FnMut(dom::Element, LayoutOffset)>;
 
 /// The Page's observer targets of this Window's Document (`observers`):
 /// the canonical layout-backed target an Element (or the Document, as an
@@ -43,17 +42,17 @@ pub trait ObserverTargets {
     /// Document for an explicit root); `None` for any other node.
     fn IntersectionTarget(
         &self,
-        node: HostObjectId,
+        node: dom::Node,
     ) -> Option<std::rc::Rc<dyn intersection_observer::IntersectionObserverTarget>>;
     /// The Document's IntersectionObserver environment, creating its
     /// controller on first use.
     fn IntersectionEnvironment(
         &self,
     ) -> Option<std::rc::Rc<dyn intersection_observer::IntersectionObserverEnvironment>>;
-    /// The ResizeObserver target of Element `node`.
+    /// The ResizeObserver target of Element `element`.
     fn ResizeTarget(
         &self,
-        node: HostObjectId,
+        element: dom::Element,
     ) -> Option<std::rc::Rc<dyn resize_observer::ResizeObserverTarget>>;
 }
 

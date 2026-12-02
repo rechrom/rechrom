@@ -34,6 +34,6 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn ElementGeometryCall(&mut self, receiver: HostObjectId, member: &str) -> Option<HostResult> {
-        geometry::ElementGeometryCall(&*self.native_store, self.services.host.read_geometry.as_mut(), receiver, member)
+        geometry::ElementGeometryCall(&*self.native_store, &self.document, self.services.host.read_geometry.as_mut(), receiver, member)
     }
 }

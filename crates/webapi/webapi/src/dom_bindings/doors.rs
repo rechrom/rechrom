@@ -84,7 +84,7 @@ pub struct DOMBindingsHost {
         >,
     >,
     /// Live page/frame focus projected for this original Document identity.
-    pub read_document_focus: Option<Rc<dyn Fn(u128) -> Option<DocumentFocusState>>>,
+    pub read_document_focus: Option<Rc<dyn Fn(dom::Node) -> Option<DocumentFocusState>>>,
     pub validate_form: Option<FormValidationHandler>,
     pub read_frame: Option<FramePropertyGetter>,
     /// Page supplies its clock domain. Standalone bindings use a real local

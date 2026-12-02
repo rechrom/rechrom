@@ -195,7 +195,7 @@ pub trait ScriptMutationObserverHost {
 pub struct DOMNativeMutationObservers {
     self_: Weak<Self>,
     document: Weak<RefCell<DOM>>,
-    document_identity: dom::persistent_document::DOMOwnerHandle,
+    document_identity: dom::Node,
     queue: RefCell<Option<Rc<dyn JavaScriptAgentMicrotasks>>>,
     script_delivery: RefCell<WeakJavaScriptFunction>,
     object_namespace: RefCell<WeakJavaScriptHostObjectNamespace>,

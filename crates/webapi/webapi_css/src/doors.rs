@@ -12,17 +12,16 @@
 //! callback serves both areas); the aliases are repeated here because areas
 //! never name each other.
 
-use javascript::javascript_runtime::HostObjectId;
 
 /// Document::UpdateStyleAndLayoutTreeForElement, then ensure the element's
 /// computed style (CSSComputedStyleDeclaration::GetPropertyCSSValue).
-pub type UpdateStyleForNode = Box<dyn FnMut(HostObjectId)>;
+pub type UpdateStyleForNode = Box<dyn FnMut(dom::Node)>;
 
 /// Document::UpdateStyleAndLayoutForNode, then one used layout metric of
 /// the element (borderBoxWidth, contentHeight, ...). `None` means the metric
 /// is not applicable (for example CSS width on a non-replaced inline);
 /// CSSOM then serializes the computed value.
-pub type ReadUsedMetric = Box<dyn FnMut(HostObjectId, &str) -> Option<f64>>;
+pub type ReadUsedMetric = Box<dyn FnMut(dom::Element, &str) -> Option<f64>>;
 
 /// A constructed stylesheet's contents or a TreeScope's adoptedStyleSheets
 /// changed without a DOM node mutation (Document::StyleEngine

@@ -17,7 +17,7 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
             .host
             .read_document_focus
             .as_ref()
-            .and_then(|read| read(document.RootHandle().Identity()))
+            .and_then(|read| read(document.RootHandle()))
             .is_some_and(|focus| focus.has_focus)
     }
 
@@ -142,7 +142,7 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
     /// state for the document's frame, else the focus the Window recorded.
     fn ActiveElement(&self, document: &dom::Document) -> Option<HostObjectId> {
         if let Some(read) = &self.services.host.read_document_focus {
-            read(document.RootHandle().Identity()).and_then(|focus| focus.active_element)
+            read(document.RootHandle()).and_then(|focus| focus.active_element)
         } else {
             self.focused_node
         }
