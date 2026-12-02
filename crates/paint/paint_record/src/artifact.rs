@@ -310,8 +310,12 @@ pub fn DocumentRecordArtifact(record: &DocumentPaintArtifactRecord) -> Option<&P
     record.producer.downcast_ref::<PaintRecording>()
 }
 
+/// One content-only resource change applied in place to the committed
+/// artifact (LayoutImage::ImageChanged, core/layout/layout_image.cc:139-196).
+/// The facade's `paint::PaintMutation::ImageChanged` reaches it through
+/// `PaintEngine::Apply`.
 #[derive(Clone)]
-pub enum PaintMutation {
+pub enum ResourceMutation {
     ImageChanged {
         image_id: image_resource::ImageId,
         revision: u64,
@@ -319,16 +323,8 @@ pub enum PaintMutation {
     },
 }
 
-/// Resource-only changes applied to an already committed artifact. The Page
-/// chooses which update entered the pipeline; PaintEngine owns immutable
-/// artifact replacement and validation.
-pub enum PaintResourceUpdate {
-    Snapshot(Arc<PaintResources>),
-    Mutations(Vec<PaintMutation>),
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct PaintMutationResult {
+pub struct ResourceMutationResult {
     pub damaged_records: Vec<ImagePaintDependency>,
 }
 
@@ -720,9 +716,9 @@ impl PaintRecording {
     /// artifact value. Arc copy-on-write remains the facade's publication job.
     pub fn ApplyResourceMutation(
         &mut self,
-        mutation: PaintMutation,
-    ) -> Option<PaintMutationResult> {
-        let PaintMutation::ImageChanged {
+        mutation: ResourceMutation,
+    ) -> Option<ResourceMutationResult> {
+        let ResourceMutation::ImageChanged {
             image_id,
             revision,
             frame,
@@ -747,7 +743,7 @@ impl PaintRecording {
             {
                 return None;
             }
-            return Some(PaintMutationResult::default());
+            return Some(ResourceMutationResult::default());
         }
         let damaged_records = self.image_dependencies.dependencies(image_id).to_vec();
         let mut resources = old_resources.clone();
@@ -765,7 +761,7 @@ impl PaintRecording {
         ));
         self.resources = Some(Arc::new(resources));
         self.RefreshImageContentRevisions();
-        Some(PaintMutationResult { damaged_records })
+        Some(ResourceMutationResult { damaged_records })
     }
 
     /// Rebuild the per-record image-content proof from the canonical retained

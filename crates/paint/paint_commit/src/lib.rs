@@ -15,8 +15,8 @@ pub use paint_model::{PaintCompositorViewport, PaintCompositorViewportMode};
 pub use paint_record::{artifact_access, artifact_writer, ArtifactAccess, ArtifactAccessScope};
 pub use paint_record::{
     DocumentPaintArtifactRecord, DocumentRecordArtifact, NewDocumentPaintArtifactRecord,
-    PaintRecordForArtifact, PaintRecordForItem, ImageDependencyIndex, ImagePaintDependency, PaintMutation,
-    PaintMutationResult, PaintResourceUpdate,
+    PaintRecordForArtifact, PaintRecordForItem, ImageDependencyIndex, ImagePaintDependency,
+    ResourceMutation, ResourceMutationResult,
 };
 
 /// Completed recording value as exposed across the Paint package boundary.

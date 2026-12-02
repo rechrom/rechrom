@@ -55,9 +55,9 @@ pub use paint_commit::{artifact_access, artifact_writer, ArtifactAccess, Artifac
 pub use paint_commit::{
     DocumentPaintArtifactRecord, DocumentRecordArtifact, NewDocumentPaintArtifactRecord,
     PaintRecordForArtifact, PaintRecordForItem, ImageDependencyIndex, ImagePaintDependency, PaintArtifact,
-    PaintCompositorViewport, PaintCompositorViewportMode, PaintMutation, PaintMutationResult,
-    PaintOutput, PaintResourceUpdate,
+    PaintCompositorViewport, PaintCompositorViewportMode, PaintOutput,
 };
+use paint_commit::ResourceMutation;
 
 #[cfg(test)]
 #[test]
@@ -247,7 +247,7 @@ fn document_image_mutation_retains_recording_and_targets_its_client() {
         record: next_record,
     });
     let result = engine
-        .ApplyMutation(PaintMutation::ImageChanged {
+        .ApplyResourceMutation(ResourceMutation::ImageChanged {
             image_id: 7,
             revision: 2,
             frame: frame.clone(),
@@ -271,7 +271,7 @@ fn document_image_mutation_retains_recording_and_targets_its_client() {
     assert_eq!(old.resources.as_ref().unwrap().images[0].revision, 1);
     assert_eq!(next.resources.as_ref().unwrap().images[0].revision, 2);
     let subsumed = engine
-        .ApplyMutation(PaintMutation::ImageChanged {
+        .ApplyResourceMutation(ResourceMutation::ImageChanged {
             image_id: 7,
             revision: 2,
             frame,
@@ -1102,10 +1102,6 @@ pub trait PaintLifecycle {
         layout_output: &layout::paint::LayoutPaintOutput,
         editing: EditingPaintState,
     );
-    /// Publish actual EmbeddedContentView owners for the next cross-document
-    /// walk. This never records a child artifact or changes child lifecycle.
-    fn SetLocalFrameViews(&mut self, views: &[LocalFrameViewPaintInput<'_>]);
-    fn SetBlockingWheelEventHandlerTargets(&mut self, targets: Arc<[u64]>);
     fn PrePaintWithLocalFrameViews(
         &mut self,
         layout_output: &layout::paint::LayoutPaintOutput,
@@ -1152,10 +1148,6 @@ pub trait PaintLifecycle {
         lifecycle: &dyn PaintLifecycleObserver,
         document: canvas::CanvasDocumentIdentity,
     );
-    /// Publish the resident compositor layer used by VideoPainter's normal
-    /// foreground path. Passing `None` detaches the node without affecting
-    /// unrelated paint resources or the package graph.
-    fn SetForeignLayer(&mut self, node_id: u64, layer: Option<Arc<dyn ForeignLayer>>);
     fn GetPrePaintUpdateStats(&self) -> crate::pre_paint_tree_walk::PrePaintUpdateStats;
     fn GetPaintResult(&self) -> Option<&Arc<PaintArtifact>>;
     fn GetPerformanceSnapshot(&self) -> crate::performance::PaintPerformanceSnapshot;
@@ -1172,19 +1164,6 @@ impl PaintLifecycle for PaintEngine {
         editing: EditingPaintState,
     ) {
         self.PaintInternal(layout_output, editing, None, None, None);
-    }
-    fn SetLocalFrameViews(&mut self, views: &[LocalFrameViewPaintInput<'_>]) {
-        self.pre_paint.SetLocalFrameViews(views.iter().map(|view| {
-            prepaint::pre_paint_tree_walk::EmbeddedLocalFrameView::new(
-                view.owner,
-                view.layout,
-                view.is_cross_origin_to_parent,
-            )
-            .WithBlockingWheelEventHandlerTargets(view.blocking_wheel_targets.clone())
-        }));
-    }
-    fn SetBlockingWheelEventHandlerTargets(&mut self, targets: Arc<[u64]>) {
-        self.pre_paint.SetBlockingWheelEventHandlerTargets(targets);
     }
 
     fn PrePaintWithLocalFrameViews(
@@ -1309,15 +1288,6 @@ impl PaintLifecycle for PaintEngine {
         );
     }
 
-    fn SetForeignLayer(&mut self, node_id: u64, layer: Option<Arc<dyn ForeignLayer>>) {
-        self.foreign_layers_changed = true;
-        if let Some(layer) = layer {
-            self.foreign_layers.insert(node_id, layer);
-        } else {
-            self.foreign_layers.remove(&node_id);
-        }
-    }
-
     fn GetPrePaintUpdateStats(&self) -> crate::pre_paint_tree_walk::PrePaintUpdateStats {
         self.pre_paint.stats
     }
@@ -1390,58 +1360,158 @@ impl PaintLifecycle for PaintEngine {
     }
 }
 
-/// Resource-only updates of the committed artifact: new resource catalogs
-/// and resource mutations without a new paint (Blink ImageResourceContent
-/// observers invalidate only the records that sample the resource).
-pub trait PaintResourceUpdates {
-    /// Publish a new immutable resource catalog while retaining the recorded
-    /// display items and paint properties. This is the document-image analogue
-    /// of ImageResourceContent invalidation: stable resource ids let the
-    /// compositor damage only records that sample changed pixels.
-    fn UpdatePaintResources(&mut self, resources: Arc<PaintResources>) -> bool;
-    fn ApplyMutation(&mut self, mutation: PaintMutation) -> Option<PaintMutationResult>;
-    /// Apply resource-only changes to the artifact this engine's persistent
+impl PaintEngine {
+    /// The one door for every outside input to Paint. Runs synchronously,
+    /// changes only Paint's own state through its private setters and
+    /// reports which lifecycle phases became dirty:
+    /// - `paint_resources`: the change was applied in place to the current
+    ///   artifact (resource catalog or one image revision); the artifact
+    ///   must reach Layerize, no repaint is needed.
+    /// - `paint`: PrePaint/Paint must run (no artifact yet, a rejected
+    ///   in-place resource change, a viewport, cc layer, wheel-target or
+    ///   deferred property change).
+    /// - `NONE`: nothing changed.
+    ///
+    /// Resource changes go to the artifact this engine's persistent
     /// PaintController data owns. Chromium's PaintControllerPersistentData
     /// is the only document-side owner of the current PaintArtifact
     /// (paint_controller.h:85-99); LocalFrameView reads it there
     /// (local_frame_view.cc:4399-4406) and the embedder never holds its own
     /// reference. The update is in place; Arc copy-on-write happens only
     /// while Layerize still retains the previous artifact (the
-    /// PaintArtifactCompositor's retained reference). Returns false when no
-    /// artifact exists or a resource mutation is rejected.
-    fn PublishResourceUpdate(&mut self, update: PaintResourceUpdate) -> bool;
-}
+    /// PaintArtifactCompositor's retained reference).
+    pub fn Apply(
+        &mut self,
+        mutation: crate::mutation::PaintMutation,
+    ) -> foundation::LifecycleInvalidation {
+        use crate::mutation::PaintMutation;
+        use foundation::LifecycleInvalidation;
+        match mutation {
+            PaintMutation::ImageChanged {
+                image_id,
+                revision,
+                frame,
+            } => {
+                let before = self
+                    .persistent_data
+                    .GetPaintArtifact()
+                    .and_then(|artifact| artifact.resources.as_ref())
+                    .map(Arc::as_ptr);
+                if self
+                    .ApplyResourceMutation(ResourceMutation::ImageChanged {
+                        image_id,
+                        revision,
+                        frame,
+                    })
+                    .is_none()
+                {
+                    // No artifact yet, or the in-place change was rejected
+                    // (size or content-kind change): only a repaint can
+                    // record the new image.
+                    return LifecycleInvalidation::PAINT;
+                }
+                let after = self
+                    .persistent_data
+                    .GetPaintArtifact()
+                    .and_then(|artifact| artifact.resources.as_ref())
+                    .map(Arc::as_ptr);
+                if before == after {
+                    // The committed revision already subsumes this change.
+                    LifecycleInvalidation::NONE
+                } else {
+                    LifecycleInvalidation::PAINT_RESOURCES
+                }
+            }
+            PaintMutation::ResourcesChanged(resources) => self.UpdatePaintResources(resources),
+            PaintMutation::ScheduleDeferredPropertyUpdates { node_ids } => {
+                if node_ids.is_empty() && self.animation_targeted_nodes.is_empty() {
+                    return LifecycleInvalidation::NONE;
+                }
+                self.animation_targeted_nodes = node_ids;
+                LifecycleInvalidation::PAINT
+            }
+            PaintMutation::CancelDeferredPropertyUpdates => {
+                self.animation_targeted_nodes.clear();
+                LifecycleInvalidation::NONE
+            }
+            PaintMutation::VisualViewportChanged(state) => {
+                if self.pre_paint.SetVisualViewportState(state) {
+                    LifecycleInvalidation::PAINT
+                } else {
+                    LifecycleInvalidation::NONE
+                }
+            }
+            PaintMutation::SetCcLayer { node_id, layer } => {
+                self.SetForeignLayer(node_id, layer);
+                LifecycleInvalidation::PAINT
+            }
+            PaintMutation::BlockingWheelEventHandlersChanged(targets) => {
+                if self.pre_paint.SetBlockingWheelEventHandlerTargets(targets) {
+                    LifecycleInvalidation::PAINT
+                } else {
+                    LifecycleInvalidation::NONE
+                }
+            }
+        }
+    }
 
-impl PaintResourceUpdates for PaintEngine {
-    fn UpdatePaintResources(&mut self, resources: Arc<PaintResources>) -> bool {
+    /// Publish a new immutable resource catalog while retaining the recorded
+    /// display items and paint properties. This is the document-image analogue
+    /// of ImageResourceContent invalidation: stable resource ids let the
+    /// compositor damage only records that sample changed pixels.
+    fn UpdatePaintResources(
+        &mut self,
+        resources: Arc<PaintResources>,
+    ) -> foundation::LifecycleInvalidation {
         ValidateReplayResources(Some(&resources));
         let Some(artifact) = self.persistent_data.GetPaintArtifactMut() else {
-            return false;
+            // No artifact holds a catalog yet: the next Paint records with it.
+            return foundation::LifecycleInvalidation::PAINT;
         };
         if artifact
             .resources
             .as_ref()
             .is_some_and(|current| Arc::ptr_eq(current, &resources))
         {
-            return true;
+            return foundation::LifecycleInvalidation::NONE;
         }
         let artifact = Arc::make_mut(artifact);
         artifact.ReplaceResources(resources);
-        true
+        foundation::LifecycleInvalidation::PAINT_RESOURCES
     }
-    fn ApplyMutation(&mut self, mutation: PaintMutation) -> Option<PaintMutationResult> {
+
+    fn ApplyResourceMutation(
+        &mut self,
+        mutation: ResourceMutation,
+    ) -> Option<paint_commit::ResourceMutationResult> {
         let artifact = self.persistent_data.GetPaintArtifactMut()?;
         let artifact = Arc::make_mut(artifact);
         artifact.ApplyResourceMutation(mutation)
     }
 
-    fn PublishResourceUpdate(&mut self, update: PaintResourceUpdate) -> bool {
-        match update {
-            PaintResourceUpdate::Snapshot(resources) => self.UpdatePaintResources(resources),
-            PaintResourceUpdate::Mutations(mutations) => mutations
-                .into_iter()
-                .all(|mutation| self.ApplyMutation(mutation).is_some()),
+    /// Publish the resident compositor layer used by VideoPainter's normal
+    /// foreground path. Passing `None` detaches the node without affecting
+    /// unrelated paint resources or the package graph.
+    fn SetForeignLayer(&mut self, node_id: u64, layer: Option<Arc<dyn ForeignLayer>>) {
+        self.foreign_layers_changed = true;
+        if let Some(layer) = layer {
+            self.foreign_layers.insert(node_id, layer);
+        } else {
+            self.foreign_layers.remove(&node_id);
         }
+    }
+
+    /// Publish actual EmbeddedContentView owners for the next cross-document
+    /// walk. This never records a child artifact or changes child lifecycle.
+    fn SetLocalFrameViews(&mut self, views: &[LocalFrameViewPaintInput<'_>]) {
+        self.pre_paint.SetLocalFrameViews(views.iter().map(|view| {
+            prepaint::pre_paint_tree_walk::EmbeddedLocalFrameView::new(
+                view.owner,
+                view.layout,
+                view.is_cross_origin_to_parent,
+            )
+            .WithBlockingWheelEventHandlerTargets(view.blocking_wheel_targets.clone())
+        }));
     }
 }
 
@@ -1451,7 +1521,6 @@ impl PaintResourceUpdates for PaintEngine {
 /// PaintLayerScrollableArea::UpdateScrollOffset's direct scroll-translation
 /// update, core/paint/paint_property_tree_builder.cc).
 pub trait PaintPropertyUpdates {
-    fn ApplyAnimationMutation(&mut self, mutation: animation::PaintMutation);
     fn AnimationTargetedNodes(&self) -> &[u64];
     /// Source: LocalFrameView::ExecuteAllPendingUpdates and
     /// PaintPropertyTreeBuilder::DirectlyUpdate{TransformMatrix,OpacityValue}.
@@ -1474,17 +1543,6 @@ pub trait PaintPropertyUpdates {
         &self,
         targeted_nodes: &[u64],
     ) -> Vec<prepaint::CompositedAnimationPropertyBinding>;
-    /// Apply a content-only image mutation to the committed artifact. Stable
-    /// display items remain shared; the retained dependency index identifies
-    /// exactly which paint clients LayerTile must invalidate.
-    /// VisualViewport native scalar input. PrePaint updates its existing
-    /// property slot during the ordinary walk; it never allocates a second id.
-    fn SetVisualViewportState(&mut self, state: paint_model::PaintVisualViewportState);
-    fn SetVisualViewportScrollOffset(
-        &mut self,
-        element: foundation::CompositorElementId,
-        offset: foundation::gfx::Vector2dF,
-    );
     /// Requires the source retained-geometry proof from Page, just as the
     /// existing scroll update path. A rejection leaves the artifact unchanged.
     #[doc(hidden)]
@@ -1498,15 +1556,6 @@ pub trait PaintPropertyUpdates {
 }
 
 impl PaintPropertyUpdates for PaintEngine {
-    fn ApplyAnimationMutation(&mut self, mutation: animation::PaintMutation) {
-        match mutation {
-            animation::PaintMutation::SetTargetedProperties { node_ids } => {
-                self.animation_targeted_nodes = node_ids;
-            }
-            animation::PaintMutation::Commit => self.animation_targeted_nodes.clear(),
-        }
-    }
-
     fn AnimationTargetedNodes(&self) -> &[u64] {
         &self.animation_targeted_nodes
     }
@@ -1562,18 +1611,6 @@ impl PaintPropertyUpdates for PaintEngine {
     ) -> Vec<prepaint::CompositedAnimationPropertyBinding> {
         self.pre_paint
             .CompositedAnimationPropertyBindings(targeted_nodes)
-    }
-
-    fn SetVisualViewportState(&mut self, state: paint_model::PaintVisualViewportState) {
-        self.pre_paint.SetVisualViewportState(state);
-    }
-    fn SetVisualViewportScrollOffset(
-        &mut self,
-        element: foundation::CompositorElementId,
-        offset: foundation::gfx::Vector2dF,
-    ) {
-        self.pre_paint
-            .SetVisualViewportScrollOffset(element, offset);
     }
 
     #[doc(hidden)]

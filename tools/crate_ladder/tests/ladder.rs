@@ -154,7 +154,7 @@ const ENGINES: &[Engine] = &[
             "paint_commit",
         ],
         // HTMLCanvasPainter paints the canvas frame (core/paint/html_canvas_painter.cc).
-        uses: &["layout", "animation", "canvas"],
+        uses: &["layout", "canvas"],
     },
     Engine {
         name: "Layerize",

@@ -4815,9 +4815,14 @@ impl PrePaintTreeWalk {
     /// The standalone LayoutView supplies the outer layout viewport. Paint's
     /// retained Page viewport nodes supply Chromium's scale-1 visual viewport;
     /// PAC receives references to both owners and only translates them to cc.
-    pub fn SetVisualViewportState(&mut self, state: paint_model::PaintVisualViewportState) {
+    /// Returns whether the scalar state changed (VisualViewport's setters
+    /// mark needs_paint_property_update_ only on a change,
+    /// core/frame/visual_viewport.cc:409,436,614,633,654).
+    pub fn SetVisualViewportState(&mut self, state: paint_model::PaintVisualViewportState) -> bool {
         assert!(state.scale.is_finite() && state.scale > 0.);
+        let changed = self.visual_viewport_state != Some(state);
         self.visual_viewport_state = Some(state);
+        changed
     }
     pub fn SetVisualViewportScrollOffset(
         &mut self,
@@ -6040,8 +6045,11 @@ impl PrePaintTreeWalk {
             });
         self.local_frame_views = views;
     }
-    pub fn SetBlockingWheelEventHandlerTargets(&mut self, targets: Arc<[u64]>) {
+    /// Returns whether the target set changed.
+    pub fn SetBlockingWheelEventHandlerTargets(&mut self, targets: Arc<[u64]>) -> bool {
+        let changed = *self.root_blocking_wheel_targets != *targets;
         self.root_blocking_wheel_targets = targets;
+        changed
     }
 
     pub fn LocalFramePrePaintCompleted(&self, owner_client: u64) -> bool {
