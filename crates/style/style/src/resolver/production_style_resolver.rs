@@ -3125,9 +3125,7 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
             // element as a normal element.
             matching_pseudo = StyleRequest::Element();
         }
-        let context = ElementResolveContext {
-            element: matching_element,
-        };
+        let context = ElementResolveContext::ForElement(matching_element);
         let recalc = collector.recalc.clone();
         let mut result = collector.result.borrow_mut();
         let first_result = result.GetMatchedProperties().len();
