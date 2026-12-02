@@ -1,6 +1,6 @@
 //! HTMLInputElement's canonical value/storage boundary. The injected source
 //! InputType supplies sanitization; DOM retains the resulting UTF-16 owner.
-use crate::{persistent_document::DOMOwnerHandle, DOMInputType};
+use crate::{DOMInputType};
 use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DOMInputValueMode {
@@ -23,7 +23,7 @@ pub trait DOMInputValueSanitizer {
     fn SanitizeValue(&self, request: DOMInputValueRequest<'_>) -> Rc<[u16]>;
     fn DidCommitValue(
         &self,
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
         kind: DOMInputType,
         value: &[u16],
         revision: u64,

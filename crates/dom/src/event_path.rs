@@ -5,7 +5,7 @@
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15. See
 //! third_party/NOTICE.chromium-event-path for source attribution.
 
-use crate::persistent_document::{DOMNamespace, DOMNodeType, DOMOwnerHandle, DOMShadowRootMode};
+use crate::persistent_document::{DOMNamespace, DOMNodeType, DOMShadowRootMode};
 use crate::Document;
 use std::collections::HashMap;
 
@@ -60,7 +60,7 @@ pub struct DOMEventPathNodeFacts {
     pub is_pseudo_element: bool,
     pub has_parent: bool,
     /// Full document identity; node IDs alone can collide across adopted arenas.
-    pub document_owner: DOMOwnerHandle,
+    pub document_owner: crate::Node,
 }
 
 /// A dispatch-time snapshot. No arena references or live assignment/tree state

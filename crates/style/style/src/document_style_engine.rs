@@ -48,7 +48,7 @@ use crate::{
 use cssom::css_style_sheet::{CSSStyleSheet, CSSUserAgentStyleSheetRole};
 use dom::{
     persistent_document::{
-        CompatibilityMode, DOMNamespace, DOMNodeType, DOMOwnerHandle, PseudoContent, PseudoElement,
+        CompatibilityMode, DOMNamespace, DOMNodeType, PseudoContent, PseudoElement,
         ResolvedNodeStyle, ResolvedStyleResources,
     },
     style_state::{StyleChange, StyleUpdateImpact, StyleUpdateStats},
@@ -397,7 +397,7 @@ struct RetainedResolverRuleSets {
     // Document::CollectionMembershipKey changes on every child-list,
     // shadow-root or ordinary attribute change, but not on a CSSOM inline
     // style write, so a per-frame `element.style` mutation keeps the bundle.
-    structure: (DOMOwnerHandle, u64),
+    structure: (dom::Node, u64),
     rule_sets: Rc<ProductionResolverRuleSets>,
     // Diagnostic counters the assembly would have reported, replayed on reuse.
     rule_sets_consulted: usize,
@@ -888,7 +888,7 @@ pub struct DocumentStyleEngine {
     detached: bool,
     detach_scope: Rc<crate::style_detach_scope::StyleDetachState>,
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
-    document: DOMOwnerHandle,
+    document: dom::Node,
     text_track_owners: HashMap<usize, Rc<dyn crate::vtt_style::TextTrackStyleOwner>>,
     selectors: Rc<RefCell<PersistentSelectorService>>,
     interaction_changed_nodes: HashSet<u64>,

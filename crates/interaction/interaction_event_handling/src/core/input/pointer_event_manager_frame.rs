@@ -51,9 +51,8 @@ use super::pointer_event_manager::{
     PointerEventEnvironment, PointerEventTarget, PointerMouseManager, PointerNodeEventContexts,
     PointerPanAction, PointerResizeArea, PointerTouchAction,
 };
-use super::touch_adjustment::{
-    NodeRef as AdjustmentNode, PointerAdjustmentDOMFacts, TouchAdjustmentCandidateType,
-};
+
+use super::touch_adjustment::{PointerAdjustmentDOMFacts, TouchAdjustmentCandidateType};
 use super::touch_event_manager::TouchEventEnvironment;
 use crate::core::frame::local_frame_view::{LocalFramePage, LocalFrameView};
 
@@ -192,7 +191,7 @@ impl<'d, 'scope> FramePointerFrame<'d, 'scope> {
         candidate: TouchAdjustmentCandidateType,
         location: &HitTestLocation,
         result: &Hit,
-    ) -> Option<(AdjustmentNode, foundation::gfx::Point)> {
+    ) -> Option<(dom::Node, foundation::gfx::Point)> {
         let (id, point) = self.view.BestTouchAdjustment(candidate, location, result, self)?;
         let node = result
             .ListBasedTestResult()

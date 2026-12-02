@@ -175,7 +175,7 @@ impl NativeEventHandlerFrame {
     }
     pub(super) fn HitNodeFrameIdentity(
         &self,
-        node: &interaction::hit_test::core::layout::hit_test_result::NodeRef,
+        node: &dom::Node,
     ) -> Option<Rc<()>> {
         let id = node.Id();
         let identity = node.Identity();
@@ -589,7 +589,7 @@ impl PageEventHandlerFrameDomain for NativeEventHandlerFrame {
     }
     fn HitNodeFrameIdentity(
         &self,
-        node: &interaction::hit_test::core::layout::hit_test_result::NodeRef,
+        node: &dom::Node,
     ) -> Option<Rc<()>> {
         NativeEventHandlerFrame::HitNodeFrameIdentity(self, node)
     }

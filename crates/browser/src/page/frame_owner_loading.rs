@@ -11,7 +11,7 @@ use dom::{
         FrameOwnerLoadingServices, FrameOwnerNavigation, FrameOwnerParentFacts,
         FrameTrustTokenParams,
     },
-    persistent_document::{DOMOwnerHandle, SecurityOrigin},
+    persistent_document::{SecurityOrigin},
 };
 
 pub(super) struct PageFrameOwnerLoadingClient {
@@ -19,7 +19,7 @@ pub(super) struct PageFrameOwnerLoadingClient {
     pub parent: u64,
 }
 struct PageFrameOwnerLoadingServices {
-    document: DOMOwnerHandle,
+    document: dom::Node,
     parent: Result<Option<FrameOwnerParentFacts>, FrameOwnerLoadError>,
     origin: Rc<SecurityOrigin>,
     domain: Rc<super::local_frame::LocalFrameDomain>,
@@ -31,7 +31,7 @@ struct PageFrameOwnerLoadingServices {
 impl FrameOwnerLoadingClient for PageFrameOwnerLoadingClient {
     fn ServicesForOwner(
         &self,
-        node: DOMOwnerHandle,
+        node: dom::Node,
     ) -> Result<Box<dyn FrameOwnerLoadingServices + '_>, FrameOwnerLoadError> {
         let domain = self
             .domain
@@ -79,7 +79,7 @@ impl FrameOwnerLoadingClient for PageFrameOwnerLoadingClient {
     }
     fn CreateLocalFrame(
         &self,
-        owner: DOMOwnerHandle,
+        owner: dom::Node,
         name: &[u16],
         is_created_by_script: bool,
     ) -> Result<Option<Rc<dyn ContentFrameSource>>, FrameOwnerLoadError> {
@@ -102,7 +102,7 @@ impl FrameOwnerLoadingClient for PageFrameOwnerLoadingClient {
 impl FrameOwnerLoadingServices for PageFrameOwnerLoadingServices {
     fn ParentFrame(
         &self,
-        document: DOMOwnerHandle,
+        document: dom::Node,
     ) -> Result<Option<FrameOwnerParentFacts>, FrameOwnerLoadError> {
         if document == self.document {
             self.parent
@@ -141,7 +141,7 @@ impl FrameOwnerLoadingServices for PageFrameOwnerLoadingServices {
     }
     fn TrustTokenParams(
         &self,
-        _: DOMOwnerHandle,
+        _: dom::Node,
         _: &str,
     ) -> Result<Option<Rc<dyn FrameTrustTokenParams>>, FrameOwnerLoadError> {
         Err(FrameOwnerLoadError::TrustTokenParams)
@@ -159,7 +159,7 @@ impl FrameOwnerLoadingServices for PageFrameOwnerLoadingServices {
     }
     fn NewLazyLoadObserver(
         &self,
-        owner: DOMOwnerHandle,
+        owner: dom::Node,
         frame: &dyn ContentFrameSource,
     ) -> Result<Rc<dyn LazyLoadFrameObserverSource>, FrameOwnerLoadError> {
         let frame = self
@@ -217,13 +217,13 @@ impl FrameOwnerLoadingServices for PageFrameOwnerLoadingServices {
 struct NativeLazyLoadFrameClient {
     domain: Weak<super::local_frame::LocalFrameDomain>,
     frame: Weak<super::local_frame::LocalFrame>,
-    owner: DOMOwnerHandle,
+    owner: dom::Node,
     target: Rc<dyn intersection_observer::IntersectionObserverTarget>,
 }
 impl dom::lazy_load_frame_observer::LazyLoadFrameClient for NativeLazyLoadFrameClient {
     fn ObserveNearViewport(
         &self,
-        owner: DOMOwnerHandle,
+        owner: dom::Node,
         observer: Weak<dom::lazy_load_frame_observer::LazyLoadFrameObserver>,
     ) -> Result<
         Rc<dyn dom::lazy_load_frame_observer::LazyFrameIntersectionSubscription>,

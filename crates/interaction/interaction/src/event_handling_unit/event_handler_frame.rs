@@ -22,8 +22,7 @@ use crate::{
 use crate::{
     core::input::event_handler::{
         EventHandler, EventHandlerFrame, EventHandlerHitTest, EventHandlerScrollbar,
-        EventHandlerTurn, HitTestResult, NodeRef,
-    },
+        EventHandlerTurn, HitTestResult, },
     ownership::InteractionDocument,
 };
 use foundation::{gfx, PhysicalOffset, PhysicalRect, PhysicalSize};
@@ -58,7 +57,7 @@ pub trait PageEventHandlerFrameDomain {
     fn NodeFrameIdentity(&self, target: &EventTargetRef) -> Option<Rc<()>>;
     fn HitNodeFrameIdentity(
         &self,
-        node: &interaction_hit_testing::core::layout::hit_test_result::NodeRef,
+        node: &dom::Node,
     ) -> Option<Rc<()>>;
     fn AdjustmentScales(&self) -> (f32, f32, f32);
     fn HasPage(&self) -> bool;
@@ -199,7 +198,7 @@ impl PageEventHandlerFrame {
     fn NodeTarget<'scope>(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
-        node: &NodeRef,
+        node: &dom::Node,
     ) -> Option<EventTargetRef> {
         if self.nodes.OwnsNode(node) {
             return self.nodes.EventTarget(node);
@@ -210,7 +209,7 @@ impl PageEventHandlerFrame {
     fn Subframe<'scope>(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
-        node: Option<&NodeRef>,
+        node: Option<&dom::Node>,
     ) -> PageEventHandlerSubframe {
         let Some(target) = node.and_then(|node| self.NodeTarget(turn, node)) else {
             return PageEventHandlerSubframe::None;
@@ -269,7 +268,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     fn NodeFrame(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
-        node: &NodeRef,
+        node: &dom::Node,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         let target = self.NodeTarget(turn, node)?;
         let identity = self.domain.NodeFrameIdentity(&target)?;
@@ -281,7 +280,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         turn.TryFrame(&self.domain.ParentLocalFrameIdentity()?)
     }
-    fn OwnerElement(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    fn OwnerElement(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
         // The owner element is a node of the parent frame's Document, which
         // names its Node.
         let target = self.domain.OwnerElement()?;
@@ -292,7 +291,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     fn ContentFrameForOwner(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
-        node: &NodeRef,
+        node: &dom::Node,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         match self.Subframe(turn, Some(node)) {
             PageEventHandlerSubframe::None | PageEventHandlerSubframe::Remote => None,
@@ -308,10 +307,10 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     fn SetMouseCapture(&self, capture: bool) {
         self.input.SetMouseCapture(capture);
     }
-    fn EventTarget(&self, node: &NodeRef) -> Option<EventTargetRef> {
+    fn EventTarget(&self, node: &dom::Node) -> Option<EventTargetRef> {
         self.nodes.EventTarget(node)
     }
-    fn SetSequentialFocusNavigationStartingPoint(&self, node: NodeRef) {
+    fn SetSequentialFocusNavigationStartingPoint(&self, node: dom::Node) {
         let target = self
             .nodes
             .EventTarget(&node)
@@ -359,7 +358,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     fn FiresTouchEvents(&self, from_touch: bool) -> InputDeviceCapabilitiesRef {
         self.nodes.Targets().InputDeviceCapabilities(from_touch)
     }
-    fn WillDispatchPointerDown(&self, node: NodeRef) {
+    fn WillDispatchPointerDown(&self, node: dom::Node) {
         self.chrome.WillDispatchPointerDown(
             &self
                 .nodes
@@ -367,7 +366,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
                 .expect("pointer-down node belongs to the bound DOM owner"),
         );
     }
-    fn DidDispatchMouseDown(&self, node: NodeRef) {
+    fn DidDispatchMouseDown(&self, node: dom::Node) {
         self.chrome.DidDispatchMouseDown(
             &self
                 .nodes
@@ -398,7 +397,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     fn SubframeForTargetNode(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
-        node: Option<&NodeRef>,
+        node: Option<&dom::Node>,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         match self.Subframe(turn, node) {
             PageEventHandlerSubframe::Local(identity) => Some(
@@ -451,21 +450,21 @@ impl PageEventHandlerNodes {
         &self.targets
     }
     /// Whether the node belongs to this frame's Document.
-    pub fn OwnsNode(&self, node: &NodeRef) -> bool {
+    pub fn OwnsNode(&self, node: &dom::Node) -> bool {
         node.ArenaId() == self.targets.DocumentOwner().borrow().GetDocument().ArenaId()
     }
-    pub fn NodeForId(&self, id: u64) -> Option<NodeRef> {
+    pub fn NodeForId(&self, id: u64) -> Option<dom::Node> {
             let owner = self.targets.DocumentOwner();
             let owner = owner.borrow();
             let document = owner.GetDocument();
             document.FindNodeById(id).map(|index| document.NodeHandle(index))
         }
-    pub fn NodeForTarget(&self, target: &EventTargetRef) -> Option<NodeRef> {
+    pub fn NodeForTarget(&self, target: &EventTargetRef) -> Option<dom::Node> {
         // EventTarget::ToNode; the hit-testing Node is still built from the
         // node id (seam until round B2).
         self.NodeForId(target.ToNode()?.Id())
     }
-    pub fn EventTarget(&self, node: &NodeRef) -> Option<EventTargetRef> {
+    pub fn EventTarget(&self, node: &dom::Node) -> Option<EventTargetRef> {
         if !self.OwnsNode(node) {
             return None;
         }
@@ -560,7 +559,7 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
     }
     // event_handler.cc:2654-2657: a target without a LayoutObject keeps the
     // document point (the query's own fallback).
-    fn AbsoluteToLocalPoint(&self, node: &NodeRef, location: &HitTestLocation) -> HitTestLocation {
+    fn AbsoluteToLocalPoint(&self, node: &dom::Node, location: &HitTestLocation) -> HitTestLocation {
         let Some(id) = Some(node.Id()) else {
             return location.clone();
         };
@@ -571,7 +570,7 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
     }
     fn HitNode(
         &self,
-        node: NodeRef,
+        node: dom::Node,
     ) -> Option<interaction_hit_testing::core::layout::hit_test_result::HitTestNode> {
         match self.geometry.EventHandlerHitTestNode(node.Id()) {
             Ok(hit) => hit,
@@ -597,7 +596,7 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
     }
     fn EnclosingLayerResizer(
         &self,
-        node: &NodeRef,
+        node: &dom::Node,
     ) -> Option<Rc<dyn crate::core::input::pointer_event_manager::PointerResizeArea>> {
         self.controls.EnclosingLayerScrollableArea(node.Id())
     }

@@ -28,8 +28,8 @@ use super::*;
 /// The handle identifies the live DOM owner, including its document arena.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum DOMRadioGroupScope {
-    Form(DOMOwnerHandle),
-    Tree(DOMOwnerHandle),
+    Form(crate::Node),
+    Tree(crate::Node),
 }
 #[derive(Default)]
 pub(super) struct RadioButtonGroup {

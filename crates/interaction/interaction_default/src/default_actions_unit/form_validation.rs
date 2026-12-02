@@ -29,10 +29,10 @@ pub struct FormValidationState {
     temporal_locale: RefCell<Option<Rc<dyn TemporalInputLocale>>>,
     engine: RefCell<Option<Rc<dyn ValidationPatternEngine>>>,
     input_values: RefCell<Option<std::rc::Weak<dyn dom::input_value::DOMInputValueSanitizer>>>,
-    message_anchors: RefCell<HashSet<dom::persistent_document::DOMOwnerHandle>>,
+    message_anchors: RefCell<HashSet<dom::Node>>,
     temporal: RefCell<
         HashMap<
-            dom::persistent_document::DOMOwnerHandle,
+            dom::Node,
             Rc<
                 RefCell<
                     crate::core::html::forms::temporal_input_type::TemporalInputType,
@@ -40,7 +40,7 @@ pub struct FormValidationState {
             >,
         >,
     >,
-    patterns: RefCell<HashMap<dom::persistent_document::DOMOwnerHandle, Rc<PatternCache>>>,
+    patterns: RefCell<HashMap<dom::Node, Rc<PatternCache>>>,
 }
 impl Default for FormValidationState {
     fn default() -> Self {
@@ -852,7 +852,7 @@ impl dom::input_value::DOMInputValueSanitizer for PageInputValueSanitizer {
     }
     fn DidCommitValue(
         &self,
-        identity: dom::persistent_document::DOMOwnerHandle,
+        identity: dom::Node,
         kind: T,
         value: &[u16],
         revision: u64,

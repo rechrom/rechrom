@@ -50,7 +50,7 @@ pub struct ValidationMessageVisibility {
 }
 pub(super) struct VisibleValidationMessage {
     pub(super) control: u64,
-    document: dom::persistent_document::DOMOwnerHandle,
+    document: dom::Node,
     frame: u64,
     anchor_revision: u64,
     pub(super) anchor: ValidationMessageRect,

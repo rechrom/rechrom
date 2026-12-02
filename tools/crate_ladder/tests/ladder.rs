@@ -706,6 +706,43 @@ fn no_page_mutation_crate() {
     assert!(!root().join("crates/page_mutation").exists(), "crates/page_mutation exists");
 }
 
+/// One node handle (AGENTS.md 1.6): `dom::Node` / `dom::Element` name every
+/// DOM node in every engine. The retired per-engine handles, their aliases
+/// and the projected element copy must not come back under any crate.
+#[test]
+fn one_node_handle() {
+    const RETIRED: [&str; 5] = [
+        "DOMOwnerHandle",
+        "NodeRef",
+        "NativeTargetId",
+        "ProjectedElement",
+        "PageMutation",
+    ];
+    let mut files = Vec::new();
+    rust_files(&root().join("crates"), &mut files);
+    rust_files(&root().join("apps"), &mut files);
+    let mut found = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("read Rust source");
+        for (number, line) in text.lines().enumerate() {
+            // Rust line comments may cite the history; code may not name it.
+            let code = line.split("//").next().unwrap_or("");
+            for name in RETIRED {
+                let named = code.match_indices(name).any(|(at, _)| {
+                    let before = code[..at].chars().next_back();
+                    let after = code[at + name.len()..].chars().next();
+                    let ident = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+                    !ident(before) && !ident(after)
+                });
+                if named {
+                    found.push(format!("{}:{}: {name}", file.display(), number + 1));
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "retired node handles named:\n{}", found.join("\n"));
+}
+
 /// `webapi_bindings` is the WebAPI engine's shared JS <-> IDL runtime layer
 /// (Blink bindings/core/v8 helpers). Every WebAPI area builds on it, so it
 /// names only roots and the `javascript` embedding API, never a document

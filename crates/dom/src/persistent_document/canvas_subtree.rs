@@ -10,7 +10,7 @@ impl PersistentDocument {
     }
     // Document::LocalOwner crosses the frame boundary as its immutable source
     // predicate. None means this Document has no local owner (e.g. main frame).
-    pub fn SetDocumentCanvasOwnerState(&mut self, document: DOMOwnerHandle, owner: Option<bool>) {
+    pub fn SetDocumentCanvasOwnerState(&mut self, document: crate::Node, owner: Option<bool>) {
         if let Some(value) = owner {
             self.canvas_document_owner_state.insert(document, value);
         } else {

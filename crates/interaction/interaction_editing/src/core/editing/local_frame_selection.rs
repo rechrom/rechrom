@@ -838,7 +838,7 @@ impl PageFrameSelection {
     }
     /// Parent LocalFrame selection after the source has focused its Frame and
     /// revalidated the original connected owner element following listeners.
-    pub fn SelectFrameOwnerElement(&self, owner: dom::persistent_document::DOMOwnerHandle) {
+    pub fn SelectFrameOwnerElement(&self, owner: dom::Node) {
         let live = {
             let document = self.document.borrow();
             let document = document.GetDocument();

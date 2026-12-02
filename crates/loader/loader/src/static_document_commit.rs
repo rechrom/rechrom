@@ -17,7 +17,7 @@ pub struct LoaderDocumentOwners {
 /// run before BeginStaticDocumentCommit, or be applied to a different loader.
 pub struct PreparedStaticDocumentCommit {
     owners: LoaderDocumentOwners,
-    source_document: dom::persistent_document::DOMOwnerHandle,
+    source_document: dom::Node,
     window_initialization_started: Cell<bool>,
 }
 impl PreparedStaticDocumentCommit {
@@ -52,14 +52,14 @@ pub struct StaticDocumentInstallation<P: LoaderDocumentPipeline> {
 }
 pub struct StaticDocumentCommitResult {
     pub owners: LoaderDocumentOwners,
-    pub document: dom::persistent_document::DOMOwnerHandle,
+    pub document: dom::Node,
     pub window_disposition: document_loader::StaticDocumentWindowDisposition,
     pub replacement_notification: StaticDocumentReplacementNotification,
 }
 /// LocalFrameClient::DidCommitDocumentReplacementNavigation, cc3401-3417.
 /// The client receives canonical history identity before StartLoadingResponse.
 pub struct StaticDocumentReplacementNotification {
-    pub document: dom::persistent_document::DOMOwnerHandle,
+    pub document: dom::Node,
     pub document_token: [u64; 2],
     pub history_item: Rc<navigation_history::HistoryItemOwner>,
     pub load_type: navigation_history::FrameLoadType,

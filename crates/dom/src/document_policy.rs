@@ -444,7 +444,7 @@ impl crate::persistent_document::PersistentDocument {
     // an Id which can collide with an adopted foreign document.
     fn DocumentPolicyDocumentIndex(
         &self,
-        document: crate::persistent_document::DOMOwnerHandle,
+        document: crate::Node,
     ) -> usize {
         let index = self
             .FindNodeById(document.Id())
@@ -459,7 +459,7 @@ impl crate::persistent_document::PersistentDocument {
     pub(crate) fn IFrameDocumentPolicyOwnerChanged(
         &mut self,
         node: usize,
-        previous_document: Option<crate::persistent_document::DOMOwnerHandle>,
+        previous_document: Option<crate::Node>,
     ) {
         if !foundation::RuntimeEnabledFeatures::DocumentPolicyNegotiationEnabled() {
             return;

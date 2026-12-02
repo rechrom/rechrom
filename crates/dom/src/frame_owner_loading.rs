@@ -9,7 +9,7 @@ use crate::{
     content_frames::{ContentFrameSource, LazyLoadFrameObserverSource},
     document_base_url::DocumentURLValue,
     document_policy::DocumentPolicyFeatureState,
-    persistent_document::{DOMOwnerHandle, PersistentDocument},
+    persistent_document::{PersistentDocument},
 };
 use foundation::security::SandboxFlags;
 use navigation_history::{FrameLoadType, ReferrerPolicy};
@@ -52,7 +52,7 @@ pub enum FrameOwnerNavigationReason {
 }
 #[derive(Clone)]
 pub struct FrameOwnerNavigation {
-    pub owner: DOMOwnerHandle,
+    pub owner: crate::Node,
     pub request: FrameOwnerResourceRequest,
     pub policy: FrameOwnerPolicy,
     pub load_type: FrameLoadType,
@@ -63,7 +63,7 @@ pub struct FrameOwnerNavigation {
 /// No DOM/Layout tree or borrowed engine is retained by this continuation.
 #[derive(Clone)]
 pub struct CreateLocalFrameRequest {
-    pub owner: DOMOwnerHandle,
+    pub owner: crate::Node,
     pub name: Rc<[u16]>,
     /// Snapshot of the binding/parser entry that requested frame creation.
     pub is_created_by_script: bool,
@@ -83,7 +83,7 @@ pub enum FrameOwnerLoadEffect {
         navigation: FrameOwnerNavigation,
     },
     DidChangeAttributes {
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
         frame_identity: u64,
     },
     DidChangeFramePolicy {
@@ -95,7 +95,7 @@ pub enum FrameOwnerLoadEffect {
         navigation: FrameOwnerNavigation,
     },
     InvalidRelativeURL {
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
         source: String,
     },
     SrcDocChanged {
@@ -137,7 +137,7 @@ pub struct FrameOwnerParentFacts {
 pub trait FrameOwnerLoadingServices {
     fn ParentFrame(
         &self,
-        document: DOMOwnerHandle,
+        document: crate::Node,
     ) -> Result<Option<FrameOwnerParentFacts>, FrameOwnerLoadError>;
     fn CanNavigate(
         &self,
@@ -146,14 +146,14 @@ pub trait FrameOwnerLoadingServices {
     ) -> Result<bool, FrameOwnerLoadError>;
     fn TrustTokenParams(
         &self,
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
         value: &str,
     ) -> Result<Option<Rc<dyn FrameTrustTokenParams>>, FrameOwnerLoadError>;
     fn MonotonicTime(&self) -> std::time::Instant;
     fn CanAccessURL(&self, url: &DocumentURLValue) -> bool;
     fn NewLazyLoadObserver(
         &self,
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
         frame: &dyn ContentFrameSource,
     ) -> Result<Rc<dyn LazyLoadFrameObserverSource>, FrameOwnerLoadError>;
     fn AllowRequestForThisFrame(
@@ -171,11 +171,11 @@ pub trait FrameOwnerLoadingClient {
     /// the exclusive Document borrow. A service may not reach back into DOM.
     fn ServicesForOwner(
         &self,
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
     ) -> Result<Box<dyn FrameOwnerLoadingServices + '_>, FrameOwnerLoadError>;
     fn CreateLocalFrame(
         &self,
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
         name: &[u16],
         is_created_by_script: bool,
     ) -> Result<Option<Rc<dyn ContentFrameSource>>, FrameOwnerLoadError>;
@@ -303,13 +303,13 @@ impl FrameElementLoadingState {
 }
 #[derive(Clone, Copy, Debug)]
 pub enum FrameOwnerLoadNotification {
-    DidNotifySubtreeInsertions(DOMOwnerHandle),
+    DidNotifySubtreeInsertions(crate::Node),
     OpenURL {
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
         replace_current_item: bool,
     },
-    LoadingAttributeChanged(DOMOwnerHandle),
-    UpdatePolicy(DOMOwnerHandle),
+    LoadingAttributeChanged(crate::Node),
+    UpdatePolicy(crate::Node),
 }
 pub(crate) enum FrameOwnerLoadChange {
     Notification(FrameOwnerCreationContext, FrameOwnerLoadNotification),
@@ -468,7 +468,7 @@ impl PersistentDocument {
             .expect("root document metadata")
             .frame_owner_loading
     }
-    fn FrameLoadingIndex(&self, owner: DOMOwnerHandle) -> Result<usize, FrameOwnerLoadError> {
+    fn FrameLoadingIndex(&self, owner: crate::Node) -> Result<usize, FrameOwnerLoadError> {
         let index = self
             .FindNodeById(owner.Id())
             .ok_or(FrameOwnerLoadError::MissingOwner)?;

@@ -83,12 +83,12 @@ struct LoaderState {
 pub struct HTMLImageLoader {
     self_: std::rc::Weak<HTMLImageLoader>,
     load_counter: RefCell<Rc<LoadEventDelayCounter>>,
-    element: DOMOwnerHandle,
+    element: crate::Node,
     disposed: Cell<bool>,
     state: RefCell<LoaderState>,
 }
 impl HTMLImageLoader {
-    fn new(element: DOMOwnerHandle, counter: Rc<LoadEventDelayCounter>) -> Rc<Self> {
+    fn new(element: crate::Node, counter: Rc<LoadEventDelayCounter>) -> Rc<Self> {
         Rc::new_cyclic(|self_| Self {
             self_: self_.clone(),
             load_counter: RefCell::new(counter),
@@ -134,7 +134,7 @@ impl HTMLImageLoader {
             None => ImageLoaderInputContent::NoChange,
         }
     }
-    pub fn Element(&self) -> DOMOwnerHandle {
+    pub fn Element(&self) -> crate::Node {
         self.element
     }
     pub fn GetContent(&self) -> Option<Rc<DOMImageResourceContent>> {
@@ -616,7 +616,7 @@ impl PersistentDocument {
         let mut slot = self.arena[node].image_loader.borrow_mut();
         slot.get_or_insert_with(|| {
             let loader = HTMLImageLoader::new(
-                DOMOwnerHandle {
+                crate::Node {
                     arena_id: self.arena_id,
                     node_id: self.arena[node].id,
                 },

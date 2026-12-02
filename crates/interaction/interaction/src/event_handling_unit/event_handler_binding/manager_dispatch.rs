@@ -11,8 +11,7 @@ use crate::event_dispatch_unit::dispatcher::EventDispatcher;
 use crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations;
 use crate::event_handling_unit::input_errors::PointerInputError;
 use crate::core::input::event_handler::{
-    LocalFrameDOMDispatch, LocalFrameEventDispatch, NodeRef,
-};
+    LocalFrameDOMDispatch, LocalFrameEventDispatch, };
 use crate::core::input::event_handler_managers::*;
 use crate::core::input::pointer_event_manager::{PointerPanAction, PointerTouchAction};
 use crate::core::input::pointer_event_manager_frame::{EventHandlerClass, MouseFrameDispatch};
@@ -71,19 +70,19 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     fn GetDocumentFocus(&self) -> Rc<interaction_focus::core::dom::document_focus::DocumentFocus> {
         LocalFrameDOMDispatch::GetDocumentFocus(&self.dispatcher)
     }
-    fn EventTargetForNode(&self, node: &NodeRef) -> Option<EventTargetRef> {
+    fn EventTargetForNode(&self, node: &dom::Node) -> Option<EventTargetRef> {
         LocalFrameDOMDispatch::EventTargetForNode(&self.dispatcher, node)
     }
-    fn NodeForEventTarget(&self, target: &EventTargetRef) -> Option<NodeRef> {
+    fn NodeForEventTarget(&self, target: &EventTargetRef) -> Option<dom::Node> {
         LocalFrameDOMDispatch::NodeForEventTarget(&self.dispatcher, target)
     }
-    fn IsElementNode(&self, node: NodeRef) -> bool {
+    fn IsElementNode(&self, node: dom::Node) -> bool {
         LocalFrameDOMDispatch::IsElementNode(&self.dispatcher, node)
     }
-    fn NodeHasLayoutObject(&self, node: NodeRef) -> bool {
+    fn NodeHasLayoutObject(&self, node: dom::Node) -> bool {
         LocalFrameDOMDispatch::NodeHasLayoutObject(&self.dispatcher, node)
     }
-    fn HoverElement(&self) -> Option<NodeRef> {
+    fn HoverElement(&self) -> Option<dom::Node> {
         LocalFrameDOMDispatch::HoverElement(&self.dispatcher)
     }
     fn HasActiveElement(&self) -> bool {
@@ -96,7 +95,7 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
         &self,
         active: bool,
         update_active_chain: bool,
-        node: Option<&NodeRef>,
+        node: Option<&dom::Node>,
     ) {
         LocalFrameDOMDispatch::UpdateDocumentHoverActiveState(
             &self.dispatcher,
@@ -530,7 +529,7 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
             }
         }
     }
-    fn HitTestNode(&self, node: u64) -> Option<crate::core::input::event_handler::NodeRef> {
+    fn HitTestNode(&self, node: u64) -> Option<dom::Node> {
         match self.bound.Geometry()?.EventHandlerHitTestNode(node) {
             Ok(node) => node.map(|hit| hit.node),
             Err(error) => {

@@ -149,7 +149,7 @@ struct DeferredImage {
 }
 
 struct ReferencedImageOwners {
-    key: Option<(dom::persistent_document::DOMOwnerHandle, u64)>,
+    key: Option<(dom::Node, u64)>,
     // Resource loading observes shadow-including document order. Cache only
     // owner positions and HTMLImageElement membership; current selections and
     // resolved-style dependencies are still read on every lifecycle pass.

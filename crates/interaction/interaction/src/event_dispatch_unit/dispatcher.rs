@@ -476,7 +476,7 @@ impl PageBoundaryDOM<'_> {
         target: &EventTargetRef,
     ) -> Option<(
         EventListenerInterestRef,
-        dom::persistent_document::DOMOwnerHandle,
+        dom::Node,
         u64,
     )> {
         let interest = self.listener_interest.borrow().as_ref()?.clone();
@@ -876,7 +876,7 @@ pub struct DispatchEventResult {
 /// no copied path snapshot or listener invocation is stored here.
 pub struct PageDispatchState {
     pub(crate) document: InteractionDocument,
-    pub(crate) root: dom::persistent_document::DOMOwnerHandle,
+    pub(crate) root: dom::Node,
     pub(crate) targets: Rc<DomEventTargets>,
     pub(crate) paths: DomEventPaths,
     pub(crate) scoped_queue: Rc<ScopedEventQueueOwner>,
@@ -2078,7 +2078,7 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
     }
     fn EventTargetForNode(
         &self,
-        node: &crate::core::input::event_handler::NodeRef,
+        node: &dom::Node,
     ) -> Option<EventTargetRef> {
         if node.ArenaId() != self.targets.DocumentOwner().borrow().GetDocument().ArenaId() {
             return None;
@@ -2088,14 +2088,14 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
     fn NodeForEventTarget(
         &self,
         target: &EventTargetRef,
-    ) -> Option<crate::core::input::event_handler::NodeRef> {
+    ) -> Option<dom::Node> {
         // EventTarget::ToNode.
         target.ToNode()
     }
-    fn IsElementNode(&self, node: crate::core::input::event_handler::NodeRef) -> bool {
+    fn IsElementNode(&self, node: dom::Node) -> bool {
         node.IsElementNode(self.targets.DocumentOwner().borrow().GetDocument())
     }
-    fn NodeHasLayoutObject(&self, node: crate::core::input::event_handler::NodeRef) -> bool {
+    fn NodeHasLayoutObject(&self, node: dom::Node) -> bool {
         let geometry = self
             .units
             .event_handling
@@ -2108,7 +2108,7 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
             .and_then(|geometry| geometry.EventHandlerHitTestNode(node.Id()).ok().flatten())
             .is_some_and(|hit| hit.layout_object.is_some())
     }
-    fn HoverElement(&self) -> Option<crate::core::input::event_handler::NodeRef> {
+    fn HoverElement(&self) -> Option<dom::Node> {
         let element = self.units.state.borrow().hover_element?;
         let owner = self.targets.DocumentOwner();
         let live = element.Index(owner.borrow().GetDocument()).is_some();
@@ -2124,7 +2124,7 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
         &self,
         active: bool,
         update_active_chain: bool,
-        node: Option<&crate::core::input::event_handler::NodeRef>,
+        node: Option<&dom::Node>,
     ) {
         let node = node.map(|node| {
             let target = crate::core::input::event_handler::LocalFrameDOMDispatch::EventTargetForNode(
@@ -2149,7 +2149,7 @@ impl EventDispatcher<'_, '_> {
     pub(crate) fn EventHandlerNodeForId(
         &self,
         id: u64,
-    ) -> Option<crate::core::input::event_handler::NodeRef> {
+    ) -> Option<dom::Node> {
         {
             let owner = self.targets.DocumentOwner();
             let owner = owner.borrow();

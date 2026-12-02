@@ -19,8 +19,7 @@ use std::rc::Rc;
 
 use super::event_handler::{
     gesture::UnboundedGestureTarget, EventHandlerFrame, EventHandlerTurn, HitTestResult as Hit,
-    MouseEventWithHitTestResults, NodeRef,
-};
+    MouseEventWithHitTestResults, };
 use super::gesture_manager::{
     GestureEventWithHitTestResults, GestureFeatures, GestureFrame, GestureHitResult, GestureManager,
     GestureManagerState, GestureMouse, GesturePointer, GesturePointerIdLookup,
@@ -58,7 +57,8 @@ use super::pointer_event_manager::{
 use super::pointer_event_manager::MousePointerEventDispatchPort;
 use super::pointer_event_manager_frame::FramePointerFrame;
 use super::touch_event_manager::{TouchEventManager, TouchEventManagerState};
-use super::touch_adjustment::{NodeRef as AdjustmentNode, TouchAdjustmentCandidateType};
+use super::touch_adjustment::TouchAdjustmentCandidateType;
+
 use foundation::{gfx, PhysicalOffset};
 use interaction_editing::core::editing::selection_controller::SelectionControllerState;
 use interaction_event_dispatch::core::{
@@ -379,7 +379,7 @@ impl FrameGestureHit {
 /// The frame's resolution of a gesture HitTestResult's nodes and scrollbar.
 pub trait GestureHitFrame {
     /// The EventTarget of a node of the result (None for another Document's).
-    fn EventTarget(&self, node: Option<NodeRef>) -> Option<EventTargetRef>;
+    fn EventTarget(&self, node: Option<dom::Node>) -> Option<EventTargetRef>;
     /// Scrollbar::HandleGestureTapOrPress of the result's scrollbar.
     fn HandleScrollbarGestureTapOrPress(&self, result: &Hit, event: &WebGestureEvent) -> bool;
 }
@@ -433,7 +433,7 @@ impl GestureHitFrame for FrameGestureHitResolver {
     // A node of another frame's Document (a root-frame retargeted
     // HitTestResultAtLocation) resolves to no target of this frame, as
     // LocalFrameDOMDispatch::EventTargetForNode does.
-    fn EventTarget(&self, node: Option<NodeRef>) -> Option<EventTargetRef> {
+    fn EventTarget(&self, node: Option<dom::Node>) -> Option<EventTargetRef> {
         let node = node?;
         if node.ArenaId() != self.document.DocumentOwner().borrow().GetDocument().ArenaId() {
             return None;
@@ -1083,14 +1083,14 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:541-546 SetElementUnderMouse, over the
     // frame's mouse boundary dispatch.
-    pub fn SetElementUnderMouse<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) {
+    pub fn SetElementUnderMouse<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<dom::Node>, event: &WebMouseEvent) {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let target = target.and_then(|node| dispatcher.EventTargetForNode(&node));
         let dispatch = dispatcher.MouseDispatch();
         MousePointerEventDispatchPort::SetElementUnderMouse(&*dispatch, &self.state_, target.as_ref(), event);
     }
     // Source: mouse_event_manager.cc NodeChildrenWillBeRemoved.
-    pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, container: &NodeRef) {
+    pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, container: &dom::Node) {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let Some(target) = dispatcher.EventTargetForNode(container) else {
             return;
@@ -1102,7 +1102,7 @@ impl FrameMouseEventManager {
         )
     }
     // Source: mouse_event_manager.cc NodeWillBeRemoved.
-    pub fn NodeWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) {
+    pub fn NodeWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &dom::Node) {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let Some(target) = dispatcher.EventTargetForNode(node) else {
             return;
@@ -1114,7 +1114,7 @@ impl FrameMouseEventManager {
         )
     }
     // Source: mouse_event_manager.cc HandlePseudoElementRemoval.
-    pub fn HandlePseudoElementRemoval<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, pseudo: &NodeRef) {
+    pub fn HandlePseudoElementRemoval<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, pseudo: &dom::Node) {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let Some(target) = dispatcher.EventTargetForNode(pseudo) else {
             return;
@@ -1155,12 +1155,12 @@ impl FrameMouseEventManager {
         self.selection_.SetMouseDownMayStartSelect(false);
     }
     // Source: mouse_event_manager.h SetMousePressNode (mouse_press_node_).
-    pub fn SetMousePressNode<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: NodeRef) {
+    pub fn SetMousePressNode<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: dom::Node) {
         let target = turn.Dispatcher(&self.frame_).EventTargetForNode(&node);
         self.state_.SetMousePressNode(target.as_ref())
     }
     // Source: mouse_event_manager.h MousePressNode.
-    pub fn MousePressNode<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn MousePressNode<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
         let target = self.state_.MousePressNode()?;
         turn.Dispatcher(&self.frame_).NodeForEventTarget(&target)
     }
@@ -1172,7 +1172,7 @@ impl FrameMouseEventManager {
         self.state_.SetClickCount(count)
     }
     // Source: mouse_event_manager.h SetMouseDownElement (mouse_down_element_).
-    pub fn SetMouseDownElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: Option<NodeRef>) {
+    pub fn SetMouseDownElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: Option<dom::Node>) {
         let target = node.and_then(|node| turn.Dispatcher(&self.frame_).EventTargetForNode(&node));
         self.state_.SetMouseDownElement(target.as_ref())
     }
@@ -1276,7 +1276,7 @@ impl FrameMouseEventManager {
         self.selection_.SetMouseDownMayStartSelect(false);
     }
     // Source: mouse_event_manager.cc:532-539
-    pub fn SetElementUnderMouseAndDispatchMouseUp<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult {
+    pub fn SetElementUnderMouseAndDispatchMouseUp<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<dom::Node>, event: &WebMouseEvent) -> WebInputEventResult {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let target = target.and_then(|node| dispatcher.EventTargetForNode(&node));
         let dispatch = dispatcher.MouseDispatch();
@@ -1294,7 +1294,7 @@ impl FrameMouseEventManager {
             .1
     }
     // Source: mouse_event_manager.cc:528-530
-    pub fn GetElementUnderMouse<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn GetElementUnderMouse<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
         let target = self.state_.GetElementUnderMouse()?;
         turn.Dispatcher(&self.frame_).NodeForEventTarget(&target)
     }
@@ -1338,7 +1338,7 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:1130-1163 DispatchMouseEvent of
     // kContextmenu at the last known mouse position.
-    pub fn DispatchContextMenuEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) -> WebInputEventResult {
+    pub fn DispatchContextMenuEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<dom::Node>, event: &WebMouseEvent) -> WebInputEventResult {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let target = target.and_then(|node| dispatcher.EventTargetForNode(&node));
         let dispatch = dispatcher.MouseDispatch();
@@ -1397,7 +1397,7 @@ impl FrameKeyboardEventManager {
     }
     // Source: keyboard_event_manager.cc DefaultKeyboardEventHandler, with the
     // mouse press node as the possibly focused node (event_handler.cc).
-    pub fn DefaultKeyboardEventHandler<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef, mouse_press_node: Option<NodeRef>) {
+    pub fn DefaultKeyboardEventHandler<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef, mouse_press_node: Option<dom::Node>) {
         // The press node as the frame Document's Node (Blink's Node is its
         // own EventTarget).
         let target = mouse_press_node
@@ -1488,21 +1488,21 @@ impl FramePointerEventManager {
         })
     }
     // Source: pointer_event_manager.cc NodeChildrenWillBeRemoved.
-    pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, container: &NodeRef) {
+    pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, container: &dom::Node) {
         let Some(target) = turn.Dispatcher(&self.frame_).EventTargetForNode(container) else {
             return;
         };
         self.With(turn, (), |manager| manager.NodeChildrenWillBeRemoved(&target))
     }
     // Source: pointer_event_manager.cc NodeWillBeRemoved.
-    pub fn NodeWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) {
+    pub fn NodeWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &dom::Node) {
         let Some(target) = turn.Dispatcher(&self.frame_).EventTargetForNode(node) else {
             return;
         };
         self.With(turn, (), |manager| manager.NodeWillBeRemoved(&target))
     }
     // Source: pointer_event_manager.cc:342-349
-    pub fn HandlePseudoElementRemoval<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, pseudo: &NodeRef) {
+    pub fn HandlePseudoElementRemoval<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, pseudo: &dom::Node) {
         let Some(target) = turn.Dispatcher(&self.frame_).EventTargetForNode(pseudo) else {
             return;
         };
@@ -1510,7 +1510,7 @@ impl FramePointerEventManager {
     }
     // Source: pointer_event_manager.cc:1555-1557; touch_event_manager.cc:692-697
     // (the single touch point's target, when it is an Element).
-    pub fn CurrentTouchDownElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn CurrentTouchDownElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
         let target = self.touch_.CurrentTouchDownTarget()?;
         turn.Dispatcher(&self.frame_)
             .NodeForEventTarget(&target)
@@ -1531,7 +1531,7 @@ impl FramePointerEventManager {
         self.With(turn, 0, |manager| manager.GetPointerIdForTouchGesture(unique_touch_event_id))
     }
     // Source: pointer_event_manager.cc:1475-1482
-    pub fn GetMouseCaptureTarget<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn GetMouseCaptureTarget<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
         let target = self.state_.GetMouseCaptureTarget()?;
         turn.Dispatcher(&self.frame_).NodeForEventTarget(&target)
     }
@@ -1540,14 +1540,14 @@ impl FramePointerEventManager {
         self.touch_.IsAnyTouchActive()
     }
     // Source: pointer_event_manager.cc:238-263
-    pub fn SendMouseAndPointerBoundaryEvents<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>, event: &WebMouseEvent) {
+    pub fn SendMouseAndPointerBoundaryEvents<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<dom::Node>, event: &WebMouseEvent) {
         let target = target.and_then(|node| turn.Dispatcher(&self.frame_).EventTargetForNode(&node));
         self.With(turn, (), |manager| manager.SendMouseAndPointerBoundaryEvents(target, event))
     }
     // Source: event_handler.cc:1225-1233 (the flattened mouse event becomes a
     // pointer move, keeping its coordinates and sample time);
     // pointer_event_manager.cc:1038-1068.
-    pub fn SendEffectivePanActionAtPointer<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, node: Option<NodeRef>) {
+    pub fn SendEffectivePanActionAtPointer<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, node: Option<dom::Node>) {
         let target = node.and_then(|node| turn.Dispatcher(&self.frame_).EventTargetForNode(&node));
         let event = WebPointerEvent::FromMouse(Type::kPointerMove, &event.FlattenTransform());
         self.With(turn, (), |manager| manager.SendEffectivePanActionAtPointer(&event, target))
@@ -1574,21 +1574,21 @@ impl FramePointerEventManager {
         self.state_.IsActive(id)
     }
     // Source: pointer_event_manager.cc:1436-1443
-    pub fn SetPointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) -> bool {
+    pub fn SetPointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &dom::Node) -> bool {
         let Some(target) = turn.Dispatcher(&self.frame_).EventTargetForNode(target) else {
             return false;
         };
         self.state_.SetPointerCapture(id, target)
     }
     // Source: pointer_event_manager.cc:1445-1459
-    pub fn ReleasePointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) -> bool {
+    pub fn ReleasePointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &dom::Node) -> bool {
         let Some(target) = turn.Dispatcher(&self.frame_).EventTargetForNode(target) else {
             return false;
         };
         self.state_.ReleasePointerCapture(id, &target)
     }
     // Source: pointer_event_manager.cc:1465-1469
-    pub fn HasPointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) -> bool {
+    pub fn HasPointerCapture<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &dom::Node) -> bool {
         let Some(target) = turn.Dispatcher(&self.frame_).EventTargetForNode(target) else {
             return false;
         };
@@ -1596,20 +1596,20 @@ impl FramePointerEventManager {
     }
     // Source: pointer_event_manager.cc ElementRemoved
     // (RemoveTargetFromPointerCapturingMapping over the pending captures).
-    pub fn ElementRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: &NodeRef) {
+    pub fn ElementRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: &dom::Node) {
         if let Some(target) = turn.Dispatcher(&self.frame_).EventTargetForNode(target) {
             self.state_.ElementRemoved(&target)
         }
     }
     // Source: pointer_event_manager.cc:1327-1410
-    pub fn SendMousePointerEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>, event_type: Type, event: &WebMouseEvent, coalesced: &[WebMouseEvent], predicted: &[WebMouseEvent], skip_click: bool) -> WebInputEventResult {
+    pub fn SendMousePointerEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<dom::Node>, event_type: Type, event: &WebMouseEvent, coalesced: &[WebMouseEvent], predicted: &[WebMouseEvent], skip_click: bool) -> WebInputEventResult {
         let target = target.and_then(|node| turn.Dispatcher(&self.frame_).EventTargetForNode(&node));
         self.With(turn, WebInputEventResult::kNotHandled, |manager| {
             manager.SendMousePointerEvent(target, event_type, event, coalesced, predicted, skip_click)
         })
     }
     // Source: pointer_event_manager.cc:1103-1129
-    pub fn DirectDispatchMousePointerEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: NodeRef, event: &WebMouseEvent, event_type: &str, coalesced: &[WebMouseEvent], predicted: &[WebMouseEvent]) -> WebInputEventResult {
+    pub fn DirectDispatchMousePointerEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, target: dom::Node, event: &WebMouseEvent, event_type: &str, coalesced: &[WebMouseEvent], predicted: &[WebMouseEvent]) -> WebInputEventResult {
         let Some(target) = turn.Dispatcher(&self.frame_).EventTargetForNode(&target) else {
             return WebInputEventResult::kNotHandled;
         };
@@ -1771,7 +1771,7 @@ impl FrameGestureTargeting {
         self.NodeFrame(turn, result.InnerNode()?)
     }
     /// node.GetDocument().GetFrame() (event_handler.cc:1875-1933).
-    pub fn NodeFrame<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
+    pub fn NodeFrame<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &dom::Node) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         turn.Frame(&self.frame_).NodeFrame(turn, node)
     }
     /// DynamicTo<LocalFrame>(frame->Tree().Parent()) (event_handler.cc:1938-2026).
@@ -1779,16 +1779,16 @@ impl FrameGestureTargeting {
         turn.Frame(&self.frame_).ParentLocalFrame(turn)
     }
     /// frame->DeprecatedLocalOwner() (event_handler.cc:1938-2026).
-    pub fn OwnerElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn OwnerElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
         turn.Frame(&self.frame_).OwnerElement(turn)
     }
     /// frame_->GetDocument()->HoverElement().
-    pub fn HoverElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn HoverElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
         turn.Dispatcher(&self.frame_).HoverElement()
     }
     /// DynamicTo<LocalFrame>(HTMLFrameOwnerElement::ContentFrame())
     /// (event_handler.cc:1875-1933,1938-2026).
-    pub fn ContentFrameForOwner<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
+    pub fn ContentFrameForOwner<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: &dom::Node) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
         turn.Frame(&self.frame_).ContentFrameForOwner(turn, node)
     }
     // Source: event_handler.cc GetTargetSubframeForActiveUnboundedElement
@@ -1810,7 +1810,7 @@ impl FrameGestureTargeting {
     }
     // Source: event_handler.cc:1706-1749 (touch_adjustment's candidate over
     // the frame's list-based result).
-    pub fn FindBestTouchAdjustmentCandidate<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, candidate: TouchAdjustmentCandidateType, location: &HitTestLocation, result: &Hit) -> Option<(AdjustmentNode, gfx::Point)> {
+    pub fn FindBestTouchAdjustmentCandidate<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, candidate: TouchAdjustmentCandidateType, location: &HitTestLocation, result: &Hit) -> Option<(dom::Node, gfx::Point)> {
         turn.Frame(&self.frame_)
             .Handler()
             .PointerEventManager()
@@ -1818,7 +1818,7 @@ impl FrameGestureTargeting {
                 frame.FindBestTouchAdjustmentCandidate(candidate, location, result)
             })
     }
-    pub fn ResolveRectBasedTest<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, result: &mut Hit, node: &AdjustmentNode, point: PhysicalOffset) -> HitTestLocation {
+    pub fn ResolveRectBasedTest<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, result: &mut Hit, node: &dom::Node, point: PhysicalOffset) -> HitTestLocation {
         result.ResolveRectBasedTest(*node, point)
     }
 }

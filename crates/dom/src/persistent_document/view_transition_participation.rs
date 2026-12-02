@@ -34,14 +34,14 @@ pub enum ViewTransitionTerminalState {
 pub enum ViewTransitionParticipationError {
     NoDocumentElement,
     DuplicateName(String),
-    ElementInAnotherTransition(DOMOwnerHandle),
+    ElementInAnotherTransition(crate::Node),
 }
 struct ViewTransitionStyleTracker {
     state: ViewTransitionTrackerState,
     // Original ElementData::target_element, keyed by the original name. Old
     // names survive CaptureResolved while their live element pointers clear.
-    elements: HashMap<String, Option<DOMOwnerHandle>>,
-    pending: HashMap<DOMOwnerHandle, Vec<(String, usize)>>,
+    elements: HashMap<String, Option<crate::Node>>,
+    pending: HashMap<crate::Node, Vec<(String, usize)>>,
     sequence: usize,
     root_transitioning: bool,
     group_state: HashMap<String, (String, Option<String>)>,
@@ -65,12 +65,12 @@ impl ViewTransitionStyleTracker {
             ordered_names: Vec::new(),
         }
     }
-    fn AddTransitionElement(&mut self, element: DOMOwnerHandle, name: String) {
+    fn AddTransitionElement(&mut self, element: crate::Node, name: String) {
         self.AddTransitionElementWithGroups(element, name, None, None);
     }
     fn AddTransitionElementWithGroups(
         &mut self,
-        element: DOMOwnerHandle,
+        element: crate::Node,
         name: String,
         nearest: Option<String>,
         contain: Option<String>,
@@ -85,7 +85,7 @@ impl ViewTransitionStyleTracker {
         names.push((name, self.sequence));
         self.sequence += 1;
     }
-    fn IsTransitionElement(&self, element: DOMOwnerHandle, root: Option<DOMOwnerHandle>) -> bool {
+    fn IsTransitionElement(&self, element: crate::Node, root: Option<crate::Node>) -> bool {
         if matches!(
             self.state,
             ViewTransitionTrackerState::Idle | ViewTransitionTrackerState::Captured
@@ -99,13 +99,13 @@ impl ViewTransitionStyleTracker {
             .values()
             .any(|target| *target == Some(element))
     }
-    fn Targets(&self) -> Vec<DOMOwnerHandle> {
+    fn Targets(&self) -> Vec<crate::Node> {
         self.elements
             .values()
             .filter_map(|target| *target)
             .collect()
     }
-    fn Flatten(&self) -> Vec<(String, DOMOwnerHandle)> {
+    fn Flatten(&self) -> Vec<(String, crate::Node)> {
         let mut flat: Vec<_> = self
             .pending
             .iter()
@@ -126,11 +126,11 @@ impl ViewTransitionStyleTracker {
 /// identity; no LayoutObject tree or geometry is retained in this source state.
 pub struct ViewTransition {
     is_preview: bool,
-    document: DOMOwnerHandle,
-    scope: Option<DOMOwnerHandle>,
+    document: crate::Node,
+    scope: Option<crate::Node>,
     // StyleTracker::element_ is distinct from ViewTransition::scope_. A
     // script transition on documentElement retains that original element.
-    tracker_element: Option<DOMOwnerHandle>,
+    tracker_element: Option<crate::Node>,
     terminal: std::cell::Cell<Option<ViewTransitionTerminalState>>,
     tracker: RefCell<ViewTransitionStyleTracker>,
 }
@@ -138,9 +138,9 @@ impl ViewTransition {
     /// This is the owning-state construction step of CreateFromScript/
     /// CreateFromSnapshot, not a replacement for either script entry algorithm.
     fn new(
-        document: DOMOwnerHandle,
-        scope: Option<DOMOwnerHandle>,
-        tracker_element: Option<DOMOwnerHandle>,
+        document: crate::Node,
+        scope: Option<crate::Node>,
+        tracker_element: Option<crate::Node>,
     ) -> Rc<Self> {
         assert!(scope.is_none_or(|scope| scope.arena_id == document.arena_id));
         Rc::new(Self {
@@ -160,8 +160,8 @@ impl ViewTransition {
     }
     fn IsTransitionElementExcludingRoot(
         &self,
-        node: DOMOwnerHandle,
-        root: Option<DOMOwnerHandle>,
+        node: crate::Node,
+        root: Option<crate::Node>,
     ) -> bool {
         !self.IsDone()
             && Some(node) != root
@@ -170,8 +170,8 @@ impl ViewTransition {
     fn NeedsEffectNode(
         &self,
         layout_view: bool,
-        element: Option<DOMOwnerHandle>,
-        root: Option<DOMOwnerHandle>,
+        element: Option<crate::Node>,
+        root: Option<crate::Node>,
     ) -> bool {
         if layout_view {
             return self.scope.is_none() && !self.IsDone();
@@ -184,8 +184,8 @@ impl ViewTransition {
     fn IsRepresentedViaPseudoElements(
         &self,
         layout_view: bool,
-        element: Option<DOMOwnerHandle>,
-        root: Option<DOMOwnerHandle>,
+        element: Option<crate::Node>,
+        root: Option<crate::Node>,
     ) -> bool {
         if self.IsDone() {
             return false;
@@ -202,9 +202,9 @@ impl ViewTransition {
 }
 
 pub struct ViewTransitionSupplement {
-    document: DOMOwnerHandle,
+    document: crate::Node,
     document_transition: RefCell<Option<Rc<ViewTransition>>>,
-    element_transitions: RefCell<HashMap<DOMOwnerHandle, Rc<ViewTransition>>>,
+    element_transitions: RefCell<HashMap<crate::Node, Rc<ViewTransition>>>,
     preview_types: RefCell<Option<Vec<String>>>,
 }
 #[derive(Clone, Copy, Debug)]
@@ -239,7 +239,7 @@ impl ViewTransitionSupplement {
     pub fn HasDocumentTransition(&self) -> bool {
         self.document_transition.borrow().is_some()
     }
-    fn new(document: DOMOwnerHandle) -> Self {
+    fn new(document: crate::Node) -> Self {
         Self {
             document,
             document_transition: RefCell::new(None),
@@ -326,7 +326,7 @@ impl PersistentDocument {
     fn VerifiedTransitionElements(
         &self,
         transition: &ViewTransition,
-    ) -> Result<Vec<(String, DOMOwnerHandle)>, ViewTransitionParticipationError> {
+    ) -> Result<Vec<(String, crate::Node)>, ViewTransitionParticipationError> {
         assert_eq!(transition.document, self.RootHandle());
         if self.DocumentElement().is_none() {
             return Err(ViewTransitionParticipationError::NoDocumentElement);

@@ -114,7 +114,7 @@ pub(super) fn PopupMutationError(error: PointerDomError) -> dom::dom_mutation::D
 }
 
 struct ScheduledPopupTask {
-    document: dom::persistent_document::DOMOwnerHandle,
+    document: dom::Node,
     deadline: Option<Instant>,
     task: PageInteractionTask,
 }
@@ -131,7 +131,7 @@ impl PagePopupTasks {
     }
     pub(super) fn Post(
         &self,
-        document: dom::persistent_document::DOMOwnerHandle,
+        document: dom::Node,
         delay_seconds: f64,
         task: PageInteractionTask,
     ) -> PopupTaskId {
@@ -185,7 +185,7 @@ impl PagePopupTasks {
         self.ready_order.borrow_mut().remove(&key);
         self.tasks.borrow_mut().remove(&key.1)
     }
-    fn RetainDocument(&self, document: dom::persistent_document::DOMOwnerHandle) {
+    fn RetainDocument(&self, document: dom::Node) {
         let expired: Vec<_> = self
             .tasks
             .borrow()
@@ -203,7 +203,7 @@ impl PagePopupTasks {
 pub(super) struct NativeEventHandlerTimerServices {
     domain: Weak<super::local_frame::LocalFrameDomain>,
     frame: u64,
-    document: dom::persistent_document::DOMOwnerHandle,
+    document: dom::Node,
     active: [Cell<Option<PopupTaskId>>; 3],
 }
 impl NativeEventHandlerTimerServices {
@@ -297,7 +297,7 @@ impl Drop for NativeEventHandlerTimerServices {
 
 struct PagePopupLifecycleServices {
     page: Weak<PageState>,
-    document: dom::persistent_document::DOMOwnerHandle,
+    document: dom::Node,
 }
 impl PagePopupLifecycleServices {
     fn State(&self) -> Result<Rc<PageState>, PointerDomError> {

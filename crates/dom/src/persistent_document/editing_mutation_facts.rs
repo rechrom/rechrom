@@ -5,7 +5,7 @@ use super::*;
 #[derive(Clone, Debug)]
 pub enum DocumentEditingMutation {
     /// Document.cc:6490-6518, after canonical child/hidden-attribute change.
-    FragmentAnchorContentChanged { document: DOMOwnerHandle },
+    FragmentAnchorContentChanged { document: crate::Node },
     /// Element::DidChangeIsInCanvasSubtree, cc:4502-4507.
     ElementCanvasSubtreeChanged { node: u64, in_canvas: bool },
     /// Source Element::RemovedFrom -> UndoStack (conditionally) and Editor.
@@ -13,7 +13,7 @@ pub enum DocumentEditingMutation {
 
     /// Source Document::DidUpdateCharacterData -> DocumentMarkerController.
     CharacterDataReplaced {
-        document: DOMOwnerHandle,
+        document: crate::Node,
         node: u64,
         offset: usize,
         old_length: usize,

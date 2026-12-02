@@ -15,7 +15,7 @@ use std::{
 pub(super) struct PageLayoutShiftInputTracker {
     domain: Weak<LocalFrameDomain>,
     frame: u64,
-    document: dom::persistent_document::DOMOwnerHandle,
+    document: dom::Node,
     tracker: LayoutShiftInputTracker,
 }
 
@@ -63,7 +63,7 @@ impl native_event_handler_host::LayoutShiftInputTracker for PageLayoutShiftInput
 
 struct PageLayoutShiftInputTimer {
     page: Weak<PageState>,
-    root_document: dom::persistent_document::DOMOwnerHandle,
+    root_document: dom::Node,
     active: Cell<Option<PopupTaskId>>,
 }
 

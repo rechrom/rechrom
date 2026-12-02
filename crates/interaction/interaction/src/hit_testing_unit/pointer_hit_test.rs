@@ -11,7 +11,7 @@ use interaction_hit_testing::{
         layout::{
             hit_test_location::HitTestLocation,
             hit_test_request::RequestType,
-            hit_test_result::{HitTestNode, HitTestResult, HitTestResultRequest, NodeRef},
+            hit_test_result::{HitTestNode, HitTestResult, HitTestResultRequest},
         },
         page::touch_adjustment::{self, TouchAdjustmentCandidateType, TouchAdjustmentContext},
     },
@@ -289,12 +289,12 @@ struct AdjustmentContext<'a, 'b> {
     facts: &'a dyn PointerAdjustmentDOMFacts,
 }
 impl AdjustmentContext<'_, '_> {
-    fn Read<T>(&self, node: &NodeRef, read: impl FnOnce(&dom::Document, usize) -> T) -> Option<T> {
+    fn Read<T>(&self, node: &dom::Node, read: impl FnOnce(&dom::Document, usize) -> T) -> Option<T> {
         let owner = self.query.document.borrow();
         let document = owner.GetDocument();
         Some(read(document, document.FindNodeById(node.Id())?))
     }
-    fn Parent(&self, node: &NodeRef) -> Option<NodeRef> {
+    fn Parent(&self, node: &dom::Node) -> Option<dom::Node> {
         let id = self.Read(node, |d, i| {
             d.Node(i)
                 .Parent()
@@ -305,57 +305,57 @@ impl AdjustmentContext<'_, '_> {
     }
     fn Layout<'a>(
         &'a self,
-        node: &NodeRef,
+        node: &dom::Node,
     ) -> Option<layout::output::LayoutNode<'a>> {
         self.query.layout.Node(node.Id())
     }
 }
 impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
-    type Node = NodeRef;
-    fn Identity(&self, node: &NodeRef) -> u128 {
+    type Node = dom::Node;
+    fn Identity(&self, node: &dom::Node) -> u128 {
         node.Identity()
     }
-    fn ParentOrShadowHost(&self, node: &NodeRef) -> Option<NodeRef> {
+    fn ParentOrShadowHost(&self, node: &dom::Node) -> Option<dom::Node> {
         self.Parent(node)
     }
-    fn ParentShadowHostOrOwner(&self, node: &NodeRef) -> Option<NodeRef> {
+    fn ParentShadowHostOrOwner(&self, node: &dom::Node) -> Option<dom::Node> {
         self.Parent(node)
     }
-    fn WillRespondToMouseClickEvents(&self, node: &NodeRef) -> bool {
+    fn WillRespondToMouseClickEvents(&self, node: &dom::Node) -> bool {
         Some(node.Id())
             .is_some_and(|id| self.facts.WillRespondToMouseClickEvents(id))
     }
-    fn WillRespondToMouseMoveEvents(&self, node: &NodeRef) -> bool {
+    fn WillRespondToMouseMoveEvents(&self, node: &dom::Node) -> bool {
         Some(node.Id())
             .is_some_and(|id| self.facts.WillRespondToMouseMoveEvents(id))
     }
-    fn IsElement(&self, node: &NodeRef) -> bool {
+    fn IsElement(&self, node: &dom::Node) -> bool {
         self.Read(node, |d, i| d.Node(i).Type() == dom::DOMNodeType::kElement)
             .unwrap_or(false)
     }
-    fn IsIFrameElement(&self, node: &NodeRef) -> bool {
+    fn IsIFrameElement(&self, node: &dom::Node) -> bool {
         self.Read(node, |d, i| d.Node(i).IsHTMLElement("iframe"))
             .unwrap_or(false)
     }
-    fn IsMouseFocusable(&self, node: &NodeRef) -> bool {
+    fn IsMouseFocusable(&self, node: &dom::Node) -> bool {
         Some(node.Id())
             .is_some_and(|id| self.facts.IsMouseFocusable(id))
     }
-    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: &NodeRef) -> bool {
+    fn ChildrenOrSiblingsAffectedByActiveOrHover(&self, node: &dom::Node) -> bool {
         Some(node.Id())
             .is_some_and(|id| self.facts.ChildrenOrSiblingsAffectedByActiveOrHover(id))
     }
-    fn ComputedStyleAffectedByActiveOrHover(&self, node: &NodeRef) -> bool {
+    fn ComputedStyleAffectedByActiveOrHover(&self, node: &dom::Node) -> bool {
         self.Layout(node).is_some_and(|n| {
             let (_, active, hover) = n.PointerTouchActionFacts();
             active || hover
         })
     }
-    fn EffectiveTouchAction(&self, node: &NodeRef) -> TouchAction {
+    fn EffectiveTouchAction(&self, node: &dom::Node) -> TouchAction {
         self.Layout(node)
             .map_or(TouchAction::kAuto, |n| n.PointerTouchActionFacts().0)
     }
-    fn ContextMenuFacts(&self, node: &NodeRef) -> touch_adjustment::ContextMenuNodeFacts {
+    fn ContextMenuFacts(&self, node: &dom::Node) -> touch_adjustment::ContextMenuNodeFacts {
         // touch_adjustment.cc:126-168,214-259. Native LayoutSelection retains
         // the source selected text range, including first-letter fragments.
         let (is_text, is_shadow_root, is_link) = self
@@ -390,23 +390,23 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
             is_selected: selected,
         }
     }
-    fn LayoutSelectionRange(&self, node: &NodeRef) -> std::ops::Range<u32> {
+    fn LayoutSelectionRange(&self, node: &dom::Node) -> std::ops::Range<u32> {
         self.Layout(node)
             .expect("source selected Text retains its LayoutText")
             .LayoutSelectionRange()
     }
-    fn UpdateStyleAndLayoutTree(&self, _: &NodeRef) {} // Query admission already completed this synchronous barrier.
-    fn IsEditable(&self, node: &NodeRef) -> bool {
+    fn UpdateStyleAndLayoutTree(&self, _: &dom::Node) {} // Query admission already completed this synchronous barrier.
+    fn IsEditable(&self, node: &dom::Node) -> bool {
         self.nodes.Context().IsEditable(*node)
     }
-    fn HasLayoutObject(&self, node: &NodeRef) -> bool {
+    fn HasLayoutObject(&self, node: &dom::Node) -> bool {
         self.Layout(node).is_some()
     }
-    fn AbsoluteQuads(&self, node: &NodeRef) -> Vec<gfx::QuadF> {
+    fn AbsoluteQuads(&self, node: &dom::Node) -> Vec<gfx::QuadF> {
         self.Layout(node)
             .map_or_else(Vec::new, |n| n.AbsoluteQuads())
     }
-    fn ForEachWordRange(&self, node: &NodeRef, append: &mut dyn FnMut(std::ops::Range<u32>)) {
+    fn ForEachWordRange(&self, node: &dom::Node, append: &mut dyn FnMut(std::ops::Range<u32>)) {
         let owner = self.query.document.borrow();
         let document = owner.GetDocument();
         let Some(index) = Some(node.Id()).and_then(|id| document.FindNodeById(id)) else {
@@ -440,19 +440,19 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
     }
     fn AbsoluteQuadsForRange(
         &self,
-        node: &NodeRef,
+        node: &dom::Node,
         range: std::ops::Range<u32>,
     ) -> Vec<gfx::QuadF> {
         self.Layout(node)
             .map_or_else(Vec::new, |node| node.AbsoluteQuadsForRange(range))
     }
-    fn ConvertRectToRootFrame(&self, _: &NodeRef, rect: gfx::Rect) -> gfx::Rect {
+    fn ConvertRectToRootFrame(&self, _: &dom::Node, rect: gfx::Rect) -> gfx::Rect {
         self.query.viewport.LocalFrameRectToRootFrame(rect)
     }
-    fn ConvertPointToRootFrame(&self, _: &NodeRef, point: gfx::Point) -> gfx::Point {
+    fn ConvertPointToRootFrame(&self, _: &dom::Node, point: gfx::Point) -> gfx::Point {
         self.query.viewport.LocalFramePointToRootFrame(point)
     }
-    fn IsDescendantOf(&self, node: &NodeRef, ancestor: &NodeRef) -> bool {
+    fn IsDescendantOf(&self, node: &dom::Node, ancestor: &dom::Node) -> bool {
         self.Read(node, |document, index| {
             let Some(ancestor) = ancestor.Index(document) else {
                 return false;
@@ -468,10 +468,10 @@ impl TouchAdjustmentContext for AdjustmentContext<'_, '_> {
         })
         .unwrap_or(false)
     }
-    fn IsPseudoElement(&self, node: &NodeRef) -> bool {
+    fn IsPseudoElement(&self, node: &dom::Node) -> bool {
         self.nodes.Context().Pseudo(*node).is_some()
     }
-    fn HasActivationBehavior(&self, node: &NodeRef) -> bool {
+    fn HasActivationBehavior(&self, node: &dom::Node) -> bool {
         self.Read(node, |d, i| {
             d.PseudoElementFacts(i)
                 .is_some_and(|facts| facts.HasActivationBehavior())

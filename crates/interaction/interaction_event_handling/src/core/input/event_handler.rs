@@ -71,24 +71,24 @@ use interaction_scrolling::core::input::scroll_manager::{
 
 /// Blink's Node (Member<Node>, Member<Element>) as EventHandler holds it:
 /// interaction_hit_testing's concrete node over the live DOM owner.
-pub use interaction_hit_testing::core::layout::hit_test_result::NodeRef;
+
 /// Blink's HitTestResult (core/layout/hit_test_result.h), the result every
 /// EventHandler hit test returns.
 pub type HitTestResult =
     interaction_hit_testing::core::layout::hit_test_result::HitTestResult<'static, ()>;
 
 /// Node identity (Blink compares Member<Node> pointers).
-pub fn SameNode(a: &NodeRef, b: &NodeRef) -> bool {
+pub fn SameNode(a: &dom::Node, b: &dom::Node) -> bool {
     a == b
 }
-fn SameOptionalNode(a: Option<&NodeRef>, b: Option<&NodeRef>) -> bool {
+fn SameOptionalNode(a: Option<&dom::Node>, b: Option<&dom::Node>) -> bool {
     a == b
 }
 /// The live Document a node is read from (Node::GetDocument).
 pub type NodeDocument = Rc<std::cell::RefCell<dom::DOM>>;
 fn ReadNode<T>(
     document: &NodeDocument,
-    node: NodeRef,
+    node: dom::Node,
     read: impl FnOnce(&dom::Document, usize) -> T,
 ) -> Option<T> {
     let owner = document.borrow();
@@ -98,30 +98,30 @@ fn ReadNode<T>(
 }
 // The Node and Document facts EventHandler reads (event_handler.cc:144-152,
 // 196-216,1642-1648,2655-2660; node.cc:3018-3033), read from the live DOM.
-fn NodeHasParent(document: &NodeDocument, node: NodeRef) -> bool {
+fn NodeHasParent(document: &NodeDocument, node: dom::Node) -> bool {
     ReadNode(document, node, |d, i| d.Node(i).Parent().is_some()).unwrap_or(false)
 }
-fn IsShadowRootWithInputHost(document: &NodeDocument, node: NodeRef) -> bool {
+fn IsShadowRootWithInputHost(document: &NodeDocument, node: dom::Node) -> bool {
     ReadNode(document, node, |d, i| {
         d.ShadowHost(i)
             .is_some_and(|host| d.Node(host).IsHTMLElement("input"))
     })
     .unwrap_or(false)
 }
-fn IsElementWithTitle(document: &NodeDocument, node: NodeRef) -> bool {
+fn IsElementWithTitle(document: &NodeDocument, node: dom::Node) -> bool {
     ReadNode(document, node, |d, i| {
         d.HitTestElementKind(i).is_some() && d.ElementTitleForHitTest(i).is_some()
     })
     .unwrap_or(false)
 }
-fn IsSVGUseElement(document: &NodeDocument, node: NodeRef) -> bool {
+fn IsSVGUseElement(document: &NodeDocument, node: dom::Node) -> bool {
     ReadNode(document, node, |d, i| {
         d.Node(i)
             .IsElement("use", dom::persistent_document::DOMNamespace::kSVG)
     })
     .unwrap_or(false)
 }
-fn ContainingShadowRootHasSVGUseHost(document: &NodeDocument, node: NodeRef) -> bool {
+fn ContainingShadowRootHasSVGUseHost(document: &NodeDocument, node: dom::Node) -> bool {
     ReadNode(document, node, |d, i| {
         d.OwnerShadowHost(i).is_some_and(|host| {
             d.Node(host)
@@ -130,18 +130,18 @@ fn ContainingShadowRootHasSVGUseHost(document: &NodeDocument, node: NodeRef) -> 
     })
     .unwrap_or(false)
 }
-fn StatePreservingAtomicMoveInProgress(document: &NodeDocument, node: NodeRef) -> bool {
+fn StatePreservingAtomicMoveInProgress(document: &NodeDocument, node: dom::Node) -> bool {
     ReadNode(document, node, |d, _| d.StatePreservingAtomicMoveInProgress()).unwrap_or(false)
 }
 // Source: node.cc:3018-3033 (Node::EnclosingLinkEventParentOrSelf).
-fn EnclosingLinkEventParentOrSelf(document: &NodeDocument, node: NodeRef) -> Option<dom::Element> {
+fn EnclosingLinkEventParentOrSelf(document: &NodeDocument, node: dom::Node) -> Option<dom::Element> {
     ReadNode(document, node, |d, i| {
         d.EnclosingLinkEventParentOrSelf(i)
             .and_then(|link| d.ElementHandle(link))
     })
     .flatten()
 }
-fn DomNodeId(node: &NodeRef) -> i32 {
+fn DomNodeId(node: &dom::Node) -> i32 {
     Some(node.Id())
         .map_or(0, |id| i32::try_from(id).expect("DOMNodeId must fit Chromium's source integer"))
 }
@@ -521,10 +521,10 @@ pub trait EventHandlerHitTest {
     fn HitTest(&self, location: &HitTestLocation, result: &mut HitTestResult, no_lifecycle_update: bool);
     // Source: event_handler.cc:2655-2657: the capture target's
     // LayoutObject::AbsoluteToLocalPoint over the live LayoutObject.
-    fn AbsoluteToLocalPoint(&self, node: &NodeRef, location: &HitTestLocation) -> HitTestLocation;
+    fn AbsoluteToLocalPoint(&self, node: &dom::Node, location: &HitTestLocation) -> HitTestLocation;
     /// The capture target with the LayoutObject it is hit through
     /// (event_handler.cc:2655 SetNodeAndPosition(capture_target)).
-    fn HitNode(&self, node: NodeRef) -> Option<interaction_hit_testing::core::layout::hit_test_result::HitTestNode>;
+    fn HitNode(&self, node: dom::Node) -> Option<interaction_hit_testing::core::layout::hit_test_result::HitTestNode>;
     // HitTestResult::GetScrollbar names the LayoutObject's Scrollbar; these
     // project it to and from the frame's retained scrollbar controller, which
     // owns its press and hover state.
@@ -537,7 +537,7 @@ pub trait EventHandlerHitTest {
     // EnclosingLayer()'s ScrollableArea, for its resize control.
     fn EnclosingLayerResizer(
         &self,
-        node: &NodeRef,
+        node: &dom::Node,
     ) -> Option<Rc<dyn super::pointer_event_manager::PointerResizeArea>>;
     // LocalFrameView::ConvertFromRootFrame(gfx::Point).
     fn ConvertFromRootFrame(&self, point: foundation::gfx::Point) -> foundation::gfx::Point;
@@ -583,7 +583,7 @@ pub trait EventHandlerFrame<'scope> {
     fn NodeFrame(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
-        node: &NodeRef,
+        node: &dom::Node,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     /// DynamicTo<LocalFrame>(Tree().Parent()).
     fn ParentLocalFrame(
@@ -591,21 +591,21 @@ pub trait EventHandlerFrame<'scope> {
         turn: &dyn EventHandlerTurn<'scope>,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     /// DeprecatedLocalOwner(): the frame's owner element in its parent.
-    fn OwnerElement(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef>;
+    fn OwnerElement(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node>;
     /// DynamicTo<LocalFrame>(To<HTMLFrameOwnerElement>(node).ContentFrame()).
     fn ContentFrameForOwner(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
-        node: &NodeRef,
+        node: &dom::Node,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     /// The touch-adjustment scales (event_handler.cc:1706-1749): the device
     /// scale factor, the inspector's emulation scale and the page scale.
     fn TouchAdjustmentScales(&self) -> (f32, f32, f32);
     fn HasClient(&self) -> bool;
     fn SetMouseCapture(&self, capture: bool);
-    fn SetSequentialFocusNavigationStartingPoint(&self, node: NodeRef);
+    fn SetSequentialFocusNavigationStartingPoint(&self, node: dom::Node);
     /// The EventTarget dispatch names for one of this frame's nodes.
-    fn EventTarget(&self, node: &NodeRef) -> Option<EventTargetRef>;
+    fn EventTarget(&self, node: &dom::Node) -> Option<EventTargetRef>;
     fn ShouldDiscardEventTargetingFrame(&self, event: &WebMouseEvent) -> bool;
     fn ShouldDiscardGestureEventTargetingFrame(
         &self,
@@ -626,8 +626,8 @@ pub trait EventHandlerFrame<'scope> {
     );
     fn SetCaretBlinkingSuspended(&self, suspended: bool);
     fn FiresTouchEvents(&self, from_touch: bool) -> InputDeviceCapabilitiesRef;
-    fn WillDispatchPointerDown(&self, node: NodeRef);
-    fn DidDispatchMouseDown(&self, node: NodeRef);
+    fn WillDispatchPointerDown(&self, node: dom::Node);
+    fn DidDispatchMouseDown(&self, node: dom::Node);
     /// event_handling_util::SubframeForHitTestResult, and whether the hit
     /// names a remote frame.
     fn TargetSubframe(
@@ -638,7 +638,7 @@ pub trait EventHandlerFrame<'scope> {
     fn SubframeForTargetNode(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
-        node: Option<&NodeRef>,
+        node: Option<&dom::Node>,
     ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>>;
     fn MouseDidMoveOverElement(&self, location: &HitTestLocation, result: &HitTestResult);
     fn ClearToolTip(&self);
@@ -693,7 +693,7 @@ fn NewHitTestResult(hit_type: u32, location: &HitTestLocation) -> HitTestResult 
 pub struct EventHandlerCursorState {
     is_widget_capturing_mouse_events_: Cell<bool>,
     last_scrollbar_under_mouse_: RefCell<Option<Rc<dyn EventHandlerScrollbar>>>,
-    capturing_mouse_events_element_: RefCell<Option<NodeRef>>,
+    capturing_mouse_events_element_: RefCell<Option<dom::Node>>,
     cursor_accessibility_scale_factor_: Cell<f32>,
     touch_adjustment_unique_event_id_: Cell<u32>,
     touch_adjustment_point_: Cell<foundation::gfx::PointF>,
@@ -779,7 +779,7 @@ impl EventHandlerCursorState {
         self.capturing_mouse_events_element_.replace(None);
     }
 
-    pub fn SetMouseCapture(&self, element: Option<NodeRef>) {
+    pub fn SetMouseCapture(&self, element: Option<dom::Node>) {
         self.capturing_mouse_events_element_.replace(element);
     }
 
@@ -802,13 +802,13 @@ pub struct EventHandlerState {
     timer_generations_: [Cell<u64>; 3],
     delayed_navigation_task_handle_: RefCell<Option<Rc<dyn interaction_default::core::html::html_anchor_element::AnchorNavigationTaskHandle>>>,
     cursor_state_: Rc<EventHandlerCursorState>,
-    capturing_subframe_element_: RefCell<Option<NodeRef>>,
+    capturing_subframe_element_: RefCell<Option<dom::Node>>,
     last_mouse_move_event_subframe_: RefCell<Option<Rc<()>>>,
-    drag_target_: RefCell<Option<NodeRef>>,
+    drag_target_: RefCell<Option<dom::Node>>,
     should_only_fire_drag_over_event_: Cell<bool>,
-    frame_set_being_resized_: RefCell<Option<NodeRef>>,
+    frame_set_being_resized_: RefCell<Option<dom::Node>>,
     last_show_press_timestamp_: Cell<Option<TimeTicks>>,
-    last_deferred_tap_element_: RefCell<Option<NodeRef>>,
+    last_deferred_tap_element_: RefCell<Option<dom::Node>>,
     should_use_touch_event_adjusted_point_: Cell<bool>,
     discarded_mouse_down_: Cell<Option<(i32, TimeTicks)>>,
     discarded_tap_: Cell<Option<(i32, TimeTicks)>>,
@@ -963,19 +963,19 @@ pub trait LocalFrameDOMDispatch {
     fn GetDocumentFocus(&self) -> Rc<interaction_focus::core::dom::document_focus::DocumentFocus>;
     /// The EventTarget a node of the frame's Document is dispatched as
     /// (Blink's Node is its own EventTarget); None for another Document's
-    /// node. Seam to the hit-testing `NodeRef` until round B2 makes it
+    /// node. Seam to the hit-testing `dom::Node` until round B2 makes it
     /// `dom::Node`; then it is `DomEventTargets::Target`.
-    fn EventTargetForNode(&self, node: &NodeRef) -> Option<EventTargetRef>;
+    fn EventTargetForNode(&self, node: &dom::Node) -> Option<EventTargetRef>;
     /// The frame Document's Node an EventTarget names (EventTarget::ToNode),
     /// rooted in its live LayoutObject when it has one. Seam to the
-    /// hit-testing `NodeRef` until round B2; then it is `ToNode`.
-    fn NodeForEventTarget(&self, target: &EventTargetRef) -> Option<NodeRef>;
+    /// hit-testing `dom::Node` until round B2; then it is `ToNode`.
+    fn NodeForEventTarget(&self, target: &EventTargetRef) -> Option<dom::Node>;
     /// Node::IsElementNode on the live Document.
-    fn IsElementNode(&self, node: NodeRef) -> bool;
+    fn IsElementNode(&self, node: dom::Node) -> bool;
     /// Node::GetLayoutObject() != nullptr, on the live LayoutObject.
-    fn NodeHasLayoutObject(&self, node: NodeRef) -> bool;
+    fn NodeHasLayoutObject(&self, node: dom::Node) -> bool;
     /// Document::HoverElement() (document.h hover_element_).
-    fn HoverElement(&self) -> Option<NodeRef>;
+    fn HoverElement(&self) -> Option<dom::Node>;
     /// Document::GetActiveElement() is not null (document.h active_element_).
     fn HasActiveElement(&self) -> bool;
     /// The Document has a frame (document.h frame_).
@@ -987,7 +987,7 @@ pub trait LocalFrameDOMDispatch {
         &self,
         active: bool,
         update_active_chain: bool,
-        node: Option<&NodeRef>,
+        node: Option<&dom::Node>,
     );
 }
 
@@ -1225,7 +1225,7 @@ pub struct MouseEventWithHitTestResults {
 // Inline header definitions precede the out-of-line .cc definitions below.
 impl<'scope> EventHandler {
     // Source: event_handler.h:87-90.
-    pub fn NodeChildrenWillBeRemoved(&self, turn: &dyn EventHandlerTurn<'scope>, container: &NodeRef) {
+    pub fn NodeChildrenWillBeRemoved(&self, turn: &dyn EventHandlerTurn<'scope>, container: &dom::Node) {
         self.MouseEventManager()
             .NodeChildrenWillBeRemoved(turn, container);
         self.PointerEventManager()
@@ -1233,13 +1233,13 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.h:92-95.
-    pub fn NodeWillBeRemoved(&self, turn: &dyn EventHandlerTurn<'scope>, node: &NodeRef) {
+    pub fn NodeWillBeRemoved(&self, turn: &dyn EventHandlerTurn<'scope>, node: &dom::Node) {
         self.MouseEventManager().NodeWillBeRemoved(turn, node);
         self.PointerEventManager().NodeWillBeRemoved(turn, node);
     }
 
     // Source: event_handler.h:96-99.
-    pub fn HandlePseudoElementRemoval(&self, turn: &dyn EventHandlerTurn<'scope>, pseudo: &NodeRef) {
+    pub fn HandlePseudoElementRemoval(&self, turn: &dyn EventHandlerTurn<'scope>, pseudo: &dom::Node) {
         self.MouseEventManager().HandlePseudoElementRemoval(turn, pseudo);
         self.PointerEventManager()
             .HandlePseudoElementRemoval(turn, pseudo);
@@ -1512,7 +1512,7 @@ impl<'scope> EventHandler {
         turn: &dyn EventHandlerTurn<'scope>,
         active: bool,
         update_active_chain: bool,
-        mut node: Option<NodeRef>,
+        mut node: Option<dom::Node>,
     ) {
         let dispatch = turn.Dispatcher(&self.frame_identity_);
         if active && dispatch.HasFrame() {
@@ -1581,7 +1581,7 @@ impl<'scope> EventHandler {
     pub fn SendContextMenuEvent(
         &self, turn: &dyn EventHandlerTurn<'scope>,
         event: &WebMouseEvent,
-        override_target_element: Option<NodeRef>,
+        override_target_element: Option<dom::Node>,
     ) -> WebInputEventResult {
         SendLocatedContextMenu(&LocatedContextMenu { handler: self, turn }, event, override_target_element)
     }
@@ -2024,7 +2024,7 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.cc:1533-1539.
-    pub fn EffectiveMouseEventTargetElement(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<NodeRef>) -> Option<NodeRef> {
+    pub fn EffectiveMouseEventTargetElement(&self, turn: &dyn EventHandlerTurn<'scope>, target: Option<dom::Node>) -> Option<dom::Node> {
         self.PointerEventManager()
             .GetMouseCaptureTarget(turn)
             .or(target)
@@ -2046,12 +2046,12 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.cc:1547-1549.
-    pub fn GetElementUnderMouse(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn GetElementUnderMouse(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
         self.MouseEventManager().GetElementUnderMouse(turn)
     }
 
     // Source: event_handler.cc:1551-1553.
-    pub fn CurrentTouchDownElement(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<NodeRef> {
+    pub fn CurrentTouchDownElement(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
         self.PointerEventManager().CurrentTouchDownElement(turn)
     }
 
@@ -2105,7 +2105,7 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.cc:1599-1612.
-    pub fn SetPointerCapture(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) {
+    pub fn SetPointerCapture(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &dom::Node) {
         let captured = self
             .DetermineActivePointerTrackerFrame(turn, id)
             .is_some_and(|frame| {
@@ -2121,7 +2121,7 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.cc:1614-1626.
-    pub fn ReleasePointerCapture(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) {
+    pub fn ReleasePointerCapture(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &dom::Node) {
         let released = self
             .DetermineActivePointerTrackerFrame(turn, id)
             .is_some_and(|frame| {
@@ -2142,7 +2142,7 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.cc:1632-1640.
-    pub fn HasPointerCapture(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &NodeRef) -> bool {
+    pub fn HasPointerCapture(&self, turn: &dyn EventHandlerTurn<'scope>, id: PointerId, target: &dom::Node) -> bool {
         self.DetermineActivePointerTrackerFrame(turn, id)
             .is_some_and(|frame| {
                 frame
@@ -2153,7 +2153,7 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.cc:1642-1648.
-    pub fn ElementRemoved(&self, turn: &dyn EventHandlerTurn<'scope>, target: &NodeRef) {
+    pub fn ElementRemoved(&self, turn: &dyn EventHandlerTurn<'scope>, target: &dom::Node) {
         if !StatePreservingAtomicMoveInProgress(&self.Frame(turn).Document(), *target) {
             self.PointerEventManager().ElementRemoved(turn, target);
         }
@@ -2173,7 +2173,7 @@ impl<'scope> EventHandler {
     pub fn DispatchMousePointerEvent(
         &self, turn: &dyn EventHandlerTurn<'scope>,
         event_type: Type,
-        target: Option<NodeRef>,
+        target: Option<dom::Node>,
         event: &WebMouseEvent,
         coalesced: &[WebMouseEvent],
         predicted: &[WebMouseEvent],
@@ -2192,7 +2192,7 @@ impl<'scope> EventHandler {
     // Source: event_handler.cc:1678-1687.
     pub fn HandleTargetedMouseEvent(
         &self, turn: &dyn EventHandlerTurn<'scope>,
-        target: NodeRef,
+        target: dom::Node,
         event: &WebMouseEvent,
         event_type: &str,
         coalesced: &[WebMouseEvent],
@@ -2262,7 +2262,7 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.cc:2409-2412.
-    pub fn SetResizingFrameSet(&self, turn: &dyn EventHandlerTurn<'scope>, frame_set: Option<NodeRef>) {
+    pub fn SetResizingFrameSet(&self, turn: &dyn EventHandlerTurn<'scope>, frame_set: Option<dom::Node>) {
         self.CaptureMouseEventsToWidget(turn, true);
         self.frame_set_being_resized_.replace(frame_set);
     }
@@ -2522,7 +2522,7 @@ struct LocatedContextMenu<'a, 'scope> {
     turn: &'a dyn EventHandlerTurn<'scope>,
 }
 impl<'scope> LocatedContextMenuSource for LocatedContextMenu<'_, 'scope> {
-    type Target = NodeRef;
+    type Target = dom::Node;
     type Hit = HitTestResult;
     fn HasView(&self) -> bool {
         self.handler.Frame(self.turn).HitTesting().HasView()
@@ -2546,12 +2546,12 @@ impl<'scope> LocatedContextMenuSource for LocatedContextMenu<'_, 'scope> {
     fn UpdateStyleAndLayoutForContextMenu(&self) {
         self.handler.Frame(self.turn).UpdateStyleAndLayoutForContextMenu();
     }
-    fn InnerPossiblyPseudoElement(&self, hit: &HitTestResult) -> Option<NodeRef> {
+    fn InnerPossiblyPseudoElement(&self, hit: &HitTestResult) -> Option<dom::Node> {
         hit.InnerPossiblyPseudoElement()
     }
     fn DispatchContextMenuEvent(
         &self,
-        target: Option<NodeRef>,
+        target: Option<dom::Node>,
         event: &WebMouseEvent,
     ) -> WebInputEventResult {
         self.handler.MouseEventManager()

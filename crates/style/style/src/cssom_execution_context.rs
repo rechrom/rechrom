@@ -54,7 +54,7 @@ pub struct DocumentCSSOMSource {
         std::cell::RefCell<Option<foundation::referrer_policy::ReferrerPolicyReadHandle>>,
 }
 pub(crate) struct DocumentCSSOMOwner {
-    identity: dom::persistent_document::DOMOwnerHandle,
+    identity: dom::Node,
     execution: Rc<std::cell::RefCell<Weak<ProductionCSSExecutionContext>>>,
     active_execution: Option<Rc<ProductionCSSExecutionContext>>,
     execution_attached: Rc<std::cell::Cell<bool>>,

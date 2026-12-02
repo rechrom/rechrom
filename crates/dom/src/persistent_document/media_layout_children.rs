@@ -3,7 +3,7 @@
 //! constructors must call these allocators when their owning path is translated.
 //! Chromium: MediaControlsImpl cc:391-392,460-465; TextTrackContainer cc:70-74;
 //! MediaRemotingInterstitial cc:29-37; PictureInPictureInterstitial cc:60-71.
-use super::{editing_node::DOMNodeClass, DOMNamespace, DOMOwnerHandle, PersistentDocument};
+use super::{editing_node::DOMNodeClass, DOMNamespace, PersistentDocument};
 pub use layout::input::MediaChildKind;
 
 /// Alias of the canonical ControlsImpl's own source state. DOM never builds a
@@ -13,20 +13,20 @@ pub trait MediaControlsEventState: std::fmt::Debug {
 }
 #[derive(Clone, Debug)]
 pub(super) struct MediaControls {
-    pub media: DOMOwnerHandle,
+    pub media: crate::Node,
     event_state: std::rc::Rc<std::cell::OnceCell<std::rc::Rc<dyn MediaControlsEventState>>>,
 }
 #[derive(Clone, Debug)]
 pub(super) struct TextTrackContainer {
-    pub media: DOMOwnerHandle,
+    pub media: crate::Node,
 }
 #[derive(Clone, Debug)]
 pub(super) struct MediaRemotingInterstitial {
-    pub video: DOMOwnerHandle,
+    pub video: crate::Node,
 }
 #[derive(Clone, Debug)]
 pub(super) struct PictureInPictureInterstitial {
-    pub video: DOMOwnerHandle,
+    pub video: crate::Node,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,7 +45,7 @@ pub enum MediaControlDivClass {
 }
 #[derive(Clone, Debug)]
 pub(super) struct MediaControlPanel {
-    pub controls: DOMOwnerHandle,
+    pub controls: crate::Node,
 }
 
 impl PersistentDocument {
@@ -69,7 +69,7 @@ impl PersistentDocument {
             _ => return None,
         })
     }
-    pub fn MediaChildOwner(&self, child: usize) -> Option<DOMOwnerHandle> {
+    pub fn MediaChildOwner(&self, child: usize) -> Option<crate::Node> {
         Some(match &self.arena[child].class {
             DOMNodeClass::MediaControls(owner) => owner.media,
             DOMNodeClass::TextTrackContainer(owner) => owner.media,

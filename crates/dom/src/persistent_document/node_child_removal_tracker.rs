@@ -1,17 +1,17 @@
 //! Chromium core/dom/node_child_removal_tracker.h:41-78.
 //! The document owns only the synchronous removal stack. A guard holds no DOM
 //! borrow, so focus/blur listeners can reenter while the node is being removed.
-use crate::persistent_document::{DOMOwnerHandle, PersistentDocument};
+use crate::persistent_document::{PersistentDocument};
 use std::{cell::RefCell, rc::Rc};
 
 thread_local! {
     // C++ last_ is the synchronous DOM-thread stack, shared by documents.
     // Qualified node identities preserve adoption/reentry without raw pointers.
-    static REMOVALS: Rc<RefCell<Vec<DOMOwnerHandle>>> = Rc::new(RefCell::new(Vec::new()));
+    static REMOVALS: Rc<RefCell<Vec<crate::Node>>> = Rc::new(RefCell::new(Vec::new()));
 }
 pub struct NodeChildRemovalTracker {
-    stack: Rc<RefCell<Vec<DOMOwnerHandle>>>,
-    node: DOMOwnerHandle,
+    stack: Rc<RefCell<Vec<crate::Node>>>,
+    node: crate::Node,
 }
 impl Drop for NodeChildRemovalTracker {
     fn drop(&mut self) {

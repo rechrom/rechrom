@@ -141,10 +141,9 @@ static NEXT_STYLE_IMAGE_REFERENCE_REVISION: AtomicU64 = AtomicU64::new(1);
 
 // A C++ DOMNode* can name a document node in a different Document arena.
 // Arena indices alone cannot carry that identity across Rust documents.
-// `DOMOwnerHandle` is the old name of the one node handle `crate::Node`;
+// `crate::Node` is the old name of the one node handle `crate::Node`;
 // engines move to `dom::Node` one by one (crates/dom/README.md), then this
 // alias goes.
-pub use crate::node_handle::Node as DOMOwnerHandle;
 
 // cpp: dom/document.h:19-27
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -653,7 +652,7 @@ pub struct DOMNode {
     /// Source: Element/NodeRareData TrackedElementSubRects. Chromium stores a
     /// flat_map keyed by feature; this vector is kept sorted by that key.
     tracked_element_sub_rects: Vec<TrackedElementSubRect>,
-    owner_document_handle: Option<DOMOwnerHandle>,
+    owner_document_handle: Option<crate::Node>,
     // Node::tree_scope_ is retained independently of parentNode. Removing a
     // node does not move it out of its Document/ShadowRoot TreeScope; only
     // adoption into another scope changes this owner.
@@ -892,7 +891,7 @@ impl DOMNode {
             *self.inline_style.borrow_mut() = Some(style);
         }
     }
-    pub fn OwnerDocumentNode(&self) -> Option<DOMOwnerHandle> {
+    pub fn OwnerDocumentNode(&self) -> Option<crate::Node> {
         self.owner_document_handle
     }
     pub fn Parent(&self) -> Option<usize> {
@@ -1344,12 +1343,12 @@ pub struct PersistentDocument {
     media_elements: RefCell<HashMap<u64, Rc<HTMLMediaElementState>>>,
     media_source_attachments: RefCell<HashMap<String, Rc<dyn DOMMediaSourceAttachment>>>,
     load_event_delay_counts:
-        RefCell<HashMap<DOMOwnerHandle, Rc<crate::load_event_delay_count::LoadEventDelayCounter>>>,
+        RefCell<HashMap<crate::Node, Rc<crate::load_event_delay_count::LoadEventDelayCounter>>>,
     picture_in_picture_state: std::cell::OnceCell<Rc<DOMPictureInPictureState>>,
     canvas_elements: RefCell<HashMap<u64, Rc<RefCell<canvas::HTMLCanvasElementState>>>>,
     canvas_transforms: HashMap<u64, foundation::gfx::Transform>,
     canvas_runtime_features: std::cell::Cell<(bool, bool)>,
-    canvas_document_owner_state: HashMap<DOMOwnerHandle, bool>,
+    canvas_document_owner_state: HashMap<crate::Node, bool>,
     drag_js_file_objects: std::cell::Cell<bool>,
     date_time_custom_styles: HashMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
     canvas_child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
@@ -1508,7 +1507,7 @@ pub struct PersistentDocument {
     animated_styles: HashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
     animation_property_flags: HashMap<u64, (bool, bool)>,
     transitioned_styles: HashMap<u64, BTreeMap<u64, Vec<CSSDeclaration>>>,
-    cssom: CSSOM<DOMOwnerHandle>,
+    cssom: CSSOM<crate::Node>,
     // Ownerless sheets appended through Document are explicitly attached to
     // the document TreeScope here. Constructed sheets use CSSOM's separate
     // adopted relation and are never inferred from owner_node_id == 0.
@@ -1599,7 +1598,7 @@ pub struct PersistentDocument {
     open_popovers: HashSet<u64>,
     invoked_popovers: HashMap<usize, usize>,
     // Document::PopoverPickerPointerdownInfo, retained across the input pair.
-    popover_picker_pointerdown: Option<(DOMOwnerHandle, (f32, f32))>,
+    popover_picker_pointerdown: Option<(crate::Node, (f32, f32))>,
     // cpp: fullscreen/fullscreen.cc FullscreenParamsMap plus Document's top
     // layer ordering. Every entry owns the fullscreen flag; the last entry is
     // the document's current fullscreen element.
@@ -1843,7 +1842,7 @@ impl PersistentDocument {
         self.document_design_mode
             .contains(&self.arena[self.root].id)
     }
-    pub fn DocumentInDesignMode(&self, document: DOMOwnerHandle) -> bool {
+    pub fn DocumentInDesignMode(&self, document: crate::Node) -> bool {
         document.arena_id == self.arena_id && self.document_design_mode.contains(&document.node_id)
     }
     /// HTMLElement::draggable, html_element.cc:3670-3673.
@@ -1973,8 +1972,8 @@ impl PersistentDocument {
     }
     // Identity adapter for C++ &Document::Root(), which is distinct from
     // Root().OwnerDocumentNode(): a document node has no owner document.
-    pub fn NodeHandle(&self, node: usize) -> DOMOwnerHandle {
-        DOMOwnerHandle {
+    pub fn NodeHandle(&self, node: usize) -> crate::Node {
+        crate::Node {
             arena_id: self.arena_id,
             node_id: self.arena[node].id,
         }
@@ -2074,8 +2073,8 @@ impl PersistentDocument {
             })
     }
 
-    pub fn RootHandle(&self) -> DOMOwnerHandle {
-        DOMOwnerHandle {
+    pub fn RootHandle(&self) -> crate::Node {
+        crate::Node {
             arena_id: self.arena_id,
             node_id: self.arena[self.root].id,
         }
@@ -2083,10 +2082,10 @@ impl PersistentDocument {
 
     /// Identity of the node's document, including an adopted external owner.
     /// A document names itself rather than its null ownerDocument.
-    pub fn NodeDocumentHandle(&self, node: usize) -> DOMOwnerHandle {
+    pub fn NodeDocumentHandle(&self, node: usize) -> crate::Node {
         let node = &self.arena[node];
         if node.Type() == DOMNodeType::kDocument {
-            DOMOwnerHandle {
+            crate::Node {
                 arena_id: self.arena_id,
                 node_id: node.Id(),
             }
@@ -2097,7 +2096,7 @@ impl PersistentDocument {
     }
     // The arena key moves with parser document swaps. Exhaustion permanently
     // disables reuse; an old cached revision can never become valid again.
-    pub fn CollectionMembershipKey(&self) -> Option<(DOMOwnerHandle, u64)> {
+    pub fn CollectionMembershipKey(&self) -> Option<(crate::Node, u64)> {
         (self.collection_membership_revision != u64::MAX)
             .then(|| (self.RootHandle(), self.collection_membership_revision))
     }
@@ -2136,7 +2135,7 @@ impl PersistentDocument {
     // only local attributes or the affected ancestor path; character data
     // cannot change these attribute/class facts. Unknown NodeMut edits revoke
     // the complete generation instead of publishing possibly stale revisions.
-    pub fn SelectorFilterKey(&self) -> Option<(DOMOwnerHandle, u64)> {
+    pub fn SelectorFilterKey(&self) -> Option<(crate::Node, u64)> {
         (self.collection_membership_revision != u64::MAX
             && self.selector_filter_generation != u64::MAX)
             .then(|| (self.RootHandle(), self.selector_filter_generation))
@@ -3002,7 +3001,7 @@ impl PersistentDocument {
         let index = self.arena.len();
         let id = self.next_id;
         self.next_id += 1;
-        let owner_document_handle = (node_type != DOMNodeType::kDocument).then(|| DOMOwnerHandle {
+        let owner_document_handle = (node_type != DOMNodeType::kDocument).then(|| crate::Node {
             arena_id: self.arena_id,
             node_id: self.arena[self.root].id,
         });
@@ -3139,14 +3138,14 @@ impl PersistentDocument {
         self.SetTreeScopeForSubtree(node, document_node);
         self.AdoptNodeByHandle(
             node,
-            DOMOwnerHandle {
+            crate::Node {
                 arena_id: self.arena_id,
                 node_id: self.arena[document_node].id,
             },
         );
     }
 
-    pub fn AdoptNodeByHandle(&mut self, node: usize, owner: DOMOwnerHandle) {
+    pub fn AdoptNodeByHandle(&mut self, node: usize, owner: crate::Node) {
         self.BumpCollectionMembershipRevision();
         if self.arena[node].node_type == DOMNodeType::kDocument {
             return;
@@ -3478,7 +3477,7 @@ impl PersistentDocument {
         {
             invalid_argument("invalid node import");
         }
-        let owner = DOMOwnerHandle {
+        let owner = crate::Node {
             arena_id: self.arena_id,
             node_id: self.arena[document].id,
         };
@@ -3489,7 +3488,7 @@ impl PersistentDocument {
         &mut self,
         source: usize,
         deep: bool,
-        owner: Option<DOMOwnerHandle>,
+        owner: Option<crate::Node>,
     ) -> usize {
         // Clone the node payload and attributes, never its retained native
         // class state (select slots, selectedcontent membership or caches).
@@ -5430,8 +5429,8 @@ impl PersistentDocument {
         scopes
     }
 
-    fn TreeScopeHandle(&self, scope: usize) -> Option<DOMOwnerHandle> {
-        (scope == self.root || self.shadow_hosts.contains_key(&scope)).then(|| DOMOwnerHandle {
+    fn TreeScopeHandle(&self, scope: usize) -> Option<crate::Node> {
+        (scope == self.root || self.shadow_hosts.contains_key(&scope)).then(|| crate::Node {
             arena_id: self.arena_id,
             node_id: self.arena[scope].id,
         })
@@ -5532,7 +5531,7 @@ impl PersistentDocument {
         Ok(changed)
     }
 
-    pub fn ConstructedStyleSheetOwnerDocument(&self, identity: u64) -> Option<DOMOwnerHandle> {
+    pub fn ConstructedStyleSheetOwnerDocument(&self, identity: u64) -> Option<crate::Node> {
         self.ConstructedStyleSheet(identity)
             .map(|_| self.RootHandle())
     }
@@ -6344,7 +6343,7 @@ impl PersistentDocument {
         self.StyleSheetConnectivityChanged(child);
         self.RecordAppendChildrenChange(parent, child, previous_last, previous_same_type);
         let owner = if self.arena[parent].node_type == DOMNodeType::kDocument {
-            Some(DOMOwnerHandle {
+            Some(crate::Node {
                 arena_id: self.arena_id,
                 node_id: self.arena[parent].id,
             })
@@ -6437,7 +6436,7 @@ impl PersistentDocument {
             self.style_state.inserted_style_subtrees.insert(child);
         }
         let owner = if self.arena[parent].node_type == DOMNodeType::kDocument {
-            Some(DOMOwnerHandle {
+            Some(crate::Node {
                 arena_id: self.arena_id,
                 node_id: self.arena[parent].id,
             })
@@ -7982,11 +7981,11 @@ impl PersistentDocument {
 
     // cpp: element.cc:1855-1890; html_dialog_element.cc:552-616;
     //      html_element.cc ShowPopoverInternal/HidePopoverInternal.
-    pub fn PopoverPickerPointerdown(&self) -> Option<(DOMOwnerHandle, (f32, f32))> {
+    pub fn PopoverPickerPointerdown(&self) -> Option<(crate::Node, (f32, f32))> {
         self.popover_picker_pointerdown.clone()
     }
 
-    pub fn SetPopoverPickerPointerdown(&mut self, value: Option<(DOMOwnerHandle, (f32, f32))>) {
+    pub fn SetPopoverPickerPointerdown(&mut self, value: Option<(crate::Node, (f32, f32))>) {
         self.popover_picker_pointerdown = value;
     }
 
@@ -9797,7 +9796,7 @@ impl PersistentDocument {
                 .dirty_style_elements
                 .remove(&sheet.owner_node_id);
         }
-        let root_handle = DOMOwnerHandle {
+        let root_handle = crate::Node {
             arena_id: self.arena_id,
             node_id: self.arena[self.root].id,
         };
@@ -9831,7 +9830,7 @@ impl PersistentDocument {
     // Stable arena adapter for source StyleSheets(DOMNode*). This names the
     // receiver itself, including a detached Document; ownerDocument is distinct.
     pub fn StyleSheetsForNode(&self, node: usize) -> &[CSSStyleSheet] {
-        self.StyleSheets(Some(DOMOwnerHandle {
+        self.StyleSheets(Some(crate::Node {
             arena_id: self.arena_id,
             node_id: self.arena[node].id,
         }))
@@ -9965,11 +9964,11 @@ impl PersistentDocument {
             .collect()
     }
 
-    pub fn StyleSheets(&self, owner_document: Option<DOMOwnerHandle>) -> &[CSSStyleSheet] {
+    pub fn StyleSheets(&self, owner_document: Option<crate::Node>) -> &[CSSStyleSheet] {
         let Some(owner_document) = owner_document else {
             return self.cssom.GetStyleSheets(None);
         };
-        let root_handle = DOMOwnerHandle {
+        let root_handle = crate::Node {
             arena_id: self.arena_id,
             node_id: self.arena[self.root].id,
         };
@@ -11652,7 +11651,7 @@ impl DOM {
         &mut self.document
     }
 
-    pub fn GetCSSOM(&self) -> &CSSOM<DOMOwnerHandle> {
+    pub fn GetCSSOM(&self) -> &CSSOM<crate::Node> {
         &self.document.cssom
     }
 

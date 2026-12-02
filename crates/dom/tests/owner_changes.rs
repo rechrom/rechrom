@@ -193,19 +193,23 @@ fn appended_style_sheet_changes_active_sheets() {
 
 #[test]
 fn interaction_state_invalidates_style_only_when_it_changes() {
-    let (owner, _div, id) = connected_div();
+    let (owner, div, id) = connected_div();
     let mut owner = owner.borrow_mut();
+    let element = owner
+        .GetDocument()
+        .ElementHandle(div)
+        .expect("div is an element");
     let mut current = UserInteractionState::default();
     let no_appearance = |_: u64| false;
 
     // Source: Node::InvalidateIfHasEffectiveAppearance (node.cc:2605-2614):
     // :hover without native appearance repaints nothing.
     let hovered = UserInteractionState {
-        hovered_node_id: Some(id),
+        hover_element: Some(element),
         ..Default::default()
     };
     let invalidation = owner.SetUserInteractionState(&mut current, hovered, &no_appearance);
-    assert_eq!(current.hovered_node_id, Some(id));
+    assert_eq!(current.hover_element, Some(element));
     assert_eq!(invalidation, LifecycleInvalidation::STYLE);
 
     // An unchanged state is no change.
@@ -216,11 +220,11 @@ fn interaction_state_invalidates_style_only_when_it_changes() {
 
     // A focus change always repaints (focus ring, caret).
     let focused = UserInteractionState {
-        focused_node_id: Some(id),
+        focused_element: Some(element),
         ..hovered
     };
     let invalidation = owner.SetUserInteractionState(&mut current, focused, &no_appearance);
-    assert_eq!(current.focused_node_id, Some(id));
+    assert_eq!(current.focused_element, Some(element));
     assert_eq!(
         invalidation,
         LifecycleInvalidation::STYLE | LifecycleInvalidation::PAINT

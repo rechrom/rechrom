@@ -79,11 +79,11 @@ pub(super) enum DOMNodeClass {
     MediaControls(super::media_layout_children::MediaControls),
     MediaControlPanel(super::media_layout_children::MediaControlPanel),
     MediaControlDiv {
-        controls: super::DOMOwnerHandle,
+        controls: crate::Node,
         kind: super::media_layout_children::MediaControlDivClass,
     },
     MediaControlInput {
-        controls: super::DOMOwnerHandle,
+        controls: crate::Node,
         kind: super::media_layout_children::MediaControlInputClass,
     },
     TextTrackContainer(super::media_layout_children::TextTrackContainer),

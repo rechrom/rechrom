@@ -2,7 +2,7 @@
 //! The original live Range/Node is registered while style/layout can create
 //! new DisplayLockContexts; those contexts join this same forced scope.
 use super::*;
-use crate::{persistent_document::DOMOwnerHandle, range::DOMRangeHandle};
+use crate::{range::DOMRangeHandle};
 use std::{
     cell::RefCell,
     collections::{HashSet, VecDeque},
@@ -38,7 +38,7 @@ enum Target {
     Range(DOMRangeHandle),
 }
 struct ForcedScope {
-    document: DOMOwnerHandle,
+    document: crate::Node,
     target: Target,
     phase: DisplayLockForcedPhase,
     only_cv_auto: bool,

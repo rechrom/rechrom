@@ -30,7 +30,7 @@ pub trait DOMMediaSourceHandle {
 pub trait DOMMediaSourceAttachment {
     fn OnElementTimeUpdated(&self, current_time: f64);
     fn Seekable(&self) -> foundation::web_time_ranges::WebTimeRanges;
-    fn StartAttachingToMediaElement(&self, element: DOMOwnerHandle) -> bool;
+    fn StartAttachingToMediaElement(&self, element: crate::Node) -> bool;
     fn Close(&self);
     fn OnElementError(&self);
 }
@@ -68,7 +68,7 @@ pub struct HTMLMediaElementState {
     pub next_media_event_id: Cell<u64>,
     pub media_event_tasks: RefCell<std::collections::HashMap<u64, MediaElementTaskToken>>,
     pub should_delay_load_event: Cell<bool>,
-    pub load_event_delay_document: Cell<Option<DOMOwnerHandle>>,
+    pub load_event_delay_document: Cell<Option<crate::Node>>,
     pub ready: Cell<MediaReadyState>,
     pub ready_maximum: Cell<MediaReadyState>,
     pub network_maximum: Cell<MediaNetworkState>,
@@ -334,7 +334,7 @@ pub fn MediaDownloadFactsForURL(
 /// modules/document_picture_in_picture/picture_in_picture_controller_impl.h.
 #[derive(Default)]
 pub struct DOMPictureInPictureState {
-    pub element: Cell<Option<DOMOwnerHandle>>,
+    pub element: Cell<Option<crate::Node>>,
     pub is_document_picture_in_picture_window: Cell<bool>,
 }
 impl PersistentDocument {
@@ -353,7 +353,7 @@ impl PersistentDocument {
     }
     pub fn LoadEventDelayCounterForDocument(
         &self,
-        document: DOMOwnerHandle,
+        document: crate::Node,
     ) -> Rc<crate::load_event_delay_count::LoadEventDelayCounter> {
         let index = self
             .FindNodeById(document.Id())
@@ -366,16 +366,16 @@ impl PersistentDocument {
             .or_default()
             .clone()
     }
-    pub fn LoadEventDelayCountForDocument(&self, document: DOMOwnerHandle) -> u32 {
+    pub fn LoadEventDelayCountForDocument(&self, document: crate::Node) -> u32 {
         self.load_event_delay_counts
             .borrow()
             .get(&document)
             .map_or(0, |count| count.Count())
     }
-    pub fn IncrementLoadEventDelayCountForDocument(&self, document: DOMOwnerHandle) {
+    pub fn IncrementLoadEventDelayCountForDocument(&self, document: crate::Node) {
         self.LoadEventDelayCounterForDocument(document).Increment();
     }
-    pub fn DecrementLoadEventDelayCountForDocument(&self, document: DOMOwnerHandle) -> bool {
+    pub fn DecrementLoadEventDelayCountForDocument(&self, document: crate::Node) -> bool {
         self.LoadEventDelayCounterForDocument(document).Decrement()
     }
     /// HTMLMediaElement.cc:4666-4689. Some(document) is the exact deferred
@@ -385,7 +385,7 @@ impl PersistentDocument {
         &self,
         node: usize,
         should_delay: bool,
-    ) -> Option<DOMOwnerHandle> {
+    ) -> Option<crate::Node> {
         let source = self.MediaElementState(node);
         if source.should_delay_load_event.replace(should_delay) == should_delay {
             return None;

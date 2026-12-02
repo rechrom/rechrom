@@ -76,7 +76,7 @@ impl PersistentDocument {
         root: Option<u64>,
         child: Option<u64>,
         pseudo: PseudoId,
-        scope: Option<DOMOwnerHandle>,
+        scope: Option<crate::Node>,
     ) -> Result<bool, ViewTransitionCSSDiscoveryError> {
         if child.is_none() {
             return Ok(false);

@@ -2,7 +2,7 @@
 //! DOM arena. Its stack contains only the current ancestry/child indices.
 use super::*;
 pub struct DOMInclusiveDescendantCursor {
-    document: DOMOwnerHandle,
+    document: crate::Node,
     root: Option<usize>,
     stack: Vec<(usize, usize)>,
 }

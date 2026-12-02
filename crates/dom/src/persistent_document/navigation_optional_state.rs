@@ -16,7 +16,7 @@ pub enum NavigationPhase {
 pub struct NavigationStateSupplement {
     pub old_url: String,
     pub new_url: String,
-    pub source: Option<DOMOwnerHandle>,
+    pub source: Option<crate::Node>,
     pub traverse: Option<NavigationTraverseType>,
     pub phase: Cell<NavigationPhase>,
 }

@@ -51,7 +51,7 @@ use std::{
 pub struct DefaultActionState {
     anchors: RefCell<
         HashMap<
-            dom::persistent_document::DOMOwnerHandle,
+            dom::Node,
             Rc<crate::core::html::html_anchor_element::HTMLAnchorElementBase>,
         >,
     >,
@@ -59,10 +59,10 @@ pub struct DefaultActionState {
     pub numbers: HTMLNumberParser,
     pub validation: super::form_validation::FormValidationState,
     form_resets: RefCell<HashMap<u64, Rc<FormResetState>>>,
-    forms: RefCell<HashMap<dom::persistent_document::DOMOwnerHandle, Rc<FormSubmissionState>>>,
+    forms: RefCell<HashMap<dom::Node, Rc<FormSubmissionState>>>,
     selects: RefCell<HashMap<u64, RetainedSelectState>>,
     form_controls: RefCell<
-        HashMap<dom::persistent_document::DOMOwnerHandle, Rc<RetainedFormControlSubmission>>,
+        HashMap<dom::Node, Rc<RetainedFormControlSubmission>>,
     >,
     labels: RefCell<
         HashMap<
@@ -105,7 +105,7 @@ impl Default for DefaultActionState {
 impl DefaultActionState {
     pub fn Anchor(
         &self,
-        owner: dom::persistent_document::DOMOwnerHandle,
+        owner: dom::Node,
         create: impl FnOnce() -> Rc<
             crate::core::html::html_anchor_element::HTMLAnchorElementBase,
         >,
@@ -1565,14 +1565,14 @@ pub enum FormDataAdmission {
 #[derive(Clone, Debug)]
 pub struct FormSubmissionScheduling {
     pub task: crate::core::html::forms::html_form_element::FormSubmissionTaskToken,
-    pub form_owner: dom::persistent_document::DOMOwnerHandle,
+    pub form_owner: dom::Node,
     pub document_token: [u64; 2],
 }
 /// A source form submission's stable identity across lifecycle preparation.
 /// Values remain on the live DOM until the entry-list append stage.
 #[derive(Clone)]
 pub struct FormSubmissionToken {
-    identity: dom::persistent_document::DOMOwnerHandle,
+    identity: dom::Node,
     document_token: [u64; 2],
     require_active_connected: bool,
     task_token:

@@ -4,7 +4,7 @@
 use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DocumentLayoutTreeDetachment {
-    pub document: DOMOwnerHandle,
+    pub document: crate::Node,
     pub nodes: Vec<u64>,
 }
 impl PersistentDocument {

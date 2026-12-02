@@ -4104,7 +4104,7 @@ pub struct Page {
     cursor_hit_test: Option<(
         u64,
         Option<Offset>,
-        dom::persistent_document::DOMOwnerHandle,
+        dom::Node,
         u64,
     )>,
     #[cfg(test)]

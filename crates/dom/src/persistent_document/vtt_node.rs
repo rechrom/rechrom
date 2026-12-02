@@ -12,7 +12,7 @@ pub trait VTTTextStyleSource: std::fmt::Debug {
 pub trait VTTElementSource: VTTTextStyleSource {
     fn IsPastNode(&self) -> bool;
     fn Language(&self) -> AtomicString;
-    fn CloneToNode(&self, node: super::DOMOwnerHandle);
+    fn CloneToNode(&self, node: crate::Node);
 }
 pub trait VTTCueBoxSource: std::fmt::Debug {
     fn Owner(&self) -> Rc<dyn Any>;
@@ -29,7 +29,7 @@ pub(crate) enum VTTLifecycleChange {
     Inserted(Rc<dyn VTTCueBoxSource>, bool),
     Removed(Rc<dyn VTTCueBoxSource>),
     DidRecalcStyle(Rc<dyn VTTCueBackgroundSource>),
-    ClonedElement(Rc<dyn VTTElementSource>, super::DOMOwnerHandle),
+    ClonedElement(Rc<dyn VTTElementSource>, crate::Node),
 }
 impl VTTLifecycleChange {
     pub(crate) fn Dispatch(&self) {

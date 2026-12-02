@@ -10,7 +10,7 @@
 //! core/dom/node_traversal.h Next / Previous / NextSkippingChildren.
 #![allow(non_snake_case)]
 
-use crate::persistent_document::{DOMOwnerHandle, PersistentDocument};
+use crate::persistent_document::{PersistentDocument};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -34,7 +34,7 @@ pub(crate) struct NodeIteratorData {
 /// node_iterators_ set).
 #[derive(Clone, Debug)]
 pub struct DOMNodeIteratorHandle {
-    document: DOMOwnerHandle,
+    document: crate::Node,
     data: Rc<RefCell<NodeIteratorData>>,
 }
 

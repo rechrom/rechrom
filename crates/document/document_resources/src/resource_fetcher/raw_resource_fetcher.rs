@@ -21,7 +21,7 @@ pub struct RawResourceFetchOptions {
     pub redirect: FetchRedirectMode,
 }
 pub(super) struct RawFetchContext {
-    arena: dom::persistent_document::DOMOwnerHandle,
+    arena: dom::Node,
     policy: Arc<dyn CSPRequestPolicy>,
     violations: Arc<Mutex<Vec<CSPViolation>>>,
     mixed_content_effects: Arc<Mutex<Vec<fetch_policy::RawMixedContentEffect>>>,

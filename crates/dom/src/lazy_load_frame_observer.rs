@@ -4,8 +4,7 @@
 use crate::{
     content_frames::LazyLoadFrameObserverSource,
     frame_owner_loading::{FrameOwnerLoadError, FrameOwnerResourceRequest},
-    persistent_document::DOMOwnerHandle,
-};
+    };
 use navigation_history::FrameLoadType;
 /// LazyLoadFrameObserver.cc:30-52; Settings.json5:1067-1095. The embedding
 /// supplies NetworkStateNotifier's measured effective type (initially Unknown).
@@ -42,7 +41,7 @@ pub trait LazyFrameIntersectionSubscription {
 pub trait LazyLoadFrameClient {
     fn ObserveNearViewport(
         &self,
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
         observer: Weak<LazyLoadFrameObserver>,
     ) -> Result<Rc<dyn LazyFrameIntersectionSubscription>, FrameOwnerLoadError>;
     fn Navigate(
@@ -58,7 +57,7 @@ struct LazyLoadRequestInfo {
     load_type: FrameLoadType,
 }
 pub struct LazyLoadFrameObserver {
-    owner: DOMOwnerHandle,
+    owner: crate::Node,
     kind: LazyFrameLoadKind,
     client: Rc<dyn LazyLoadFrameClient>,
     weak: Weak<Self>,
@@ -67,7 +66,7 @@ pub struct LazyLoadFrameObserver {
 }
 impl LazyLoadFrameObserver {
     pub fn new(
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
         kind: LazyFrameLoadKind,
         client: Rc<dyn LazyLoadFrameClient>,
     ) -> Rc<Self> {
@@ -83,7 +82,7 @@ impl LazyLoadFrameObserver {
     /// The native IntersectionObserver supplies the last entry for this owner.
     pub fn LoadIfNearViewport(
         &self,
-        owner: DOMOwnerHandle,
+        owner: crate::Node,
         is_intersecting: bool,
     ) -> Result<(), FrameOwnerLoadError> {
         assert_eq!(owner, self.owner);

@@ -27,8 +27,8 @@ impl PersistentDocument {
 /// identities are retained; callers release the Document guard before each
 /// observer operation and resume from the same live tree.
 pub struct ShadowIncludingAnchorMetricsCursor {
-    root: DOMOwnerHandle,
-    current: Option<DOMOwnerHandle>,
+    root: crate::Node,
+    current: Option<crate::Node>,
 }
 impl ShadowIncludingAnchorMetricsCursor {
     pub fn Next(&mut self, d: &PersistentDocument) -> Option<u64> {

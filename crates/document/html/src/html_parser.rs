@@ -1,8 +1,7 @@
 #![allow(non_camel_case_types, non_snake_case, dead_code)]
 
 use dom::persistent_document::{
-    CompatibilityMode, DOMAttribute, DOMNamespace, DOMNode, DOMNodeType, DOMOwnerHandle,
-    PersistentDocument, DOM,
+    CompatibilityMode, DOMAttribute, DOMNamespace, DOMNode, DOMNodeType, PersistentDocument, DOM,
 };
 use foundation::BlinkString;
 
@@ -2026,7 +2025,7 @@ pub struct HTMLDocumentParserState {
 }
 struct HTMLDocumentParserContinuation {
     lifecycle: Rc<dom::document_parser_lifecycle::DocumentParserLifecycle>,
-    document: DOMOwnerHandle,
+    document: dom::Node,
     tree: DocumentTreeBuilderState,
     input: SegmentedString,
     tokenizer: Pin<Box<HTMLTokenizer>>,

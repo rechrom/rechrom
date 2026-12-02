@@ -4,7 +4,7 @@
 //! DOM Range or a projection of the current selection.
 use crate::{
     error::{DOMException, DOMExceptionKind},
-    persistent_document::{DOMInputType, DOMNodeType, DOMOwnerHandle, PersistentDocument},
+    persistent_document::{DOMInputType, DOMNodeType, PersistentDocument},
     range::{DOMBoundaryPoint, DOMStaticRange},
 };
 use std::{
@@ -15,8 +15,8 @@ use std::{
 #[derive(Clone)]
 pub struct DOMOpaqueRangeHandle(Rc<OpaqueRangeData>);
 struct OpaqueRangeData {
-    owner_document: DOMOwnerHandle,
-    element: Cell<Option<DOMOwnerHandle>>,
+    owner_document: crate::Node,
+    element: Cell<Option<crate::Node>>,
     start: Cell<u32>,
     end: Cell<u32>,
     supplement: Weak<RefCell<TextControlOpaqueRanges>>,
@@ -47,10 +47,10 @@ impl DOMOpaqueRangeHandle {
     pub fn collapsed(&self) -> bool {
         self.startOffset() == self.endOffset()
     }
-    pub fn startContainer(&self) -> Option<DOMOwnerHandle> {
+    pub fn startContainer(&self) -> Option<crate::Node> {
         None
     }
-    pub fn endContainer(&self) -> Option<DOMOwnerHandle> {
+    pub fn endContainer(&self) -> Option<crate::Node> {
         None
     }
     pub fn IsStaticRange(&self) -> bool {
@@ -59,10 +59,10 @@ impl DOMOpaqueRangeHandle {
     pub fn IsOpaqueRange(&self) -> bool {
         true
     }
-    pub fn OwnerDocument(&self) -> DOMOwnerHandle {
+    pub fn OwnerDocument(&self) -> crate::Node {
         self.0.owner_document
     }
-    pub fn GetElement(&self) -> Option<DOMOwnerHandle> {
+    pub fn GetElement(&self) -> Option<crate::Node> {
         self.0.element.get()
     }
     pub fn disconnect(&self) {

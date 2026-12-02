@@ -2,7 +2,7 @@
 //! range_boundary_point.h. The document's existing nodes remain authoritative.
 #![allow(non_snake_case)]
 
-use crate::persistent_document::{DOMNodeType, DOMOwnerHandle, PersistentDocument};
+use crate::persistent_document::{DOMNodeType, PersistentDocument};
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;
@@ -42,7 +42,7 @@ pub enum DOMRangeError {
 /// name the same live range; dropping the last handle ends its lifetime.
 #[derive(Clone, Debug)]
 pub struct DOMRangeHandle {
-    document: DOMOwnerHandle,
+    document: crate::Node,
     data: Rc<RefCell<RangeData>>,
 }
 

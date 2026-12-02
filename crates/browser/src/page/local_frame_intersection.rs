@@ -3,7 +3,7 @@
 //! delivery stays after released-borrow local-root lifecycle completion.
 use super::local_frame::LocalFrameDomain;
 use super::*;
-use dom::{frame_owner_loading::FrameOwnerLoadError, persistent_document::DOMOwnerHandle};
+use dom::{frame_owner_loading::FrameOwnerLoadError};
 use intersection_observer::*;
 use std::{
     cell::OnceCell,
@@ -79,7 +79,7 @@ struct FrameIntersectionTarget {
     document: Weak<DocumentEngine>,
     domain: Weak<LocalFrameDomain>,
     frame: u64,
-    owner: DOMOwnerHandle,
+    owner: dom::Node,
     data: Rc<ElementIntersectionObserverData>,
 }
 impl IntersectionObserverTarget for FrameIntersectionTarget {
@@ -221,7 +221,7 @@ impl FrameIntersectionTarget {
     }
 }
 struct LazyFrameDelegate {
-    owner: DOMOwnerHandle,
+    owner: dom::Node,
     observer: Weak<dom::lazy_load_frame_observer::LazyLoadFrameObserver>,
     domain: Weak<LocalFrameDomain>,
 }
@@ -268,7 +268,7 @@ impl LocalFrameDomain {
         frame: u64,
         document: &Rc<DocumentEngine>,
         doc: &dom::Document,
-        owner: DOMOwnerHandle,
+        owner: dom::Node,
     ) -> Result<Rc<dyn IntersectionObserverTarget>, FrameOwnerLoadError> {
         let index = doc
             .FindNodeById(owner.Id())
@@ -334,7 +334,7 @@ impl LocalFrameDomain {
     }
     pub(super) fn ObserveLazyFrame(
         self: &Rc<Self>,
-        owner: DOMOwnerHandle,
+        owner: dom::Node,
         target: Rc<dyn IntersectionObserverTarget>,
         observer: Weak<dom::lazy_load_frame_observer::LazyLoadFrameObserver>,
     ) -> Result<
@@ -510,7 +510,7 @@ struct FrameResizeTarget {
     document: Weak<DocumentEngine>,
     domain: Weak<LocalFrameDomain>,
     frame: u64,
-    owner: DOMOwnerHandle,
+    owner: dom::Node,
     data: Rc<resize_observer::ResizeObserverData>,
 }
 impl FrameResizeTarget {

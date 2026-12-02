@@ -6,7 +6,7 @@ use super::*;
 /// It resolves the live DOM identities used by the source draw call.
 pub struct DOMCanvasDrawElementGeometry {
     owner: std::rc::Weak<RefCell<DOM>>,
-    canvas: DOMOwnerHandle,
+    canvas: crate::Node,
     enabled: bool,
 }
 impl DOMCanvasDrawElementGeometry {

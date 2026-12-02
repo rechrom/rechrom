@@ -9,7 +9,7 @@ use crate::{
     HTMLParserHost, ParserElementPhase,
 };
 use dom::{
-    persistent_document::{DOMAttribute, DOMDocumentType, DOMNamespace, DOMOwnerHandle, DOM},
+    persistent_document::{DOMAttribute, DOMDocumentType, DOMNamespace, DOM},
     Document,
 };
 use foundation::{AtomicString, QualifiedName};
@@ -29,7 +29,7 @@ use xml::{
 
 pub struct XMLDocumentParserState {
     lifecycle: Rc<dom::document_parser_lifecycle::DocumentParserLifecycle>,
-    document: DOMOwnerHandle,
+    document: dom::Node,
     reader: EventReader<Cursor<Vec<u8>>>,
     namespaces: Vec<Namespace>,
     stack: Vec<usize>,

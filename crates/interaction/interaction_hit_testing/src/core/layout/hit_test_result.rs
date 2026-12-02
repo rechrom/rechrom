@@ -105,13 +105,6 @@ pub enum CaretPositionQuery {
     FirstInOrBefore,
 }
 
-/// What the hit traversal hands HitTestResult for one hit (layout_object.cc:
-/// 4590-4600, LayoutObject::UpdateHitTestResult): the LayoutObject's
-/// NodeForHitTest(), the LayoutObject itself (`this`) and the node's
-/// Document (Node::GetDocument). The result stores the three in separate
-/// fields and exposes only the node.
-/// Blink's `Node*` as the event handler names it: the one DOM handle.
-pub type NodeRef = dom::Node;
 #[derive(Clone)]
 pub struct HitTestNode {
     pub node: dom::Node,

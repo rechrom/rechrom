@@ -14,7 +14,7 @@ use crate::selector_filter::*;
 use crate::selector_query::*;
 use dom::persistent_document::{
     CompatibilityMode, DOMAttribute, DOMAutofillState, DOMInputType, DOMNamespace, DOMNodeType,
-    DOMOwnerHandle, DOMPartNamesMap, DOMShadowRootMode,
+    DOMPartNamesMap, DOMShadowRootMode,
 };
 use dom::user_interaction_state::UserInteractionState;
 use dom::Document;
@@ -217,7 +217,7 @@ struct PersistentElementFilters {
     empty_classes: Rc<[AtomicString]>,
     local_name_atoms: Vec<Option<AtomicString>>,
     id_atoms: Vec<Option<(u64, AtomicString)>>,
-    ancestor_revision: Option<(DOMOwnerHandle, u64)>,
+    ancestor_revision: Option<(dom::Node, u64)>,
 }
 
 fn NodeCacheGet<T>(cache: &[Option<T>], index: usize) -> Option<&T> {
@@ -1941,10 +1941,10 @@ pub struct PersistentSelectorService {
     element_flags: Rc<RefCell<HashMap<usize, Vec<ElementInvalidationFlag>>>>,
     subject_flags: Rc<RefCell<HashMap<usize, crate::resolver::match_flags::MatchFlags>>>,
     sibling_has_flags: Rc<RefCell<HashMap<usize, u8>>>,
-    filter_owner: Option<(DOMOwnerHandle, u64, CompatibilityMode)>,
+    filter_owner: Option<(dom::Node, u64, CompatibilityMode)>,
     filters: Rc<RefCell<PersistentElementFilters>>,
     cache: SelectorQueryCache,
-    owner: Option<(DOMOwnerHandle, CompatibilityMode)>,
+    owner: Option<(dom::Node, CompatibilityMode)>,
     nodes: Rc<RefCell<Vec<Option<Rc<usize>>>>>,
     pub interaction: UserInteractionState,
     pub spatial_navigation_policy: SpatialNavigationPolicy,

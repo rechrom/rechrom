@@ -88,7 +88,7 @@ pub trait LocalFrameView {
     ) -> Option<(u64, foundation::gfx::Point)>;
     /// The frame Document's Node with this id, rooted in its live
     /// LayoutObject (the node of a list-based HitTestResult).
-    fn HitTestNode(&self, node: u64) -> Option<crate::core::input::event_handler::NodeRef>;
+    fn HitTestNode(&self, node: u64) -> Option<dom::Node>;
     /// TouchActionUtil::ComputeEffectiveTouchAction (touch_action_util.cc)
     /// of the frame Document's node, the stylus-writable bit included.
     fn EffectiveTouchAction(

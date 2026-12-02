@@ -4,7 +4,7 @@
 //! This is an explicit product capability, rather than an injected ContextMenu
 //! callback or an empty plugin implementation. A future supported product must
 //! add its real instance owner and lookup result here before admitting plugins.
-use dom::persistent_document::DOMOwnerHandle;
+
 
 enum BrowserPluginCapability {
     Unsupported,
@@ -28,7 +28,7 @@ impl PagePluginRegistry {
     }
     /// Source LayoutEmbeddedContent::Plugin() is nullable. The unsupported
     /// product cannot admit any instance for this canonical element identity.
-    pub(crate) fn LookupPlugin(&self, _element: DOMOwnerHandle) -> PluginInstanceLookup {
+    pub(crate) fn LookupPlugin(&self, _element: dom::Node) -> PluginInstanceLookup {
         match self.capability {
             BrowserPluginCapability::Unsupported => PluginInstanceLookup::Unsupported,
         }

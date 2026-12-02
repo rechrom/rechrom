@@ -6,8 +6,7 @@ use dom::{
     content_frames::{ContentFrameSource, ContentFrameState},
     frame_lifecycle::FrameLifecycleState,
     frame_owner_loading::{FrameOwnerLoadError, FrameOwnerPolicy},
-    persistent_document::DOMOwnerHandle,
-};
+    };
 use interaction::hit_test::{
     core::layout::{
         hit_test_location::HitTestLocation,
@@ -1011,7 +1010,7 @@ impl LocalFrameDomain {
     pub fn Create(
         self: &Rc<Self>,
         parent: u64,
-        owner: DOMOwnerHandle,
+        owner: dom::Node,
         name: &[u16],
         is_created_by_script: bool,
     ) -> Result<Rc<LocalFrame>, FrameOwnerLoadError> {

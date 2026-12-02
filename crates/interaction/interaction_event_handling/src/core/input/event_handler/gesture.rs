@@ -51,7 +51,7 @@ fn same_frame<'scope>(
 ) -> bool {
     Rc::ptr_eq(&a.Identity(), &b.Identity())
 }
-fn same_node(a: &Option<NodeRef>, b: &Option<NodeRef>) -> bool {
+fn same_node(a: &Option<dom::Node>, b: &Option<dom::Node>) -> bool {
     SameOptionalNode(a.as_ref(), b.as_ref())
 }
 impl<'scope> EventHandler {
@@ -120,7 +120,7 @@ impl<'scope> EventHandler {
         candidate: TouchAdjustmentCandidateType,
         location: &HitTestLocation,
         result: &HitTestResult,
-    ) -> Option<(touch_adjustment::NodeRef, gfx::Point)> {
+    ) -> Option<(dom::Node, gfx::Point)> {
         assert!(location.IsRectBasedTest());
         if candidate != TouchAdjustmentCandidateType::kContextMenu
             && (result.GetScrollbar().is_some() || self.GestureTargeting().IsOverResizer(turn, result))
@@ -149,7 +149,7 @@ impl<'scope> EventHandler {
             .FindBestTouchAdjustmentCandidate(turn, candidate, location, result)
     }
     // Source: event_handler.cc:1875-1933.
-    pub fn UpdateCrossFrameHoverActiveState(&self, turn: &dyn EventHandlerTurn<'scope>, active: bool, element: Option<NodeRef>) {
+    pub fn UpdateCrossFrameHoverActiveState(&self, turn: &dyn EventHandlerTurn<'scope>, active: bool, element: Option<dom::Node>) {
         debug_assert!(self.Frame(turn).IsLocalRoot());
         let mut new_chain = Vec::new();
         let mut new_frame = element

@@ -3,11 +3,11 @@
 //! parameters before unload can run script. The original history item is kept
 //! separately: it is NOT the new loader's history item (cc:750-752).
 use super::*;
-use dom::persistent_document::{DOMOwnerHandle, SecurityOrigin};
+use dom::persistent_document::{SecurityOrigin};
 use std::any::Any;
 
 pub struct StaticDocumentCommit {
-    source_document: DOMOwnerHandle,
+    source_document: dom::Node,
     document_token: [u64; 2],
     navigation: Rc<DocumentLoaderNavigationState>,
     previous_history_item: Option<Rc<HistoryItemOwner>>,
@@ -20,7 +20,7 @@ pub struct StaticDocumentCommit {
     prepared_document_security: RefCell<Option<PreparedDocumentSecurity>>,
 }
 struct PreparedDocumentSecurity {
-    document: DOMOwnerHandle,
+    document: dom::Node,
     origin: Rc<SecurityOrigin>,
     csp: Arc<dom::content_security_policy::DocumentContentSecurityPolicy>,
 }
@@ -192,7 +192,7 @@ impl StaticDocumentCommit {
         ));
         self.DidInstallNewDocument();
     }
-    pub fn SourceDocument(&self) -> DOMOwnerHandle {
+    pub fn SourceDocument(&self) -> dom::Node {
         self.source_document
     }
     pub fn DocumentToken(&self) -> [u64; 2] {
@@ -312,7 +312,7 @@ pub struct StaticDocumentWindowReuseFacts {
 /// Source-selected Window transition. The installation cannot fabricate a
 /// choice for a different old document or silently reuse a loaded realm.
 pub struct StaticDocumentWindowChoice {
-    source_document: DOMOwnerHandle,
+    source_document: dom::Node,
     disposition: StaticDocumentWindowDisposition,
 }
 impl StaticDocumentWindowChoice {
@@ -333,7 +333,7 @@ impl StaticDocumentWindowChoice {
         )
     }
     fn Choose(
-        source_document: DOMOwnerHandle,
+        source_document: dom::Node,
         initial_empty: bool,
         previous_origin: &SecurityOrigin,
         origin: &SecurityOrigin,
@@ -353,7 +353,7 @@ impl StaticDocumentWindowChoice {
             },
         }
     }
-    pub fn SourceDocument(&self) -> DOMOwnerHandle {
+    pub fn SourceDocument(&self) -> dom::Node {
         self.source_document
     }
     pub fn Disposition(&self) -> StaticDocumentWindowDisposition {

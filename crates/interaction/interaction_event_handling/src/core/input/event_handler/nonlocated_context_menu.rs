@@ -1,7 +1,7 @@
 //! Chromium 6c1d401f event_handler.cc153-165,2226-2382. Placement and the
 //! generated MouseEvent belong to EventHandler; native owners only supply
 //! existing caret, outline, viewport, focus and screen-coordinate values.
-use super::{EventHandler, EventHandlerTurn, LocalFrameEventDispatch, NodeRef};
+use super::{EventHandler, EventHandlerTurn, LocalFrameEventDispatch};
 use crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates;
 use foundation::gfx;
 use interaction_editing::core::editing::editing_position_context::{
@@ -25,7 +25,7 @@ use interaction_input::{
 pub use interaction_editing::core::editing::editing_position_context::{
     NonLocatedCaret, NonLocatedSelectionFlags,
 };
-pub trait NonLocatedContextMenuSource<N: Clone = NodeRef> {
+pub trait NonLocatedContextMenuSource<N: Clone = dom::Node> {
     fn HasDocument(&self) -> bool;
     fn FocusedElement(&self) -> Option<N>;
     fn SelectionFlags(&self) -> NonLocatedSelectionFlags;
@@ -104,7 +104,7 @@ impl<'scope> EventHandler {
     // the input (`LocalFrameEventDispatch::MissingSourceLeaf`).
     pub fn ShowNonLocatedContextMenu(
         &self, turn: &dyn EventHandlerTurn<'scope>,
-        override_target: Option<NodeRef>,
+        override_target: Option<dom::Node>,
         source_type: MenuSourceType,
     ) -> WebInputEventResult {
         let source = FrameNonLocatedContextMenuSource {
@@ -160,12 +160,12 @@ impl FrameNonLocatedContextMenuSource<'_> {
         }
         value
     }
-    fn Node(&self, id: u64) -> Option<NodeRef> {
+    fn Node(&self, id: u64) -> Option<dom::Node> {
         let target = self.dispatcher.GetDocument().ResolveTarget(id)?;
         self.dispatcher.NodeForEventTarget(&target)
     }
     /// The DOM node id of `element`, a node of this frame's Document.
-    fn NodeId(&self, element: &NodeRef) -> Option<u64> {
+    fn NodeId(&self, element: &dom::Node) -> Option<u64> {
         self.dispatcher.EventTargetForNode(element)?;
         Some(element.Id())
     }
@@ -215,7 +215,7 @@ impl NonLocatedContextMenuSource for FrameNonLocatedContextMenuSource<'_> {
     fn HasDocument(&self) -> bool {
         self.dispatcher.Selection().IsAvailable()
     }
-    fn FocusedElement(&self) -> Option<NodeRef> {
+    fn FocusedElement(&self) -> Option<dom::Node> {
         self.Node(self.FocusedNodeId()?)
     }
     fn SelectionFlags(&self) -> NonLocatedSelectionFlags {
@@ -246,10 +246,10 @@ impl NonLocatedContextMenuSource for FrameNonLocatedContextMenuSource<'_> {
     fn SelectionEndCaret(&self) -> Option<NonLocatedCaret> {
         self.MenuSelection().2
     }
-    fn EnclosingAnchorAtSelectionStart(&self) -> Option<NodeRef> {
+    fn EnclosingAnchorAtSelectionStart(&self) -> Option<dom::Node> {
         self.Node(self.MenuSelection().3?)
     }
-    fn ElementVisibleBoundsInLocalRoot(&self, element: &NodeRef) -> gfx::Rect {
+    fn ElementVisibleBoundsInLocalRoot(&self, element: &dom::Node) -> gfx::Rect {
         let Some(id) = self.NodeId(element) else {
             return Default::default();
         };
@@ -260,7 +260,7 @@ impl NonLocatedContextMenuSource for FrameNonLocatedContextMenuSource<'_> {
     }
     // Element::OutlineRectsInWidget (element.cc): the frame view's
     // ConvertToRootFrame, then LocalFrameView::FrameToViewport.
-    fn ElementOutlineRectsInWidget(&self, element: &NodeRef) -> Vec<gfx::Rect> {
+    fn ElementOutlineRectsInWidget(&self, element: &dom::Node) -> Vec<gfx::Rect> {
         let Some(id) = self.NodeId(element) else {
             return vec![];
         };
@@ -342,7 +342,7 @@ struct NonLocatedHandler<'a, 'scope> {
     handler: &'a EventHandler,
     turn: &'a dyn EventHandlerTurn<'scope>,
 }
-impl<'scope> NonLocatedEventHandler<NodeRef> for NonLocatedHandler<'_, 'scope> {
+impl<'scope> NonLocatedEventHandler<dom::Node> for NonLocatedHandler<'_, 'scope> {
     fn HasView(&self) -> bool {
         self.handler.Frame(self.turn).HitTesting().HasView()
     }
@@ -352,14 +352,14 @@ impl<'scope> NonLocatedEventHandler<NodeRef> for NonLocatedHandler<'_, 'scope> {
     fn UpdateStyleAndLayoutForContextMenu(&self) {
         self.handler.Frame(self.turn).UpdateStyleAndLayoutForContextMenu();
     }
-    fn UpdateHoverActiveState(&self, focused: Option<NodeRef>) {
+    fn UpdateHoverActiveState(&self, focused: Option<dom::Node>) {
         self.handler
             .UpdateDocumentHoverActiveState(self.turn, true, true, focused);
     }
     fn SendContextMenuEvent(
         &self,
         event: &WebMouseEvent,
-        focused: Option<NodeRef>,
+        focused: Option<dom::Node>,
     ) -> WebInputEventResult {
         self.handler.SendContextMenuEvent(self.turn, event, focused)
     }

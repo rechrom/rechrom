@@ -74,7 +74,7 @@ impl FocusUnit {
 /// dispatches focus/blur into another frame's Document).
 pub trait FrameFocusEmbedder {
     fn FrameSelectionHost(&self) -> Rc<dyn PageFrameSelectionHost>;
-    /// The Page's Document with this DOMOwnerHandle identity.
+    /// The Page's Document with this dom::Node identity.
     fn DocumentEvents(&self, document: u128) -> Option<Rc<dyn FocusDocumentEventTarget>>;
 }
 

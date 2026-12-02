@@ -1,7 +1,7 @@
 //! Native HTMLFrameOwnerElement content-frame identity and Node's original
 //! connected-subframe count. Source html_frame_owner_element.cc282-381;
 //! child_frame_disconnector.cc20-77. No iframe tag creates a Frame.
-use super::{DOMNodeClass, DOMOwnerHandle, PersistentDocument};
+use super::{DOMNodeClass, PersistentDocument};
 use crate::frame_lifecycle::{FrameLifecycle, FrameLifecycleState};
 use std::{cell::Cell, rc::Rc};
 
@@ -10,12 +10,12 @@ use std::{cell::Cell, rc::Rc};
 /// supplies its identity/owner. An HTML element does not construct this state.
 pub struct ContentFrameState {
     identity: u64,
-    owner: Cell<Option<DOMOwnerHandle>>,
+    owner: Cell<Option<crate::Node>>,
     lifecycle: FrameLifecycle,
     is_loading: Cell<bool>,
 }
 impl ContentFrameState {
-    pub fn new(identity: u64, owner: Option<DOMOwnerHandle>) -> Self {
+    pub fn new(identity: u64, owner: Option<crate::Node>) -> Self {
         Self {
             identity,
             owner: Cell::new(owner),
@@ -26,7 +26,7 @@ impl ContentFrameState {
     pub fn Identity(&self) -> u64 {
         self.identity
     }
-    pub fn Owner(&self) -> Option<DOMOwnerHandle> {
+    pub fn Owner(&self) -> Option<crate::Node> {
         self.owner.get()
     }
     pub fn Lifecycle(&self) -> &FrameLifecycle {
@@ -85,11 +85,11 @@ pub trait LazyLoadFrameObserverSource {
 }
 #[derive(Clone)]
 pub struct ContentFrameOwner {
-    pub owner: DOMOwnerHandle,
+    pub owner: crate::Node,
     pub frame: Rc<dyn ContentFrameSource>,
 }
 impl PersistentDocument {
-    fn FrameOwnerIndex(&self, owner: DOMOwnerHandle) -> Result<usize, FrameOwnerError> {
+    fn FrameOwnerIndex(&self, owner: crate::Node) -> Result<usize, FrameOwnerError> {
         if owner.arena_id != self.arena_id {
             return Err(FrameOwnerError::WrongDocument);
         }

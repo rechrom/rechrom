@@ -61,7 +61,7 @@ impl Document {
     pub(crate) fn Host(&self) -> Rc<DocumentFocusHost> {
         self.host.upgrade().expect("live Document focus host")
     }
-    /// DOMOwnerHandle identity, the key the call-scoped dispatcher routes by.
+    /// dom::Node identity, the key the call-scoped dispatcher routes by.
     pub fn Identity(&self) -> u128 {
         self.dom.borrow().GetDocument().RootHandle().Identity()
     }

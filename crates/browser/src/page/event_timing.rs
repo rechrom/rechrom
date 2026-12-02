@@ -28,7 +28,7 @@ impl Default for PageEventTimingWidget {
 struct WindowEventTimingEnvironment {
     page: Weak<PageState>,
     document: Weak<DocumentEngine>,
-    identity: dom::persistent_document::DOMOwnerHandle,
+    identity: dom::Node,
     frame: u64,
     clock: Arc<PageCompositorExecutor>,
     widget: Weak<PageEventTimingWidget>,

@@ -671,9 +671,9 @@ struct NativeFrameOwnerSelection<'a> {
 struct NativeParentSelectionOwner {
     token: u64,
     document: Rc<DocumentEngine>,
-    document_identity: dom::persistent_document::DOMOwnerHandle,
-    element: dom::persistent_document::DOMOwnerHandle,
-    parent: dom::persistent_document::DOMOwnerHandle,
+    document_identity: dom::Node,
+    element: dom::Node,
+    parent: dom::Node,
 }
 impl interaction::editing::core::editing::frame_selection::FrameOwnerSelectionSource
     for NativeFrameOwnerSelection<'_>

@@ -1,7 +1,7 @@
 //! DocumentParser base lifecycle, shared with its original native parser.
 //! Chromium document_parser.cc:40-92; document.cc:4020-4054,9775-9798;
 //! document.h:2870,2892,2908. No parser tree/input/decoder is copied here.
-use crate::persistent_document::{DOMOwnerHandle, PersistentDocument};
+use crate::persistent_document::{PersistentDocument};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -17,7 +17,7 @@ pub trait DocumentParserClient {
     fn NotifyParserStopped(&self);
 }
 pub struct DocumentParserLifecycle {
-    document: Cell<Option<DOMOwnerHandle>>,
+    document: Cell<Option<crate::Node>>,
     state: Cell<ParserState>,
     clients: RefCell<Vec<Rc<dyn DocumentParserClient>>>,
     source_line: RefCell<Option<foundation::parser_source_line::ParserSourceLine>>,
@@ -25,7 +25,7 @@ pub struct DocumentParserLifecycle {
     executing_script: Cell<u32>,
 }
 impl DocumentParserLifecycle {
-    pub fn new(document: DOMOwnerHandle) -> Rc<Self> {
+    pub fn new(document: crate::Node) -> Rc<Self> {
         Rc::new(Self {
             document: Cell::new(Some(document)),
             state: Cell::new(ParserState::Parsing),
@@ -35,7 +35,7 @@ impl DocumentParserLifecycle {
             executing_script: Cell::new(0),
         })
     }
-    pub fn Document(&self) -> Option<DOMOwnerHandle> {
+    pub fn Document(&self) -> Option<crate::Node> {
         self.document.get()
     }
     pub fn State(&self) -> ParserState {

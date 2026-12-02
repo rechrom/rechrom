@@ -51,7 +51,7 @@ impl PersistentDocument {
     }
     pub fn IntersectionController(
         &self,
-        document: DOMOwnerHandle,
+        document: crate::Node,
     ) -> Option<Rc<intersection_observer::IntersectionObserverController>> {
         let index = self.FindNodeById(document.Id())?;
         if self.NodeHandle(index) != document {
@@ -65,7 +65,7 @@ impl PersistentDocument {
     }
     pub fn SetIntersectionController(
         &self,
-        document: DOMOwnerHandle,
+        document: crate::Node,
         controller: Rc<intersection_observer::IntersectionObserverController>,
     ) {
         let index = self
@@ -79,7 +79,7 @@ impl PersistentDocument {
             .set(controller)
             .unwrap_or_else(|_| panic!("one Document intersection controller"));
     }
-    pub fn IntersectionObserverOwnerDocument(&self, node: usize) -> DOMOwnerHandle {
+    pub fn IntersectionObserverOwnerDocument(&self, node: usize) -> crate::Node {
         if self.Node(node).Type() == DOMNodeType::kDocument {
             self.NodeHandle(node)
         } else {

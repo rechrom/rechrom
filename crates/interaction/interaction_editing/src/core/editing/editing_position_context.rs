@@ -1074,7 +1074,7 @@ pub fn EnclosingTextControlForSelectionForFocus(
 /// no DOM borrow, so native assembly may complete layout between Begin/End.
 #[must_use = "end the forced selection scope on its original Document"]
 pub struct ForcedSelectionLayoutScope {
-    document: dom::persistent_document::DOMOwnerHandle,
+    document: dom::Node,
     scope: dom::persistent_document::DisplayLockForcedScopeHandle,
     range: Option<dom::DOMRangeHandle>,
 }
