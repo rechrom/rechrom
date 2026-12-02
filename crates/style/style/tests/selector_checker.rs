@@ -1,6 +1,6 @@
 use dom::persistent_document::{DOMAttribute, DOMNamespace};
 use dom::Document;
-use style::persistent_selector::PersistentSelectorService;
+use style::selector_document::SelectorDocumentState;
 fn element(d: &mut Document, parent: usize, tag: &str, id: &str, class: &str) -> usize {
     let i = d.CreateElementDefault(DOMNamespace::kHTML, tag.into());
     for (name, value) in [("id", id), ("class", class)] {
@@ -29,7 +29,7 @@ fn mapped_queries_read_real_dom_order_scope_and_mutations() {
     let b = element(d, root, "p", "duplicate", "two");
     let section = element(d, root, "section", "section", "");
     let leaf = element(d, section, "span", "leaf", "leaf");
-    let mut service = PersistentSelectorService::default();
+    let mut service = SelectorDocumentState::default();
     assert_eq!(
         service.QueryFirst(d, d.Root(), "#duplicate").unwrap(),
         Some(a)
@@ -74,7 +74,7 @@ fn mapped_parser_tokens_and_form_interaction_predicates() {
     use style::css_selector::{MatchType, PseudoType};
     use style::css_selector_list::CSSSelectorList;
     use style::parser::css_selector_parser::{CSSSelectorParser, SelectorParserContext};
-    use style::persistent_selector::PersistentSelectorError;
+    use style::selector_document::SelectorQueryError;
     let context = SelectorParserContext {
         html: true,
         quirks: false,
@@ -126,7 +126,7 @@ fn mapped_parser_tokens_and_form_interaction_predicates() {
             },
         );
     }
-    let mut service = PersistentSelectorService::default();
+    let mut service = SelectorDocumentState::default();
     assert!(service
         .Matches(
             d,
@@ -156,10 +156,10 @@ fn mapped_parser_tokens_and_form_interaction_predicates() {
     assert!(service.Matches(d, input, ":disabled:read-only").unwrap());
     assert!(matches!(
         service.QueryFirst(d, form, ":playing"),
-        Err(PersistentSelectorError::Unsupported(_))
+        Err(SelectorQueryError::Unsupported(_))
     ));
     assert!(matches!(
         service.QueryAll(d, form, ":unknown"),
-        Err(PersistentSelectorError::Syntax(_))
+        Err(SelectorQueryError::Syntax(_))
     ));
 }

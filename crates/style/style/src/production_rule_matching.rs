@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //!
 //! Production bridge from the translated RuleSet buckets to the retained
-//! SelectorChecker used by PersistentDocument.
+//! SelectorChecker over the live dom Document.
 //!
 //! Ordinary element and generated-pseudo rules use this bridge as their
 //! production candidate and selector-matching path. Unsupported selectors
@@ -14,7 +14,8 @@ use crate::css_selector::{CSSSelector, MatchType, PseudoType, RelationType};
 use crate::element_rule_collector::{
     AddRuleSetToRuleSetGroupList, ElementRuleCollector, MatchRequest,
 };
-use crate::persistent_selector::{PersistentPartNames, PersistentSelectorService};
+use crate::part_names::PartNames;
+use crate::selector_document::SelectorDocumentState;
 use crate::production_element_rule_collector::{
     ProductionElementResolveContext, ProductionElementRuleCollectorRuntime,
     ProductionStyleRecalcContext, ProductionTreeScope,
@@ -171,7 +172,7 @@ impl ProductionSelectorBucket {
 pub(crate) fn InvalidateProductionRuleSets(
     rule_sets: &[Rc<RuleSet<Backend>>],
     document: &Document,
-    selectors: &mut PersistentSelectorService,
+    selectors: &mut SelectorDocumentState,
     elements: &[usize],
 ) -> Option<HashSet<usize>> {
     use crate::resolver::match_flags::MatchFlag;
@@ -282,7 +283,7 @@ pub(crate) fn InvalidateProductionRuleSets(
         AddRuleSetToRuleSetGroupList(rules.clone(), &mut groups);
     }
     trace.set("groups", groups.len() as f64);
-    let session = selectors.StyleMatchSession(document);
+    let session = selectors.BindDocument(document);
     let runtime = ProductionElementRuleCollectorRuntime::new(&session);
     let tree_scope = Rc::new(ProductionTreeScope(document.Root()));
     let scope_root = Rc::new(document.Root());
@@ -475,13 +476,13 @@ pub(crate) fn ProductionImplicitScopeRoots<'a>(
 pub(crate) enum ProductionShadowRulePass {
     Host,
     Slotted,
-    Part(PersistentPartNames),
+    Part(PartNames),
     /// StyleResolver::MatchElementScopeRules collects ordinary element rules
     /// and :host::part rules into one sort/transfer batch.
-    ElementScope(Option<PersistentPartNames>),
+    ElementScope(Option<PartNames>),
 }
 
-fn PartAttributeNames(document: &Document, element: usize) -> Option<PersistentPartNames> {
+fn PartAttributeNames(document: &Document, element: usize) -> Option<PartNames> {
     if !document.IsInShadowTree(element) {
         return None;
     }
@@ -499,7 +500,7 @@ fn PartAttributeNames(document: &Document, element: usize) -> Option<PersistentP
         .filter(|name| !name.is_empty())
         .map(AtomicString::from_str)
         .collect::<Vec<_>>();
-    (!names.is_empty()).then(|| PersistentPartNames::FromNames(names))
+    (!names.is_empty()).then(|| PartNames::FromNames(names))
 }
 
 /// cpp: resolver/style_resolver.cc:946-955,969-1030;
@@ -513,7 +514,7 @@ fn PartAttributeNames(document: &Document, element: usize) -> Option<PersistentP
 pub(crate) fn ProductionPartRuleScopes(
     document: &Document,
     element: usize,
-) -> Vec<(usize, PersistentPartNames)> {
+) -> Vec<(usize, PartNames)> {
     let Some(mut current_names) = PartAttributeNames(document, element) else {
         return Vec::new();
     };
@@ -539,7 +540,7 @@ pub(crate) fn CollectProductionRuleMatchesInto<'d>(
     inputs: &[ProductionRuleSetInput],
     document: &'d Document,
     element_index: usize,
-    selectors: &mut PersistentSelectorService,
+    selectors: &mut SelectorDocumentState,
     origin: CascadeOrigin,
     pseudo: &ProductionPseudoRequest,
     container_runtime: Option<&'d ProductionContainerRuntime<'d>>,
@@ -562,7 +563,7 @@ pub(crate) fn CollectProductionRuleMatchesIntoWithPurpose<'d>(
     inputs: &[ProductionRuleSetInput],
     document: &'d Document,
     element_index: usize,
-    selectors: &mut PersistentSelectorService,
+    selectors: &mut SelectorDocumentState,
     origin: CascadeOrigin,
     pseudo: &ProductionPseudoRequest,
     container_runtime: Option<&'d ProductionContainerRuntime<'d>>,
@@ -624,7 +625,7 @@ pub(crate) fn CollectProductionRuleMatchesIntoWithPurpose<'d>(
             .map(|input| (input.rule_set.as_ref(), input.implicit_scope_trigger)),
     );
 
-    let session = selectors.StyleMatchSession(document);
+    let session = selectors.BindDocument(document);
     let runtime = ProductionElementRuleCollectorRuntime::with_production_inputs(
         &session,
         author_layer_map,
@@ -722,7 +723,7 @@ pub(crate) fn CollectProductionShadowRuleMatchesInto(
     inputs: &[ProductionRuleSetInput],
     document: &Document,
     element_index: usize,
-    selectors: &mut PersistentSelectorService,
+    selectors: &mut SelectorDocumentState,
     scope_root: usize,
     pass: &ProductionShadowRulePass,
     container_runtime: Option<&ProductionContainerRuntime<'_>>,
@@ -745,7 +746,7 @@ pub(crate) fn CollectProductionShadowRuleMatchesIntoWithPurpose(
     inputs: &[ProductionRuleSetInput],
     document: &Document,
     element_index: usize,
-    selectors: &mut PersistentSelectorService,
+    selectors: &mut SelectorDocumentState,
     scope_root: usize,
     pass: &ProductionShadowRulePass,
     container_runtime: Option<&ProductionContainerRuntime<'_>>,
@@ -777,7 +778,7 @@ pub(crate) fn CollectProductionShadowRuleMatchesIntoWithPurpose(
             .iter()
             .map(|input| (input.rule_set.as_ref(), input.implicit_scope_trigger)),
     );
-    let session = selectors.StyleMatchSession(document);
+    let session = selectors.BindDocument(document);
     let runtime = ProductionElementRuleCollectorRuntime::with_production_inputs(
         &session,
         author_layer_map,
@@ -939,7 +940,7 @@ mod tests {
         );
         document.AppendChild(parent, element);
 
-        let mut selectors = PersistentSelectorService::default();
+        let mut selectors = SelectorDocumentState::default();
         let mut result = MatchResult::default();
         let collection = CollectProductionRuleMatchesInto(
             &[ProductionRuleSetInput {
@@ -1002,7 +1003,7 @@ mod tests {
             }],
             document,
             element,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
             &ProductionPseudoRequest::Pseudo(PseudoId::kPseudoIdBefore, None),
             None,
@@ -1026,7 +1027,7 @@ mod tests {
             }],
             document,
             element,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
             &ProductionPseudoRequest::Pseudo(PseudoId::kPseudoIdFirstLetter, None),
             None,
@@ -1057,7 +1058,7 @@ mod tests {
             let invalidated = InvalidateProductionRuleSets(
                 &[rules],
                 document,
-                &mut PersistentSelectorService::default(),
+                &mut SelectorDocumentState::default(),
                 &elements,
             )
             .expect("translated pseudo selector must remain on the typed route");
@@ -1103,7 +1104,7 @@ mod tests {
             }],
             document,
             input,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
             &ProductionPseudoRequest::Pseudo(PseudoId::kPseudoIdPlaceholder, None),
             None,
@@ -1169,7 +1170,7 @@ mod tests {
             rule_set,
             implicit_scope_trigger: None,
         }];
-        let mut selectors = PersistentSelectorService::default();
+        let mut selectors = SelectorDocumentState::default();
         let mut initial = MatchResult::default();
         let report = CollectProductionRuleMatchesInto(
             &input,
@@ -1246,7 +1247,7 @@ mod tests {
             }],
             document,
             host,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             shadow,
             &ProductionShadowRulePass::Host,
             None,
@@ -1308,7 +1309,7 @@ mod tests {
             }],
             document,
             light,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             shadow,
             &ProductionShadowRulePass::Slotted,
             None,
@@ -1357,7 +1358,7 @@ mod tests {
         let invalidated = InvalidateProductionRuleSets(
             &[rule_set],
             document,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             &[host, part, ordinary],
         )
         .expect("::part invalidation stays on the retained path");
@@ -1391,9 +1392,9 @@ mod tests {
             }],
             document,
             inner,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             document.Root(),
-            &ProductionShadowRulePass::Part(PersistentPartNames::FromNames([
+            &ProductionShadowRulePass::Part(PartNames::FromNames([
                 AtomicString::from_str("label"),
             ])),
             None,
@@ -1472,7 +1473,7 @@ mod tests {
         );
         let rule_set =
             Rc::new(sheet.BuildRuleSet(&ProductionMediaQueryEvaluator::Screen(800.0, 600.0)));
-        let mut selectors = PersistentSelectorService::default();
+        let mut selectors = SelectorDocumentState::default();
         for (scope, names) in &scopes {
             let mut result = MatchResult::default();
             let collection = CollectProductionShadowRuleMatchesInto(
@@ -1611,7 +1612,7 @@ mod tests {
             rule_set,
             implicit_scope_trigger: None,
         }];
-        let mut selectors = PersistentSelectorService::default();
+        let mut selectors = SelectorDocumentState::default();
         let mut result = MatchResult::default();
         let collection = CollectProductionRuleMatchesInto(
             &input,
@@ -1719,7 +1720,7 @@ mod tests {
             }],
             document,
             element,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
             &ProductionPseudoRequest::Element(),
             Some(&runtime),
@@ -1745,7 +1746,7 @@ mod tests {
             }],
             document,
             element,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
             &ProductionPseudoRequest::Element(),
             Some(&runtime),
@@ -1775,7 +1776,7 @@ mod tests {
             }],
             document,
             element,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             CascadeOrigin::kAuthor,
             &ProductionPseudoRequest::Element(),
             Some(&narrow_runtime),
@@ -1810,7 +1811,7 @@ mod tests {
             }],
             document,
             instance,
-            &mut PersistentSelectorService::default(),
+            &mut SelectorDocumentState::default(),
             document.Root(),
             &ProductionShadowRulePass::ElementScope(None),
             None,

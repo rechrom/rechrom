@@ -1414,7 +1414,7 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   which `DOMBindingsHost` carries. It depends on `webapi_bindings`,
   `javascript`, `dom`, `cssom`, `style`, `css_parser` and value roots.
   The facade keeps the host-call dispatch, the per-Document
-  `PersistentSelectorService` owner and the static NodeList wrapper of
+  `SelectorDocumentState` owner and the static NodeList wrapper of
   querySelectorAll, the selector-query snapshot collection kind, the
   CSSStyleDeclaration wrapper creation (`__cssStyleDeclarationCreate`) and
   the CSSOM world value, and the DOM mutation emitter. matchMedia /

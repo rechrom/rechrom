@@ -30,7 +30,7 @@ impl ScrollbarStylePart {
     }
 
     /// cpp: PseudoForScrollbarPart, custom_scrollbar.cc:217-238.
-    pub(crate) fn PseudoId(self) -> Option<PseudoId> {
+    pub fn PseudoId(self) -> Option<PseudoId> {
         Some(match self {
             Self::kScrollbarBGPart => PseudoId::kPseudoIdScrollbar,
             Self::kBackButtonStartPart

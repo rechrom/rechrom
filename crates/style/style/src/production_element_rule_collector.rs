@@ -8,10 +8,7 @@ use crate::{
     css_property_value_set::CSSPropertyValueSetRuleHandle,
     css_selector::CSSSelectorComplex,
     element_rule_collector::{ElementRuleCollectorRuntime, SearchTextRequest, SelectorCheckerMode},
-    persistent_selector::{
-        PersistentPartNames, PersistentSelectorBackend, PersistentSelectorMatchSession,
-        PersistentStyleScope, PersistentStyleScopeFrame,
-    },
+    part_names::PartNames,
     production_css_value::ProductionCSSValueDispatch,
     production_rule_context::{
         ProductionContainerQuery, ProductionPseudoRequest, ProductionStartingStyleContext,
@@ -24,14 +21,13 @@ use crate::{
             ApplyContainerUnitDependencies, ProductionContainerRuntime, ProductionContainerSelector,
         },
     },
-    selector_checker::{
-        MatchResult as CheckerMatchResult, SelectorChecker, SelectorCheckerBackend,
-        SelectorCheckingContext,
-    },
+    selector_checker::{MatchResult as CheckerMatchResult, SelectorChecker, SelectorCheckingContext},
+    selector_document::SelectorDocument,
     style_rule::StyleRule,
     style_scope::StyleScope,
 };
 use dom::Document;
+use style_match::style_scope_frame::{StyleScope as SelectorStyleScope, StyleScopeFrame};
 use foundation::{AtomicString, CSSPropertyID};
 use layout_style::style::computed_style_constants::PseudoId;
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -104,7 +100,7 @@ pub(crate) struct ProductionContainerSelectorCache {
 pub(crate) struct ProductionCheckingContext {
     element: Rc<usize>,
     pseudo_element: Option<Rc<usize>>,
-    style_scope_frame: Option<Rc<PersistentStyleScopeFrame>>,
+    style_scope_frame: Option<Rc<StyleScopeFrame>>,
     scope: Option<Rc<usize>>,
     tree_scope: Option<Rc<ProductionTreeScope>>,
     pseudo: ProductionPseudoRequest,
@@ -114,13 +110,13 @@ pub(crate) struct ProductionCheckingContext {
 }
 
 pub(crate) struct ProductionElementRuleCollectorRuntime<'d> {
-    selector: Rc<PersistentSelectorBackend<'d>>,
+    selector: Rc<SelectorDocument<'d>>,
     // The runtime's scoped-resolver handle owns the same immutable layer map
     // for every RuleSetGroup. Do not allocate that handle at each lookup.
     author_layer_map: Option<Rc<Rc<CascadeLayerMap>>>,
     implicit_scope_roots: Rc<HashMap<usize, Vec<usize>>>,
     container_runtime: Option<&'d ProductionContainerRuntime<'d>>,
-    style_scopes: RefCell<HashMap<usize, Rc<PersistentStyleScope>>>,
+    style_scopes: RefCell<HashMap<usize, Rc<SelectorStyleScope>>>,
     tree_scopes: RefCell<HashMap<usize, Rc<ProductionTreeScope>>>,
 }
 
@@ -132,9 +128,9 @@ impl<'d> ProductionElementRuleCollectorRuntime<'d> {
         self.selector.SelectorFilterForElement(element)
     }
 
-    pub fn new(session: &PersistentSelectorMatchSession<'d>) -> Self {
+    pub fn new(session: &Rc<SelectorDocument<'d>>) -> Self {
         Self {
-            selector: session.Backend(),
+            selector: session.clone(),
             author_layer_map: None,
             implicit_scope_roots: Default::default(),
             container_runtime: None,
@@ -144,13 +140,13 @@ impl<'d> ProductionElementRuleCollectorRuntime<'d> {
     }
 
     pub fn with_production_inputs(
-        session: &PersistentSelectorMatchSession<'d>,
+        session: &Rc<SelectorDocument<'d>>,
         author_layer_map: Option<Rc<CascadeLayerMap>>,
         implicit_scope_roots: impl Into<Rc<HashMap<usize, Vec<usize>>>>,
         container_runtime: Option<&'d ProductionContainerRuntime<'d>>,
     ) -> Self {
         Self::with_production_backend(
-            session.Backend(),
+            session.clone(),
             author_layer_map,
             implicit_scope_roots,
             container_runtime,
@@ -158,7 +154,7 @@ impl<'d> ProductionElementRuleCollectorRuntime<'d> {
     }
 
     pub fn with_production_backend(
-        selector: Rc<PersistentSelectorBackend<'d>>,
+        selector: Rc<SelectorDocument<'d>>,
         author_layer_map: Option<Rc<CascadeLayerMap>>,
         implicit_scope_roots: impl Into<Rc<HashMap<usize, Vec<usize>>>>,
         container_runtime: Option<&'d ProductionContainerRuntime<'d>>,
@@ -201,7 +197,7 @@ impl<'d> ProductionElementRuleCollectorRuntime<'d> {
         }
     }
 
-    fn persistent_style_scope(&self, scope: &StyleScope) -> Rc<PersistentStyleScope> {
+    fn checker_style_scope(&self, scope: &StyleScope) -> Rc<SelectorStyleScope> {
         let identity = scope as *const StyleScope as usize;
         if let Some(scope) = self.style_scopes.borrow().get(&identity) {
             return scope.clone();
@@ -210,13 +206,31 @@ impl<'d> ProductionElementRuleCollectorRuntime<'d> {
             .implicit_scope_roots
             .get(&identity)
             .map_or(&[][..], Vec::as_slice);
-        let persistent =
-            PersistentSelectorMatchSession::RuleStyleScopeWithImplicitRoots(scope, roots);
+        let checker_scope = StyleScopeWithImplicitRoots(scope, roots);
         self.style_scopes
             .borrow_mut()
-            .insert(identity, persistent.clone());
-        persistent
+            .insert(identity, checker_scope.clone());
+        checker_scope
     }
+}
+
+/// Builds the SelectorChecker view of one retained StyleScope chain with
+/// the exact StyleScopeData trigger set installed by active sheet owners.
+/// Each chain belongs to one StyleSheetContents, so every implicit scope
+/// in the chain observes the same owner-parent set, as in
+/// ScopedStyleResolver::ForEachImplicitScopeTrigger.
+fn StyleScopeWithImplicitRoots(
+    scope: &StyleScope,
+    implicit_roots: &[usize],
+) -> Rc<SelectorStyleScope> {
+    Rc::new(SelectorStyleScope {
+        from: scope.From().map(|selectors| Rc::new(selectors.clone())),
+        to: scope.To().map(|selectors| Rc::new(selectors.clone())),
+        parent: scope
+            .Parent()
+            .map(|parent| StyleScopeWithImplicitRoots(parent, implicit_roots)),
+        implicit_roots: implicit_roots.to_vec(),
+    })
 }
 
 impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRuntime<'_> {
@@ -232,11 +246,11 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
     type StyleRecalcContext = ProductionStyleRecalcContext;
     type SelectorFilter = crate::selector_filter::SelectorFilter;
     type StyleRequest = ProductionPseudoRequest;
-    type PartNames = PersistentPartNames;
-    type SelectorChecker = SelectorChecker<PersistentSelectorBackend<'static>>;
+    type PartNames = PartNames;
+    type SelectorChecker = SelectorChecker<'static>;
     type SelectorCheckingContext = ProductionCheckingContext;
-    type CheckerMatchResult = CheckerMatchResult<PersistentSelectorBackend<'static>>;
-    type StyleScopeFrame = PersistentStyleScopeFrame;
+    type CheckerMatchResult = CheckerMatchResult;
+    type StyleScopeFrame = StyleScopeFrame;
     type ContainerSelectorCache = ProductionContainerSelectorCache;
     type Attribute = dom::persistent_document::DOMAttribute;
     type CSSRule = ();
@@ -344,17 +358,17 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
         origin: Rc<Self::Element>,
         parent: Option<Rc<Self::StyleScopeFrame>>,
     ) -> Rc<Self::StyleScopeFrame> {
-        PersistentStyleScopeFrame::new(origin, parent)
+        StyleScopeFrame::new(*origin, parent)
     }
     fn ParentFrameOrThis(
         &self,
         frame: &Rc<Self::StyleScopeFrame>,
         origin: &Self::Element,
     ) -> Rc<Self::StyleScopeFrame> {
-        if **frame.Element() == *origin {
+        if frame.Element() == *origin {
             frame.clone()
         } else {
-            PersistentStyleScopeFrame::new(self.selector.handle(*origin), Some(frame.clone()))
+            StyleScopeFrame::new(*origin, Some(frame.clone()))
         }
     }
     fn FrameHasSeenImplicitScope(&self, _: &Self::StyleScopeFrame, _: &StyleScope) -> bool {
@@ -449,14 +463,17 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
         // the associated type does not extend the backend's actual lifetime.
         let backend = unsafe {
             std::mem::transmute::<
-                Rc<PersistentSelectorBackend<'_>>,
-                Rc<PersistentSelectorBackend<'static>>,
+                Rc<SelectorDocument<'_>>,
+                Rc<SelectorDocument<'static>>,
             >(self.selector.clone())
         };
         let mut checker = SelectorChecker::ForStyleRequest(
             backend,
             parts.cloned().map(Rc::new),
-            request,
+            request.scrollbar.clone(),
+            request.scrollbar_part,
+            request.argument.clone().unwrap_or_default(),
+            request.ident_list.clone(),
             mode,
             ua,
         );
@@ -474,44 +491,36 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
         match_visited: bool,
         result: &mut Self::CheckerMatchResult,
     ) -> bool {
-        let backend = unsafe {
-            std::mem::transmute::<
-                Rc<PersistentSelectorBackend<'_>>,
-                Rc<PersistentSelectorBackend<'static>>,
-            >(self.selector.clone())
-        };
-        let mut actual = SelectorCheckingContext::new(backend.handle(*c.element));
+        let backend = &self.selector;
+        let mut actual = SelectorCheckingContext::new(*c.element);
         // ElementResolveContext::BuildPseudoElementAncestors, cc:48-69.
         // Borrow identities from the retained DOM pseudo-parent chain.
-        actual.pseudo_element = c.pseudo_element.clone();
+        actual.pseudo_element = c.pseudo_element.as_deref().copied();
         if let Some(pseudo) = c.pseudo_element.as_deref() {
             let mut current = Some(*pseudo);
             while let Some(element) = current {
                 if backend.document().PseudoElementFacts(element).is_none() {
                     break;
                 }
-                actual
-                    .pseudo_element_ancestors
-                    .push(backend.handle(element));
+                actual.pseudo_element_ancestors.push(element);
                 current = backend.document().Node(element).Parent();
             }
             actual.pseudo_element_ancestors.reverse();
         }
         actual.selector = Some(selector);
-        actual.scope = c.scope.as_ref().map(|scope| backend.handle(**scope));
-        // TreeScope comparisons in SelectorChecker are identity comparisons,
-        // as in Blink. Reuse the selector session's interned arena handle;
-        // constructing a fresh Rc here makes ::slotted/::part scope checks
-        // fail even when both values name the same ShadowRoot.
-        actual.tree_scope = c.tree_scope.as_ref().map(|scope| backend.handle(scope.0));
+        // Element, ContainerNode and TreeScope identity is the dom arena
+        // index, compared by value in SelectorChecker as Blink compares
+        // pointers.
+        actual.scope = c.scope.as_deref().copied();
+        actual.tree_scope = c.tree_scope.as_ref().map(|scope| scope.0);
         actual.style_scope = c
             .style_scope
             .as_deref()
-            .map(|scope| self.persistent_style_scope(scope));
+            .map(|scope| self.checker_style_scope(scope));
         actual.style_scope_frame = c.style_scope_frame.clone();
         actual.pseudo_id = c.pseudo.id;
         actual.pseudo_argument = c.pseudo.argument.clone();
-        actual.vtt_originating_element = c.vtt_origin.clone();
+        actual.vtt_originating_element = c.vtt_origin.as_deref().copied();
         actual.search_text_request_is_current = c.search_text_current;
         actual.match_visited = match_visited;
         // Chromium 6c1d401f keeps CSSLogicalCombinationPseudo disabled.  The
@@ -536,7 +545,7 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
         crate::selector_checker::EasySelectorChecker::Match(
             self.selector.as_ref(),
             selector,
-            self.selector.handle(*element),
+            *element,
             pseudo_element,
             pseudo_id,
             &mut result.dynamic_pseudo,
@@ -582,8 +591,8 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
         self.tree_scope(*scope)
     }
     fn ElementTreeScope(&self, e: &Self::Element) -> Rc<Self::TreeScope> {
-        let scope = SelectorCheckerBackend::ElementTreeScope(self.selector.as_ref(), e);
-        self.tree_scope(*scope)
+        let scope = self.selector.ElementTreeScope(e);
+        self.tree_scope(scope)
     }
     fn ScopeScopedStyleResolver(
         &self,
@@ -615,28 +624,28 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
         }
     }
     fn ShadowPseudoId(&self, element: &Self::Element) -> AtomicString {
-        SelectorCheckerBackend::ShadowPseudoId(self.selector.as_ref(), element)
+        self.selector.ShadowPseudoId(element)
     }
     fn IsVTTElement(&self, element: &Self::Element) -> bool {
         self.selector.document().IsVTTElement(*element)
     }
     fn HasID(&self, e: &Self::Element) -> bool {
-        SelectorCheckerBackend::HasID(self.selector.as_ref(), e)
+        self.selector.HasID(e)
     }
     fn IdForStyleResolution(&self, e: &Self::Element) -> AtomicString {
-        SelectorCheckerBackend::IdForStyleResolution(self.selector.as_ref(), e)
+        self.selector.IdForStyleResolution(e)
     }
     fn IsStyledElement(&self, e: &Self::Element) -> bool {
         self.node(e).Type() == dom::persistent_document::DOMNodeType::kElement
     }
     fn HasClass(&self, e: &Self::Element) -> bool {
-        SelectorCheckerBackend::HasClass(self.selector.as_ref(), e)
+        self.selector.HasClass(e)
     }
     fn ClassNames(&self, e: &Self::Element) -> Rc<[AtomicString]> {
         self.selector.ClassNamesForElement(*e)
     }
     fn IsHTMLElement(&self, e: &Self::Element) -> bool {
-        SelectorCheckerBackend::IsHTMLElement(self.selector.as_ref(), e)
+        self.selector.IsHTMLElement(e)
     }
     fn IsHTMLDocument(&self, document: &Self::RuntimeDocument) -> bool {
         *document
@@ -648,7 +657,7 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
         self.AttributesWithoutUpdate(e)
     }
     fn AttributesWithoutUpdate(&self, e: &Self::Element) -> &[Self::Attribute] {
-        SelectorCheckerBackend::AttributesWithoutUpdate(self.selector.as_ref(), e)
+        self.selector.AttributesWithoutUpdate(e)
     }
     fn AttributeLocalName(&self, a: &Self::Attribute) -> AtomicString {
         self.selector.AttributeAtom(&a.local_name)
@@ -660,7 +669,7 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
         self.selector.AttributeAtom(&a.value)
     }
     fn LocalName(&self, e: &Self::Element) -> AtomicString {
-        SelectorCheckerBackend::ElementLocalName(self.selector.as_ref(), e)
+        self.selector.ElementLocalName(e)
     }
     fn LocalNameForSelectorMatching(&self, e: &Self::Element) -> AtomicString {
         self.LocalName(e)
@@ -672,7 +681,7 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
             .unwrap_or_default()
     }
     fn IsLink(&self, e: &Self::Element) -> bool {
-        SelectorCheckerBackend::IsLink(self.selector.as_ref(), e)
+        self.selector.IsLink(e)
     }
     fn MatchesFocusPseudoClass(&self, e: &Self::Element, id: PseudoId) -> bool {
         SelectorChecker::new(self.selector.clone(), SelectorCheckerMode::kResolvingStyle)
@@ -687,12 +696,13 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
         false
     }
     fn IsUnboundedHTMLElementActive(&self, e: &Self::Element) -> bool {
-        SelectorCheckerBackend::IsHTMLElement(self.selector.as_ref(), e)
-            && SelectorCheckerBackend::IsUnboundedElementActive(self.selector.as_ref(), e)
+        self.selector.IsHTMLElement(e)
+            && self.selector.IsUnboundedElementActive(e)
     }
     fn IsDocumentElement(&self, e: &Self::Element) -> bool {
-        SelectorCheckerBackend::DocumentElement(self.selector.as_ref(), e)
-            .is_some_and(|root| *root == *e)
+        self.selector
+            .DocumentElement(e)
+            .is_some_and(|root| root == *e)
     }
     fn NewContainerSelectorCache(&self) -> Self::ContainerSelectorCache {
         ProductionContainerSelectorCache::default()

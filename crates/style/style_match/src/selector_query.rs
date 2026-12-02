@@ -30,13 +30,15 @@
 // Header omissions: 43-49,119,121-122,164,166,401,405,407 (forward declarations,
 // C++ access/deleted-copy boilerplate and GC Trace). Implementation omissions:
 // 170,172-177,190,192-197 (expensive debug-only fast/slow differential checks).
-// Source output traits use const FIRST plus Vec<Rc<Element>> (zero or one
+// Source output traits use const FIRST plus Vec<Element> (zero or one
 // entry for FIRST); their IsEmpty helpers map to slice::is_empty. Source
 // CHECK/DCHECK invariants and debug query statistics are retained. Compound
 // pointers are stable indices into the same compound array. Query errors carry
 // the exact source SyntaxError message for the bindings layer to throw.
-// DOM/tree-scope/lazy-attribute registries and query cache scopes are required
-// typed collaborators. All compound transitions, traversal, filtering, ID
+// Elements are the live dom arena indices, read through SelectorDocument. The
+// query-scoped CheckPseudoHasCacheScope(within_selector_checking=false) and
+// NthIndexCache Blink opens around each query hold no state over the
+// persistent DOM (nth indices are computed by the checker), so none is opened. All compound transitions, traversal, filtering, ID
 // anchoring, selector rechecking and parsed-query cache policy live here.
 #![allow(non_snake_case)]
 
@@ -48,54 +50,15 @@ use crate::css_selector_list::CSSSelectorList;
 use crate::parser::css_nesting_type::CSSNestingType;
 use crate::parser::css_parser::{CSSParser, CSSParserBackend};
 use crate::parser::css_parser_context::{CSSParserContext, DocumentSnapshot};
-use crate::selector_checker::{
-    Mode, SelectorChecker, SelectorCheckerBackend, SelectorCheckingContext,
-};
+use crate::selector_checker::{Mode, SelectorChecker, SelectorCheckingContext};
+use crate::selector_document::{AttributeMatches, SelectorDocument};
 use crate::selector_filter::{
-    AttributesToExcludeHashesFor, CollectSingleSelectorIdentifierHashes, SelectorQueryFilterBackend,
+    AttributesToExcludeHashesFor, CollectSingleSelectorIdentifierHashes, IsExcludedAttribute,
 };
 use foundation::{AtomicString, String};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-
-/// Container identity must be stable (the same DOM node always returns the
-/// same Rc). Traversal remains within a tree scope, without entering shadows.
-pub trait SelectorQueryBackend: SelectorCheckerBackend + SelectorQueryFilterBackend {
-    type QueryNthIndexCache;
-    fn QueryParentNode(&self, node: &Self::ContainerNode) -> Option<Rc<Self::ContainerNode>>;
-    fn QueryPreviousSiblingNode(
-        &self,
-        node: &Self::ContainerNode,
-    ) -> Option<Rc<Self::ContainerNode>>;
-    fn QueryFirstChildElement(&self, node: &Self::ContainerNode) -> Option<Rc<Self::Element>>;
-    fn QueryNextSiblingElement(&self, node: &Self::ContainerNode) -> Option<Rc<Self::Element>>;
-    fn QueryIsShadowRoot(&self, node: &Self::ContainerNode) -> bool;
-    fn QueryIsHTMLDocument(&self, node: &Self::ContainerNode) -> bool;
-    fn QueryInQuirksMode(&self, node: &Self::ContainerNode) -> bool;
-    fn QueryIsInTreeScope(&self, node: &Self::ContainerNode) -> bool;
-    fn QueryTreeScope(&self, node: &Self::ContainerNode) -> Rc<Self::TreeScope>;
-    fn QuerySubtreeBloomFilter(&self, element: &Self::Element) -> u32;
-    fn QueryContainsMultipleElementsWithId(
-        &self,
-        scope: &Self::TreeScope,
-        id: &AtomicString,
-    ) -> bool;
-    /// Returns elements in tree order, as TreeScope::GetAllElementsById does.
-    fn QueryAllElementsById(
-        &self,
-        scope: &Self::TreeScope,
-        id: &AtomicString,
-    ) -> Vec<Rc<Self::Element>>;
-    fn QueryElementById(
-        &self,
-        scope: &Self::TreeScope,
-        id: &AtomicString,
-    ) -> Option<Rc<Self::Element>>;
-    fn EnterQueryHasCacheScope(&self, root: &Self::ContainerNode) -> Self::HasCacheScope;
-    fn EnterQueryNthIndexCache(&self, root: &Self::ContainerNode) -> Self::QueryNthIndexCache;
-    fn ExitQueryNthIndexCache(&self, cache: Self::QueryNthIndexCache);
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct QueryStats {
@@ -139,27 +102,6 @@ impl std::fmt::Display for QueryStats {
             }
         }
         Ok(())
-    }
-}
-
-struct QueryCacheScope<'a, B: SelectorQueryBackend> {
-    backend: &'a B,
-    has: Option<B::HasCacheScope>,
-    nth: Option<B::QueryNthIndexCache>,
-}
-impl<'a, B: SelectorQueryBackend> QueryCacheScope<'a, B> {
-    fn new(backend: &'a B, root: &B::ContainerNode, nth: bool) -> Self {
-        let has = Some(backend.EnterQueryHasCacheScope(root));
-        let nth = nth.then(|| backend.EnterQueryNthIndexCache(root));
-        Self { backend, has, nth }
-    }
-}
-impl<B: SelectorQueryBackend> Drop for QueryCacheScope<'_, B> {
-    fn drop(&mut self) {
-        if let Some(nth) = self.nth.take() {
-            self.backend.ExitQueryNthIndexCache(nth);
-        }
-        self.backend.ExitHasCacheScope(self.has.take().unwrap());
     }
 }
 
@@ -213,10 +155,7 @@ impl SelectorQuery {
     fn ResetStats() {
         QUERY_STATS.with(|s| *s.borrow_mut() = QueryStats::default());
     }
-    pub fn new<B: SelectorQueryFilterBackend>(
-        selector_list: Rc<CSSSelectorList>,
-        backend: &B,
-    ) -> Self {
+    pub fn new(selector_list: Rc<CSSSelectorList>) -> Self {
         assert!(
             selector_list.IsValid(),
             "SelectorQuery requires a parsed valid selector list"
@@ -234,7 +173,7 @@ impl SelectorQuery {
             last_compound_with_id_selector_: None,
         };
         if query.selector_start_offsets_.len() == 1 {
-            query.BuildCompounds(backend);
+            query.BuildCompounds();
         }
         query
     }
@@ -243,7 +182,7 @@ impl SelectorQuery {
         self.selector_list_
             .ComplexAt(self.selector_start_offsets_[0])
     }
-    fn BuildCompounds<B: SelectorQueryFilterBackend>(&mut self, backend: &B) {
+    fn BuildCompounds(&mut self) {
         let mut current_compound = Compound::new();
         let mut level_filter = 0;
         self.compounds_.clear();
@@ -326,7 +265,6 @@ impl SelectorQuery {
                 current,
                 AttributesToExcludeHashesFor::kExcludeAllLazilySynchronizedAttributes,
                 &mut current_compound.selector_filter,
-                backend,
             );
             level_filter |= current_compound.selector_filter;
             if !current.IsLastInComplexSelector()
@@ -402,14 +340,14 @@ impl SelectorQuery {
         }
         index
     }
-    fn FillMissingData<B: SelectorQueryBackend>(&self, backend: &B, root: &B::ContainerNode) {
-        let html = backend.QueryIsHTMLDocument(root);
+    fn FillMissingData(&self, document: &SelectorDocument<'_>, root: &usize) {
+        let html = document.IsInHTMLDocument(root);
         for c in &self.compounds_ {
             if let Some(attr) = &c.attr_needed {
                 c.attr_case_insensitive
                     .set(c.match_type_case_insensitive || (c.legacy_case_insensitive && html));
                 c.needs_synchronize_attribute
-                    .set(backend.IsExcludedAttribute(
+                    .set(IsExcludedAttribute(
                     attr,
                     if html {
                         AttributesToExcludeHashesFor::kExcludeAllLazilySynchronizedAttributes
@@ -420,26 +358,26 @@ impl SelectorQuery {
             }
         }
     }
-    fn MatchCompound<B: SelectorQueryBackend>(
-        backend: &B,
-        e: &B::Element,
+    fn MatchCompound(
+        document: &SelectorDocument<'_>,
+        e: &usize,
         c: &Compound,
         sibling_index: u32,
         html: bool,
     ) -> bool {
         if !c.id_needed.IsNull() {
             stat!(check_id);
-            if !backend.HasID(e) || backend.IdForStyleResolution(e) != c.id_needed {
+            if !document.HasID(e) || document.IdForStyleResolution(e) != c.id_needed {
                 return false;
             }
         }
         if let Some(tag) = &c.tag_needed {
             stat!(check_tag);
             if *tag != QualifiedName::AnyQName()
-                && backend.ElementLocalName(e) != *tag.LocalName()
-                && !(!backend.IsHTMLElement(e)
-                    && backend.IsInHTMLDocument(e)
-                    && backend.ElementTagQName(e).LocalName().ToAsciiUpper()
+                && document.ElementLocalName(e) != *tag.LocalName()
+                && !(!document.IsHTMLElement(e)
+                    && document.IsInHTMLDocument(e)
+                    && document.ElementTagQName(e).LocalName().ToAsciiUpper()
                         == tag.LocalName().ToAsciiUpper())
             {
                 return false;
@@ -447,25 +385,25 @@ impl SelectorQuery {
         }
         if !c.class_needed.IsNull() {
             stat!(check_class);
-            if !backend.ClassNamesContain(e, &c.class_needed) {
+            if !document.ClassNamesContain(e, &c.class_needed) {
                 return false;
             }
         }
         if let Some(name) = &c.attr_needed {
             stat!(check_attr);
             if c.needs_synchronize_attribute.get() {
-                backend.SynchronizeAttribute(e, name.LocalName());
+                document.SynchronizeAttribute(e, name.LocalName());
             }
             let mut matched = false;
-            for attr in backend.AttributesWithoutUpdate(e).iter() {
-                if !backend.AttributeMatchesName(&attr, name)
-                    && (backend.IsHTMLElement(e)
+            for attr in document.AttributesWithoutUpdate(e).iter() {
+                if !AttributeMatches(attr, name, false)
+                    && (document.IsHTMLElement(e)
                         || !html
-                        || !backend.AttributeMatchesNameCaseInsensitive(&attr, name))
+                        || !AttributeMatches(attr, name, true))
                 {
                     continue;
                 }
-                let value = backend.AttributeValue(&attr);
+                let value = document.AttributeValue(&attr);
                 if !value.IsNull()
                     && (c.attr_value == value
                         || (c.attr_case_insensitive.get()
@@ -490,31 +428,31 @@ impl SelectorQuery {
         }
         true
     }
-    fn SelectorMatches<B: SelectorQueryBackend>(
+    fn SelectorMatches(
         &self,
-        backend: &B,
-        checker: &SelectorChecker<B>,
+        document: &SelectorDocument<'_>,
+        checker: &SelectorChecker<'_>,
         selector: CSSSelectorComplex<'_>,
-        element: Rc<B::Element>,
-        root: Rc<B::ContainerNode>,
+        element: usize,
+        root: usize,
     ) -> bool {
         stat!(recheck_selector);
         let mut context = SelectorCheckingContext::new(element);
         context.selector = Some(selector);
-        context.tree_scope = Some(backend.QueryTreeScope(&root));
+        context.tree_scope = Some(document.ElementTreeScope(&root));
         context.scope = Some(root);
         checker.MatchWithoutResult(&context)
     }
-    fn SelectorListMatches<B: SelectorQueryBackend>(
+    fn SelectorListMatches(
         &self,
-        backend: Rc<B>,
-        root: Rc<B::ContainerNode>,
-        element: Rc<B::Element>,
+        document: &Rc<SelectorDocument<'_>>,
+        root: usize,
+        element: usize,
     ) -> bool {
-        let checker = SelectorChecker::new(backend.clone(), Mode::kQueryingRules);
+        let checker = SelectorChecker::new(document.clone(), Mode::kQueryingRules);
         self.selector_start_offsets_.iter().any(|&offset| {
             self.SelectorMatches(
-                &*backend,
+                &*document,
                 &checker,
                 self.selector_list_.ComplexAt(offset),
                 element.clone(),
@@ -522,22 +460,21 @@ impl SelectorQuery {
             )
         })
     }
-    pub fn Matches<B: SelectorQueryBackend>(&self, backend: Rc<B>, target: Rc<B::Element>) -> bool {
+    pub fn Matches(&self, document: &Rc<SelectorDocument<'_>>, target: usize) -> bool {
         Self::ResetStats();
-        let root = backend.ElementAsContainer(&target);
-        let _scope = QueryCacheScope::new(&*backend, &root, false);
+        let root = target;
         if self.compounds_.len() == 1 && !self.need_full_check_ && !self.compounds_[0].has_nth_child
         {
-            self.FillMissingData(&*backend, &root);
+            self.FillMissingData(&*document, &root);
             Self::MatchCompound(
-                &*backend,
+                &*document,
                 &target,
                 &self.compounds_[0],
                 Self::kUnknownSiblingIndex,
-                backend.QueryIsHTMLDocument(&root),
+                document.IsInHTMLDocument(&root),
             )
         } else {
-            self.SelectorListMatches(backend.clone(), root, target)
+            self.SelectorListMatches(document, root, target)
         }
     }
     pub fn Specificity(&self) -> u32 {
@@ -545,31 +482,29 @@ impl SelectorQuery {
     }
     /// Rule collection must use the specificity of selectors that actually
     /// match the candidate, not the maximum of unmatched list alternatives.
-    pub fn MatchingSpecificity<B: SelectorQueryBackend>(
+    pub fn MatchingSpecificity(
         &self,
-        backend: Rc<B>,
-        target: Rc<B::Element>,
+        document: &Rc<SelectorDocument<'_>>,
+        target: usize,
     ) -> Option<u32> {
-        let root = backend.ElementAsContainer(&target);
-        let _scope = QueryCacheScope::new(&*backend, &root, true);
-        let checker = SelectorChecker::new(backend.clone(), Mode::kQueryingRules);
+        let root = target;
+        let checker = SelectorChecker::new(document.clone(), Mode::kQueryingRules);
         self.selector_start_offsets_
             .iter()
             .filter_map(|&offset| {
                 let selector = self.selector_list_.ComplexAt(offset);
-                self.SelectorMatches(&*backend, &checker, selector, target.clone(), root.clone())
+                self.SelectorMatches(&*document, &checker, selector, target.clone(), root.clone())
                     .then(|| selector.Specificity())
             })
             .max()
     }
-    pub fn Closest<B: SelectorQueryBackend>(
+    pub fn Closest(
         &self,
-        backend: Rc<B>,
-        target: Rc<B::Element>,
-    ) -> Option<Rc<B::Element>> {
+        document: &Rc<SelectorDocument<'_>>,
+        target: usize,
+    ) -> Option<usize> {
         Self::ResetStats();
-        let root = backend.ElementAsContainer(&target);
-        let _scope = QueryCacheScope::new(&*backend, &root, false);
+        let root = target;
         if self.selector_start_offsets_.is_empty() {
             return None;
         }
@@ -577,57 +512,56 @@ impl SelectorQuery {
             && !self.need_full_check_
             && !self.compounds_[0].has_nth_child;
         if fast {
-            self.FillMissingData(&*backend, &root);
+            self.FillMissingData(&*document, &root);
         }
-        let html = backend.QueryIsHTMLDocument(&root);
+        let html = document.IsInHTMLDocument(&root);
         let mut current = Some(target);
         while let Some(element) = current {
             if if fast {
                 Self::MatchCompound(
-                    &*backend,
+                    &*document,
                     &element,
                     &self.compounds_[0],
                     Self::kUnknownSiblingIndex,
                     html,
                 )
             } else {
-                self.SelectorListMatches(backend.clone(), root.clone(), element.clone())
+                self.SelectorListMatches(document, root.clone(), element.clone())
             } {
                 return Some(element);
             }
-            current = backend.ParentElement(&element);
+            current = document.ParentElement(&element);
         }
         None
     }
-    pub fn QueryFirst<B: SelectorQueryBackend>(
+    pub fn QueryFirst(
         &self,
-        backend: Rc<B>,
-        root: Rc<B::ContainerNode>,
-    ) -> Option<Rc<B::Element>> {
-        self.Query::<B, true>(backend, root).into_iter().next()
+        document: &Rc<SelectorDocument<'_>>,
+        root: usize,
+    ) -> Option<usize> {
+        self.Query::<true>(document, root).into_iter().next()
     }
-    pub fn QueryAll<B: SelectorQueryBackend>(
+    pub fn QueryAll(
         &self,
-        backend: Rc<B>,
-        root: Rc<B::ContainerNode>,
-    ) -> Vec<Rc<B::Element>> {
-        self.Query::<B, false>(backend, root)
+        document: &Rc<SelectorDocument<'_>>,
+        root: usize,
+    ) -> Vec<usize> {
+        self.Query::<false>(document, root)
     }
-    fn Query<B: SelectorQueryBackend, const FIRST: bool>(
+    fn Query<const FIRST: bool>(
         &self,
-        backend: Rc<B>,
-        root: Rc<B::ContainerNode>,
-    ) -> Vec<Rc<B::Element>> {
+        document: &Rc<SelectorDocument<'_>>,
+        root: usize,
+    ) -> Vec<usize> {
         Self::ResetStats();
-        let _scope = QueryCacheScope::new(&*backend, &root, true);
         let mut result = vec![];
-        self.Execute::<B, FIRST>(&backend, &root, &mut result);
+        self.Execute::<FIRST>(&document, &root, &mut result);
         result
     }
-    fn FirstCompoundNotSeenBeforeRoot<B: SelectorQueryBackend>(
+    fn FirstCompoundNotSeenBeforeRoot(
         &self,
-        backend: &B,
-        root: &B::ContainerNode,
+        document: &SelectorDocument<'_>,
+        root: &usize,
         from: usize,
         to: usize,
         html: bool,
@@ -645,19 +579,19 @@ impl SelectorQuery {
             }
         }
         let mut node = if horizontal {
-            backend.QueryPreviousSiblingNode(root)
+            document.PreviousSiblingNode(root)
         } else {
-            backend.QueryParentNode(root)
+            document.ParentNode(root)
         };
         while let Some(n) = node {
             if remaining == 0 {
                 break;
             }
-            if let Some(element) = backend.ContainerAsElement(&n) {
+            if let Some(element) = document.AsElement(n) {
                 for c in &self.compounds_[from..to] {
                     if !c.seen_before_root.get()
                         && Self::MatchCompound(
-                            backend,
+                            document,
                             &element,
                             c,
                             Self::kUnknownSiblingIndex,
@@ -670,96 +604,96 @@ impl SelectorQuery {
                 }
             }
             node = if horizontal {
-                backend.QueryPreviousSiblingNode(&n)
+                document.PreviousSiblingNode(&n)
             } else {
-                backend.QueryParentNode(&n)
+                document.ParentNode(&n)
             };
         }
         (from..to)
             .find(|&i| !self.compounds_[i].seen_before_root.get())
             .unwrap_or(to)
     }
-    fn CouldMatchFilter<B: SelectorQueryBackend>(
-        backend: &B,
-        e: &B::Element,
+    fn CouldMatchFilter(
+        document: &SelectorDocument<'_>,
+        e: &usize,
         c: &Compound,
     ) -> bool {
-        backend.QuerySubtreeBloomFilter(e) & c.selector_filter == c.selector_filter
+        document.SubtreeBloomFilter(e) & c.selector_filter == c.selector_filter
     }
-    fn DescendantOf<B: SelectorQueryBackend>(
-        backend: &B,
-        element: &B::Element,
-        root: &Rc<B::ContainerNode>,
+    fn DescendantOf(
+        document: &SelectorDocument<'_>,
+        element: &usize,
+        root: &usize,
     ) -> bool {
-        let mut node = backend.QueryParentNode(&backend.ElementAsContainer(element));
+        let mut node = document.ParentNode(&*element);
         while let Some(n) = node {
-            if Rc::ptr_eq(&n, root) {
+            if n == *root {
                 return true;
             }
-            node = backend.QueryParentNode(&n);
+            node = document.ParentNode(&n);
         }
         false
     }
-    fn ExecuteSlow<B: SelectorQueryBackend, const FIRST: bool>(
+    fn ExecuteSlow<const FIRST: bool>(
         &self,
-        backend: &Rc<B>,
-        root: &Rc<B::ContainerNode>,
-        output: &mut Vec<Rc<B::Element>>,
+        document: &Rc<SelectorDocument<'_>>,
+        root: &usize,
+        output: &mut Vec<usize>,
     ) {
-        let mut element = backend.QueryFirstChildElement(root);
+        let mut element = document.FirstChildElement(root);
         while let Some(e) = element {
             stat!(slow_scan);
-            if self.SelectorListMatches(backend.clone(), root.clone(), e.clone()) {
+            if self.SelectorListMatches(document, root.clone(), e.clone()) {
                 debug_assert!(!FIRST || output.is_empty());
                 output.push(e.clone());
                 if FIRST {
                     return;
                 }
             }
-            element = Self::NextDescendant(&**backend, root, &e, true);
+            element = Self::NextDescendant(&**document, root, &e, true);
         }
     }
-    fn NextDescendant<B: SelectorQueryBackend>(
-        backend: &B,
-        root: &Rc<B::ContainerNode>,
-        element: &B::Element,
+    fn NextDescendant(
+        document: &SelectorDocument<'_>,
+        root: &usize,
+        element: &usize,
         children: bool,
-    ) -> Option<Rc<B::Element>> {
-        let mut node = backend.ElementAsContainer(element);
+    ) -> Option<usize> {
+        let mut node = *element;
         if children {
-            if let Some(child) = backend.QueryFirstChildElement(&node) {
+            if let Some(child) = document.FirstChildElement(&node) {
                 return Some(child);
             }
         }
         loop {
-            if Rc::ptr_eq(&node, root) {
+            if node == *root {
                 return None;
             }
-            if let Some(sibling) = backend.QueryNextSiblingElement(&node) {
+            if let Some(sibling) = document.NextSibling(&node) {
                 return Some(sibling);
             }
-            node = backend.QueryParentNode(&node)?;
+            node = document.ParentNode(&node)?;
         }
     }
-    fn Execute<B: SelectorQueryBackend, const FIRST: bool>(
+    fn Execute<const FIRST: bool>(
         &self,
-        backend: &Rc<B>,
-        root: &Rc<B::ContainerNode>,
-        output: &mut Vec<Rc<B::Element>>,
+        document: &Rc<SelectorDocument<'_>>,
+        root: &usize,
+        output: &mut Vec<usize>,
     ) {
         if self.selector_start_offsets_.is_empty() {
             return;
         }
         if self.selector_start_offsets_.len() > 1 {
-            self.ExecuteSlow::<B, FIRST>(backend, root, output);
+            self.ExecuteSlow::<FIRST>(document, root, output);
             return;
         }
         assert_eq!(self.selector_start_offsets_.len(), 1);
-        self.FillMissingData(&**backend, root);
-        let html = backend.QueryIsHTMLDocument(root);
+        self.FillMissingData(&**document, root);
+        let html = document.IsInHTMLDocument(root);
         let subject = self.compounds_.len() - 1;
         let mut start = self.FirstCompoundNotSeenBeforeRoot(
-            &**backend,
+            &**document,
             root,
             0,
             self.FindStartOfLevel(subject),
@@ -767,13 +701,13 @@ impl SelectorQuery {
             false,
         );
         start = self.FindStartOfLevel(start);
-        start = self.FirstCompoundNotSeenBeforeRoot(&**backend, root, start, subject, html, true);
+        start = self.FirstCompoundNotSeenBeforeRoot(&**document, root, start, subject, html, true);
         let full = self.need_full_check_ || start > 0;
-        let checker = SelectorChecker::new(backend.clone(), Mode::kQueryingRules);
+        let checker = SelectorChecker::new(document.clone(), Mode::kQueryingRules);
         if let Some(id_index) = self.last_compound_with_id_selector_.filter(|&i| {
-            i >= start && backend.QueryIsInTreeScope(root) && !backend.QueryInQuirksMode(root)
+            i >= start && document.IsInTreeScope(root) && !document.InQuirksMode(root)
         }) {
-            let tree_scope = backend.QueryTreeScope(root);
+            let tree_scope = document.ElementTreeScope(root);
             let c = &self.compounds_[id_index];
             let id = if !c.id_needed.IsNull() {
                 &c.id_needed
@@ -783,24 +717,24 @@ impl SelectorQuery {
             for (i, c) in self.compounds_.iter().enumerate() {
                 c.valid_for_progress.set(i > id_index);
             }
-            let multiple = backend.QueryContainsMultipleElementsWithId(&tree_scope, id);
+            let multiple = document.ContainsMultipleElementsWithId(&tree_scope, id);
             if !multiple || id_index == subject {
                 let candidates = if multiple {
-                    backend.QueryAllElementsById(&tree_scope, id)
+                    document.GetAllElementsById(&tree_scope, id)
                 } else {
-                    backend
-                        .QueryElementById(&tree_scope, id)
+                    document
+                        .GetElementById(&tree_scope, id)
                         .into_iter()
                         .collect()
                 };
                 for e in candidates {
                     stat!(fast_id_roots);
-                    let node = backend.ElementAsContainer(&e);
-                    if !Rc::ptr_eq(&node, root) && !Self::DescendantOf(&**backend, &e, root) {
+                    let node = e;
+                    if node != *root && !Self::DescendantOf(&**document, &e, root) {
                         continue;
                     }
-                    if self.ExecuteSearch::<B, FIRST, true>(
-                        &**backend,
+                    if self.ExecuteSearch::<FIRST, true>(
+                        &**document,
                         node,
                         root,
                         id_index,
@@ -820,14 +754,14 @@ impl SelectorQuery {
             c.valid_for_progress.set(true);
         }
         if self.compounds_[start].simple_traversal_from_here {
-            if let Some(first) = backend.QueryFirstChildElement(root) {
-                self.ExecuteSearchSingleCompound::<B, FIRST>(
-                    &**backend, root, first, root, start, full, html, &checker, output,
+            if let Some(first) = document.FirstChildElement(root) {
+                self.ExecuteSearchSingleCompound::<FIRST>(
+                    &**document, root, first, root, start, full, html, &checker, output,
                 );
             }
         } else {
-            self.ExecuteSearch::<B, FIRST, true>(
-                &**backend,
+            self.ExecuteSearch::<FIRST, true>(
+                &**document,
                 root.clone(),
                 root,
                 start,
@@ -839,38 +773,38 @@ impl SelectorQuery {
             );
         }
     }
-    fn ExecuteSearchSingleCompound<B: SelectorQueryBackend, const FIRST: bool>(
+    fn ExecuteSearchSingleCompound<const FIRST: bool>(
         &self,
-        backend: &B,
-        root: &Rc<B::ContainerNode>,
-        first: Rc<B::Element>,
-        scope: &Rc<B::ContainerNode>,
+        document: &SelectorDocument<'_>,
+        root: &usize,
+        first: usize,
+        scope: &usize,
         index: usize,
         full: bool,
         html: bool,
-        checker: &SelectorChecker<B>,
-        output: &mut Vec<Rc<B::Element>>,
+        checker: &SelectorChecker<'_>,
+        output: &mut Vec<usize>,
     ) -> bool {
         let c = &self.compounds_[index];
         debug_assert!(c.simple_traversal_from_here);
-        if backend
-            .ContainerAsElement(root)
-            .is_some_and(|e| !Self::CouldMatchFilter(backend, &e, c))
+        if document
+            .AsElement(*root)
+            .is_some_and(|e| !Self::CouldMatchFilter(document, &e, c))
         {
             stat!(skipped_subtree);
             return false;
         }
         let mut element = Some(first);
         while let Some(e) = element {
-            let possible = Self::CouldMatchFilter(backend, &e, c);
+            let possible = Self::CouldMatchFilter(document, &e, c);
             if !possible {
                 stat!(skipped_subtree);
             } else {
                 stat!(elements_seen);
-                if Self::MatchCompound(backend, &e, c, Self::kUnknownSiblingIndex, html)
+                if Self::MatchCompound(document, &e, c, Self::kUnknownSiblingIndex, html)
                     && (!full
                         || self.SelectorMatches(
-                            backend,
+                            document,
                             checker,
                             self.OnlySelector(),
                             e.clone(),
@@ -884,41 +818,41 @@ impl SelectorQuery {
                     }
                 }
             }
-            element = Self::NextDescendant(backend, root, &e, possible);
+            element = Self::NextDescendant(document, root, &e, possible);
         }
         false
     }
-    fn ExecuteSearch<B: SelectorQueryBackend, const FIRST: bool, const TOP: bool>(
+    fn ExecuteSearch<const FIRST: bool, const TOP: bool>(
         &self,
-        backend: &B,
-        mut node: Rc<B::ContainerNode>,
-        scope: &Rc<B::ContainerNode>,
+        document: &SelectorDocument<'_>,
+        mut node: usize,
+        scope: &usize,
         mut index: usize,
         mut sibling_index: u32,
         mut full: bool,
         html: bool,
-        checker: &SelectorChecker<B>,
-        output: &mut Vec<Rc<B::Element>>,
+        checker: &SelectorChecker<'_>,
+        output: &mut Vec<usize>,
     ) -> bool {
         if TOP
-            && backend
-                .ContainerAsElement(&node)
-                .is_some_and(|e| !Self::CouldMatchFilter(backend, &e, &self.compounds_[index]))
+            && document
+                .AsElement(node)
+                .is_some_and(|e| !Self::CouldMatchFilter(document, &e, &self.compounds_[index]))
         {
             stat!(skipped_subtree);
             return false;
         }
         loop {
             let c = &self.compounds_[index];
-            let element = backend.ContainerAsElement(&node);
+            let element = document.AsElement(node);
             if element.is_some() {
                 stat!(elements_seen);
             }
-            let matched = !(c.is_subject && Rc::ptr_eq(&node, scope))
-                && ((c.skip_for_shadow_root && backend.QueryIsShadowRoot(&node))
+            let matched = !(c.is_subject && node == *scope)
+                && ((c.skip_for_shadow_root && document.TreeScopeIsShadowRoot(&node))
                     || element
                         .as_ref()
-                        .is_some_and(|e| Self::MatchCompound(backend, e, c, sibling_index, html)));
+                        .is_some_and(|e| Self::MatchCompound(document, e, c, sibling_index, html)));
             let (child_index, next_index) = if matched {
                 if c.has_nth_child && sibling_index & Self::kUnknownSiblingIndex != 0 {
                     full = true;
@@ -927,7 +861,7 @@ impl SelectorQuery {
                     if let Some(e) = element {
                         if !full
                             || self.SelectorMatches(
-                                backend,
+                                document,
                                 checker,
                                 self.OnlySelector(),
                                 e.clone(),
@@ -951,11 +885,11 @@ impl SelectorQuery {
             };
             let child_compound = &self.compounds_[child_index];
             let sibling_compound = &self.compounds_[next_index];
-            let mut first_child = backend.QueryFirstChildElement(&node);
-            let mut next_sibling = if Rc::ptr_eq(&node, scope) {
+            let mut first_child = document.FirstChildElement(&node);
+            let mut next_sibling = if node == *scope {
                 None
             } else {
-                backend.QueryNextSiblingElement(&node)
+                document.NextSibling(&node)
             };
             if TOP {
                 if !child_compound.valid_for_progress.get() {
@@ -972,28 +906,28 @@ impl SelectorQuery {
             let mut next_sibling_index = sibling_index.wrapping_add(1);
             while first_child
                 .as_ref()
-                .is_some_and(|e| !Self::CouldMatchFilter(backend, e, child_compound))
+                .is_some_and(|e| !Self::CouldMatchFilter(document, e, child_compound))
             {
                 stat!(skipped_subtree);
-                first_child = backend.QueryNextSiblingElement(
-                    &backend.ElementAsContainer(first_child.as_ref().unwrap()),
+                first_child = document.NextSibling(
+                    &first_child.unwrap(),
                 );
                 child_sibling_index += 1;
             }
             while next_sibling
                 .as_ref()
-                .is_some_and(|e| !Self::CouldMatchFilter(backend, e, sibling_compound))
+                .is_some_and(|e| !Self::CouldMatchFilter(document, e, sibling_compound))
             {
                 stat!(skipped_subtree);
-                next_sibling = backend.QueryNextSiblingElement(
-                    &backend.ElementAsContainer(next_sibling.as_ref().unwrap()),
+                next_sibling = document.NextSibling(
+                    &next_sibling.unwrap(),
                 );
                 next_sibling_index = next_sibling_index.wrapping_add(1);
             }
             if child_compound.simple_traversal_from_here {
                 if let Some(first) = first_child.take() {
-                    if self.ExecuteSearchSingleCompound::<B, FIRST>(
-                        backend,
+                    if self.ExecuteSearchSingleCompound::<FIRST>(
+                        document,
                         &node,
                         first,
                         scope,
@@ -1009,9 +943,9 @@ impl SelectorQuery {
             }
             if let Some(next) = next_sibling {
                 if let Some(first) = first_child {
-                    if self.ExecuteSearch::<B, FIRST, false>(
-                        backend,
-                        backend.ElementAsContainer(&first),
+                    if self.ExecuteSearch::<FIRST, false>(
+                        document,
+                        first,
                         scope,
                         child_index,
                         child_sibling_index,
@@ -1023,11 +957,11 @@ impl SelectorQuery {
                         return true;
                     }
                 }
-                node = backend.ElementAsContainer(&next);
+                node = next;
                 index = next_index;
                 sibling_index = next_sibling_index;
             } else if let Some(first) = first_child {
-                node = backend.ElementAsContainer(&first);
+                node = first;
                 index = child_index;
                 sibling_index = child_sibling_index;
             } else {
@@ -1049,11 +983,10 @@ impl SelectorQueryCache {
     pub fn new() -> Self {
         Self::default()
     }
-    pub fn Add<P: CSSParserBackend<CSSSelector = CSSSelector>, B: SelectorQueryFilterBackend>(
+    pub fn Add<P: CSSParserBackend<CSSSelector = CSSSelector>>(
         &mut self,
         selectors: &AtomicString,
         document: &DocumentSnapshot<P>,
-        backend: &B,
     ) -> Result<Rc<SelectorQuery>, SelectorQuerySyntaxError> {
         if selectors.empty() {
             return Err(SelectorQuerySyntaxError {
@@ -1090,7 +1023,7 @@ impl SelectorQueryCache {
             });
         }
         let list = CSSSelectorList::AdoptSelectorVector(vector.to_vec());
-        let query = Rc::new(SelectorQuery::new(list, backend));
+        let query = Rc::new(SelectorQuery::new(list));
         if self.entries_.len() == 256 {
             let key = self.entries_.keys().next().unwrap().clone();
             self.entries_.remove(&key);
@@ -1102,14 +1035,10 @@ impl SelectorQueryCache {
     /// parser does not require declaration/color/stylesheet backend methods.
     /// Admit backend capabilities against the parsed selectors only on a
     /// cache miss, before publishing the query. Cache hits must not parse again.
-    pub fn AddForSelectorParser<
-        B: SelectorQueryFilterBackend,
-        E: From<SelectorQuerySyntaxError>,
-    >(
+    pub fn AddForSelectorParser<E: From<SelectorQuerySyntaxError>>(
         &mut self,
         selectors: &AtomicString,
         context: &crate::parser::css_selector_parser::SelectorParserContext,
-        backend: &B,
         admit: impl FnOnce(&[CSSSelector]) -> Result<(), E>,
     ) -> Result<Rc<SelectorQuery>, E> {
         if selectors.empty() {
@@ -1132,10 +1061,9 @@ impl SelectorQueryCache {
             .into());
         }
         admit(&vector)?;
-        let query = Rc::new(SelectorQuery::new(
-            CSSSelectorList::AdoptSelectorVector(vector),
-            backend,
-        ));
+        let query = Rc::new(SelectorQuery::new(CSSSelectorList::AdoptSelectorVector(
+            vector,
+        )));
         if self.entries_.len() == 256 {
             let key = self.entries_.keys().next().unwrap().clone();
             self.entries_.remove(&key);

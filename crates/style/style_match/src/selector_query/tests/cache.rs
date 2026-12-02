@@ -402,7 +402,6 @@ impl TokenStreamTokenizer for Tokenizer {
 fn cache_parses_once_invalidates_and_reports_source_syntax_errors() {
     PARSE_CALLS.with(|c| c.set(0));
     REJECT.with(|c| c.set(false));
-    let b = Backend::new(&[None], &[""], &[""]);
     let document = DocumentSnapshot::<Parser> {
         document: Rc::new(Document),
         base_url: 7,
@@ -413,19 +412,19 @@ fn cache_parses_once_invalidates_and_reports_source_syntax_errors() {
     };
     let mut cache = SelectorQueryCache::new();
     let selectors = AtomicString::from_str(".a");
-    let first = cache.Add::<Parser, _>(&selectors, &document, &*b).unwrap();
+    let first = cache.Add::<Parser>(&selectors, &document).unwrap();
     assert!(Rc::ptr_eq(
         &first,
-        &cache.Add::<Parser, _>(&selectors, &document, &*b).unwrap()
+        &cache.Add::<Parser>(&selectors, &document).unwrap()
     ));
     assert_eq!(PARSE_CALLS.with(Cell::get), 1);
     cache.Invalidate();
-    let second = cache.Add::<Parser, _>(&selectors, &document, &*b).unwrap();
+    let second = cache.Add::<Parser>(&selectors, &document).unwrap();
     assert!(!Rc::ptr_eq(&first, &second));
     assert_eq!(PARSE_CALLS.with(Cell::get), 2);
     assert_eq!(
         cache
-            .Add::<Parser, _>(&AtomicString::from_str(""), &document, &*b)
+            .Add::<Parser>(&AtomicString::from_str(""), &document)
             .err()
             .unwrap()
             .message
@@ -436,7 +435,7 @@ fn cache_parses_once_invalidates_and_reports_source_syntax_errors() {
     REJECT.with(|c| c.set(true));
     assert_eq!(
         cache
-            .Add::<Parser, _>(&AtomicString::from_str("["), &document, &*b)
+            .Add::<Parser>(&AtomicString::from_str("["), &document)
             .err()
             .unwrap()
             .message
@@ -444,7 +443,7 @@ fn cache_parses_once_invalidates_and_reports_source_syntax_errors() {
         "'[' is not a valid selector."
     );
     let surrogate = cache
-        .Add::<Parser, _>(&AtomicString::from_utf16(&[0xd800]), &document, &*b)
+        .Add::<Parser>(&AtomicString::from_utf16(&[0xd800]), &document)
         .err()
         .unwrap();
     assert_eq!(surrogate.message.CodeUnitAt(1), 0xd800);
@@ -452,10 +451,9 @@ fn cache_parses_once_invalidates_and_reports_source_syntax_errors() {
     REJECT.with(|c| c.set(false));
     for i in 0..300 {
         cache
-            .Add::<Parser, _>(
+            .Add::<Parser>(
                 &AtomicString::from_str(&format!(".fixture{i}")),
                 &document,
-                &*b,
             )
             .unwrap();
     }

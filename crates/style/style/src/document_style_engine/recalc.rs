@@ -2144,8 +2144,7 @@ impl DocumentStyleEngine {
                         let selector_backend = self
                             .selectors
                             .borrow_mut()
-                            .StyleMatchSession(document)
-                            .Backend();
+                            .BindDocument(document);
                         collaborators.rule_collections = Some(rule_collections.clone());
                         collaborators.resolver_batch = Some(resolver_batch.clone());
                         collaborators.declarations = Some(self.declarations.clone());

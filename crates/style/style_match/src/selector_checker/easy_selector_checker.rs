@@ -6,10 +6,10 @@ use crate::css_selector::{
     AttributeMatchType, CSSSelector, CSSSelectorComplex, GetPseudoId, MatchType, PseudoType,
     QualifiedName, RelationType,
 };
-use crate::selector_checker::SelectorCheckerBackend;
+use crate::selector_checker::CSSAttributeValueCaseSensitiveNonHTMLEnabled;
+use crate::selector_document::{AttributeMatches, SelectorDocument};
 use foundation::AtomicString;
 use layout_style::style::computed_style_constants::PseudoId;
-use std::rc::Rc;
 
 pub struct EasySelectorChecker;
 impl EasySelectorChecker {
@@ -77,11 +77,11 @@ impl EasySelectorChecker {
         }
         true
     }
-    pub fn Match<B: SelectorCheckerBackend>(
-        backend: &B,
+    pub fn Match(
+        backend: &SelectorDocument<'_>,
         selector: CSSSelectorComplex<'_>,
-        mut element: Rc<B::Element>,
-        pseudo_element: Option<&B::Element>,
+        mut element: usize,
+        pseudo_element: Option<&usize>,
         pseudo_id: PseudoId,
         dynamic: &mut PseudoId,
     ) -> bool {
@@ -126,10 +126,10 @@ impl EasySelectorChecker {
         }
         true
     }
-    fn MatchesTagName<B: SelectorCheckerBackend>(
-        b: &B,
+    fn MatchesTagName(
+        b: &SelectorDocument<'_>,
         name: &QualifiedName,
-        element: &B::Element,
+        element: &usize,
     ) -> bool {
         let actual = b.ElementTagQName(element);
         if actual.NamespaceURI() != name.NamespaceURI()
@@ -142,11 +142,11 @@ impl EasySelectorChecker {
                 && b.IsInHTMLDocument(element)
                 && actual.LocalName().ToAsciiUpper() == name.LocalName().ToAsciiUpper())
     }
-    fn MatchOne<B: SelectorCheckerBackend>(
-        b: &B,
+    fn MatchOne(
+        b: &SelectorDocument<'_>,
         selector: &CSSSelector,
-        element: &B::Element,
-        pseudo: Option<&B::Element>,
+        element: &usize,
+        pseudo: Option<&usize>,
         pseudo_id: PseudoId,
         dynamic: &mut PseudoId,
     ) -> bool {
@@ -182,14 +182,14 @@ impl EasySelectorChecker {
                 }
                 let insensitive = selector.AttributeMatch() == AttributeMatchType::kCaseInsensitive
                     || (selector.LegacyCaseInsensitiveMatch()
-                        && (!b.CSSAttributeValueCaseSensitiveNonHTMLEnabled()
+                        && (!CSSAttributeValueCaseSensitiveNonHTMLEnabled()
                             || b.IsHTMLElement(element))
                         && b.IsInHTMLDocument(element));
                 for attribute in b.AttributesWithoutUpdate(element).iter() {
-                    if b.AttributeMatchesName(&attribute, &name)
+                    if AttributeMatches(attribute, &name, false)
                         || (!b.IsHTMLElement(element)
                             && b.IsInHTMLDocument(element)
-                            && b.AttributeMatchesNameCaseInsensitive(&attribute, &name))
+                            && AttributeMatches(attribute, &name, true))
                     {
                         if selector.Match() == kAttributeSet {
                             return true;

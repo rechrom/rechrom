@@ -2,7 +2,7 @@
 //! ParentNode.querySelector / querySelectorAll and Element.matches /
 //! closest, moved from those arms of `DOMJavaScriptBindings::call` and its
 //! `selector_error` helper in crates/webapi/webapi/src/dom_bindings.rs.
-//! The SelectorQuery cache is Style's `PersistentSelectorService`, owned by
+//! The SelectorQuery cache is Style's `SelectorDocumentState`, owned by
 //! the facade per Document (it shares it with native consumers); the facade
 //! also keeps the static NodeList wrapper the querySelectorAll result
 //! becomes.
@@ -13,17 +13,17 @@ use dom::Document;
 use javascript::javascript_runtime::{
     HostObjectRef, HostResult, HostValue, JavaScriptExceptionKind, JavaScriptNull,
 };
-use style::persistent_selector::{PersistentSelectorError, PersistentSelectorService};
+use style::selector_document::{SelectorDocumentState, SelectorQueryError};
 use webapi_bindings::host_result::{type_error, value};
 
 /// SelectorQuery's parse failures as script exceptions: a SyntaxError
 /// DOMException for an invalid selector, NotSupportedError otherwise.
-pub fn SelectorError(error: PersistentSelectorError) -> HostResult {
+pub fn SelectorError(error: SelectorQueryError) -> HostResult {
     match error {
-        PersistentSelectorError::Syntax(error) => {
+        SelectorQueryError::Syntax(error) => {
             HostResult::Failure(JavaScriptExceptionKind::kSyntaxError, error.message.Utf8())
         }
-        PersistentSelectorError::Unsupported(message) => HostResult::Failure(
+        SelectorQueryError::Unsupported(message) => HostResult::Failure(
             JavaScriptExceptionKind::kRuntimeError,
             format!("NotSupportedError: {}", message),
         ),
@@ -34,7 +34,7 @@ pub fn SelectorError(error: PersistentSelectorError) -> HostResult {
 /// nodes' wrapper ids in tree order, for the facade's static NodeList.
 // cpp: webapi/dom_bindings.cc:922-949
 pub fn QueryAll(
-    service: &RefCell<PersistentSelectorService>,
+    service: &RefCell<SelectorDocumentState>,
     focused_element: Option<dom::Element>,
     document: &Document,
     index: usize,
@@ -54,7 +54,7 @@ pub fn QueryAll(
 /// querySelector (SelectorQuery::QueryFirst), Element.matches
 /// (SelectorQuery::Matches) or Element.closest (SelectorQuery::Closest).
 pub fn QueryOne(
-    service: &RefCell<PersistentSelectorService>,
+    service: &RefCell<SelectorDocumentState>,
     focused_element: Option<dom::Element>,
     document: &Document,
     index: usize,

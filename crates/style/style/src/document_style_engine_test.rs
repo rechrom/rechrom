@@ -886,7 +886,6 @@ fn checked_option_uses_live_selectedness_dirty_state_and_select_lifecycle() {
 
 #[test]
 fn internal_multi_select_focus_uses_canonical_option_owner() {
-    use crate::selector_checker::SelectorCheckerBackend;
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html::html_parser::ParseHTML(
         "<!doctype html><select id=list multiple size=4>\
@@ -909,13 +908,10 @@ fn internal_multi_select_focus_uses_canonical_option_owner() {
     owner
         .GetDocumentMut()
         .SetOptionMultiSelectFocused(second, true);
-    let mut selectors = crate::persistent_selector::PersistentSelectorService::default();
-    selectors.interaction = second_active;
-    let session = selectors.StyleMatchSession(owner.GetDocument());
-    let backend = session.Backend();
-    assert!(backend.IsFocused(&list));
-    assert!(backend.IsMultiSelectFocused(&second));
-    assert!(!backend.IsMultiSelectFocused(&first));
+    let document = owner.GetDocument();
+    assert!(document.IsElementFocused(list));
+    assert!(document.OptionMultiSelectFocused(second));
+    assert!(!document.OptionMultiSelectFocused(first));
     engine
         .SetUserInteractionState(&mut owner, second_active)
         .unwrap();
@@ -987,14 +983,14 @@ fn internal_spatial_navigation_focus_is_disabled_for_ordinary_selects() {
 
 #[test]
 fn spatial_navigation_policy_rejects_unimplemented_enabled_mode() {
-    use crate::persistent_selector::{PersistentSelectorError, SpatialNavigationPolicy};
+    use crate::selector_document::{SelectorQueryError, SpatialNavigationPolicy};
     assert_eq!(
         SpatialNavigationPolicy::try_from(false).unwrap(),
         SpatialNavigationPolicy::Disabled
     );
     assert!(matches!(
         SpatialNavigationPolicy::try_from(true),
-        Err(PersistentSelectorError::Unsupported(_))
+        Err(SelectorQueryError::Unsupported(_))
     ));
 }
 
@@ -2662,7 +2658,7 @@ fn css_module_visually_hidden_rule_retains_all_supported_declarations() {
     owner.GetDocumentMut().AppendStyleSheet(sheet);
     let target = node(&owner, "target");
     assert!(
-        crate::persistent_selector::PersistentSelectorService::default()
+        crate::selector_document::SelectorDocumentState::default()
             .Matches(
                 owner.GetDocument(),
                 target,
@@ -2693,7 +2689,7 @@ fn css_module_visually_hidden_rule_retains_all_supported_declarations() {
         "MarketingHeader-module__visuallyHidden__sqKsl"
     );
     assert!(
-        crate::persistent_selector::PersistentSelectorService::default()
+        crate::selector_document::SelectorDocumentState::default()
             .MatchingCompiledSpecificity(owner.GetDocument(), target, &compiled)
             .is_some()
     );
@@ -2706,7 +2702,7 @@ fn css_module_visually_hidden_rule_retains_all_supported_declarations() {
         simple.last_mut().unwrap().SetLastInComplexSelector(true);
         let retained = crate::css_selector_list::CSSSelectorList::AdoptSelectorVector(simple);
         assert!(
-            crate::persistent_selector::PersistentSelectorService::default()
+            crate::selector_document::SelectorDocumentState::default()
                 .MatchingCompiledSpecificity(owner.GetDocument(), target, &retained)
                 .is_some()
         );
