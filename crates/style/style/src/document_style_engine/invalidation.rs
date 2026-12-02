@@ -1392,9 +1392,7 @@ impl DocumentStyleEngine {
                 media,
                 &rule.container_conditions,
                 &self.container_states,
-                Some(
-                    &self.property_registry,
-                ),
+                Some(&self.property_registry),
                 &self.custom_properties,
                 computed_style,
                 custom,

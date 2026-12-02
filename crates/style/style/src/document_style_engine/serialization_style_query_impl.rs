@@ -150,9 +150,7 @@ impl DocumentStyleEngine {
                 current_styles: None,
                 current_custom: None,
                 environment: environment_variables,
-                registered: Some(
-                    &self.property_registry,
-                ),
+                registered: Some(&self.property_registry),
             };
         let function_rules = self
             .active_sheets

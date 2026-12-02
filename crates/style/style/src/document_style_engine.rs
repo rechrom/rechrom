@@ -71,6 +71,7 @@ use std::{
 };
 
 use crate::element_rule_collector::SearchTextRequest;
+use style_recalc::dirty_path_visit_set::DirtyPathVisitSet;
 
 #[cfg(test)]
 mod selector_service_tests;
@@ -374,16 +375,20 @@ mod serialization_style_query_impl;
 mod commit;
 mod cssom_source;
 mod doors;
+mod invalidate_style;
 mod invalidation;
 mod queries;
 mod recalc;
 mod resolve;
 mod sheets;
+mod update_active_style;
 
 use commit::*;
+use invalidate_style::*;
 use invalidation::*;
 use queries::*;
 pub use queries::StyleQuery;
 use recalc::*;
 use resolve::*;
 use sheets::*;
+use update_active_style::*;
