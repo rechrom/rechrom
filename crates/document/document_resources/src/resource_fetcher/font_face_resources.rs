@@ -17,7 +17,6 @@ use style_parser::{
     css_value::CSSValuePayload as V,
     font_face_descriptors::{CompiledFontFaceDescriptors, ParseFontFaceDescriptor},
     production_css_value::{self as values, FontFaceResource},
-    production_property_parser::ProductionParserPlatform,
 };
 pub(super) struct FontFaceTransportMetadata {
     pub family: String,
@@ -44,13 +43,13 @@ pub enum FontFaceSourceInput {
     CSS(BlinkString),
     Binary(Vec<u8>),
 }
-fn ParserContext(base: &str, secure: bool) -> CSSParserContext<ProductionParserPlatform> {
+fn ParserContext(base: &str, secure: bool) -> CSSParserContext {
     CSSParserContext::new(
         values::ProductionURL::FromString(base),
         true,
         None,
         CSSParserMode::kCSSFontFaceRuleMode,
-        BlinkString::from(""),
+        style_parser::production_css_execution_context::ProductionCSSReferrer::Empty(),
         false,
         if secure {
             SecureContextMode::kSecureContext

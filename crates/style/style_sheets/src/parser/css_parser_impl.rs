@@ -109,7 +109,7 @@ fn CSSURLRequestModifiersEnabled() -> bool {
 }
 fn ConsumeUrlRequestModifiers<T: TokenStreamTokenizer>(
     _: &mut CSSParserTokenStream<'_, T>,
-    _: &CSSParserContext<Backend>,
+    _: &CSSParserContext,
     _: &mut CSSUrlRequestModifiers,
 ) -> bool {
     false
@@ -119,7 +119,7 @@ fn ConsumeUrlRequestModifiers<T: TokenStreamTokenizer>(
 // This may consume tokens when it fails, matching the source contract.
 pub fn ConsumeStringOrURI<T: TokenStreamTokenizer>(
     stream: &mut CSSParserTokenStream<'_, T>,
-    context: &CSSParserContext<Backend>,
+    context: &CSSParserContext,
     mut modifiers: Option<&mut CSSUrlRequestModifiers>,
 ) -> AtomicString {
     let token = stream.Peek();
@@ -300,7 +300,7 @@ pub fn FilterProperties<D: CSSPropertyValueBackend>(
 pub fn CreateCSSPropertyValueSet(
     properties: &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
     mode: CSSParserMode,
-    document: Option<&DocumentHandle<Backend>>,
+    document: Option<&DocumentHandle>,
 ) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>> {
     if mode != CSSParserMode::kHTMLQuirksMode
         && (properties.len() < 2
@@ -376,7 +376,7 @@ pub fn ParseCustomPropertyName(name_text: StringView) -> String {
 // edge for the query cache; shared rule results retain stable object identity.
 pub struct CSSParserImpl<'a> {
     pub parsed_properties_: Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
-    pub context_: Option<&'a CSSParserContext<Backend>>,
+    pub context_: Option<&'a CSSParserContext>,
     pub style_sheet_: Option<&'a mut Rc<StyleSheetContents<Backend>>>,
     pub observer_: Option<&'a mut SourceObserver>,
     pub lazy_state_: Option<&'a mut Unavailable>,
@@ -396,7 +396,7 @@ impl<'a> CSSParserImpl<'a> {
 
     // cpp: css_parser_impl.h:67-70; css_parser_impl.cc:200-205
     pub fn new(
-        context: Option<&'a CSSParserContext<Backend>>,
+        context: Option<&'a CSSParserContext>,
         style_sheet: Option<&'a mut Rc<StyleSheetContents<Backend>>>,
     ) -> Self {
         Self {
@@ -413,7 +413,7 @@ impl<'a> CSSParserImpl<'a> {
     }
 
     // cpp: css_parser_impl.h:252-253
-    pub fn GetContext(&self) -> Option<&CSSParserContext<Backend>> {
+    pub fn GetContext(&self) -> Option<&CSSParserContext> {
         self.context_
     }
     // An exclusive borrow preserves the source mutable pointer's capabilities.
@@ -615,7 +615,7 @@ impl CSSParserImpl<'_> {
     // cpp: css_parser_impl.cc:635-653
     pub fn ParseDeclarationListForInspector(
         text: &String,
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
         observer: &mut SourceObserver,
     )
     {
@@ -653,7 +653,7 @@ impl CSSParserImpl<'_> {
     pub fn ParseDeclarationListForLazyStyle(
         text: &String,
         offset: u32,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>
     {
         let mut stream: CSSParserTokenStream<CSSTokenizer> =
@@ -886,7 +886,7 @@ impl CSSParserImpl<'_> {
         unresolved: CSSPropertyID,
         text: StringView,
         important: bool,
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
     ) -> SetResult {
         let mut parser = CSSParserImpl::new(context, None);
         let mut stream: CSSParserTokenStream<CSSTokenizer> = CSSParserTokenStream::new(text, 0);
@@ -911,7 +911,7 @@ impl CSSParserImpl<'_> {
         result: &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
         unresolved: CSSPropertyID,
         text: StringView,
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
     ) -> usize {
         let mut parser = CSSParserImpl::new(context, None);
         let mut stream: CSSParserTokenStream<CSSTokenizer> = CSSParserTokenStream::new(text, 0);
@@ -926,7 +926,7 @@ impl CSSParserImpl<'_> {
         name: &AtomicString,
         text: StringView,
         important: bool,
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
         animation_tainted: bool,
     ) -> SetResult {
         let mut parser = CSSParserImpl::new(context, None);
@@ -948,7 +948,7 @@ impl CSSParserImpl<'_> {
         text: &String,
         mode: CSSParserMode,
         secure: SecureContextMode,
-        document: Option<&DocumentHandle<Backend>>,
+        document: Option<&DocumentHandle>,
     ) -> Rc<CSSPropertyValueSet<ProductionCSSValueDispatch>>
     {
         let context = CSSParserContext::FromMode(mode, secure, None);
@@ -970,7 +970,7 @@ impl CSSParserImpl<'_> {
     pub fn ParseDeclarationList(
         declaration: &mut MutableCSSPropertyValueSet<ProductionCSSValueDispatch>,
         text: &String,
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
     ) -> bool
     {
         let mut parser = CSSParserImpl::new(context, None);
@@ -1000,7 +1000,7 @@ impl CSSParserImpl<'_> {
     }
     // cpp: css_parser_impl.h:220-224; css_parser_impl.cc:432-454
     pub fn ParseNestedDeclarationsRule(
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
         nesting: CSSNestingType,
         parent: Option<Rc<StyleRule<Backend>>>,
         text: StringView,
@@ -1062,7 +1062,7 @@ impl CSSParserImpl<'_> {
     // cpp: css_parser_impl.h:225-230; css_parser_impl.cc:456-484
     pub fn ParseRule(
         text: &String,
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
         nesting: CSSNestingType,
         parent: Option<Rc<StyleRule<Backend>>>,
         sheet: Option<&mut Rc<StyleSheetContents<Backend>>>,
@@ -1095,7 +1095,7 @@ impl CSSParserImpl<'_> {
     // cpp: css_parser_impl.cc:655-672
     pub fn ParseStyleSheetForInspector(
         text: &String,
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
         sheet: &mut Rc<StyleSheetContents<Backend>>,
         observer: &mut SourceObserver,
     ) {
@@ -1120,7 +1120,7 @@ impl CSSParserImpl<'_> {
     // cpp: css_parser_impl.h:231-236; css_parser_impl.cc:486-544
     pub fn ParseStyleSheet(
         text: &String,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
         sheet: &mut Rc<StyleSheetContents<Backend>>,
         defer: CSSDeferPropertyParsing,
         allow_import_rules: bool,
@@ -1131,7 +1131,7 @@ impl CSSParserImpl<'_> {
     /// records ranges while grammar runs; no second traversal or token parse.
     pub fn ParseStyleSheetWithObserver(
         text: &String,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
         sheet: &mut Rc<StyleSheetContents<Backend>>,
         defer: CSSDeferPropertyParsing,
         allow_import_rules: bool,
@@ -1198,7 +1198,7 @@ impl CSSParserImpl<'_> {
     pub fn ParsePageSelector<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
         _sheet: Option<&mut Rc<StyleSheetContents<Backend>>>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Option<Rc<CSSSelectorList>> {
         stream.ConsumeWhitespace();
         let mut type_selector = AtomicString::default();
@@ -1251,7 +1251,7 @@ impl CSSParserImpl<'_> {
 impl CSSParserImpl<'_> {
     // cpp: css_parser_impl.cc:3599-3645
     pub fn ConsumeKeyframeKeyList<T: TokenStreamTokenizer>(
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Vec<KeyframeOffset>> {
         use crate::style_rule_keyframe::TimelineNamedRange;
@@ -1293,7 +1293,7 @@ impl CSSParserImpl<'_> {
     }
     // cpp: css_parser_impl.h:241-243; css_parser_impl.cc:595-606
     pub fn ParseKeyframeKeyList(
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
         text: &String,
     ) -> Option<Vec<KeyframeOffset>> {
         let mut stream: CSSParserTokenStream<CSSTokenizer> =

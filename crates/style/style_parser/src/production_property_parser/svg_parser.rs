@@ -66,12 +66,11 @@ pub(super) fn ConsumeLength<T: TokenStreamTokenizer>(
 
 pub(super) fn Consume<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     use CSSPropertyID::*;
     if matches!(id, kFillRule | kClipRule) {

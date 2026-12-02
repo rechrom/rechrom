@@ -5,7 +5,7 @@
 #![allow(non_snake_case)]
 use crate::{
     parser::{css_parser_context::*, css_parser_impl::*, css_parser_mode::CSSParserMode},
-    production_style_sheet::{Backend, Feature, SourceURL},
+    production_style_sheet::{Backend, SourceURL},
     style_sheet_contents::StyleSheetContents,
 };
 use foundation::{CSSPropertyID, String};
@@ -14,35 +14,6 @@ use style_parser::production_css_execution_context::{
     CSSReferrerPolicy, ProductionCSSDOMWrapperWorld, ProductionCSSExecutionContext,
 };
 
-struct ParserDocument {
-    execution: Rc<std::cell::RefCell<Weak<ProductionCSSExecutionContext>>>,
-    execution_attached: Rc<std::cell::Cell<bool>>,
-    counters: Rc<foundation::css_use_counter::CSSUseCounter>,
-    is_for_markup_sanitization: bool,
-}
-impl CSSParserContextDocument<Backend> for ParserDocument {
-    fn CountUse(&self, feature: Feature) {
-        self.counters.Count(feature.CounterFeature());
-    }
-    fn CountWebDXFeature(&self, feature: Feature) {
-        self.counters.CountWebDX(feature.CounterFeature());
-    }
-    fn CountProperty(&self, property: CSSPropertyID) {
-        self.counters.CountProperty(property);
-    }
-    fn GetExecutionContext(&self) -> Option<Rc<ProductionCSSExecutionContext>> {
-        if !self.execution_attached.get() {
-            return None;
-        }
-        self.execution
-            .borrow()
-            .upgrade()
-            .filter(|context| !context.IsContextDestroyed())
-    }
-    fn IsForMarkupSanitization(&self) -> bool {
-        self.is_for_markup_sanitization
-    }
-}
 /// The Style-owned, single-Document CSSOM source shared with native bindings.
 /// Its narrow operation borrows current DOM values; no Page callback is stored.
 #[derive(Default)]
@@ -57,7 +28,7 @@ pub struct DocumentCSSOMOwner {
     execution: Rc<std::cell::RefCell<Weak<ProductionCSSExecutionContext>>>,
     active_execution: Option<Rc<ProductionCSSExecutionContext>>,
     execution_attached: Rc<std::cell::Cell<bool>>,
-    document: DocumentHandle<Backend>,
+    document: DocumentHandle,
     element_sheet: Option<(u64, Rc<StyleSheetContents<Backend>>)>,
 }
 /// A synchronous lease of the source ElementSheet and current Window context.
@@ -66,7 +37,7 @@ pub struct DocumentCSSOMOwner {
 pub struct DocumentCSSOMContext {
     document_identity: u128,
     execution: Option<Rc<ProductionCSSExecutionContext>>,
-    document: DocumentHandle<Backend>,
+    document: DocumentHandle,
     element_sheet: Rc<StyleSheetContents<Backend>>,
     is_html_element: bool,
     in_quirks_mode: bool,
@@ -78,7 +49,7 @@ impl DocumentCSSOMContext {
     pub fn DocumentIdentity(&self) -> u128 {
         self.document_identity
     }
-    pub fn ParserContext(&self) -> &Rc<CSSParserContext<Backend>> {
+    pub fn ParserContext(&self) -> &Rc<CSSParserContext> {
         self.element_sheet.ParserContext()
     }
     pub fn InlineMode(&self) -> CSSParserMode {
@@ -153,7 +124,7 @@ impl DocumentCSSOMContext {
                 "property declaration retains its original ExecutionContext"
             );
         }
-        let context = CSSParserContext::<Backend>::FromMode(
+        let context = CSSParserContext::FromMode(
             set.CssParserMode(),
             self.execution
                 .as_ref()
@@ -179,10 +150,10 @@ pub struct InlineElement {
 // (css_parser_impl.cc:370-387): its Document, the Document's ElementSheet,
 // IsA<HTMLElement> and Document::InQuirksMode.
 impl InlineElement {
-    pub fn GetDocument(&self) -> DocumentHandle<Backend> {
+    pub fn GetDocument(&self) -> DocumentHandle {
         self.source.document.clone()
     }
-    pub fn ElementSheetParserContext(&self) -> Rc<CSSParserContext<Backend>> {
+    pub fn ElementSheetParserContext(&self) -> Rc<CSSParserContext> {
         self.sheet.ParserContext().clone()
     }
     pub fn IsHTMLElement(&self) -> bool {
@@ -267,12 +238,12 @@ impl DocumentCSSOMSource {
                     .map_or_else(Weak::new, Rc::downgrade),
             ));
             let execution_attached = Rc::new(std::cell::Cell::new(has_execution));
-            let parser_document: DocumentHandle<Backend> = Rc::new(ParserDocument {
-                execution: execution.clone(),
-                execution_attached: execution_attached.clone(),
-                counters: document.CSSUseCounter(),
-                is_for_markup_sanitization: document.IsForMarkupSanitization(),
-            });
+            let parser_document: DocumentHandle = Rc::new(ParserDocument::new(
+                execution.clone(),
+                execution_attached.clone(),
+                document.CSSUseCounter(),
+                document.IsForMarkupSanitization(),
+            ));
             *retained = Some(DocumentCSSOMOwner {
                 identity,
                 execution,
@@ -315,7 +286,7 @@ impl DocumentCSSOMSource {
             } else {
                 StrippedReferrer(document.DocumentURL())
             };
-            let snapshot = DocumentSnapshot::<Backend> {
+            let snapshot = DocumentSnapshot {
                 document: owner.document.clone(),
                 base_url: SourceURL::Value(String::from(document.BaseURL().AsStr())),
                 in_quirks_mode,
@@ -348,18 +319,4 @@ impl DocumentCSSOMSource {
             in_quirks_mode,
         }
     }
-}
-/// LocalDOMWindow.cc:583-608, KURL::StrippedForUseAsReferrer. The SecurityOrigin
-/// gate above is the original Window gate, independent of the mutable URL.
-pub fn StrippedReferrer(value: &str) -> String {
-    let Ok(mut url) = url::Url::parse(value) else {
-        return String::from("");
-    };
-    if !matches!(url.scheme(), "http" | "https") {
-        return String::from("");
-    }
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
-    url.set_fragment(None);
-    String::from(url.as_str())
 }

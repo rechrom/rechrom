@@ -50,7 +50,7 @@ use crate::kleene_value::{KleeneAnd, KleeneValue};
 use crate::media_queries::media_query_exp::{
     MediaQueryExpBounds, MediaQueryExpValue, MediaQueryOperator,
 };
-use crate::parser::css_parser_context::{CSSParserContext, CSSParserContextPlatform};
+use crate::parser::css_parser_context::CSSParserContext;
 use crate::parser::css_parser_local_context::CSSParserLocalContext;
 use crate::parser::css_parser_token::{
     BlockType, CSSParserToken, CSSParserTokenType, NeedsInsertedComment,
@@ -69,7 +69,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use CSSParserTokenType::*;
-type ParserContext<B> = CSSParserContext<<B as StyleCascadeBackend>::ParserPlatform>;
+type ParserContext = CSSParserContext;
 type TokenStream<'a> = CSSParserTokenStream<'a, CSSTokenizer>;
 type Variable<B> = Rc<<B as StyleCascadeBackend>::VariableData>;
 type VariableMap<B> = HashMap<AtomicString, Option<Variable<B>>>;
@@ -83,7 +83,6 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
     // Actual external CSSVariableData, CSSSyntaxDefinition and parser context.
     type VariableData;
     type Syntax;
-    type ParserPlatform: CSSParserContextPlatform;
     type StyleRuleFunction;
     type Rule;
     type RuleGroup;
@@ -107,8 +106,8 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
     fn StripTrailingWhitespaceAndComments(&self, text: StringView) -> StringView;
     fn UnparsedData(&self, value: &ResolverValue<Self>) -> Variable<Self>;
     fn UnparsedParserContext(&self, value: &ResolverValue<Self>)
-        -> Option<Rc<ParserContext<Self>>>;
-    fn StrictParserContext(&self, document: &Self::Document) -> Rc<ParserContext<Self>>;
+        -> Option<Rc<ParserContext>>;
+    fn StrictParserContext(&self, document: &Self::Document) -> Rc<ParserContext>;
     fn PendingShorthand(
         &self,
         value: &ResolverValue<Self>,
@@ -116,26 +115,26 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
     fn NewUnparsedValue(
         &self,
         data: Variable<Self>,
-        context: Option<Rc<ParserContext<Self>>>,
+        context: Option<Rc<ParserContext>>,
     ) -> Rc<ResolverValue<Self>>;
     fn NewCyclicVariableValue(&self) -> Rc<ResolverValue<Self>>;
     fn NewInvalidVariableValue(&self) -> Rc<ResolverValue<Self>>;
     fn ConsumeCSSWideKeyword(
         &self,
         stream: &mut TokenStream<'_>,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
     ) -> Option<Rc<ResolverValue<Self>>>;
     fn ParseSingleValue(
         &self,
         id: CSSPropertyID,
         stream: &mut TokenStream<'_>,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
     ) -> Option<Rc<ResolverValue<Self>>>;
     fn ParseShorthand(
         &self,
         id: CSSPropertyID,
         stream: &mut TokenStream<'_>,
-        context: Option<&ParserContext<Self>>,
+        context: Option<&ParserContext>,
     ) -> Option<Vec<(CSSPropertyID, Rc<ResolverValue<Self>>)>>;
     fn ShorthandCacheValue(
         &self,
@@ -189,7 +188,7 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
         &self,
         syntax: &Self::Syntax,
         text: String,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
         local: &mut CSSParserLocalContext,
         animation_tainted: bool,
     ) -> Option<Rc<ResolverValue<Self>>>;
@@ -197,7 +196,7 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
         &self,
         state: &StyleResolverState<'_, Self>,
         value: Rc<ResolverValue<Self>>,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
     ) -> Rc<ResolverValue<Self>>;
     fn ConvertRegisteredPropertyVariableData(
         &self,
@@ -236,7 +235,7 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
     fn ConsumeIdentFunction(
         &self,
         stream: &mut TokenStream<'_>,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
     ) -> Rc<ResolverValue<Self>>;
     fn ComputeIdent(
         &self,
@@ -330,7 +329,7 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
         &self,
         attr_type: &Self::AttrType,
         value: String,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
         local: &mut CSSParserLocalContext,
     ) -> Option<Rc<ResolverValue<Self>>>;
     fn ElementLowercaseIfNecessary(
@@ -348,7 +347,7 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
         &self,
         value: String,
         animation_tainted: bool,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
     ) -> Option<Variable<Self>>;
     fn ElementSupportsBaseAppearance(
         &self,
@@ -397,7 +396,7 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
     fn NumericSyntaxParse(
         &self,
         text: String,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
         local: &mut CSSParserLocalContext,
         animation_tainted: bool,
         attr_tainted: bool,
@@ -465,7 +464,7 @@ pub trait StyleCascadeBackend: StyleResolverStateBackend {
     ) -> bool;
     fn ConsumeIfCondition(
         &self,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
         stream: &mut TokenStream<'_>,
     ) -> Rc<Self::ConditionalExpNode>;
     fn EvaluateIfExpression(
@@ -2116,7 +2115,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         data: Variable<B>,
         scope: Option<Rc<dyn TreeScope>>,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         resolver: &mut B::CascadeResolver,
     ) -> Option<Variable<B>> {
@@ -2142,7 +2141,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         stop: CSSParserTokenType,
         out: &mut TokenSequence,
@@ -2254,7 +2253,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         out: &mut TokenSequence,
     ) -> bool {
@@ -2301,7 +2300,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         out: &mut TokenSequence,
     ) -> bool {
@@ -2328,7 +2327,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         scope: Option<Rc<dyn TreeScope>>,
         stream: &mut TokenStream<'_>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         parent: Option<Frame<B>>,
         out: &mut TokenSequence,
     ) -> bool {
@@ -2443,7 +2442,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         syntax: &Rc<B::Syntax>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         arguments: &mut VariableMap<B>,
         defaults: &mut VariableMap<B>,
@@ -2480,7 +2479,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         scope: Option<Rc<dyn TreeScope>>,
         parent: Option<Frame<B>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         arguments: &mut VariableMap<B>,
     ) -> bool {
         if !defaults.is_empty() {
@@ -2513,7 +2512,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         out: &mut TokenSequence,
     ) -> bool {
@@ -2577,7 +2576,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         scope: Option<Rc<dyn TreeScope>>,
         syntax: Option<Rc<B::Syntax>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         local: &mut CSSParserLocalContext,
     ) -> Option<Variable<B>> {
@@ -2624,7 +2623,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     fn ApplyLocalVariables(
         &mut self,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Frame<B>,
     ) {
         let names: Vec<_> = frame.borrow().unresolved_locals.keys().cloned().collect();
@@ -2636,7 +2635,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         name: &AtomicString,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Frame<B>,
     ) {
         if frame.borrow().locals.contains_key(name) {
@@ -2739,7 +2738,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     fn ConsumeAndComputeVariableName(
         &self,
         stream: &mut TokenStream<'_>,
-        context: &ParserContext<B>,
+        context: &ParserContext,
     ) -> AtomicString {
         stream.ConsumeWhitespace();
         if stream.Peek().GetType() == kIdentToken {
@@ -2764,7 +2763,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
     fn ParseAsCSSWideKeyword(
         &self,
         data: &B::VariableData,
-        context: &ParserContext<B>,
+        context: &ParserContext,
     ) -> Option<Rc<ResolverValue<B>>> {
         let text = self.backend_.VariableText(data);
         let mut stream = TokenStream::new(StringView::from(&text), 0);
@@ -2776,7 +2775,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
             None
         }
     }
-    fn GetParserContext(&self, value: &ResolverValue<B>) -> Rc<ParserContext<B>> {
+    fn GetParserContext(&self, value: &ResolverValue<B>) -> Rc<ParserContext> {
         self.backend_
             .UnparsedParserContext(value)
             .unwrap_or_else(|| self.backend_.StrictParserContext(self.GetDocument()))
@@ -2795,7 +2794,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         name: &AtomicString,
         keyword: &ResolverValue<B>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
     ) -> Option<Variable<B>> {
         if let Some(frame) = frame {
@@ -2880,7 +2879,7 @@ pub trait IfConditionVisitor<B: StyleCascadeBackend> {
 struct IfHandler<'c, 'r, 'a, 's, B: StyleCascadeBackend> {
     cascade: &'c mut StyleCascade<'a, 's, B>,
     resolver: &'r mut B::CascadeResolver,
-    context: &'r ParserContext<B>,
+    context: &'r ParserContext,
     frame: Option<Frame<B>>,
     scope: Option<Rc<dyn TreeScope>>,
     attr_tainted: &'r mut bool,
@@ -3000,7 +2999,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         out: &mut TokenSequence,
     ) -> bool {
         self.state_.StyleBuilderMut().SetHasEnv();
@@ -3029,7 +3028,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         out: &mut TokenSequence,
     ) -> bool {
@@ -3141,7 +3140,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         out: &mut TokenSequence,
     ) -> bool {
         let name = CSSPropertyName::new(CSSPropertyID::kAppearance);
@@ -3184,7 +3183,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         &mut self,
         name: &AtomicString,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
     ) -> Option<Variable<B>> {
         let text = String::from_utf16(name.utf16_units().expect("variable name text"));
@@ -3202,7 +3201,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         backend: &'a B,
         value: Rc<ResolverValue<B>>,
         scope: Option<Rc<dyn TreeScope>>,
-        context: &ParserContext<B>,
+        context: &ParserContext,
     ) -> Option<Rc<ResolverValue<B>>> {
         let mut cascade = Self::new(state, backend);
         let mut resolver = backend.NewCascadeResolver(CascadeFilter::new());
@@ -3223,7 +3222,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         value: Rc<ResolverValue<B>>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         local: &mut CSSParserLocalContext,
         tainted: &mut bool,
@@ -3322,7 +3321,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         feature: &B::MediaQueryFeatureExpNode,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         tainted: &mut bool,
     ) -> KleeneValue {
@@ -3432,7 +3431,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         tainted: &mut bool,
     ) -> bool {
@@ -3456,7 +3455,7 @@ impl<'a, 's, B: StyleCascadeBackend> StyleCascade<'a, 's, B> {
         stream: &mut TokenStream<'_>,
         scope: Option<Rc<dyn TreeScope>>,
         resolver: &mut B::CascadeResolver,
-        context: &ParserContext<B>,
+        context: &ParserContext,
         frame: Option<Frame<B>>,
         out: &mut TokenSequence,
     ) -> bool {

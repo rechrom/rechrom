@@ -553,7 +553,7 @@ mod tests {
     }
 
     fn width_query() -> Rc<ProductionContainerQuery> {
-        let context = StrictCSSParserContext::<Backend>(SecureContextMode::kInsecureContext);
+        let context = StrictCSSParserContext(SecureContextMode::kInsecureContext);
         let set = ContainerQueryParser::new(&context)
             .ParseContainerQuerySetString(&String::from("(width > 400px)"))
             .expect("typed container query");

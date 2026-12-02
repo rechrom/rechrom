@@ -9,7 +9,7 @@ use style_parser::{
     css_parser_context::{CSSParserContext, SecureContextMode},
     production_css_value::{self, ProductionCSSValueDispatch, Value},
     production_property_parser::{
-        ParsePropertyWithContext, ProductionParserPlatform, PropertyParseError,
+        ParsePropertyWithContext, PropertyParseError,
         PropertyParseErrorKind,
     },
 };
@@ -91,7 +91,7 @@ impl PersistentDocument {
         {
             return Ok(());
         }
-        let context = CSSParserContext::<ProductionParserPlatform>::FromMode(
+        let context = CSSParserContext::FromMode(
             CSSParserMode::kHTMLQuirksMode,
             if secure {
                 SecureContextMode::kSecureContext

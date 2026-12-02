@@ -154,12 +154,11 @@ fn ListType<T: TokenStreamTokenizer>(
 }
 pub(super) fn ListImage<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
@@ -194,12 +193,11 @@ pub(super) fn ListImage<
 }
 pub(super) fn Consume<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     use CSSPropertyID::*;
     match id {
@@ -217,12 +215,11 @@ pub(super) fn Consume<
 // a second none can be the image; omitted fields reset to CSSInitialValue.
 pub(super) fn ParseShorthand<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
     let mut none = None;

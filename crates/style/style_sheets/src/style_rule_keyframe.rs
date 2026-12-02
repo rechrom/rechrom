@@ -89,7 +89,7 @@ impl StyleRuleKeyframe {
     }
 
     // cpp: style_rule_keyframe.cc:41-56
-    pub fn SetKeyText(&mut self, context: &CSSParserContext<Backend>, key_text: &String) -> bool {
+    pub fn SetKeyText(&mut self, context: &CSSParserContext, key_text: &String) -> bool {
         let Some(keys) = CSSParserImpl::ParseKeyframeKeyList(Some(context), key_text) else {
             return false;
         };

@@ -33,9 +33,7 @@ use crate::style_rule::{
     ReplaceStyleRuleInVector, StyleRule, StyleRuleBase, StyleRuleFontFace, StyleRuleMedia,
     StyleRulePropertySet,
 };
-use style_parser::css_parser_context::{
-    CSSParserContext, CSSParserContextPlatform, DocumentHandle, SingleOwnerDocument,
-};
+use style_parser::css_parser_context::{CSSParserContext, DocumentHandle};
 use style_parser::css_selector_parser::StyleSheetNamespaces;
 
 // platform/loader/fetch/render_blocking_behavior.h:12-19
@@ -62,7 +60,6 @@ pub type RuleSetHandle<B> = Rc<RefCell<RuleSet<B>>>;
 // Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
 // and style_resolve are still generic over; made concrete with StyleRule<D>.
 pub trait StyleSheetContentsBackend: RuleSetBackend + 'static {
-    type Platform: CSSParserContextPlatform;
     type CSSStyleSheet: 'static;
     type Node: 'static;
     type TreeScope: PartialEq;
@@ -99,7 +96,7 @@ pub trait StyleSheetContentsBackend: RuleSetBackend + 'static {
     fn NotifyLoadedSheetAndAllCriticalSubresources(node: &Self::Node, error_occurred: bool);
     fn SetNeedsActiveStyleUpdate(document: &Self::Document, scope: &Self::TreeScope);
     fn RemoveFontFaceRule(document: &Self::Document, rule: &StyleRuleFontFace<Self>);
-    fn ParserDocument(document: &Rc<Self::Document>) -> DocumentHandle<Self::Platform>;
+    fn ParserDocument(document: &Rc<Self::Document>) -> DocumentHandle;
 
     fn ResourceErrorOccurred(resource: &Self::Resource) -> bool;
 
@@ -224,7 +221,7 @@ pub struct StyleSheetContents<B: StyleSheetContentsBackend> {
     has_single_owner_document: Cell<bool>,
     is_used_from_text_cache: Cell<bool>,
     is_used_from_resource_cache: Cell<bool>,
-    parser_context: Rc<CSSParserContext<B::Platform>>,
+    parser_context: Rc<CSSParserContext>,
     loading_clients: RefCell<WeakClientSet<B::CSSStyleSheet>>,
     completed_clients: RefCell<WeakClientSet<B::CSSStyleSheet>>,
     mixins: RefCell<MixinMap<B>>,
@@ -248,7 +245,7 @@ impl<B: StyleSheetContentsBackend> RuleSetSheetView<B> for StyleSheetContents<B>
 impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     // cc:72-86
     pub fn new(
-        context: Rc<CSSParserContext<B::Platform>>,
+        context: Rc<CSSParserContext>,
         original_url: String,
         owner_rule: Option<Rc<B::StyleRuleImport>>,
     ) -> Rc<Self> {
@@ -281,7 +278,7 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
         })
     }
     // h:72-279 (inline accessors)
-    pub fn ParserContext(&self) -> &Rc<CSSParserContext<B::Platform>> {
+    pub fn ParserContext(&self) -> &Rc<CSSParserContext> {
         &self.parser_context
     }
     pub fn DefaultNamespace(&self) -> AtomicString {
@@ -291,10 +288,10 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
     pub fn Namespaces(&self) -> &StyleSheetNamespaces {
         &self.namespaces
     }
-    pub fn Charset(&self) -> &<B::Platform as CSSParserContextPlatform>::TextEncoding {
+    pub fn Charset(&self) -> &Option<String> {
         self.parser_context.Charset()
     }
-    pub fn BaseURL(&self) -> &<B::Platform as CSSParserContextPlatform>::URL {
+    pub fn BaseURL(&self) -> &style_parser::production_css_value::ProductionURL {
         self.parser_context.BaseURL()
     }
     pub fn OriginalURL(&self) -> String {
@@ -911,9 +908,11 @@ impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
         ChildRulesHaveFailedOrCanceledSubresources::<B>(&self.child_rules.borrow())
     }
 }
-impl<B: StyleSheetContentsBackend> SingleOwnerDocument<B::Platform> for StyleSheetContents<B> {
-    // CSSParserContext's static helper additionally requires a single client.
-    fn SingleOwnerDocument(&self) -> Option<DocumentHandle<B::Platform>> {
+impl<B: StyleSheetContentsBackend> StyleSheetContents<B> {
+    // cpp: css_parser_context.cc:25-35 StyleSheetContents::SingleOwnerDocument
+    // as CSSParserContext reads it; the static helper also requires a single
+    // client. Passed to CSSParserContext::FromStyleSheetOwner.
+    pub fn SingleOwnerParserDocument(&self) -> Option<DocumentHandle> {
         let mut parent = self.ParentStyleSheet();
         let mut root = None;
         while let Some(sheet) = parent {

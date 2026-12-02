@@ -33,13 +33,12 @@ fn Initial(index: usize) -> Rc<Value> {
 }
 pub(super) fn ParseShorthand<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     unresolved: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
     let mut longhands: [Vec<Rc<Value>>; 9] = std::array::from_fn(|_| Vec::new());

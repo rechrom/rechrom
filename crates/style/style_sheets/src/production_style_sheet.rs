@@ -55,26 +55,7 @@ pub type QuerySet = ConcreteQuerySet<crate::css_numeric_literal_value::CSSNumeri
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unavailable {}
 pub type SourceURL = values::ProductionURL;
-#[derive(Clone, Copy)]
-pub enum Feature {
-    Rule,
-    Property,
-    AtRule(CSSAtRuleID),
-    ContainerRangeSyntax,
-    ContainerStyleQuery,
-}
-impl Feature {
-    pub fn CounterFeature(self) -> foundation::css_use_counter::CSSParserFeature {
-        use foundation::css_use_counter::CSSParserFeature as F;
-        match self {
-            Self::Rule => F::Rule,
-            Self::Property => F::Property,
-            Self::AtRule(id) => F::AtRule(id as i32),
-            Self::ContainerRangeSyntax => F::ContainerRangeSyntax,
-            Self::ContainerStyleQuery => F::ContainerStyleQuery,
-        }
-    }
-}
+pub use style_parser::css_parser_context::Feature;
 pub struct Backend;
 
 /// Owned media environment used while building a production RuleSet.  Keeping
@@ -1306,7 +1287,7 @@ pub fn ParseStyleSheetWithBase(
 /// VTTParser::CollectStyleSheet, cc247-259. Null base, UTF-8, eager
 /// properties and import prohibition belong to the retained parser context.
 pub fn ParseVTTStyleSheet(document: &dom::Document, text: &String) -> Rc<cssom::CSSStyleSheet> {
-    let context = Rc::new(CSSParserContext::<Backend>::new(
+    let context = Rc::new(CSSParserContext::new(
         SourceURL::Null,
         true,
         Some(String::from("UTF-8")),
@@ -1315,7 +1296,7 @@ pub fn ParseVTTStyleSheet(document: &dom::Document, text: &String) -> Rc<cssom::
         } else {
             CSSParserMode::kHTMLStandardMode
         },
-        <Backend as CSSParserContextPlatform>::EmptyReferrer(),
+        style_parser::production_css_execution_context::ProductionCSSReferrer::Empty(),
         document.DocumentType(document.Root()) == dom::persistent_document::DOMDocumentType::kHTML,
         if document.HasDOMWindow() && document.SecurityContext().IsSecureContext() {
             SecureContextMode::kSecureContext
@@ -1332,20 +1313,20 @@ pub fn ParseVTTStyleSheet(document: &dom::Document, text: &String) -> Rc<cssom::
     Rc::new(sheet)
 }
 
-pub fn InlineStyleSheetParserContext() -> Rc<CSSParserContext<Backend>> {
+pub fn InlineStyleSheetParserContext() -> Rc<CSSParserContext> {
     StyleSheetParserContext(CSSParserMode::kHTMLStandardMode, SourceURL::Null)
 }
 
 fn StyleSheetParserContext(
     mode: CSSParserMode,
     base_url: SourceURL,
-) -> Rc<CSSParserContext<Backend>> {
-    Rc::new(CSSParserContext::<Backend>::new(
+) -> Rc<CSSParserContext> {
+    Rc::new(CSSParserContext::new(
         base_url,
         true,
         None,
         mode,
-        <Backend as CSSParserContextPlatform>::EmptyReferrer(),
+        style_parser::production_css_execution_context::ProductionCSSReferrer::Empty(),
         false,
         SecureContextMode::kInsecureContext,
         None,
@@ -1364,7 +1345,7 @@ fn ParseStyleSheetWithURL(
 }
 pub fn ParseStyleSheetWithContext(
     text: &String,
-    context: Rc<CSSParserContext<Backend>>,
+    context: Rc<CSSParserContext>,
     vtt: bool,
 ) -> ProductionStyleSheet {
     let _edges = MediaEdges::new();
@@ -1963,7 +1944,7 @@ fn ParseFontFaceDescriptor(
     id: crate::parser::at_rule_descriptors::AtRuleDescriptorID,
     text: &String,
     source_offset: u32,
-    context: &CSSParserContext<Backend>,
+    context: &CSSParserContext,
 ) -> Result<Rc<values::Value>, DiagnosticKind> {
     use style_parser::font_face_descriptors as font;
     let kind = |kind| match kind {
@@ -1993,7 +1974,7 @@ pub fn SerializeProperties(set: &CSSPropertyValueSet<ProductionCSSValueDispatch>
 impl CSSParserImpl<'_> {
     pub fn ParseAsUnresolvedCSSPropertyID(
         token: &crate::parser::css_parser_token::CSSParserToken,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> CSSPropertyID {
         {
             let name = token.Value().ToString().Utf8();
@@ -2015,7 +1996,7 @@ impl CSSParserImpl<'_> {
         id: crate::parser::at_rule_descriptors::AtRuleDescriptorID,
         variable: &AtomicString,
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
         properties: &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
     ) {
         let start = stream.LookAheadOffset();
@@ -2109,7 +2090,7 @@ impl CSSParserImpl<'_> {
         property: CSSPropertyID,
         allow_important: bool,
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
         properties: &mut Vec<CSSPropertyValue<ProductionCSSValueDispatch>>,
         rule: RuleType,
     ) {
@@ -2139,7 +2120,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn ConsumeCSSWideKeyword<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
         allow_important: bool,
         important: &mut bool,
     ) -> Option<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>> {
@@ -2168,7 +2149,7 @@ impl CSSParserImpl<'_> {
         restricted_value: bool,
         comma_ends_declaration: bool,
         important: &mut bool,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Option<Rc<CSSVariableData>> {
         let text = ConsumeOriginalComponentValue(stream);
         let property = crate::parser::production_property_parser::ParseCustomPropertyWithContext(
@@ -2195,7 +2176,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn NewCSSUnparsedDeclarationValue(
         data: Rc<CSSVariableData>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>> {
         Rc::new(values::Value::new(
             CSSValuePayload::kUnparsedDeclarationClass(values::CSSUnparsedDeclarationValue {
@@ -2206,7 +2187,7 @@ impl CSSParserImpl<'_> {
             }),
         ))
     }
-    pub fn VisitedColumnRuleColorFeature() -> <Backend as CSSParserContextPlatform>::WebFeature {
+    pub fn VisitedColumnRuleColorFeature() -> Feature {
         Feature::Property
     }
     pub fn IdentifierWasQuirky(
@@ -2219,7 +2200,7 @@ impl CSSParserImpl<'_> {
     ) -> CSSValueID {
         value.0
     }
-    pub fn QuirksModeCursorHandFeature() -> <Backend as CSSParserContextPlatform>::WebFeature {
+    pub fn QuirksModeCursorHandFeature() -> Feature {
         Feature::Property
     }
 }
@@ -2300,7 +2281,7 @@ impl crate::parser::css_supports_parser::CSSSupportsParser {
 }
 impl CSSParserImpl<'_> {
     pub fn SelectorParserContext(
-        document: Option<DocumentHandle<Backend>>,
+        document: Option<DocumentHandle>,
     ) -> SelectorParserContext {
         SelectorParserContext {
             html: true,
@@ -2311,7 +2292,7 @@ impl CSSParserImpl<'_> {
 
 impl CSSParserImpl<'_> {
     pub fn ConsumeTimelineRangeNameAndPercent<T: TokenStreamTokenizer>(
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
         stream: &mut CSSParserTokenStream<'_, T>,
     ) -> Option<Rc<<ProductionCSSValueDispatch as crate::css_value::CSSValueDispatch>::CSSValueList>> {
         let id = stream.Peek().Id();
@@ -2385,7 +2366,7 @@ impl CSSParserImpl<'_> {
 }
 
 impl CSSParserImpl<'_> {
-    pub fn DocumentView(document: &DocumentHandle<Backend>) -> Option<Rc<Unavailable>> {
+    pub fn DocumentView(document: &DocumentHandle) -> Option<Rc<Unavailable>> {
         unavailable("CSSParserImpl::DocumentView")
     }
     pub fn ViewUkmAggregator(view: &Unavailable) -> Option<Rc<Unavailable>> {
@@ -2397,7 +2378,7 @@ impl CSSParserImpl<'_> {
         unavailable("CSSParserImpl::GetScopedParseStyleSheetTimer")
     }
     pub fn TraceBeginStyleSheet(
-        base_url: &<Backend as CSSParserContextPlatform>::URL,
+        base_url: &SourceURL,
         mode: CSSParserMode,
     ) {
         let mut span = browser_tracing::span("style_parser", "CSSParserImpl::ParseStyleSheet");
@@ -2428,7 +2409,7 @@ impl CSSParserImpl<'_> {
         });
     }
     pub fn NewLazyParsingState(
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
         text: &String,
         sheet: &mut Rc<StyleSheetContents<Backend>>,
     ) -> Unavailable {
@@ -2436,14 +2417,14 @@ impl CSSParserImpl<'_> {
     }
     pub fn AnyOwnerDocument(
         sheet: &Rc<StyleSheetContents<Backend>>,
-    ) -> Option<DocumentHandle<Backend>> {
+    ) -> Option<DocumentHandle> {
         unavailable("CSSParserImpl::AnyOwnerDocument")
     }
     pub fn MinimumTextPosition() -> Unavailable {
         unavailable("CSSParserImpl::MinimumTextPosition")
     }
     pub fn GetTextPosition(
-        document: &DocumentHandle<Backend>,
+        document: &DocumentHandle,
         offset: u32,
         text: &String,
         position: &mut Unavailable,
@@ -2468,13 +2449,13 @@ impl CSSParserImpl<'_> {
     pub fn SetHasFontFaceRule(sheet: &Rc<StyleSheetContents<Backend>>) {
         sheet.SetHasFontFaceRule()
     }
-    pub fn CountAtRule(context: &CSSParserContext<Backend>, id: CSSAtRuleID) {
+    pub fn CountAtRule(context: &CSSParserContext, id: CSSAtRuleID) {
         context.CountWebFeature(Feature::AtRule(id))
     }
-    pub fn CascadeLayersFeature() -> <Backend as CSSParserContextPlatform>::WebFeature {
+    pub fn CascadeLayersFeature() -> Feature {
         Feature::Rule
     }
-    pub fn QuotedKeyframesFeature() -> <Backend as CSSParserContextPlatform>::WebFeature {
+    pub fn QuotedKeyframesFeature() -> Feature {
         Feature::Rule
     }
     pub fn NewUrlRequestModifiers() -> CSSUrlRequestModifiers {
@@ -2506,7 +2487,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn ParseMediaQuerySetString(
         text: String,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Rc<QuerySet> {
         Rc::new(
             MediaQueryParser::new(MediaQueryFeatureFlags::default())
@@ -2515,7 +2496,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn ParseMediaQuerySet<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Rc<QuerySet> {
         Rc::new(
             MediaQueryParser::new(MediaQueryFeatureFlags::default())
@@ -2621,7 +2602,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn ConsumeFontFamily<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Option<Vec<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>>> {
         crate::parser::production_property_parser::ConsumeFontFamily(stream).ok()
     }
@@ -2632,7 +2613,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn ConsumeNonNegativeIntegerOrNumberCalc<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Option<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>> {
         let start = stream.LookAheadOffset();
         match crate::parser::production_property_parser::ConsumeNonNegativeIntegerOrNumberCalc(
@@ -2683,7 +2664,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn ConsumeSelector<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: Option<&CSSParserContext<Backend>>,
+        context: Option<&CSSParserContext>,
         nesting: CSSNestingType,
         parent: Option<Rc<StyleRule<Backend>>>,
         semicolon_aborts_nested_selector: bool,
@@ -2743,7 +2724,7 @@ impl CSSParserImpl<'_> {
     {
         unavailable("CSSParserImpl::LazyParsingStateHandle")
     }
-    pub fn CSSNestingFeature() -> <Backend as CSSParserContextPlatform>::WebFeature {
+    pub fn CSSNestingFeature() -> Feature {
         Feature::Rule
     }
     pub fn PropertyRegistrationConvertSyntax(
@@ -2759,7 +2740,7 @@ impl CSSParserImpl<'_> {
     pub fn PropertyRegistrationConvertInitial(
         value: Option<&crate::css_value::CSSValue<ProductionCSSValueDispatch>>,
         syntax: &ParserSyntax,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
         name: &String,
     ) -> Option<Option<Rc<crate::css_value::CSSValue<ProductionCSSValueDispatch>>>> {
         match crate::property_registration::ConvertInitial(value, syntax) {
@@ -2778,7 +2759,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn ConsumeCounterStyleNameInPrelude<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> AtomicString {
         unavailable("CSSParserImpl::ConsumeCounterStyleNameInPrelude")
     }
@@ -2822,7 +2803,7 @@ impl CSSParserImpl<'_> {
     }
     pub fn ParseContainerQuerySet<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Option<
         Rc<<Backend as crate::style_rule::StyleRuleDependencies>::ContainerQuerySet>,
     > {
@@ -2873,13 +2854,13 @@ impl CSSParserImpl<'_> {
     pub fn ParseSyntaxDefaultValue(
         syntax: &ParserSyntax,
         data: &ParserVariableData,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> bool {
         syntax.ParseTokens(data).is_ok()
     }
     pub fn ConsumeUnparsedDeclaration<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
         comma_ends_declaration: bool,
     ) -> Option<Rc<ParserVariableData>> {
         let text = ConsumeOriginalVariableValue(stream, comma_ends_declaration);
@@ -2899,14 +2880,14 @@ impl CSSParserImpl<'_> {
         name: AtomicString,
         syntax: ParserSyntax,
         default_value: Option<Rc<ParserVariableData>>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Rc<<Backend as crate::style_rule::StyleRuleDependencies>::CSSPrivateVariable>
     {
         unavailable("CSSParserImpl::NewPrivateVariable")
     }
     pub fn ConsumeMixinArguments<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
         arguments: &mut Vec<Option<Rc<ParserVariableData>>>,
     ) -> bool {
         // css_variable_parser.cc:421-489. Keep this in lockstep with custom
@@ -2949,75 +2930,12 @@ impl CSSParserImpl<'_> {
     }
     pub fn ParseCustomMediaDefinition<T: TokenStreamTokenizer>(
         stream: &mut CSSParserTokenStream<'_, T>,
-        context: &CSSParserContext<Backend>,
+        context: &CSSParserContext,
     ) -> Option<Rc<QuerySet>> {
         unavailable("CSSParserImpl::ParseCustomMediaDefinition")
     }
 }
 
-impl CSSParserContextPlatform for Backend {
-    type URL = SourceURL;
-    type TextEncoding = Option<String>;
-    type Referrer = style_parser::production_css_execution_context::ProductionCSSReferrer;
-    type ReferrerPolicy = style_parser::production_css_execution_context::CSSReferrerPolicy;
-    type DOMWrapperWorld =
-        style_parser::production_css_execution_context::ProductionCSSDOMWrapperWorld;
-    type ExecutionContext =
-        style_parser::production_css_execution_context::ProductionCSSExecutionContext;
-    type WebFeature = Feature;
-    type WebDXFeature = Feature;
-    fn NullURL() -> Self::URL {
-        SourceURL::Null
-    }
-    fn EmptyURL() -> Self::URL {
-        SourceURL::Value(String::from(""))
-    }
-    fn EmptyTextEncoding() -> Self::TextEncoding {
-        None
-    }
-    fn IsEncodingValid(encoding: &Self::TextEncoding) -> bool {
-        encoding.is_some()
-    }
-    fn EmptyReferrer() -> Self::Referrer {
-        Self::Referrer::Empty()
-    }
-    fn MakeReferrer(referrer: String, policy: Self::ReferrerPolicy) -> Self::Referrer {
-        Self::Referrer { referrer, policy }
-    }
-    fn StrippedForUseAsReferrer(url: &Self::URL) -> String {
-        url.AsString().map_or_else(String::new, |value| {
-            crate::cssom_execution_context::StrippedReferrer(&value.Utf8())
-        })
-    }
-    fn ResolveURL(
-        base: &Self::URL,
-        input: &String,
-        _encoding: Option<&Self::TextEncoding>,
-    ) -> Self::URL {
-        if input.empty() {
-            return SourceURL::Value(String::from(""));
-        }
-        let input_utf8 = input.Utf8();
-        let resolved = base
-            .AsString()
-            .and_then(|base| url::Url::parse(&base.Utf8()).ok())
-            .and_then(|base| base.join(&input_utf8).ok())
-            .or_else(|| url::Url::parse(&input_utf8).ok())
-            .map(|url| url.to_string())
-            .unwrap_or(input_utf8);
-        SourceURL::Value(String::FromUtf8(resolved.as_bytes()))
-    }
-    fn CSSParserIgnoreCharsetForURLsEnabled() -> bool {
-        true
-    }
-    fn CountDeprecation(context: Option<&Rc<Self::ExecutionContext>>, feature: Self::WebFeature) {
-        if let Some(context) = context.filter(|context| !context.IsContextDestroyed()) {
-            context
-                .UseCounter()
-                .CountDeprecation(feature.CounterFeature());
-        }
-    }
-}
 
 impl StyleRuleDependencies for Backend {
     type CSSPropertyValueSet = CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>;
@@ -3109,7 +3027,6 @@ impl StyleRuleDependencies for Backend {
 }
 
 impl StyleSheetContentsBackend for Backend {
-    type Platform = Backend;
     type CSSStyleSheet = Unavailable;
     type Node = Unavailable;
     type TreeScope = Unavailable;
@@ -3195,7 +3112,7 @@ impl StyleSheetContentsBackend for Backend {
     fn RemoveFontFaceRule(document: &Self::Document, rule: &StyleRuleFontFace<Self>) {
         unavailable("StyleSheetContentsBackend::RemoveFontFaceRule")
     }
-    fn ParserDocument(document: &Rc<Self::Document>) -> DocumentHandle<Self::Platform> {
+    fn ParserDocument(document: &Rc<Self::Document>) -> DocumentHandle {
         unavailable("StyleSheetContentsBackend::ParserDocument")
     }
     fn ResourceErrorOccurred(resource: &Self::Resource) -> bool {

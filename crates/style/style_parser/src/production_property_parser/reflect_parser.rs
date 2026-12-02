@@ -4,11 +4,10 @@
 use super::*;
 pub(super) fn Consume<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     s: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     let id = CSSPropertyID::kWebkitBoxReflect;
     if !matches!(

@@ -106,12 +106,11 @@ fn NumberValue<T: TokenStreamTokenizer>(
 // cpp: css_parsing_utils.cc:813-890,3994-4018.
 fn Filter<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     if stream.Peek().Id() == kNone {
         stream.ConsumeIncludingWhitespace();
@@ -600,12 +599,11 @@ fn BoxValue<T: TokenStreamTokenizer>(stream: &mut Stream<T>, geometry: bool) -> 
 // cpp: longhands_custom.cc:2276-2311,9266-9308.
 fn Shape<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     let clip = id == CSSPropertyID::kClipPath;
     if stream.Peek().Id() == kNone {
@@ -679,12 +677,11 @@ fn Shape<
 // cpp: longhands_custom.cc:3386-3463; generated images are forbidden.
 fn Cursor<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     let mut items = Vec::new();
     loop {
@@ -755,12 +752,11 @@ fn Cursor<
 }
 pub(super) fn Consume<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     match id {
         CSSPropertyID::kFilter | CSSPropertyID::kBackdropFilter => {

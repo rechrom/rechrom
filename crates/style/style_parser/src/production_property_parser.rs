@@ -5,7 +5,7 @@
 //! Grammar tables are generated from current Chromium inputs. Unsupported
 //! consumers produce an explicit typed diagnostic, never an opaque CSS value.
 #![allow(non_snake_case)]
-use super::css_parser_context::{CSSParserContext, CSSParserContextPlatform, SecureContextMode};
+use super::css_parser_context::{CSSParserContext, SecureContextMode};
 use super::css_parser_mode::CSSParserMode;
 use super::css_parser_token::{BlockType, CSSParserTokenType::*, NumericValueType};
 use super::css_parser_token_stream::{
@@ -24,65 +24,6 @@ use foundation::{
 };
 use std::rc::Rc;
 
-/// Platform used by standalone declaration parsing. Context-bearing entry
-/// points remain generic and therefore preserve the caller's document URL and
-/// use-counter owner without a dependency on the Style facade.
-pub struct ProductionParserPlatform;
-pub enum Unavailable {}
-impl CSSParserContextPlatform for ProductionParserPlatform {
-    type URL = values::ProductionURL;
-    type TextEncoding = Option<String>;
-    type Referrer = String;
-    type ReferrerPolicy = ();
-    type DOMWrapperWorld = Unavailable;
-    type ExecutionContext = Unavailable;
-    type WebFeature = ();
-    type WebDXFeature = ();
-
-    fn NullURL() -> Self::URL {
-        values::ProductionURL::Null
-    }
-    fn EmptyURL() -> Self::URL {
-        values::ProductionURL::Value(String::from(""))
-    }
-    fn EmptyTextEncoding() -> Self::TextEncoding {
-        None
-    }
-    fn IsEncodingValid(encoding: &Self::TextEncoding) -> bool {
-        encoding.is_some()
-    }
-    fn EmptyReferrer() -> Self::Referrer {
-        String::from("")
-    }
-    fn MakeReferrer(referrer: String, _: Self::ReferrerPolicy) -> Self::Referrer {
-        referrer
-    }
-    fn StrippedForUseAsReferrer(url: &Self::URL) -> String {
-        url.AsString().cloned().unwrap_or_default()
-    }
-    fn ResolveURL(base: &Self::URL, input: &String, _: Option<&Self::TextEncoding>) -> Self::URL {
-        if input.empty() {
-            return values::ProductionURL::Value(String::from(""));
-        }
-        let input_utf8 = input.Utf8();
-        let resolved = base
-            .AsString()
-            .and_then(|base| url::Url::parse(&base.Utf8()).ok())
-            .and_then(|base| base.join(&input_utf8).ok())
-            .or_else(|| url::Url::parse(&input_utf8).ok())
-            .map(|url| url.to_string())
-            .unwrap_or(input_utf8);
-        values::ProductionURL::Value(String::FromUtf8(resolved.as_bytes()))
-    }
-    fn CSSParserIgnoreCharsetForURLsEnabled() -> bool {
-        true
-    }
-    fn CountDeprecation(context: Option<&Rc<Self::ExecutionContext>>, _: Self::WebFeature) {
-        if let Some(context) = context {
-            match **context {}
-        }
-    }
-}
 
 mod corner_parser;
 mod initial_scope_parser;
@@ -300,7 +241,7 @@ pub fn ParseProperty(
     important: bool,
     mode: CSSParserMode,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
-    let context = CSSParserContext::<ProductionParserPlatform>::FromMode(
+    let context = CSSParserContext::FromMode(
         mode,
         SecureContextMode::kInsecureContext,
         None,
@@ -332,13 +273,11 @@ pub(crate) fn ExposureError(id: CSSPropertyID, mode: CSSParserMode) -> Option<Pr
     Some(unsupported(id, operation))
 }
 
-pub fn ParsePropertyWithContext<
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
->(
+pub fn ParsePropertyWithContext(
     unresolved: CSSPropertyID,
     text: &String,
     important: bool,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
     let mode = context.Mode();
     let id = ResolveCSSPropertyID(unresolved);
@@ -392,11 +331,10 @@ pub fn ParsePropertyWithContext<
 
 fn ParsePropertyStream<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     unresolved: CSSPropertyID,
     important: bool,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
     allow_important: bool,
     stream: &mut Stream<T>,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
@@ -470,13 +408,11 @@ pub fn ParseCustomProperty(
     ParseCustomPropertyWithArgumentGrammar(name, text, important, mode, false)
 }
 
-pub fn ParseCustomPropertyWithContext<
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
->(
+pub fn ParseCustomPropertyWithContext(
     name: &str,
     text: &String,
     important: bool,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<PropertyValue, PropertyParseError> {
     ParseCustomPropertyWithArgumentGrammarAndBase(
         name,
@@ -995,7 +931,7 @@ pub fn ParsePropertyTokens(
     data: &values::CSSVariableData,
     mode: CSSParserMode,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
-    let context = CSSParserContext::<ProductionParserPlatform>::FromMode(
+    let context = CSSParserContext::FromMode(
         mode,
         SecureContextMode::kInsecureContext,
         None,
@@ -1009,12 +945,12 @@ pub fn ParsePropertyTokensWithBase(
     mode: CSSParserMode,
     base_url: values::ProductionURL,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
-    let context = CSSParserContext::<ProductionParserPlatform>::new(
+    let context = CSSParserContext::new(
         base_url,
         true,
         None,
         mode,
-        String::from(""),
+        crate::production_css_execution_context::ProductionCSSReferrer::Empty(),
         false,
         SecureContextMode::kInsecureContext,
         None,
@@ -1024,12 +960,10 @@ pub fn ParsePropertyTokensWithBase(
     ParsePropertyTokensWithContext(unresolved, data, &context)
 }
 
-pub fn ParsePropertyTokensWithContext<
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
->(
+pub fn ParsePropertyTokensWithContext(
     unresolved: CSSPropertyID,
     data: &values::CSSVariableData,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Vec<PropertyValue>, PropertyParseError> {
     let mut stream = CSSParserTokenStream::FromTokenizer(VariableTokenReplay::new(data));
     ParsePropertyStream(unresolved, false, context, false, &mut stream)
@@ -1172,7 +1106,7 @@ fn ConsumeLonghand<T: TokenStreamTokenizer>(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
 ) -> Result<Rc<Value>, PropertyParseError> {
-    let context = CSSParserContext::<ProductionParserPlatform>::FromMode(
+    let context = CSSParserContext::FromMode(
         mode,
         SecureContextMode::kInsecureContext,
         None,
@@ -1181,11 +1115,10 @@ fn ConsumeLonghand<T: TokenStreamTokenizer>(
 }
 fn ConsumeLonghandWithContext<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     ConsumeLonghandWithAlias(id, stream, context, false)
 }
@@ -1224,11 +1157,10 @@ fn ConsumeBorderRadiusCorner<T: TokenStreamTokenizer>(
 }
 fn ConsumeLonghandWithAlias<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
     alias: bool,
 ) -> Result<Rc<Value>, PropertyParseError> {
     let mode = context.Mode();
@@ -3825,11 +3757,10 @@ fn ConsumeCounterContent<T: TokenStreamTokenizer>(
 // cpp: css_parsing_utils.cc:1986-2027,3860-3870 ConsumeUrlAsToken/ConsumeImage.
 fn ConsumeUrl<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Option<values::CSSUrlData>, PropertyParseError> {
     let start = stream.LookAheadOffset();
     let url = if stream.Peek().GetType() == kUrlToken {
@@ -3865,9 +3796,9 @@ fn ConsumeUrl<
 }
 // css_parsing_utils.cc:1820-1832,2024-2026,3884-3886. An empty
 // non-null URL preserves a failed resource, instead of removing the value.
-pub(crate) fn RestrictFetchURL<P: CSSParserContextPlatform>(
+pub(crate) fn RestrictFetchURL(
     url: String,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> String {
     if !url.IsNull()
         && context.ResourceFetchRestriction()
@@ -3899,11 +3830,10 @@ pub(crate) fn RestrictFetchURL<P: CSSParserContextPlatform>(
 }
 fn ConsumeContentImage<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Option<Rc<Value>>, PropertyParseError> {
     Ok(ConsumeUrl(id, stream, context)?.map(values::image_from_url_data))
 }
@@ -3911,12 +3841,11 @@ fn ConsumeContentImage<
 // attr() reaches this consumer through shared typed-token cascade substitution.
 fn ConsumeContent<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     if matches!(stream.Peek().Id(), CSSValueID::kNormal | CSSValueID::kNone) {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
@@ -4061,7 +3990,7 @@ fn ConsumeLiteral<T: TokenStreamTokenizer>(
         ));
     }
     if matches!(grammar, Grammar::Content) {
-        let context = CSSParserContext::<ProductionParserPlatform>::FromMode(
+        let context = CSSParserContext::FromMode(
             mode,
             SecureContextMode::kInsecureContext,
             None,
@@ -4190,12 +4119,11 @@ fn ConsumeLiteral<T: TokenStreamTokenizer>(
 // 3029-3087,3860-3901. URL tokens share ConsumeContentImage's existing parser.
 fn ConsumeBackgroundImage<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     let mut layers = Vec::new();
     loop {
@@ -4210,12 +4138,11 @@ fn ConsumeBackgroundImage<
 
 pub(super) fn ConsumeImageSet<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     use crate::css_primitive_value::UnitType;
     let mut options = Vec::new();
@@ -4294,12 +4221,11 @@ pub(super) fn ConsumeImageSet<
 
 fn ConsumeSingleBackgroundImage<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     if stream.Peek().Id() == CSSValueID::kNone {
         return Ok(values::identifier(stream.ConsumeIncludingWhitespace().Id()));
@@ -5654,7 +5580,7 @@ fn ConsumeShorthandGreedilyViaLonghands<T: TokenStreamTokenizer>(
     mode: CSSParserMode,
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
-    let context = CSSParserContext::<ProductionParserPlatform>::FromMode(
+    let context = CSSParserContext::FromMode(
         mode,
         SecureContextMode::kInsecureContext,
         None,
@@ -5663,11 +5589,10 @@ fn ConsumeShorthandGreedilyViaLonghands<T: TokenStreamTokenizer>(
 }
 fn ConsumeShorthandGreedilyViaLonghandsWithContext<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
     let longhands = ShorthandFor(id);
@@ -5722,12 +5647,11 @@ fn at_value_end<T: TokenStreamTokenizer>(stream: &mut Stream<T>) -> bool {
 }
 fn ParseShorthand<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     unresolved: CSSPropertyID,
     stream: &mut Stream<T>,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
     let mode = context.Mode();

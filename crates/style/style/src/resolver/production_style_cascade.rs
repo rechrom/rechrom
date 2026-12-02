@@ -105,7 +105,7 @@ use std::{
     sync::Arc,
 };
 
-type ParserContext<B> = CSSParserContext<<B as StyleCascadeBackend>::ParserPlatform>;
+type ParserContext = CSSParserContext;
 type TokenStream<'a> = CSSParserTokenStream<'a, CSSTokenizer>;
 type Variable<B> = Rc<<B as StyleCascadeBackend>::VariableData>;
 type VariableMap<B> = HashMap<AtomicString, Option<Variable<B>>>;
@@ -2447,7 +2447,6 @@ impl StyleResolverStateBackend for ProductionStyleCascadeBackend<'_> {
 impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     type VariableData = CSSVariableData;
     type Syntax = CSSSyntaxDefinition;
-    type ParserPlatform = production_style_sheet::Backend;
     type StyleRuleFunction = production_style_sheet::ProductionFunctionHandle;
     type Rule = crate::style_rule::StyleRuleBase<production_style_sheet::Backend>;
     type RuleGroup = Vec<Rc<Self::Rule>>;
@@ -2542,11 +2541,9 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn UnparsedParserContext(
         &self,
         value: &ResolverValue<Self>,
-    ) -> Option<Rc<ParserContext<Self>>> {
+    ) -> Option<Rc<ParserContext>> {
         match value.Payload() {
-            CSSValuePayload::kUnparsedDeclarationClass(v) => Some(Rc::new(CSSParserContext::<
-                production_style_sheet::Backend,
-            >::new(
+            CSSValuePayload::kUnparsedDeclarationClass(v) => Some(Rc::new(CSSParserContext::new(
                 v.base_url.clone(),
                 true,
                 None,
@@ -2561,8 +2558,8 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
             _ => None,
         }
     }
-    fn StrictParserContext(&self, document: &Self::Document) -> Rc<ParserContext<Self>> {
-        StrictCSSParserContext::<production_style_sheet::Backend>(
+    fn StrictParserContext(&self, document: &Self::Document) -> Rc<ParserContext> {
+        StrictCSSParserContext(
             crate::parser::css_parser_context::SecureContextMode::kInsecureContext,
         )
     }
@@ -2581,7 +2578,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn NewUnparsedValue(
         &self,
         data: Variable<Self>,
-        context: Option<Rc<ParserContext<Self>>>,
+        context: Option<Rc<ParserContext>>,
     ) -> Rc<ResolverValue<Self>> {
         let mode = context
             .as_ref()
@@ -2613,7 +2610,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn ConsumeCSSWideKeyword(
         &self,
         stream: &mut TokenStream<'_>,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
     ) -> Option<Rc<ResolverValue<Self>>> {
         let text = stream.RemainingText().ToString().Utf8();
         let keyword = match text.trim().to_ascii_lowercase().as_str() {
@@ -2631,7 +2628,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         id: CSSPropertyID,
         stream: &mut TokenStream<'_>,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
     ) -> Option<Rc<ResolverValue<Self>>> {
         crate::parser::production_property_parser::ParsePropertyWithContext(
             id,
@@ -2648,13 +2645,13 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         id: CSSPropertyID,
         stream: &mut TokenStream<'_>,
-        context: Option<&ParserContext<Self>>,
+        context: Option<&ParserContext>,
     ) -> Option<Vec<(CSSPropertyID, Rc<ResolverValue<Self>>)>> {
         let strict;
         let context = if let Some(context) = context {
             context
         } else {
-            strict = StrictCSSParserContext::<production_style_sheet::Backend>(
+            strict = StrictCSSParserContext(
                 crate::parser::css_parser_context::SecureContextMode::kInsecureContext,
             );
             strict.as_ref()
@@ -2779,7 +2776,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         syntax: &Self::Syntax,
         text: String,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
         local: &mut CSSParserLocalContext,
         animation_tainted: bool,
     ) -> Option<Rc<ResolverValue<Self>>> {
@@ -2798,7 +2795,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         state: &StyleResolverState<'_, Self>,
         value: Rc<ResolverValue<Self>>,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
     ) -> Rc<ResolverValue<Self>> {
         value
     }
@@ -2892,7 +2889,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn ConsumeIdentFunction(
         &self,
         stream: &mut TokenStream<'_>,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
     ) -> Rc<ResolverValue<Self>> {
         use crate::parser::{
             css_parser_token::{CSSParserTokenType::*, NumericValueType},
@@ -3288,7 +3285,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         attr_type: &Self::AttrType,
         value: String,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
         local: &mut CSSParserLocalContext,
     ) -> Option<Rc<ResolverValue<Self>>> {
         match ParseAttributeValue(&value, *attr_type) {
@@ -3329,7 +3326,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
         &self,
         value: String,
         animation_tainted: bool,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
     ) -> Option<Variable<Self>> {
         let property = ParseCustomProperty(
             "--rechrom-variable-declaration",
@@ -3499,7 +3496,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     fn NumericSyntaxParse(
         &self,
         text: String,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
         local: &mut CSSParserLocalContext,
         animation_tainted: bool,
         attr_tainted: bool,
@@ -3742,7 +3739,7 @@ impl StyleCascadeBackend for ProductionStyleCascadeBackend<'_> {
     }
     fn ConsumeIfCondition(
         &self,
-        context: &ParserContext<Self>,
+        context: &ParserContext,
         stream: &mut TokenStream<'_>,
     ) -> Rc<Self::ConditionalExpNode> {
         let mut parser = CSSIfParser::new(context);
@@ -5047,7 +5044,7 @@ mod tests {
         );
         assert!(backend.EvaluateFunctionalMediaRule(&media_rule, &()));
 
-        let context = StrictCSSParserContext::<ProductionSheetBackend>(
+        let context = StrictCSSParserContext(
             crate::parser::css_parser_context::SecureContextMode::kInsecureContext,
         );
         let container_text = String::from("(width > 400px)");
@@ -5172,7 +5169,7 @@ mod tests {
             ProductionStyleCascadeBackend::style(&initial),
             None,
         );
-        let context = StrictCSSParserContext::<production_style_sheet::Backend>(
+        let context = StrictCSSParserContext(
             crate::parser::css_parser_context::SecureContextMode::kInsecureContext,
         );
         let parse = |source: &str| {
@@ -5379,7 +5376,7 @@ mod tests {
             ProductionStyleCascadeBackend::style(&initial),
             None,
         );
-        let context = StrictCSSParserContext::<production_style_sheet::Backend>(
+        let context = StrictCSSParserContext(
             crate::parser::css_parser_context::SecureContextMode::kInsecureContext,
         );
         let data = backend

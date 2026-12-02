@@ -23,11 +23,11 @@ use crate::{
 use std::rc::Rc;
 
 pub struct CSSIfParser<'a> {
-    context: &'a CSSParserContext<Backend>,
+    context: &'a CSSParserContext,
 }
 
 impl<'a> CSSIfParser<'a> {
-    pub fn new(context: &'a CSSParserContext<Backend>) -> Self {
+    pub fn new(context: &'a CSSParserContext) -> Self {
         Self { context }
     }
 
@@ -212,7 +212,7 @@ mod tests {
     use foundation::{String, StringView};
 
     fn parse(source: &str) -> Rc<IfCondition> {
-        let context = StrictCSSParserContext::<Backend>(SecureContextMode::kInsecureContext);
+        let context = StrictCSSParserContext(SecureContextMode::kInsecureContext);
         let text = String::from(source);
         let mut stream = CSSParserTokenStream::<CSSTokenizer>::new(StringView::from(&text), 0);
         let result = CSSIfParser::new(&context)

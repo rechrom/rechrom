@@ -94,7 +94,7 @@ pub struct PropertyRegistrationEffect {
 pub fn ParseAtPropertyDescriptor<T: TokenStreamTokenizer>(
     id: D,
     s: &mut CSSParserTokenStream<'_, T>,
-    context: &CSSParserContext<Backend>,
+    context: &CSSParserContext,
 ) -> Option<Rc<values::Value>> {
     s.ConsumeWhitespace();
     let result = match id {

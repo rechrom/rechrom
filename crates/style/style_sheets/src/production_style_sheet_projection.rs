@@ -626,7 +626,7 @@ pub fn CSSSupportsCondition(condition: &str) -> bool {
         css_tokenizer::CSSTokenizer,
     };
     let wrapped = foundation::String::FromUtf8(format!("({condition})").as_bytes());
-    let context = CSSParserContext::<Backend>::FromMode(
+    let context = CSSParserContext::FromMode(
         CSSParserMode::kHTMLStandardMode,
         SecureContextMode::kInsecureContext,
         None,
@@ -776,7 +776,7 @@ fn SetInlineCSSPropertyInternal(
         }
     } else {
         let detached = source_context.is_none().then(|| {
-            CSSParserContext::<Backend>::FromMode(mode, SecureContextMode::kInsecureContext, None)
+            CSSParserContext::FromMode(mode, SecureContextMode::kInsecureContext, None)
         });
         let context = source_context
             .map(|source| source.ParserContext().as_ref())

@@ -606,16 +606,12 @@ impl FontFace {
     pub fn InitializeDescriptor(&self, id: D, value: Rc<Value>) {
         self.descriptors.borrow_mut().insert(id as u16, value);
     }
-    pub fn InitializeFromStrings<
-        P: style_parser::css_parser_context::CSSParserContextPlatform<
-            URL = style_parser::production_css_value::ProductionURL,
-        >,
-    >(
+    pub fn InitializeFromStrings(
         context: &Rc<FontLoadingDocument>,
         family: AtomicString,
         descriptors: &[(D, BlinkString)],
         world: foundation::content_security_policy::CSPWorld,
-        parser: &style_parser::css_parser_context::CSSParserContext<P>,
+        parser: &style_parser::css_parser_context::CSSParserContext,
     ) -> Rc<Self> {
         let face = Self::new(context, family, world);
         for &(id, _, default) in FONT_FACE_DESCRIPTORS {
@@ -639,14 +635,10 @@ impl FontFace {
         }
         face
     }
-    pub fn InitializeSource<
-        P: style_parser::css_parser_context::CSSParserContextPlatform<
-            URL = style_parser::production_css_value::ProductionURL,
-        >,
-    >(
+    pub fn InitializeSource(
         self: &Rc<Self>,
         source: &BlinkString,
-        parser: &style_parser::css_parser_context::CSSParserContext<P>,
+        parser: &style_parser::css_parser_context::CSSParserContext,
     ) {
         match style_parser::font_face_descriptors::ParseFontFaceDescriptor(D::Src, source, parser) {
             Ok(value) => self.InitializeDescriptor(D::Src, value),
@@ -697,15 +689,11 @@ impl FontFace {
                 )
             })
     }
-    pub fn SetDescriptorFromString<
-        P: style_parser::css_parser_context::CSSParserContextPlatform<
-            URL = style_parser::production_css_value::ProductionURL,
-        >,
-    >(
+    pub fn SetDescriptorFromString(
         self: &Rc<Self>,
         id: D,
         text: &BlinkString,
-        parser: &style_parser::css_parser_context::CSSParserContext<P>,
+        parser: &style_parser::css_parser_context::CSSParserContext,
     ) -> Result<(), FontFaceError> {
         let value = style_parser::font_face_descriptors::ParseFontFaceDescriptor(id, text, parser)
             .map_err(|_| FontFaceError {

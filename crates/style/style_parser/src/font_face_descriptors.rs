@@ -2,7 +2,7 @@
 //! The single production font descriptor parser used by stylesheet rules and
 //! imperative FontFace. Values remain the original compiled CSSValue owners.
 use crate::{
-    css_parser_context::{CSSParserContext, CSSParserContextPlatform, ParserModeOverridingScope},
+    css_parser_context::{CSSParserContext, ParserModeOverridingScope},
     css_parser_mode::CSSParserMode,
     css_parser_token::CSSParserTokenType::*,
     css_parser_token_stream::{
@@ -18,10 +18,10 @@ pub enum DiagnosticKind {
     Invalid,
     Unsupported,
 }
-pub fn ParseFontFaceDescriptor<P: CSSParserContextPlatform<URL = values::ProductionURL>>(
+pub fn ParseFontFaceDescriptor(
     id: crate::at_rule_descriptors::AtRuleDescriptorID,
     text: &String,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> DescriptorResult {
     ParseFontFaceDescriptorWithDiagnostics(id, text, 0, context, &mut |_, _| {})
 }
@@ -81,10 +81,9 @@ pub fn ConsumeFamilyName<T: TokenStreamTokenizer>(
 }
 fn ConsumeFontSource<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = values::ProductionURL>,
 >(
     stream: &mut CSSParserTokenStream<'_, T>,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<values::CSSFontFaceSrcValue, DiagnosticKind> {
     use values::FontFaceResource;
     let resource = if stream.Peek().FunctionId() == Some(CSSValueID::kLocal) {
@@ -191,13 +190,11 @@ fn ConsumeFontSource<
     }
     Ok(value)
 }
-pub fn ParseFontFaceDescriptorWithDiagnostics<
-    P: CSSParserContextPlatform<URL = values::ProductionURL>,
->(
+pub fn ParseFontFaceDescriptorWithDiagnostics(
     id: crate::at_rule_descriptors::AtRuleDescriptorID,
     text: &String,
     source_offset: u32,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
     diagnostic: &mut dyn FnMut(DiagnosticKind, u32),
 ) -> DescriptorResult {
     use crate::at_rule_descriptors::AtRuleDescriptorID as D;

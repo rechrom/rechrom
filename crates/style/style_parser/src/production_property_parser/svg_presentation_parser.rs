@@ -62,12 +62,11 @@ pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
 
 pub(super) fn Consume<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     use CSSPropertyID::*;
     match id {
@@ -163,11 +162,10 @@ pub(super) fn Consume<
 // shorthands_custom.cc:4353-4375. All three slots share one parsed CSSValue.
 pub(super) fn ParseMarker<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     stream: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
     let value = Consume(CSSPropertyID::kMarkerStart, stream, mode, context)?;

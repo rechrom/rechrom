@@ -171,12 +171,11 @@ struct Components {
 // width/outset belong to the slice component and absent pieces stay absent.
 fn Components<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
     fill: bool,
 ) -> Result<Components, PropertyParseError> {
     let mut c = Components::default();
@@ -229,12 +228,11 @@ fn Components<
 }
 pub(super) fn Consume<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     use CSSPropertyID::*;
     match id {
@@ -258,12 +256,11 @@ pub(super) fn Consume<
 }
 pub(super) fn ConsumeWebkitBorderImage<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
 ) -> Result<Rc<Value>, PropertyParseError> {
     let c = Components(id, s, mode, context, true)?;
     let mut list = Vec::new();
@@ -283,12 +280,11 @@ pub(super) fn ConsumeWebkitBorderImage<
 }
 pub(super) fn ParseShorthand<
     T: TokenStreamTokenizer,
-    P: CSSParserContextPlatform<URL = crate::production_css_value::ProductionURL>,
 >(
     id: CSSPropertyID,
     s: &mut Stream<T>,
     mode: CSSParserMode,
-    context: &CSSParserContext<P>,
+    context: &CSSParserContext,
     out: &mut Vec<PropertyValue>,
 ) -> Result<(), PropertyParseError> {
     let mask = id == CSSPropertyID::kWebkitMaskBoxImage;

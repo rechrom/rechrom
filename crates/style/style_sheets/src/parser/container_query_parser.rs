@@ -46,7 +46,7 @@ enum ContainerFeatureSetType {
 #[derive(Clone, Copy)]
 struct ContainerFeatureSet<'a> {
     type_: ContainerFeatureSetType,
-    context: &'a CSSParserContext<Backend>,
+    context: &'a CSSParserContext,
 }
 impl ContainerFeatureSet<'_> {
     fn ConsumeUnparsed<T: TokenStreamTokenizer>(
@@ -306,11 +306,11 @@ impl FeatureSet for ContainerFeatureSet<'_> {
 /// cpp: parser/container_query_parser.h:26-81 (ContainerQueryParser). Owns
 /// its MediaQueryParser (`media_query_parser_`) as in Blink.
 pub struct ContainerQueryParser<'a> {
-    context: &'a CSSParserContext<Backend>,
+    context: &'a CSSParserContext,
     media_query_parser_: MediaQueryParser,
 }
 impl<'a> ContainerQueryParser<'a> {
-    pub fn new(context: &'a CSSParserContext<Backend>) -> Self {
+    pub fn new(context: &'a CSSParserContext) -> Self {
         Self {
             context,
             media_query_parser_: MediaQueryParser::new(MediaQueryFeatureFlags {

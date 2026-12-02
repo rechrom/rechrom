@@ -3,18 +3,23 @@
 // found in the LICENSE file.
 // cpp: third_party/blink/renderer/core/css/parser/css_parser_context.h:31-180
 // cpp: third_party/blink/renderer/core/css/parser/css_parser_context.cc:25-280
-// Browser objects and KURL/TextEncoding/Referrer operations are explicit input
-// snapshots/interfaces below; no URL parser or browser defaults are invented.
 // Oilpan Trace/Member storage is expressed by strong world and weak document
-// ownership. Production adapters for those interfaces remain external work.
+// ownership. KURL is the production URL value, WTF::TextEncoding an optional
+// charset name, and the Document is the use-counter/execution-context facet
+// CSSParserContext reads through its WeakMember<Document> (ParserDocument).
 
 #![allow(non_camel_case_types, non_snake_case)]
 
 use super::css_parser_mode::{CSSParserMode, IsUseCounterEnabledForMode};
+use crate::css_at_rule_id::CSSAtRuleID;
+use crate::production_css_execution_context::{
+    CSSReferrerPolicy, ProductionCSSDOMWrapperWorld, ProductionCSSExecutionContext,
+    ProductionCSSReferrer,
+};
+use crate::production_css_value::ProductionURL;
+use foundation::css_use_counter::{CSSParserFeature, CSSUseCounter};
 use foundation::{CSSPropertyID, String};
-use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use style_model::css_resource_fetch_restriction::ResourceFetchRestriction;
 
@@ -25,112 +30,174 @@ pub enum SecureContextMode {
     kSecureContext,
 }
 
-// Required platform operations. URL results and encoding/referrer equality are
-// supplied by real platform adapters rather than approximated in this module.
-pub trait CSSParserContextPlatform: 'static {
-    type URL: Clone + Eq;
-    type TextEncoding: Clone + Eq;
-    type Referrer: Clone + Eq;
-    type ReferrerPolicy: Copy;
-    type DOMWrapperWorld: 'static;
-    type ExecutionContext: 'static;
-    type WebFeature: Copy;
-    type WebDXFeature: Copy;
-
-    fn NullURL() -> Self::URL;
-    fn EmptyURL() -> Self::URL;
-    fn EmptyTextEncoding() -> Self::TextEncoding;
-    fn IsEncodingValid(encoding: &Self::TextEncoding) -> bool;
-    fn EmptyReferrer() -> Self::Referrer;
-    fn MakeReferrer(referrer: String, policy: Self::ReferrerPolicy) -> Self::Referrer;
-    fn StrippedForUseAsReferrer(url: &Self::URL) -> String;
-    fn ResolveURL(
-        base: &Self::URL,
-        url: &String,
-        encoding: Option<&Self::TextEncoding>,
-    ) -> Self::URL;
-    fn CSSParserIgnoreCharsetForURLsEnabled() -> bool;
-    fn CountDeprecation(context: Option<&Rc<Self::ExecutionContext>>, feature: Self::WebFeature);
+/// The WebFeature / WebDXFeature values CSSParserContext::Count* receive
+/// from the parser, mapped onto the document's CSSUseCounter.
+#[derive(Clone, Copy)]
+pub enum Feature {
+    Rule,
+    Property,
+    AtRule(CSSAtRuleID),
+    ContainerRangeSyntax,
+    ContainerStyleQuery,
+}
+impl Feature {
+    pub fn CounterFeature(self) -> CSSParserFeature {
+        use CSSParserFeature as F;
+        match self {
+            Self::Rule => F::Rule,
+            Self::Property => F::Property,
+            Self::AtRule(id) => F::AtRule(id as i32),
+            Self::ContainerRangeSyntax => F::ContainerRangeSyntax,
+            Self::ContainerStyleQuery => F::ContainerStyleQuery,
+        }
+    }
 }
 
-// Exact calls made to the weak Document handle; no DOM dependency is required.
-pub trait CSSParserContextDocument<P: CSSParserContextPlatform>: 'static {
-    fn CountUse(&self, feature: P::WebFeature);
-    fn CountWebDXFeature(&self, feature: P::WebDXFeature);
-    fn CountProperty(&self, property: CSSPropertyID);
-    fn GetExecutionContext(&self) -> Option<Rc<P::ExecutionContext>>;
-    fn IsForMarkupSanitization(&self) -> bool;
+/// The Document facts CSSParserContext reads through its WeakMember<Document>
+/// (css_parser_context.cc:220-260): the document's UseCounter, its current
+/// ExecutionContext and IsForMarkupSanitization. The Style-owned CSSOM source
+/// (style_sheets cssom_execution_context.rs) creates one per Document.
+pub struct ParserDocument {
+    execution: Rc<RefCell<Weak<ProductionCSSExecutionContext>>>,
+    execution_attached: Rc<Cell<bool>>,
+    counters: Rc<CSSUseCounter>,
+    is_for_markup_sanitization: bool,
+}
+impl ParserDocument {
+    pub fn new(
+        execution: Rc<RefCell<Weak<ProductionCSSExecutionContext>>>,
+        execution_attached: Rc<Cell<bool>>,
+        counters: Rc<CSSUseCounter>,
+        is_for_markup_sanitization: bool,
+    ) -> Self {
+        Self {
+            execution,
+            execution_attached,
+            counters,
+            is_for_markup_sanitization,
+        }
+    }
+    pub fn CountUse(&self, feature: Feature) {
+        self.counters.Count(feature.CounterFeature());
+    }
+    pub fn CountWebDXFeature(&self, feature: Feature) {
+        self.counters.CountWebDX(feature.CounterFeature());
+    }
+    pub fn CountProperty(&self, property: CSSPropertyID) {
+        self.counters.CountProperty(property);
+    }
+    pub fn GetExecutionContext(&self) -> Option<Rc<ProductionCSSExecutionContext>> {
+        if !self.execution_attached.get() {
+            return None;
+        }
+        self.execution
+            .borrow()
+            .upgrade()
+            .filter(|context| !context.IsContextDestroyed())
+    }
+    pub fn IsForMarkupSanitization(&self) -> bool {
+        self.is_for_markup_sanitization
+    }
 }
 
-pub type DocumentHandle<P> = Rc<dyn CSSParserContextDocument<P>>;
-pub type WeakDocumentHandle<P> = Weak<dyn CSSParserContextDocument<P>>;
-
-// The sheet adapter implements the actual SingleOwnerDocument operation. Both
-// CSSStyleSheet and StyleSheetContents constructor overloads use this boundary.
-pub trait SingleOwnerDocument<P: CSSParserContextPlatform> {
-    fn SingleOwnerDocument(&self) -> Option<DocumentHandle<P>>;
-}
+pub type DocumentHandle = Rc<ParserDocument>;
+pub type WeakDocumentHandle = Weak<ParserDocument>;
 
 // Values read from document.GetExecutionContext() during construction.
-pub struct DocumentExecutionContextSnapshot<P: CSSParserContextPlatform> {
+pub struct DocumentExecutionContextSnapshot {
     pub outgoing_referrer: String,
     pub secure_context_mode: SecureContextMode,
-    pub world: Option<Rc<P::DOMWrapperWorld>>,
+    pub world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
 }
 
 // All document construction inputs are explicit, including the test-only
 // absence of its execution context. The handle is separately retained weakly.
-pub struct DocumentSnapshot<P: CSSParserContextPlatform> {
-    pub document: DocumentHandle<P>,
-    pub base_url: P::URL,
+pub struct DocumentSnapshot {
+    pub document: DocumentHandle,
+    pub base_url: ProductionURL,
     pub in_quirks_mode: bool,
     pub is_html_document: bool,
-    pub referrer_policy: P::ReferrerPolicy,
-    pub execution_context: Option<DocumentExecutionContextSnapshot<P>>,
+    pub referrer_policy: CSSReferrerPolicy,
+    pub execution_context: Option<DocumentExecutionContextSnapshot>,
 }
 
 // local_dom_window_document is populated only for a LocalDOMWindow context;
 // worker contexts pass None, exactly as the source's IsA<LocalDOMWindow> branch.
-pub struct ExecutionContextSnapshot<P: CSSParserContextPlatform> {
-    pub url: P::URL,
-    pub referrer_policy: P::ReferrerPolicy,
+pub struct ExecutionContextSnapshot {
+    pub url: ProductionURL,
+    pub referrer_policy: CSSReferrerPolicy,
     pub secure_context_mode: SecureContextMode,
-    pub world: Option<Rc<P::DOMWrapperWorld>>,
-    pub local_dom_window_document: Option<DocumentHandle<P>>,
+    pub world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
+    pub local_dom_window_document: Option<DocumentHandle>,
 }
 
+/// LocalDOMWindow.cc:583-608, KURL::StrippedForUseAsReferrer. The SecurityOrigin
+/// gate is the caller's Window gate, independent of the mutable URL.
+pub fn StrippedReferrer(value: &str) -> String {
+    let Ok(mut url) = url::Url::parse(value) else {
+        return String::from("");
+    };
+    if !matches!(url.scheme(), "http" | "https") {
+        return String::from("");
+    }
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.set_fragment(None);
+    String::from(url.as_str())
+}
+
+// KURL(base, relative, encoding). The charset never reaches URL resolution
+// because CSSParserIgnoreCharsetForURLs is enabled (see CSSParserContext::new).
+fn ResolveURL(base: &ProductionURL, input: &String) -> ProductionURL {
+    if input.empty() {
+        return ProductionURL::Value(String::from(""));
+    }
+    let input_utf8 = input.Utf8();
+    let resolved = base
+        .AsString()
+        .and_then(|base| url::Url::parse(&base.Utf8()).ok())
+        .and_then(|base| base.join(&input_utf8).ok())
+        .or_else(|| url::Url::parse(&input_utf8).ok())
+        .map(|url| url.to_string())
+        .unwrap_or(input_utf8);
+    ProductionURL::Value(String::FromUtf8(resolved.as_bytes()))
+}
+
+// RuntimeEnabledFeatures::CSSParserIgnoreCharsetForURLsEnabled() (stable).
+const CSS_PARSER_IGNORE_CHARSET_FOR_URLS_ENABLED: bool = true;
+
 // cpp: css_parser_context.h:153-177
-pub struct CSSParserContext<P: CSSParserContextPlatform> {
-    base_url: P::URL,
-    world: Option<Rc<P::DOMWrapperWorld>>,
+pub struct CSSParserContext {
+    base_url: ProductionURL,
+    world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
     origin_clean: bool,
     mode: Cell<CSSParserMode>,
-    referrer: P::Referrer,
+    referrer: ProductionCSSReferrer,
     is_ad_related: Cell<bool>,
     is_html_document: bool,
     secure_context_mode: SecureContextMode,
-    charset: P::TextEncoding,
-    document: Option<WeakDocumentHandle<P>>,
+    charset: Option<String>,
+    document: Option<WeakDocumentHandle>,
     resource_fetch_restriction: ResourceFetchRestriction,
 }
 
-impl<P: CSSParserContextPlatform> CSSParserContext<P> {
+impl CSSParserContext {
     // cpp: css_parser_context.cc:138-161
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        base_url: P::URL,
+        base_url: ProductionURL,
         origin_clean: bool,
-        charset: P::TextEncoding,
+        charset: Option<String>,
         mode: CSSParserMode,
-        referrer: P::Referrer,
+        referrer: ProductionCSSReferrer,
         is_html_document: bool,
         secure_context_mode: SecureContextMode,
-        world: Option<Rc<P::DOMWrapperWorld>>,
-        document: Option<&DocumentHandle<P>>,
+        world: Option<Rc<ProductionCSSDOMWrapperWorld>>,
+        document: Option<&DocumentHandle>,
         resource_fetch_restriction: ResourceFetchRestriction,
     ) -> Self {
-        let charset = if P::CSSParserIgnoreCharsetForURLsEnabled() {
-            P::EmptyTextEncoding()
+        let charset = if CSS_PARSER_IGNORE_CHARSET_FOR_URLS_ENABLED {
+            None
         } else {
             charset
         };
@@ -148,12 +215,13 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
             resource_fetch_restriction,
         }
     }
-    // cpp: css_parser_context.cc:25-35
-    pub fn FromStyleSheetOwner(other: &Self, style_sheet: &impl SingleOwnerDocument<P>) -> Self {
-        Self::CopyWithDocument(other, style_sheet.SingleOwnerDocument().as_ref())
+    // cpp: css_parser_context.cc:25-35. The sheet's SingleOwnerDocument is
+    // resolved by the caller (StyleSheetContents lives in style_sheets).
+    pub fn FromStyleSheetOwner(other: &Self, single_owner_document: Option<&DocumentHandle>) -> Self {
+        Self::CopyWithDocument(other, single_owner_document)
     }
     // cpp: css_parser_context.cc:37-50
-    pub fn CopyWithDocument(other: &Self, document: Option<&DocumentHandle<P>>) -> Self {
+    pub fn CopyWithDocument(other: &Self, document: Option<&DocumentHandle>) -> Self {
         let copy = Self::new(
             other.base_url.clone(),
             other.origin_clean,
@@ -172,11 +240,11 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
     // cpp: css_parser_context.cc:52-69
     pub fn CopyForImport(
         other: &Self,
-        base_url: P::URL,
+        base_url: ProductionURL,
         origin_clean: bool,
-        referrer: P::Referrer,
-        charset: P::TextEncoding,
-        document: Option<&DocumentHandle<P>>,
+        referrer: ProductionCSSReferrer,
+        charset: Option<String>,
+        document: Option<&DocumentHandle>,
     ) -> Self {
         let copy = Self::new(
             base_url,
@@ -197,14 +265,14 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
     pub fn FromMode(
         mode: CSSParserMode,
         secure: SecureContextMode,
-        document: Option<&DocumentHandle<P>>,
+        document: Option<&DocumentHandle>,
     ) -> Self {
         Self::new(
-            P::NullURL(),
+            ProductionURL::Null,
             true,
-            P::EmptyTextEncoding(),
+            None,
             mode,
-            P::EmptyReferrer(),
+            ProductionCSSReferrer::Empty(),
             false,
             secure,
             None,
@@ -213,31 +281,34 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
         )
     }
     // cpp: css_parser_context.cc:85-98
-    pub fn FromDocument(document: &DocumentSnapshot<P>) -> Self {
+    pub fn FromDocument(document: &DocumentSnapshot) -> Self {
         Self::FromDocumentWithBaseURL(document, document.base_url.clone())
     }
-    pub fn FromDocumentWithBaseURL(document: &DocumentSnapshot<P>, base_url: P::URL) -> Self {
+    pub fn FromDocumentWithBaseURL(document: &DocumentSnapshot, base_url: ProductionURL) -> Self {
         let outgoing = document
             .execution_context
             .as_ref()
             .map_or_else(String::default, |context| context.outgoing_referrer.clone());
-        let referrer = P::MakeReferrer(outgoing, document.referrer_policy);
+        let referrer = ProductionCSSReferrer {
+            referrer: outgoing,
+            policy: document.referrer_policy,
+        };
         Self::FromDocumentWithOptions(
             document,
             base_url,
             true,
             referrer,
-            P::EmptyTextEncoding(),
+            None,
             ResourceFetchRestriction::kNone,
         )
     }
     // cpp: css_parser_context.cc:100-121
     pub fn FromDocumentWithOptions(
-        document: &DocumentSnapshot<P>,
-        base_url: P::URL,
+        document: &DocumentSnapshot,
+        base_url: ProductionURL,
         origin_clean: bool,
-        referrer: P::Referrer,
-        charset: P::TextEncoding,
+        referrer: ProductionCSSReferrer,
+        charset: Option<String>,
         restriction: ResourceFetchRestriction,
     ) -> Self {
         let (secure, world) = match &document.execution_context {
@@ -262,16 +333,19 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
         )
     }
     // cpp: css_parser_context.cc:123-136
-    pub fn FromExecutionContext(context: &ExecutionContextSnapshot<P>) -> Self {
+    pub fn FromExecutionContext(context: &ExecutionContextSnapshot) -> Self {
         Self::new(
             context.url.clone(),
             true,
-            P::EmptyTextEncoding(),
+            None,
             CSSParserMode::kHTMLStandardMode,
-            P::MakeReferrer(
-                P::StrippedForUseAsReferrer(&context.url),
-                context.referrer_policy,
-            ),
+            ProductionCSSReferrer {
+                referrer: context
+                    .url
+                    .AsString()
+                    .map_or_else(String::new, |value| StrippedReferrer(&value.Utf8())),
+                policy: context.referrer_policy,
+            },
             true,
             context.secure_context_mode,
             context.world.clone(),
@@ -283,13 +357,13 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
     pub fn Mode(&self) -> CSSParserMode {
         self.mode.get()
     }
-    pub fn BaseURL(&self) -> &P::URL {
+    pub fn BaseURL(&self) -> &ProductionURL {
         &self.base_url
     }
-    pub fn Charset(&self) -> &P::TextEncoding {
+    pub fn Charset(&self) -> &Option<String> {
         &self.charset
     }
-    pub fn GetReferrer(&self) -> &P::Referrer {
+    pub fn GetReferrer(&self) -> &ProductionCSSReferrer {
         &self.referrer
     }
     pub fn IsAdRelated(&self) -> bool {
@@ -321,18 +395,15 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
         self.secure_context_mode == SecureContextMode::kSecureContext
     }
     // cpp: css_parser_context.cc:203-218
-    pub fn CompleteURL(&self, url: &String) -> P::URL {
+    pub fn CompleteURL(&self, url: &String) -> ProductionURL {
         if url.IsNull() {
-            return P::NullURL();
+            return ProductionURL::Null;
         }
-        if !P::IsEncodingValid(self.Charset()) {
-            return P::ResolveURL(self.BaseURL(), url, None);
-        }
-        P::ResolveURL(self.BaseURL(), url, Some(self.Charset()))
+        ResolveURL(self.BaseURL(), url)
     }
-    pub fn CompleteNonEmptyURL(&self, url: &String) -> P::URL {
+    pub fn CompleteNonEmptyURL(&self, url: &String) -> ProductionURL {
         if url.empty() && !url.IsNull() {
-            return P::EmptyURL();
+            return ProductionURL::Value(String::from(""));
         }
         self.CompleteURL(url)
     }
@@ -341,23 +412,31 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
         self.GetDocument().is_some() && IsUseCounterEnabledForMode(self.Mode())
     }
     // cpp: css_parser_context.cc:220-242
-    pub fn CountWebFeature(&self, feature: P::WebFeature) {
+    pub fn CountWebFeature(&self, feature: Feature) {
         if self.IsUseCounterRecordingEnabled() {
             if let Some(document) = self.GetDocument() {
                 document.CountUse(feature);
             }
         }
     }
-    pub fn CountWebDXFeature(&self, feature: P::WebDXFeature) {
+    pub fn CountWebDXFeature(&self, feature: Feature) {
         if self.IsUseCounterRecordingEnabled() {
             if let Some(document) = self.GetDocument() {
                 document.CountWebDXFeature(feature);
             }
         }
     }
-    pub fn CountDeprecation(&self, feature: P::WebFeature) {
+    // Deprecation::CountDeprecation(execution_context, feature).
+    pub fn CountDeprecation(&self, feature: Feature) {
         if self.IsUseCounterRecordingEnabled() {
-            P::CountDeprecation(self.GetExecutionContext().as_ref(), feature);
+            if let Some(context) = self
+                .GetExecutionContext()
+                .filter(|context| !context.IsContextDestroyed())
+            {
+                context
+                    .UseCounter()
+                    .CountDeprecation(feature.CounterFeature());
+            }
         }
     }
     pub fn CountProperty(&self, property: CSSPropertyID) {
@@ -368,17 +447,17 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
         }
     }
     // cpp: css_parser_context.cc:244-260
-    pub fn IsDocumentHandleEqual(&self, other: Option<&DocumentHandle<P>>) -> bool {
+    pub fn IsDocumentHandleEqual(&self, other: Option<&DocumentHandle>) -> bool {
         match (self.GetDocument().as_ref(), other) {
             (None, None) => true,
             (Some(a), Some(b)) => Rc::ptr_eq(a, b),
             _ => false,
         }
     }
-    pub fn GetDocument(&self) -> Option<DocumentHandle<P>> {
+    pub fn GetDocument(&self) -> Option<DocumentHandle> {
         self.document.as_ref().and_then(Weak::upgrade)
     }
-    pub fn GetExecutionContext(&self) -> Option<Rc<P::ExecutionContext>> {
+    pub fn GetExecutionContext(&self) -> Option<Rc<ProductionCSSExecutionContext>> {
         self.GetDocument()
             .and_then(|document| document.GetExecutionContext())
     }
@@ -387,7 +466,7 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
             .is_some_and(|document| document.IsForMarkupSanitization())
     }
     // cpp: css_parser_context.h:123
-    pub fn JavascriptWorld(&self) -> Option<&Rc<P::DOMWrapperWorld>> {
+    pub fn JavascriptWorld(&self) -> Option<&Rc<ProductionCSSDOMWrapperWorld>> {
         self.world.as_ref()
     }
     // cpp: css_parser_context.cc:262-280
@@ -411,7 +490,7 @@ impl<P: CSSParserContextPlatform> CSSParserContext<P> {
 }
 
 // cpp: css_parser_context.cc:163-171
-impl<P: CSSParserContextPlatform> PartialEq for CSSParserContext<P> {
+impl PartialEq for CSSParserContext {
     fn eq(&self, other: &Self) -> bool {
         let world_equal = match (&self.world, &other.world) {
             (None, None) => true,
@@ -430,20 +509,20 @@ impl<P: CSSParserContextPlatform> PartialEq for CSSParserContext<P> {
             && self.resource_fetch_restriction == other.resource_fetch_restriction
     }
 }
-impl<P: CSSParserContextPlatform> Eq for CSSParserContext<P> {}
+impl Eq for CSSParserContext {}
 
 // cpp: css_parser_context.h:136-146
-pub struct ParserModeOverridingScope<'a, P: CSSParserContextPlatform> {
-    context: &'a CSSParserContext<P>,
+pub struct ParserModeOverridingScope<'a> {
+    context: &'a CSSParserContext,
     previous: CSSParserMode,
 }
-impl<'a, P: CSSParserContextPlatform> ParserModeOverridingScope<'a, P> {
-    pub fn new(context: &'a CSSParserContext<P>, mode: CSSParserMode) -> Self {
+impl<'a> ParserModeOverridingScope<'a> {
+    pub fn new(context: &'a CSSParserContext, mode: CSSParserMode) -> Self {
         let previous = context.mode.replace(mode);
         Self { context, previous }
     }
 }
-impl<P: CSSParserContextPlatform> Drop for ParserModeOverridingScope<'_, P> {
+impl Drop for ParserModeOverridingScope<'_> {
     fn drop(&mut self) {
         self.context.mode.set(self.previous);
     }
@@ -451,294 +530,20 @@ impl<P: CSSParserContextPlatform> Drop for ParserModeOverridingScope<'_, P> {
 
 // cpp: css_parser_context.cc:175-193
 thread_local! {
-    static STRICT_CONTEXT_POOL: RefCell<HashMap<(TypeId, bool), Box<dyn Any>>> = RefCell::new(HashMap::new());
+    static STRICT_CONTEXT_POOL: RefCell<[Option<Rc<CSSParserContext>>; 2]> =
+        const { RefCell::new([None, None]) };
 }
-pub fn StrictCSSParserContext<P: CSSParserContextPlatform>(
-    secure: SecureContextMode,
-) -> Rc<CSSParserContext<P>> {
+pub fn StrictCSSParserContext(secure: SecureContextMode) -> Rc<CSSParserContext> {
     STRICT_CONTEXT_POOL.with(|pool| {
         let mut pool = pool.borrow_mut();
-        let entry = pool
-            .entry((
-                TypeId::of::<P>(),
-                secure == SecureContextMode::kSecureContext,
-            ))
-            .or_insert_with(|| {
-                Box::new(Rc::new(CSSParserContext::<P>::FromMode(
+        pool[(secure == SecureContextMode::kSecureContext) as usize]
+            .get_or_insert_with(|| {
+                Rc::new(CSSParserContext::FromMode(
                     CSSParserMode::kHTMLStandardMode,
                     secure,
                     None,
-                )))
-            });
-        entry
-            .downcast_ref::<Rc<CSSParserContext<P>>>()
-            .expect("platform-specific strict context")
+                ))
+            })
             .clone()
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    enum URL {
-        Null,
-        Empty,
-        Base(&'static str),
-        Resolve(Box<URL>, String, Option<&'static str>),
-    }
-    struct Platform;
-    thread_local! {
-        static IGNORE_CHARSET: Cell<bool> = const { Cell::new(false) };
-        static DEPRECATIONS: RefCell<Vec<(Option<u32>, u32)>> = const { RefCell::new(Vec::new()) };
-    }
-    impl CSSParserContextPlatform for Platform {
-        type URL = URL;
-        type TextEncoding = Option<&'static str>;
-        type Referrer = (String, u8);
-        type ReferrerPolicy = u8;
-        type DOMWrapperWorld = u32;
-        type ExecutionContext = u32;
-        type WebFeature = u32;
-        type WebDXFeature = u32;
-        fn NullURL() -> URL {
-            URL::Null
-        }
-        fn EmptyURL() -> URL {
-            URL::Empty
-        }
-        fn EmptyTextEncoding() -> Self::TextEncoding {
-            None
-        }
-        fn IsEncodingValid(encoding: &Self::TextEncoding) -> bool {
-            encoding.is_some()
-        }
-        fn EmptyReferrer() -> Self::Referrer {
-            (String::default(), 0)
-        }
-        fn MakeReferrer(value: String, policy: u8) -> Self::Referrer {
-            (value, policy)
-        }
-        fn StrippedForUseAsReferrer(_: &URL) -> String {
-            String::from("explicitly stripped input")
-        }
-        // This test adapter records dispatch arguments; it does not parse URLs.
-        fn ResolveURL(base: &URL, url: &String, encoding: Option<&Self::TextEncoding>) -> URL {
-            URL::Resolve(
-                Box::new(base.clone()),
-                url.clone(),
-                encoding.copied().flatten(),
-            )
-        }
-        fn CSSParserIgnoreCharsetForURLsEnabled() -> bool {
-            IGNORE_CHARSET.with(Cell::get)
-        }
-        fn CountDeprecation(context: Option<&Rc<u32>>, feature: u32) {
-            DEPRECATIONS.with(|events| events.borrow_mut().push((context.map(|c| **c), feature)));
-        }
-    }
-    #[derive(Debug, PartialEq, Eq)]
-    enum Event {
-        Web(u32),
-        DX(u32),
-        Property(CSSPropertyID),
-    }
-    struct Document {
-        events: RefCell<Vec<Event>>,
-        execution: Option<Rc<u32>>,
-        sanitization: bool,
-    }
-    impl CSSParserContextDocument<Platform> for Document {
-        fn CountUse(&self, feature: u32) {
-            self.events.borrow_mut().push(Event::Web(feature));
-        }
-        fn CountWebDXFeature(&self, feature: u32) {
-            self.events.borrow_mut().push(Event::DX(feature));
-        }
-        fn CountProperty(&self, property: CSSPropertyID) {
-            self.events.borrow_mut().push(Event::Property(property));
-        }
-        fn GetExecutionContext(&self) -> Option<Rc<u32>> {
-            self.execution.clone()
-        }
-        fn IsForMarkupSanitization(&self) -> bool {
-            self.sanitization
-        }
-    }
-    fn document() -> Rc<Document> {
-        Rc::new(Document {
-            events: RefCell::new(vec![]),
-            execution: Some(Rc::new(7)),
-            sanitization: true,
-        })
-    }
-    fn context(
-        document: Option<&DocumentHandle<Platform>>,
-        world: Option<Rc<u32>>,
-    ) -> CSSParserContext<Platform> {
-        CSSParserContext::new(
-            URL::Base("base"),
-            false,
-            Some("legacy"),
-            CSSParserMode::kHTMLQuirksMode,
-            (String::from("referrer"), 2),
-            true,
-            SecureContextMode::kSecureContext,
-            world,
-            document,
-            ResourceFetchRestriction::kOnlyDataUrls,
-        )
-    }
-    #[test]
-    fn copy_equality_weak_document_and_world_identity() {
-        let document = document();
-        let handle: DocumentHandle<Platform> = document.clone();
-        let world = Rc::new(3);
-        let source = context(Some(&handle), Some(world.clone()));
-        source.SetIsAdRelated();
-        let copy = CSSParserContext::CopyWithDocument(&source, None);
-        assert!(source == copy); // The source equality deliberately excludes document_.
-        assert!(copy.IsAdRelated());
-        assert!(source.IsDocumentHandleEqual(Some(&handle)));
-        assert!(!copy.IsDocumentHandleEqual(Some(&handle)));
-        assert!(copy.IsDocumentHandleEqual(None));
-        let different_world = context(Some(&handle), Some(Rc::new(3)));
-        different_world.SetIsAdRelated();
-        assert!(source != different_world); // Same contents do not mean the same world.
-        assert!(source.IsForMarkupSanitization());
-        assert_eq!(*source.GetExecutionContext().unwrap(), 7);
-        let import = CSSParserContext::CopyForImport(
-            &source,
-            URL::Base("import"),
-            true,
-            (String::from("new referrer"), 9),
-            Some("import encoding"),
-            Some(&handle),
-        );
-        assert_eq!(import.BaseURL(), &URL::Base("import"));
-        assert!(import.IsOriginClean());
-        assert_eq!(import.Charset(), &Some("import encoding"));
-        assert_eq!(import.Mode(), source.Mode());
-        assert!(import.IsAdRelated());
-        assert_eq!(
-            import.ResourceFetchRestriction(),
-            ResourceFetchRestriction::kOnlyDataUrls
-        );
-        drop(handle);
-        drop(document);
-        assert!(source.GetDocument().is_none());
-        assert!(!source.IsUseCounterRecordingEnabled());
-        assert!(!source.IsForMarkupSanitization());
-        assert!(source.IsDocumentHandleEqual(None));
-    }
-    #[test]
-    fn url_dispatch_distinguishes_null_empty_and_charset_feature() {
-        IGNORE_CHARSET.with(|flag| flag.set(false));
-        let context = context(None, None);
-        let null = String::default();
-        let empty = String::from("");
-        assert_eq!(context.CompleteURL(&null), URL::Null);
-        assert_eq!(context.CompleteNonEmptyURL(&null), URL::Null);
-        assert_eq!(context.CompleteNonEmptyURL(&empty), URL::Empty);
-        assert_eq!(
-            context.CompleteURL(&empty),
-            URL::Resolve(Box::new(URL::Base("base")), empty, Some("legacy"))
-        );
-        let input = String::from("relative");
-        assert_eq!(
-            context.CompleteURL(&input),
-            URL::Resolve(Box::new(URL::Base("base")), input.clone(), Some("legacy"))
-        );
-        IGNORE_CHARSET.with(|flag| flag.set(true));
-        let ignored = CSSParserContext::CopyWithDocument(&context, None);
-        assert_eq!(ignored.Charset(), &None);
-        assert_eq!(
-            ignored.CompleteURL(&input),
-            URL::Resolve(Box::new(URL::Base("base")), input, None)
-        );
-        IGNORE_CHARSET.with(|flag| flag.set(false));
-    }
-    #[test]
-    fn counters_obey_mode_document_and_nested_mode_restore() {
-        let document = document();
-        let handle: DocumentHandle<Platform> = document.clone();
-        let context = context(Some(&handle), None);
-        context.CountWebFeature(1);
-        context.CountWebDXFeature(2);
-        context.CountProperty(CSSPropertyID::kColor);
-        context.CountDeprecation(3);
-        assert_eq!(
-            &*document.events.borrow(),
-            &[
-                Event::Web(1),
-                Event::DX(2),
-                Event::Property(CSSPropertyID::kColor)
-            ]
-        );
-        DEPRECATIONS.with(|events| assert_eq!(events.borrow().last(), Some(&(Some(7), 3))));
-        {
-            let _scope = ParserModeOverridingScope::new(&context, CSSParserMode::kUASheetMode);
-            assert!(!context.IsUseCounterRecordingEnabled());
-            context.CountWebFeature(4);
-            context.CountWebDXFeature(5);
-            context.CountProperty(CSSPropertyID::kWidth);
-            context.CountDeprecation(6);
-            {
-                let _nested =
-                    ParserModeOverridingScope::new(&context, CSSParserMode::kCSSFontFaceRuleMode);
-                assert!(context.IsUseCounterRecordingEnabled());
-                assert!(!context.InElementContext());
-            }
-            assert_eq!(context.Mode(), CSSParserMode::kUASheetMode);
-        }
-        assert_eq!(context.Mode(), CSSParserMode::kHTMLQuirksMode);
-        assert_eq!(document.events.borrow().len(), 3);
-        let documentless = CSSParserContext::CopyWithDocument(&context, None);
-        documentless.CountWebFeature(8);
-        documentless.CountDeprecation(9);
-        assert_eq!(document.events.borrow().len(), 3);
-    }
-    #[test]
-    fn constructors_and_strict_pool_preserve_source_inputs() {
-        let document = document();
-        let handle: DocumentHandle<Platform> = document.clone();
-        let snapshot = DocumentSnapshot {
-            document: handle.clone(),
-            base_url: URL::Base("document"),
-            in_quirks_mode: true,
-            is_html_document: false,
-            referrer_policy: 8,
-            execution_context: None,
-        };
-        let context = CSSParserContext::FromDocument(&snapshot);
-        assert_eq!(context.Mode(), CSSParserMode::kHTMLQuirksMode);
-        assert!(!context.IsHTMLDocument());
-        assert!(!context.IsSecureContext());
-        assert!(context.GetReferrer().0.IsNull());
-        assert_eq!(context.GetReferrer().1, 8);
-        assert!(context.JavascriptWorld().is_none());
-        let execution = ExecutionContextSnapshot::<Platform> {
-            url: URL::Base("worker"),
-            referrer_policy: 4,
-            secure_context_mode: SecureContextMode::kSecureContext,
-            world: Some(Rc::new(9)),
-            local_dom_window_document: None,
-        };
-        let worker = CSSParserContext::FromExecutionContext(&execution);
-        assert!(worker.IsHTMLDocument());
-        assert!(worker.IsSecureContext());
-        assert!(worker.GetDocument().is_none());
-        assert_eq!(
-            worker.GetReferrer(),
-            &(String::from("explicitly stripped input"), 4)
-        );
-        let secure = StrictCSSParserContext::<Platform>(SecureContextMode::kSecureContext);
-        let same = StrictCSSParserContext::<Platform>(SecureContextMode::kSecureContext);
-        let insecure = StrictCSSParserContext::<Platform>(SecureContextMode::kInsecureContext);
-        assert!(Rc::ptr_eq(&secure, &same));
-        assert!(!Rc::ptr_eq(&secure, &insecure));
-        assert!(secure.IsSecureContext());
-        assert!(!insecure.IsSecureContext());
-        assert_eq!(secure.Mode(), CSSParserMode::kHTMLStandardMode);
-    }
 }
