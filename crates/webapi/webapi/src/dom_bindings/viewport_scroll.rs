@@ -10,11 +10,20 @@ use webapi_window::viewport_scroll::{
 
 pub use webapi_window::doors::{ViewportScrollBehavior, ViewportScrollState};
 
-/// The element scroll door as the Window branch's fallback write.
-fn ElementScrollDoor(
-    write: Option<&mut webapi_dom::doors::WriteElementScroll>,
-) -> Option<&mut dyn FnMut(HostObjectId, foundation::LayoutOffset)> {
-    write.map(|write| &mut **write as &mut dyn FnMut(HostObjectId, foundation::LayoutOffset))
+/// The element scroll door as the Window branch's fallback write. The
+/// Window area names the scrolling element by its wrapper id; the door
+/// takes the wrapper's native `dom::Element`.
+fn ElementScrollDoor<'a>(
+    document: &'a RefCell<DOM>,
+    write: Option<&'a mut webapi_dom::doors::WriteElementScroll>,
+) -> Option<impl FnMut(HostObjectId, foundation::LayoutOffset) + 'a> {
+    write.map(move |write| {
+        move |receiver: HostObjectId, offset: foundation::LayoutOffset| {
+            if let Some(element) = webapi_dom::geometry::ElementFor(document, receiver) {
+                write(element, offset)
+            }
+        }
+    })
 }
 
 impl DOMJavaScriptBindings {
@@ -30,13 +39,18 @@ impl DOMJavaScriptBindings {
         arguments: &[HostValue],
     ) -> Option<HostContinuation> {
         let store = self.window_store.clone();
+        let document: &RefCell<DOM> = &self.document;
         let host = &mut self.services.host;
         let (read, write) = (&mut host.read_viewport_scroll, &mut host.write_viewport_scroll);
         let mut viewport = |arguments: &[HostValue], fallback: Option<&mut webapi_dom::doors::WriteElementScroll>| {
-            let _ = WindowScroll(read.as_mut(), write.as_mut(), ElementScrollDoor(fallback), 0, "viewportScroll", arguments);
+            let mut fallback = ElementScrollDoor(document, fallback);
+            let fallback = fallback
+                .as_mut()
+                .map(|write| write as &mut dyn FnMut(HostObjectId, foundation::LayoutOffset));
+            let _ = WindowScroll(read.as_mut(), write.as_mut(), fallback, 0, "viewportScroll", arguments);
         };
         webapi_dom::geometry_wrappers::PrepareElementScroll(
-            &self.document,
+            document,
             host.read_metric.as_mut(),
             host.write_scroll.as_mut(),
             &mut viewport,
@@ -106,7 +120,9 @@ impl DOMJavaScriptBindings {
         };
         // This synchronous host call changes the native offset. Its existing
         // owner handles invalidation, coalesced scroll events and presentation.
-        write(state.target_node_id, offset);
+        if let Some(element) = webapi_dom::geometry::ElementFor(&self.document, state.target_node_id) {
+            write(element, offset);
+        }
         Ok(())
     }
 }

@@ -830,11 +830,11 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                 );
             }
         })),
-        write_scroll: Some(Box::new(move |node, offset| {
+        write_scroll: Some(Box::new(move |element: dom::Element, offset| {
             if let Some(frame) = direct_frame.upgrade() {
                 frame.SetProgrammaticScrollOffset(
                     &direct_runtime,
-                    node,
+                    element.Id(),
                     offset,
                     ViewportScrollBehavior::Instant,
                     compositor_values::scroll_source_type::ScrollSourceType::kAbsoluteScroll,
@@ -858,7 +858,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
             runtime.style.borrow().CSSOMSource(),
             runtime.resources.ReferrerPolicyReadHandle(),
         )),
-        update_style: Some(Box::new(move |id| {
+        update_style: Some(Box::new(move |node: dom::Node| {
             let Some(frame) = style_frame.upgrade() else {
                 return;
             };
@@ -888,7 +888,7 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                     page.forced_colors.get(),
                     page.style_font_metrics.clone(),
                 );
-            if let Some(node) = document.GetDocument().FindNodeById(id) {
+            if let Some(node) = node.Index(document.GetDocument()) {
                 crate::style_services::EnsureComputedStyleForNode(
                     &mut style_runtime.style.borrow_mut(),
                     &mut document,
@@ -908,7 +908,8 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
             sheets.document.AppendStyleSheet(sheet);
         })),
         read_font_loading: Some(Box::new(move || fonts.resources.HasPendingFonts())),
-        read_geometry: Some(Box::new(move |id| {
+        read_geometry: Some(Box::new(move |element: dom::Element| {
+            let id = element.Id();
             let frame_layout_zoom = geometry.constraints.borrow().layout_zoom_factor as f32;
             let standardized_browser_zoom = geometry
                 .document
@@ -932,7 +933,8 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
                         .collect()
                 })
         })),
-        read_metric: Some(Box::new(move |id, name| {
+        read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
+            let id = element.Id();
             let query = layout::output::LayoutMetric::try_from(name).ok()?;
             metric
                 .layout
@@ -943,10 +945,10 @@ fn FrameDOMHost(frame: &Rc<LocalFrame>, runtime: &Rc<LocalFrameRuntime>) -> DOMB
         })),
         // Element::innerText (element_inner_text.cc:502-513): the
         // ElementInnerTextCollector over the resident layout tree.
-        read_inner_text: Some(Box::new(move |id| {
+        read_inner_text: Some(Box::new(move |element: dom::Element| {
             let layout = inner_text.layout.borrow();
             let owner = inner_text.document.borrow();
-            ElementInnerTextFromLayout(layout.Output().as_ref(), owner.GetDocument(), id)
+            ElementInnerTextFromLayout(layout.Output().as_ref(), owner.GetDocument(), element)
         })),
         ..Default::default()
     }
@@ -1339,11 +1341,11 @@ impl LocalFrameWindow {
 /// Element::GetInnerTextWithoutUpdate (element_inner_text.cc:511-513):
 /// Interaction's ElementInnerTextCollector over `output`'s resident
 /// LayoutObjects (`LayoutNode::InnerTextLayoutFacts` / `ForEachInnerTextRun`)
-/// for element `id`; the door of HTMLElement.innerText's getter.
+/// for `element`; the door of HTMLElement.innerText's getter.
 pub(crate) fn ElementInnerTextFromLayout(
     output: Option<&layout::output::LayoutOutput<'_>>,
     document: &dom::Document,
-    id: u64,
+    element: dom::Element,
 ) -> Option<Vec<u16>> {
     use interaction::editing::core::editing::element_inner_text::{
         ElementInnerText, InnerTextFacts, InnerTextLayoutFns,
@@ -1369,7 +1371,7 @@ pub(crate) fn ElementInnerTextFromLayout(
             });
         }
     };
-    let index = document.FindNodeById(id)?;
+    let index = element.Index(document)?;
     Some(ElementInnerText(
         document,
         index,

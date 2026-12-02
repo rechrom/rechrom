@@ -9,7 +9,7 @@
 use std::cell::RefCell;
 
 use dom::DOM;
-use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostResult, HostValue};
+use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue};
 use webapi_bindings::host_result::value as host_value;
 use webapi_bindings::named_properties::{NAMED_QUERY, NAMED_SETTER};
 use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
@@ -21,12 +21,11 @@ use crate::idl::CSSStyleDeclarationImpl;
 use crate::doors::{ReadUsedMetric, UpdateStyleForNode};
 
 /// CSSComputedStyleDeclaration::GetPropertyValue for one CSS property name
-/// of the element `node` (wrapper id `receiver`). Always `Some`; the option
+/// of the element at arena index `node`. Always `Some`; the option
 /// is the facade's CallDOMService "handled" shape.
 // cpp: webapi/dom_bindings.cc (computedStyle)
 pub fn GetPropertyValue(
     document_owner: &RefCell<DOM>,
-    receiver: HostObjectId,
     node: usize,
     property: &str,
     update_style: Option<&mut UpdateStyleForNode>,
@@ -36,7 +35,10 @@ pub fn GetPropertyValue(
     let layout_dependent = matches!(property, "width" | "height");
     trace.set("layout_dependent", layout_dependent as u8 as f64);
     if let Some(update) = update_style {
-        update(receiver);
+        // The handle is read before the door runs: the Page borrows the
+        // Document mutably for the style update.
+        let handle = document_owner.borrow().GetDocument().NodeHandle(node);
+        update(handle);
     }
     // CSSComputedStyleDeclaration::GetPropertyCSSValue updates style and
     // any required layout before borrowing the current computed style.
@@ -69,7 +71,8 @@ pub fn GetPropertyValue(
                 ("width", false) => "contentWidth",
                 _ => "contentHeight",
             };
-            read_metric.and_then(|read| read(receiver, name))
+            let element = document_owner.borrow().GetDocument().ElementHandle(node);
+            read_metric.zip(element).and_then(|(read, element)| read(element, name))
         } else {
             None
         }
@@ -373,15 +376,13 @@ pub fn GetPropertyValue(
 pub struct ComputedStyleDeclarationBinding<'s, 'a> {
     services: &'s CSSBindingServices<'a>,
     element: usize,
-    receiver: HostObjectId,
 }
 
 impl<'s, 'a> ComputedStyleDeclarationBinding<'s, 'a> {
-    pub fn new(services: &'s CSSBindingServices<'a>, element: usize, receiver: HostObjectId) -> Self {
+    pub fn new(services: &'s CSSBindingServices<'a>, element: usize) -> Self {
         Self {
             services,
             element,
-            receiver,
         }
     }
 
@@ -390,7 +391,6 @@ impl<'s, 'a> ComputedStyleDeclarationBinding<'s, 'a> {
         let doors = &mut *doors;
         match GetPropertyValue(
             self.services.document_owner,
-            self.receiver,
             self.element,
             property,
             doors.update_style.as_deref_mut(),
@@ -463,14 +463,13 @@ impl CSSStyleDeclarationImpl for ComputedStyleDeclarationBinding<'_, '_> {
 
 /// CSSComputedStyleDeclaration's named property callbacks
 /// (V8CSSStyleDeclaration's interceptor on a computed declaration of
-/// element wrapper `element_id`, arena index `element`): reads are
+/// the element at arena index `element`): reads are
 /// getPropertyValue of the resolved property, writes of a supported
 /// property throw NoModificationAllowedError
 /// (css_computed_style_declaration.cc SetPropertyInternal).
 #[allow(clippy::too_many_arguments)]
 pub fn ComputedStyleNamedProperty(
     document_owner: &RefCell<DOM>,
-    element_id: HostObjectId,
     element: Option<usize>,
     member: &str,
     arguments: &[HostValue],
@@ -507,7 +506,6 @@ pub fn ComputedStyleNamedProperty(
             };
             GetPropertyValue(
                 document_owner,
-                element_id,
                 element,
                 &property.name,
                 update_style,

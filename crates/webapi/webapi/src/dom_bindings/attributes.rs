@@ -457,6 +457,6 @@ impl DOMJavaScriptBindings {
 impl DOMJavaScriptBindings {
     /// A used metric of an element (`webapi_dom::geometry_wrappers`).
     fn UsedMetric(&mut self, receiver: HostObjectId, name: &str) -> HostResult {
-        webapi_dom::geometry_wrappers::UsedMetric(self.services.host.read_metric.as_mut(), receiver, name)
+        webapi_dom::geometry_wrappers::UsedMetric(&self.document, self.services.host.read_metric.as_mut(), receiver, name)
     }
 }

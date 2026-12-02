@@ -32,7 +32,7 @@ pub type SimulatedClickHandler = Rc<dyn Fn(HostObjectId, &mut dyn JavaScriptHost
 /// Element::innerText (core/editing/element_inner_text.cc:502-513): the
 /// Page's ElementInnerTextCollector over the resident layout tree for the
 /// element; `None` when the element is unknown.
-pub type ReadInnerText = Box<dyn FnMut(HostObjectId) -> Option<Vec<u16>>>;
+pub type ReadInnerText = Box<dyn FnMut(dom::Element) -> Option<Vec<u16>>>;
 
 /// ListedElement::checkValidity / reportValidity and
 /// HTMLFormElement::checkValidity / reportValidity

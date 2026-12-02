@@ -73,10 +73,7 @@ impl CSSWrapperTable {
                 })
             }
             CSSWrapperKey::ComputedStyle(element_id) => {
-                node(element_id).map(|element| CSSReceiver::ComputedStyle {
-                    element,
-                    element_id,
-                })
+                node(element_id).map(|element| CSSReceiver::ComputedStyle { element })
             }
             CSSWrapperKey::StyleSheet(sheet) => Some(CSSReceiver::StyleSheet(sheet)),
             CSSWrapperKey::RuleList(sheet) => Some(CSSReceiver::RuleList(sheet)),

@@ -105,13 +105,16 @@ pub fn ConstructGeometry(
 /// Page's geometry door: a new DOMRectList / DOMRect wrapper.
 pub fn ElementGeometryCall(
     store: &impl DOMObjectStore,
+    document: &RefCell<DOM>,
     read_geometry: Option<&mut ReadElementGeometry>,
     receiver: u64,
     member: &str,
 ) -> Option<HostResult> {
     let object = match member {
-        "getClientRects" => geometry::ClientRects(read_geometry, receiver),
-        "getBoundingClientRect" => geometry::BoundingClientRect(read_geometry, receiver),
+        "getClientRects" => geometry::ClientRects(read_geometry, geometry::ElementFor(document, receiver)),
+        "getBoundingClientRect" => {
+            geometry::BoundingClientRect(read_geometry, geometry::ElementFor(document, receiver))
+        }
         _ => return None,
     };
     let wrapper = store.GeometryWrapper(object);
@@ -120,8 +123,14 @@ pub fn ElementGeometryCall(
 
 /// A used metric of an element (offset*, client*, scroll* sizes) from the
 /// Layout metric door (`geometry::UsedMetric`).
-pub fn UsedMetric(read_metric: Option<&mut ReadUsedMetric>, receiver: u64, name: &str) -> HostResult {
-    let metric = geometry::UsedMetric(read_metric, receiver, Some(&HostValue::String(name.into())));
+pub fn UsedMetric(
+    document: &RefCell<DOM>,
+    read_metric: Option<&mut ReadUsedMetric>,
+    receiver: u64,
+    name: &str,
+) -> HostResult {
+    let element = geometry::ElementFor(document, receiver);
+    let metric = geometry::UsedMetric(read_metric, element, Some(&HostValue::String(name.into())));
     value(HostValue::Number(metric))
 }
 
@@ -141,7 +150,7 @@ pub fn ElementScrollOffset(
     let Some(node) = NodeIndex(document, receiver) else {
         return type_error("Scrolling requires an element");
     };
-    geometry::ElementScrollOffset(document, receiver, node, arguments, read_metric, write_scroll)
+    geometry::ElementScrollOffset(document, node, arguments, read_metric, write_scroll)
 }
 
 /// The CSSOM View attributes of the generated Element (element.idl
@@ -179,7 +188,7 @@ pub fn ElementScrollAttribute(
             if setter.is_some() {
                 return None;
             }
-            Some(UsedMetric(read_metric, receiver, member))
+            Some(UsedMetric(document, read_metric, receiver, member))
         }
         _ => None,
     }
@@ -239,7 +248,7 @@ pub fn PrepareElementScroll(
             write_scroll,
         );
     } else {
-        geometry::ScrollElementBox(document, receiver, node, &request, read_metric, write_scroll);
+        geometry::ScrollElementBox(document, node, &request, read_metric, write_scroll);
     }
     Some(Box::new(move |runtime| {
         let capability = match runtime.NewPromiseCapability() {

@@ -14,15 +14,25 @@ use webapi_bindings::idl::{IDLException, IDLOperation, IDLResult};
 use crate::doors::ReadElementGeometry;
 use crate::idl::{DOMRectImpl, DOMRectInit, DOMRectListImpl, DOMRectReadOnlyImpl};
 
-/// One used layout metric through the `doors::ReadUsedMetric` door; 0 when
-/// unavailable, as Element.offsetWidth etc. read without a box.
+/// V8Element::ToWrappable: the native Element of wrapper `receiver`, the
+/// `dom::Element` of the Window's Document arena (a node wrapper's
+/// identity is its node's id there); `None` for any other node.
+pub fn ElementFor(document: &std::cell::RefCell<dom::DOM>, receiver: HostObjectId) -> Option<dom::Element> {
+    let owner = document.borrow();
+    let document = owner.GetDocument();
+    document.FindNodeById(receiver).and_then(|index| document.ElementHandle(index))
+}
+
+/// One used layout metric of `element` through the
+/// `doors::ReadUsedMetric` door; 0 when unavailable, as
+/// Element.offsetWidth etc. read without a box.
 pub fn UsedMetric(
     read: Option<&mut crate::doors::ReadUsedMetric>,
-    receiver: HostObjectId,
+    element: Option<dom::Element>,
     name: Option<&HostValue>,
 ) -> f64 {
-    match (name, read) {
-        (Some(HostValue::String(name)), Some(read)) => read(receiver, name).unwrap_or(0.0),
+    match (name, read, element) {
+        (Some(HostValue::String(name)), Some(read), Some(element)) => read(element, name).unwrap_or(0.0),
         _ => 0.0,
     }
 }
@@ -297,8 +307,8 @@ pub fn DispatchGeometry(
 
 /// Element::getClientRects (element.cc): the client rects as a new
 /// DOMRectList of DOMRects.
-pub fn ClientRects(read: Option<&mut ReadElementGeometry>, receiver: HostObjectId) -> GeometryObject {
-    let rects = read.map(|read| read(receiver)).unwrap_or_default();
+pub fn ClientRects(read: Option<&mut ReadElementGeometry>, element: Option<dom::Element>) -> GeometryObject {
+    let rects = read.zip(element).map(|(read, element)| read(element)).unwrap_or_default();
     GeometryObject::List(Rc::new(DOMRectListNative {
         rects: rects
             .into_iter()
@@ -310,8 +320,8 @@ pub fn ClientRects(read: Option<&mut ReadElementGeometry>, receiver: HostObjectI
 /// Element::GetBoundingClientRectNoLifecycleUpdate (element.cc): the union
 /// of the client rects' bounding boxes (gfx::RectF::Union skips an empty
 /// rect and replaces an empty one), an empty rect without any.
-pub fn BoundingClientRect(read: Option<&mut ReadElementGeometry>, receiver: HostObjectId) -> GeometryObject {
-    let rects = read.map(|read| read(receiver)).unwrap_or_default();
+pub fn BoundingClientRect(read: Option<&mut ReadElementGeometry>, element: Option<dom::Element>) -> GeometryObject {
+    let rects = read.zip(element).map(|(read, element)| read(element)).unwrap_or_default();
     let empty = |r: &(f64, f64, f64, f64)| r.2 <= 0.0 || r.3 <= 0.0;
     let mut result: Option<(f64, f64, f64, f64)> = None;
     for rect in rects {
@@ -334,15 +344,15 @@ pub fn BoundingClientRect(read: Option<&mut ReadElementGeometry>, receiver: Host
 }
 
 /// Element.scrollTop / scrollLeft (element.cc:2678-2690 and the setters):
-/// the `scrollOffset` host call on element wrapper `receiver` (arena index
-/// `node`) with an axis ("x" / "y") and, for a write, the new value. A read
+/// the `scrollOffset` host call on the element at arena index `node` (its
+/// `dom::Element` names it to the doors) with an axis ("x" / "y") and,
+/// for a write, the new value. A read
 /// synchronously updates layout through the used-metric door before reading
 /// the canonical offset; a write clamps to the scroll range and goes
 /// through the Page's scroll door (or the DOM's offset without one). The
 /// result is the offset in CSS pixels of the element's zoom.
 pub fn ElementScrollOffset(
     document: &std::cell::RefCell<dom::DOM>,
-    receiver: HostObjectId,
     node: usize,
     arguments: &[HostValue],
     mut read_metric: Option<&mut crate::doors::ReadUsedMetric>,
@@ -354,9 +364,10 @@ pub fn ElementScrollOffset(
     // Element::scrollTop/scrollLeft synchronously update layout before
     // reading its canonical offset (element.cc:2678-2690). The existing
     // native metric boundary performs that measurement/overflow clamp.
-    if let Some(read) = read_metric.as_deref_mut() {
+    let element = document.borrow().GetDocument().ElementHandle(node);
+    if let (Some(read), Some(element)) = (read_metric.as_deref_mut(), element) {
         let _ = read(
-            receiver,
+            element,
             if axis == "x" {
                 "minimumScrollLeft"
             } else {
@@ -373,14 +384,14 @@ pub fn ElementScrollOffset(
         .map_or(1.0, |style| style.EffectiveZoom() as f64);
     if let Some(HostValue::Number(value)) = arguments.get(1) {
         let mut value = if value.is_finite() { *value } else { 0.0 };
-        if let Some(read) = read_metric.as_deref_mut() {
+        if let (Some(read), Some(element)) = (read_metric.as_deref_mut(), element) {
             let (minimum, maximum) = if axis == "x" {
                 ("minimumScrollLeft", "maximumScrollLeft")
             } else {
                 ("minimumScrollTop", "maximumScrollTop")
             };
-            let minimum = read(receiver, minimum).unwrap_or(0.0);
-            let maximum = read(receiver, maximum).unwrap_or(minimum).max(minimum);
+            let minimum = read(element, minimum).unwrap_or(0.0);
+            let maximum = read(element, maximum).unwrap_or(minimum).max(minimum);
             value = value.clamp(minimum, maximum);
         }
         if axis == "x" {
@@ -388,8 +399,8 @@ pub fn ElementScrollOffset(
         } else {
             offset.y = value * zoom
         }
-        if let Some(write) = write_scroll {
-            write(receiver, offset)
+        if let (Some(write), Some(element)) = (write_scroll, element) {
+            write(element, offset)
         } else {
             document
                 .borrow_mut()
@@ -490,7 +501,6 @@ fn NormalizeNonFiniteScroll(value: f64) -> f64 {
 /// settles either way (the caller's).
 pub fn ScrollElementBox(
     document: &std::cell::RefCell<dom::DOM>,
-    receiver: HostObjectId,
     node: usize,
     request: &ElementScrollRequest,
     mut read_metric: Option<&mut crate::doors::ReadUsedMetric>,
@@ -500,10 +510,11 @@ pub fn ScrollElementBox(
     if !document.borrow().GetDocument().IsConnectedToDocument(node) {
         return;
     }
+    let element = document.borrow().GetDocument().ElementHandle(node);
     let mut range = |minimum: &str, maximum: &str| -> Option<(f64, f64)> {
-        let read = read_metric.as_deref_mut()?;
-        let minimum = read(receiver, minimum)?;
-        let maximum = read(receiver, maximum).unwrap_or(minimum).max(minimum);
+        let (read, element) = (read_metric.as_deref_mut()?, element?);
+        let minimum = read(element, minimum)?;
+        let maximum = read(element, maximum).unwrap_or(minimum).max(minimum);
         Some((minimum, maximum))
     };
     let horizontal = range("minimumScrollLeft", "maximumScrollLeft");
@@ -538,8 +549,8 @@ pub fn ScrollElementBox(
     if offset == current {
         return;
     }
-    if let Some(write) = write_scroll {
-        write(receiver, offset)
+    if let (Some(write), Some(element)) = (write_scroll, element) {
+        write(element, offset)
     } else {
         document
             .borrow_mut()

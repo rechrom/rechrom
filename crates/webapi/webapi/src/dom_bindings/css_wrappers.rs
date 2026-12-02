@@ -115,7 +115,7 @@ impl DOMJavaScriptBindings {
         let (next_id, classes, records, graph) = (&self.next_collection_id, &self.native_record_classes, &self.records, &self.host_graph);
         let exception = |name: &str, message: &str| Self::CreateDOMExceptionRecord(next_id, classes, records, graph, HostValue::String(name.into()), HostValue::String(message.into()));
         let host = &mut self.services.host;
-        webapi_css::computed_style::ComputedStyleNamedProperty(&self.document, element_id, element, member, arguments, &exception, host.update_style.as_mut(), host.read_metric.as_mut())
+        webapi_css::computed_style::ComputedStyleNamedProperty(&self.document, element, member, arguments, &exception, host.update_style.as_mut(), host.read_metric.as_mut())
     }
 }
 
