@@ -100,8 +100,7 @@ impl FontFeatureValuesRegistry {
 mod tests {
     use super::*;
     use crate::active_style_sheets::ActiveStyleSheet;
-    use crate::cascade_layer::CascadeLayer;
-    use crate::cascade_layer_map::CascadeLayerRuleSet;
+    use crate::rule_set::RuleSet;
     use crate::style_rule_font_feature_values::FeatureIndicesWithPriority;
 
     fn rule(families: &[&str], aliases: &[(&str, &[u32])]) -> Rc<StyleRuleFontFeatureValues> {
@@ -185,24 +184,17 @@ mod tests {
             .is_none());
     }
 
-    struct Rules(CascadeLayer);
-    impl CascadeLayerRuleSet for Rules {
-        fn CascadeLayers(&self) -> Option<&CascadeLayer> {
-            Some(&self.0)
-        }
-    }
-
     #[test]
     fn canonical_cross_sheet_layers_win_before_source_order_and_outer_wins_all_layers() {
-        let root_a = CascadeLayer::default();
-        let low_a = root_a.GetOrAddSubLayer(&[AtomicString::from_str("low")]);
-        let high_a = root_a.GetOrAddSubLayer(&[AtomicString::from_str("high")]);
-        let root_b = CascadeLayer::default();
-        let low_b = root_b.GetOrAddSubLayer(&[AtomicString::from_str("low")]);
-        let high_b = root_b.GetOrAddSubLayer(&[AtomicString::from_str("high")]);
+        let mut rules_a = RuleSet::new();
+        let low_a = rules_a.GetOrAddSubLayer(None, &[AtomicString::from_str("low")]);
+        let high_a = rules_a.GetOrAddSubLayer(None, &[AtomicString::from_str("high")]);
+        let mut rules_b = RuleSet::new();
+        let low_b = rules_b.GetOrAddSubLayer(None, &[AtomicString::from_str("low")]);
+        let high_b = rules_b.GetOrAddSubLayer(None, &[AtomicString::from_str("high")]);
         let sheets = [
-            ActiveStyleSheet::new(Rc::new(()), Some(Rc::new(Rules(root_a)))),
-            ActiveStyleSheet::new(Rc::new(()), Some(Rc::new(Rules(root_b)))),
+            ActiveStyleSheet::new(Rc::new(()), Some(Rc::new(rules_a))),
+            ActiveStyleSheet::new(Rc::new(()), Some(Rc::new(rules_b))),
         ];
         let layers = CascadeLayerMap::new(&sheets);
         let mut registry = FontFeatureValuesRegistry::default();

@@ -10,12 +10,6 @@ use crate::cascade_layer::CascadeLayer;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-// Kept (S2c): the production impl is RuleSet<B>, still generic over the
-// StyleRule<D> dependency parameter; made concrete with RuleSet in the next round.
-pub trait CascadeLayerRuleSet {
-    fn CascadeLayers(&self) -> Option<&CascadeLayer>;
-}
-
 pub struct CascadeLayerMap {
     canonical_root_layer_: CascadeLayer,
     layer_order_map_: HashMap<CascadeLayer, u16>,
@@ -49,17 +43,15 @@ fn ComputeLayerOrder(
 impl CascadeLayerMap {
     pub const kImplicitOuterLayerOrder: u16 = u16::MAX;
 
-    pub fn new<S, R>(sheets: &[ActiveStyleSheet<S, R>]) -> Self
-    where
-        R: CascadeLayerRuleSet,
-    {
+    pub fn new<S>(sheets: &[ActiveStyleSheet<S>]) -> Self {
         let canonical_root_layer = CascadeLayer::default();
         let mut canonical_layer_map = HashMap::new();
         for sheet in sheets {
             if let Some(root) = sheet
                 .rule_set
                 .as_ref()
-                .and_then(|rule_set| rule_set.CascadeLayers())
+                .filter(|rule_set| rule_set.HasCascadeLayers())
+                .map(|rule_set| rule_set.CascadeLayers())
             {
                 AddLayers(&canonical_root_layer, root, &mut canonical_layer_map);
             }
@@ -120,28 +112,23 @@ mod tests {
     use foundation::AtomicString;
     use std::rc::Rc;
 
+    use crate::rule_set::RuleSet;
     struct Sheet;
-    struct Rules(CascadeLayer);
-    impl CascadeLayerRuleSet for Rules {
-        fn CascadeLayers(&self) -> Option<&CascadeLayer> {
-            Some(&self.0)
-        }
-    }
     fn names(values: &[&str]) -> Vec<AtomicString> {
         values.iter().map(|v| AtomicString::from_str(v)).collect()
     }
 
     #[test]
     fn merges_named_layers_and_orders_children_before_parents() {
-        let root_a = CascadeLayer::default();
-        let a = root_a.GetOrAddSubLayer(&names(&["a"]));
-        let ab = root_a.GetOrAddSubLayer(&names(&["a", "b"]));
-        let root_b = CascadeLayer::default();
-        let a2 = root_b.GetOrAddSubLayer(&names(&["a"]));
-        let ac = root_b.GetOrAddSubLayer(&names(&["a", "c"]));
+        let mut rules_a = RuleSet::new();
+        let a = rules_a.GetOrAddSubLayer(None, &names(&["a"]));
+        let ab = rules_a.GetOrAddSubLayer(None, &names(&["a", "b"]));
+        let mut rules_b = RuleSet::new();
+        let a2 = rules_b.GetOrAddSubLayer(None, &names(&["a"]));
+        let ac = rules_b.GetOrAddSubLayer(None, &names(&["a", "c"]));
         let sheets = vec![
-            ActiveStyleSheet::new(Rc::new(Sheet), Some(Rc::new(Rules(root_a)))),
-            ActiveStyleSheet::new(Rc::new(Sheet), Some(Rc::new(Rules(root_b)))),
+            ActiveStyleSheet::new(Rc::new(Sheet), Some(Rc::new(rules_a))),
+            ActiveStyleSheet::new(Rc::new(Sheet), Some(Rc::new(rules_b))),
         ];
         let map = CascadeLayerMap::new(&sheets);
         assert_eq!(map.GetLayerOrder(&a), map.GetLayerOrder(&a2));

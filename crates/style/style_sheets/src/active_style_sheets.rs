@@ -6,32 +6,41 @@
 // cpp: third_party/blink/renderer/core/css/active_style_sheets.cc:22-345
 
 use crate::media_value_change::MediaValueChange;
+use crate::rule_set::RuleSet;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-// Kept (S2c): its production impl is the facade's SheetQueryMetadata, and
-// ActiveStyleSheet<S, R> is still instantiated with several S (the facade's
-// sheet metadata, `()` for RuleSet-only lists); made concrete with it.
-pub trait StyleSheetMediaQueries {
-    fn HasMediaQueryResults(&self) -> bool;
-    fn HasMediaQueries(&self) -> bool;
-    fn HasDynamicViewportDependentMediaQueries(&self) -> bool;
+// The media-query facts of an active sheet that ActiveStyleSheets reads
+// (CSSStyleSheet::HasMediaQueryResults / HasMediaQueries /
+// HasDynamicViewportDependentMediaQueries, css_style_sheet.h). The document
+// style engine records them per sheet owner.
+pub struct SheetQueryMetadata {
+    pub queries: bool,
+    pub unit_flags: u32,
+}
+impl SheetQueryMetadata {
+    pub fn HasMediaQueryResults(&self) -> bool {
+        self.queries
+    }
+    pub fn HasMediaQueries(&self) -> bool {
+        self.queries
+    }
+    pub fn HasDynamicViewportDependentMediaQueries(&self) -> bool {
+        self.unit_flags
+            & crate::media_queries::media_query_exp::MediaQueryExpValue::<()>::kDynamicViewport
+            != 0
+    }
 }
 
-// Kept (S2c): Blink RuleSetDiff is one class, but Rechrom has no production
-// Matches/CreateDiffRuleset yet; the facade passes an empty diff list (its
-// uninhabited NoRuleSetDiff), which takes the full old/new RuleSet branch.
-pub trait RuleSetDiff<R> {
-    fn Matches(&self, old: &R, new: &R) -> bool;
-    fn CreateDiffRuleset(&self) -> Option<Rc<R>>;
-}
-
-pub struct ActiveStyleSheet<S, R> {
+// cpp: active_style_sheets.h:16 ActiveStyleSheet = pair<CSSStyleSheet,
+// RuleSet>. The sheet half is whatever identity its owner keeps: the facade's
+// SheetQueryMetadata for active-sheet comparison, `()` for RuleSet-only lists.
+pub struct ActiveStyleSheet<S> {
     pub style_sheet: Rc<S>,
-    pub rule_set: Option<Rc<R>>,
+    pub rule_set: Option<Rc<RuleSet>>,
 }
 
-impl<S, R> Clone for ActiveStyleSheet<S, R> {
+impl<S> Clone for ActiveStyleSheet<S> {
     fn clone(&self) -> Self {
         Self {
             style_sheet: self.style_sheet.clone(),
@@ -40,8 +49,8 @@ impl<S, R> Clone for ActiveStyleSheet<S, R> {
     }
 }
 
-impl<S, R> ActiveStyleSheet<S, R> {
-    pub fn new(style_sheet: Rc<S>, rule_set: Option<Rc<R>>) -> Self {
+impl<S> ActiveStyleSheet<S> {
+    pub fn new(style_sheet: Rc<S>, rule_set: Option<Rc<RuleSet>>) -> Self {
         Self {
             style_sheet,
             rule_set,
@@ -56,7 +65,7 @@ impl<S, R> ActiveStyleSheet<S, R> {
     }
 }
 
-impl<S, R> PartialEq for ActiveStyleSheet<S, R> {
+impl<S> PartialEq for ActiveStyleSheet<S> {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.style_sheet, &other.style_sheet)
             && match (&self.rule_set, &other.rule_set) {
@@ -66,7 +75,7 @@ impl<S, R> PartialEq for ActiveStyleSheet<S, R> {
             }
     }
 }
-impl<S, R> Eq for ActiveStyleSheet<S, R> {}
+impl<S> Eq for ActiveStyleSheet<S> {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ActiveSheetsChange {
@@ -75,12 +84,12 @@ pub enum ActiveSheetsChange {
     kActiveSheetsAppended,
 }
 
-pub struct ChangedRuleSets<R> {
-    identities_: HashSet<*const R>,
-    values_: Vec<Rc<R>>,
+pub struct ChangedRuleSets {
+    identities_: HashSet<*const RuleSet>,
+    values_: Vec<Rc<RuleSet>>,
 }
 
-impl<R> Default for ChangedRuleSets<R> {
+impl Default for ChangedRuleSets {
     fn default() -> Self {
         Self {
             identities_: HashSet::new(),
@@ -89,8 +98,8 @@ impl<R> Default for ChangedRuleSets<R> {
     }
 }
 
-impl<R> ChangedRuleSets<R> {
-    pub fn Insert(&mut self, value: Rc<R>) {
+impl ChangedRuleSets {
+    pub fn Insert(&mut self, value: Rc<RuleSet>) {
         if self.identities_.insert(Rc::as_ptr(&value)) {
             self.values_.push(value);
         }
@@ -98,16 +107,16 @@ impl<R> ChangedRuleSets<R> {
     pub fn IsEmpty(&self) -> bool {
         self.values_.is_empty()
     }
-    pub fn Values(&self) -> &[Rc<R>] {
+    pub fn Values(&self) -> &[Rc<RuleSet>] {
         &self.values_
     }
 }
 
 // cpp: active_style_sheets.cc:27-45
-fn CommonEntriesAreSubsequence<S, R>(
-    candidate: &[ActiveStyleSheet<S, R>],
-    sequence: &[ActiveStyleSheet<S, R>],
-    sequence_sorted: &[ActiveStyleSheet<S, R>],
+fn CommonEntriesAreSubsequence<S>(
+    candidate: &[ActiveStyleSheet<S>],
+    sequence: &[ActiveStyleSheet<S>],
+    sequence_sorted: &[ActiveStyleSheet<S>],
 ) -> bool {
     let mut sequence_index = 0;
     for entry in candidate {
@@ -129,11 +138,11 @@ fn CommonEntriesAreSubsequence<S, R>(
 }
 
 // cpp: active_style_sheets.cc:52-72
-fn CommonEntriesMayHaveBeenReordered<S, R>(
-    old_middle: &[ActiveStyleSheet<S, R>],
-    new_middle: &[ActiveStyleSheet<S, R>],
-    old_sorted: &[ActiveStyleSheet<S, R>],
-    new_sorted: &[ActiveStyleSheet<S, R>],
+fn CommonEntriesMayHaveBeenReordered<S>(
+    old_middle: &[ActiveStyleSheet<S>],
+    new_middle: &[ActiveStyleSheet<S>],
+    old_sorted: &[ActiveStyleSheet<S>],
+    new_sorted: &[ActiveStyleSheet<S>],
     removed_duplicate_entry: bool,
     added_duplicate_entry: bool,
 ) -> bool {
@@ -147,16 +156,11 @@ fn CommonEntriesMayHaveBeenReordered<S, R>(
 }
 
 // cpp: active_style_sheets.cc:77-274
-pub fn CompareActiveStyleSheets<S, R, D>(
-    old_style_sheets: &[ActiveStyleSheet<S, R>],
-    new_style_sheets: &[ActiveStyleSheet<S, R>],
-    diffs: &[D],
-    changed_rule_sets: &mut ChangedRuleSets<R>,
-) -> ActiveSheetsChange
-where
-    S: StyleSheetMediaQueries,
-    D: RuleSetDiff<R>,
-{
+pub fn CompareActiveStyleSheets(
+    old_style_sheets: &[ActiveStyleSheet<SheetQueryMetadata>],
+    new_style_sheets: &[ActiveStyleSheet<SheetQueryMetadata>],
+    changed_rule_sets: &mut ChangedRuleSets,
+) -> ActiveSheetsChange {
     let mut trace = browser_tracing::span("style_rules", "ActiveStyleSheets.Compare");
     let old_count = old_style_sheets.len();
     let new_count = new_style_sheets.len();
@@ -179,24 +183,15 @@ where
             _ => false,
         };
         if !same_rules {
-            let mut diff_ruleset = None;
-            if let (Some(old), Some(new)) = (old_rules, new_rules) {
-                for diff in diffs {
-                    if diff.Matches(old, new) {
-                        diff_ruleset = diff.CreateDiffRuleset();
-                        break;
-                    }
-                }
+            // cpp: active_style_sheets.cc:108-131 first asks the sheets'
+            // RuleSetDiffs for a diff RuleSet. No CSSOM mutation publishes a
+            // RuleSetDiff to this comparison yet (StyleSheetContents keeps its
+            // own), so the source's complete old/new RuleSet branch runs.
+            if let Some(new) = new_rules {
+                changed_rule_sets.Insert(new.clone());
             }
-            if let Some(diff) = diff_ruleset {
-                changed_rule_sets.Insert(diff);
-            } else {
-                if let Some(new) = new_rules {
-                    changed_rule_sets.Insert(new.clone());
-                }
-                if let Some(old) = old_rules {
-                    changed_rule_sets.Insert(old.clone());
-                }
+            if let Some(old) = old_rules {
+                changed_rule_sets.Insert(old.clone());
             }
         }
         index += 1;
@@ -259,9 +254,9 @@ where
     let mut last_matched: Option<(usize, usize)> = None;
     let mut old_i = 0;
     let mut new_i = 0;
-    let add_changed = |entry: &ActiveStyleSheet<S, R>,
+    let add_changed = |entry: &ActiveStyleSheet<SheetQueryMetadata>,
                        duplicate: &mut bool,
-                       changed: &mut ChangedRuleSets<R>,
+                       changed: &mut ChangedRuleSets,
                        non_matching: &mut bool,
                        last_matched: Option<(usize, usize)>| {
         if last_matched == Some(entry.key()) {
@@ -341,13 +336,10 @@ where
 }
 
 // cpp: active_style_sheets.cc:280-345
-pub fn AffectedByMediaValueChange<S, R>(
-    active_sheets: &[ActiveStyleSheet<S, R>],
+pub fn AffectedByMediaValueChange(
+    active_sheets: &[ActiveStyleSheet<SheetQueryMetadata>],
     change: MediaValueChange,
-) -> bool
-where
-    S: StyleSheetMediaQueries,
-{
+) -> bool {
     match change {
         MediaValueChange::kSize => active_sheets
             .iter()
@@ -365,52 +357,34 @@ where
 mod tests {
     use super::*;
 
-    #[derive(Default)]
-    struct Sheet {
-        size: bool,
-        any: bool,
-        dynamic: bool,
+    fn sheet(queries: bool, dynamic: bool) -> Rc<SheetQueryMetadata> {
+        Rc::new(SheetQueryMetadata {
+            queries,
+            unit_flags: if dynamic {
+                crate::media_queries::media_query_exp::MediaQueryExpValue::<()>::kDynamicViewport
+            } else {
+                0
+            },
+        })
     }
-    impl StyleSheetMediaQueries for Sheet {
-        fn HasMediaQueryResults(&self) -> bool {
-            self.size
-        }
-        fn HasMediaQueries(&self) -> bool {
-            self.any
-        }
-        fn HasDynamicViewportDependentMediaQueries(&self) -> bool {
-            self.dynamic
-        }
-    }
-    struct Rule(u8);
-    struct NoDiff;
-    impl RuleSetDiff<Rule> for NoDiff {
-        fn Matches(&self, _: &Rule, _: &Rule) -> bool {
-            false
-        }
-        fn CreateDiffRuleset(&self) -> Option<Rc<Rule>> {
-            None
-        }
-    }
-    fn entry(sheet: &Rc<Sheet>, rule: &Rc<Rule>) -> ActiveStyleSheet<Sheet, Rule> {
+    fn entry(
+        sheet: &Rc<SheetQueryMetadata>,
+        rule: &Rc<RuleSet>,
+    ) -> ActiveStyleSheet<SheetQueryMetadata> {
         ActiveStyleSheet::new(sheet.clone(), Some(rule.clone()))
     }
 
     #[test]
     fn append_reorder_and_media_changes_follow_source_classification() {
-        let a = Rc::new(Sheet::default());
-        let b = Rc::new(Sheet {
-            size: true,
-            any: true,
-            dynamic: true,
-        });
-        let ar = Rc::new(Rule(1));
-        let br = Rc::new(Rule(2));
+        let a = sheet(false, false);
+        let b = sheet(true, true);
+        let ar = Rc::new(RuleSet::new());
+        let br = Rc::new(RuleSet::new());
         let old = vec![entry(&a, &ar)];
         let appended = vec![entry(&a, &ar), entry(&b, &br)];
         let mut changed = ChangedRuleSets::default();
         assert_eq!(
-            CompareActiveStyleSheets(&old, &appended, &[NoDiff], &mut changed),
+            CompareActiveStyleSheets(&old, &appended, &mut changed),
             ActiveSheetsChange::kActiveSheetsAppended
         );
         assert_eq!(changed.Values().len(), 1);
@@ -420,7 +394,6 @@ mod tests {
             CompareActiveStyleSheets(
                 &appended,
                 &[entry(&b, &br), entry(&a, &ar)],
-                &[NoDiff],
                 &mut changed
             ),
             ActiveSheetsChange::kActiveSheetsChanged
@@ -438,6 +411,5 @@ mod tests {
             &appended,
             MediaValueChange::kOther
         ));
-        assert_eq!(ar.0, 1);
     }
 }

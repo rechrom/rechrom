@@ -207,6 +207,8 @@ impl SelectorFilter {
 
 // cpp: selector_filter.cc:79-194,319-330. Keep sibling compounds out of the
 // ancestor filter and intersect selector-list subject requirements.
+// Kept: two real scope classes reach the filter, the rule's StyleScope
+// (style_sheets) and StyleScopeFrame's StyleScope (style_match).
 pub trait SelectorFilterScope {
     fn From(&self) -> Option<&crate::css_selector_list::CSSSelectorList>;
     fn Parent(&self) -> Option<&Self>;

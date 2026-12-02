@@ -74,7 +74,7 @@ pub type MediaQuerySetValue = MediaQuerySet<CSSNumericLiteralValue>;
 // Chromium. Entries retain the translated StyleRuleCustomMedia owners.
 pub type CustomMediaRulesMap = std::collections::HashMap<
     AtomicString,
-    Rc<crate::style_rule::StyleRuleCustomMedia<crate::production_style_sheet::Backend>>,
+    Rc<crate::style_rule::StyleRuleCustomMedia>,
 >;
 
 fn EqualIgnoringAsciiCase(a: &String, b: &String) -> bool {

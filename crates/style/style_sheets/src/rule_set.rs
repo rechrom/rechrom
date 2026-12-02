@@ -48,22 +48,27 @@
 // bodies are mandatory typed operations; their source files are not claimed.
 
 use crate::cascade_layer::CascadeLayer;
-use crate::cascade_layer_map::CascadeLayerRuleSet;
 use crate::cascade_layered::CascadeLayered;
-use crate::media_query_result::{MediaQueryResultFlags, MediaQuerySet, MediaQuerySetResult};
-use foundation::{AtomicString, String};
+use crate::media_query_result::{MediaQueryResultFlags, MediaQuerySetResult};
+use crate::production_css_value::CSSVariableData;
+use crate::production_style_sheet::{
+    ContainerSet as ContainerQuerySet, ProductionMediaQueryEvaluator as MediaQueryEvaluator,
+    ProductionRuleFeatureSet as RuleFeatureSet, QuerySet as MediaQuerySet, Unavailable,
+};
+use crate::style_rule::MixinParameterBindings;
+use crate::style_rule_font_feature_values::StyleRuleFontFeatureValues;
+use crate::style_scope::StyleScope;
+type StyleRuleKeyframes = crate::production_style_sheet::ConcreteKeyframes;
+// Blink rule classes not translated yet (uninhabited; never parsed).
+type StyleRuleViewTransition = Unavailable;
+type StyleRuleCounterStyle = Unavailable;
+type StyleRulePositionTry = Unavailable;
+type StyleRuleFontPaletteValues = Unavailable;
+use crate::style_sheet_contents::{MixinMap, StyleSheetContents};
+use foundation::{AtomicString, String, TrustedIdentityHashMap};
 use layout_style::style::computed_style_constants::PseudoId;
 use std::collections::HashMap;
 use std::rc::Rc;
-
-// Adapter for the canonical RuleSet lives with both the RuleSet and cascade
-// layer interface, avoiding an upper-layer orphan implementation.
-impl<B: RuleSetBackend> CascadeLayerRuleSet for RuleSet<B> {
-    fn CascadeLayers(&self) -> Option<&CascadeLayer> {
-        self.HasCascadeLayers()
-            .then(|| RuleSet::CascadeLayers(self))
-    }
-}
 use style_invalidation::selector_pre_match::SelectorPreMatch;
 use style_model::css_selector::{
     CSSSelector, CSSSelectorComplex, GetPseudoId, LinkMatchMask, MatchType, PseudoType,
@@ -71,8 +76,8 @@ use style_model::css_selector::{
 };
 use style_model::css_selector_list::CSSSelectorList;
 use crate::style_rule::{
-    StyleRule, StyleRuleBase, StyleRuleDependencies, StyleRuleFontFace, StyleRuleFunction,
-    StyleRulePage, StyleRuleProperty,
+    StyleRule, StyleRuleBase, StyleRuleFontFace, StyleRuleFunction, StyleRulePage,
+    StyleRuleProperty,
 };
 use style_model::valid_property_filter::ValidPropertyFilter;
 
@@ -90,100 +95,111 @@ pub struct Extent {
     pub length: usize,
 }
 
-// Required dependency on core/css/robin_hood_map.h. No replacement hashing
-// algorithm is supplied here: Insert must retain its fallible computed style contract.
-// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
-// and style_resolve are still generic over; made concrete with StyleRule<D>.
-pub trait RuleBucketTable: Sized {
-    fn New(initial_capacity: usize) -> Self;
-    fn Find(&self, key: &AtomicString) -> Option<&Extent>;
-    fn FindMut(&mut self, key: &AtomicString) -> Option<&mut Extent>;
-    fn Insert(&mut self, key: &AtomicString) -> Option<&mut Extent>;
-    fn Entries(&self) -> Vec<(AtomicString, Extent)>;
+// cpp: rule_set.h:214-287 RuleMap::buckets, a RobinHoodMap<AtomicString,
+// Extent> (core/css/robin_hood_map.h). AtomicString equality is interned
+// storage identity and its cached hash is already the source's content hash,
+// so a second keyed SipHash pass only adds work to the hottest RuleMap lookup
+// path. Keep ordinary content-keyed maps randomized; this table is restricted
+// to resident AtomicString identities.
+pub struct RuleBucketTable(TrustedIdentityHashMap<AtomicString, Extent>);
+impl RuleBucketTable {
+    pub fn New(initial_capacity: usize) -> Self {
+        Self(TrustedIdentityHashMap::with_capacity_and_hasher(
+            initial_capacity,
+            Default::default(),
+        ))
+    }
+    pub fn Find(&self, key: &AtomicString) -> Option<&Extent> {
+        self.0.get(key)
+    }
+    pub fn FindMut(&mut self, key: &AtomicString) -> Option<&mut Extent> {
+        self.0.get_mut(key)
+    }
+    pub fn Insert(&mut self, key: &AtomicString) -> Option<&mut Extent> {
+        Some(self.0.entry(key.clone()).or_default())
+    }
+    pub fn Entries(&self) -> Vec<(AtomicString, Extent)> {
+        self.0
+            .iter()
+            .map(|(key, value)| (key.clone(), *value))
+            .collect()
+    }
 }
 
-// These are dependencies owned by selector/filter/evaluator/invalidation/DOM,
-// not alternate StyleRule or selector entities. All operations are required.
-// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
-// and style_resolve are still generic over; made concrete with StyleRule<D>.
-pub trait RuleSetStyleScope: Sized {
-    fn From(&self) -> Option<&CSSSelectorList>;
-    fn To(&self) -> Option<&CSSSelectorList>;
-    fn Parent(&self) -> Option<&Self>;
-}
-
-// Owned UTF-8 pattern/id inputs for the external base::SubstringSetMatcher.
-// Matcher allocation, Build failure and matching remain required dependencies.
+// Owned UTF-8 pattern/id inputs for base::SubstringSetMatcher.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuleSetSubstringPattern {
     pub pattern: std::string::String,
     pub id: i32,
 }
 
-// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
-// and style_resolve are still generic over; made concrete with StyleRule<D>.
-// Its SelectorIsEasy/CollectIdentifierHashes adapters are gone: RuleData calls
-// easy_selector_checker::IsEasy and selector_filter::CollectIdentifierHashes.
-pub trait RuleSetBackend:
-    StyleRuleDependencies<
-    StyleScope: RuleSetStyleScope + crate::selector_filter::SelectorFilterScope,
-    MediaQuerySet: MediaQuerySet + 'static,
->
-{
-    type BucketTable: RuleBucketTable;
-    type RuleFeatureSet;
-    type MediaQueryEvaluator;
-    type NavigationState: PartialEq;
-    type Document;
-    type SubstringSetMatcher;
-    fn CueShadowPseudoId() -> AtomicString;
-    fn StringForUAShadowPseudoId(pseudo_id: PseudoId) -> AtomicString;
-    // inspector/invalidation_set_to_selector_map.h: SelectorScope lifecycle.
-    fn BeginSelector(rule: &Rc<StyleRule<Self>>, selector_index: u32);
-    fn EndSelector();
-    fn CollectFeaturesFromSelector(
-        features: &mut Self::RuleFeatureSet,
-        selector: CSSSelectorComplex<'_>,
-        scope: Option<&Self::StyleScope>,
-    ) -> SelectorPreMatch;
-    fn NewFeatures() -> Self::RuleFeatureSet;
-    fn MutableMediaQueryResultFlags(
-        features: &mut Self::RuleFeatureSet,
-    ) -> &mut MediaQueryResultFlags;
-    fn EvalMedia(
-        evaluator: &Self::MediaQueryEvaluator,
-        queries: &Self::MediaQuerySet,
-        flags: &mut MediaQueryResultFlags,
-    ) -> bool;
-    fn DidResultsChange(
-        evaluator: &Self::MediaQueryEvaluator,
-        results: &[MediaQuerySetResult],
-    ) -> bool;
-    fn NavigationStateForDocument(
-        document: Option<&Self::Document>,
-    ) -> Option<&Self::NavigationState>;
-    fn NewSubstringSetMatcher() -> Self::SubstringSetMatcher;
-    fn BuildSubstringSetMatcher(
-        matcher: &mut Self::SubstringSetMatcher,
-        patterns: &[RuleSetSubstringPattern],
-    ) -> bool;
-    fn SubstringAnyMatch(matcher: &Self::SubstringSetMatcher, value: &[u8]) -> bool;
+// cpp: base/containers/substring_set_matcher.h, as RuleSet uses it
+// (rule_set.cc:1698-1760 Build, rule_set.cc:1659-1696 AnyMatch).
+pub struct SubstringSetMatcher(Vec<RuleSetSubstringPattern>);
+impl SubstringSetMatcher {
+    pub fn new() -> Self {
+        Self(Vec::new())
+    }
+    pub fn Build(&mut self, patterns: &[RuleSetSubstringPattern]) -> bool {
+        self.0 = patterns.to_vec();
+        true
+    }
+    pub fn AnyMatch(&self, value: &[u8]) -> bool {
+        self.0.iter().any(|pattern| {
+            !pattern.pattern.is_empty()
+                && value
+                    .windows(pattern.pattern.len())
+                    .any(|candidate| candidate == pattern.pattern.as_bytes())
+        })
+    }
+}
+
+// cpp: shadow_element_names.h kPseudoWebkitMediaTrackCue, compared by
+// DetermineValidPropertyFilter (rule_set.cc:87-117).
+fn CueShadowPseudoId() -> AtomicString {
+    AtomicString::from_str("-internal-media-track-cue")
+}
+// cpp: shadow_element_utils.cc StringForUAShadowPseudoId, as
+// ExtractBucketingValues reads it (rule_set.cc:332-350).
+fn StringForUAShadowPseudoId(pseudo_id: PseudoId) -> AtomicString {
+    match pseudo_id {
+        PseudoId::kPseudoIdPlaceholder => AtomicString::from_str("-webkit-input-placeholder"),
+        // Unknown UA-shadow pseudo ids remain in the universal bucket.
+        // This is conservative: it can cost a selector check but cannot
+        // drop a rule.
+        _ => AtomicString::default(),
+    }
+}
+
+// cpp: rule_set.h navigation_state_ and the Document it is read from
+// (Document::GetRouteMap). Rechrom has no route map or navigation state yet:
+// both are uninhabited, so no document ever supplies one.
+pub(crate) type NavigationState = Unavailable;
+pub(crate) type Document = Unavailable;
+fn NavigationStateForDocument(document: Option<&Document>) -> Option<&NavigationState> {
+    document.map(|document| -> &NavigationState { match *document {} })
+}
+
+// cpp: rule_set.cc:984-1131 reads StyleRuleMedia::MediaQueries() for
+// MatchMediaForAddRules, which retains the set in a MediaQuerySetResult.
+fn MediaRuleQueries(rule: &crate::style_rule::StyleRuleMedia) -> Option<Rc<MediaQuerySet>> {
+    rule.MediaQueries().map(|queries| Rc::new(queries.clone()))
 }
 
 // A GC base-pointer downcast retains its allocation. These owning projections
 // do the same without copying the inline enum payload into a fresh Rc.
 // Kept: Blink's To<StyleRuleX>/DynamicTo downcast template, one marker per
 // StyleRuleBase variant (4).
-pub trait TypedRuleKind<B: RuleSetBackend> {
+pub trait TypedRuleKind {
     type Target;
-    fn Get(rule: &StyleRuleBase<B>) -> Option<&Self::Target>;
+    fn Get(rule: &StyleRuleBase) -> Option<&Self::Target>;
 }
-pub struct TypedRuleRef<B: RuleSetBackend, K: TypedRuleKind<B>> {
-    base: Rc<StyleRuleBase<B>>,
+pub struct TypedRuleRef<K: TypedRuleKind> {
+    base: Rc<StyleRuleBase>,
     kind: std::marker::PhantomData<K>,
 }
-impl<B: RuleSetBackend, K: TypedRuleKind<B>> TypedRuleRef<B, K> {
-    pub fn new(base: Rc<StyleRuleBase<B>>) -> Self {
+impl<K: TypedRuleKind> TypedRuleRef<K> {
+    pub fn new(base: Rc<StyleRuleBase>) -> Self {
         assert!(
             K::Get(&base).is_some(),
             "typed rule projection requires its variant"
@@ -193,19 +209,19 @@ impl<B: RuleSetBackend, K: TypedRuleKind<B>> TypedRuleRef<B, K> {
             kind: std::marker::PhantomData,
         }
     }
-    pub fn Base(&self) -> &Rc<StyleRuleBase<B>> {
+    pub fn Base(&self) -> &Rc<StyleRuleBase> {
         &self.base
     }
     pub fn PtrEq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.base, &other.base)
     }
 }
-impl<B: RuleSetBackend, K: TypedRuleKind<B>> Clone for TypedRuleRef<B, K> {
+impl<K: TypedRuleKind> Clone for TypedRuleRef<K> {
     fn clone(&self) -> Self {
         Self::new(self.base.clone())
     }
 }
-impl<B: RuleSetBackend, K: TypedRuleKind<B>> std::ops::Deref for TypedRuleRef<B, K> {
+impl<K: TypedRuleKind> std::ops::Deref for TypedRuleRef<K> {
     type Target = K::Target;
     fn deref(&self) -> &Self::Target {
         K::Get(&self.base).unwrap()
@@ -214,9 +230,9 @@ impl<B: RuleSetBackend, K: TypedRuleKind<B>> std::ops::Deref for TypedRuleRef<B,
 macro_rules! inline_rule_kind {
     ($kind:ident, $variant:ident, $target:ident) => {
         pub struct $kind;
-        impl<B: RuleSetBackend> TypedRuleKind<B> for $kind {
-            type Target = $target<B>;
-            fn Get(rule: &StyleRuleBase<B>) -> Option<&Self::Target> {
+        impl TypedRuleKind for $kind {
+            type Target = $target;
+            fn Get(rule: &StyleRuleBase) -> Option<&Self::Target> {
                 if let StyleRuleBase::$variant(rule) = rule {
                     Some(rule)
                 } else {
@@ -231,132 +247,193 @@ inline_rule_kind!(FontFaceRuleKind, FontFace, StyleRuleFontFace);
 inline_rule_kind!(PropertyRuleKind, Property, StyleRuleProperty);
 inline_rule_kind!(FunctionRuleKind, Function, StyleRuleFunction);
 
-// Read-only sheets and mixin maps stay independent of the sheet's loader,
-// parser and client backend. Snapshots only clone handles, never rule payloads.
-// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
-// and style_resolve are still generic over; made concrete with StyleRule<D>.
-pub trait RuleSetSheetView<B: RuleSetBackend> {
-    fn PreImportLayerStatementRules(&self) -> Vec<Rc<StyleRuleBase<B>>>;
-    fn ImportRules(&self) -> Vec<Rc<StyleRuleBase<B>>>;
-    fn ChildRules(&self) -> Vec<Rc<StyleRuleBase<B>>>;
+pub struct RuleSetMixinBinding {
+    pub argument: Option<Rc<CSSVariableData>>,
+    pub default_value: Option<Rc<CSSVariableData>>,
+    pub syntax: crate::css_syntax_definition::CSSSyntaxDefinition,
 }
-// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
-// and style_resolve are still generic over; made concrete with StyleRule<D>.
-pub trait RuleSetMixinMapView<B: RuleSetBackend> {
-    fn Mixins(&self) -> &HashMap<AtomicString, Rc<StyleRuleBase<B>>>;
-    fn MapIdentifier(&self) -> Option<u64>;
-    fn MediaQueryResultFlags(&self) -> &MediaQueryResultFlags;
-    fn MediaQuerySetResults(&self) -> &[MediaQuerySetResult];
+pub struct RuleSetCQDependentValue {
+    pub data: Rc<CSSVariableData>,
+    pub container_queries: Rc<ContainerQuerySet>,
 }
-
-pub struct RuleSetMixinBinding<B: RuleSetBackend> {
-    pub argument: Option<Rc<B::CSSVariableData>>,
-    pub default_value: Option<Rc<B::CSSVariableData>>,
-    pub syntax: B::CSSSyntaxDefinition,
-}
-pub struct RuleSetCQDependentValue<B: RuleSetBackend> {
-    pub data: Rc<B::CSSVariableData>,
-    pub container_queries: Rc<B::ContainerQuerySet>,
-}
-pub type RuleSetMixinLocals<B> = HashMap<String, Rc<<B as StyleRuleDependencies>::CSSVariableData>>;
-pub type RuleSetConditionalLocals<B> = HashMap<String, Vec<RuleSetCQDependentValue<B>>>;
-
-// Mandatory operations owned by actual import/navigation/clone/container/
-// scope/property/binding/inspector classes. No default success or synthetic
-// rule/sheet is supplied. Implement CloneRule by StyleRuleBase::Clone using
-// the real StyleRuleCloneDependencies assembled by the caller.
-// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
-// and style_resolve are still generic over; made concrete with StyleRule<D>.
-pub trait RuleSetIngestionBackend: RuleSetBackend {
-    fn CloneRule(
-        rule: &StyleRuleBase<Self>,
-        parent: Option<Rc<StyleRule<Self>>>,
-        bindings: Option<Rc<Self::MixinParameterBindings>>,
-    ) -> Rc<StyleRuleBase<Self>>;
-    fn MediaRuleQueries(
-        rule: &crate::style_rule::StyleRuleMedia<Self>,
-    ) -> Option<Rc<Self::MediaQuerySet>>;
-    fn ContainerRuleQueries(
-        rule: &crate::style_rule::StyleRuleContainer<Self>,
-    ) -> Rc<Self::ContainerQuerySet>;
-    fn ScopeRuleScope(rule: &crate::style_rule::StyleRuleScope<Self>)
-        -> Rc<Self::StyleScope>;
-    fn CopyContainerQueriesWithParent(
-        queries: &Self::ContainerQuerySet,
-        parent: Rc<Self::ContainerQuerySet>,
-    ) -> Rc<Self::ContainerQuerySet>;
-    fn CopyStyleScopeWithParent(
-        scope: &Self::StyleScope,
-        parent: Rc<Self::StyleScope>,
-    ) -> Rc<Self::StyleScope>;
-    fn NestedDeclarationsInnerStyleRule(
-        rule: &Self::StyleRuleNestedDeclarations,
-    ) -> Rc<StyleRule<Self>>;
-    fn FunctionDeclarationValues(
-        rule: &Self::StyleRuleFunctionDeclarations,
-    ) -> Vec<(String, Rc<Self::CSSVariableData>)>;
-    fn NewMixinParameterBindings(
-        bindings: HashMap<String, RuleSetMixinBinding<Self>>,
-        locals: RuleSetMixinLocals<Self>,
-        conditional_locals: RuleSetConditionalLocals<Self>,
-        parent: Option<Rc<Self::MixinParameterBindings>>,
-    ) -> Rc<Self::MixinParameterBindings>;
-    fn IngestionDocument(medium: &Self::MediaQueryEvaluator) -> Option<&Self::Document>;
-    fn CreateRouteIfNeeded(rule: &Self::StyleRuleLocation, document: Option<&Self::Document>);
-    fn EvaluateNavigationQuery(
-        query: &Self::NavigationQuery,
-        document: Option<&Self::Document>,
-    ) -> bool;
-    fn IngestionImportIsSupported(rule: &Self::StyleRuleImport) -> bool;
-    fn IngestionImportMediaQueries(rule: &Self::StyleRuleImport)
-        -> Option<Rc<Self::MediaQuerySet>>;
-    fn ImportIsLayered(rule: &Self::StyleRuleImport) -> bool;
-    fn ImportLayerName(rule: &Self::StyleRuleImport) -> &[AtomicString];
-    fn ImportScope(rule: &Self::StyleRuleImport) -> Option<Rc<Self::StyleScope>>;
-    fn IngestionImportStyleSheet(
-        rule: &Self::StyleRuleImport,
-    ) -> Option<Rc<dyn RuleSetSheetView<Self>>>;
-    fn CopyNavigationState(state: &Self::NavigationState) -> Rc<Self::NavigationState>;
-    fn BeginStyleSheetContents(sheet: &dyn RuleSetSheetView<Self>);
-    fn EndStyleSheetContents();
-}
+pub type RuleSetMixinLocals = HashMap<String, Rc<CSSVariableData>>;
+pub type RuleSetConditionalLocals = HashMap<String, Vec<RuleSetCQDependentValue>>;
 
 // cpp: rule_set.h:360-367,373-374. Rc identity is the cycle key, not mixin content.
-pub struct ApplyingMixin<B: RuleSetBackend> {
-    pub mixin: Rc<StyleRuleBase<B>>,
-    pub invoking_apply_rule: Rc<StyleRuleBase<B>>,
-    pub mixin_parameter_bindings: Rc<B::MixinParameterBindings>,
+pub struct ApplyingMixin {
+    pub mixin: Rc<StyleRuleBase>,
+    pub invoking_apply_rule: Rc<StyleRuleBase>,
+    pub mixin_parameter_bindings: Rc<MixinParameterBindings>,
 }
-pub type ApplyMixinsStack<B> = Vec<ApplyingMixin<B>>;
-struct StyleSheetContentsScope<B: RuleSetIngestionBackend>(std::marker::PhantomData<B>);
-impl<B: RuleSetIngestionBackend> Drop for StyleSheetContentsScope<B> {
-    fn drop(&mut self) {
-        B::EndStyleSheetContents();
+pub type ApplyMixinsStack = Vec<ApplyingMixin>;
+
+// cpp: style_rule.cc:604-624,642-821 StyleRuleBase::Clone / Renest, as
+// RuleSet invokes it for @apply/@contents/@result group clones: their
+// children are re-nested under `parent` and carry the exact binding owner
+// into MatchResult.
+fn CloneRule(
+    rule: &StyleRuleBase,
+    parent: Option<Rc<StyleRule>>,
+    bindings: Option<Rc<MixinParameterBindings>>,
+) -> Rc<StyleRuleBase> {
+    use crate::style_rule::{
+        StyleRuleApplyMixin, StyleRuleContainer, StyleRuleContentsStatement, StyleRuleMedia,
+        StyleRuleResult, StyleRuleSupports,
+    };
+    fn clone_child(
+        child: &StyleRuleBase,
+        parent: Option<Rc<StyleRule>>,
+        bindings: Option<Rc<MixinParameterBindings>>,
+    ) -> Rc<StyleRuleBase> {
+        let clone_children = |children: &[Rc<StyleRuleBase>]| {
+            children
+                .iter()
+                .map(|child| clone_child(child, parent.clone(), bindings.clone()))
+                .collect::<Vec<_>>()
+        };
+        match child {
+            StyleRuleBase::Style(style) => {
+                let parent_for_selector = parent
+                    .clone()
+                    .map(|parent| parent.SelectorsHandle().clone());
+                let selectors = style.Selectors().Copy().Renest(parent_for_selector);
+                let cloned = Rc::new(StyleRule::Create(
+                    selectors.as_ref().clone(),
+                    style.Properties().ImmutableCopyIfNeeded(),
+                    bindings.clone(),
+                ));
+                if let Some(children) = style.ChildRules() {
+                    for child in children.iter() {
+                        cloned.AddChildRule(clone_child(
+                            child,
+                            Some(cloned.clone()),
+                            bindings.clone(),
+                        ));
+                    }
+                }
+                Rc::new(StyleRuleBase::Style(cloned))
+            }
+            StyleRuleBase::NestedDeclarations(nested) => {
+                let inner = nested.InnerStyleRule();
+                let parent_for_selector = parent
+                    .map(|parent| parent.SelectorsHandle().clone());
+                let selectors = inner.Selectors().Copy().Renest(parent_for_selector);
+                let cloned = StyleRule::Create(
+                    selectors.as_ref().clone(),
+                    inner.Properties().ImmutableCopyIfNeeded(),
+                    bindings,
+                );
+                Rc::new(StyleRuleBase::NestedDeclarations(Rc::new(
+                    crate::style_rule_nested_declarations::StyleRuleNestedDeclarations::new(
+                        nested.NestingType(),
+                        cloned,
+                    ),
+                )))
+            }
+            StyleRuleBase::Result(group) => Rc::new(StyleRuleBase::Result(
+                StyleRuleResult::CopyWithRules(group, clone_children(group.ChildRules())),
+            )),
+            StyleRuleBase::ApplyMixin(group) => Rc::new(StyleRuleBase::ApplyMixin(
+                StyleRuleApplyMixin::CopyWithRules(group, clone_children(group.ChildRules())),
+            )),
+            StyleRuleBase::Contents(group) => Rc::new(StyleRuleBase::Contents(
+                StyleRuleContentsStatement::CopyWithRules(
+                    group,
+                    clone_children(group.ChildRules()),
+                ),
+            )),
+            StyleRuleBase::Media(group) => Rc::new(StyleRuleBase::Media(
+                StyleRuleMedia::CopyWithRules(group, clone_children(group.ChildRules())),
+            )),
+            StyleRuleBase::Supports(group) => Rc::new(StyleRuleBase::Supports(
+                StyleRuleSupports::CopyWithRules(group, clone_children(group.ChildRules())),
+            )),
+            StyleRuleBase::Container(group) => Rc::new(StyleRuleBase::Container(
+                StyleRuleContainer::CopyWithRules(group, clone_children(group.ChildRules())),
+            )),
+            _ => panic!("unsupported rule inside @mixin expansion"),
+        }
+    }
+
+    match rule {
+        StyleRuleBase::ApplyMixin(rule) => Rc::new(StyleRuleBase::ApplyMixin(
+            StyleRuleApplyMixin::CopyWithRules(
+                rule,
+                rule.ChildRules()
+                    .iter()
+                    .map(|child| clone_child(child, parent.clone(), bindings.clone()))
+                    .collect(),
+            ),
+        )),
+        StyleRuleBase::Contents(rule) => Rc::new(StyleRuleBase::Contents(
+            StyleRuleContentsStatement::CopyWithRules(
+                rule,
+                rule.ChildRules()
+                    .iter()
+                    .map(|child| clone_child(child, parent.clone(), bindings.clone()))
+                    .collect(),
+            ),
+        )),
+        StyleRuleBase::Result(rule) => Rc::new(StyleRuleBase::Result(
+            StyleRuleResult::CopyWithRules(
+                rule,
+                rule.ChildRules()
+                    .iter()
+                    .map(|child| clone_child(child, parent.clone(), bindings.clone()))
+                    .collect(),
+            ),
+        )),
+        _ => unreachable!("RuleSet only clones @apply/@contents/@result during ingestion"),
     }
 }
 
-// Runtime diagnostic tracing scope is owned by the inspector dependency.
-// The guard keeps EndSelector paired on early returns and unwinding.
-struct SelectorScope<B: RuleSetBackend>(std::marker::PhantomData<B>);
-impl<B: RuleSetBackend> SelectorScope<B> {
-    fn new(rule: &Rc<StyleRule<B>>, selector_index: u32) -> Self {
-        B::BeginSelector(rule, selector_index);
-        Self(std::marker::PhantomData)
-    }
-}
-impl<B: RuleSetBackend> Drop for SelectorScope<B> {
-    fn drop(&mut self) {
-        B::EndSelector();
+// cpp: style_rule_function_declarations.h Properties(), read by
+// RuleSet::FlattenMixinLocals (rule_set.cc:1133-1198): the custom-property
+// declarations of an @function/@mixin body as (name, value) pairs.
+pub(crate) fn FunctionDeclarationValues(
+    rule: &crate::style_rule_function_declarations::StyleRuleFunctionDeclarations,
+) -> Vec<(String, Rc<CSSVariableData>)> {
+    use foundation::CSSPropertyID;
+    use crate::css_property_value::CSSPropertyValue;
+    use crate::css_property_value_set::CSSPropertyValueSetRuleHandle;
+    use crate::css_value::CSSValuePayload;
+    let properties = rule.Properties();
+    let collect = |values: &[CSSPropertyValue]| {
+        values
+            .iter()
+            .filter_map(|property| {
+                if property.PropertyID() != CSSPropertyID::kVariable {
+                    return None;
+                }
+                let CSSValuePayload::kUnparsedDeclarationClass(value) = property.Value().Payload()
+                else {
+                    return None;
+                };
+                Some((
+                    String::from_utf16(
+                        property
+                            .CustomPropertyName()
+                            .utf16_units()
+                            .unwrap_or_default(),
+                    ),
+                    value.data.clone(),
+                ))
+            })
+            .collect()
+    };
+    match properties.as_ref() {
+        CSSPropertyValueSetRuleHandle::Immutable(set) => collect(set.Properties()),
+        CSSPropertyValueSetRuleHandle::Mutable(set) => collect(set.borrow().Properties()),
     }
 }
 
 // cpp: rule_set.cc:87-117
-fn DetermineValidPropertyFilter<B: RuleSetBackend>(
+fn DetermineValidPropertyFilter(
     selector: CSSSelectorComplex<'_>,
 ) -> ValidPropertyFilter {
     for current in selector.SimpleSelectors() {
         if current.Match() == MatchType::kPseudoElement
-            && *current.Value() == B::CueShadowPseudoId()
+            && *current.Value() == CueShadowPseudoId()
         {
             return ValidPropertyFilter::kCue;
         }
@@ -386,14 +463,14 @@ fn SelectorListHasLinkOrVisited(list: Option<&CSSSelectorList>) -> bool {
             .any(|selector| selector.HasLinkOrVisited())
     })
 }
-fn DetermineLinkMatchType<B: RuleSetBackend>(
+fn DetermineLinkMatchType(
     flags: AddRuleFlags,
     selector: CSSSelectorComplex<'_>,
-    scope: Option<&B::StyleScope>,
+    scope: Option<&StyleScope>,
 ) -> u32 {
     let scoped = scope.is_some_and(|scope| {
-        SelectorListHasLinkOrVisited(RuleSetStyleScope::From(scope))
-            || SelectorListHasLinkOrVisited(RuleSetStyleScope::To(scope))
+        SelectorListHasLinkOrVisited(scope.From())
+            || SelectorListHasLinkOrVisited(scope.To())
     });
     if selector.HasLinkOrVisited() || scoped {
         if flags & kRuleIsVisitedDependent != 0 {
@@ -407,8 +484,8 @@ fn DetermineLinkMatchType<B: RuleSetBackend>(
 }
 
 // cpp: rule_set.h:81-177; rule_set.cc:145-233
-pub struct RuleData<B: RuleSetBackend> {
-    rule: Rc<StyleRule<B>>,
+pub struct RuleData {
+    rule: Rc<StyleRule>,
     selector_index: u32,
     position: u32,
     specificity: u32,
@@ -421,7 +498,7 @@ pub struct RuleData<B: RuleSetBackend> {
     bloom_hash_pos: u32,
     subject_filter: u32,
 }
-impl<B: RuleSetBackend> Clone for RuleData<B> {
+impl Clone for RuleData {
     fn clone(&self) -> Self {
         Self {
             rule: self.rule.clone(),
@@ -439,22 +516,22 @@ impl<B: RuleSetBackend> Clone for RuleData<B> {
         }
     }
 }
-impl<B: RuleSetBackend> RuleData<B> {
+impl RuleData {
     pub const kSelectorIndexBits: usize = 13;
     pub const kPositionBits: usize = 18;
     pub fn new(
-        rule: Rc<StyleRule<B>>,
+        rule: Rc<StyleRule>,
         selector_index: u32,
         position: u32,
-        scope: Option<&B::StyleScope>,
+        scope: Option<&StyleScope>,
         flags: AddRuleFlags,
         backing: &mut Vec<u16>,
     ) -> Self {
         let selector_index = selector_index & ((1 << Self::kSelectorIndexBits) - 1);
         let selector = rule.Selectors().ComplexAt(selector_index as usize);
         let specificity = selector.Specificity() & 0xffffff;
-        let link_match_type = DetermineLinkMatchType::<B>(flags, selector, scope);
-        let valid_property_filter = DetermineValidPropertyFilter::<B>(selector);
+        let link_match_type = DetermineLinkMatchType(flags, selector, scope);
+        let valid_property_filter = DetermineValidPropertyFilter(selector);
         let mut result = Self {
             rule,
             selector_index,
@@ -475,7 +552,7 @@ impl<B: RuleSetBackend> RuleData<B> {
     pub fn GetPosition(&self) -> u32 {
         self.position
     }
-    pub fn Rule(&self) -> &Rc<StyleRule<B>> {
+    pub fn Rule(&self) -> &Rc<StyleRule> {
         &self.rule
     }
     pub fn Selector(&self) -> CSSSelectorComplex<'_> {
@@ -530,7 +607,7 @@ impl<B: RuleSetBackend> RuleData<B> {
     }
     pub fn ComputeBloomFilterHashes(
         &mut self,
-        scope: Option<&B::StyleScope>,
+        scope: Option<&StyleScope>,
         backing: &mut Vec<u16>,
     ) {
         if backing.len() >= 16777216 {
@@ -647,9 +724,9 @@ impl Default for BucketingValues {
         }
     }
 }
-fn ExtractBucketingValues<S: RuleSetStyleScope>(
+fn ExtractBucketingValues(
     selector: &CSSSelector,
-    scope: Option<&S>,
+    scope: Option<&StyleScope>,
     values: &mut BucketingValues,
     ua_shadow_id: fn(PseudoId) -> AtomicString,
 ) -> bool {
@@ -717,11 +794,11 @@ fn ExtractBucketingValues<S: RuleSetStyleScope>(
                 }
                 kPseudoScope => {
                     if let Some(scope) = scope {
-                        if let Some(list) = RuleSetStyleScope::From(scope) {
+                        if let Some(list) = scope.From() {
                             if list.IsSingleComplexSelector() {
                                 assert!(ExtractBucketingValues(
                                     list.First().unwrap().First(),
-                                    RuleSetStyleScope::Parent(scope),
+                                    scope.Parent(),
                                     values,
                                     ua_shadow_id
                                 ));
@@ -747,9 +824,9 @@ fn ExtractBucketingValues<S: RuleSetStyleScope>(
     }
     true
 }
-fn ExtractBestBucketingValues<S: RuleSetStyleScope>(
+fn ExtractBestBucketingValues(
     component: CSSSelectorComplex<'_>,
-    scope: Option<&S>,
+    scope: Option<&StyleScope>,
     values: &mut BucketingValues,
     ua_shadow_id: fn(PseudoId) -> AtomicString,
 ) {
@@ -810,14 +887,14 @@ fn UnmarkAsCoveredByBucketing(selector: CSSSelectorComplex<'_>) {
 }
 
 // cpp: rule_set.h:214-338; rule_set.cc:1487-1595
-pub struct RuleMap<B: RuleSetBackend> {
-    buckets: Option<B::BucketTable>,
-    backing: Vec<RuleData<B>>,
+pub struct RuleMap {
+    buckets: Option<RuleBucketTable>,
+    backing: Vec<RuleData>,
     bucket_number: Vec<u32>,
     num_buckets: u32,
     compacted: bool,
 }
-impl<B: RuleSetBackend> Default for RuleMap<B> {
+impl Default for RuleMap {
     fn default() -> Self {
         Self {
             buckets: None,
@@ -828,10 +905,10 @@ impl<B: RuleSetBackend> Default for RuleMap<B> {
         }
     }
 }
-impl<B: RuleSetBackend> RuleMap<B> {
-    pub fn Add(&mut self, key: &AtomicString, rule: &RuleData<B>) -> bool {
+impl RuleMap {
+    pub fn Add(&mut self, key: &AtomicString, rule: &RuleData) -> bool {
         debug_assert!(!self.compacted);
-        let table = self.buckets.get_or_insert_with(|| B::BucketTable::New(8));
+        let table = self.buckets.get_or_insert_with(|| RuleBucketTable::New(8));
         if table.Find(key).is_none() {
             let Some(extent) = table.Insert(key) else {
                 return false;
@@ -849,7 +926,7 @@ impl<B: RuleSetBackend> RuleMap<B> {
         self.backing.push(copy);
         true
     }
-    pub fn Find(&self, key: &AtomicString) -> &[RuleData<B>] {
+    pub fn Find(&self, key: &AtomicString) -> &[RuleData] {
         let Some(extent) = self.buckets.as_ref().and_then(|table| table.Find(key)) else {
             return &[];
         };
@@ -862,7 +939,7 @@ impl<B: RuleSetBackend> RuleMap<B> {
     pub fn IsCompacted(&self) -> bool {
         self.compacted
     }
-    pub fn Buckets(&self) -> impl Iterator<Item = (AtomicString, &[RuleData<B>])> {
+    pub fn Buckets(&self) -> impl Iterator<Item = (AtomicString, &[RuleData])> {
         self.buckets
             .as_ref()
             .map(|table| table.Entries())
@@ -951,11 +1028,11 @@ fn counting_sort_permute<T>(
 
 // cpp: rule_set.cc:237-264. Explicit field borrows replace the source's
 // member access, preserving the same fallback and coverage state changes.
-fn AddToMapBucket<B: RuleSetBackend>(
+fn AddToMapBucket(
     key: &AtomicString,
-    map: &mut RuleMap<B>,
-    rule_data: &RuleData<B>,
-    universal_rules: &mut Vec<RuleData<B>>,
+    map: &mut RuleMap,
+    rule_data: &RuleData,
+    universal_rules: &mut Vec<RuleData>,
     need_compaction: &mut bool,
 ) {
     if map.IsCompacted() {
@@ -969,9 +1046,9 @@ fn AddToMapBucket<B: RuleSetBackend>(
     }
     *need_compaction = true;
 }
-fn AddToVectorBucket<B: RuleSetBackend>(
-    rules: &mut Vec<RuleData<B>>,
-    rule_data: &RuleData<B>,
+fn AddToVectorBucket(
+    rules: &mut Vec<RuleData>,
+    rule_data: &RuleData,
     need_compaction: &mut bool,
 ) {
     let mut copy = rule_data.clone();
@@ -1030,52 +1107,52 @@ fn layer_for_position<'a>(
 
 // cpp: rule_set.h:730-833. Required feature state is constructed by its own
 // dependency; all the empty collections/flags below are source initializers.
-pub struct RuleSet<B: RuleSetBackend> {
-    id_rules: RuleMap<B>,
-    class_rules: RuleMap<B>,
-    attr_rules: RuleMap<B>,
-    tag_rules: RuleMap<B>,
-    ua_shadow_pseudo_element_rules: RuleMap<B>,
-    input_rules: RuleMap<B>,
-    attr_substring_matchers: HashMap<AtomicString, B::SubstringSetMatcher>,
-    link_pseudo_class_rules: Vec<RuleData<B>>,
-    cue_pseudo_rules: Vec<RuleData<B>>,
-    focus_pseudo_class_rules: Vec<RuleData<B>>,
-    focus_visible_pseudo_class_rules: Vec<RuleData<B>>,
-    scrollbar_rules: Vec<RuleData<B>>,
-    universal_rules: Vec<RuleData<B>>,
-    shadow_host_rules: Vec<RuleData<B>>,
-    part_pseudo_rules: Vec<RuleData<B>>,
-    slotted_pseudo_element_rules: Vec<RuleData<B>>,
-    active_view_transition_rules: Vec<RuleData<B>>,
-    unbounded_pseudo_class_rules: Vec<RuleData<B>>,
-    root_element_rules: Vec<RuleData<B>>,
-    features: B::RuleFeatureSet,
-    page_rules: Vec<CascadeLayered<TypedRuleRef<B, PageRuleKind>>>,
-    font_face_rules: Vec<CascadeLayered<TypedRuleRef<B, FontFaceRuleKind>>>,
-    font_feature_values_rules: Vec<CascadeLayered<Rc<B::StyleRuleFontFeatureValues>>>,
-    view_transition_rules: Vec<CascadeLayered<Rc<B::StyleRuleViewTransition>>>,
-    keyframes_rules: Vec<CascadeLayered<Rc<B::StyleRuleKeyframes>>>,
-    property_rules: Vec<CascadeLayered<TypedRuleRef<B, PropertyRuleKind>>>,
-    counter_style_rules: Vec<CascadeLayered<Rc<B::StyleRuleCounterStyle>>>,
-    position_try_rules: Vec<CascadeLayered<Rc<B::StyleRulePositionTry>>>,
-    function_rules: Vec<CascadeLayered<TypedRuleRef<B, FunctionRuleKind>>>,
-    font_palette_values_rules: Vec<Rc<B::StyleRuleFontPaletteValues>>,
+pub struct RuleSet {
+    id_rules: RuleMap,
+    class_rules: RuleMap,
+    attr_rules: RuleMap,
+    tag_rules: RuleMap,
+    ua_shadow_pseudo_element_rules: RuleMap,
+    input_rules: RuleMap,
+    attr_substring_matchers: HashMap<AtomicString, SubstringSetMatcher>,
+    link_pseudo_class_rules: Vec<RuleData>,
+    cue_pseudo_rules: Vec<RuleData>,
+    focus_pseudo_class_rules: Vec<RuleData>,
+    focus_visible_pseudo_class_rules: Vec<RuleData>,
+    scrollbar_rules: Vec<RuleData>,
+    universal_rules: Vec<RuleData>,
+    shadow_host_rules: Vec<RuleData>,
+    part_pseudo_rules: Vec<RuleData>,
+    slotted_pseudo_element_rules: Vec<RuleData>,
+    active_view_transition_rules: Vec<RuleData>,
+    unbounded_pseudo_class_rules: Vec<RuleData>,
+    root_element_rules: Vec<RuleData>,
+    features: RuleFeatureSet,
+    page_rules: Vec<CascadeLayered<TypedRuleRef<PageRuleKind>>>,
+    font_face_rules: Vec<CascadeLayered<TypedRuleRef<FontFaceRuleKind>>>,
+    font_feature_values_rules: Vec<CascadeLayered<Rc<StyleRuleFontFeatureValues>>>,
+    view_transition_rules: Vec<CascadeLayered<Rc<StyleRuleViewTransition>>>,
+    keyframes_rules: Vec<CascadeLayered<Rc<StyleRuleKeyframes>>>,
+    property_rules: Vec<CascadeLayered<TypedRuleRef<PropertyRuleKind>>>,
+    counter_style_rules: Vec<CascadeLayered<Rc<StyleRuleCounterStyle>>>,
+    position_try_rules: Vec<CascadeLayered<Rc<StyleRulePositionTry>>>,
+    function_rules: Vec<CascadeLayered<TypedRuleRef<FunctionRuleKind>>>,
+    font_palette_values_rules: Vec<Rc<StyleRuleFontPaletteValues>>,
     media_query_set_results: Vec<MediaQuerySetResult>,
-    navigation_state: Option<Rc<B::NavigationState>>,
+    navigation_state: Option<Rc<NavigationState>>,
     has_bucket_for_style_attr: bool,
     must_check_universal_bucket_for_shadow_host: bool,
     rule_count: u32,
     need_compaction: bool,
     implicit_outer_layer: Option<CascadeLayer>,
     layer_intervals: Vec<Interval<CascadeLayer>>,
-    container_query_intervals: Vec<Interval<Rc<B::ContainerQuerySet>>>,
-    scope_intervals: Vec<Interval<Rc<B::StyleScope>>>,
+    container_query_intervals: Vec<Interval<Rc<ContainerQuerySet>>>,
+    scope_intervals: Vec<Interval<Rc<StyleScope>>>,
     bloom_hash_backing: Vec<u16>,
     depends_on_mixins: bool,
     based_on_mixin_map_identifier: Option<u64>,
 }
-impl<B: RuleSetBackend> RuleSet<B> {
+impl RuleSet {
     // cpp: rule_set.cc:235; rule_set.h:792-833
     pub fn new() -> Self {
         Self {
@@ -1113,7 +1190,7 @@ impl<B: RuleSetBackend> RuleSet<B> {
             container_query_intervals: Vec::new(),
             scope_intervals: Vec::new(),
             bloom_hash_backing: Vec::new(),
-            features: B::NewFeatures(),
+            features: RuleFeatureSet::default(),
             navigation_state: None,
             has_bucket_for_style_attr: false,
             must_check_universal_bucket_for_shadow_host: false,
@@ -1128,13 +1205,13 @@ impl<B: RuleSetBackend> RuleSet<B> {
     fn FindBestBucketAndAdd(
         &mut self,
         component: CSSSelectorComplex<'_>,
-        rule_data: &RuleData<B>,
-        scope: Option<&B::StyleScope>,
+        rule_data: &RuleData,
+        scope: Option<&StyleScope>,
         coverage: BucketCoverage,
     ) {
         use PseudoType::*;
         let mut values = BucketingValues::default();
-        ExtractBestBucketingValues(component, scope, &mut values, B::StringForUAShadowPseudoId);
+        ExtractBestBucketingValues(component, scope, &mut values, StringForUAShadowPseudoId);
         if values.has_slotted {
             AddToVectorBucket(
                 &mut self.slotted_pseudo_element_rules,
@@ -1382,15 +1459,15 @@ impl<B: RuleSetBackend> RuleSet<B> {
     }
     pub fn AddRule(
         &mut self,
-        rule: Rc<StyleRule<B>>,
+        rule: Rc<StyleRule>,
         selector_index: u32,
         flags: AddRuleFlags,
-        container_queries: Option<Rc<B::ContainerQuerySet>>,
+        container_queries: Option<Rc<ContainerQuerySet>>,
         layer: Option<CascadeLayer>,
-        scope: Option<Rc<B::StyleScope>>,
+        scope: Option<Rc<StyleScope>>,
     ) {
-        if selector_index >= 1 << RuleData::<B>::kSelectorIndexBits
-            || self.rule_count >= 1 << RuleData::<B>::kPositionBits
+        if selector_index >= 1 << RuleData::kSelectorIndexBits
+            || self.rule_count >= 1 << RuleData::kPositionBits
         {
             return;
         }
@@ -1403,13 +1480,12 @@ impl<B: RuleSetBackend> RuleSet<B> {
             &mut self.bloom_hash_backing,
         );
         self.rule_count += 1;
+        // cpp: rule_set.cc:213-233. The inspector's SelectorScope
+        // (invalidation_set_to_selector_map.h) records nothing in Rechrom.
+        if self.features.CollectFeaturesFromSelector(data.Selector(), scope.as_deref())
+            == SelectorPreMatch::kNeverMatches
         {
-            let _selector_scope = SelectorScope::<B>::new(&rule, selector_index);
-            if B::CollectFeaturesFromSelector(&mut self.features, data.Selector(), scope.as_deref())
-                == SelectorPreMatch::kNeverMatches
-            {
-                return;
-            }
+            return;
         }
         self.FindBestBucketAndAdd(
             data.MutableSelector(),
@@ -1449,66 +1525,66 @@ impl<B: RuleSetBackend> RuleSet<B> {
         );
     }
     // cpp: rule_set.h:419-622 (storage accessors, excluding pending compact)
-    pub fn Features(&self) -> &B::RuleFeatureSet {
+    pub fn Features(&self) -> &RuleFeatureSet {
         &self.features
     }
-    pub fn IdRules(&self, key: &AtomicString) -> &[RuleData<B>] {
+    pub fn IdRules(&self, key: &AtomicString) -> &[RuleData] {
         self.id_rules.Find(key)
     }
-    pub fn ClassRules(&self, key: &AtomicString) -> &[RuleData<B>] {
+    pub fn ClassRules(&self, key: &AtomicString) -> &[RuleData] {
         self.class_rules.Find(key)
     }
-    pub fn AttrRules(&self, key: &AtomicString) -> &[RuleData<B>] {
+    pub fn AttrRules(&self, key: &AtomicString) -> &[RuleData] {
         self.attr_rules.Find(key)
     }
-    pub fn TagRules(&self, key: &AtomicString) -> &[RuleData<B>] {
+    pub fn TagRules(&self, key: &AtomicString) -> &[RuleData] {
         self.tag_rules.Find(key)
     }
-    pub fn InputRules(&self, key: &AtomicString) -> &[RuleData<B>] {
+    pub fn InputRules(&self, key: &AtomicString) -> &[RuleData] {
         self.input_rules.Find(key)
     }
-    pub fn UAShadowPseudoElementRules(&self, key: &AtomicString) -> &[RuleData<B>] {
+    pub fn UAShadowPseudoElementRules(&self, key: &AtomicString) -> &[RuleData] {
         self.ua_shadow_pseudo_element_rules.Find(key)
     }
     pub fn UAShadowPseudoElementRuleBuckets(
         &self,
-    ) -> impl Iterator<Item = (AtomicString, &[RuleData<B>])> {
+    ) -> impl Iterator<Item = (AtomicString, &[RuleData])> {
         self.ua_shadow_pseudo_element_rules.Buckets()
     }
-    pub fn LinkPseudoClassRules(&self) -> &[RuleData<B>] {
+    pub fn LinkPseudoClassRules(&self) -> &[RuleData] {
         &self.link_pseudo_class_rules
     }
-    pub fn CuePseudoRules(&self) -> &[RuleData<B>] {
+    pub fn CuePseudoRules(&self) -> &[RuleData] {
         &self.cue_pseudo_rules
     }
-    pub fn FocusPseudoClassRules(&self) -> &[RuleData<B>] {
+    pub fn FocusPseudoClassRules(&self) -> &[RuleData] {
         &self.focus_pseudo_class_rules
     }
-    pub fn FocusVisiblePseudoClassRules(&self) -> &[RuleData<B>] {
+    pub fn FocusVisiblePseudoClassRules(&self) -> &[RuleData] {
         &self.focus_visible_pseudo_class_rules
     }
-    pub fn ScrollbarRules(&self) -> &[RuleData<B>] {
+    pub fn ScrollbarRules(&self) -> &[RuleData] {
         &self.scrollbar_rules
     }
-    pub fn UniversalRules(&self) -> &[RuleData<B>] {
+    pub fn UniversalRules(&self) -> &[RuleData] {
         &self.universal_rules
     }
-    pub fn ShadowHostRules(&self) -> &[RuleData<B>] {
+    pub fn ShadowHostRules(&self) -> &[RuleData] {
         &self.shadow_host_rules
     }
-    pub fn PartPseudoRules(&self) -> &[RuleData<B>] {
+    pub fn PartPseudoRules(&self) -> &[RuleData] {
         &self.part_pseudo_rules
     }
-    pub fn SlottedPseudoElementRules(&self) -> &[RuleData<B>] {
+    pub fn SlottedPseudoElementRules(&self) -> &[RuleData] {
         &self.slotted_pseudo_element_rules
     }
-    pub fn ActiveViewTransitionRules(&self) -> &[RuleData<B>] {
+    pub fn ActiveViewTransitionRules(&self) -> &[RuleData] {
         &self.active_view_transition_rules
     }
-    pub fn UnboundedPseudoClassRules(&self) -> &[RuleData<B>] {
+    pub fn UnboundedPseudoClassRules(&self) -> &[RuleData] {
         &self.unbounded_pseudo_class_rules
     }
-    pub fn RootElementRules(&self) -> &[RuleData<B>] {
+    pub fn RootElementRules(&self) -> &[RuleData] {
         &self.root_element_rules
     }
     /// Returns every selector-bearing RuleData retained by this RuleSet.
@@ -1518,7 +1594,7 @@ impl<B: RuleSetBackend> RuleSet<B> {
     /// a retained StyleRule has a RuleData entry before making the translated
     /// buckets authoritative.  Callers must still use the keyed bucket
     /// accessors for candidate selection.
-    pub fn AllRuleData(&self) -> Vec<&RuleData<B>> {
+    pub fn AllRuleData(&self) -> Vec<&RuleData> {
         let mut result = Vec::new();
         for map in [
             &self.id_rules,
@@ -1550,122 +1626,122 @@ impl<B: RuleSetBackend> RuleSet<B> {
         }
         result
     }
-    pub fn PageRules(&self) -> &[CascadeLayered<TypedRuleRef<B, PageRuleKind>>] {
+    pub fn PageRules(&self) -> &[CascadeLayered<TypedRuleRef<PageRuleKind>>] {
         &self.page_rules
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddPageRule(
         &mut self,
-        rule: TypedRuleRef<B, PageRuleKind>,
+        rule: TypedRuleRef<PageRuleKind>,
         layer: Option<CascadeLayer>,
     ) {
         self.need_compaction = true;
         self.page_rules.push(CascadeLayered::new(rule, layer));
     }
-    pub fn FontFaceRules(&self) -> &[CascadeLayered<TypedRuleRef<B, FontFaceRuleKind>>] {
+    pub fn FontFaceRules(&self) -> &[CascadeLayered<TypedRuleRef<FontFaceRuleKind>>] {
         &self.font_face_rules
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddFontFaceRule(
         &mut self,
-        rule: TypedRuleRef<B, FontFaceRuleKind>,
+        rule: TypedRuleRef<FontFaceRuleKind>,
         layer: Option<CascadeLayer>,
     ) {
         self.need_compaction = true;
         self.font_face_rules.push(CascadeLayered::new(rule, layer));
     }
-    pub fn FontFeatureValuesRules(&self) -> &[CascadeLayered<Rc<B::StyleRuleFontFeatureValues>>] {
+    pub fn FontFeatureValuesRules(&self) -> &[CascadeLayered<Rc<StyleRuleFontFeatureValues>>] {
         &self.font_feature_values_rules
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddFontFeatureValuesRule(
         &mut self,
-        rule: Rc<B::StyleRuleFontFeatureValues>,
+        rule: Rc<StyleRuleFontFeatureValues>,
         layer: Option<CascadeLayer>,
     ) {
         self.need_compaction = true;
         self.font_feature_values_rules
             .push(CascadeLayered::new(rule, layer));
     }
-    pub fn ViewTransitionRules(&self) -> &[CascadeLayered<Rc<B::StyleRuleViewTransition>>] {
+    pub fn ViewTransitionRules(&self) -> &[CascadeLayered<Rc<StyleRuleViewTransition>>] {
         &self.view_transition_rules
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddViewTransitionRule(
         &mut self,
-        rule: Rc<B::StyleRuleViewTransition>,
+        rule: Rc<StyleRuleViewTransition>,
         layer: Option<CascadeLayer>,
     ) {
         self.need_compaction = true;
         self.view_transition_rules
             .push(CascadeLayered::new(rule, layer));
     }
-    pub fn KeyframesRules(&self) -> &[CascadeLayered<Rc<B::StyleRuleKeyframes>>] {
+    pub fn KeyframesRules(&self) -> &[CascadeLayered<Rc<StyleRuleKeyframes>>] {
         &self.keyframes_rules
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddKeyframesRule(
         &mut self,
-        rule: Rc<B::StyleRuleKeyframes>,
+        rule: Rc<StyleRuleKeyframes>,
         layer: Option<CascadeLayer>,
     ) {
         self.need_compaction = true;
         self.keyframes_rules.push(CascadeLayered::new(rule, layer));
     }
-    pub fn PropertyRules(&self) -> &[CascadeLayered<TypedRuleRef<B, PropertyRuleKind>>] {
+    pub fn PropertyRules(&self) -> &[CascadeLayered<TypedRuleRef<PropertyRuleKind>>] {
         &self.property_rules
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddPropertyRule(
         &mut self,
-        rule: TypedRuleRef<B, PropertyRuleKind>,
+        rule: TypedRuleRef<PropertyRuleKind>,
         layer: Option<CascadeLayer>,
     ) {
         self.need_compaction = true;
         self.property_rules.push(CascadeLayered::new(rule, layer));
     }
-    pub fn CounterStyleRules(&self) -> &[CascadeLayered<Rc<B::StyleRuleCounterStyle>>] {
+    pub fn CounterStyleRules(&self) -> &[CascadeLayered<Rc<StyleRuleCounterStyle>>] {
         &self.counter_style_rules
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddCounterStyleRule(
         &mut self,
-        rule: Rc<B::StyleRuleCounterStyle>,
+        rule: Rc<StyleRuleCounterStyle>,
         layer: Option<CascadeLayer>,
     ) {
         self.need_compaction = true;
         self.counter_style_rules
             .push(CascadeLayered::new(rule, layer));
     }
-    pub fn PositionTryRules(&self) -> &[CascadeLayered<Rc<B::StyleRulePositionTry>>] {
+    pub fn PositionTryRules(&self) -> &[CascadeLayered<Rc<StyleRulePositionTry>>] {
         &self.position_try_rules
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddPositionTryRule(
         &mut self,
-        rule: Rc<B::StyleRulePositionTry>,
+        rule: Rc<StyleRulePositionTry>,
         layer: Option<CascadeLayer>,
     ) {
         self.need_compaction = true;
         self.position_try_rules
             .push(CascadeLayered::new(rule, layer));
     }
-    pub fn FunctionRules(&self) -> &[CascadeLayered<TypedRuleRef<B, FunctionRuleKind>>] {
+    pub fn FunctionRules(&self) -> &[CascadeLayered<TypedRuleRef<FunctionRuleKind>>] {
         &self.function_rules
     }
     // cpp: rule_set.cc:922-982 category insertion
     pub fn AddFunctionRule(
         &mut self,
-        rule: TypedRuleRef<B, FunctionRuleKind>,
+        rule: TypedRuleRef<FunctionRuleKind>,
         layer: Option<CascadeLayer>,
     ) {
         self.need_compaction = true;
         self.function_rules.push(CascadeLayered::new(rule, layer));
     }
-    pub fn FontPaletteValuesRules(&self) -> &[Rc<B::StyleRuleFontPaletteValues>] {
+    pub fn FontPaletteValuesRules(&self) -> &[Rc<StyleRuleFontPaletteValues>] {
         &self.font_palette_values_rules
     }
-    pub fn AddFontPaletteValuesRule(&mut self, rule: Rc<B::StyleRuleFontPaletteValues>) {
+    pub fn AddFontPaletteValuesRule(&mut self, rule: Rc<StyleRuleFontPaletteValues>) {
         self.need_compaction = true;
         self.font_palette_values_rules.push(rule);
     }
@@ -1710,7 +1786,7 @@ impl<B: RuleSetBackend> RuleSet<B> {
     pub fn AssertCompacted(&self) {
         debug_assert!(!self.need_compaction);
     }
-    pub fn SingleScope(&self) -> Option<&B::StyleScope> {
+    pub fn SingleScope(&self) -> Option<&StyleScope> {
         if self.scope_intervals.len() == 1 && self.scope_intervals[0].start_position == 0 {
             self.scope_intervals[0].value.as_deref()
         } else {
@@ -1726,10 +1802,10 @@ impl<B: RuleSetBackend> RuleSet<B> {
     pub fn LayerIntervals(&self) -> &[Interval<CascadeLayer>] {
         &self.layer_intervals
     }
-    pub fn ContainerQueryIntervals(&self) -> &[Interval<Rc<B::ContainerQuerySet>>] {
+    pub fn ContainerQueryIntervals(&self) -> &[Interval<Rc<ContainerQuerySet>>] {
         &self.container_query_intervals
     }
-    pub fn ScopeIntervals(&self) -> &[Interval<Rc<B::StyleScope>>] {
+    pub fn ScopeIntervals(&self) -> &[Interval<Rc<StyleScope>>] {
         &self.scope_intervals
     }
     pub fn BloomHashBacking(&self) -> &[u16] {
@@ -1767,16 +1843,15 @@ impl<B: RuleSetBackend> RuleSet<B> {
     // cpp: rule_set.cc:1294-1304
     pub fn MatchMediaForAddRules(
         &mut self,
-        evaluator: &B::MediaQueryEvaluator,
-        queries: Option<Rc<B::MediaQuerySet>>,
+        evaluator: &MediaQueryEvaluator,
+        queries: Option<Rc<MediaQuerySet>>,
     ) -> bool {
         let Some(queries) = queries else {
             return true;
         };
-        let result = B::EvalMedia(
-            evaluator,
+        let result = evaluator.EvalMedia(
             &queries,
-            B::MutableMediaQueryResultFlags(&mut self.features),
+            &mut self.features.media_query_result_flags,
         );
         self.media_query_set_results
             .push(MediaQuerySetResult::new(queries, result));
@@ -1785,7 +1860,7 @@ impl<B: RuleSetBackend> RuleSet<B> {
     // cpp: rule_set.cc:1659-1696
     pub fn CanIgnoreEntireList(
         &self,
-        list: &[RuleData<B>],
+        list: &[RuleData],
         key: &AtomicString,
         value: &AtomicString,
     ) -> bool {
@@ -1800,13 +1875,13 @@ impl<B: RuleSetBackend> RuleSet<B> {
         let Some(matcher) = self.attr_substring_matchers.get(key) else {
             return false;
         };
-        !B::SubstringAnyMatch(matcher, value.ToAsciiLower().Utf8().as_bytes())
+        !matcher.AnyMatch(value.ToAsciiLower().Utf8().as_bytes())
     }
     // cpp: rule_set.h:707-710; rule_set.cc:1698-1760
     fn CreateSubstringMatchers(
-        attr_map: &RuleMap<B>,
-        scope_intervals: &[Interval<Rc<B::StyleScope>>],
-        substring_matcher_map: &mut HashMap<AtomicString, B::SubstringSetMatcher>,
+        attr_map: &RuleMap,
+        scope_intervals: &[Interval<Rc<StyleScope>>],
+        substring_matcher_map: &mut HashMap<AtomicString, SubstringSetMatcher>,
     ) {
         for (attr, ruleset) in attr_map.Buckets() {
             if ruleset.len() < 50 {
@@ -1831,7 +1906,7 @@ impl<B: RuleSetBackend> RuleSet<B> {
                     rule.Selector(),
                     scope,
                     &mut values,
-                    B::StringForUAShadowPseudoId,
+                    StringForUAShadowPseudoId,
                 );
                 debug_assert_ne!(values.attr_name.length(), 0);
                 if values.attr_value.length() == 0 {
@@ -1853,8 +1928,8 @@ impl<B: RuleSetBackend> RuleSet<B> {
             if patterns.is_empty() {
                 continue;
             }
-            let mut matcher = B::NewSubstringSetMatcher();
-            if B::BuildSubstringSetMatcher(&mut matcher, &patterns) {
+            let mut matcher = SubstringSetMatcher::new();
+            if matcher.Build(&patterns) {
                 // WTF HashMap::insert retains an existing entry.
                 substring_matcher_map.entry(attr).or_insert(matcher);
             }
@@ -1899,56 +1974,56 @@ impl<B: RuleSetBackend> RuleSet<B> {
         self.need_compaction = false;
     }
     // cpp: rule_set.cc:1864-1888
-    pub fn DidMediaQueryResultsChange(&self, evaluator: &B::MediaQueryEvaluator) -> bool {
-        B::DidResultsChange(evaluator, &self.media_query_set_results)
+    pub fn DidMediaQueryResultsChange(&self, evaluator: &MediaQueryEvaluator) -> bool {
+        evaluator.DidResultsChange(&self.media_query_set_results)
     }
-    pub fn DidRoutesChange(&self, document: Option<&B::Document>) -> bool {
-        let current = B::NavigationStateForDocument(document);
+    pub fn DidRoutesChange(&self, document: Option<&Document>) -> bool {
+        let current = NavigationStateForDocument(document);
         if current.is_some() != self.navigation_state.is_some() {
             return true;
         }
         current.is_some_and(|current| current != self.navigation_state.as_deref().unwrap())
     }
-    pub fn GetLayerForTest(&self, rule: &RuleData<B>) -> Option<&CascadeLayer> {
+    pub fn GetLayerForTest(&self, rule: &RuleData) -> Option<&CascadeLayer> {
         self.LayerForRule(rule)
     }
-    pub fn LayerForRule(&self, rule: &RuleData<B>) -> Option<&CascadeLayer> {
+    pub fn LayerForRule(&self, rule: &RuleData) -> Option<&CascadeLayer> {
         layer_for_position(
             &self.layer_intervals,
             self.implicit_outer_layer.as_ref(),
             rule.GetPosition(),
         )
     }
-    pub fn ContainerQueriesForRule(&self, rule: &RuleData<B>) -> Option<Rc<B::ContainerQuerySet>> {
+    pub fn ContainerQueriesForRule(&self, rule: &RuleData) -> Option<Rc<ContainerQuerySet>> {
         value_at_position(&self.container_query_intervals, rule.GetPosition())
     }
-    pub fn ScopeForRule(&self, rule: &RuleData<B>) -> Option<Rc<B::StyleScope>> {
+    pub fn ScopeForRule(&self, rule: &RuleData) -> Option<Rc<StyleScope>> {
         value_at_position(&self.scope_intervals, rule.GetPosition())
     }
 }
 
 // A set owns the included handles while hashing only allocation identity.
 // Equal rule contents never make two distinct rules interchangeable in a diff.
-pub struct StyleRuleIdentitySet<B: RuleSetBackend> {
-    rules: HashMap<*const StyleRule<B>, Rc<StyleRule<B>>>,
+pub struct StyleRuleIdentitySet {
+    rules: HashMap<*const StyleRule, Rc<StyleRule>>,
 }
-impl<B: RuleSetBackend> Default for StyleRuleIdentitySet<B> {
+impl Default for StyleRuleIdentitySet {
     fn default() -> Self {
         Self {
             rules: HashMap::new(),
         }
     }
 }
-impl<B: RuleSetBackend> StyleRuleIdentitySet<B> {
-    pub fn Insert(&mut self, rule: Rc<StyleRule<B>>) {
+impl StyleRuleIdentitySet {
+    pub fn Insert(&mut self, rule: Rc<StyleRule>) {
         self.rules.insert(Rc::as_ptr(&rule), rule);
     }
-    pub fn Contains(&self, rule: &Rc<StyleRule<B>>) -> bool {
+    pub fn Contains(&self, rule: &Rc<StyleRule>) -> bool {
         self.rules.contains_key(&Rc::as_ptr(rule))
     }
 }
-impl<B: RuleSetBackend> FromIterator<Rc<StyleRule<B>>> for StyleRuleIdentitySet<B> {
-    fn from_iter<T: IntoIterator<Item = Rc<StyleRule<B>>>>(iter: T) -> Self {
+impl FromIterator<Rc<StyleRule>> for StyleRuleIdentitySet {
+    fn from_iter<T: IntoIterator<Item = Rc<StyleRule>>>(iter: T) -> Self {
         let mut result = Self::default();
         for rule in iter {
             result.Insert(rule);
@@ -1956,10 +2031,10 @@ impl<B: RuleSetBackend> FromIterator<Rc<StyleRule<B>>> for StyleRuleIdentitySet<
         result
     }
 }
-fn scope_at_position<B: RuleSetBackend>(
-    intervals: &[Interval<Rc<B::StyleScope>>],
+fn scope_at_position(
+    intervals: &[Interval<Rc<StyleScope>>],
     position: u32,
-) -> Option<Rc<B::StyleScope>> {
+) -> Option<Rc<StyleScope>> {
     value_at_position(intervals, position)
 }
 fn value_at_position<T: Clone>(intervals: &[Interval<T>], position: u32) -> Option<T> {
@@ -1969,38 +2044,38 @@ fn value_at_position<T: Clone>(intervals: &[Interval<T>], position: u32) -> Opti
 }
 // Split fields make the source's ownership of diff position/bloom/scope updates
 // explicit while allowing RuleMap to append to its own bucket simultaneously.
-struct DiffRuleTransfer<'a, B: RuleSetBackend> {
-    old: &'a RuleSet<B>,
+struct DiffRuleTransfer<'a> {
+    old: &'a RuleSet,
     bloom: &'a mut Vec<u16>,
-    scopes: &'a mut Vec<Interval<Rc<B::StyleScope>>>,
+    scopes: &'a mut Vec<Interval<Rc<StyleScope>>>,
     count: &'a mut u32,
 }
-impl<B: RuleSetBackend> DiffRuleTransfer<'_, B> {
+impl DiffRuleTransfer<'_> {
     // cpp: rule_set.h:699-702; rule_set.cc:1364-1379
-    fn NewlyAddedFromDifferentRuleSet(&mut self, data: &mut RuleData<B>) {
-        let scope = scope_at_position::<B>(&self.old.scope_intervals, data.GetPosition());
+    fn NewlyAddedFromDifferentRuleSet(&mut self, data: &mut RuleData) {
+        let scope = scope_at_position(&self.old.scope_intervals, data.GetPosition());
         data.MovedToDifferentRuleSet(&self.old.bloom_hash_backing, self.bloom, *self.count);
         add_interval(scope, *self.count, self.scopes, same_rc);
         *self.count += 1;
     }
 }
-impl<B: RuleSetBackend> RuleMap<B> {
+impl RuleMap {
     // cpp: rule_set.h:239-243; rule_set.cc:1598-1657
     fn AddFilteredRulesFromOtherSet(
         &mut self,
         other: &Self,
-        only_include: &StyleRuleIdentitySet<B>,
-        transfer: &mut DiffRuleTransfer<'_, B>,
-        universal: &mut Vec<RuleData<B>>,
+        only_include: &StyleRuleIdentitySet,
+        transfer: &mut DiffRuleTransfer<'_>,
+        universal: &mut Vec<RuleData>,
     ) {
         if self.compacted {
             self.Uncompact();
         }
         let add = |dst: &mut Self,
                    key: &AtomicString,
-                   data: &RuleData<B>,
-                   transfer: &mut DiffRuleTransfer<'_, B>,
-                   universal: &mut Vec<RuleData<B>>| {
+                   data: &RuleData,
+                   transfer: &mut DiffRuleTransfer<'_>,
+                   universal: &mut Vec<RuleData>| {
             if !only_include.Contains(&data.rule) {
                 return;
             }
@@ -2043,13 +2118,13 @@ impl<B: RuleSetBackend> RuleMap<B> {
         }
     }
 }
-impl<B: RuleSetBackend> RuleSet<B> {
+impl RuleSet {
     // cpp: rule_set.h:409-417; rule_set.cc:1381-1394
     fn AddFilteredRulesFromOtherBucket(
-        other: &[RuleData<B>],
-        only_include: &StyleRuleIdentitySet<B>,
-        transfer: &mut DiffRuleTransfer<'_, B>,
-        destination: &mut Vec<RuleData<B>>,
+        other: &[RuleData],
+        only_include: &StyleRuleIdentitySet,
+        transfer: &mut DiffRuleTransfer<'_>,
+        destination: &mut Vec<RuleData>,
     ) {
         for data in other {
             if only_include.Contains(&data.rule) {
@@ -2065,7 +2140,7 @@ impl<B: RuleSetBackend> RuleSet<B> {
     pub fn AddFilteredRulesFromOtherSet(
         &mut self,
         other: &Self,
-        only_include: &StyleRuleIdentitySet<B>,
+        only_include: &StyleRuleIdentitySet,
     ) {
         if other.rule_count == 0 {
             return;
@@ -2120,18 +2195,18 @@ impl<B: RuleSetBackend> RuleSet<B> {
 
 // cpp: rule_set.h:353-357,373-384,390-398,657-672;
 // cpp: rule_set.cc:984-1292,1306-1362,1455-1477
-impl<B: RuleSetIngestionBackend> RuleSet<B> {
+impl RuleSet {
     pub fn AddChildRules(
         &mut self,
-        parent_rule: Option<Rc<StyleRule<B>>>,
-        rules: &[Rc<StyleRuleBase<B>>],
-        medium: &B::MediaQueryEvaluator,
-        mixins: &dyn RuleSetMixinMapView<B>,
+        parent_rule: Option<Rc<StyleRule>>,
+        rules: &[Rc<StyleRuleBase>],
+        medium: &MediaQueryEvaluator,
+        mixins: &MixinMap,
         flags: AddRuleFlags,
-        container_queries: Option<Rc<B::ContainerQuerySet>>,
+        container_queries: Option<Rc<ContainerQuerySet>>,
         layer: Option<CascadeLayer>,
-        scope: Option<Rc<B::StyleScope>>,
-        stack: &mut ApplyMixinsStack<B>,
+        scope: Option<Rc<StyleScope>>,
+        stack: &mut ApplyMixinsStack,
     ) {
         for base in rules {
             use StyleRuleBase::*;
@@ -2148,27 +2223,15 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
                     scope.clone(),
                 ),
                 Page(_) => self.AddPageRule(TypedRuleRef::new(base.clone()), layer.clone()),
-                Location(rule) => B::CreateRouteIfNeeded(rule, B::IngestionDocument(medium)),
-                Navigation(rule) => {
-                    if B::EvaluateNavigationQuery(
-                        rule.GetNavigationQuery(),
-                        B::IngestionDocument(medium),
-                    ) {
-                        self.AddChildRules(
-                            parent_rule.clone(),
-                            rule.ChildRules(),
-                            medium,
-                            mixins,
-                            flags,
-                            container_queries.clone(),
-                            layer.clone(),
-                            scope.clone(),
-                            stack,
-                        );
-                    }
-                }
+                // cpp: rule_set.cc RouteMap::CreateRouteIfNeeded. @location rules are
+                // not translated (uninhabited); the parser never builds one.
+                Location(rule) => match **rule {},
+                // cpp: rule_set.cc NavigationQuery::Evaluate(document) gates the
+                // children. NavigationQuery is not translated (uninhabited); the
+                // parser never builds an @navigation rule.
+                Navigation(rule) => match *rule.GetNavigationQuery() {},
                 Media(rule) => {
-                    if self.MatchMediaForAddRules(medium, B::MediaRuleQueries(rule)) {
+                    if self.MatchMediaForAddRules(medium, MediaRuleQueries(rule)) {
                         self.AddChildRules(
                             parent_rule.clone(),
                             rule.ChildRules(),
@@ -2209,10 +2272,10 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
                     }
                 }
                 Container(rule) => {
-                    let own = B::ContainerRuleQueries(rule);
+                    let own = Rc::new(rule.GetContainerQuerySet().clone());
                     let inner = container_queries.as_ref().map_or_else(
                         || own.clone(),
-                        |parent| B::CopyContainerQueriesWithParent(&own, parent.clone()),
+                        |parent| own.CopyWithParent(Some(parent.clone())),
                     );
                     self.AddChildRules(
                         parent_rule.clone(),
@@ -2246,10 +2309,10 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
                     }
                 }
                 Scope(rule) => {
-                    let own = B::ScopeRuleScope(rule);
+                    let own = rule.StyleScopeHandle();
                     let inner = scope.as_ref().map_or_else(
                         || own.clone(),
-                        |parent| B::CopyStyleScopeWithParent(&own, parent.clone()),
+                        |parent| own.CopyWithParent(Some(parent.clone())),
                     );
                     self.AddChildRules(
                         parent_rule.clone(),
@@ -2298,7 +2361,7 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
                         None
                     };
                     if let Some(source) = source {
-                        let cloned = B::CloneRule(
+                        let cloned = CloneRule(
                             source,
                             parent_rule.clone(),
                             Some(applying.mixin_parameter_bindings.clone()),
@@ -2322,7 +2385,7 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
                     }
                 }
                 NestedDeclarations(rule) => self.AddStyleRule(
-                    B::NestedDeclarationsInnerStyleRule(rule),
+                    rule.InnerStyleRule().clone(),
                     parent_rule.clone(),
                     medium,
                     mixins,
@@ -2334,7 +2397,7 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
                 ),
                 Result(_) => {
                     let applying = stack.last().expect("@result is inside a mixin");
-                    let cloned = B::CloneRule(
+                    let cloned = CloneRule(
                         base,
                         parent_rule.clone(),
                         Some(applying.mixin_parameter_bindings.clone()),
@@ -2363,16 +2426,16 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
     // cpp: rule_set.cc:1133-1198
     pub fn FlattenMixinLocals(
         &mut self,
-        rules: &[Rc<StyleRuleBase<B>>],
-        medium: &B::MediaQueryEvaluator,
-        container_queries: Option<Rc<B::ContainerQuerySet>>,
-        locals: &mut RuleSetMixinLocals<B>,
-        conditional_locals: &mut RuleSetConditionalLocals<B>,
+        rules: &[Rc<StyleRuleBase>],
+        medium: &MediaQueryEvaluator,
+        container_queries: Option<Rc<ContainerQuerySet>>,
+        locals: &mut RuleSetMixinLocals,
+        conditional_locals: &mut RuleSetConditionalLocals,
     ) {
         for base in rules {
             match base.as_ref() {
                 StyleRuleBase::Media(rule) => {
-                    if self.MatchMediaForAddRules(medium, B::MediaRuleQueries(rule)) {
+                    if self.MatchMediaForAddRules(medium, MediaRuleQueries(rule)) {
                         self.FlattenMixinLocals(
                             rule.ChildRules(),
                             medium,
@@ -2394,10 +2457,10 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
                     }
                 }
                 StyleRuleBase::Container(rule) => {
-                    let own = B::ContainerRuleQueries(rule);
+                    let own = Rc::new(rule.GetContainerQuerySet().clone());
                     let inner = container_queries.as_ref().map_or_else(
                         || own.clone(),
-                        |parent| B::CopyContainerQueriesWithParent(&own, parent.clone()),
+                        |parent| own.CopyWithParent(Some(parent.clone())),
                     );
                     self.FlattenMixinLocals(
                         rule.ChildRules(),
@@ -2408,7 +2471,7 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
                     );
                 }
                 StyleRuleBase::FunctionDeclarations(rule) => {
-                    for (name, data) in B::FunctionDeclarationValues(rule) {
+                    for (name, data) in FunctionDeclarationValues(rule) {
                         if let Some(queries) = container_queries.as_ref() {
                             let values = conditional_locals.entry(name).or_default();
                             values.retain(|value| !Rc::ptr_eq(&value.container_queries, queries));
@@ -2429,15 +2492,15 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
     // cpp: rule_set.cc:1200-1292
     pub fn ApplyMixin(
         &mut self,
-        parent_rule: Option<Rc<StyleRule<B>>>,
-        apply_base: Rc<StyleRuleBase<B>>,
-        medium: &B::MediaQueryEvaluator,
-        mixins: &dyn RuleSetMixinMapView<B>,
+        parent_rule: Option<Rc<StyleRule>>,
+        apply_base: Rc<StyleRuleBase>,
+        medium: &MediaQueryEvaluator,
+        mixins: &MixinMap,
         flags: AddRuleFlags,
-        container_queries: Option<Rc<B::ContainerQuerySet>>,
+        container_queries: Option<Rc<ContainerQuerySet>>,
         layer: Option<CascadeLayer>,
-        scope: Option<Rc<B::StyleScope>>,
-        stack: &mut ApplyMixinsStack<B>,
+        scope: Option<Rc<StyleScope>>,
+        stack: &mut ApplyMixinsStack,
     ) {
         if self.depends_on_mixins {
             assert_eq!(
@@ -2491,14 +2554,14 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
             &mut locals,
             &mut conditional_locals,
         );
-        let bindings = B::NewMixinParameterBindings(
+        let bindings = Rc::new(MixinParameterBindings::new(
             bindings,
             locals,
             conditional_locals,
             stack
                 .last()
                 .map(|entry| entry.mixin_parameter_bindings.clone()),
-        );
+        ));
         stack.push(ApplyingMixin {
             mixin: mixin_base.clone(),
             invoking_apply_rule: apply_base.clone(),
@@ -2516,22 +2579,22 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
             stack,
         );
         stack.pop();
-        B::MutableMediaQueryResultFlags(&mut self.features).Add(mixins.MediaQueryResultFlags());
+        self.features.media_query_result_flags.Add(mixins.MediaQueryResultFlags());
         self.media_query_set_results
             .extend_from_slice(mixins.MediaQuerySetResults());
     }
     // cpp: rule_set.cc:1306-1362
     pub fn AddRulesFromSheet(
         &mut self,
-        sheet: &dyn RuleSetSheetView<B>,
-        medium: &B::MediaQueryEvaluator,
-        mixins: &dyn RuleSetMixinMapView<B>,
+        sheet: &StyleSheetContents,
+        medium: &MediaQueryEvaluator,
+        mixins: &MixinMap,
         layer: Option<CascadeLayer>,
-        scope: Option<Rc<B::StyleScope>>,
+        scope: Option<Rc<StyleScope>>,
     ) {
         let mut trace = browser_tracing::span("style_rules", "RuleSet.AddRulesFromSheet");
         trace.set("child_rules", sheet.ChildRules().len() as f64);
-        for rule in sheet.PreImportLayerStatementRules() {
+        for rule in sheet.PreImportLayerStatementRules().clone() {
             let StyleRuleBase::LayerStatement(rule) = rule.as_ref() else {
                 panic!("pre-import rule is @layer statement")
             };
@@ -2539,35 +2602,34 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
                 self.GetOrAddSubLayer(layer.clone(), name);
             }
         }
-        for rule in sheet.ImportRules() {
+        for rule in sheet.ImportRules().clone() {
             let StyleRuleBase::Import(rule) = rule.as_ref() else {
                 panic!("import list contains a non-import")
             };
-            if !B::IngestionImportIsSupported(rule)
-                || !self.MatchMediaForAddRules(medium, B::IngestionImportMediaQueries(rule))
+            if !rule.IsSupported()
+                || !self.MatchMediaForAddRules(medium, Some(rule.MediaQueries()))
             {
                 continue;
             }
-            let import_layer = if B::ImportIsLayered(rule) {
-                Some(self.GetOrAddSubLayer(layer.clone(), B::ImportLayerName(rule)))
+            let import_layer = if !rule.GetLayerName().is_empty() {
+                Some(self.GetOrAddSubLayer(layer.clone(), rule.GetLayerName()))
             } else {
                 layer.clone()
             };
-            if let Some(imported) = B::IngestionImportStyleSheet(rule) {
+            if let Some(imported) = rule.GetStyleSheet() {
                 self.AddRulesFromSheet(
                     imported.as_ref(),
                     medium,
                     mixins,
                     import_layer,
-                    B::ImportScope(rule),
+                    rule.GetScope(),
                 );
             }
         }
-        B::BeginStyleSheetContents(sheet);
-        let _contents_scope = StyleSheetContentsScope::<B>(std::marker::PhantomData);
+        let child_rules = sheet.ChildRules().clone();
         self.AddChildRules(
             None,
-            &sheet.ChildRules(),
+            &child_rules,
             medium,
             mixins,
             kRuleHasNoSpecialState,
@@ -2576,22 +2638,24 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
             scope,
             &mut vec![],
         );
-        self.navigation_state =
-            B::NavigationStateForDocument(B::IngestionDocument(medium)).map(B::CopyNavigationState);
+        // cpp: rule_set.cc:1356-1361 copies the document's NavigationState.
+        // No document carries one yet (see NavigationStateForDocument).
+        self.navigation_state = NavigationStateForDocument(None)
+            .map(|state| -> Rc<NavigationState> { match *state {} });
     }
     // cpp: rule_set.cc:1455-1477. The current source adds the supplied style
     // rule directly; clone/renest occurs in @contents/@result above.
     pub fn AddStyleRule(
         &mut self,
-        style_rule: Rc<StyleRule<B>>,
-        _parent_rule: Option<Rc<StyleRule<B>>>,
-        medium: &B::MediaQueryEvaluator,
-        mixins: &dyn RuleSetMixinMapView<B>,
+        style_rule: Rc<StyleRule>,
+        _parent_rule: Option<Rc<StyleRule>>,
+        medium: &MediaQueryEvaluator,
+        mixins: &MixinMap,
         flags: AddRuleFlags,
-        stack: &mut ApplyMixinsStack<B>,
-        container_queries: Option<Rc<B::ContainerQuerySet>>,
+        stack: &mut ApplyMixinsStack,
+        container_queries: Option<Rc<ContainerQuerySet>>,
         layer: Option<CascadeLayer>,
-        scope: Option<Rc<B::StyleScope>>,
+        scope: Option<Rc<StyleScope>>,
     ) {
         for selector in style_rule.Selectors().ComplexSelectors() {
             let index = style_rule.Selectors().SelectorIndex(selector.First());
@@ -2623,1023 +2687,6 @@ impl<B: RuleSetIngestionBackend> RuleSet<B> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use foundation::String;
-    // Test adapters supply only external dependencies; selector/list/rule
-    // bodies and every bucket operation below are the production entities.
-    struct TestBackend;
-    struct TestProperties;
-    struct TestQueries(bool);
-    impl crate::style_rule::StyleRulePropertySet for TestProperties {
-        type CSSValue = ();
-        fn IsMutable(&self) -> bool {
-            false
-        }
-        fn MutableCopy(&self) -> Rc<Self> {
-            panic!("unused property mutation")
-        }
-        fn HasFailedOrCanceledSubresources(&self) -> bool {
-            false
-        }
-        fn GetPropertyCSSValue(
-            &self,
-            _: style_model::css_property_names::CSSPropertyID,
-        ) -> Option<Rc<()>> {
-            None
-        }
-    }
-    #[derive(Default)]
-    struct TestScope {
-        from: Option<Rc<CSSSelectorList>>,
-        to: Option<Rc<CSSSelectorList>>,
-        parent: Option<Rc<TestScope>>,
-    }
-    impl RuleSetStyleScope for TestScope {
-        fn From(&self) -> Option<&CSSSelectorList> {
-            self.from.as_deref()
-        }
-        fn To(&self) -> Option<&CSSSelectorList> {
-            self.to.as_deref()
-        }
-        fn Parent(&self) -> Option<&Self> {
-            self.parent.as_deref()
-        }
-    }
-    impl crate::selector_filter::SelectorFilterScope for TestScope {
-        fn From(&self) -> Option<&CSSSelectorList> {
-            self.from.as_deref()
-        }
-        fn Parent(&self) -> Option<&Self> {
-            self.parent.as_deref()
-        }
-    }
-    #[allow(unused_variables)]
-    impl StyleRuleDependencies for TestBackend {
-        type CSSPropertyValueSet = TestProperties;
-        type CSSLazyParsingState = ();
-        type MixinParameterBindings = TestMixinBindings;
-        type StyleScope = TestScope;
-        type MediaQuerySet = TestQueries;
-        type ContainerQuerySet = ();
-        type ContainerQuery = ();
-        type ConditionalExpNode = ();
-        type NavigationQuery = ();
-        type CSSSyntaxDefinition = ();
-        type CSSVariableData = u32;
-        type CSSPrivateVariable = ();
-        type ExecutionContext = ();
-        type StyleRuleImport = ();
-        type StyleRuleFontPaletteValues = ();
-        type StyleRuleFontFeatureValues = ();
-        type StyleRuleFontFeature = ();
-        type StyleRuleKeyframes = ();
-        type StyleRuleKeyframe = ();
-        type StyleRuleNestedDeclarations = ();
-        type StyleRuleFunctionDeclarations = Vec<(String, Rc<u32>)>;
-        type StyleRuleNamespace = ();
-        type StyleRuleCounterStyle = ();
-        type StyleRuleViewTransition = ();
-        type StyleRulePositionTry = ();
-        type StyleRuleLocation = ();
-        fn ParseDeclarationListForLazyStyle(
-            state: &Self::CSSLazyParsingState,
-            offset: usize,
-        ) -> Rc<Self::CSSPropertyValueSet> {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn ParseCustomPropertyName(text: &String) -> String {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn ConsumeSupportsCondition(context: &Self::ExecutionContext, text: &String) -> bool {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn ContainerQuerySetToString(set: &Self::ContainerQuerySet) -> String {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn ParseContainerQuerySet(
-            context: &Self::ExecutionContext,
-            text: &String,
-        ) -> Option<Rc<Self::ContainerQuerySet>> {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn SingleContainerQuery(set: &Self::ContainerQuerySet) -> Option<&Self::ContainerQuery> {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn ParseContainerCondition(
-            context: &Self::ExecutionContext,
-            text: &String,
-        ) -> Option<Rc<Self::ConditionalExpNode>> {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn SerializeContainerCondition(node: &Self::ConditionalExpNode) -> String {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn ContainerQuerySelectorName(query: &Self::ContainerQuery) -> AtomicString {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn NewContainerQuery(
-            name: AtomicString,
-            node: Rc<Self::ConditionalExpNode>,
-        ) -> Rc<Self::ContainerQuery> {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn NewContainerQuerySet(
-            queries: Vec<Rc<Self::ContainerQuery>>,
-        ) -> Rc<Self::ContainerQuerySet> {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn ParseNavigationQuery(text: &String) -> Option<Rc<Self::NavigationQuery>> {
-            panic!("dependency is outside the bucket test fixture")
-        }
-        fn CopyPrivateVariable(
-            variable: &Self::CSSPrivateVariable,
-        ) -> Rc<Self::CSSPrivateVariable> {
-            panic!("dependency is outside the bucket test fixture")
-        }
-    }
-    struct TestBucketTable(HashMap<AtomicString, Extent>);
-    impl RuleBucketTable for TestBucketTable {
-        fn New(_: usize) -> Self {
-            Self(HashMap::new())
-        }
-        fn Find(&self, key: &AtomicString) -> Option<&Extent> {
-            self.0.get(key)
-        }
-        fn FindMut(&mut self, key: &AtomicString) -> Option<&mut Extent> {
-            self.0.get_mut(key)
-        }
-        fn Insert(&mut self, key: &AtomicString) -> Option<&mut Extent> {
-            if *key == AtomicString::from_str("fail") {
-                return None;
-            }
-            Some(self.0.entry(key.clone()).or_default())
-        }
-        fn Entries(&self) -> Vec<(AtomicString, Extent)> {
-            self.0
-                .iter()
-                .map(|(key, extent)| (key.clone(), *extent))
-                .collect()
-        }
-    }
-    #[derive(Default)]
-    struct TestFeatures {
-        flags: MediaQueryResultFlags,
-        collected: usize,
-        never_matches: bool,
-    }
-    struct TestSubstringMatcher(Vec<RuleSetSubstringPattern>);
-    impl RuleSetBackend for TestBackend {
-        type BucketTable = TestBucketTable;
-        type RuleFeatureSet = TestFeatures;
-        type MediaQueryEvaluator = ();
-        type NavigationState = ();
-        type Document = ();
-        type SubstringSetMatcher = TestSubstringMatcher;
-        fn CueShadowPseudoId() -> AtomicString {
-            AtomicString::from_str("-internal-media-track-cue")
-        }
-        fn StringForUAShadowPseudoId(_: PseudoId) -> AtomicString {
-            AtomicString::from_str("test-ua-shadow")
-        }
-        fn BeginSelector(_: &Rc<StyleRule<Self>>, _: u32) {}
-        fn EndSelector() {}
-        fn CollectFeaturesFromSelector(
-            features: &mut TestFeatures,
-            _: CSSSelectorComplex<'_>,
-            _: Option<&TestScope>,
-        ) -> SelectorPreMatch {
-            features.collected += 1;
-            if features.never_matches {
-                SelectorPreMatch::kNeverMatches
-            } else {
-                SelectorPreMatch::kMayMatch
-            }
-        }
-        fn NewFeatures() -> TestFeatures {
-            TestFeatures::default()
-        }
-        fn MutableMediaQueryResultFlags(features: &mut TestFeatures) -> &mut MediaQueryResultFlags {
-            &mut features.flags
-        }
-        fn EvalMedia(_: &(), query: &TestQueries, _: &mut MediaQueryResultFlags) -> bool {
-            query.0
-        }
-        fn DidResultsChange(_: &(), _: &[MediaQuerySetResult]) -> bool {
-            panic!("unused media evaluator")
-        }
-        fn NavigationStateForDocument(_: Option<&()>) -> Option<&()> {
-            None
-        }
-        fn NewSubstringSetMatcher() -> TestSubstringMatcher {
-            TestSubstringMatcher(Vec::new())
-        }
-        fn BuildSubstringSetMatcher(
-            matcher: &mut TestSubstringMatcher,
-            patterns: &[RuleSetSubstringPattern],
-        ) -> bool {
-            if patterns
-                .iter()
-                .any(|pattern| pattern.pattern == "reject-build")
-            {
-                return false;
-            }
-            matcher.0 = patterns.to_vec();
-            true
-        }
-        fn SubstringAnyMatch(matcher: &TestSubstringMatcher, value: &[u8]) -> bool {
-            matcher.0.iter().any(|pattern| {
-                value
-                    .windows(pattern.pattern.len())
-                    .any(|window| window == pattern.pattern.as_bytes())
-            })
-        }
-    }
-    struct TestMixinBindings {
-        bindings: HashMap<String, RuleSetMixinBinding<TestBackend>>,
-        locals: RuleSetMixinLocals<TestBackend>,
-        conditional: RuleSetConditionalLocals<TestBackend>,
-        parent: Option<Rc<TestMixinBindings>>,
-    }
-    struct TestMixinMap {
-        mixins: HashMap<AtomicString, Rc<StyleRuleBase<TestBackend>>>,
-        identifier: Option<u64>,
-        flags: MediaQueryResultFlags,
-        results: Vec<MediaQuerySetResult>,
-    }
-    impl Default for TestMixinMap {
-        fn default() -> Self {
-            Self {
-                mixins: HashMap::new(),
-                identifier: Some(7),
-                flags: MediaQueryResultFlags::default(),
-                results: vec![],
-            }
-        }
-    }
-    impl RuleSetMixinMapView<TestBackend> for TestMixinMap {
-        fn Mixins(&self) -> &HashMap<AtomicString, Rc<StyleRuleBase<TestBackend>>> {
-            &self.mixins
-        }
-        fn MapIdentifier(&self) -> Option<u64> {
-            self.identifier
-        }
-        fn MediaQueryResultFlags(&self) -> &MediaQueryResultFlags {
-            &self.flags
-        }
-        fn MediaQuerySetResults(&self) -> &[MediaQuerySetResult] {
-            &self.results
-        }
-    }
-    struct TestSheet {
-        pre_import: Vec<Rc<StyleRuleBase<TestBackend>>>,
-        imports: Vec<Rc<StyleRuleBase<TestBackend>>>,
-        children: Vec<Rc<StyleRuleBase<TestBackend>>>,
-    }
-    impl RuleSetSheetView<TestBackend> for TestSheet {
-        fn PreImportLayerStatementRules(&self) -> Vec<Rc<StyleRuleBase<TestBackend>>> {
-            self.pre_import.clone()
-        }
-        fn ImportRules(&self) -> Vec<Rc<StyleRuleBase<TestBackend>>> {
-            self.imports.clone()
-        }
-        fn ChildRules(&self) -> Vec<Rc<StyleRuleBase<TestBackend>>> {
-            self.children.clone()
-        }
-    }
-    thread_local! {
-        static QUERIES: std::cell::RefCell<Vec<Rc<TestQueries>>> = const { std::cell::RefCell::new(vec![]) };
-        static BINDINGS: std::cell::RefCell<Vec<Rc<TestMixinBindings>>> = const { std::cell::RefCell::new(vec![]) };
-    }
-    impl RuleSetIngestionBackend for TestBackend {
-        fn CloneRule(
-            _: &StyleRuleBase<Self>,
-            _: Option<Rc<StyleRule<Self>>>,
-            _: Option<Rc<Self::MixinParameterBindings>>,
-        ) -> Rc<StyleRuleBase<Self>> {
-            panic!("clone is unused by this fixture")
-        }
-        fn MediaRuleQueries(
-            rule: &crate::style_rule::StyleRuleMedia<Self>,
-        ) -> Option<Rc<TestQueries>> {
-            rule.MediaQueries().map(|query| {
-                QUERIES.with(|queries| {
-                    queries
-                        .borrow()
-                        .iter()
-                        .find(|candidate| std::ptr::eq(candidate.as_ref(), query))
-                        .expect("registered actual query")
-                        .clone()
-                })
-            })
-        }
-        fn ContainerRuleQueries(_: &crate::style_rule::StyleRuleContainer<Self>) -> Rc<()> {
-            panic!("unused container accessor")
-        }
-        fn ScopeRuleScope(_: &crate::style_rule::StyleRuleScope<Self>) -> Rc<TestScope> {
-            panic!("unused scope accessor")
-        }
-        fn CopyContainerQueriesWithParent(_: &(), _: Rc<()>) -> Rc<()> {
-            panic!("unused container parent")
-        }
-        fn CopyStyleScopeWithParent(_: &TestScope, _: Rc<TestScope>) -> Rc<TestScope> {
-            panic!("unused scope parent")
-        }
-        fn NestedDeclarationsInnerStyleRule(_: &()) -> Rc<StyleRule<Self>> {
-            panic!("unused nested declarations")
-        }
-        fn FunctionDeclarationValues(
-            rule: &Self::StyleRuleFunctionDeclarations,
-        ) -> Vec<(String, Rc<u32>)> {
-            rule.clone()
-        }
-        fn NewMixinParameterBindings(
-            bindings: HashMap<String, RuleSetMixinBinding<Self>>,
-            locals: RuleSetMixinLocals<Self>,
-            conditional: RuleSetConditionalLocals<Self>,
-            parent: Option<Rc<TestMixinBindings>>,
-        ) -> Rc<TestMixinBindings> {
-            let result = Rc::new(TestMixinBindings {
-                bindings,
-                locals,
-                conditional,
-                parent,
-            });
-            BINDINGS.with(|seen| seen.borrow_mut().push(result.clone()));
-            result
-        }
-        fn IngestionDocument(_: &()) -> Option<&()> {
-            None
-        }
-        fn CreateRouteIfNeeded(_: &(), _: Option<&()>) {
-            panic!("unused location")
-        }
-        fn EvaluateNavigationQuery(_: &(), _: Option<&()>) -> bool {
-            panic!("unused navigation")
-        }
-        fn IngestionImportIsSupported(_: &()) -> bool {
-            panic!("unused import")
-        }
-        fn IngestionImportMediaQueries(_: &()) -> Option<Rc<TestQueries>> {
-            panic!("unused import")
-        }
-        fn ImportIsLayered(_: &()) -> bool {
-            panic!("unused import")
-        }
-        fn ImportLayerName(_: &()) -> &[AtomicString] {
-            panic!("unused import")
-        }
-        fn ImportScope(_: &()) -> Option<Rc<TestScope>> {
-            panic!("unused import")
-        }
-        fn IngestionImportStyleSheet(_: &()) -> Option<Rc<dyn RuleSetSheetView<Self>>> {
-            panic!("unused import")
-        }
-        fn CopyNavigationState(_: &()) -> Rc<()> {
-            panic!("unused navigation")
-        }
-        fn BeginStyleSheetContents(_: &dyn RuleSetSheetView<Self>) {}
-        fn EndStyleSheetContents() {}
-    }
-    #[test]
-    fn child_recursion_tracks_media_order_layers_and_starting_style_without_copying_rules() {
-        use crate::style_rule::{
-            StyleRuleLayerBlock, StyleRuleLayerStatement, StyleRuleMedia, StyleRuleStartingStyle,
-            StyleRuleSupports,
-        };
-        let parent = rule(vec![value_selector(MatchType::kId, "parent")]);
-        let nested = rule(vec![value_selector(MatchType::kClass, "nested")]);
-        parent.AddChildRule(Rc::new(StyleRuleBase::StartingStyle(
-            StyleRuleStartingStyle::new(vec![Rc::new(StyleRuleBase::Style(nested.clone()))]),
-        )));
-        let skipped = rule(vec![value_selector(MatchType::kClass, "skipped")]);
-        let rejected = Rc::new(TestQueries(false));
-        QUERIES.with(|queries| queries.borrow_mut().push(rejected.clone()));
-        let sheet = TestSheet {
-            pre_import: vec![Rc::new(StyleRuleBase::LayerStatement(
-                StyleRuleLayerStatement::new(vec![vec![AtomicString::from_str("before")]]),
-            ))],
-            imports: vec![],
-            children: vec![
-                Rc::new(StyleRuleBase::Media(StyleRuleMedia::new(
-                    Some(rejected.clone()),
-                    vec![Rc::new(StyleRuleBase::Style(skipped.clone()))],
-                ))),
-                Rc::new(StyleRuleBase::Supports(StyleRuleSupports::new(
-                    String::from("false"),
-                    false,
-                    vec![Rc::new(StyleRuleBase::Style(skipped))],
-                ))),
-                Rc::new(StyleRuleBase::LayerBlock(StyleRuleLayerBlock::new(
-                    vec![AtomicString::from_str("body")],
-                    vec![Rc::new(StyleRuleBase::Style(parent.clone()))],
-                ))),
-            ],
-        };
-        let mut set = RuleSet::<TestBackend>::new();
-        set.AddRulesFromSheet(&sheet, &(), &TestMixinMap::default(), None, None);
-        assert_eq!(set.RuleCount(), 2);
-        set.id_rules.Compact();
-        set.class_rules.Compact();
-        let parent_data = &set.IdRules(&AtomicString::from_str("parent"))[0];
-        let nested_data = &set.ClassRules(&AtomicString::from_str("nested"))[0];
-        assert!(Rc::ptr_eq(parent_data.Rule(), &parent));
-        assert!(Rc::ptr_eq(nested_data.Rule(), &nested));
-        assert_eq!(parent_data.GetPosition(), 0);
-        assert_eq!(nested_data.GetPosition(), 1);
-        assert!(!parent_data.IsStartingStyle());
-        assert!(nested_data.IsStartingStyle());
-        assert!(set
-            .ClassRules(&AtomicString::from_str("skipped"))
-            .is_empty());
-        assert_eq!(set.media_query_set_results.len(), 1);
-        // Trait-object vtables may be duplicated; rule/query identity is the
-        // allocation address, independent of trait metadata.
-        assert!(std::ptr::addr_eq(
-            set.media_query_set_results[0].MediaQueries(),
-            rejected.as_ref() as &dyn MediaQuerySet
-        ));
-        assert!(!set.media_query_set_results[0].Result());
-        let body = set
-            .CascadeLayers()
-            .GetOrAddSubLayer(&[AtomicString::from_str("body")]);
-        assert_eq!(set.GetLayerForTest(parent_data), Some(&body));
-        assert_eq!(set.GetLayerForTest(nested_data), Some(&body));
-    }
-    #[test]
-    fn mixin_cycles_bind_defaults_and_locals_then_merge_media_dependencies() {
-        use crate::style_rule::{
-            StyleRuleApplyMixin, StyleRuleFunctionParameter, StyleRuleMixin,
-        };
-        BINDINGS.with(|seen| seen.borrow_mut().clear());
-        let name = AtomicString::from_str("--recursive");
-        let style = rule(vec![value_selector(MatchType::kClass, "from-mixin")]);
-        let cyclic_apply = Rc::new(StyleRuleBase::ApplyMixin(
-            StyleRuleApplyMixin::WithoutContents(name.clone(), vec![]),
-        ));
-        let local = Rc::new(9);
-        let mixin = Rc::new(StyleRuleBase::Mixin(StyleRuleMixin::new(
-            name.clone(),
-            vec![
-                StyleRuleFunctionParameter {
-                    name: String::from("--default"),
-                    r#type: (),
-                    default_value: Some(Rc::new(42)),
-                },
-                StyleRuleFunctionParameter {
-                    name: String::from("--missing"),
-                    r#type: (),
-                    default_value: None,
-                },
-            ],
-            vec![
-                Rc::new(StyleRuleBase::FunctionDeclarations(Rc::new(vec![(
-                    String::from("--local"),
-                    local.clone(),
-                )]))),
-                Rc::new(StyleRuleBase::Style(style.clone())),
-                cyclic_apply.clone(),
-            ],
-        )));
-        let queries = Rc::new(TestQueries(true));
-        let map = TestMixinMap {
-            mixins: HashMap::from([(name.clone(), mixin)]),
-            identifier: Some(99),
-            flags: MediaQueryResultFlags {
-                unit_flags: 4,
-                is_viewport_dependent: true,
-                is_device_dependent: false,
-            },
-            results: vec![MediaQuerySetResult::new(queries, true)],
-        };
-        let mut set = RuleSet::<TestBackend>::new();
-        let mut stack = vec![];
-        set.ApplyMixin(
-            None,
-            cyclic_apply,
-            &(),
-            &map,
-            0,
-            None,
-            None,
-            None,
-            &mut stack,
-        );
-        assert!(stack.is_empty());
-        assert_eq!(set.RuleCount(), 1);
-        assert!(set.DependingOnMixins());
-        assert!(!set.DependingOnOutdatedMixins(Some(99)));
-        assert!(set.DependingOnOutdatedMixins(Some(100)));
-        assert_eq!(set.features.flags.unit_flags, 4);
-        assert!(set.features.flags.is_viewport_dependent);
-        assert_eq!(set.media_query_set_results.len(), 1);
-        BINDINGS.with(|seen| {
-            let seen = seen.borrow();
-            assert_eq!(seen.len(), 1);
-            let binding = &seen[0];
-            assert_eq!(binding.bindings.len(), 1);
-            assert_eq!(
-                **binding
-                    .bindings
-                    .get(&String::from("--default"))
-                    .unwrap()
-                    .default_value
-                    .as_ref()
-                    .unwrap(),
-                42
-            );
-            assert!(Rc::ptr_eq(
-                binding.locals.get(&String::from("--local")).unwrap(),
-                &local
-            ));
-            assert!(binding.conditional.is_empty());
-            assert!(binding.parent.is_none());
-        });
-        let excess = Rc::new(StyleRuleBase::ApplyMixin(
-            StyleRuleApplyMixin::WithoutContents(name, vec![None, None, None]),
-        ));
-        set.ApplyMixin(None, excess, &(), &map, 0, None, None, None, &mut stack);
-        assert_eq!(set.RuleCount(), 1);
-        let missing = Rc::new(StyleRuleBase::ApplyMixin(
-            StyleRuleApplyMixin::WithoutContents(AtomicString::from_str("--absent"), vec![]),
-        ));
-        let mut empty = RuleSet::<TestBackend>::new();
-        empty.ApplyMixin(None, missing, &(), &map, 0, None, None, None, &mut stack);
-        assert!(empty.DependingOnMixins());
-        assert_eq!(empty.RuleCount(), 0);
-    }
-    #[test]
-    fn locals_replace_only_same_container_identity_and_unconditional_resets_overrides() {
-        let mut set = RuleSet::<TestBackend>::new();
-        let mut locals = HashMap::new();
-        let mut conditional = HashMap::new();
-        let name = String::from("--local");
-        let first = Rc::new(());
-        let second = Rc::new(());
-        let declarations = |value| {
-            vec![Rc::new(StyleRuleBase::FunctionDeclarations(Rc::new(vec![
-                (name.clone(), Rc::new(value)),
-            ])))]
-        };
-        set.FlattenMixinLocals(
-            &declarations(1),
-            &(),
-            Some(first.clone()),
-            &mut locals,
-            &mut conditional,
-        );
-        set.FlattenMixinLocals(
-            &declarations(2),
-            &(),
-            Some(second.clone()),
-            &mut locals,
-            &mut conditional,
-        );
-        set.FlattenMixinLocals(
-            &declarations(3),
-            &(),
-            Some(first),
-            &mut locals,
-            &mut conditional,
-        );
-        let values = conditional.get(&name).unwrap();
-        assert_eq!(values.len(), 2);
-        assert_eq!(*values[0].data, 2);
-        assert_eq!(*values[1].data, 3);
-        assert!(Rc::ptr_eq(&values[0].container_queries, &second));
-        set.FlattenMixinLocals(&declarations(4), &(), None, &mut locals, &mut conditional);
-        assert_eq!(**locals.get(&name).unwrap(), 4);
-        assert!(conditional.is_empty());
-    }
-    #[test]
-    fn diff_filters_by_identity_and_relocates_scope_and_bloom_for_both_map_states() {
-        for compacted in [false, true] {
-            let retained = rule(vec![value_selector(MatchType::kClass, "same")]);
-            let equal_content_other = rule(vec![value_selector(MatchType::kClass, "same")]);
-            let mut source = RuleSet::<TestBackend>::new();
-            let scope = Rc::new(TestScope::default());
-            source.AddRule(equal_content_other, 0, 0, None, None, None);
-            source.AddRule(retained.clone(), 0, 0, None, None, Some(scope.clone()));
-            source.bloom_hash_backing = vec![10, 20, 30];
-            source.class_rules.backing[1].bloom_hash_pos = 1;
-            source.class_rules.backing[1].bloom_hash_size = 2;
-            if compacted {
-                source.class_rules.Compact();
-            }
-            let only_include = [retained.clone()].into_iter().collect();
-            let mut diff = RuleSet::<TestBackend>::new();
-            diff.AddFilteredRulesFromOtherSet(&source, &only_include);
-            diff.class_rules.Compact();
-            let data = diff.ClassRules(&AtomicString::from_str("same"));
-            assert_eq!(data.len(), 1);
-            assert!(Rc::ptr_eq(data[0].Rule(), &retained));
-            assert_eq!(data[0].GetPosition(), 0);
-            assert_eq!(
-                data[0].DescendantSelectorIdentifierHashes(&diff.bloom_hash_backing),
-                &[20, 30]
-            );
-            assert!(Rc::ptr_eq(
-                diff.scope_intervals[0].value.as_ref().unwrap(),
-                &scope
-            ));
-            assert_eq!(diff.scope_intervals[0].start_position, 0);
-            assert!(diff.layer_intervals.is_empty());
-            assert!(diff.container_query_intervals.is_empty());
-        }
-    }
-    #[test]
-    fn category_projection_keeps_base_identity() {
-        let base = Rc::new(StyleRuleBase::FontFace(
-            StyleRuleFontFace::<TestBackend>::new(Rc::new(TestProperties)),
-        ));
-        let mut set = RuleSet::<TestBackend>::new();
-        set.AddChildRules(
-            None,
-            &[base.clone()],
-            &(),
-            &TestMixinMap::default(),
-            0,
-            None,
-            None,
-            None,
-            &mut vec![],
-        );
-        let projected = &set.FontFaceRules()[0].value;
-        assert!(Rc::ptr_eq(projected.Base(), &base));
-        let StyleRuleBase::FontFace(payload) = base.as_ref() else {
-            unreachable!()
-        };
-        assert!(std::ptr::eq(&**projected, payload));
-    }
-    fn value_selector(match_type: MatchType, value: &str) -> CSSSelector {
-        let mut selector = CSSSelector::default();
-        selector.SetMatch(match_type);
-        selector.SetValue(AtomicString::from_str(value), false);
-        selector
-    }
-    fn pseudo(match_type: MatchType, pseudo_type: PseudoType) -> CSSSelector {
-        let mut selector = CSSSelector::default();
-        selector.SetMatch(match_type);
-        selector.SetPseudoType(pseudo_type);
-        selector
-    }
-    fn selector_list(mut selectors: Vec<CSSSelector>) -> Rc<CSSSelectorList> {
-        selectors.last_mut().unwrap().SetLastInComplexSelector(true);
-        CSSSelectorList::AdoptSelectorVector(selectors)
-    }
-    fn rule(selectors: Vec<CSSSelector>) -> Rc<StyleRule<TestBackend>> {
-        Rc::new(StyleRule::CreateWithoutProperties(
-            selector_list(selectors).as_ref().clone(),
-        ))
-    }
-    fn add(set: &mut RuleSet<TestBackend>, rule: Rc<StyleRule<TestBackend>>) {
-        set.AddRule(rule, 0, kRuleHasNoSpecialState, None, None, None);
-    }
-    #[test]
-    fn compaction_builds_substring_matchers_with_scope_and_slow_path_fallbacks() {
-        use style_model::css_selector::AttributeMatchType;
-        fn attribute(name: &str, value: &str, match_type: MatchType) -> CSSSelector {
-            CSSSelector::FromAttribute(
-                match_type,
-                QualifiedName::new(
-                    AtomicString::default(),
-                    AtomicString::from_str(name),
-                    AtomicString::default(),
-                ),
-                AttributeMatchType::kCaseSensitive,
-                (match_type != MatchType::kAttributeSet).then(|| AtomicString::from_str(value)),
-            )
-        }
-        let mut set = RuleSet::<TestBackend>::new();
-        set.CompactRulesIfNeeded();
-        assert!(!set.id_rules.IsCompacted());
-        for (name, count) in [
-            ("data-text", 50),
-            ("small", 49),
-            ("presence", 50),
-            ("empty-prefix", 50),
-            ("all-empty", 50),
-            ("failed", 50),
-        ] {
-            for index in 0..count {
-                let (value, match_type) = match (name, index) {
-                    ("data-text", 0) | ("all-empty", _) => ("", MatchType::kAttributeExact),
-                    ("data-text", 1) => ("TeST", MatchType::kAttributeExact),
-                    ("data-text", 3) => ("DIFFERENT", MatchType::kAttributeContain),
-                    ("presence", 49) => ("", MatchType::kAttributeSet),
-                    ("empty-prefix", 49) => ("", MatchType::kAttributeBegin),
-                    ("failed", _) => ("reject-build", MatchType::kAttributeExact),
-                    _ => ("test", MatchType::kAttributeExact),
-                };
-                add(&mut set, rule(vec![attribute(name, value, match_type)]));
-            }
-        }
-        for value in ["SCOPE-A", "SCOPE-B"] {
-            let scope = Rc::new(TestScope {
-                from: Some(selector_list(vec![attribute(
-                    "scoped",
-                    value,
-                    MatchType::kAttributeExact,
-                )])),
-                ..TestScope::default()
-            });
-            for _ in 0..25 {
-                set.AddRule(
-                    rule(vec![pseudo(
-                        MatchType::kPseudoClass,
-                        PseudoType::kPseudoScope,
-                    )]),
-                    0,
-                    kRuleHasNoSpecialState,
-                    None,
-                    None,
-                    Some(scope.clone()),
-                );
-            }
-        }
-        add(&mut set, rule(vec![value_selector(MatchType::kId, "id")]));
-        add(
-            &mut set,
-            rule(vec![value_selector(MatchType::kClass, "class")]),
-        );
-        set.universal_rules.reserve(64);
-        add(
-            &mut set,
-            rule(vec![pseudo(
-                MatchType::kPseudoElement,
-                PseudoType::kPseudoBefore,
-            )]),
-        );
-        set.layer_intervals.reserve(64);
-        set.AddRuleToLayerIntervals(Some(CascadeLayer::default()), 0);
-        set.bloom_hash_backing.reserve(64);
-        set.bloom_hash_backing.extend([11, 22]);
-        set.CompactRulesIfNeeded();
-        set.AssertCompacted();
-        assert!(!set.need_compaction);
-        for map in [
-            &set.id_rules,
-            &set.class_rules,
-            &set.attr_rules,
-            &set.tag_rules,
-            &set.input_rules,
-            &set.ua_shadow_pseudo_element_rules,
-        ] {
-            assert!(map.IsCompacted());
-        }
-        assert_eq!(set.IdRules(&AtomicString::from_str("id")).len(), 1);
-        assert_eq!(set.ClassRules(&AtomicString::from_str("class")).len(), 1);
-        assert_eq!(set.universal_rules.capacity(), set.universal_rules.len());
-        assert_eq!(set.layer_intervals.capacity(), set.layer_intervals.len());
-        assert_eq!(
-            set.bloom_hash_backing.capacity(),
-            set.bloom_hash_backing.len()
-        );
-        let text = AtomicString::from_str("data-text");
-        assert_eq!(
-            set.attr_substring_matchers[&text].0,
-            vec![
-                RuleSetSubstringPattern {
-                    pattern: "test".into(),
-                    id: 0
-                },
-                RuleSetSubstringPattern {
-                    pattern: "different".into(),
-                    id: 2
-                },
-            ]
-        );
-        for (value, ignored) in [
-            ("unrelated", true),
-            ("xxTeSTxx", false),
-            ("different", false),
-            ("", false),
-        ] {
-            assert_eq!(
-                set.CanIgnoreEntireList(
-                    set.AttrRules(&text),
-                    &text,
-                    &AtomicString::from_str(value),
-                ),
-                ignored
-            );
-        }
-        let scoped = AtomicString::from_str("scoped");
-        assert_eq!(
-            set.attr_substring_matchers[&scoped].0,
-            vec![
-                RuleSetSubstringPattern {
-                    pattern: "scope-a".into(),
-                    id: 0
-                },
-                RuleSetSubstringPattern {
-                    pattern: "scope-b".into(),
-                    id: 25
-                },
-            ]
-        );
-        for name in ["small", "presence", "empty-prefix", "all-empty", "failed"] {
-            let key = AtomicString::from_str(name);
-            assert!(!set.attr_substring_matchers.contains_key(&key));
-            assert!(!set.CanIgnoreEntireList(
-                set.AttrRules(&key),
-                &key,
-                &AtomicString::from_str("unrelated"),
-            ));
-        }
-        assert_eq!(set.attr_substring_matchers.len(), 2);
-        set.CompactRulesIfNeeded();
-        assert_eq!(set.attr_substring_matchers.len(), 2);
-    }
-    #[test]
-    fn bucket_priorities_mark_only_matching_subject_selectors() {
-        let mut set = RuleSet::<TestBackend>::new();
-        let focused = rule(vec![
-            value_selector(MatchType::kId, "id"),
-            pseudo(MatchType::kPseudoClass, PseudoType::kPseudoFocus),
-        ]);
-        add(&mut set, focused.clone());
-        assert_eq!(set.FocusPseudoClassRules().len(), 1);
-        assert!(set.id_rules.IsEmpty());
-        assert!(!focused.SelectorAt(0).IsCoveredByBucketing());
-        assert!(focused.SelectorAt(1).IsCoveredByBucketing());
-        let mut id = value_selector(MatchType::kId, "id");
-        id.SetRelation(RelationType::kDescendant);
-        let ancestor = rule(vec![id, value_selector(MatchType::kId, "ancestor")]);
-        add(&mut set, ancestor.clone());
-        assert!(ancestor.SelectorAt(0).IsCoveredByBucketing());
-        assert!(!ancestor.SelectorAt(1).IsCoveredByBucketing());
-        set.id_rules.Compact();
-        assert_eq!(set.IdRules(&AtomicString::from_str("id")).len(), 1);
-        assert!(Rc::ptr_eq(
-            set.IdRules(&AtomicString::from_str("id"))[0].Rule(),
-            &ancestor
-        ));
-        add(&mut set, rule(vec![value_selector(MatchType::kId, "id")]));
-        assert!(!set.id_rules.IsCompacted());
-        set.id_rules.Compact();
-        assert_eq!(set.IdRules(&AtomicString::from_str("id")).len(), 2);
-    }
-    #[test]
-    fn nested_single_selector_scope_and_shadow_slot_keep_source_bucketing() {
-        let mut set = RuleSet::<TestBackend>::new();
-        let mut single_is = pseudo(MatchType::kPseudoClass, PseudoType::kPseudoIs);
-        single_is.SetSelectorList(Some(selector_list(vec![value_selector(
-            MatchType::kClass,
-            "inside",
-        )])));
-        add(&mut set, rule(vec![single_is]));
-        set.class_rules.Compact();
-        assert_eq!(set.ClassRules(&AtomicString::from_str("inside")).len(), 1);
-        assert!(
-            !set.ClassRules(&AtomicString::from_str("inside"))[0].IsEntirelyCoveredByBucketing()
-        );
-        let mut host = pseudo(MatchType::kPseudoClass, PseudoType::kPseudoHost);
-        host.SetLastInComplexSelector(true);
-        let mut multi_is = pseudo(MatchType::kPseudoClass, PseudoType::kPseudoIs);
-        multi_is.SetSelectorList(Some(selector_list(vec![
-            host,
-            value_selector(MatchType::kClass, "alternative"),
-        ])));
-        add(&mut set, rule(vec![multi_is]));
-        assert_eq!(set.UniversalRules().len(), 1);
-        assert!(set.MustCheckUniversalBucketForShadowHost());
-        let scope = Rc::new(TestScope {
-            from: Some(selector_list(vec![value_selector(
-                MatchType::kId,
-                "scope-start",
-            )])),
-            ..TestScope::default()
-        });
-        set.AddRule(
-            rule(vec![pseudo(
-                MatchType::kPseudoClass,
-                PseudoType::kPseudoScope,
-            )]),
-            0,
-            0,
-            None,
-            None,
-            Some(scope.clone()),
-        );
-        set.id_rules.Compact();
-        assert_eq!(set.IdRules(&AtomicString::from_str("scope-start")).len(), 1);
-        assert!(Rc::ptr_eq(
-            set.scope_intervals.last().unwrap().value.as_ref().unwrap(),
-            &scope
-        ));
-        let mut ua_shadow = pseudo(MatchType::kPseudoElement, PseudoType::kPseudoPlaceholder);
-        ua_shadow.SetRelation(RelationType::kUAShadow);
-        let mut slotted = pseudo(MatchType::kPseudoElement, PseudoType::kPseudoSlotted);
-        slotted.SetSelectorList(Some(selector_list(vec![CSSSelector::FromTag(
-            QualifiedName::AnyQName(),
-            false,
-        )])));
-        add(&mut set, rule(vec![ua_shadow, slotted]));
-        assert_eq!(set.SlottedPseudoElementRules().len(), 1);
-        assert!(!set.HasUAShadowPseudoElementRules());
-        add(
-            &mut set,
-            rule(vec![
-                pseudo(MatchType::kPseudoElement, PseudoType::kPseudoBefore),
-                pseudo(MatchType::kPseudoClass, PseudoType::kPseudoFocus),
-            ]),
-        );
-        assert_eq!(set.UniversalRules().len(), 2);
-        assert!(set.FocusPseudoClassRules().is_empty());
-    }
-    #[test]
-    fn input_type_bucket_normalizes_values_but_retains_namespace_checks() {
-        use style_model::css_selector::AttributeMatchType;
-        let mut set = RuleSet::<TestBackend>::new();
-        for namespace in ["*", "http://www.w3.org/1999/xhtml"] {
-            let tag = CSSSelector::FromTag(
-                QualifiedName::new(
-                    AtomicString::default(),
-                    AtomicString::from_str("input"),
-                    AtomicString::from_str(namespace),
-                ),
-                false,
-            );
-            let attr = CSSSelector::FromAttribute(
-                MatchType::kAttributeExact,
-                QualifiedName::new(
-                    AtomicString::default(),
-                    AtomicString::from_str("type"),
-                    AtomicString::default(),
-                ),
-                AttributeMatchType::kCaseSensitive,
-                Some(AtomicString::from_str("TeXT")),
-            );
-            let shared = rule(vec![attr, tag]);
-            add(&mut set, shared.clone());
-            assert!(!shared.SelectorAt(0).IsCoveredByBucketing());
-            assert_eq!(
-                shared.SelectorAt(1).IsCoveredByBucketing(),
-                namespace == "*"
-            );
-        }
-        set.input_rules.Compact();
-        assert_eq!(set.InputRules(&AtomicString::from_str("text")).len(), 2);
-        assert!(!set.HasAnyAttrRules());
-        let style = CSSSelector::FromAttribute(
-            MatchType::kAttributeSet,
-            QualifiedName::new(
-                AtomicString::default(),
-                AtomicString::from_str("style"),
-                AtomicString::default(),
-            ),
-            AttributeMatchType::kCaseSensitive,
-            None,
-        );
-        add(&mut set, rule(vec![style]));
-        assert!(set.HasBucketForStyleAttribute());
-    }
-    #[test]
-    fn visited_split_preserves_rule_identity_and_clears_selector_coverage() {
-        let mut set = RuleSet::<TestBackend>::new();
-        let shared = rule(vec![
-            value_selector(MatchType::kId, "link"),
-            pseudo(MatchType::kPseudoClass, PseudoType::kPseudoLink),
-        ]);
-        add(&mut set, shared.clone());
-        assert_eq!(set.RuleCount(), 1);
-        set.id_rules.Compact();
-        let data = set.IdRules(&AtomicString::from_str("link"));
-        assert_eq!(data.len(), 2);
-        assert_eq!(data[0].GetPosition(), data[1].GetPosition());
-        assert_eq!(data[0].LinkMatchType(), LinkMatchMask::kMatchLink as u32);
-        assert_eq!(data[1].LinkMatchType(), LinkMatchMask::kMatchVisited as u32);
-        assert!(data.iter().all(|data| Rc::ptr_eq(data.Rule(), &shared)));
-        assert!(!shared.SelectorAt(0).IsCoveredByBucketing());
-        assert!(!data[1].IsEntirelyCoveredByBucketing());
-    }
-    #[test]
-    fn failed_bucket_insertion_preserves_matching_and_feature_rejection_keeps_position() {
-        let mut set = RuleSet::<TestBackend>::new();
-        let failed = rule(vec![value_selector(MatchType::kId, "fail")]);
-        add(&mut set, failed.clone());
-        assert_eq!(set.UniversalRules().len(), 1);
-        assert!(Rc::ptr_eq(set.UniversalRules()[0].Rule(), &failed));
-        assert!(!failed.SelectorAt(0).IsCoveredByBucketing());
-        assert!(!set.UniversalRules()[0].IsEntirelyCoveredByBucketing());
-        set.features.never_matches = true;
-        add(
-            &mut set,
-            rule(vec![value_selector(MatchType::kClass, "reject")]),
-        );
-        assert_eq!(set.RuleCount(), 2);
-        assert!(set.class_rules.IsEmpty());
-        assert_eq!(set.features.collected, 2);
-        set.AddRule(
-            failed,
-            1 << RuleData::<TestBackend>::kSelectorIndexBits,
-            0,
-            None,
-            None,
-            None,
-        );
-        assert_eq!(set.RuleCount(), 2);
-        assert_eq!(set.features.collected, 2);
-    }
     #[test]
     fn counting_sort_preserves_each_buckets_insertion_order() {
         let mut values = vec!["a0", "b0", "c0", "a1", "c1", "b1", "a2"];

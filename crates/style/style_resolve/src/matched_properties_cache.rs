@@ -45,7 +45,7 @@ use std::rc::{Rc, Weak};
 // cpp: matched_properties_cache.h:52-57
 pub struct CachedMatchedPropertiesKey {
     properties: Weak<dyn MatchedPropertySet>,
-    mixin_parameter_bindings: Option<Weak<dyn MixinParameterBindings>>,
+    mixin_parameter_bindings: Option<Weak<MixinParameterBindings>>,
     data: MatchedPropertiesData,
 }
 impl CachedMatchedPropertiesKey {

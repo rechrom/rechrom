@@ -23,39 +23,25 @@
 
 // cpp: third_party/blink/renderer/core/css/resolver/media_query_result.h:35-82
 
-use std::{any::Any, rc::Rc};
-
-// media_list.h owns the concrete query set. The result only retains and
-// returns it, so this is its complete dependency rather than a replacement
-// parser or evaluator.
-// Kept (S2c): part of the StyleRule<D> dependency parameter that style_match
-// and style_resolve are still generic over; made concrete with StyleRule<D>.
-pub trait MediaQuerySet: Any {
-    fn AsAny(&self) -> &dyn Any;
-}
-
-impl<T: Any> MediaQuerySet for T {
-    fn AsAny(&self) -> &dyn Any {
-        self
-    }
-}
+use crate::production_style_sheet::QuerySet as MediaQuerySet;
+use std::rc::Rc;
 
 // cpp: media_query_result.h:35-50
 #[derive(Clone)]
 pub struct MediaQuerySetResult {
-    media_queries_: Rc<dyn MediaQuerySet>,
+    media_queries_: Rc<MediaQuerySet>,
     result_: bool,
 }
 
 impl MediaQuerySetResult {
-    pub fn new(media_queries: Rc<dyn MediaQuerySet>, result: bool) -> Self {
+    pub fn new(media_queries: Rc<MediaQuerySet>, result: bool) -> Self {
         Self {
             media_queries_: media_queries,
             result_: result,
         }
     }
 
-    pub fn MediaQueries(&self) -> &dyn MediaQuerySet {
+    pub fn MediaQueries(&self) -> &MediaQuerySet {
         self.media_queries_.as_ref()
     }
 
@@ -92,13 +78,13 @@ impl MediaQueryResultFlags {
 mod tests {
     use super::*;
 
-    struct Queries;
     #[test]
     fn result_retains_query_set_and_flags_combine_then_clear() {
-        let queries: Rc<dyn MediaQuerySet> = Rc::new(Queries);
-        let result = MediaQuerySetResult::new(queries, true);
+        let queries: Rc<MediaQuerySet> =
+            Rc::new(crate::parser::media_query_parser::ParseMediaQuerySet("screen"));
+        let result = MediaQuerySetResult::new(queries.clone(), true);
         assert!(result.Result());
-        let _ = result.MediaQueries();
+        assert!(std::ptr::eq(result.MediaQueries(), queries.as_ref()));
 
         let mut flags = MediaQueryResultFlags {
             unit_flags: 0b001,

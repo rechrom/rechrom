@@ -55,7 +55,6 @@ use crate::{
         ProductionStyleRecalcContext, ProductionTreeScope,
     },
     production_rule_context::ProductionPseudoRequest,
-    production_style_sheet::Backend,
     properties::css_property::CSSProperty,
     property_registry::PropertyRegistry,
     resolver::{
@@ -1069,7 +1068,7 @@ pub(crate) struct ProductionRuleIdentity {
 
 #[derive(Clone)]
 pub(crate) struct ProductionResolverRuleSetInput {
-    pub rule_set: Rc<RuleSet<Backend>>,
+    pub rule_set: Rc<RuleSet>,
     pub implicit_scope_trigger: Option<usize>,
     pub sheet_identity: u64,
     pub sheet_revision: u64,
@@ -1079,7 +1078,7 @@ pub(crate) struct ProductionResolverRuleSetInput {
 }
 
 impl ProductionResolverRuleSetInput {
-    pub(crate) fn plain(rule_set: Rc<RuleSet<Backend>>) -> Self {
+    pub(crate) fn plain(rule_set: Rc<RuleSet>) -> Self {
         Self {
             rule_set,
             implicit_scope_trigger: None,
@@ -1100,7 +1099,7 @@ pub(crate) struct ProductionRuleCollectionCache {
 struct ProductionRuleCollection {
     origin: CascadeOrigin,
     inputs: Vec<ProductionResolverRuleSetInput>,
-    groups: Vec<RuleSetGroup<Backend>>,
+    groups: Vec<RuleSetGroup>,
     layers: Option<Rc<CascadeLayerMap>>,
     implicit_roots: Rc<HashMap<usize, Vec<usize>>>,
 }
@@ -1114,7 +1113,7 @@ impl ProductionRuleCollection {
             Rc::new(CascadeLayerMap::new(&active))
         });
         let groups = inputs
-            .chunks(RuleSetGroup::<Backend>::kRulesetsRoom)
+            .chunks(RuleSetGroup::kRulesetsRoom)
             .enumerate()
             .map(|(index, chunk)| {
                 let mut group = RuleSetGroup::new(index as u32);
@@ -1368,11 +1367,11 @@ impl ProductionBaseStyleCollaborators<'_> {
 /// `ProductionRuleMatchingHost`; UA RuleSetGroup construction and empty
 /// failure owners are retained once for the whole traversal.
 pub(crate) struct ProductionResolverBatch {
-    empty_rules: Rc<RuleSet<Backend>>,
-    media_controls_rules: Rc<RuleSet<Backend>>,
+    empty_rules: Rc<RuleSet>,
+    media_controls_rules: Rc<RuleSet>,
     media_controls_inputs: Rc<Vec<ProductionResolverRuleSetInput>>,
-    forced_colors_media_controls_rules: Rc<RuleSet<Backend>>,
-    ua_group_cache: Rc<RefCell<Vec<(u32, RuleSetGroup<Backend>)>>>,
+    forced_colors_media_controls_rules: Rc<RuleSet>,
+    ua_group_cache: Rc<RefCell<Vec<(u32, RuleSetGroup)>>>,
     mathml_namespace: AtomicString,
 }
 
@@ -1421,18 +1420,18 @@ struct ProductionRuleMatchingHost<'d> {
     html_quirks_user_agent_rules: Option<ProductionResolverRuleSetInput>,
     pseudo_element_user_agent_rules: Option<ProductionResolverRuleSetInput>,
     fullscreen_user_agent_rules: Option<ProductionResolverRuleSetInput>,
-    empty_rules: Rc<RuleSet<Backend>>,
+    empty_rules: Rc<RuleSet>,
     /// The source media-controls loader supplies two compiled RuleSets from
     /// the same StyleSheetContents: screen and ua-forced-colors.
     media_controls_inputs: Rc<Vec<ProductionResolverRuleSetInput>>,
-    media_controls_rules: Rc<RuleSet<Backend>>,
-    forced_colors_media_controls_rules: Rc<RuleSet<Backend>>,
+    media_controls_rules: Rc<RuleSet>,
+    forced_colors_media_controls_rules: Rc<RuleSet>,
     /// Supplemental forced-colors UA rules, built with Chromium's dedicated
     /// `ua-forced-colors` media-type evaluator.
     forced_color_rules: Option<ProductionResolverRuleSetInput>,
     declarations: Rc<ProductionDeclarationCache>,
     vtt_style_sheets: Rc<crate::vtt_style::VTTStyleSheetRules>,
-    ua_group_cache: Rc<RefCell<Vec<(u32, RuleSetGroup<Backend>)>>>,
+    ua_group_cache: Rc<RefCell<Vec<(u32, RuleSetGroup)>>>,
     mathml_namespace: AtomicString,
     cascade: ProductionBaseStyleCollaborators<'d>,
     cascade_custom_output: RefCell<Option<Rc<CustomProperties>>>,
@@ -2305,8 +2304,8 @@ impl StyleResolverBackend for ProductionRuleMatchingHost<'_> {
     type LayoutLocale = Option<Arc<LayoutLocale>>;
     type StyleInitialData = ();
     type TapHighlightColor = StyleColor;
-    type RuleSet = RuleSet<Backend>;
-    type RuleSetGroup = RuleSetGroup<Backend>;
+    type RuleSet = RuleSet;
+    type RuleSetGroup = RuleSetGroup;
 
     fn NewRuleSetGroup(&self, index: u32) -> Self::RuleSetGroup {
         RuleSetGroup::new(index)
@@ -3225,7 +3224,7 @@ impl<'d> StyleResolverRuleMatchingBackend for ProductionRuleMatchingHost<'d> {
         let mut result = collector.result.borrow_mut();
         let first_result = result.GetMatchedProperties().len();
         let selector_filter = runtime.SelectorFilterForElement(context.element);
-        let mut actual = ElementRuleCollector::<Backend, _>::new(
+        let mut actual = ElementRuleCollector::<_>::new(
             &runtime,
             &context,
             &recalc,

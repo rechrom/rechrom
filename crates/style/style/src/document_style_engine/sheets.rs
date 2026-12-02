@@ -111,28 +111,10 @@ pub(super) fn MediaDiffersOnlyByViewport(
     normalized == *current
 }
 
-// Immutable owner metadata used by the translated active-sheet comparison.
-pub(super) struct SheetQueryMetadata {
-    pub(super) queries: bool,
-    pub(super) unit_flags: u32,
-}
-
-impl crate::active_style_sheets::StyleSheetMediaQueries for SheetQueryMetadata {
-    fn HasMediaQueryResults(&self) -> bool {
-        self.queries
-    }
-    fn HasMediaQueries(&self) -> bool {
-        self.queries
-    }
-    fn HasDynamicViewportDependentMediaQueries(&self) -> bool {
-        self.unit_flags
-            & crate::media_queries::media_query_exp::MediaQueryExpValue::<()>::kDynamicViewport
-            != 0
-    }
-}
+use crate::active_style_sheets::SheetQueryMetadata;
 
 pub(super) type RetainedRuleSet =
-    Rc<crate::rule_set::RuleSet<crate::production_style_sheet::Backend>>;
+    Rc<crate::rule_set::RuleSet>;
 
 pub(super) fn ProductionRuleSetDifference(
     old: &RetainedRuleSet,
@@ -155,13 +137,13 @@ pub(super) fn ProductionRuleSetDifference(
         .into_iter()
         .filter(|data| !new_identities.contains(&(Rc::as_ptr(data.Rule()) as usize)))
         .map(|data| data.Rule().clone())
-        .collect::<StyleRuleIdentitySet<_>>();
+        .collect::<StyleRuleIdentitySet>();
     let new_only = new
         .AllRuleData()
         .into_iter()
         .filter(|data| !old_identities.contains(&(Rc::as_ptr(data.Rule()) as usize)))
         .map(|data| data.Rule().clone())
-        .collect::<StyleRuleIdentitySet<_>>();
+        .collect::<StyleRuleIdentitySet>();
     let mut difference = RuleSet::new();
     difference.AddFilteredRulesFromOtherSet(old, &old_only);
     difference.AddFilteredRulesFromOtherSet(new, &new_only);
@@ -170,27 +152,6 @@ pub(super) fn ProductionRuleSetDifference(
     // ElementRuleCollector require contiguous, indexed selector buckets.
     difference.CompactRulesIfNeeded();
     Rc::new(difference)
-}
-
-// No CSSOM RuleSetDiff is published through this contract yet. An empty diff
-// list invokes Chromium's complete old/new RuleSet branch.
-pub(super) enum NoRuleSetDiff {}
-
-impl
-    crate::active_style_sheets::RuleSetDiff<
-        crate::rule_set::RuleSet<crate::production_style_sheet::Backend>,
-    > for NoRuleSetDiff
-{
-    fn Matches(
-        &self,
-        _: &crate::rule_set::RuleSet<crate::production_style_sheet::Backend>,
-        _: &crate::rule_set::RuleSet<crate::production_style_sheet::Backend>,
-    ) -> bool {
-        match *self {}
-    }
-    fn CreateDiffRuleset(&self) -> Option<RetainedRuleSet> {
-        match *self {}
-    }
 }
 
 pub(super) fn ChangedRuleSetSheetIdentities(
@@ -245,7 +206,6 @@ pub(super) fn ChangedRuleSetSheetIdentities(
     CompareActiveStyleSheets(
         &old_entries,
         &new_entries,
-        &[] as &[NoRuleSetDiff],
         &mut changed,
     );
     Some(

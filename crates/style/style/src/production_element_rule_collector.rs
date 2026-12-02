@@ -15,7 +15,7 @@ use crate::{
     production_container_runtime::{
         ApplyContainerUnitDependencies, ProductionContainerRuntime, ProductionContainerSelector,
     },
-    production_style_sheet::{Backend, ContainerSet},
+    production_style_sheet::ContainerSet,
     selector_checker::{MatchResult as CheckerMatchResult, SelectorChecker, SelectorCheckingContext},
     selector_document::SelectorDocument,
     style_rule::StyleRule,
@@ -232,7 +232,7 @@ fn StyleScopeWithImplicitRoots(
     })
 }
 
-impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRuntime<'_> {
+impl ElementRuleCollectorRuntime for ProductionElementRuleCollectorRuntime<'_> {
     type RuntimeDocument = bool;
     type Element = usize;
     type ContainerNode = usize;
@@ -341,14 +341,14 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
     fn RecalcTrySet(
         &self,
         _: &Self::StyleRecalcContext,
-    ) -> Option<Rc<<Backend as crate::style_rule::StyleRuleDependencies>::CSSPropertyValueSet>>
+    ) -> Option<Rc<crate::css_property_value_set::CSSPropertyValueSetRuleHandle>>
     {
         None
     }
     fn RecalcTryTacticsSet(
         &self,
         _: &Self::StyleRecalcContext,
-    ) -> Option<Rc<<Backend as crate::style_rule::StyleRuleDependencies>::CSSPropertyValueSet>>
+    ) -> Option<Rc<crate::css_property_value_set::CSSPropertyValueSetRuleHandle>>
     {
         None
     }
@@ -712,14 +712,14 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
     fn ContainerQueries(
         &self,
         set: &ContainerSet,
-    ) -> Vec<Rc<<Backend as crate::style_rule::StyleRuleDependencies>::ContainerQuery>> {
+    ) -> Vec<Rc<crate::style_rule::ContainerQuery>> {
         set.Queries().to_vec()
     }
     fn DetermineContainerStartingElement(
         &self,
         element: &Self::Element,
         pseudo: PseudoId,
-        query: &<Backend as crate::style_rule::StyleRuleDependencies>::ContainerQuery,
+        query: &crate::style_rule::ContainerQuery,
         nearest: Option<Rc<Self::Element>>,
     ) -> Option<Rc<Self::Element>> {
         let runtime = self.container_runtime?;
@@ -732,7 +732,7 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
         &self,
         start: Option<Rc<Self::Element>>,
         _: &Self::StyleRecalcContext,
-        query: &<Backend as crate::style_rule::StyleRuleDependencies>::ContainerQuery,
+        query: &crate::style_rule::ContainerQuery,
         cache: &mut Self::ContainerSelectorCache,
         result: &mut CascadeMatchResult,
     ) -> bool {
@@ -764,7 +764,7 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
     }
     fn SetContainerDependencyFlags(
         &self,
-        query: &<Backend as crate::style_rule::StyleRuleDependencies>::ContainerQuery,
+        query: &crate::style_rule::ContainerQuery,
         result: &mut CascadeMatchResult,
     ) {
         ProductionContainerSelector::FromQuery(query).SetDependencyFlags(result)
@@ -799,7 +799,7 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
     fn CollectionItemInternal(&self, _: &Self::CSSRuleCollection, _: usize) -> Rc<Self::CSSRule> {
         unreachable!("an empty production CSS rule collection has no item")
     }
-    fn StyleRuleFromCSSRule(&self, _: &Self::CSSRule) -> Option<Rc<StyleRule<Backend>>> {
+    fn StyleRuleFromCSSRule(&self, _: &Self::CSSRule) -> Option<Rc<StyleRule>> {
         None
     }
     fn ImportSheetFromCSSRule(&self, _: &Self::CSSRule) -> Option<Rc<Self::CSSStyleSheet>> {
@@ -811,7 +811,7 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
     fn NestedDeclarationsFromCSSRule(
         &self,
         _: &Self::CSSRule,
-    ) -> Option<(Rc<StyleRule<Backend>>, Rc<Self::CSSRule>)> {
+    ) -> Option<(Rc<StyleRule>, Rc<Self::CSSRule>)> {
         None
     }
     fn SheetRuleCollection(&self, _: &Self::CSSStyleSheet) -> Rc<Self::CSSRuleCollection> {
@@ -834,7 +834,7 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
     }
     fn LookupStyleSheetContentsForRule(
         &self,
-        _: &StyleRule<Backend>,
+        _: &StyleRule,
     ) -> Option<Rc<Self::StyleSheetContents>> {
         None
     }
@@ -845,14 +845,14 @@ impl ElementRuleCollectorRuntime<Backend> for ProductionElementRuleCollectorRunt
     ) -> Option<Rc<Self::CSSStyleSheet>> {
         None
     }
-    fn CreateCSSOMWrapper(&self, _: &Rc<StyleRule<Backend>>, _: usize) -> Rc<Self::CSSRule> {
+    fn CreateCSSOMWrapper(&self, _: &Rc<StyleRule>, _: usize) -> Rc<Self::CSSRule> {
         Rc::new(())
     }
     fn TrackRule(
         &self,
         _: &mut Self::StyleRuleUsageTracker,
         _: Option<Rc<Self::CSSStyleSheet>>,
-        _: &Rc<StyleRule<Backend>>,
+        _: &Rc<StyleRule>,
     ) {
     }
 }

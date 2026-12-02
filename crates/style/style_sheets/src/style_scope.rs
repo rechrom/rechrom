@@ -15,17 +15,16 @@ use crate::{
         },
         css_selector_parser::{CSSSelectorParser, SelectorParserContext, SelectorParserOptions},
     },
-    production_style_sheet::Backend,
     style_rule::StyleRule,
 };
 use std::rc::Rc;
 pub struct StyleScope {
-    from_: Option<Rc<StyleRule<Backend>>>,
+    from_: Option<Rc<StyleRule>>,
     to_: Option<Rc<CSSSelectorList>>,
     parent_: Option<Rc<Self>>,
 }
 impl StyleScope {
-    pub fn new(from: Option<Rc<StyleRule<Backend>>>, to: Option<Rc<CSSSelectorList>>) -> Self {
+    pub fn new(from: Option<Rc<StyleRule>>, to: Option<Rc<CSSSelectorList>>) -> Self {
         Self {
             from_: from,
             to_: to,
@@ -44,7 +43,7 @@ impl StyleScope {
     pub fn To(&self) -> Option<&CSSSelectorList> {
         self.to_.as_deref()
     }
-    pub fn FromRule(&self) -> Option<Rc<StyleRule<Backend>>> {
+    pub fn FromRule(&self) -> Option<Rc<StyleRule>> {
         self.from_.clone()
     }
     pub fn ToList(&self) -> Option<Rc<CSSSelectorList>> {
@@ -61,14 +60,14 @@ impl StyleScope {
         })
     }
     // CSSScopeifiedParentPseudoClass is stable in the mapped source commit.
-    pub fn RuleForNesting(&self) -> Option<Rc<StyleRule<Backend>>> {
+    pub fn RuleForNesting(&self) -> Option<Rc<StyleRule>> {
         None
     }
     pub fn Consume<T: TokenStreamTokenizer>(
         parser: &mut CSSParserImpl<'_>,
         s: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
-        parent: Option<Rc<StyleRule<Backend>>>,
+        parent: Option<Rc<StyleRule>>,
     ) -> Option<Rc<Self>> {
         let mut from = None;
         let mut to = None;
@@ -115,7 +114,7 @@ fn ConsumeEnclosedBoundary<T: TokenStreamTokenizer>(
     parser: &mut CSSParserImpl<'_>,
     s: &mut CSSParserTokenStream<'_, T>,
     nesting: CSSNestingType,
-    parent: Option<Rc<StyleRule<Backend>>>,
+    parent: Option<Rc<StyleRule>>,
 ) -> Option<Rc<CSSSelectorList>> {
     let mut block = RestoringBlockGuard::new(s);
     block.ConsumeWhitespace();
@@ -144,17 +143,6 @@ fn ConsumeEnclosedBoundary<T: TokenStreamTokenizer>(
     }
     block.ConsumeWhitespace();
     Some(CSSSelectorList::AdoptSelectorVector(selectors))
-}
-impl crate::rule_set::RuleSetStyleScope for StyleScope {
-    fn From(&self) -> Option<&CSSSelectorList> {
-        StyleScope::From(self)
-    }
-    fn To(&self) -> Option<&CSSSelectorList> {
-        StyleScope::To(self)
-    }
-    fn Parent(&self) -> Option<&Self> {
-        StyleScope::Parent(self)
-    }
 }
 impl crate::selector_filter::SelectorFilterScope for StyleScope {
     fn From(&self) -> Option<&CSSSelectorList> {

@@ -424,7 +424,7 @@ pub(super) fn AttributeInvalidationRuleSets(
 /// it only decides whether a prior signature may be reused after a rule change.
 pub(super) fn OrdinaryMatchedRuleSignaturesAreComplete(
     sheet: &crate::production_style_sheet::ProductionStyleSheet,
-    rule_set: &crate::rule_set::RuleSet<crate::production_style_sheet::Backend>,
+    rule_set: &crate::rule_set::RuleSet,
 ) -> bool {
     let flat_ordinary_sheet =
         sheet.diagnostics.is_empty()

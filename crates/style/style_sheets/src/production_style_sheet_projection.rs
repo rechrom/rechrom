@@ -1158,7 +1158,7 @@ fn AppendUnique(names: &mut Vec<std::string::String>, name: std::string::String)
 // pre-order position agrees with ProductionStyleSheet's LayerSegment identity;
 // CSS text, braces and tokens are never consulted to rediscover rule structure.
 fn AppendLayerOrder(
-    rule: &Rc<StyleRuleBase<Backend>>,
+    rule: &Rc<StyleRuleBase>,
     parent: &str,
     source_order: &mut u32,
     layers: &mut Vec<std::string::String>,
