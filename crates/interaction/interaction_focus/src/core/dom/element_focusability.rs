@@ -40,19 +40,19 @@ impl ElementFocusLayout for layout::output::LayoutOutput<'_> {
 pub struct ElementFocusability<'a> {
     document: &'a Document,
     layout: &'a dyn ElementFocusLayout,
-    focused_node_id: Option<u64>,
+    focused_element: Option<dom::Element>,
 }
 
 impl<'a> ElementFocusability<'a> {
     pub fn new(
         document: &'a Document,
         layout: &'a dyn ElementFocusLayout,
-        focused_node_id: Option<u64>,
+        focused_element: Option<dom::Element>,
     ) -> Self {
         Self {
             document,
             layout,
-            focused_node_id,
+            focused_element,
         }
     }
 
@@ -160,7 +160,10 @@ impl<'a> ElementFocusability<'a> {
             return true;
         }
         // Keep a keyboard scroller focused when its descendants change.
-        if self.focused_node_id == Some(self.document.Node(index).Id()) {
+        if self
+            .focused_element
+            .is_some_and(|focused| focused.Index(self.document) == Some(index))
+        {
             return true;
         }
         !self.ContainsKeyboardFocusableElements(index, tabs_to_links, spatial_navigation_enabled)

@@ -257,6 +257,16 @@ impl InputTypeContext<'_> {
     pub fn HasExistingAXObjectCache(&self) -> bool {
         self.default_action_state.HasExistingAXObjectCache()
     }
+    /// The Element handle of node `id` of this frame's Document
+    /// (DynamicTo<Element>, casting.h), None when it is gone or not an
+    /// element. Seam for default actions that still name their node by id.
+    pub fn Element(&self, id: u64) -> Option<dom::Element> {
+        let owner = self.document.borrow();
+        let document = owner.GetDocument();
+        document
+            .FindNodeById(id)
+            .and_then(|index| document.ElementHandle(index))
+    }
     /// The DOM owner identity of this frame's Document, which the outputs name.
     pub fn DocumentIdentity(&self) -> u128 {
         self.document.borrow().GetDocument().RootHandle().Identity()

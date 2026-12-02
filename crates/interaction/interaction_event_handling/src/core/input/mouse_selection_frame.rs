@@ -169,7 +169,8 @@ pub fn ActivateFocusedTextControlSelection(dispatcher: &dyn LocalFrameEventDispa
         .GetDocumentFocus()
         .InteractionState()
         .borrow()
-        .focused_node_id;
+        .focused_element
+        .map(dom::Element::Id);
     dispatcher.Selection().ActivateFocusedTextControlSelection(focused);
 }
 
@@ -247,7 +248,7 @@ impl MouseDragLayout for FrameDragLayout {
 
 impl<'h> MouseDefaultFramePorts<'h> for FrameMouseDefaults<'_, '_> {
     fn InnerNode(&self, result: &Hit) -> Option<EventTargetRef> {
-        self.document.ResolveTarget(result.InnerNode()?.Id())
+        self.document.LiveTarget(*result.InnerNode()?)
     }
     fn IsUserNodeDraggable(&self, result: &Hit) -> bool {
         self.selection.IsUserNodeDraggable(result)

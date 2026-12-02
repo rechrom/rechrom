@@ -369,7 +369,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     fn InnerNode(&self, h: &H) -> Option<EventTargetRef> {
         self.positions
             .targets
-            .ResolveTarget(h.InnerNode()?.Id())
+            .LiveTarget(*h.InnerNode()?)
     }
     fn HasActivationBehavior(&self, n: &EventTargetRef) -> bool {
         self.NodeFact(n, |d, i| {
@@ -413,7 +413,13 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
         let Some(p) = G::PositionOfHit(&self.positions, h, false) else {
             return false;
         };
-        let focused = self.positions.dispatch.KeyboardState().borrow().focused_node_id;
+        let focused = self
+            .positions
+            .dispatch
+            .KeyboardState()
+            .borrow()
+            .focused_element
+            .map(dom::Element::Id);
         self.Query(Q::Misspelled {
             position: p.value,
             owner: self.MarkerOwner(),
@@ -452,7 +458,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     fn URLElement(&self, h: &H) -> Option<EventTargetRef> {
         self.positions
             .targets
-            .ResolveTarget(h.URLElement()?.Id())
+            .LiveTarget(h.URLElement()?.AsNode())
     }
     fn PositionIsDescendantOf(&self, p: &P, n: &EventTargetRef) -> bool {
         let Some(anchor) = p.value.position.node_id else {
@@ -503,7 +509,13 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     }
     fn SelectionHasFocus(&self) -> bool {
         self.positions.frame.PrepareEditing();
-        let focused = self.positions.dispatch.KeyboardState().borrow().focused_node_id;
+        let focused = self
+            .positions
+            .dispatch
+            .KeyboardState()
+            .borrow()
+            .focused_element
+            .map(dom::Element::Id);
         self.Query(Q::SelectionFocus {
             selection: self.positions.frame.Current(),
             focused,

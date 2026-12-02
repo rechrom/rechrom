@@ -95,7 +95,7 @@ impl<'listener: 'frame, 'frame> EventHandlerTextInput
     fn EventTargetNodeForDocument(&self) -> Option<EventTargetRef> {
         self.dispatcher
             .KeyboardTargets()
-            .EventTargetNodeForDocument(self.dispatcher.KeyboardState().borrow().focused_node_id)
+            .EventTargetNodeForDocument(self.dispatcher.KeyboardState().borrow().focused_element)
     }
     fn CreateTextEvent(&self, text: &[u16], kind: TextEventInputType) -> EventRef {
         let mut event = TextEvent::new(

@@ -1569,7 +1569,7 @@ impl NavigateEventEnvironment for NavigationWindowEnvironment {
             .interaction
             .borrow()
             .upgrade()
-            .and_then(|interaction| interaction.State().borrow().focused_node_id);
+            .and_then(|interaction| interaction.State().borrow().focused_element.map(dom::Element::Id));
         if let Some(focused) = focused {
             self.ChangeFocus(invocation, focused, false);
         }

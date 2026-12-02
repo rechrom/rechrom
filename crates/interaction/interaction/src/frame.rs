@@ -747,7 +747,7 @@ impl<'a> Interaction<'a> {
     /// borrows this already-owned value/selection state; it never reaches back
     /// into DOM or editing owners while AppKit synchronously queries the IME.
     pub fn TextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
-        let focused = self.units.state.borrow().focused_node_id?;
+        let focused = self.units.state.borrow().focused_element?.Id();
         if self.units.editing.selections.ActiveControl() != Some(focused) {
             return None;
         }
@@ -774,7 +774,7 @@ impl<'a> Interaction<'a> {
     /// (frame_selection.cc ComputeVisibleSelectionInDOMTree().IsCaret());
     /// the control's value is not read or copied.
     pub fn HasTextInputState(&self, document: &InteractionDocument) -> bool {
-        let Some(focused) = self.units.state.borrow().focused_node_id else {
+        let Some(focused) = self.units.state.borrow().focused_element.map(dom::Element::Id) else {
             return false;
         };
         if self.units.editing.selections.ActiveControl() != Some(focused)
@@ -956,7 +956,7 @@ impl<'a> Interaction<'a> {
         end: usize,
         backward: bool,
     ) -> bool {
-        let focused = self.units.state.borrow().focused_node_id == Some(id);
+        let focused = self.units.state.borrow().focused_element.map(dom::Element::Id) == Some(id);
         if !self
             .units.editing.editor
             .SetControlSelectionRange(document, id, start, end, backward, focused)

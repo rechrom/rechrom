@@ -54,13 +54,14 @@ impl Default for UserActionElements {
     }
 }
 
-/// Small source effects/owner IDs for Page's existing interaction-state bridge.
+/// Small source effects/owner elements for Page's existing interaction-state
+/// bridge: Document::hover_element_ and active_element_ (document.h).
 /// Element flags and active-chain membership remain private to this Document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UserActionStateUpdate {
     pub notify_element_activated: bool,
-    pub hovered_node_id: Option<u64>,
-    pub active_node_id: Option<u64>,
+    pub hover_element: Option<crate::Element>,
+    pub active_element: Option<crate::Element>,
 }
 
 impl PersistentDocument {
@@ -543,8 +544,8 @@ impl PersistentDocument {
         self.PruneUserActionEntry(element);
     }
 
-    fn UserActionTarget(&self, id: Option<u64>) -> Option<usize> {
-        id.and_then(|id| self.FindNodeById(id)).filter(|&index| {
+    fn UserActionTarget(&self, node: Option<crate::Node>) -> Option<usize> {
+        node.and_then(|node| node.Index(self)).filter(|&index| {
             self.Node(index).Type() == super::DOMNodeType::kElement
                 && self.NodeDocumentHandle(index) == self.RootHandle()
                 && self.IsConnectedToDocument(index)
@@ -553,14 +554,14 @@ impl PersistentDocument {
     fn UserActionUpdate(&self, notify: bool) -> UserActionStateUpdate {
         UserActionStateUpdate {
             notify_element_activated: notify,
-            hovered_node_id: self
+            hover_element: self
                 .user_action_elements
                 .hover_element
-                .map(|index| self.Node(index).Id()),
-            active_node_id: self
+                .and_then(|index| self.ElementHandle(index)),
+            active_element: self
                 .user_action_elements
                 .active_element
-                .map(|index| self.Node(index).Id()),
+                .and_then(|index| self.ElementHandle(index)),
         }
     }
     /// Source Document::UpdateHoverActiveState. A Page domain supplies only
@@ -570,7 +571,7 @@ impl PersistentDocument {
         &mut self,
         is_active: bool,
         update_active_chain: bool,
-        target: Option<u64>,
+        target: Option<crate::Node>,
     ) -> UserActionStateUpdate {
         let target = self.UserActionTarget(target);
         let visible = self.SkipDisplayNoneUserActionAncestors(target);
@@ -581,9 +582,13 @@ impl PersistentDocument {
     /// Existing immutable interaction snapshots name already-decided source
     /// targets. Admit those values through this owner, so Style never rebuilds
     /// a competing ancestor-chain decision from scalar IDs.
-    pub fn SetUserActionTargets(&mut self, hover: Option<u64>, active: Option<u64>) {
-        let hover = self.UserActionTarget(hover);
-        let active = self.UserActionTarget(active);
+    pub fn SetUserActionTargets(
+        &mut self,
+        hover: Option<crate::Element>,
+        active: Option<crate::Element>,
+    ) {
+        let hover = self.UserActionTarget(hover.map(crate::Element::AsNode));
+        let active = self.UserActionTarget(active.map(crate::Element::AsNode));
         if self.user_action_elements.active_element != active {
             self.UpdateActiveState(false, true, None, None);
             self.UpdateActiveState(active.is_some(), true, active, active);
@@ -609,19 +614,19 @@ mod tests {
         let parent = element(&mut document, root, "div");
         let first = element(&mut document, parent, "button");
         let next = element(&mut document, parent, "button");
-        let first_id = document.Node(first).Id();
-        let next_id = document.Node(next).Id();
+        let first_id = document.ElementHandle(first).unwrap();
+        let next_id = document.ElementHandle(next).unwrap();
         document.StyleStateMut().all_dirty = false;
-        document.UpdateHoverActiveState(true, true, Some(first_id));
-        let update = document.UpdateHoverActiveState(true, false, Some(next_id));
-        assert_eq!(update.active_node_id, Some(first_id));
-        assert_eq!(update.hovered_node_id, Some(next_id));
+        document.UpdateHoverActiveState(true, true, Some(first_id.AsNode()));
+        let update = document.UpdateHoverActiveState(true, false, Some(next_id.AsNode()));
+        assert_eq!(update.active_element, Some(first_id));
+        assert_eq!(update.hover_element, Some(next_id));
         assert!(document.IsElementActive(first));
         assert!(document.IsElementActive(parent));
         assert!(!document.IsElementActive(next));
         assert!(!document.IsElementHovered(first));
         assert!(document.IsElementHovered(next));
-        document.UpdateHoverActiveState(false, true, Some(next_id));
+        document.UpdateHoverActiveState(false, true, Some(next_id.AsNode()));
         assert!(!document.IsElementInActiveChain(first));
         assert!(!document.IsElementActive(parent));
         document.SetResolvedStyle(
@@ -632,9 +637,9 @@ mod tests {
                 ..Default::default()
             },
         );
-        let update = document.UpdateHoverActiveState(true, true, Some(next_id));
-        assert_eq!(update.active_node_id, Some(next_id));
-        assert_eq!(update.hovered_node_id, Some(document.Node(parent).Id()));
+        let update = document.UpdateHoverActiveState(true, true, Some(next_id.AsNode()));
+        assert_eq!(update.active_element, Some(next_id));
+        assert_eq!(update.hover_element, document.ElementHandle(parent));
         assert!(document.IsElementInActiveChain(next));
         assert!(!document.IsElementActive(next));
         assert!(document.IsElementActive(parent));
@@ -657,7 +662,7 @@ mod tests {
         let slot = element(&mut document, shadow, "slot");
         let button = element(&mut document, host, "button");
         document.ShowModalDialog(dialog);
-        document.UpdateHoverActiveState(true, true, Some(document.Node(button).Id()));
+        document.UpdateHoverActiveState(true, true, Some(document.NodeHandle(button)));
         assert_eq!(document.FlatTreeParentElement(button), Some(slot));
         for node in [button, slot, host, dialog] {
             assert!(document.IsElementHovered(node));

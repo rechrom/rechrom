@@ -122,7 +122,7 @@ impl TransposeCommandContext for ExtendedContext<'_> {
         let Some(target) = self
             .0
             .KeyboardTargets()
-            .EventTargetNodeForDocument(self.0.KeyboardState().borrow().focused_node_id)
+            .EventTargetNodeForDocument(self.0.KeyboardState().borrow().focused_element)
         else {
             return Ok(true);
         };
@@ -194,7 +194,7 @@ impl
     > for MovementContext<'_>
 {
     fn SelectFocusedControl(&self) -> Result<bool, &'static str> {
-        let focused = self.0.KeyboardState().borrow().focused_node_id;
+        let focused = self.0.KeyboardState().borrow().focused_element.map(dom::Element::Id);
         Ok(focused.is_some_and(|node| {
             self.0.SelectAllSelectControl(node)
         }))
@@ -205,7 +205,7 @@ impl
     {
         match self.0.FrameSelection().CompositionText(Q::SelectAllFacts {
             selection: self.0.FrameSelection().Current(),
-            focused: self.0.KeyboardState().borrow().focused_node_id,
+            focused: self.0.KeyboardState().borrow().focused_element.map(dom::Element::Id),
         })? {
             R::SelectAllFacts(facts) => Some(facts),
             _ => None,
@@ -363,7 +363,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
             && !matches!(
                 self.FrameSelection().CompositionText(Q::SelectionFocus {
                     selection: self.FrameSelection().Current(),
-                    focused: self.KeyboardState().borrow().focused_node_id
+                    focused: self.KeyboardState().borrow().focused_element.map(dom::Element::Id)
                 }),
                 Some(R::SelectionFocus(true))
             )
@@ -552,7 +552,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
                 let ER::Selection(selection) = self.EditorSelectionGeometry(EQ::Page {
                     selection,
                     directional: self.FrameSelection().SelectionIsDirectional(),
-                    focused: self.KeyboardState().borrow().focused_node_id,
+                    focused: self.KeyboardState().borrow().focused_element.map(dom::Element::Id),
                     alteration,
                     direction,
                 })?
@@ -895,7 +895,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
         let Some(target) = history_root
             .and_then(|root| targets.ResolveTarget(root))
             .or_else(|| {
-                targets.EventTargetNodeForDocument(self.KeyboardState().borrow().focused_node_id)
+                targets.EventTargetNodeForDocument(self.KeyboardState().borrow().focused_element)
             })
         else {
             return Ok(true);

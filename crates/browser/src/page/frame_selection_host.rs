@@ -491,8 +491,8 @@ impl
             return;
         };
         let focused = owners.child.as_ref().map_or_else(
-            || owners.page.interaction.borrow().focused_node_id,
-            |(_, runtime)| runtime.interaction_state.borrow().focused_node_id,
+            || owners.page.interaction.borrow().focused_element.map(dom::Element::Id),
+            |(_, runtime)| runtime.interaction_state.borrow().focused_element.map(dom::Element::Id),
         );
         interaction::event_handling_unit::keyboard_event_manager::UpdatePasswordCapsLockIndicator(
             &owners.Document().Handle(),

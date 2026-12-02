@@ -469,7 +469,7 @@ impl PageEventHandlerNodes {
         if !self.OwnsNode(node) {
             return None;
         }
-        self.targets.ResolveTarget(node.Id())
+        self.targets.LiveTarget(*node)
     }
 }
 

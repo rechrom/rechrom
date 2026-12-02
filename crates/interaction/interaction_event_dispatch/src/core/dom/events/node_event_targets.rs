@@ -204,6 +204,14 @@ impl DomEventTargets {
         self.nodes.borrow_mut().insert(node, target.clone());
         target
     }
+    /// The EventTarget of `node` while it is a live node of the current
+    /// Document, else None (a removed or other-Document node). Code holding
+    /// a `dom::Node` that the Document may have dropped calls this instead
+    /// of [`Self::Target`].
+    pub fn LiveTarget(&self, node: dom::Node) -> Option<EventTargetRef> {
+        let live = node.Index(self.document.borrow().GetDocument()).is_some();
+        live.then(|| self.Target(node))
+    }
     /// Seam for node ids still held as `u64` by the focus, hit-testing and
     /// default-action state (round B2), editing (C1) and WebAPI host ids:
     /// the EventTarget of node `node_id` of the current document (0 names
@@ -258,18 +266,19 @@ impl DomEventTargets {
 
     /// document.cc:8913-8926. Keyboard and editing commands share this exact
     /// target selection, without a visible-selection query or layout barrier.
-    /// `focused` is the focus state's node id (seam until round B2).
+    /// `focused` is the Document's focused_element_.
     pub fn EventTargetNodeForDocument(
         &self,
-        focused: Option<u64>,
+        focused: Option<dom::Element>,
     ) -> Option<EventTargetRef> {
-        if let Some(target) = focused.and_then(|id| self.ResolveTarget(id)) {
-            return Some(target);
-        }
         // PluginDocument is absent from the embedding's document kinds.
         let node = {
             let owner = self.document.borrow();
             let document = owner.GetDocument();
+            if let Some(focused) = focused.filter(|focused| focused.Index(document).is_some()) {
+                // Target reads no DOM state, so the borrow may stay live.
+                return Some(self.Target(focused.AsNode()));
+            }
             let body = (document.DocumentType(document.Root())
                 == dom::persistent_document::DOMDocumentType::kHTML)
                 .then(|| document.BodyElement())

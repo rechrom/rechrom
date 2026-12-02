@@ -438,7 +438,7 @@ impl GestureHitFrame for FrameGestureHitResolver {
         if node.ArenaId() != self.document.DocumentOwner().borrow().GetDocument().ArenaId() {
             return None;
         }
-        self.document.ResolveTarget(node.Id())
+        self.document.LiveTarget(node)
     }
     // Source: gesture_manager.cc HandleGestureTap / HandleGestureShortPress:
     // current_hit_test.GetScrollbar()->HandleGestureTapOrPress(event).

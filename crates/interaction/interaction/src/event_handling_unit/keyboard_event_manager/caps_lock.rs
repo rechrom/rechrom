@@ -57,8 +57,15 @@ pub(crate) fn CapsLockStateMayHaveChanged(
     dispatcher: &EventDispatcher<'_, '_>,
     target: &EventTargetRef,
 ) -> Result<(), &'static str> {
-    if crate::event_dispatch_unit::dom_event::HostTargetId(target)
-        != dispatcher.KeyboardState().borrow().focused_node_id
+    let Some(node) = target.ToNode() else {
+        return Ok(());
+    };
+    if Some(node)
+        != dispatcher
+            .KeyboardState()
+            .borrow()
+            .focused_element
+            .map(dom::Element::AsNode)
     {
         return Ok(());
     }

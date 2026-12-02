@@ -271,7 +271,7 @@ impl EditorCommandQueryContext for CommandQuery<'_> {
         matches!(
             self.0.FrameSelection().CompositionText(Q::SelectionFocus {
                 selection: self.0.FrameSelection().Current(),
-                focused: self.0.KeyboardState().borrow().focused_node_id
+                focused: self.0.KeyboardState().borrow().focused_element.map(dom::Element::Id)
             }),
             Some(R::SelectionFocus(true))
         )
@@ -317,7 +317,7 @@ impl EditorCommandQueryContext for CommandQuery<'_> {
             .CanRedo()
     }
     fn SelectAllEnabled(&self, source: EditorCommandSource) -> Result<bool, &'static str> {
-        match self.0.FrameSelection().CompositionText(Q::SelectAllFacts { selection: self.0.FrameSelection().Current(), focused: self.0.KeyboardState().borrow().focused_node_id }) {
+        match self.0.FrameSelection().CompositionText(Q::SelectAllFacts { selection: self.0.FrameSelection().Current(), focused: self.0.KeyboardState().borrow().focused_element.map(dom::Element::Id) }) {
             Some(R::SelectAllFacts(facts)) => Ok(crate::core::editing::frame_selection_select_all::EnabledSelectAllForSource(&facts, if source == EditorCommandSource::kDom { crate::core::editing::set_selection_options::SetSelectionBy::kSystem } else { crate::core::editing::set_selection_options::SetSelectionBy::kUser })),
             _ => Err("resident SelectAll geometry"),
         }

@@ -133,7 +133,8 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
         };
         let (target_node_id, current_target_node_id, phase, capture_listeners) =
             ListenerStep(self, event);
-        let focused_node_id = self.units.state.borrow().focused_node_id;
+        // The WebAPI listener invocation keys wrappers by host id.
+        let focused_node_id = self.units.state.borrow().focused_element.map(dom::Element::Id);
         let invocation = EventListenerInvocation {
             target_node_id,
             current_target_node_id,
@@ -292,7 +293,13 @@ pub(crate) fn DispatchCloseWatcher(
                     current_target_node_id: self.id,
                     phase,
                     capture_listeners,
-                    focused_node_id: self.dispatcher.units.state.borrow().focused_node_id,
+                    focused_node_id: self
+                        .dispatcher
+                        .units
+                        .state
+                        .borrow()
+                        .focused_element
+                        .map(dom::Element::Id),
                     event,
                 };
                 let result = listener(
@@ -875,12 +882,19 @@ impl SimulatedNodeDefaultActions for PageEventDispatcher<'_, '_> {
         .unwrap_or(false)
     }
     fn SetActive(&self, node: &EventTargetRef, active: bool) {
-        let id = self.NodeId(node);
+        // Element::SetActive (element.cc:13146-13193) on the Document's
+        // active_element_.
+        let Some(element) = node
+            .ToNode()
+            .and_then(|node| node.AsElement(self.document.borrow().GetDocument()))
+        else {
+            return;
+        };
         let mut state = self.units.state.borrow_mut();
         if active {
-            state.pressed_node_id = Some(id);
-        } else if state.pressed_node_id == Some(id) {
-            state.pressed_node_id = None;
+            state.active_element = Some(element);
+        } else if state.active_element == Some(element) {
+            state.active_element = None;
         }
     }
 }

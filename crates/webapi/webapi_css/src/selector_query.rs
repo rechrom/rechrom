@@ -35,13 +35,13 @@ pub fn SelectorError(error: PersistentSelectorError) -> HostResult {
 // cpp: webapi/dom_bindings.cc:922-949
 pub fn QueryAll(
     service: &RefCell<PersistentSelectorService>,
-    focused_node: Option<u64>,
+    focused_element: Option<dom::Element>,
     document: &Document,
     index: usize,
     selector: &str,
 ) -> Result<Vec<u64>, HostResult> {
     let mut service = service.borrow_mut();
-    service.interaction.focused_node_id = focused_node;
+    service.interaction.focused_element = focused_element;
     let result = service.QueryAll(document, index, selector);
     drop(service);
     let nodes = result.map_err(SelectorError)?;
@@ -55,7 +55,7 @@ pub fn QueryAll(
 /// (SelectorQuery::Matches) or Element.closest (SelectorQuery::Closest).
 pub fn QueryOne(
     service: &RefCell<PersistentSelectorService>,
-    focused_node: Option<u64>,
+    focused_element: Option<dom::Element>,
     document: &Document,
     index: usize,
     member: &str,
@@ -65,7 +65,7 @@ pub fn QueryOne(
         return type_error(&format!("{member} requires a selector"));
     };
     let mut service = service.borrow_mut();
-    service.interaction.focused_node_id = focused_node;
+    service.interaction.focused_element = focused_element;
     if member == "matches" {
         return match service.Matches(document, index, selector) {
             Ok(matched) => value(HostValue::Boolean(matched)),

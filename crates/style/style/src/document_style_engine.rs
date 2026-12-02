@@ -1582,18 +1582,19 @@ impl DocumentStyleEngine {
         if previous == state {
             return Ok(false);
         }
-        if previous.hovered_node_id != state.hovered_node_id
-            || previous.pressed_node_id != state.pressed_node_id
+        if previous.hover_element != state.hover_element
+            || previous.active_element != state.active_element
         {
             owner
                 .GetDocumentMut()
-                .SetUserActionTargets(state.hovered_node_id, state.pressed_node_id);
+                .SetUserActionTargets(state.hover_element, state.active_element);
         }
         self.selectors.borrow_mut().interaction = state;
         self.interaction_changed_nodes.extend(
-            [previous.focused_node_id, state.focused_node_id]
+            [previous.focused_element, state.focused_element]
                 .into_iter()
-                .flatten(),
+                .flatten()
+                .map(dom::Element::Id),
         );
         // Element::PseudoStateChanged schedules selector invalidation; it does
         // not force every ComputedStyle in the document to be rebuilt. Reuse
@@ -1601,23 +1602,23 @@ impl DocumentStyleEngine {
         // fallback, to decide which elements actually require recalc.
         for (old, new, pseudo) in [
             (
-                previous.focused_node_id,
-                state.focused_node_id,
+                previous.focused_element,
+                state.focused_element,
                 PseudoType::kPseudoFocus,
             ),
             (
-                previous.focus_visible_node_id,
-                state.focus_visible_node_id,
+                previous.focus_visible_element,
+                state.focus_visible_element,
                 PseudoType::kPseudoFocusVisible,
             ),
             (
-                previous.multi_select_focused_option_id,
-                state.multi_select_focused_option_id,
+                previous.multi_select_focused_option,
+                state.multi_select_focused_option,
                 PseudoType::kPseudoMultiSelectFocus,
             ),
         ] {
             if old != new {
-                for id in [old, new].into_iter().flatten() {
+                for id in [old, new].into_iter().flatten().map(dom::Element::Id) {
                     self.RecordUserActionChange(owner.GetDocument(), id, pseudo);
                     if pseudo == PseudoType::kPseudoFocus {
                         for related in [

@@ -321,7 +321,7 @@ impl<'scope> KeyboardDocument<'scope> {
     pub fn EventTargetNodeForDocument(&self) -> Option<Rc<KeyboardNode<'scope>>> {
         self.Node(
             self.document
-                .EventTargetNodeForDocument(self.state.borrow().focused_node_id)?,
+                .EventTargetNodeForDocument(self.state.borrow().focused_element)?,
         )
     }
 
@@ -354,8 +354,8 @@ impl<'scope> KeyboardDocument<'scope> {
     // Source: keyboard_event_manager.cc:419-424. The guard is HTMLInputElement,
     // including non-text inputs, rather than ToTextControlOrNull.
     pub fn FocusedInputCapsLockStateMayHaveChanged(&self) {
-        let focused = self.state.borrow().focused_node_id;
-        let Some(target) = focused.and_then(|id| self.document.ResolveTarget(id)) else {
+        let focused = self.state.borrow().focused_element;
+        let Some(target) = focused.and_then(|focused| self.document.LiveTarget(focused.AsNode())) else {
             return;
         };
         if self

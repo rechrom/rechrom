@@ -124,7 +124,7 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
             .find(|&i| owner.GetDocument().Node(i).IsHTMLElement("html"))
             .unwrap();
         let interaction = dom::UserInteractionState {
-            pressed_node_id: Some(owner.GetDocument().Node(html).Id()),
+            active_element: owner.GetDocument().ElementHandle(html),
             ..Default::default()
         };
         let space = browser::CreateBrowserConstraints(320, 240);

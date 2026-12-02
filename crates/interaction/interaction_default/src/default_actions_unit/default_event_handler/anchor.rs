@@ -137,7 +137,10 @@ impl AnchorElementEnvironment for AnchorEnvironment {
         self.Attribute("href").is_some()
     }
     fn IsFocused(&self) -> bool {
-        self.state.borrow().focused_node_id == Some(self.node)
+        self.state
+            .borrow()
+            .focused_element
+            .is_some_and(|focused| focused.Id() == self.node)
     }
     fn IsEditable(&self) -> bool {
         ReadNode(&self.document, self.node, |document, _, index| {

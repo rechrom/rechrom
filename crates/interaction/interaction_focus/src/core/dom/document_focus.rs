@@ -295,7 +295,12 @@ impl DocumentFocus {
         SetFocusedElementWithScope(self, element, &params, &scope)
     }
     pub fn Blur(&self, id: u64, events: &dyn FocusEventDispatch) {
-        if self.state.borrow().focused_node_id == Some(id) {
+        if self
+            .state
+            .borrow()
+            .focused_element
+            .is_some_and(|focused| focused.Id() == id)
+        {
             ClearFocusedElementWithScope(self, &Self::Scope(events));
         }
     }
@@ -310,8 +315,8 @@ impl DocumentFocus {
     fn FocusedElement(&self) -> Option<Element> {
         self.state
             .borrow()
-            .focused_node_id
-            .and_then(|id| self.ElementForId(id))
+            .focused_element
+            .filter(|focused| focused.Index(self.document.borrow().GetDocument()).is_some())
     }
     fn BelongsToDocument(&self, element: &Element) -> bool {
         ReadElement(&self.document, *element, |document, index| {
@@ -332,17 +337,16 @@ impl DocumentFocus {
     ) {
         {
             let mut state = self.state.borrow_mut();
-            let next = element.as_ref().map(|element| element.Id());
+            let next = element;
             // The same-element fast path changes only Document.focus_options_.
-            if state.focused_node_id != next {
-                state.focused_node_id = next;
-                state.focus_visible_node_id = element
+            if state.focused_element != next {
+                state.focused_element = next;
+                state.focus_visible_element = element
                     .filter(|_| {
                         params.is_some_and(|params| {
                             matches!(params.r#type, FocusType::kForward | FocusType::kBackward)
                         })
-                    })
-                    .map(|element| element.Id());
+                    });
             }
         }
         self.document
@@ -463,7 +467,7 @@ impl DocumentFocus {
             ElementFocusability::new(
                 document,
                 self.layout.as_ref(),
-                self.state.borrow().focused_node_id,
+                self.state.borrow().focused_element,
             )
             .IsFocusable(index)
         })

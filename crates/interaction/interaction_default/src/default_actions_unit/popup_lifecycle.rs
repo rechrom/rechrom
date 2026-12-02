@@ -1180,8 +1180,8 @@ impl DialogLifecycleEnvironment for PopupLifecycle<'_> {
     }
     fn ContainsFocused(&self, node: u64) -> bool {
         self.Read(|d| {
-            self.context.interaction_state.borrow().focused_node_id
-                .and_then(|id| d.FindNodeById(id))
+            self.context.interaction_state.borrow().focused_element
+                .and_then(|focused| focused.Index(d))
                 .zip(d.FindNodeById(node))
                 .is_some_and(|(focused, node)| d.ContainsNodeInTree(node, focused, true))
         })
@@ -1555,8 +1555,8 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
         });
         if let Some(previous) = previous {
             let contains = self.Read(|d| {
-                self.context.interaction_state.borrow().focused_node_id
-                    .and_then(|id| d.FindNodeById(id))
+                self.context.interaction_state.borrow().focused_element
+                    .and_then(|focused| focused.Index(d))
                     .zip(d.FindNodeById(node))
                     .is_some_and(|(focused, node)| d.ContainsNodeInTree(node, focused, false))
             });
@@ -1572,7 +1572,7 @@ impl PopoverLifecycleEnvironment for PopupLifecycle<'_> {
         }
     }
     fn FocusedElement(&self) -> Option<u64> {
-        self.context.interaction_state.borrow().focused_node_id
+        self.context.interaction_state.borrow().focused_element.map(dom::Element::Id)
     }
     fn RememberPreviouslyFocused(&self, node: u64, focused: Option<u64>) {
         self.Write(|d| {

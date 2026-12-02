@@ -662,11 +662,14 @@ impl SelectOptionStateOperations<u64> for PageSelectOperations<'_, '_> {
 }
 impl SelectKeyboardOperations<u64> for PageSelectOperations<'_, '_> {
     fn SetMultiSelectFocused(&self, option: &u64, focused: bool) {
+        let Some(option) = self.c.Element(*option) else {
+            return;
+        };
         let mut state = self.c.interaction_state.borrow_mut();
         if focused {
-            state.multi_select_focused_option_id = Some(*option);
-        } else if state.multi_select_focused_option_id == Some(*option) {
-            state.multi_select_focused_option_id = None;
+            state.multi_select_focused_option = Some(option);
+        } else if state.multi_select_focused_option == Some(option) {
+            state.multi_select_focused_option = None;
         }
     }
 

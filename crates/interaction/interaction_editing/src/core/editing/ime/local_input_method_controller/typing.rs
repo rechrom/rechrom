@@ -127,7 +127,7 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
             },
         )?;
         let focused =
-            self.commands.selection.interaction.borrow().focused_node_id == Some(self.root);
+            self.commands.selection.interaction.borrow().focused_element.map(dom::Element::Id) == Some(self.root);
         let current = self.commands.selection.Current();
         let selected = current
             .and_then(|selection| value.get(selection.Start()..selection.End()))
@@ -154,9 +154,14 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
     fn DispatchTextInput(&self, text: &[u16]) -> bool {
         // typing_command.cc:100-113 dispatches IncrementalInsertion, whose
         // default remains with this TypingCommand instead of entering Editor.
-        let focused = self.commands.selection.interaction.borrow().focused_node_id;
+        let focused = self.commands.selection.interaction.borrow().focused_element;
         focused
-            .and_then(|id| self.commands.dispatcher.KeyboardTargets().ResolveTarget(id))
+            .and_then(|focused| {
+                self.commands
+                    .dispatcher
+                    .KeyboardTargets()
+                    .LiveTarget(focused.AsNode())
+            })
             .is_some_and(|target| {
                 self.commands
                     .dispatcher
@@ -324,7 +329,8 @@ impl TypingCommandHost<ImeTypingSelection> for Host<'_, '_> {
                     .selection
                     .interaction
                     .borrow()
-                    .focused_node_id
+                    .focused_element
+                    .map(dom::Element::Id)
                     .unwrap_or(self.root),
                 text.unwrap_or_default(),
                 input_type,

@@ -1,27 +1,34 @@
-use crate::{persistent_document::DOMNodeType, DOM};
+use crate::{node_handle::Element, DOM};
 use foundation::LifecycleInvalidation;
 
 // cpp: dom/user_interaction_state.h:13-22
+// Each slot names the live Element, as Blink's Document holds
+// `Member<Element>` (document.h focused_element_, hover_element_,
+// active_element_).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UserInteractionState {
-    pub focused_node_id: Option<u64>,
-    pub focus_visible_node_id: Option<u64>,
-    pub hovered_node_id: Option<u64>,
-    pub pressed_node_id: Option<u64>,
+    /// Document::focused_element_.
+    pub focused_element: Option<Element>,
+    /// The focused element while it matches `:focus-visible`.
+    pub focus_visible_element: Option<Element>,
+    /// Document::hover_element_.
+    pub hover_element: Option<Element>,
+    /// Document::active_element_.
+    pub active_element: Option<Element>,
     /// cpp: ListBoxSelectType::active_selection_end_ together with
     /// is_in_non_contiguous_selection_. This is present only while a multiple
     /// listbox is moving its active end without changing selectedness.
-    pub multi_select_focused_option_id: Option<u64>,
+    pub multi_select_focused_option: Option<Element>,
 }
 
 impl UserInteractionState {
-    fn NodeIds(self) -> [Option<u64>; 5] {
+    fn Elements(self) -> [Option<Element>; 5] {
         [
-            self.focused_node_id,
-            self.focus_visible_node_id,
-            self.hovered_node_id,
-            self.pressed_node_id,
-            self.multi_select_focused_option_id,
+            self.focused_element,
+            self.focus_visible_element,
+            self.hover_element,
+            self.active_element,
+            self.multi_select_focused_option,
         ]
     }
 }
@@ -64,29 +71,29 @@ impl DOM {
         }
         let document = self.GetDocument();
         if state
-            .NodeIds()
+            .Elements()
             .into_iter()
             .flatten()
-            .any(|id| document.FindNodeById(id).is_none())
+            .any(|element| element.Index(document).is_none())
         {
             crate::error::invalid_argument("interaction state references a missing DOM node");
         }
-        let pseudo_state_needs_paint = |old: Option<u64>, new: Option<u64>, active: bool| {
-            old != new
-                && [old, new].into_iter().flatten().any(|id| {
-                    let Some(node) = document.FindNodeById(id) else {
-                        return false;
-                    };
-                    document.Node(node).Type() == DOMNodeType::kElement
-                        && !(active && document.IsDisabledFormControl(node))
-                        && has_effective_appearance(id)
-                })
-        };
-        let needs_paint = previous.focused_node_id != state.focused_node_id
-            || previous.focus_visible_node_id != state.focus_visible_node_id
-            || previous.multi_select_focused_option_id != state.multi_select_focused_option_id
-            || pseudo_state_needs_paint(previous.hovered_node_id, state.hovered_node_id, false)
-            || pseudo_state_needs_paint(previous.pressed_node_id, state.pressed_node_id, true);
+        let pseudo_state_needs_paint =
+            |old: Option<Element>, new: Option<Element>, active: bool| {
+                old != new
+                    && [old, new].into_iter().flatten().any(|element| {
+                        let Some(node) = element.Index(document) else {
+                            return false;
+                        };
+                        !(active && document.IsDisabledFormControl(node))
+                            && has_effective_appearance(element.Id())
+                    })
+            };
+        let needs_paint = previous.focused_element != state.focused_element
+            || previous.focus_visible_element != state.focus_visible_element
+            || previous.multi_select_focused_option != state.multi_select_focused_option
+            || pseudo_state_needs_paint(previous.hover_element, state.hover_element, false)
+            || pseudo_state_needs_paint(previous.active_element, state.active_element, true);
         *current = state;
         // Every field of UserInteractionState selects a user-action pseudo
         // class, so any change is a selector-state change.
@@ -98,10 +105,11 @@ impl DOM {
                 .paint_style_nodes
                 .extend(
                     previous
-                        .NodeIds()
+                        .Elements()
                         .into_iter()
-                        .chain(state.NodeIds())
-                        .flatten(),
+                        .chain(state.Elements())
+                        .flatten()
+                        .map(Element::Id),
                 );
             // Focus/hover/active change native appearance and focus/caret
             // paint, not box geometry: the last geometry stays current.

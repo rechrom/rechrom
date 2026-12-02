@@ -1400,9 +1400,9 @@ mod tests {
             },
         );
         let interaction = UserInteractionState {
-            hovered_node_id: Some(owner.GetDocument().Node(nodes["range"]).Id()),
-            pressed_node_id: Some(owner.GetDocument().Node(nodes["check"]).Id()),
-            focus_visible_node_id: Some(owner.GetDocument().Node(nodes["input"]).Id()),
+            hover_element: owner.GetDocument().ElementHandle(nodes["range"]),
+            active_element: owner.GetDocument().ElementHandle(nodes["check"]),
+            focus_visible_element: owner.GetDocument().ElementHandle(nodes["input"]),
             ..Default::default()
         };
         for stage in 0..2 {

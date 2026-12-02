@@ -91,6 +91,15 @@ fn id(page: &Page, name: &str) -> u64 {
         .unwrap()
 }
 
+fn element(page: &Page, name: &str) -> dom::Element {
+    let owner = page.Document();
+    let document = owner.GetDocument();
+    document
+        .FindNodeById(id(page, name))
+        .and_then(|index| document.ElementHandle(index))
+        .unwrap()
+}
+
 fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
     let wanted = id(page, name);
     let registry = browser::CreateLayoutRegistry();
@@ -138,6 +147,7 @@ fn focused_area_records_clipped_image_area_focus_path() {
     test_thread::run(|| {
         let mut page = fixture();
         let area = id(&page, "area");
+        let area_element = element(&page, "area");
         let image = id(&page, "image");
         let second_image = id(&page, "image2");
         assert!(native(&page, "image").CanBeSelectionLeafInternal());
@@ -162,8 +172,8 @@ fn focused_area_records_clipped_image_area_focus_path() {
         page.SetUserInteractionState(
             InteractionStateMutation {
                 state: UserInteractionState {
-                    focused_node_id: Some(area),
-                    focus_visible_node_id: Some(area),
+                    focused_element: Some(area_element),
+                    focus_visible_element: Some(area_element),
                     ..Default::default()
                 },
             },
@@ -345,12 +355,12 @@ fn focused_area_records_clipped_image_area_focus_path() {
             .iter()
             .any(|item| item.node_id == image && item.r#type == DisplayItemType::kStrokePath));
 
-        let empty_area = id(&page, "empty-area");
+        let empty_area = element(&page, "empty-area");
         page.SetUserInteractionState(
             InteractionStateMutation {
                 state: UserInteractionState {
-                    focused_node_id: Some(empty_area),
-                    focus_visible_node_id: Some(empty_area),
+                    focused_element: Some(empty_area),
+                    focus_visible_element: Some(empty_area),
                     ..Default::default()
                 },
             },

@@ -184,13 +184,14 @@ impl InteractionScrollOwner {
     }
     pub(super) fn FocusedNodeId(&self) -> Option<u64> {
         match self {
-            Self::Root(page) => page.upgrade()?.interaction.borrow().focused_node_id,
+            Self::Root(page) => page.upgrade()?.interaction.borrow().focused_element.map(dom::Element::Id),
             Self::Child { .. } => {
                 self.ChildOwners()?
                     .1
                     .interaction_state
                     .borrow()
-                    .focused_node_id
+                    .focused_element
+                    .map(dom::Element::Id)
             }
         }
     }

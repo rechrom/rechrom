@@ -59,7 +59,7 @@ pub fn PasteEventTarget(
     let ResultValue::ClipboardSelection { target, .. } =
         frame.CompositionText(Query::ClipboardSelection {
             selection: frame.Current(),
-            focused: dispatcher.KeyboardState().borrow().focused_node_id,
+            focused: dispatcher.KeyboardState().borrow().focused_element.map(dom::Element::Id),
             has_focus,
         })?
     else {
@@ -72,7 +72,7 @@ pub fn PasteCanEditRichly(dispatcher: &dyn EditingEventDispatch) -> bool {
     matches!(
         frame.CompositionText(Query::ClipboardSelection {
             selection: frame.Current(),
-            focused: dispatcher.KeyboardState().borrow().focused_node_id,
+            focused: dispatcher.KeyboardState().borrow().focused_element.map(dom::Element::Id),
             has_focus: false
         }),
         Some(ResultValue::ClipboardSelection {
@@ -334,7 +334,7 @@ struct PageCompositionSelection {
 impl PageCompositionSelection {
     fn Root(&self) -> Option<u64> {
         if let Some(root) = self.selections.ActiveControl() {
-            return (self.interaction.borrow().focused_node_id == Some(root)).then_some(root);
+            return (self.interaction.borrow().focused_element.map(dom::Element::Id) == Some(root)).then_some(root);
         }
         let frame = self.frame.as_ref()?;
         let control = {
@@ -345,7 +345,7 @@ impl PageCompositionSelection {
             )
         };
         if let Some(control) = control {
-            return (self.interaction.borrow().focused_node_id == Some(control)).then_some(control);
+            return (self.interaction.borrow().focused_element.map(dom::Element::Id) == Some(control)).then_some(control);
         }
         frame.VisibleSelectionRootEditableElement()
     }
@@ -590,7 +590,7 @@ impl CompositionEvents for PageCompositionEvents<'_> {
     fn FocusedElement(&self) -> Option<EventTargetRef> {
         self.dispatcher
             .KeyboardTargets()
-            .ResolveTarget(self.interaction.borrow().focused_node_id?)
+            .LiveTarget(self.interaction.borrow().focused_element?.AsNode())
     }
     fn DispatchComposition(
         &self,
@@ -749,9 +749,9 @@ impl CompositionCommands for PageCompositionCommands<'_> {
         if composition == TextCompositionType::kTextCompositionConfirm
             && self.selection.selections.ActiveControl().is_some()
         {
-            let focused = self.dispatcher.KeyboardState().borrow().focused_node_id;
+            let focused = self.dispatcher.KeyboardState().borrow().focused_element;
             let Some(target) =
-                focused.and_then(|id| self.dispatcher.KeyboardTargets().ResolveTarget(id))
+                focused.and_then(|focused| self.dispatcher.KeyboardTargets().LiveTarget(focused.AsNode()))
             else {
                 return;
             };
@@ -769,7 +769,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
         // (event_handler.cc:2504-2530); the TextEvent's default
         // (Editor::HandleTextEvent -> InsertTextWithoutSendingTextEvent)
         // inserts.
-        let focused = self.dispatcher.KeyboardState().borrow().focused_node_id;
+        let focused = self.dispatcher.KeyboardState().borrow().focused_element;
         let Some(target) = self
             .dispatcher
             .KeyboardTargets()
@@ -783,7 +783,7 @@ impl CompositionCommands for PageCompositionCommands<'_> {
         // Source: editor.cc:486-489 Editor::InsertText -> EventHandler::
         // HandleTextInputEvent(text, nullptr) (event_handler.cc:2504-2530):
         // the keyboard TextEvent's default (Editor::HandleTextEvent) inserts.
-        let focused = self.dispatcher.KeyboardState().borrow().focused_node_id;
+        let focused = self.dispatcher.KeyboardState().borrow().focused_element;
         let Some(target) = self
             .dispatcher
             .KeyboardTargets()
@@ -1117,7 +1117,7 @@ pub fn ExecuteYank(
                 .0
                 .dispatcher
                 .KeyboardTargets()
-                .EventTargetNodeForDocument(self.0.selection.interaction.borrow().focused_node_id)
+                .EventTargetNodeForDocument(self.0.selection.interaction.borrow().focused_element)
             else {
                 return true;
             };
@@ -1207,7 +1207,7 @@ pub fn CanExecuteEditingCommand(dispatcher: &dyn EditingEventDispatch) -> bool {
                 .FrameSelection()
                 .CompositionText(Query::SelectionFocus {
                     selection: dispatcher.FrameSelection().Current(),
-                    focused: dispatcher.KeyboardState().borrow().focused_node_id
+                    focused: dispatcher.KeyboardState().borrow().focused_element.map(dom::Element::Id)
                 }),
             Some(ResultValue::SelectionFocus(true))
         )

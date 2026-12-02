@@ -48,7 +48,8 @@ fn ResolveFocusedImageMapArea(
     image: usize,
     interaction_state: &UserInteractionState,
 ) -> Option<FocusedImageMapArea> {
-    let area_id = interaction_state.focused_node_id?;
+    let focused = interaction_state.focused_element?;
+    let area_id = focused.Id();
     if !document.ImageMapAreaHasPotentialPath(area_id) {
         return None;
     }
@@ -375,10 +376,11 @@ pub(super) fn ElementMetadata(
     data.control_indeterminate = document.ShouldAppearIndeterminate(index);
     data.control_is_progress = node.IsHTMLElement("progress");
     data.control_disabled = attribute(node, "disabled").is_some();
-    let node_id = node.Id();
     data.control_hovered = document.IsElementHovered(index);
     data.control_active = document.IsElementActive(index);
-    data.control_focused = interaction_state.focus_visible_node_id == Some(node_id);
+    data.control_focused = interaction_state
+        .focus_visible_element
+        .is_some_and(|element| element.Index(document) == Some(index));
     let mut fieldset = node.Parent();
     while let Some(fieldset_index) = fieldset {
         let ancestor = document.Node(fieldset_index);

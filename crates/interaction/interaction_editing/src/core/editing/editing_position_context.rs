@@ -103,6 +103,10 @@ fn IsElementFocusable(
     focused: Option<u64>,
     index: usize,
 ) -> bool {
+    // Editing queries still name the focused element by id (round C1).
+    let focused = focused
+        .and_then(|id| document.FindNodeById(id))
+        .and_then(|focused| document.ElementHandle(focused));
     interaction_focus::core::dom::element_focusability::ElementFocusability::new(
         document, &layout, focused,
     )
