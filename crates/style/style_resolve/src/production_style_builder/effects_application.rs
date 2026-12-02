@@ -519,7 +519,7 @@ pub(super) fn Apply(
     v: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
 ) -> Result {
     let inherit = v.IsInheritedValue() || v.IsUnsetValue() && CSSProperty::Get(id).IsInherited();
     let initial = v.IsInitialValue()
@@ -621,7 +621,7 @@ pub(super) fn Apply(
                     let pointer: *mut dyn ClipPathOperation =
                         MakeGarbageCollected(ReferenceClipPathOperation::with_scope(
                             uri.url_data.ValueForSerialization().clone(),
-                            images.and_then(URLImageResolver::SVGResourceScope),
+                            images.and_then(ElementStyleResources::SVGResourceScope),
                         ));
                     Some(pointer)
                 } else {

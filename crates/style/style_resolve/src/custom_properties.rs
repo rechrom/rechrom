@@ -17,6 +17,7 @@ use crate::{
     production_css_value::{self as values, CSSVariableData, PropertyValue, Value, VariableToken},
 };
 use foundation::{AtomicString, CSSPropertyID, CSSValueID, HashInts, String, StringView};
+use style_sheets::property_registry::{PropertyRegistration, PropertyRegistry};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -26,20 +27,16 @@ use std::{
 
 use crate::{attribute_variable_resolver, environment_variable_resolver};
 pub use attribute_variable_resolver::{
-    AttributeResolutionState, AttributeResolver, AttributeSource, AttributeType,
-    AttributeVariableResolver, ConsumeAttributeHeader, ConsumeAttributeType, ParseAttributeValue,
-    StringData,
+    AttributeResolutionState, AttributeResolver, AttributeType, ConsumeAttributeHeader,
+    ConsumeAttributeType, ParseAttributeValue, StringData,
 };
-pub use environment_variable_resolver::{
-    EnvironmentResolutionState, EnvironmentResolver, EnvironmentVariableResolver,
-    EnvironmentVariableSource,
-};
+pub use environment_variable_resolver::EnvironmentVariableResolver;
 /// Per-cascade owners. Borrowing keeps document/style-builder state out of the
 /// element's computed custom-property map.
 #[derive(Clone, Copy, Default)]
 pub struct SubstitutionContext<'a> {
     pub environment: Option<&'a dyn EnvironmentVariableResolver>,
-    pub attributes: Option<&'a dyn AttributeVariableResolver>,
+    pub attributes: Option<&'a AttributeResolver<'a>>,
 }
 
 #[derive(Clone, Debug)]
@@ -66,46 +63,15 @@ pub struct RegisteredCustomProperty<'a> {
     pub initial_data: Option<&'a Rc<CSSVariableData>>,
 }
 
-/// Read-only registry boundary used by the resolver. The callback preserves
-/// borrowed registry entries; resolving a style never copies the registry.
-pub trait CustomPropertyRegistry {
-    fn Registration(&self, name: &str) -> Option<RegisteredCustomProperty<'_>>;
-    fn MarkReferenced(&self, name: &str);
-    fn VisitRegistrations(&self, visitor: &mut dyn FnMut(&str, RegisteredCustomProperty<'_>));
-}
-
-// cpp: property_registry.h:16-114. The document's PropertyRegistry (sheet
-// layer, style_sheets) is the registration source custom-property resolution
-// reads.
-impl CustomPropertyRegistry for style_sheets::property_registry::PropertyRegistry {
-    fn Registration(&self, name: &str) -> Option<RegisteredCustomProperty<'_>> {
-        style_sheets::property_registry::PropertyRegistry::Registration(self, name).map(
-            |registration| RegisteredCustomProperty {
-                syntax: &registration.syntax,
-                inherits: registration.inherits,
-                initial: registration.initial.as_ref(),
-                initial_data: registration.initial_data.as_ref(),
-            },
-        )
-    }
-
-    fn MarkReferenced(&self, name: &str) {
-        style_sheets::property_registry::PropertyRegistry::MarkReferenced(self, name);
-    }
-
-    fn VisitRegistrations(&self, visitor: &mut dyn FnMut(&str, RegisteredCustomProperty<'_>)) {
-        for (name, registration) in
-            style_sheets::property_registry::PropertyRegistry::Registrations(self)
-        {
-            visitor(
-                name,
-                RegisteredCustomProperty {
-                    syntax: &registration.syntax,
-                    inherits: registration.inherits,
-                    initial: registration.initial.as_ref(),
-                    initial_data: registration.initial_data.as_ref(),
-                },
-            );
+// cpp: property_registration.h:40-80. The registration accessors that
+// custom-property resolution reads from the document's PropertyRegistry.
+impl<'a> RegisteredCustomProperty<'a> {
+    pub fn FromRegistration(registration: &'a PropertyRegistration) -> Self {
+        Self {
+            syntax: &registration.syntax,
+            inherits: registration.inherits,
+            initial: registration.initial.as_ref(),
+            initial_data: registration.initial_data.as_ref(),
         }
     }
 }
@@ -390,7 +356,7 @@ impl CustomProperties {
         parent: Option<&Self>,
         winners: impl IntoIterator<Item = &'a PropertyValue>,
         context: SubstitutionContext<'_>,
-        registry: Option<&dyn CustomPropertyRegistry>,
+        registry: Option<&PropertyRegistry>,
         length: &dyn Fn(
             f64,
             crate::css_primitive_value::UnitType,
@@ -425,7 +391,8 @@ impl CustomProperties {
                     inherited.RemoveRegistered(&name);
                 }
             }
-            registry.VisitRegistrations(&mut |name, registration| {
+            for (name, registration) in registry.Registrations() {
+                let registration = RegisteredCustomProperty::FromRegistration(registration);
                 let initial = registration.initial.and_then(|value| {
                     match ComputeRegisteredValue(value, length) {
                         Ok(value) => Some(value),
@@ -450,7 +417,7 @@ impl CustomProperties {
                         inherited.RemoveRegistered(name);
                     }
                 }
-            });
+            }
         }
         let mut resolver = VariableResolver {
             registry,
@@ -552,7 +519,7 @@ impl CustomProperties {
 }
 struct VariableResolver<'env> {
     context: SubstitutionContext<'env>,
-    registry: Option<&'env dyn CustomPropertyRegistry>,
+    registry: Option<&'env PropertyRegistry>,
     length: &'env dyn Fn(
         f64,
         crate::css_primitive_value::UnitType,
@@ -679,7 +646,11 @@ impl VariableResolver<'_> {
         };
         // cpp: custom_property.cc:143-225. Typed validation happens while
         // resolving each dependency, before another var() can substitute it.
-        let value = if let Some(registration) = self.registry.and_then(|r| r.Registration(name)) {
+        let value = if let Some(registration) = self
+            .registry
+            .and_then(|r| r.Registration(name))
+            .map(RegisteredCustomProperty::FromRegistration)
+        {
             match &value {
                 ComputedVariableValue::Data(data) => {
                     let typed = registration

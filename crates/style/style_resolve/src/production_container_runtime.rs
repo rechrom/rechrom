@@ -463,13 +463,7 @@ impl ProductionContainerRuntime<'_> {
             container,
             self.document.Node(container).Namespace() == DOMNamespace::kHTML,
         );
-        struct AttributeState(Cell<bool>);
-        impl AttributeResolutionState for AttributeState {
-            fn SetHasAttrFunction(&self) {
-                self.0.set(true)
-            }
-        }
-        let attribute_state = AttributeState(Cell::new(false));
+        let attribute_state = AttributeResolutionState::new();
         let attributes = AttributeResolver::new(&source, &attribute_state, false);
         let unsupported = Cell::new(None);
         let resolver = ContainerStyleResolver {
@@ -494,7 +488,7 @@ impl ProductionContainerRuntime<'_> {
             Some(&mut flags),
             &resolver,
         );
-        if attribute_state.0.get() {
+        if attribute_state.HasAttrFunction() {
             unsupported.set(Some("container-query-attr-dependency"));
         }
         if let Some(operation) = unsupported.get() {

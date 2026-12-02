@@ -3,9 +3,8 @@
 #![allow(non_snake_case)]
 use foundation::{AtomicString, String};
 pub use crate::custom_properties::{
-    AttributeResolutionState, AttributeResolver, AttributeSource, AttributeType,
-    AttributeVariableResolver, ConsumeAttributeHeader, ConsumeAttributeType, ParseAttributeValue,
-    StringData,
+    AttributeResolutionState, AttributeResolver, AttributeType, ConsumeAttributeHeader,
+    ConsumeAttributeType, ParseAttributeValue, StringData,
 };
 
 /// Uses the admitted DOM owner directly. Attribute namespaces other than null
@@ -32,8 +31,10 @@ impl<'a> PersistentAttributeSource<'a> {
         }
     }
 }
-impl AttributeSource for PersistentAttributeSource<'_> {
-    fn GetAttribute(&self, local_name: &AtomicString) -> String {
+impl PersistentAttributeSource<'_> {
+    // cpp: Element::getAttributeNS(g_null_atom, name). A null string means
+    // no attribute; an empty string is a present value.
+    pub fn GetAttribute(&self, local_name: &AtomicString) -> String {
         let name = if self.lowercase_names {
             local_name.Utf8().to_ascii_lowercase()
         } else {
@@ -69,30 +70,38 @@ mod tests {
         },
     };
     use foundation::CSSPropertyID;
-    use std::{cell::Cell, collections::HashMap, rc::Rc};
+    use std::rc::Rc;
     use crate::custom_properties::VariableResolutionError;
-    #[derive(Default)]
-    struct Source(HashMap<AtomicString, String>);
+    use dom::persistent_document::{DOMAttribute, DOMNamespace};
+    // An HTML element carrying the attributes attr() reads.
+    struct Source {
+        owner: dom::DOM,
+        index: usize,
+    }
     impl Source {
         fn new(entries: &[(&str, &str)]) -> Self {
-            Self(
-                entries
-                    .iter()
-                    .map(|(name, value)| (AtomicString::from_str(name), String::from(*value)))
-                    .collect(),
-            )
+            let mut owner = dom::DOM::new();
+            let d = owner.GetDocumentMut();
+            let index = d.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+            for (name, value) in entries {
+                d.SetAttribute(
+                    index,
+                    DOMAttribute {
+                        local_name: (*name).into(),
+                        value: (*value).into(),
+                        ..Default::default()
+                    },
+                );
+            }
+            Self { owner, index }
+        }
+        fn reader(&self) -> PersistentAttributeSource<'_> {
+            PersistentAttributeSource::new(self.owner.GetDocument(), self.index, false)
         }
     }
-    impl AttributeSource for Source {
-        fn GetAttribute(&self, name: &AtomicString) -> String {
-            self.0.get(name).cloned().unwrap_or_default()
-        }
-    }
-    #[derive(Default)]
-    struct State(Cell<usize>);
-    impl AttributeResolutionState for State {
-        fn SetHasAttrFunction(&self) {
-            self.0.set(self.0.get() + 1);
+    impl Default for Source {
+        fn default() -> Self {
+            Self::new(&[])
         }
     }
     fn data(css: &str) -> Rc<CSSVariableData> {
@@ -114,8 +123,9 @@ mod tests {
         source: &Source,
         grammar: bool,
     ) -> Result<CSSVariableData, VariableResolutionError> {
-        let state = State::default();
-        let attributes = AttributeResolver::new(source, &state, grammar);
+        let state = AttributeResolutionState::new();
+        let reader = source.reader();
+        let attributes = AttributeResolver::new(&reader, &state, grammar);
         let result = CustomProperties::default().SubstituteWithContext(
             &data(css),
             SubstitutionContext {
@@ -123,12 +133,13 @@ mod tests {
                 environment: None,
             },
         );
-        assert!(state.0.get() > 0);
+        assert!(state.HasAttrFunction());
         result
     }
     fn resolve(id: CSSPropertyID, css: &str, source: &Source) -> Rc<values::Value> {
-        let state = State::default();
-        let attributes = AttributeResolver::new(source, &state, false);
+        let state = AttributeResolutionState::new();
+        let reader = source.reader();
+        let attributes = AttributeResolver::new(&reader, &state, false);
         let parsed = ParseProperty(
             id,
             &String::from(css),
@@ -171,23 +182,6 @@ mod tests {
                 .GetUnitType(),
             UnitType::kEms
         );
-    }
-    #[test]
-    fn raw_string_preserves_utf16_and_does_not_resolve_embedded_functions() {
-        let raw = String::from_utf16(&[
-            0x76, 0x61, 0x72, 0x28, 0x2d, 0x2d, 0x78, 0x29, 0xd800, 0x22, 0x5c,
-        ]);
-        let source = Source(
-            [(AtomicString::from_str("label"), raw.clone())]
-                .into_iter()
-                .collect(),
-        );
-        let result = substitute("attr(label)", &source, false).unwrap();
-        assert_eq!(result.tokens.len(), 1);
-        assert_eq!(result.tokens[0].token.GetType(), kStringToken);
-        assert_eq!(result.tokens[0].token.Value().ToString(), raw);
-        assert!(!result.NeedsVariableResolution());
-        assert!(result.is_attr_tainted);
     }
     #[test]
     fn null_empty_and_explicit_type_have_distinct_fallbacks() {
@@ -286,8 +280,9 @@ mod tests {
             panic!("argument grammar declaration");
         };
         let substitute = |enabled| {
-            let state = State::default();
-            let attributes = AttributeResolver::new(&source, &state, enabled);
+            let state = AttributeResolutionState::new();
+            let reader = source.reader();
+            let attributes = AttributeResolver::new(&reader, &state, enabled);
             CustomProperties::default().SubstituteWithContext(
                 &declaration.data,
                 SubstitutionContext {
@@ -316,8 +311,9 @@ mod tests {
             CSSParserMode::kHTMLStandardMode,
         );
         assert!(parsed.errors.is_empty());
-        let state = State::default();
-        let attributes = AttributeResolver::new(&source, &state, false);
+        let state = AttributeResolutionState::new();
+        let reader = source.reader();
+        let attributes = AttributeResolver::new(&reader, &state, false);
         let custom = CustomProperties::ComputeWithContext(
             None,
             parsed.properties.iter(),

@@ -13,7 +13,7 @@ pub(super) fn Apply(
     v: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
 ) -> Result {
     let id = CSSPropertyID::kWebkitBoxReflect;
     let inherit = v.IsInheritedValue();

@@ -458,9 +458,7 @@ impl<'a> StyleResolverState<'a> {
             parent,
             std::iter::empty::<&production_css_value::PropertyValue>(),
             self.substitution_context,
-            self.property_registry.map(|registry| {
-                registry as &dyn crate::custom_properties::CustomPropertyRegistry
-            }),
+            self.property_registry,
             &length,
         )
     }

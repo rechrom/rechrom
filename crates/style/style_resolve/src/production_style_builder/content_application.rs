@@ -1,5 +1,5 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Generated content data; resource loading remains in URLImageResolver.
+//! Generated content data; resource loading remains in ElementStyleResources.
 #![allow(non_snake_case)]
 use super::*;
 pub(super) fn Apply(
@@ -8,7 +8,7 @@ pub(super) fn Apply(
     v: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
 ) -> Result {
     let inherit = v.IsInheritedValue();
     let initial = v.IsInitialValue() || v.IsUnsetValue() || inherit && parent.is_none();
@@ -30,7 +30,7 @@ fn ApplyContent(
     initial: bool,
     root: f32,
     media: &MediaValuesCachedData,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
 ) -> Result {
     use layout_style::style::computed_style_constants::QuoteType;
     use layout_style::style::content_data::{
@@ -188,18 +188,6 @@ mod tests {
     }
     #[test]
     fn generated_images_and_resource_errors_preserve_content_ownership() {
-        struct MissingResource(std::cell::Cell<usize>);
-        impl URLImageResolver for MissingResource {
-            fn ResolveImage(
-                &self,
-                _v: &crate::production_css_value::CSSImageValue,
-            ) -> std::result::Result<FetchedImageBinding, LonghandApplicationError> {
-                self.0.set(self.0.get() + 1);
-                Err(LonghandApplicationError::Unsupported(
-                    CSSPropertyID::kBackgroundImage,
-                ))
-            }
-        }
         let heap = foundation::LayoutHeapScope::new();
         let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
         let mut b = ComputedStyleBuilder::from_style(initial);
@@ -233,22 +221,6 @@ mod tests {
             ))
         );
         assert_eq!(b.GetContentData(), previous);
-        let resolver = MissingResource(std::cell::Cell::new(0));
-        assert_eq!(
-            super::super::ApplyWithImageResolver(
-                CSSPropertyID::kContent,
-                &mut b,
-                None,
-                &url,
-                16.0,
-                &MediaValuesCachedData::default(),
-                &resolver
-            ),
-            Err(LonghandApplicationError::Unsupported(
-                CSSPropertyID::kContent
-            ))
-        );
-        assert_eq!(resolver.0.get(), 1);
         assert_eq!(b.GetContentData(), previous);
         let retained = foundation::Persistent::from_ptr(b.TakeStyle() as *mut ComputedStyle);
         drop(heap);

@@ -1,10 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Required owners for StyleCascade's environment-variable lookup and state.
 #![allow(non_snake_case)]
-pub use style_resolve::custom_properties::{
-    EnvironmentResolutionState, EnvironmentResolver, EnvironmentVariableResolver,
-    EnvironmentVariableSource,
-};
+pub use style_resolve::custom_properties::EnvironmentVariableResolver;
 
 #[cfg(test)]
 mod tests {
@@ -47,7 +44,7 @@ mod tests {
             );
         }
     }
-    impl EnvironmentVariableSource for Source {
+    impl Source {
         fn ResolveVariable(
             &self,
             name: &AtomicString,
@@ -68,7 +65,7 @@ mod tests {
         safe_area_bottom: Cell<u32>,
         complex_constraints: Cell<u32>,
     }
-    impl EnvironmentResolutionState for State {
+    impl State {
         fn SetHasEnv(&self) {
             self.env.set(self.env.get() + 1);
         }
@@ -78,6 +75,39 @@ mod tests {
         fn SetNeedsToUpdateComplexSafeAreaConstraints(&self) {
             self.complex_constraints
                 .set(self.complex_constraints.get() + 1);
+        }
+    }
+    // The document's env() owner over the fixture variables: lookups record
+    // the builder's env() bits (style_cascade.cc:2356-2364).
+    struct EnvironmentResolver {
+        source: Rc<Source>,
+        state: Rc<State>,
+        viewport_segments_enabled: bool,
+    }
+    impl EnvironmentResolver {
+        fn new(source: Rc<Source>, state: Rc<State>, viewport_segments_enabled: bool) -> Self {
+            Self {
+                source,
+                state,
+                viewport_segments_enabled,
+            }
+        }
+    }
+    impl EnvironmentVariableResolver for EnvironmentResolver {
+        fn ViewportSegmentsEnabled(&self) -> bool {
+            self.viewport_segments_enabled
+        }
+        fn ResolveEnvironmentVariable(
+            &self,
+            name: &AtomicString,
+            indices: &[u32],
+        ) -> Option<Rc<CSSVariableData>> {
+            self.state.SetHasEnv();
+            if name == &AtomicString::from_str("safe-area-inset-bottom") {
+                self.state.SetHasEnvSafeAreaInsetBottom();
+                self.state.SetNeedsToUpdateComplexSafeAreaConstraints();
+            }
+            self.source.ResolveVariable(name, indices)
         }
     }
     fn data(value: &str) -> Rc<CSSVariableData> {
@@ -101,7 +131,7 @@ mod tests {
     }
     struct Context {
         custom: CustomProperties,
-        environment: EnvironmentResolver<Source, State>,
+        environment: EnvironmentResolver,
     }
     impl std::ops::Deref for Context {
         type Target = CustomProperties;

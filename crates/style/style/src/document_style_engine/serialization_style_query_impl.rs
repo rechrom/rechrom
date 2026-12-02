@@ -137,12 +137,9 @@ impl DocumentStyleEngine {
             index,
             document.Node(index).Namespace() == DOMNamespace::kHTML,
         );
-        let attribute_state = CascadeAttributeState::new();
+        let attribute_state = AttributeResolutionState::new();
         let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
-        let images = DocumentURLImageResolver {
-            document,
-            originating_index: index,
-        };
+        let images = crate::resolver::element_style_resources::ElementStyleResources::new(document, index);
         let containers =
             crate::production_container_runtime::ProductionContainerRuntime {
                 document,

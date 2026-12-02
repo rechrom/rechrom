@@ -16,56 +16,73 @@ use crate::{
     custom_properties::VariableResolutionError,
     production_css_value::{CSSVariableData, VariableToken},
 };
+use crate::production_attribute_source::PersistentAttributeSource;
 use foundation::{AtomicString, String, StringView};
+use layout_style::style::computed_style::ComputedStyleBuilder;
+use std::cell::Cell;
 use std::rc::Rc;
 
-// cpp: style_cascade.cc:2439-2442. The caller selects the ultimate originating
-// element and its LowercaseIfNecessary policy; no pseudo-element guess is made.
-pub trait AttributeSource {
-    /// A null string means no attribute; an empty string is a present value.
-    fn GetAttribute(&self, local_name: &AtomicString) -> String;
+// cpp: style_cascade.cc:1700-1703. StyleCascade records attr() use on the
+// builder (SetHasAttrFunction); the cascade keeps that bit here until its
+// owner copies it onto the ComputedStyleBuilder.
+pub struct AttributeResolutionState {
+    has_attr: Cell<bool>,
 }
-pub trait AttributeResolutionState {
-    fn SetHasAttrFunction(&self);
-    fn HasAttrFunction(&self) -> bool {
-        false
+impl AttributeResolutionState {
+    pub fn new() -> Self {
+        Self {
+            has_attr: Cell::new(false),
+        }
+    }
+    pub fn SetHasAttrFunction(&self) {
+        self.has_attr.set(true);
+    }
+    pub fn HasAttrFunction(&self) -> bool {
+        self.has_attr.get()
+    }
+    pub fn ApplyState(&self, builder: &mut ComputedStyleBuilder) {
+        if self.has_attr.get() {
+            builder.SetHasAttrFunction();
+        }
     }
 }
-pub trait AttributeVariableResolver {
-    fn CSSArgumentGrammarEnabled(&self) -> bool;
-    fn SetHasAttrFunction(&self);
-    fn GetAttribute(&self, local_name: &AtomicString) -> String;
-    fn HasAttrFunction(&self) -> bool {
-        false
+impl Default for AttributeResolutionState {
+    fn default() -> Self {
+        Self::new()
     }
 }
-pub struct AttributeResolver<'a, S, R> {
-    source: &'a S,
-    state: &'a R,
+// cpp: style_cascade.cc:2392-2519 ResolveAttrInto reads the ultimate
+// originating element (Element::getAttributeNS with a null namespace) and the
+// CSSArgumentGrammar runtime flag; the caller selects that element and its
+// LowercaseIfNecessary policy, no pseudo-element guess is made.
+pub struct AttributeResolver<'a> {
+    source: &'a PersistentAttributeSource<'a>,
+    state: &'a AttributeResolutionState,
     argument_grammar: bool,
 }
-impl<'a, S, R> AttributeResolver<'a, S, R> {
-    pub fn new(source: &'a S, state: &'a R, argument_grammar: bool) -> Self {
+impl<'a> AttributeResolver<'a> {
+    pub fn new(
+        source: &'a PersistentAttributeSource<'a>,
+        state: &'a AttributeResolutionState,
+        argument_grammar: bool,
+    ) -> Self {
         Self {
             source,
             state,
             argument_grammar,
         }
     }
-}
-impl<S: AttributeSource, R: AttributeResolutionState> AttributeVariableResolver
-    for AttributeResolver<'_, S, R>
-{
-    fn CSSArgumentGrammarEnabled(&self) -> bool {
+    pub fn CSSArgumentGrammarEnabled(&self) -> bool {
         self.argument_grammar
     }
-    fn SetHasAttrFunction(&self) {
+    pub fn SetHasAttrFunction(&self) {
         self.state.SetHasAttrFunction();
     }
-    fn GetAttribute(&self, local_name: &AtomicString) -> String {
+    /// A null string means no attribute; an empty string is a present value.
+    pub fn GetAttribute(&self, local_name: &AtomicString) -> String {
         self.source.GetAttribute(local_name)
     }
-    fn HasAttrFunction(&self) -> bool {
+    pub fn HasAttrFunction(&self) -> bool {
         self.state.HasAttrFunction()
     }
 }

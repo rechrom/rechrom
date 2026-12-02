@@ -16,7 +16,8 @@ use crate::{
         production_style_builder::{
             self,
             custom_properties::{
-                AttributeVariableResolver, EnvironmentVariableResolver, SubstitutionContext,
+                AttributeResolutionState, AttributeResolver, CustomProperties,
+                EnvironmentVariableResolver, SubstitutionContext,
             },
         },
     },
@@ -126,19 +127,6 @@ impl EnvironmentVariableResolver for TestEnvironment {
     ) -> Option<Rc<CSSVariableData>> {
         (name == &AtomicString::from_str("fixture-size") && indices.is_empty())
             .then(|| self.0.clone())
-    }
-}
-
-struct TestAttributes;
-impl AttributeVariableResolver for TestAttributes {
-    fn CSSArgumentGrammarEnabled(&self) -> bool {
-        false
-    }
-    fn SetHasAttrFunction(&self) {}
-    fn GetAttribute(&self, local_name: &AtomicString) -> String {
-        (local_name == &AtomicString::from_str("data-size"))
-            .then(|| String::from("43"))
-            .unwrap_or_default()
     }
 }
 
@@ -291,7 +279,17 @@ fn translated_apply_reuses_typed_custom_env_and_attr_owners() {
         production_style_builder::ColorSchemeSettings::default(),
     );
     let environment = TestEnvironment(variable_data("41px"));
-    let attributes = TestAttributes;
+    let owner = html::html_parser::ParseHTML("<!doctype html><div data-size=43></div>");
+    let element = (0..owner.GetDocument().NodeCount())
+        .find(|&node| owner.GetDocument().Node(node).FindAttribute("data-size").is_some())
+        .expect("fixture element");
+    let source = crate::production_attribute_source::PersistentAttributeSource::new(
+        owner.GetDocument(),
+        element,
+        true,
+    );
+    let attribute_state = AttributeResolutionState::new();
+    let attributes = AttributeResolver::new(&source, &attribute_state, false);
     let mut request = inputs(
         media,
         initial,

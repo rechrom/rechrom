@@ -2110,7 +2110,7 @@ impl DocumentStyleEngine {
                         let resolver_environment = CascadeEnvironment::new(environment_variables);
                         let resolver_attribute_source =
                             PersistentAttributeSource::new(document, index, true);
-                        let resolver_attribute_state = CascadeAttributeState::new();
+                        let resolver_attribute_state = AttributeResolutionState::new();
                         let resolver_attributes = AttributeResolver::new(
                             &resolver_attribute_source,
                             &resolver_attribute_state,
@@ -2120,10 +2120,7 @@ impl DocumentStyleEngine {
                             environment: Some(&resolver_environment),
                             attributes: Some(&resolver_attributes),
                         };
-                        let resolver_images = DocumentURLImageResolver {
-                            document,
-                            originating_index: index,
-                        };
+                        let resolver_images = crate::resolver::element_style_resources::ElementStyleResources::new(document, index);
                         let registered_container_properties = self
                             .registered_container_properties
                             .as_deref()
@@ -2613,7 +2610,7 @@ impl DocumentStyleEngine {
                                             CascadeEnvironment::new(environment_variables);
                                         let resolver_attribute_source =
                                             PersistentAttributeSource::new(document, index, true);
-                                        let resolver_attribute_state = CascadeAttributeState::new();
+                                        let resolver_attribute_state = AttributeResolutionState::new();
                                         let resolver_attributes = AttributeResolver::new(
                                             &resolver_attribute_source,
                                             &resolver_attribute_state,
@@ -2623,10 +2620,7 @@ impl DocumentStyleEngine {
                                             environment: Some(&resolver_environment),
                                             attributes: Some(&resolver_attributes),
                                         };
-                                        let resolver_images = DocumentURLImageResolver {
-                                            document,
-                                            originating_index: index,
-                                        };
+                                        let resolver_images = crate::resolver::element_style_resources::ElementStyleResources::new(document, index);
                                         let root_handle = root_style.map(|root| {
                                             Persistent::from_ptr(
                                                 root as *const ComputedStyle as *mut ComputedStyle,

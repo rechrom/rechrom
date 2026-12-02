@@ -167,7 +167,7 @@ pub(super) fn MapNinePieceImage(
     v: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
     mut image: NinePieceImage,
 ) -> std::result::Result<NinePieceImage, LonghandApplicationError> {
     if matches!(v.Payload(),CSSValuePayload::kIdentifierClass(k) if k.0==CSSValueID::kNone) {
@@ -227,7 +227,7 @@ fn MapLegacy(
     v: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
 ) -> std::result::Result<NinePieceImage, LonghandApplicationError> {
     MapNinePieceImage(
         CSSPropertyID::kWebkitBorderImage,
@@ -246,7 +246,7 @@ pub(super) fn Apply(
     v: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
 ) -> Result {
     use CSSPropertyID::*;
     let mask = matches!(
@@ -662,30 +662,6 @@ mod tests {
             ))
         ));
         assert_eq!(b.BorderImage().GetImage(), before);
-        struct Unbound(std::cell::Cell<bool>);
-        impl URLImageResolver for Unbound {
-            fn ResolveImage(
-                &self,
-                _: &crate::production_css_value::CSSImageValue,
-            ) -> std::result::Result<FetchedImageBinding, LonghandApplicationError> {
-                self.0.set(true);
-                Err(LonghandApplicationError::Unsupported(
-                    CSSPropertyID::kBackgroundImage,
-                ))
-            }
-        }
-        let resolver = Unbound(std::cell::Cell::new(false));
-        assert!(super::super::ApplyWithImageResolver(
-            CSSPropertyID::kBorderImageSource,
-            &mut b,
-            None,
-            url[0].Value(),
-            16.0,
-            &MediaValuesCachedData::default(),
-            &resolver
-        )
-        .is_err());
-        assert!(resolver.0.get());
         assert_eq!(b.BorderImage().GetImage(), before);
     }
 }

@@ -39,7 +39,7 @@ pub use cascade_operations::SupportsBaseAppearance;
 use crate::custom_properties::{CustomProperties, SubstitutionContext};
 use crate::layout_theme::SystemColorContext;
 use crate::production_container_runtime::ProductionContainerRuntime;
-use crate::production_style_builder::{ColorSchemeSettings, FontMetricsResolver, URLImageResolver};
+use crate::production_style_builder::{ColorSchemeSettings, ElementStyleResources, FontMetricsResolver};
 use crate::style_cascade::apply::{CascadeFallback, StyleCascadeInputs};
 use foundation::{
     gfx, CSSPropertyID, CSSValueID, EDisplay, EInsideLink, ETextOrientation, Persistent,
@@ -233,7 +233,7 @@ pub struct StyleResolverState<'a> {
     // Kept: platform service injected by the embedding (AGENTS 1.5).
     font_metrics: Option<&'a dyn FontMetricsResolver>,
     // cpp: ElementStyleResources (image and SVG resource loading).
-    image_resolver: Option<&'a dyn URLImageResolver>,
+    image_resolver: Option<&'a ElementStyleResources<'a>>,
     substitution_context: SubstitutionContext<'a>,
     // cpp: ComputedStyleBuilder::variables. Blink stores the element's
     // custom-property data in the builder; the port keeps it beside it.

@@ -55,129 +55,6 @@ impl EnvironmentVariableResolver for CascadeEnvironment<'_> {
     }
 }
 
-pub(super) struct CascadeAttributeState {
-    pub(super) has_attr: Cell<bool>,
-}
-
-pub(super) struct DocumentURLImageResolver<'a> {
-    pub(super) document: &'a Document,
-    pub(super) originating_index: usize,
-}
-
-impl production_style_builder::URLImageResolver for DocumentURLImageResolver<'_> {
-    fn SVGResourceScope(
-        &self,
-    ) -> Option<layout_style::style::reference_clip_path_operation::SvgClipResourceScope> {
-        Some(self.document.SVGResourceScope(self.originating_index))
-    }
-
-    fn ResolveMaskSource(
-        &self,
-        value: &crate::production_css_value::CSSImageValue,
-    ) -> Result<std::ptr::NonNull<StyleImage>, LonghandApplicationError> {
-        use layout_style::style::style_mask_source_image::StyleMaskSourceImage;
-        let local = value.url_data.unresolved_url.starts_with('#') || {
-            let parsed = url::Url::parse(value.url_data.resolved_url.as_ref()).ok();
-            let document = url::Url::parse(self.document.DocumentURL()).ok();
-            match (parsed, document) {
-                (Some(mut a), Some(mut b)) => {
-                    a.set_fragment(None);
-                    b.set_fragment(None);
-                    a == b
-                }
-                _ => false,
-            }
-        };
-        crate::resolver::element_style_resources::LoadMaskSourceBranch(
-            local,
-            || {
-                let image = foundation::MakeGarbageCollected(StyleMaskSourceImage::Local(
-                    value.url_data.clone(),
-                    self.document.SVGResourceScope(self.originating_index),
-                ));
-                Ok(std::ptr::NonNull::new(image.cast()).unwrap())
-            },
-            || {
-                let fetched = self.ResolveImage(value)?;
-                let image = foundation::MakeGarbageCollected(StyleMaskSourceImage::Fetched(
-                    value.url_data.clone(),
-                    fetched.Image().as_ptr(),
-                ));
-                Ok(std::ptr::NonNull::new(image.cast()).unwrap())
-            },
-        )
-    }
-
-    fn ResolveImage(
-        &self,
-        value: &crate::production_css_value::CSSImageValue,
-    ) -> Result<production_style_builder::FetchedImageBinding, LonghandApplicationError> {
-        self.ResolveImageWithResolution(value, 0.0)
-    }
-
-    fn ResolveImageWithResolution(
-        &self,
-        value: &crate::production_css_value::CSSImageValue,
-        override_resolution: f32,
-    ) -> Result<production_style_builder::FetchedImageBinding, LonghandApplicationError> {
-        let source = value.url_data.resolved_url.Utf8();
-        let resource = self.document.ImageResourceFor(&source);
-        let id = resource.map_or(0, |resource| resource.id);
-        let natural_size = resource.map(|resource| {
-            foundation::gfx::SizeF::new(
-                (resource.natural_width * resource.resolution_scale) as f32,
-                (resource.natural_height * resource.resolution_scale) as f32,
-            )
-        });
-        let resource_resolution = resource.map_or(1.0, |resource| resource.resolution_scale as f32);
-        let is_document_image =
-            resource.is_some_and(|resource| self.document.ImageResourceIsDocument(resource.id));
-        let fetched = foundation::MakeGarbageCollected(StyleFetchedImage::new(
-            value.url_data.clone(),
-            id,
-            natural_size,
-            resource_resolution,
-            override_resolution,
-            is_document_image,
-            resource.map_or_else(Default::default, |resource| resource.orientation),
-            resource.is_some_and(|resource| resource.is_cors_same_origin),
-            self.document.ImageResourceFailedFor(&source),
-            resource.is_some_and(|resource| resource.known_to_be_opaque),
-        ));
-        if let Some(content) = self.document.ImageResourceContentFor(&source) {
-            unsafe { &mut *fetched }.SetResourceContent(content);
-        }
-        let image = std::ptr::NonNull::new(fetched.cast::<StyleImage>()).unwrap();
-        if let Some(id) = std::num::NonZeroU64::new(id) {
-            unsafe { production_style_builder::FetchedImageBinding::FromResource(id, image) }
-        } else {
-            unsafe { production_style_builder::FetchedImageBinding::FromUnpublished(image) }
-        }
-    }
-}
-
-impl CascadeAttributeState {
-    pub(super) fn new() -> Self {
-        Self {
-            has_attr: Cell::new(false),
-        }
-    }
-    pub(super) fn ApplyState(&self, builder: &mut ComputedStyleBuilder) {
-        if self.has_attr.get() {
-            builder.SetHasAttrFunction();
-        }
-    }
-}
-
-impl AttributeResolutionState for CascadeAttributeState {
-    fn SetHasAttrFunction(&self) {
-        self.has_attr.set(true);
-    }
-    fn HasAttrFunction(&self) -> bool {
-        self.has_attr.get()
-    }
-}
-
 pub(super) struct MatchedRule {
     /// DefaultPseudoElementStyle is admitted only for an actual pseudo style
     /// request; its defaults do not advertise author pseudos on the origin.
@@ -454,7 +331,7 @@ pub(super) fn ResolveSVGMarkerLengthValues(
         node,
         document.Node(node).Namespace() == DOMNamespace::kHTML,
     );
-    let attribute_state = CascadeAttributeState::new();
+    let attribute_state = AttributeResolutionState::new();
     // Fixed revision's ordinary branch: CSSArgumentGrammar is a test-only
     // feature. The shared resolver supports raw-string/default, dimension-unit
     // and number, including fallback/attr taint/cycles. Its unported type()
@@ -1243,7 +1120,7 @@ impl DocumentStyleEngine {
             area,
             document.Node(area).Namespace() == DOMNamespace::kHTML,
         );
-        let attribute_state = CascadeAttributeState::new();
+        let attribute_state = AttributeResolutionState::new();
         let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
         let environment_state = CascadeEnvironment::new(environment);
         let mut collaborators =
@@ -1384,17 +1261,14 @@ impl DocumentStyleEngine {
             .translated_style_cascade_pseudo_attempts += 1;
         let resolver_environment = CascadeEnvironment::new(environment_variables);
         let resolver_attribute_source = PersistentAttributeSource::new(document, index, true);
-        let resolver_attribute_state = CascadeAttributeState::new();
+        let resolver_attribute_state = AttributeResolutionState::new();
         let resolver_attributes =
             AttributeResolver::new(&resolver_attribute_source, &resolver_attribute_state, false);
         let resolver_substitution = SubstitutionContext {
             environment: Some(&resolver_environment),
             attributes: Some(&resolver_attributes),
         };
-        let resolver_images = DocumentURLImageResolver {
-            document,
-            originating_index: index,
-        };
+        let resolver_images = crate::resolver::element_style_resources::ElementStyleResources::new(document, index);
         let parent_handle = originating.computed_style_owner.clone();
         let root_handle = root_style
             .map(|style| Persistent::from_ptr(style as *const ComputedStyle as *mut ComputedStyle));

@@ -67,7 +67,7 @@ use crate::{
             OwnedKey as MatchedPropertiesCacheKey,
         },
         production_style_builder::custom_properties::{CustomProperties, SubstitutionContext},
-        production_style_builder::{self, ColorSchemeSettings, URLImageResolver},
+        production_style_builder::{self, ColorSchemeSettings, ElementStyleResources},
         production_style_cascade::{
             ApplyMatchResultWithFilter, ActiveInterpolationsMap,
             CascadeFallback, StyleCascadeInputs, SupportsBaseAppearance,
@@ -1186,7 +1186,7 @@ pub(crate) struct ProductionBaseStyleCollaborators<'a> {
     pub custom_properties: Option<&'a CustomProperties>,
     pub parent_custom_properties: Option<&'a CustomProperties>,
     pub substitution_context: SubstitutionContext<'a>,
-    pub image_resolver: Option<&'a dyn URLImageResolver>,
+    pub image_resolver: Option<&'a ElementStyleResources<'a>>,
     pub property_registry: Option<&'a PropertyRegistry>,
     pub function_registry: Option<&'a crate::production_style_sheet::ProductionFunctionRegistry>,
     /// Document font service used by CSSLengthResolver for ch/ex/cap/ic and
@@ -5934,7 +5934,8 @@ mod tests {
         production_style_sheet::{ParseStyleSheet, ProductionMediaQueryEvaluator},
         resolver::{
             production_style_builder::custom_properties::{
-                AttributeVariableResolver, EnvironmentVariableResolver, SubstitutionContext,
+                AttributeResolutionState, AttributeResolver, EnvironmentVariableResolver,
+                SubstitutionContext,
             },
             production_style_cascade::{
                 ApplyMatchResult, ParseAnimationInterpolations, StyleCascadeInputs,
@@ -6679,18 +6680,6 @@ mod tests {
         }
     }
 
-    struct TestAttributes;
-    impl AttributeVariableResolver for TestAttributes {
-        fn CSSArgumentGrammarEnabled(&self) -> bool {
-            false
-        }
-        fn SetHasAttrFunction(&self) {}
-        fn GetAttribute(&self, local_name: &AtomicString) -> foundation::String {
-            (local_name == &AtomicString::from_str("data-size"))
-                .then(|| foundation::String::from("43"))
-                .unwrap_or_default()
-        }
-    }
 
     #[test]
     fn translated_initial_style_keeps_device_scale_out_of_layout_zoom() {
@@ -7465,7 +7454,14 @@ mod tests {
             html::html_parser::ParseHTML("<!doctype html><div id=target data-size=43></div>");
         let target = element_with_id(owner.GetDocument(), "target");
         let environment = TestEnvironment(variable_data("41px"));
-        let attributes = TestAttributes;
+        let attribute_source =
+            crate::production_attribute_source::PersistentAttributeSource::new(
+                owner.GetDocument(),
+                target,
+                true,
+            );
+        let attribute_state = AttributeResolutionState::new();
+        let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
         let parent = InitialStyleForDocument(&media, ColorSchemeSettings::default());
         let mut collaborators = ProductionBaseStyleCollaborators::ordinary(media.em_size);
         collaborators.root_style = Some(parent.clone());

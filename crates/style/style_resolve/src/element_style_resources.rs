@@ -1,12 +1,17 @@
 //! Source: /Users/zhenghuaiyu/chromium/src/third_party/blink/renderer/core/css/resolver/
 //! Chromium commit: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-//! The generic ElementStyleResources<B: ElementStyleResourcesBackend> had no
-//! implementation and was removed; only the mask-source branch shared with the
-//! production resolver (document_style_engine::resolve) remains.
+//! The element's image and SVG resource loading, read by StyleBuilder while
+//! it applies image-valued longhands.
 #![allow(non_snake_case)]
 
-// cpp: element_style_resources.cc:374-390. One local/fetched mask decision
-// shared by the translated resource owner and the production typed bridge.
+use crate::longhand_dispatch::LonghandApplicationError;
+use crate::production_style_builder::FetchedImageBinding;
+use dom::Document;
+use layout_style::style::style_fetched_image::StyleFetchedImage;
+use layout_style::style::style_image::StyleImage;
+
+
+// cpp: element_style_resources.cc:374-390. The local/fetched mask decision.
 pub fn LoadMaskSourceBranch<T>(
     is_local: bool,
     local: impl FnOnce() -> T,
@@ -18,3 +23,113 @@ pub fn LoadMaskSourceBranch<T>(
         external()
     }
 }
+
+/// cpp: element_style_resources.h ElementStyleResources: loads the images
+/// and SVG resources a style references, for the element whose style is
+/// being resolved (the originating element of a pseudo-element).
+pub struct ElementStyleResources<'a> {
+    document: &'a Document,
+    originating_index: usize,
+}
+
+impl<'a> ElementStyleResources<'a> {
+    pub fn new(document: &'a Document, originating_index: usize) -> Self {
+        Self {
+            document,
+            originating_index,
+        }
+    }
+}
+
+impl ElementStyleResources<'_> {
+    pub fn SVGResourceScope(
+        &self,
+    ) -> Option<layout_style::style::reference_clip_path_operation::SvgClipResourceScope> {
+        Some(self.document.SVGResourceScope(self.originating_index))
+    }
+
+    pub fn ResolveMaskSource(
+        &self,
+        value: &crate::production_css_value::CSSImageValue,
+    ) -> Result<std::ptr::NonNull<StyleImage>, LonghandApplicationError> {
+        use layout_style::style::style_mask_source_image::StyleMaskSourceImage;
+        let local = value.url_data.unresolved_url.starts_with('#') || {
+            let parsed = url::Url::parse(value.url_data.resolved_url.as_ref()).ok();
+            let document = url::Url::parse(self.document.DocumentURL()).ok();
+            match (parsed, document) {
+                (Some(mut a), Some(mut b)) => {
+                    a.set_fragment(None);
+                    b.set_fragment(None);
+                    a == b
+                }
+                _ => false,
+            }
+        };
+        LoadMaskSourceBranch(
+            local,
+            || {
+                let image = foundation::MakeGarbageCollected(StyleMaskSourceImage::Local(
+                    value.url_data.clone(),
+                    self.document.SVGResourceScope(self.originating_index),
+                ));
+                Ok(std::ptr::NonNull::new(image.cast()).unwrap())
+            },
+            || {
+                let fetched = self.ResolveImage(value)?;
+                let image = foundation::MakeGarbageCollected(StyleMaskSourceImage::Fetched(
+                    value.url_data.clone(),
+                    fetched.Image().as_ptr(),
+                ));
+                Ok(std::ptr::NonNull::new(image.cast()).unwrap())
+            },
+        )
+    }
+
+    pub fn ResolveImage(
+        &self,
+        value: &crate::production_css_value::CSSImageValue,
+    ) -> Result<FetchedImageBinding, LonghandApplicationError> {
+        self.ResolveImageWithResolution(value, 0.0)
+    }
+
+    pub fn ResolveImageWithResolution(
+        &self,
+        value: &crate::production_css_value::CSSImageValue,
+        override_resolution: f32,
+    ) -> Result<FetchedImageBinding, LonghandApplicationError> {
+        let source = value.url_data.resolved_url.Utf8();
+        let resource = self.document.ImageResourceFor(&source);
+        let id = resource.map_or(0, |resource| resource.id);
+        let natural_size = resource.map(|resource| {
+            foundation::gfx::SizeF::new(
+                (resource.natural_width * resource.resolution_scale) as f32,
+                (resource.natural_height * resource.resolution_scale) as f32,
+            )
+        });
+        let resource_resolution = resource.map_or(1.0, |resource| resource.resolution_scale as f32);
+        let is_document_image =
+            resource.is_some_and(|resource| self.document.ImageResourceIsDocument(resource.id));
+        let fetched = foundation::MakeGarbageCollected(StyleFetchedImage::new(
+            value.url_data.clone(),
+            id,
+            natural_size,
+            resource_resolution,
+            override_resolution,
+            is_document_image,
+            resource.map_or_else(Default::default, |resource| resource.orientation),
+            resource.is_some_and(|resource| resource.is_cors_same_origin),
+            self.document.ImageResourceFailedFor(&source),
+            resource.is_some_and(|resource| resource.known_to_be_opaque),
+        ));
+        if let Some(content) = self.document.ImageResourceContentFor(&source) {
+            unsafe { &mut *fetched }.SetResourceContent(content);
+        }
+        let image = std::ptr::NonNull::new(fetched.cast::<StyleImage>()).unwrap();
+        if let Some(id) = std::num::NonZeroU64::new(id) {
+            unsafe { FetchedImageBinding::FromResource(id, image) }
+        } else {
+            unsafe { FetchedImageBinding::FromUnpublished(image) }
+        }
+    }
+}
+

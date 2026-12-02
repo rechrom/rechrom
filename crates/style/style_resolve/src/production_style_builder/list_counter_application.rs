@@ -228,7 +228,7 @@ pub(super) fn Apply(
     value: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
 ) -> Result {
     let inherit =
         value.IsInheritedValue() || value.IsUnsetValue() && CSSProperty::Get(id).IsInherited();

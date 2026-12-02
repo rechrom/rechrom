@@ -75,6 +75,7 @@ pub use color_ui_application::ColorSchemeSettings;
 /// Style's font-relative length input. The browser supplies the same resolved
 /// font catalog that Layout will use; Style keeps ownership of CSS unit
 /// conversion and never reaches into Layout's objects.
+// Kept: platform service injected by the embedding (AGENTS 1.5).
 pub trait FontMetricsResolver {
     /// Mirrors CSSFontSelector::WillUseFontData at Style's package boundary.
     /// Implementations may record a pure cache miss, but must not perform
@@ -208,38 +209,8 @@ impl FetchedImageBinding {
         self.image
     }
 }
-pub trait URLImageResolver {
-    /// ElementStyleResources binds local SVG references to the originating
-    /// element's TreeScope, independent of the declaration's stylesheet.
-    fn SVGResourceScope(
-        &self,
-    ) -> Option<layout_style::style::reference_clip_path_operation::SvgClipResourceScope> {
-        None
-    }
-
-    fn ResolveMaskSource(
-        &self,
-        value: &crate::production_css_value::CSSImageValue,
-    ) -> std::result::Result<
-        std::ptr::NonNull<layout_style::style::style_image::StyleImage>,
-        LonghandApplicationError,
-    > {
-        self.ResolveImage(value).map(|binding| binding.Image())
-    }
-
-    fn ResolveImage(
-        &self,
-        value: &crate::production_css_value::CSSImageValue,
-    ) -> std::result::Result<FetchedImageBinding, LonghandApplicationError>;
-
-    fn ResolveImageWithResolution(
-        &self,
-        value: &crate::production_css_value::CSSImageValue,
-        _resolution: f32,
-    ) -> std::result::Result<FetchedImageBinding, LonghandApplicationError> {
-        self.ResolveImage(value)
-    }
-}
+// cpp: element_style_resources.h. The element's image resources.
+pub use crate::element_style_resources::ElementStyleResources;
 // css_to_style_map.cc:119-131, StyleResolverState::GetStyleImage. The calling
 // document/resource service installs genuine fetched objects through this
 // interface; absent bindings remain typed Unsupported, never a null URL image.
@@ -250,7 +221,7 @@ pub fn ApplyWithImageResolver(
     v: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: &dyn URLImageResolver,
+    images: &ElementStyleResources<'_>,
 ) -> Result {
     if id == CSSPropertyID::kWebkitBoxReflect {
         return reflection_application::Apply(b, parent, v, root, media, Some(images));
@@ -283,7 +254,7 @@ pub fn ApplyWithImageResolverAndColorSchemeSettings(
     v: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: &dyn URLImageResolver,
+    images: &ElementStyleResources<'_>,
     settings: ColorSchemeSettings,
     font_metrics: Option<&dyn FontMetricsResolver>,
 ) -> Result {
@@ -324,7 +295,7 @@ pub fn ApplyWithImageResolverColorSchemeAndRootStyle(
     v: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: &dyn URLImageResolver,
+    images: &ElementStyleResources<'_>,
     settings: ColorSchemeSettings,
     root_style: Option<&ComputedStyle>,
     document_text_color: Option<Color>,
@@ -751,7 +722,7 @@ fn ResolveStyleImage(
     value: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
 ) -> std::result::Result<
     *mut layout_style::style::style_image::StyleImage,
     LonghandApplicationError,
@@ -854,7 +825,7 @@ fn ResolveStyleImage(
 
 fn ResolveFetchedImage(
     id: CSSPropertyID,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
     url: &crate::production_css_value::CSSImageValue,
     resolution: Option<f32>,
 ) -> std::result::Result<
@@ -882,7 +853,7 @@ fn ApplyLayerImages(
     v: &Value,
     root: f32,
     media: &MediaValuesCachedData,
-    images: Option<&dyn URLImageResolver>,
+    images: Option<&ElementStyleResources<'_>>,
 ) -> Result {
     use layout_style::style::fill_layer::FillLayer;
     let mask = id == CSSPropertyID::kMaskImage;

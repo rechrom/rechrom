@@ -666,7 +666,7 @@ pub(super) fn ContainerConditionsMatch(
                     index,
                     node.Namespace() == DOMNamespace::kHTML,
                 );
-                let attribute_state = CascadeAttributeState::new();
+                let attribute_state = AttributeResolutionState::new();
                 let attributes = AttributeResolver::new(&attribute_source, &attribute_state, false);
                 let unsupported = Cell::new(None);
                 let parent_custom = node

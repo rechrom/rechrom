@@ -3,10 +3,9 @@
 //! cpp: property_registry.h:16-114/.cc:9-140; property_registration.cc:31-77,165-285;
 //! style_engine.cc:3391-3399,3499-3511,3621-3643.
 #![allow(non_snake_case)]
-// The registry's resolver-side views live with their owners: the
-// CustomPropertyRegistry view in style_resolve::custom_properties and the
-// container-query RegisteredContainerPropertyResolver in the facade's
-// media_queries::production_container_query.
+// Custom-property resolution and container style() queries read this
+// registry directly (style_resolve::custom_properties,
+// style_resolve::production_container_query).
 use crate::{
     css_syntax_component::{CSSSyntaxComponent, CSSSyntaxRepeat as R, CSSSyntaxType as T},
     css_syntax_definition::{CSSSyntaxDefinition, SyntaxValueError},

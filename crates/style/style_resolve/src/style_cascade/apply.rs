@@ -17,7 +17,7 @@ use crate::layout_theme::SystemColorContext;
 use crate::match_result::{MatchResult, MatchedPropertiesData, MatchedPropertySet, TreeScope};
 use crate::production_container_runtime::ProductionContainerRuntime;
 use crate::production_css_value;
-use crate::production_style_builder::{ColorSchemeSettings, FontMetricsResolver, URLImageResolver};
+use crate::production_style_builder::{ColorSchemeSettings, ElementStyleResources, FontMetricsResolver};
 use crate::properties::css_property::CSSProperty;
 use crate::style_resolver_state::{
     ComputedStyleHandle, ElementResolveContext, StyleRequest, StyleResolverState,
@@ -77,7 +77,7 @@ pub struct StyleCascadeInputs<'a> {
     pub custom_properties: Option<&'a CustomProperties>,
     pub parent_custom_properties: Option<&'a CustomProperties>,
     pub substitution_context: SubstitutionContext<'a>,
-    pub image_resolver: Option<&'a dyn URLImageResolver>,
+    pub image_resolver: Option<&'a ElementStyleResources<'a>>,
     pub property_registry: Option<&'a PropertyRegistry>,
     pub function_registry: Option<&'a ProductionFunctionRegistry>,
     pub animations: Option<&'a ActiveInterpolationsMap>,

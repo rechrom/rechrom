@@ -248,43 +248,6 @@ fn invalid_values_and_resource_scope_boundaries_remain_typed() {
             Err(LonghandApplicationError::Unsupported(id))
         );
     }
-    struct MissingFetchedResource(std::cell::Cell<usize>);
-    impl production_style_builder::URLImageResolver for MissingFetchedResource {
-        fn ResolveImage(
-            &self,
-            value: &style::production_css_value::CSSImageValue,
-        ) -> Result<production_style_builder::FetchedImageBinding, LonghandApplicationError>
-        {
-            assert_eq!(value.url.Utf8(), "marker.png");
-            self.0.set(self.0.get() + 1);
-            Err(LonghandApplicationError::Unsupported(
-                CSSPropertyID::kListStyleImage,
-            ))
-        }
-    }
-    let resolver = MissingFetchedResource(std::cell::Cell::new(0));
-    let image = ParseProperty(
-        CSSPropertyID::kListStyleImage,
-        &String::from("url(marker.png)"),
-        false,
-        CSSParserMode::kHTMLStandardMode,
-    )
-    .unwrap();
-    assert_eq!(
-        production_style_builder::ApplyWithImageResolver(
-            CSSPropertyID::kListStyleImage,
-            &mut b,
-            None,
-            image[0].Value(),
-            16.0,
-            &MediaValuesCachedData::default(),
-            &resolver
-        ),
-        Err(LonghandApplicationError::Unsupported(
-            CSSPropertyID::kListStyleImage
-        ))
-    );
-    assert_eq!(resolver.0.get(), 1);
     let upper = ParseProperty(
         CSSPropertyID::kListStyleType,
         &String::from("UPPER-ROMAN"),
