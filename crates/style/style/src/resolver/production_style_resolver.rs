@@ -42,7 +42,7 @@ use crate::{
     cascade_layer_map::CascadeLayerMap,
     css_primitive_value::UnitType,
     css_property_value_set::{
-        CSSPropertyValueSetRuleAdapter, CSSPropertyValueSetRuleHandle, MutableCSSPropertyValueSet,
+        CSSPropertyValueSetRuleHandle, MutableCSSPropertyValueSet,
     },
     css_value::CSSValuePayload,
     element_rule_collector::{ElementRuleCollector, MatchRequest, RuleSetGroup, SearchTextRequest},

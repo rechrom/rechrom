@@ -34,20 +34,11 @@ use crate::css_at_rule_id::CSSAtRuleID;
 use crate::css_markup::SerializeIdentifierTo;
 use crate::css_nesting_type::CSSNestingType;
 use crate::css_property_names::CSSPropertyID;
-use crate::css_selector_list::StyleRuleSelectorList;
+use crate::css_selector::CSSSelector;
+use crate::css_selector_list::CSSSelectorList;
 use foundation::{AtomicString, String};
 use std::cell::{Ref, RefCell, RefMut};
-use std::collections::HashMap;
 use std::rc::Rc;
-
-// The parser reads only these four classification queries when advancing
-// the allowed-rule phase. The rule model owns the classification contract.
-pub trait CSSRuleOrdering {
-    fn IsCharsetRule(&self) -> bool;
-    fn IsLayerStatementRule(&self) -> bool;
-    fn IsImportRule(&self) -> bool;
-    fn IsNamespaceRule(&self) -> bool;
-}
 
 // cpp: style_rule.h:58-92
 #[repr(u8)]
@@ -105,7 +96,6 @@ pub trait StyleRulePropertySet: Sized {
 // Import/namespace/keyframe classes have their own mapped source files; their
 // handles are mandatory actual bodies, not empty stand-in rule implementations.
 pub trait StyleRuleDependencies: Sized {
-    type SelectorList: StyleRuleSelectorList;
     type CSSPropertyValueSet: StyleRulePropertySet;
     type CSSLazyParsingState;
     type MixinParameterBindings;
@@ -161,244 +151,24 @@ pub trait StyleRuleDependencies: Sized {
     fn CopyPrivateVariable(variable: &Self::CSSPrivateVariable) -> Rc<Self::CSSPrivateVariable>;
 }
 
-// Copy/size operations are separate so users of the mutation-only rule API do
-// not need to implement dependencies that they never invoke.
-pub trait StyleRulePropertySetClone: StyleRulePropertySet {
-    fn ImmutableCopyIfNeeded(this: &Rc<Self>) -> Rc<Self>;
-    fn AverageSizeInBytes() -> usize;
-}
-
-// Required external constructors/accessors, each matching a call in Clone.
-// CopyFoo invokes that class's actual copy constructor; in particular it must
-// allocate a fresh rule, not return the supplied Rc. Selector operations must
-// preserve Renest's identity comparisons and nested selector-list recursion.
-pub trait StyleRuleCloneDependencies:
-    StyleRuleDependencies<StyleRuleFontFeatureValues: Clone, StyleRuleFontFeature: Clone>
-{
-    type KeyframeOffset: Clone;
-    fn RenestStyleSelectors(
-        list: &Self::SelectorList,
-        parent: Option<Rc<StyleRule<Self>>>,
-    ) -> Self::SelectorList;
-    fn RenestPageSelectors(
-        list: &Rc<Self::SelectorList>,
-        parent: Option<Rc<StyleRule<Self>>>,
-    ) -> Rc<Self::SelectorList>;
-    fn CopySelectors(list: &Self::SelectorList) -> Self::SelectorList;
-    // One implicit parent selector, null parent, with both list-end bits set.
-    fn DummyNestingSelectors() -> Self::SelectorList;
-    fn CloneStyleScope(
-        scope: &Self::StyleScope,
-        parent: Option<Rc<StyleRule<Self>>>,
-    ) -> Rc<Self::StyleScope>;
-    fn ScopeRuleForNesting(scope: &Self::StyleScope) -> Option<Rc<StyleRule<Self>>>;
-    fn CopyContainerQuerySet(set: &Self::ContainerQuerySet) -> Rc<Self::ContainerQuerySet>;
-    fn NestedDeclarationsNestingType(rule: &Self::StyleRuleNestedDeclarations) -> CSSNestingType;
-    fn NestedDeclarationsInnerRule(rule: &Self::StyleRuleNestedDeclarations) -> &StyleRule<Self>;
-    fn NewNestedDeclarations(
-        nesting: CSSNestingType,
-        inner: Rc<StyleRule<Self>>,
-    ) -> Rc<Self::StyleRuleNestedDeclarations>;
-    fn Keyframes(rule: &Self::StyleRuleKeyframes) -> &[Rc<Self::StyleRuleKeyframe>];
-    fn KeyframesName(rule: &Self::StyleRuleKeyframes) -> AtomicString;
-    fn KeyframesVersion(rule: &Self::StyleRuleKeyframes) -> u32;
-    fn KeyframesIsVendorPrefixed(rule: &Self::StyleRuleKeyframes) -> bool;
-    fn NewKeyframes(
-        keys: Vec<Rc<Self::StyleRuleKeyframe>>,
-        name: AtomicString,
-        version: u32,
-        prefixed: bool,
-    ) -> Rc<Self::StyleRuleKeyframes>;
-    fn KeyframeKeys(rule: &Self::StyleRuleKeyframe) -> &[Self::KeyframeOffset];
-    fn KeyframeProperties(rule: &Self::StyleRuleKeyframe) -> Rc<Self::CSSPropertyValueSet>;
-    fn NewKeyframe(
-        keys: Vec<Self::KeyframeOffset>,
-        properties: Rc<Self::CSSPropertyValueSet>,
-    ) -> Rc<Self::StyleRuleKeyframe>;
-    fn CounterStyleName(rule: &Self::StyleRuleCounterStyle) -> AtomicString;
-    fn CounterStyleProperties(rule: &Self::StyleRuleCounterStyle) -> Rc<Self::CSSPropertyValueSet>;
-    fn NewCounterStyle(
-        name: AtomicString,
-        properties: Rc<Self::CSSPropertyValueSet>,
-    ) -> Rc<Self::StyleRuleCounterStyle>;
-    fn PositionTryName(rule: &Self::StyleRulePositionTry) -> AtomicString;
-    fn PositionTryProperties(rule: &Self::StyleRulePositionTry) -> Rc<Self::CSSPropertyValueSet>;
-    fn NewPositionTry(
-        name: AtomicString,
-        properties: Rc<Self::CSSPropertyValueSet>,
-    ) -> Rc<Self::StyleRulePositionTry>;
-    fn CopyImport(rule: &Self::StyleRuleImport) -> Rc<Self::StyleRuleImport>;
-    fn CopyFontPaletteValues(
-        rule: &Self::StyleRuleFontPaletteValues,
-    ) -> Rc<Self::StyleRuleFontPaletteValues>;
-    fn CopyFunctionDeclarations(
-        rule: &Self::StyleRuleFunctionDeclarations,
-    ) -> Rc<Self::StyleRuleFunctionDeclarations>;
-    fn CopyNamespace(rule: &Self::StyleRuleNamespace) -> Rc<Self::StyleRuleNamespace>;
-    fn CopyViewTransition(
-        rule: &Self::StyleRuleViewTransition,
-    ) -> Rc<Self::StyleRuleViewTransition>;
-    fn CopyLocation(rule: &Self::StyleRuleLocation) -> Rc<Self::StyleRuleLocation>;
-}
-
 impl<B: crate::css_property_value_set::CSSPropertyValueSetBackend> StyleRulePropertySet
     for crate::css_property_value_set::CSSPropertyValueSetRuleHandle<B>
 {
     type CSSValue = crate::css_value::CSSValue<B>;
+    // Inherent CSSPropertyValueSetRuleHandle methods (resolved before traits).
     fn IsMutable(&self) -> bool {
-        crate::css_property_value_set::CSSPropertyValueSetRuleAdapter::IsMutable(self)
+        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::<B>::IsMutable(self)
     }
     fn MutableCopy(&self) -> Rc<Self> {
-        use crate::css_property_value_set::CSSPropertyValueSetRuleAdapter;
-        Self::FromMutable(CSSPropertyValueSetRuleAdapter::MutableCopy(self))
+        use crate::css_property_value_set::CSSPropertyValueSetRuleHandle as Handle;
+        Handle::<B>::FromMutable(Handle::<B>::MutableCopy(self))
     }
     fn HasFailedOrCanceledSubresources(&self) -> bool {
-        crate::css_property_value_set::CSSPropertyValueSetRuleAdapter::HasFailedOrCanceledSubresources(self)
+        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::<B>::HasFailedOrCanceledSubresources(self)
     }
     fn GetPropertyCSSValue(&self, id: CSSPropertyID) -> Option<Rc<Self::CSSValue>> {
-        crate::css_property_value_set::CSSPropertyValueSetRuleAdapter::GetPropertyCSSValue(self, id)
+        crate::css_property_value_set::CSSPropertyValueSetRuleHandle::<B>::GetPropertyCSSValue(self, id)
     }
-}
-impl<B: crate::css_property_value_set::CSSPropertyValueSetBackend> StyleRulePropertySetClone
-    for crate::css_property_value_set::CSSPropertyValueSetRuleHandle<B>
-{
-    fn ImmutableCopyIfNeeded(this: &Rc<Self>) -> Rc<Self> {
-        use crate::css_property_value_set::ImmutableCSSPropertyValueSet;
-        match this.as_ref() {
-            Self::Immutable(_) => Rc::clone(this),
-            Self::Mutable(set) => {
-                let set = set.borrow();
-                Self::FromImmutable(ImmutableCSSPropertyValueSet::Create(
-                    set.Properties(),
-                    set.CssParserMode(),
-                    false,
-                ))
-            }
-        }
-    }
-    fn AverageSizeInBytes() -> usize {
-        crate::css_property_value_set::CSSPropertyValueSet::<B>::AverageSizeInBytes()
-    }
-}
-
-// cpp: mixin_parameter_bindings.h:29-46,58-132
-// Variable equality/hash and syntax are the real CSSVariableData and
-// CSSSyntaxDefinition operations; StringHash is StringImpl::GetHash.
-pub trait MixinParameterBindingsDependencies {
-    type CSSVariableData: PartialEq;
-    type CSSSyntaxDefinition: PartialEq;
-    type ContainerQuerySet;
-    fn VariableHash(value: &Self::CSSVariableData) -> u32;
-    fn StringHash(key: &String) -> u32;
-}
-pub struct MixinBinding<D: MixinParameterBindingsDependencies> {
-    pub value: Option<Rc<D::CSSVariableData>>,
-    pub default_value: Option<Rc<D::CSSVariableData>>,
-    pub syntax: D::CSSSyntaxDefinition,
-}
-impl<D: MixinParameterBindingsDependencies> PartialEq for MixinBinding<D> {
-    fn eq(&self, other: &Self) -> bool {
-        self.value == other.value
-            && self.default_value == other.default_value
-            && self.syntax == other.syntax
-    }
-}
-pub struct MixinCQDependentValue<D: MixinParameterBindingsDependencies> {
-    pub data: Rc<D::CSSVariableData>,
-    pub container_queries: Rc<D::ContainerQuerySet>,
-}
-pub struct MixinParameterBindings<D: MixinParameterBindingsDependencies> {
-    bindings_: HashMap<String, MixinBinding<D>>,
-    base_locals_: HashMap<String, Rc<D::CSSVariableData>>,
-    conditional_override_locals_: HashMap<String, Vec<MixinCQDependentValue<D>>>,
-    parent_mixin_: Option<Rc<Self>>,
-    hash_: u32,
-}
-impl<D: MixinParameterBindingsDependencies> MixinParameterBindings<D> {
-    pub fn new(
-        bindings: HashMap<String, MixinBinding<D>>,
-        base_locals: HashMap<String, Rc<D::CSSVariableData>>,
-        conditional_override_locals: HashMap<String, Vec<MixinCQDependentValue<D>>>,
-        parent_mixin: Option<Rc<Self>>,
-    ) -> Self {
-        let mut result = Self {
-            bindings_: bindings,
-            base_locals_: base_locals,
-            conditional_override_locals_: conditional_override_locals,
-            parent_mixin_: parent_mixin,
-            hash_: 0,
-        };
-        result.hash_ = result.ComputeHash();
-        result
-    }
-    // cpp: style_rule.cc:1276-1288
-    pub fn ComputeHash(&self) -> u32 {
-        let mut hash = self
-            .parent_mixin_
-            .as_ref()
-            .map_or(1234, |parent| parent.GetHash());
-        for (key, value) in &self.bindings_ {
-            hash = foundation::HashInts(
-                hash,
-                foundation::HashInts(
-                    D::StringHash(key),
-                    value
-                        .value
-                        .as_ref()
-                        .map_or(5678, |value| D::VariableHash(value)),
-                ),
-            );
-        }
-        for (key, value) in &self.base_locals_ {
-            hash = foundation::HashInts(
-                hash,
-                foundation::HashInts(D::StringHash(key) ^ 4321, D::VariableHash(value)),
-            );
-        }
-        hash
-    }
-    pub fn GetHash(&self) -> u32 {
-        self.hash_
-    }
-    pub fn GetBindings(&self) -> &HashMap<String, MixinBinding<D>> {
-        &self.bindings_
-    }
-    pub fn GetBaseLocals(&self) -> &HashMap<String, Rc<D::CSSVariableData>> {
-        &self.base_locals_
-    }
-    pub fn GetConditionalOverrideLocals(&self) -> &HashMap<String, Vec<MixinCQDependentValue<D>>> {
-        &self.conditional_override_locals_
-    }
-    pub fn GetParentMixin(&self) -> Option<&Rc<Self>> {
-        self.parent_mixin_.as_ref()
-    }
-}
-impl<D: MixinParameterBindingsDependencies> PartialEq for MixinParameterBindings<D> {
-    // cpp: style_rule.cc:1290-1298. HeapHashMap's Member values in base_locals
-    // compare pointer identity; Binding and parent use ValuesEquivalent.
-    // Conditional overrides deliberately participate in neither equality nor hash.
-    fn eq(&self, other: &Self) -> bool {
-        if self.bindings_ != other.bindings_ {
-            return false;
-        }
-        if self.base_locals_.len() != other.base_locals_.len()
-            || self.base_locals_.iter().any(|(key, value)| {
-                other
-                    .base_locals_
-                    .get(key)
-                    .is_none_or(|other| !Rc::ptr_eq(value, other))
-            })
-        {
-            return false;
-        }
-        self.parent_mixin_ == other.parent_mixin_
-    }
-}
-
-// Typed boundary for CSSStyleSheet::Contents()->NotifyRuleChanged. There is no
-// default implementation: mutations with a parent must issue the real event.
-pub trait StyleRuleChangeObserver<R: ?Sized> {
-    fn NotifyRuleChanged(&mut self, rule: &R);
 }
 
 // cpp: style_rule.h:56-180 (tag is represented by the enum's real payload)
@@ -672,238 +442,6 @@ impl<D: StyleRuleDependencies> StyleRuleBase<D> {
         LayerNameAsString(name_parts)
     }
 }
-// cpp: style_rule.cc:604-624
-pub fn CloneRules<D: StyleRuleCloneDependencies>(
-    old_rules: &[Rc<StyleRuleBase<D>>],
-    new_parent: Option<Rc<StyleRule<D>>>,
-    bindings: Option<Rc<D::MixinParameterBindings>>,
-) -> Vec<Rc<StyleRuleBase<D>>>
-where
-    D::CSSPropertyValueSet: StyleRulePropertySetClone,
-{
-    old_rules
-        .iter()
-        .map(|rule| rule.Clone(new_parent.clone(), bindings.clone()))
-        .collect()
-}
-// cpp: style_rule.cc:613-624. CopyWithRules is a concrete copy constructor of
-// the selected group class, supplied at each dispatch branch below.
-fn CloneGroupRule<D: StyleRuleCloneDependencies, R>(
-    old_rules: &[Rc<StyleRuleBase<D>>],
-    parent: Option<Rc<StyleRule<D>>>,
-    bindings: Option<Rc<D::MixinParameterBindings>>,
-    construct: impl FnOnce(Vec<Rc<StyleRuleBase<D>>>) -> R,
-) -> R
-where
-    D::CSSPropertyValueSet: StyleRulePropertySetClone,
-{
-    construct(CloneRules(old_rules, parent, bindings))
-}
-// cpp: style_rule.cc:626-638
-fn CloneSelectorListWithDummyFallback<D: StyleRuleCloneDependencies>(
-    parent: Option<&Rc<StyleRule<D>>>,
-) -> D::SelectorList {
-    match parent {
-        Some(parent) => D::CopySelectors(&parent.selectors_),
-        None => D::DummyNestingSelectors(),
-    }
-}
-
-impl<D: StyleRuleCloneDependencies> StyleRuleBase<D>
-where
-    D::CSSPropertyValueSet: StyleRulePropertySetClone,
-{
-    // cpp: style_rule.h:162-163; style_rule.cc:642-821
-    pub fn Clone(
-        &self,
-        new_parent: Option<Rc<StyleRule<D>>>,
-        bindings: Option<Rc<D::MixinParameterBindings>>,
-    ) -> Rc<Self> {
-        let immutable = |properties: &Rc<D::CSSPropertyValueSet>| {
-            <D::CSSPropertyValueSet as StyleRulePropertySetClone>::ImmutableCopyIfNeeded(properties)
-        };
-        let result = match self {
-            Self::Style(rule) => {
-                let selectors = D::RenestStyleSelectors(&rule.selectors_, new_parent);
-                let new_rule = Rc::new(StyleRule::Create(
-                    selectors,
-                    immutable(&rule.Properties()),
-                    bindings.clone(),
-                ));
-                if let Some(children) = rule.ChildRules() {
-                    for child in children.iter() {
-                        new_rule.AddChildRule(
-                            child.Clone(Some(Rc::clone(&new_rule)), bindings.clone()),
-                        );
-                    }
-                }
-                Self::Style(new_rule)
-            }
-            Self::Scope(rule) => {
-                let scope = D::CloneStyleScope(rule.GetStyleScope(), new_parent);
-                let children =
-                    CloneRules(rule.ChildRules(), D::ScopeRuleForNesting(&scope), bindings);
-                Self::Scope(StyleRuleScope::new(scope, children))
-            }
-            Self::LayerBlock(rule) => Self::LayerBlock(CloneGroupRule(
-                rule.ChildRules(),
-                new_parent,
-                bindings,
-                |children| StyleRuleLayerBlock::CopyWithRules(rule, children),
-            )),
-            Self::Container(rule) => Self::Container(StyleRuleContainer::new(
-                D::CopyContainerQuerySet(rule.GetContainerQuerySet()),
-                CloneRules(rule.ChildRules(), new_parent, bindings),
-            )),
-            Self::Media(rule) => Self::Media(CloneGroupRule(
-                rule.ChildRules(),
-                new_parent,
-                bindings,
-                |children| StyleRuleMedia::CopyWithRules(rule, children),
-            )),
-            Self::Location(rule) => Self::Location(D::CopyLocation(rule)),
-            Self::Navigation(rule) => Self::Navigation(CloneGroupRule(
-                rule.ChildRules(),
-                new_parent,
-                bindings,
-                |children| StyleRuleNavigation::CopyWithRules(rule, children),
-            )),
-            Self::Supports(rule) => Self::Supports(CloneGroupRule(
-                rule.ChildRules(),
-                new_parent,
-                bindings,
-                |children| StyleRuleSupports::CopyWithRules(rule, children),
-            )),
-            Self::StartingStyle(rule) => Self::StartingStyle(CloneGroupRule(
-                rule.ChildRules(),
-                new_parent,
-                bindings,
-                |children| StyleRuleStartingStyle::CopyWithRules(rule, children),
-            )),
-            Self::Page(rule) => Self::Page(StyleRulePage::new(
-                D::RenestPageSelectors(&rule.selector_list_, new_parent.clone()),
-                immutable(&rule.properties_),
-                CloneRules(rule.ChildRules(), new_parent, bindings),
-            )),
-            Self::Mixin(rule) => Self::Mixin(CloneGroupRule(
-                rule.ChildRules(),
-                new_parent,
-                bindings,
-                |children| StyleRuleMixin::CopyWithRules(rule, children),
-            )),
-            Self::Result(rule) => Self::Result(CloneGroupRule(
-                rule.ChildRules(),
-                new_parent,
-                bindings,
-                |children| StyleRuleResult::CopyWithRules(rule, children),
-            )),
-            Self::ApplyMixin(rule) => Self::ApplyMixin(CloneGroupRule(
-                rule.ChildRules(),
-                new_parent,
-                bindings,
-                |children| StyleRuleApplyMixin::CopyWithRules(rule, children),
-            )),
-            Self::Contents(rule) => Self::Contents(CloneGroupRule(
-                rule.ChildRules(),
-                new_parent,
-                bindings,
-                |children| StyleRuleContentsStatement::CopyWithRules(rule, children),
-            )),
-            Self::NestedDeclarations(rule) => {
-                let nesting = D::NestedDeclarationsNestingType(rule);
-                let old_inner = D::NestedDeclarationsInnerRule(rule);
-                let selectors = if nesting == CSSNestingType::kScope {
-                    D::CopySelectors(&old_inner.selectors_)
-                } else {
-                    CloneSelectorListWithDummyFallback::<D>(new_parent.as_ref())
-                };
-                let inner = Rc::new(StyleRule::Create(
-                    selectors,
-                    immutable(&old_inner.Properties()),
-                    bindings,
-                ));
-                Self::NestedDeclarations(D::NewNestedDeclarations(nesting, inner))
-            }
-            Self::FunctionDeclarations(rule) => {
-                Self::FunctionDeclarations(D::CopyFunctionDeclarations(rule))
-            }
-            Self::Function(rule) => Self::Function(StyleRuleFunction::new(
-                rule.Name().clone(),
-                rule.GetParameters().clone(),
-                CloneRules(rule.ChildRules(), new_parent, bindings),
-                rule.GetReturnType().clone(),
-            )),
-            Self::Property(rule) => Self::Property(StyleRuleProperty::Copy(rule)),
-            Self::PageMargin(rule) => Self::PageMargin(StyleRulePageMargin::Copy(rule)),
-            Self::FontFace(rule) => Self::FontFace(StyleRuleFontFace::Copy(rule)),
-            Self::FontPaletteValues(rule) => {
-                Self::FontPaletteValues(D::CopyFontPaletteValues(rule))
-            }
-            Self::FontFeatureValues(rule) => {
-                Self::FontFeatureValues(Rc::new(rule.as_ref().clone()))
-            }
-            Self::FontFeature(rule) => Self::FontFeature(Rc::new(rule.as_ref().clone())),
-            Self::Import(rule) => Self::Import(D::CopyImport(rule)),
-            Self::Keyframes(rule) => {
-                let keys = D::Keyframes(rule)
-                    .iter()
-                    .map(|key| {
-                        D::NewKeyframe(
-                            D::KeyframeKeys(key).to_vec(),
-                            immutable(&D::KeyframeProperties(key)),
-                        )
-                    })
-                    .collect();
-                Self::Keyframes(D::NewKeyframes(
-                    keys,
-                    D::KeyframesName(rule),
-                    D::KeyframesVersion(rule),
-                    D::KeyframesIsVendorPrefixed(rule),
-                ))
-            }
-            Self::LayerStatement(rule) => Self::LayerStatement(rule.clone()),
-            Self::Namespace(rule) => Self::Namespace(D::CopyNamespace(rule)),
-            Self::CounterStyle(rule) => Self::CounterStyle(D::NewCounterStyle(
-                D::CounterStyleName(rule),
-                immutable(&D::CounterStyleProperties(rule)),
-            )),
-            Self::Keyframe(rule) => Self::Keyframe(D::NewKeyframe(
-                D::KeyframeKeys(rule).to_vec(),
-                immutable(&D::KeyframeProperties(rule)),
-            )),
-            Self::Charset(_) => Self::Charset(StyleRuleCharset::new()),
-            Self::ViewTransition(rule) => Self::ViewTransition(D::CopyViewTransition(rule)),
-            Self::PositionTry(rule) => Self::PositionTry(D::NewPositionTry(
-                D::PositionTryName(rule),
-                immutable(&D::PositionTryProperties(rule)),
-            )),
-            Self::CustomMedia(rule) => Self::CustomMedia(StyleRuleCustomMedia {
-                name_: rule.name_.clone(),
-                media_query_value_: rule.media_query_value_.clone(),
-                boolean_value_: rule.boolean_value_,
-            }),
-            Self::Private(rule) => Self::Private(StyleRulePrivate::Copy(rule)),
-        };
-        Rc::new(result)
-    }
-}
-
-// Connect the real rule type to CSSParserImpl rule-list ordering.
-impl<D: StyleRuleDependencies> CSSRuleOrdering for StyleRuleBase<D> {
-    fn IsCharsetRule(&self) -> bool {
-        StyleRuleBase::IsCharsetRule(self)
-    }
-    fn IsLayerStatementRule(&self) -> bool {
-        StyleRuleBase::IsLayerStatementRule(self)
-    }
-    fn IsImportRule(&self) -> bool {
-        StyleRuleBase::IsImportRule(self)
-    }
-    fn IsNamespaceRule(&self) -> bool {
-        StyleRuleBase::IsNamespaceRule(self)
-    }
-}
-
 // cpp: style_rule.cc:929-939
 pub fn LayerNameAsString(name_parts: &LayerName) -> String {
     let mut result = Vec::new();
@@ -940,7 +478,7 @@ pub fn ReplaceStyleRuleInVector<R>(
 
 // cpp: style_rule.h:348-359
 pub struct StyleRule<D: StyleRuleDependencies> {
-    selectors_: D::SelectorList,
+    selectors_: CSSSelectorList,
     properties_: RefCell<Option<Rc<D::CSSPropertyValueSet>>>,
     lazy_state_: RefCell<Option<Rc<D::CSSLazyParsingState>>>,
     child_rules_: RefCell<Option<Vec<Rc<StyleRuleBase<D>>>>>,
@@ -948,10 +486,7 @@ pub struct StyleRule<D: StyleRuleDependencies> {
     lazy_offset_: usize,
 }
 
-impl<D> crate::css_selector::CSSSelectorParentRule for StyleRule<D>
-where
-    D: StyleRuleDependencies<SelectorList = crate::css_selector_list::CSSSelectorList>,
-{
+impl<D: StyleRuleDependencies> crate::css_selector::CSSSelectorParentRule for StyleRule<D> {
     fn Selectors(&self) -> &crate::css_selector_list::CSSSelectorList {
         self.Selectors()
     }
@@ -960,7 +495,7 @@ where
 impl<D: StyleRuleDependencies> StyleRule<D> {
     // cpp: style_rule.h:207-261; style_rule.cc:482-517
     pub fn Create(
-        selectors: D::SelectorList,
+        selectors: CSSSelectorList,
         properties: Rc<D::CSSPropertyValueSet>,
         mixin_parameter_bindings: Option<Rc<D::MixinParameterBindings>>,
     ) -> Self {
@@ -974,7 +509,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         }
     }
     pub fn CreateLazy(
-        selectors: D::SelectorList,
+        selectors: CSSSelectorList,
         lazy_state: Rc<D::CSSLazyParsingState>,
         lazy_offset: usize,
     ) -> Self {
@@ -988,7 +523,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         }
     }
     // Source intentionally allows incomplete construction until SetProperties.
-    pub fn CreateWithoutProperties(selectors: D::SelectorList) -> Self {
+    pub fn CreateWithoutProperties(selectors: CSSSelectorList) -> Self {
         Self {
             selectors_: selectors,
             properties_: RefCell::new(None),
@@ -999,7 +534,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         }
     }
     // cpp: style_rule.cc:509-517: source does NOT transfer mixin bindings.
-    pub fn CreateWithSelectors(selectors: D::SelectorList, other: Self) -> Self {
+    pub fn CreateWithSelectors(selectors: CSSSelectorList, other: Self) -> Self {
         Self {
             selectors_: selectors,
             properties_: other.properties_,
@@ -1015,37 +550,28 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         *self.properties_.borrow_mut() = Some(properties);
     }
     // Borrow the actual selector storage for the CSSSelectorParentRule adapter.
-    pub fn Selectors(&self) -> &D::SelectorList {
+    pub fn Selectors(&self) -> &CSSSelectorList {
         &self.selectors_
     }
-    // cpp: style_rule.h:296; style_rule.cc:477-480
-    pub fn AverageSizeInBytes() -> usize
-    where
-        D::CSSPropertyValueSet: StyleRulePropertySetClone,
-    {
-        std::mem::size_of::<Self>()
-            + std::mem::size_of::<<D::SelectorList as StyleRuleSelectorList>::CSSSelector>()
-            + <D::CSSPropertyValueSet as StyleRulePropertySetClone>::AverageSizeInBytes()
-    }
     // cpp: style_rule.h:271-291
-    pub fn FirstSelector(&self) -> &<D::SelectorList as StyleRuleSelectorList>::CSSSelector {
+    pub fn FirstSelector(&self) -> &CSSSelector {
         self.selectors_.FirstSelector()
     }
     pub fn SelectorAt(
         &self,
         index: usize,
-    ) -> &<D::SelectorList as StyleRuleSelectorList>::CSSSelector {
+    ) -> &CSSSelector {
         self.selectors_.SelectorAt(index)
     }
     pub fn MutableSelectorAt(
         &mut self,
         index: usize,
-    ) -> &mut <D::SelectorList as StyleRuleSelectorList>::CSSSelector {
+    ) -> &mut CSSSelector {
         self.selectors_.MutableSelectorAt(index)
     }
     pub fn SelectorIndex(
         &self,
-        selector: &<D::SelectorList as StyleRuleSelectorList>::CSSSelector,
+        selector: &CSSSelector,
     ) -> usize {
         self.selectors_.SelectorIndex(selector)
     }
@@ -1138,43 +664,6 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
             None => usize::MAX,
         }
     }
-    // cpp: style_rule.cc:560-575
-    pub fn WrapperInsertRule(
-        &mut self,
-        parent_sheet: Option<&mut dyn StyleRuleChangeObserver<Rc<StyleRuleBase<D>>>>,
-        index: usize,
-        rule: Rc<StyleRuleBase<D>>,
-    ) {
-        self.EnsureChildRules();
-        self.child_rules_
-            .get_mut()
-            .as_mut()
-            .unwrap()
-            .insert(index, Rc::clone(&rule));
-        if let Some(sheet) = parent_sheet {
-            sheet.NotifyRuleChanged(&rule);
-        }
-    }
-    pub fn WrapperRemoveRule(
-        &mut self,
-        parent_sheet: Option<&mut dyn StyleRuleChangeObserver<Rc<StyleRuleBase<D>>>>,
-        index: usize,
-    ) {
-        if let Some(sheet) = parent_sheet {
-            sheet.NotifyRuleChanged(
-                &self
-                    .child_rules_
-                    .get_mut()
-                    .as_ref()
-                    .expect("child rules missing")[index],
-            );
-        }
-        self.child_rules_
-            .get_mut()
-            .as_mut()
-            .expect("child rules missing")
-            .remove(index);
-    }
 }
 
 // cpp: style_rule.h:398-422; style_rule.cc:895-921
@@ -1205,27 +694,6 @@ impl<D: StyleRuleDependencies> StyleRuleGroup<D> {
         position_hint: usize,
     ) -> usize {
         ReplaceStyleRuleInVector(old_rule, new_rule, position_hint, &mut self.child_rules_)
-    }
-    pub fn WrapperInsertRule(
-        &mut self,
-        parent_sheet: Option<&mut dyn StyleRuleChangeObserver<Rc<StyleRuleBase<D>>>>,
-        index: usize,
-        rule: Rc<StyleRuleBase<D>>,
-    ) {
-        self.child_rules_.insert(index, Rc::clone(&rule));
-        if let Some(sheet) = parent_sheet {
-            sheet.NotifyRuleChanged(&rule);
-        }
-    }
-    pub fn WrapperRemoveRule(
-        &mut self,
-        parent_sheet: Option<&mut dyn StyleRuleChangeObserver<Rc<StyleRuleBase<D>>>>,
-        index: usize,
-    ) {
-        if let Some(sheet) = parent_sheet {
-            sheet.NotifyRuleChanged(&self.child_rules_[index]);
-        }
-        self.child_rules_.remove(index);
     }
 }
 // cpp: style_rule.h:509-523; style_rule.cc:1020-1027
@@ -1407,11 +875,11 @@ impl StyleRuleLayerStatement {
 pub struct StyleRulePage<D: StyleRuleDependencies> {
     group_: StyleRuleGroup<D>,
     properties_: Rc<D::CSSPropertyValueSet>,
-    selector_list_: Rc<D::SelectorList>,
+    selector_list_: Rc<CSSSelectorList>,
 }
 impl<D: StyleRuleDependencies> StyleRulePage<D> {
     pub fn new(
-        selector_list: Rc<D::SelectorList>,
+        selector_list: Rc<CSSSelectorList>,
         properties: Rc<D::CSSPropertyValueSet>,
         child_rules: Vec<Rc<StyleRuleBase<D>>>,
     ) -> Self {
@@ -1421,10 +889,10 @@ impl<D: StyleRuleDependencies> StyleRulePage<D> {
             selector_list_: selector_list,
         }
     }
-    pub fn Selector(&self) -> &<D::SelectorList as StyleRuleSelectorList>::CSSSelector {
+    pub fn Selector(&self) -> &CSSSelector {
         self.selector_list_.FirstSelector()
     }
-    pub fn SelectorList(&self) -> &D::SelectorList {
+    pub fn SelectorList(&self) -> &CSSSelectorList {
         &self.selector_list_
     }
     pub fn Properties(&self) -> &D::CSSPropertyValueSet {
@@ -1433,7 +901,7 @@ impl<D: StyleRuleDependencies> StyleRulePage<D> {
     pub fn MutableProperties(&mut self) -> Rc<D::CSSPropertyValueSet> {
         EnsureMutable(&mut self.properties_)
     }
-    pub fn WrapperAdoptSelectorList(&mut self, selectors: Rc<D::SelectorList>) {
+    pub fn WrapperAdoptSelectorList(&mut self, selectors: Rc<CSSSelectorList>) {
         self.selector_list_ = selectors;
     }
 }
@@ -1510,19 +978,6 @@ impl<D: StyleRuleDependencies> StyleRuleSupports<D> {
     pub fn ConditionIsSupported(&self) -> bool {
         self.condition_is_supported_
     }
-    pub fn SetConditionText(
-        &mut self,
-        execution_context: &D::ExecutionContext,
-        parent_contents: Option<&mut dyn StyleRuleChangeObserver<Self>>,
-        value: String,
-    ) {
-        let supported = D::ConsumeSupportsCondition(execution_context, &value);
-        self.condition_.condition_text_ = value;
-        self.condition_is_supported_ = supported;
-        if let Some(contents) = parent_contents {
-            contents.NotifyRuleChanged(self);
-        }
-    }
 }
 // cpp: style_rule.h:565-588; style_rule.cc:1071-1123
 pub struct StyleRuleContainer<D: StyleRuleDependencies> {
@@ -1549,39 +1004,6 @@ impl<D: StyleRuleDependencies> StyleRuleContainer<D> {
     pub fn GetContainerQuerySet(&self) -> &D::ContainerQuerySet {
         &self.container_query_set_
     }
-    pub fn SetConditionText(
-        &mut self,
-        execution_context: &D::ExecutionContext,
-        parent_contents: Option<&mut dyn StyleRuleChangeObserver<Self>>,
-        value: String,
-    ) {
-        if let Some(set) = D::ParseContainerQuerySet(execution_context, &value) {
-            self.condition_.condition_text_ = D::ContainerQuerySetToString(&set);
-            self.container_query_set_ = set;
-            if let Some(contents) = parent_contents {
-                contents.NotifyRuleChanged(self);
-            }
-        }
-    }
-    pub fn SetQueryText(
-        &mut self,
-        execution_context: &D::ExecutionContext,
-        parent_contents: Option<&mut dyn StyleRuleChangeObserver<Self>>,
-        value: String,
-    ) {
-        let Some(query) = D::SingleContainerQuery(&self.container_query_set_) else {
-            return;
-        };
-        if let Some(exp_node) = D::ParseContainerCondition(execution_context, &value) {
-            self.condition_.condition_text_ = D::SerializeContainerCondition(&exp_node);
-            let selector_name = D::ContainerQuerySelectorName(query);
-            let queries = vec![D::NewContainerQuery(selector_name, exp_node)];
-            self.container_query_set_ = D::NewContainerQuerySet(queries);
-            if let Some(contents) = parent_contents {
-                contents.NotifyRuleChanged(self);
-            }
-        }
-    }
 }
 // cpp: style_rule.h:590-609; style_rule.cc:1130-1140,1147-1160
 pub struct StyleRuleNavigation<D: StyleRuleDependencies> {
@@ -1600,20 +1022,6 @@ impl<D: StyleRuleDependencies> StyleRuleNavigation<D> {
     }
     pub fn GetNavigationQuery(&self) -> &D::NavigationQuery {
         &self.navigation_query_
-    }
-    pub fn SetConditionText(
-        &mut self,
-        _execution_context: Option<&D::ExecutionContext>,
-        parent_contents: Option<&mut dyn StyleRuleChangeObserver<Self>>,
-        value: String,
-    ) {
-        if let Some(query) = D::ParseNavigationQuery(&value) {
-            self.navigation_query_ = query;
-            if let Some(contents) = parent_contents {
-                contents.NotifyRuleChanged(self);
-            }
-        }
-        // The source intentionally does not assign condition_text_ here.
     }
 }
 // cpp: style_rule.h:610-623; style_rule.cc:1162-1164
@@ -2010,275 +1418,6 @@ impl<D: StyleRuleDependencies> std::ops::DerefMut for StyleRuleCondition<D> {
     }
 }
 
-// Required concrete CSSOM constructors and parent/use-counter operations invoked
-// by StyleRuleBase's real switch. Each method returns an actual CSSRule; there is
-// no generic fallback constructor or empty wrapper. Implementations belong to
-// the respective CSSOM files and their actual sheet/document dependencies.
-pub trait StyleRuleCSSOMBackend<D: StyleRuleDependencies> {
-    type CSSRule;
-    type CSSStyleSheet;
-    fn CountCSSPageRule(&mut self, sheet: &Self::CSSStyleSheet);
-    fn SetParentRule(&mut self, rule: &mut Self::CSSRule, parent: &Self::CSSRule);
-    fn NewCSSStyleRule(
-        &mut self,
-        rule: &StyleRule<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-        position_hint: usize,
-    ) -> Self::CSSRule;
-    fn NewCSSPageRule(
-        &mut self,
-        rule: &StyleRulePage<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSPageMarginRule(
-        &mut self,
-        rule: &StyleRulePageMargin<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSLocationRule(
-        &mut self,
-        rule: &D::StyleRuleLocation,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSNavigationRule(
-        &mut self,
-        rule: &StyleRuleNavigation<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSPropertyRule(
-        &mut self,
-        rule: &StyleRuleProperty<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSFontFaceRule(
-        &mut self,
-        rule: &StyleRuleFontFace<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSFontPaletteValuesRule(
-        &mut self,
-        rule: &D::StyleRuleFontPaletteValues,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSFontFeatureValuesRule(
-        &mut self,
-        rule: &D::StyleRuleFontFeatureValues,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSMediaRule(
-        &mut self,
-        rule: &StyleRuleMedia<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSNestedDeclarationsRule(
-        &mut self,
-        rule: &D::StyleRuleNestedDeclarations,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSFunctionDeclarationsRule(
-        &mut self,
-        rule: &D::StyleRuleFunctionDeclarations,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSFunctionRule(
-        &mut self,
-        rule: &StyleRuleFunction<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSScopeRule(
-        &mut self,
-        rule: &StyleRuleScope<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSSupportsRule(
-        &mut self,
-        rule: &StyleRuleSupports<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSImportRule(
-        &mut self,
-        rule: &D::StyleRuleImport,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSKeyframesRule(
-        &mut self,
-        rule: &D::StyleRuleKeyframes,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSLayerBlockRule(
-        &mut self,
-        rule: &StyleRuleLayerBlock<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSLayerStatementRule(
-        &mut self,
-        rule: &StyleRuleLayerStatement,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSNamespaceRule(
-        &mut self,
-        rule: &D::StyleRuleNamespace,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSContainerRule(
-        &mut self,
-        rule: &StyleRuleContainer<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSCounterStyleRule(
-        &mut self,
-        rule: &D::StyleRuleCounterStyle,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSStartingStyleRule(
-        &mut self,
-        rule: &StyleRuleStartingStyle<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSViewTransitionRule(
-        &mut self,
-        rule: &D::StyleRuleViewTransition,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSPositionTryRule(
-        &mut self,
-        rule: &D::StyleRulePositionTry,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSCustomMediaRule(
-        &mut self,
-        rule: &StyleRuleCustomMedia<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSMixinRule(
-        &mut self,
-        rule: &StyleRuleMixin<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSResultRule(
-        &mut self,
-        rule: &StyleRuleResult<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSPrivateRule(
-        &mut self,
-        rule: &StyleRulePrivate<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSApplyMixinRule(
-        &mut self,
-        rule: &StyleRuleApplyMixin<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-    fn NewCSSContentsRule(
-        &mut self,
-        rule: &StyleRuleContentsStatement<D>,
-        sheet: Option<&Self::CSSStyleSheet>,
-    ) -> Self::CSSRule;
-}
-impl<D: StyleRuleDependencies> StyleRuleBase<D> {
-    // cpp: style_rule.cc:101-113; separate Rust names for source overloads.
-    pub fn CreateCSSOMWrapper<B: StyleRuleCSSOMBackend<D>>(
-        &self,
-        backend: &mut B,
-        position_hint: usize,
-        parent_sheet: Option<&B::CSSStyleSheet>,
-        trigger_use_counters: bool,
-    ) -> B::CSSRule {
-        self.CreateCSSOMWrapperInternal(
-            backend,
-            position_hint,
-            parent_sheet,
-            None,
-            trigger_use_counters,
-        )
-    }
-    pub fn CreateCSSOMWrapperForRule<B: StyleRuleCSSOMBackend<D>>(
-        &self,
-        backend: &mut B,
-        position_hint: usize,
-        parent_rule: Option<&B::CSSRule>,
-        trigger_use_counters: bool,
-    ) -> B::CSSRule {
-        self.CreateCSSOMWrapperInternal(
-            backend,
-            position_hint,
-            None,
-            parent_rule,
-            trigger_use_counters,
-        )
-    }
-    // cpp: style_rule.cc:331-475
-    fn CreateCSSOMWrapperInternal<B: StyleRuleCSSOMBackend<D>>(
-        &self,
-        backend: &mut B,
-        position_hint: usize,
-        parent_sheet: Option<&B::CSSStyleSheet>,
-        parent_rule: Option<&B::CSSRule>,
-        trigger_use_counters: bool,
-    ) -> B::CSSRule {
-        let mut rule = match self {
-            Self::Style(payload) => backend.NewCSSStyleRule(payload, parent_sheet, position_hint),
-            Self::Page(payload) => {
-                if trigger_use_counters {
-                    if let Some(sheet) = parent_sheet {
-                        backend.CountCSSPageRule(sheet);
-                    }
-                }
-                backend.NewCSSPageRule(payload, parent_sheet)
-            }
-            Self::PageMargin(payload) => backend.NewCSSPageMarginRule(payload, parent_sheet),
-            Self::Location(payload) => backend.NewCSSLocationRule(payload, parent_sheet),
-            Self::Navigation(payload) => backend.NewCSSNavigationRule(payload, parent_sheet),
-            Self::Property(payload) => backend.NewCSSPropertyRule(payload, parent_sheet),
-            Self::FontFace(payload) => backend.NewCSSFontFaceRule(payload, parent_sheet),
-            Self::FontPaletteValues(payload) => {
-                backend.NewCSSFontPaletteValuesRule(payload, parent_sheet)
-            }
-            Self::FontFeatureValues(payload) => {
-                backend.NewCSSFontFeatureValuesRule(payload, parent_sheet)
-            }
-            Self::Media(payload) => backend.NewCSSMediaRule(payload, parent_sheet),
-            Self::NestedDeclarations(payload) => {
-                backend.NewCSSNestedDeclarationsRule(payload, parent_sheet)
-            }
-            Self::FunctionDeclarations(payload) => {
-                backend.NewCSSFunctionDeclarationsRule(payload, parent_sheet)
-            }
-            Self::Function(payload) => backend.NewCSSFunctionRule(payload, parent_sheet),
-            Self::Scope(payload) => backend.NewCSSScopeRule(payload, parent_sheet),
-            Self::Supports(payload) => backend.NewCSSSupportsRule(payload, parent_sheet),
-            Self::Import(payload) => backend.NewCSSImportRule(payload, parent_sheet),
-            Self::Keyframes(payload) => backend.NewCSSKeyframesRule(payload, parent_sheet),
-            Self::LayerBlock(payload) => backend.NewCSSLayerBlockRule(payload, parent_sheet),
-            Self::LayerStatement(payload) => {
-                backend.NewCSSLayerStatementRule(payload, parent_sheet)
-            }
-            Self::Namespace(payload) => backend.NewCSSNamespaceRule(payload, parent_sheet),
-            Self::Container(payload) => backend.NewCSSContainerRule(payload, parent_sheet),
-            Self::CounterStyle(payload) => backend.NewCSSCounterStyleRule(payload, parent_sheet),
-            Self::StartingStyle(payload) => backend.NewCSSStartingStyleRule(payload, parent_sheet),
-            Self::ViewTransition(payload) => {
-                backend.NewCSSViewTransitionRule(payload, parent_sheet)
-            }
-            Self::PositionTry(payload) => backend.NewCSSPositionTryRule(payload, parent_sheet),
-            Self::CustomMedia(payload) => backend.NewCSSCustomMediaRule(payload, parent_sheet),
-            Self::Mixin(payload) => backend.NewCSSMixinRule(payload, parent_sheet),
-            Self::Result(payload) => backend.NewCSSResultRule(payload, parent_sheet),
-            Self::Private(payload) => backend.NewCSSPrivateRule(payload, parent_sheet),
-            Self::ApplyMixin(payload) => backend.NewCSSApplyMixinRule(payload, parent_sheet),
-            Self::Contents(payload) => backend.NewCSSContentsRule(payload, parent_sheet),
-            Self::FontFeature(_) | Self::Keyframe(_) | Self::Charset(_) => {
-                panic!("NOTREACHED: rule type has no CSSOM wrapper")
-            }
-        };
-        if let Some(parent) = parent_rule {
-            backend.SetParentRule(&mut rule, parent);
-        }
-        rule
-    }
-}
-
 fn AtomicStringAsString(value: &AtomicString) -> String {
     if value.IsNull() {
         return String::default();
@@ -2296,31 +1435,6 @@ mod tests {
     // and data dependencies are uninhabited and cannot be constructed.
     #[derive(Clone)]
     enum UnusedDependency {}
-    struct SelectorFixture([u32; 3], Option<std::rc::Weak<StyleRule<Dependencies>>>);
-    impl StyleRuleSelectorList for SelectorFixture {
-        type CSSSelector = u32;
-        fn FirstSelector(&self) -> &u32 {
-            &self.0[0]
-        }
-        fn SelectorAt(&self, index: usize) -> &u32 {
-            &self.0[index]
-        }
-        fn MutableSelectorAt(&mut self, index: usize) -> &mut u32 {
-            &mut self.0[index]
-        }
-        fn SelectorIndex(&self, selector: &u32) -> usize {
-            self.0
-                .iter()
-                .position(|slot| std::ptr::eq(slot, selector))
-                .unwrap()
-        }
-        fn NextSelector(&self, selector: &u32) -> Option<&u32> {
-            self.0.get(self.SelectorIndex(selector) + 1)
-        }
-        fn SelectorsText(&self) -> String {
-            panic!("unmapped fixture serialization must not run")
-        }
-    }
     struct PropertyFixture {
         mutable: bool,
         failed: bool,
@@ -2362,7 +1476,6 @@ mod tests {
     }
     struct Dependencies;
     impl StyleRuleDependencies for Dependencies {
-        type SelectorList = SelectorFixture;
         type CSSPropertyValueSet = PropertyFixture;
         type CSSLazyParsingState = LazyFixture;
         type MixinParameterBindings = BindingFixture;
@@ -2443,156 +1556,6 @@ mod tests {
             Rc::new(PrivateFixture(variable.0))
         }
     }
-    impl StyleRulePropertySetClone for PropertyFixture {
-        fn ImmutableCopyIfNeeded(this: &Rc<Self>) -> Rc<Self> {
-            if !this.mutable {
-                return Rc::clone(this);
-            }
-            this.copy_count.set(this.copy_count.get() + 1);
-            Rc::new(Self {
-                mutable: false,
-                failed: this.failed,
-                copy_count: this.copy_count.clone(),
-            })
-        }
-        fn AverageSizeInBytes() -> usize {
-            99
-        }
-    }
-    #[allow(unused_variables)]
-    impl StyleRuleCloneDependencies for Dependencies {
-        type KeyframeOffset = f64;
-        fn RenestStyleSelectors(
-            list: &Self::SelectorList,
-            parent: Option<Rc<StyleRule<Self>>>,
-        ) -> Self::SelectorList {
-            SelectorFixture(list.0, parent.as_ref().map(Rc::downgrade))
-        }
-        fn RenestPageSelectors(
-            list: &Rc<Self::SelectorList>,
-            parent: Option<Rc<StyleRule<Self>>>,
-        ) -> Rc<Self::SelectorList> {
-            Rc::new(Self::RenestStyleSelectors(list, parent))
-        }
-        fn CopySelectors(list: &Self::SelectorList) -> Self::SelectorList {
-            SelectorFixture(list.0, list.1.clone())
-        }
-        fn DummyNestingSelectors() -> Self::SelectorList {
-            SelectorFixture([0, 0, 0], None)
-        }
-        fn CloneStyleScope(
-            scope: &Self::StyleScope,
-            parent: Option<Rc<StyleRule<Self>>>,
-        ) -> Rc<Self::StyleScope> {
-            Rc::new(ScopeFixture { rule: parent })
-        }
-        fn ScopeRuleForNesting(scope: &Self::StyleScope) -> Option<Rc<StyleRule<Self>>> {
-            scope.rule.clone()
-        }
-        fn CopyContainerQuerySet(set: &Self::ContainerQuerySet) -> Rc<Self::ContainerQuerySet> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn NestedDeclarationsNestingType(
-            rule: &Self::StyleRuleNestedDeclarations,
-        ) -> CSSNestingType {
-            rule.nesting
-        }
-        fn NestedDeclarationsInnerRule(
-            rule: &Self::StyleRuleNestedDeclarations,
-        ) -> &StyleRule<Self> {
-            &rule.inner
-        }
-        fn NewNestedDeclarations(
-            nesting: CSSNestingType,
-            inner: Rc<StyleRule<Self>>,
-        ) -> Rc<Self::StyleRuleNestedDeclarations> {
-            Rc::new(NestedFixture { nesting, inner })
-        }
-        fn Keyframes(rule: &Self::StyleRuleKeyframes) -> &[Rc<Self::StyleRuleKeyframe>] {
-            panic!("uninhabited fixture dependency")
-        }
-        fn KeyframesName(rule: &Self::StyleRuleKeyframes) -> AtomicString {
-            panic!("uninhabited fixture dependency")
-        }
-        fn KeyframesVersion(rule: &Self::StyleRuleKeyframes) -> u32 {
-            panic!("uninhabited fixture dependency")
-        }
-        fn KeyframesIsVendorPrefixed(rule: &Self::StyleRuleKeyframes) -> bool {
-            panic!("uninhabited fixture dependency")
-        }
-        fn NewKeyframes(
-            keys: Vec<Rc<Self::StyleRuleKeyframe>>,
-            name: AtomicString,
-            version: u32,
-            prefixed: bool,
-        ) -> Rc<Self::StyleRuleKeyframes> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn KeyframeKeys(rule: &Self::StyleRuleKeyframe) -> &[Self::KeyframeOffset] {
-            panic!("uninhabited fixture dependency")
-        }
-        fn KeyframeProperties(rule: &Self::StyleRuleKeyframe) -> Rc<Self::CSSPropertyValueSet> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn NewKeyframe(
-            keys: Vec<Self::KeyframeOffset>,
-            properties: Rc<Self::CSSPropertyValueSet>,
-        ) -> Rc<Self::StyleRuleKeyframe> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn CounterStyleName(rule: &Self::StyleRuleCounterStyle) -> AtomicString {
-            panic!("uninhabited fixture dependency")
-        }
-        fn CounterStyleProperties(
-            rule: &Self::StyleRuleCounterStyle,
-        ) -> Rc<Self::CSSPropertyValueSet> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn NewCounterStyle(
-            name: AtomicString,
-            properties: Rc<Self::CSSPropertyValueSet>,
-        ) -> Rc<Self::StyleRuleCounterStyle> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn PositionTryName(rule: &Self::StyleRulePositionTry) -> AtomicString {
-            panic!("uninhabited fixture dependency")
-        }
-        fn PositionTryProperties(
-            rule: &Self::StyleRulePositionTry,
-        ) -> Rc<Self::CSSPropertyValueSet> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn NewPositionTry(
-            name: AtomicString,
-            properties: Rc<Self::CSSPropertyValueSet>,
-        ) -> Rc<Self::StyleRulePositionTry> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn CopyImport(rule: &Self::StyleRuleImport) -> Rc<Self::StyleRuleImport> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn CopyFontPaletteValues(
-            rule: &Self::StyleRuleFontPaletteValues,
-        ) -> Rc<Self::StyleRuleFontPaletteValues> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn CopyFunctionDeclarations(
-            rule: &Self::StyleRuleFunctionDeclarations,
-        ) -> Rc<Self::StyleRuleFunctionDeclarations> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn CopyNamespace(rule: &Self::StyleRuleNamespace) -> Rc<Self::StyleRuleNamespace> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn CopyViewTransition(
-            rule: &Self::StyleRuleViewTransition,
-        ) -> Rc<Self::StyleRuleViewTransition> {
-            panic!("uninhabited fixture dependency")
-        }
-        fn CopyLocation(rule: &Self::StyleRuleLocation) -> Rc<Self::StyleRuleLocation> {
-            panic!("uninhabited fixture dependency")
-        }
-    }
     fn property(mutable: bool, failed: bool) -> Rc<PropertyFixture> {
         Rc::new(PropertyFixture {
             mutable,
@@ -2604,308 +1567,6 @@ mod tests {
         Rc::new(StyleRuleBase::LayerStatement(StyleRuleLayerStatement::new(
             vec![vec![AtomicString::from_str(name)]],
         )))
-    }
-    #[test]
-    fn lazy_parse_and_mutable_copy_preserve_original_property_identity() {
-        let properties = property(false, true);
-        let calls = Rc::new(Cell::new(0));
-        let lazy = Rc::new(LazyFixture {
-            calls: Rc::clone(&calls),
-            properties: Rc::clone(&properties),
-        });
-        let weak_lazy = Rc::downgrade(&lazy);
-        let mut rule =
-            StyleRule::<Dependencies>::CreateLazy(SelectorFixture([4, 5, 6], None), lazy, 9);
-        assert!(!rule.HasParsedProperties());
-        assert!(!rule.PropertiesHaveFailedOrCanceledSubresources());
-        assert_eq!(calls.get(), 0);
-        assert!(Rc::ptr_eq(&rule.Properties(), &properties));
-        assert!(weak_lazy.upgrade().is_none());
-        assert!(rule.HasParsedProperties());
-        assert!(rule.PropertiesHaveFailedOrCanceledSubresources());
-        assert!(Rc::ptr_eq(&rule.Properties(), &properties));
-        assert_eq!(calls.get(), 1);
-        let mutable = rule.MutableProperties();
-        assert!(!Rc::ptr_eq(&mutable, &properties));
-        assert!(mutable.IsMutable());
-        assert_eq!(properties.copy_count.get(), 1);
-        assert!(Rc::ptr_eq(&mutable, &rule.MutableProperties()));
-        assert_eq!(properties.copy_count.get(), 1);
-        assert_eq!(rule.IndexOfNextSelectorAfter(0), 1);
-        assert_eq!(rule.IndexOfNextSelectorAfter(2), usize::MAX);
-        *rule.MutableSelectorAt(1) = 90;
-        assert_eq!(*rule.SelectorAt(1), 90);
-    }
-    #[test]
-    fn clone_renests_each_child_under_its_new_style_parent_and_retains_typed_identity() {
-        let properties = property(true, false);
-        let root = Rc::new(StyleRule::<Dependencies>::Create(
-            SelectorFixture([1, 2, 3], None),
-            properties.clone(),
-            None,
-        ));
-        let child = Rc::new(StyleRule::<Dependencies>::Create(
-            SelectorFixture([4, 5, 6], None),
-            property(false, false),
-            None,
-        ));
-        child.AddChildRule(layer("leaf"));
-        root.AddChildRule(Rc::new(StyleRuleBase::Media(StyleRuleMedia::new(
-            None,
-            vec![Rc::new(StyleRuleBase::Style(child.clone()))],
-        ))));
-        let binding = Rc::new(BindingFixture(42));
-        let outer = Rc::new(StyleRule::<Dependencies>::Create(
-            SelectorFixture([7, 8, 9], None),
-            property(false, false),
-            None,
-        ));
-        let cloned_base =
-            StyleRuleBase::Style(root.clone()).Clone(Some(outer.clone()), Some(binding.clone()));
-        let cloned = cloned_base.StyleRef().unwrap();
-        assert!(std::ptr::eq(
-            cloned_base.AsStyle().unwrap(),
-            cloned.as_ref()
-        ));
-        assert!(!Rc::ptr_eq(&cloned, &root));
-        assert!(Rc::ptr_eq(
-            &cloned.selectors_.1.as_ref().unwrap().upgrade().unwrap(),
-            &outer
-        ));
-        assert!(!Rc::ptr_eq(&cloned.Properties(), &properties));
-        assert!(!cloned.Properties().IsMutable());
-        assert!(Rc::ptr_eq(
-            cloned.GetMixinParameterBindings().unwrap(),
-            &binding
-        ));
-        let children = cloned.ChildRules().unwrap();
-        let cloned_child = children[0].AsGroup().unwrap().ChildRules()[0]
-            .StyleRef()
-            .unwrap();
-        assert!(!Rc::ptr_eq(&cloned_child, &child));
-        assert!(Rc::ptr_eq(
-            &cloned_child
-                .selectors_
-                .1
-                .as_ref()
-                .unwrap()
-                .upgrade()
-                .unwrap(),
-            &cloned
-        ));
-        assert!(Rc::ptr_eq(&cloned_child.Properties(), &child.Properties()));
-        assert!(!Rc::ptr_eq(
-            &cloned_child.ChildRules().unwrap()[0],
-            &child.ChildRules().unwrap()[0]
-        ));
-        assert!(root.selectors_.1.is_none());
-        assert_eq!(
-            StyleRule::<Dependencies>::AverageSizeInBytes(),
-            std::mem::size_of::<StyleRule<Dependencies>>() + 4 + 99
-        );
-    }
-    #[test]
-    fn clone_nested_declarations_copies_parent_scope_or_dummy_selectors() {
-        let props = property(false, false);
-        let old_inner = Rc::new(StyleRule::<Dependencies>::Create(
-            SelectorFixture([10, 20, 30], None),
-            props.clone(),
-            None,
-        ));
-        let parent = Rc::new(StyleRule::<Dependencies>::Create(
-            SelectorFixture([40, 50, 60], None),
-            property(false, false),
-            None,
-        ));
-        for (nesting, provided_parent, expected) in [
-            (CSSNestingType::kScope, Some(parent.clone()), [10, 20, 30]),
-            (CSSNestingType::kNesting, Some(parent.clone()), [40, 50, 60]),
-            (CSSNestingType::kNesting, None, [0, 0, 0]),
-        ] {
-            let base = StyleRuleBase::NestedDeclarations(Rc::new(NestedFixture {
-                nesting,
-                inner: old_inner.clone(),
-            }));
-            let cloned = base.Clone(provided_parent, None);
-            let StyleRuleBase::NestedDeclarations(nested) = cloned.as_ref() else {
-                unreachable!()
-            };
-            assert_eq!(nested.inner.selectors_.0, expected);
-            assert!(!Rc::ptr_eq(&nested.inner, &old_inner));
-            assert!(Rc::ptr_eq(&nested.inner.Properties(), &props));
-        }
-        let scoped_child = Rc::new(StyleRuleBase::Style(old_inner));
-        let scope = StyleRuleBase::Scope(StyleRuleScope::new(
-            Rc::new(ScopeFixture { rule: None }),
-            vec![scoped_child],
-        ));
-        let cloned = scope.Clone(Some(parent.clone()), None);
-        assert!(Rc::ptr_eq(
-            &cloned.AsGroup().unwrap().ChildRules()[0]
-                .StyleRef()
-                .unwrap()
-                .selectors_
-                .1
-                .as_ref()
-                .unwrap()
-                .upgrade()
-                .unwrap(),
-            &parent
-        ));
-    }
-    struct MixinDependencies;
-    impl MixinParameterBindingsDependencies for MixinDependencies {
-        type CSSVariableData = u32;
-        type CSSSyntaxDefinition = u8;
-        type ContainerQuerySet = u8;
-        fn VariableHash(value: &u32) -> u32 {
-            *value
-        }
-        fn StringHash(key: &String) -> u32 {
-            key.length() as u32
-        }
-    }
-    fn mixin_binding(
-        value: Option<u32>,
-        default: Option<u32>,
-        syntax: u8,
-    ) -> MixinBinding<MixinDependencies> {
-        MixinBinding {
-            value: value.map(Rc::new),
-            default_value: default.map(Rc::new),
-            syntax,
-        }
-    }
-    #[test]
-    fn mixin_hash_and_equality_follow_member_value_and_parent_semantics() {
-        type Bindings = MixinParameterBindings<MixinDependencies>;
-        let key = String::from("--a");
-        let make = |binding, local: Rc<u32>, conditional: HashMap<_, _>, parent| {
-            Bindings::new(
-                HashMap::from([(key.clone(), binding)]),
-                HashMap::from([(key.clone(), local)]),
-                conditional,
-                parent,
-            )
-        };
-        let local = Rc::new(77);
-        let a = make(
-            mixin_binding(None, Some(8), 2),
-            local.clone(),
-            HashMap::new(),
-            None,
-        );
-        let expected = foundation::HashInts(
-            foundation::HashInts(1234, foundation::HashInts(3, 5678)),
-            foundation::HashInts(3 ^ 4321, 77),
-        );
-        assert_eq!(a.GetHash(), expected);
-        let conditional = HashMap::from([(
-            key.clone(),
-            vec![MixinCQDependentValue {
-                data: Rc::new(7),
-                container_queries: Rc::new(1),
-            }],
-        )]);
-        let b = make(
-            mixin_binding(None, Some(8), 2),
-            local.clone(),
-            conditional,
-            None,
-        );
-        assert!(a == b);
-        assert_eq!(a.GetHash(), b.GetHash());
-        let different_default = make(
-            mixin_binding(None, Some(9), 2),
-            local.clone(),
-            HashMap::new(),
-            None,
-        );
-        assert!(a != different_default);
-        assert_eq!(a.GetHash(), different_default.GetHash());
-        let different_syntax = make(
-            mixin_binding(None, Some(8), 3),
-            local.clone(),
-            HashMap::new(),
-            None,
-        );
-        assert!(a != different_syntax);
-        let equivalent_value_different_pointer = make(
-            mixin_binding(None, Some(8), 2),
-            Rc::new(77),
-            HashMap::new(),
-            None,
-        );
-        assert!(a != equivalent_value_different_pointer);
-        let pa = Rc::new(a);
-        let pb = Rc::new(b);
-        let empty =
-            |parent| Bindings::new(HashMap::new(), HashMap::new(), HashMap::new(), Some(parent));
-        let ca = empty(pa);
-        let cb = empty(pb);
-        assert!(ca == cb);
-        assert_eq!(ca.GetHash(), expected);
-    }
-    struct Observer {
-        seen: Vec<Rc<StyleRuleBase<Dependencies>>>,
-    }
-    impl StyleRuleChangeObserver<Rc<StyleRuleBase<Dependencies>>> for Observer {
-        fn NotifyRuleChanged(&mut self, rule: &Rc<StyleRuleBase<Dependencies>>) {
-            self.seen.push(Rc::clone(rule));
-        }
-    }
-    #[test]
-    fn child_mutation_uses_identity_hint_and_notifies_inserted_or_removed_rule() {
-        let a = layer("same");
-        let b = layer("same");
-        let c = layer("next");
-        let mut rule =
-            StyleRule::<Dependencies>::CreateWithoutProperties(SelectorFixture([0, 1, 2], None));
-        assert!(rule.ChildRules().is_none());
-        assert_eq!(
-            rule.ReplaceChildRuleIfExists(&a, Rc::clone(&b), 0),
-            usize::MAX
-        );
-        rule.SetProperties(property(true, false));
-        assert!(rule.HasParsedProperties());
-        let mut observer = Observer { seen: Vec::new() };
-        rule.WrapperInsertRule(Some(&mut observer), 0, Rc::clone(&a));
-        rule.WrapperInsertRule(None, 1, Rc::clone(&b));
-        assert!(Rc::ptr_eq(&observer.seen[0], &a));
-        assert_eq!(rule.ReplaceChildRuleIfExists(&b, Rc::clone(&c), 0), 1);
-        assert_eq!(rule.ReplaceChildRuleIfExists(&a, Rc::clone(&c), 0), 0);
-        rule.WrapperRemoveRule(Some(&mut observer), 0);
-        assert!(Rc::ptr_eq(&observer.seen[1], &c));
-        assert_eq!(rule.ChildRules().unwrap().len(), 1);
-        let mut duplicate = vec![Rc::clone(&a), Rc::clone(&a)];
-        assert_eq!(
-            ReplaceStyleRuleInVector(&a, Rc::clone(&b), 1, &mut duplicate),
-            1
-        );
-        assert!(Rc::ptr_eq(&duplicate[0], &a));
-        let missing = layer("same");
-        assert_eq!(
-            ReplaceStyleRuleInVector(&missing, c, 0, &mut duplicate),
-            usize::MAX
-        );
-    }
-    #[test]
-    fn moved_style_drops_bindings_but_retains_lazy_state_and_children() {
-        let properties = property(true, false);
-        let binding = Rc::new(BindingFixture(8));
-        let original = StyleRule::<Dependencies>::Create(
-            SelectorFixture([1, 2, 3], None),
-            Rc::clone(&properties),
-            Some(binding),
-        );
-        assert_eq!(original.GetMixinParameterBindings().unwrap().0, 8);
-        let child = layer("base");
-        original.AddChildRule(Rc::clone(&child));
-        let moved = StyleRule::CreateWithSelectors(SelectorFixture([8, 9, 10], None), original);
-        assert!(moved.GetMixinParameterBindings().is_none());
-        assert!(Rc::ptr_eq(&moved.Properties(), &properties));
-        assert!(Rc::ptr_eq(&moved.ChildRules().unwrap()[0], &child));
-        assert_eq!(*moved.FirstSelector(), 8);
     }
     #[test]
     fn inherited_classification_and_mixin_contents_remain_distinct() {
@@ -2963,471 +1624,5 @@ mod tests {
             .map(|s| s.Utf8())
             .collect();
         assert_eq!(values, ["\\31 st.a\\.b", "", "tail"]);
-    }
-    // This backend records the real switch's constructor/parent/count calls;
-    // it is a dispatch observation fixture, not a production CSSOM object.
-    struct WrapperFixture {
-        kind: RuleType,
-        parent: Option<RuleType>,
-        sheet: Option<u8>,
-        hint: usize,
-    }
-    struct WrapperBackend {
-        events: Vec<&'static str>,
-    }
-    impl StyleRuleCSSOMBackend<Dependencies> for WrapperBackend {
-        type CSSRule = WrapperFixture;
-        type CSSStyleSheet = u8;
-        fn CountCSSPageRule(&mut self, _sheet: &u8) {
-            self.events.push("count page");
-        }
-        fn SetParentRule(&mut self, rule: &mut WrapperFixture, parent: &WrapperFixture) {
-            self.events.push("parent");
-            rule.parent = Some(parent.kind);
-        }
-        fn NewCSSStyleRule(
-            &mut self,
-            _rule: &StyleRule<Dependencies>,
-            sheet: Option<&u8>,
-            position_hint: usize,
-        ) -> WrapperFixture {
-            self.events.push("Style");
-            WrapperFixture {
-                kind: RuleType::kStyle,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: position_hint,
-            }
-        }
-        fn NewCSSPageRule(
-            &mut self,
-            _rule: &StyleRulePage<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Page");
-            WrapperFixture {
-                kind: RuleType::kPage,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSPageMarginRule(
-            &mut self,
-            _rule: &StyleRulePageMargin<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("PageMargin");
-            WrapperFixture {
-                kind: RuleType::kPageMargin,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSLocationRule(
-            &mut self,
-            _rule: &UnusedDependency,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Location");
-            WrapperFixture {
-                kind: RuleType::kLocation,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSNavigationRule(
-            &mut self,
-            _rule: &StyleRuleNavigation<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Navigation");
-            WrapperFixture {
-                kind: RuleType::kNavigation,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSPropertyRule(
-            &mut self,
-            _rule: &StyleRuleProperty<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Property");
-            WrapperFixture {
-                kind: RuleType::kProperty,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSFontFaceRule(
-            &mut self,
-            _rule: &StyleRuleFontFace<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("FontFace");
-            WrapperFixture {
-                kind: RuleType::kFontFace,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSFontPaletteValuesRule(
-            &mut self,
-            _rule: &UnusedDependency,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("FontPaletteValues");
-            WrapperFixture {
-                kind: RuleType::kFontPaletteValues,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSFontFeatureValuesRule(
-            &mut self,
-            _rule: &UnusedDependency,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("FontFeatureValues");
-            WrapperFixture {
-                kind: RuleType::kFontFeatureValues,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSMediaRule(
-            &mut self,
-            _rule: &StyleRuleMedia<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Media");
-            WrapperFixture {
-                kind: RuleType::kMedia,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSNestedDeclarationsRule(
-            &mut self,
-            _rule: &NestedFixture,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("NestedDeclarations");
-            WrapperFixture {
-                kind: RuleType::kNestedDeclarations,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSFunctionDeclarationsRule(
-            &mut self,
-            _rule: &UnusedDependency,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("FunctionDeclarations");
-            WrapperFixture {
-                kind: RuleType::kFunctionDeclarations,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSFunctionRule(
-            &mut self,
-            _rule: &StyleRuleFunction<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Function");
-            WrapperFixture {
-                kind: RuleType::kFunction,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSScopeRule(
-            &mut self,
-            _rule: &StyleRuleScope<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Scope");
-            WrapperFixture {
-                kind: RuleType::kScope,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSSupportsRule(
-            &mut self,
-            _rule: &StyleRuleSupports<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Supports");
-            WrapperFixture {
-                kind: RuleType::kSupports,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSImportRule(
-            &mut self,
-            _rule: &UnusedDependency,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Import");
-            WrapperFixture {
-                kind: RuleType::kImport,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSKeyframesRule(
-            &mut self,
-            _rule: &UnusedDependency,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Keyframes");
-            WrapperFixture {
-                kind: RuleType::kKeyframes,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSLayerBlockRule(
-            &mut self,
-            _rule: &StyleRuleLayerBlock<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("LayerBlock");
-            WrapperFixture {
-                kind: RuleType::kLayerBlock,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSLayerStatementRule(
-            &mut self,
-            _rule: &StyleRuleLayerStatement,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("LayerStatement");
-            WrapperFixture {
-                kind: RuleType::kLayerStatement,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSNamespaceRule(
-            &mut self,
-            _rule: &UnusedDependency,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Namespace");
-            WrapperFixture {
-                kind: RuleType::kNamespace,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSContainerRule(
-            &mut self,
-            _rule: &StyleRuleContainer<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Container");
-            WrapperFixture {
-                kind: RuleType::kContainer,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSCounterStyleRule(
-            &mut self,
-            _rule: &UnusedDependency,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("CounterStyle");
-            WrapperFixture {
-                kind: RuleType::kCounterStyle,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSStartingStyleRule(
-            &mut self,
-            _rule: &StyleRuleStartingStyle<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("StartingStyle");
-            WrapperFixture {
-                kind: RuleType::kStartingStyle,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSViewTransitionRule(
-            &mut self,
-            _rule: &UnusedDependency,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("ViewTransition");
-            WrapperFixture {
-                kind: RuleType::kViewTransition,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSPositionTryRule(
-            &mut self,
-            _rule: &UnusedDependency,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("PositionTry");
-            WrapperFixture {
-                kind: RuleType::kPositionTry,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSCustomMediaRule(
-            &mut self,
-            _rule: &StyleRuleCustomMedia<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("CustomMedia");
-            WrapperFixture {
-                kind: RuleType::kCustomMedia,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSMixinRule(
-            &mut self,
-            _rule: &StyleRuleMixin<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Mixin");
-            WrapperFixture {
-                kind: RuleType::kMixin,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSResultRule(
-            &mut self,
-            _rule: &StyleRuleResult<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Result");
-            WrapperFixture {
-                kind: RuleType::kResult,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSPrivateRule(
-            &mut self,
-            _rule: &StyleRulePrivate<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Private");
-            WrapperFixture {
-                kind: RuleType::kPrivate,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSApplyMixinRule(
-            &mut self,
-            _rule: &StyleRuleApplyMixin<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("ApplyMixin");
-            WrapperFixture {
-                kind: RuleType::kApplyMixin,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-        fn NewCSSContentsRule(
-            &mut self,
-            _rule: &StyleRuleContentsStatement<Dependencies>,
-            sheet: Option<&u8>,
-        ) -> WrapperFixture {
-            self.events.push("Contents");
-            WrapperFixture {
-                kind: RuleType::kContents,
-                parent: None,
-                sheet: sheet.copied(),
-                hint: usize::MAX,
-            }
-        }
-    }
-    #[test]
-    fn cssom_dispatch_counts_page_before_construction_and_sets_parent_after() {
-        let mut backend = WrapperBackend { events: Vec::new() };
-        let page = StyleRuleBase::<Dependencies>::Page(StyleRulePage::new(
-            Rc::new(SelectorFixture([1, 2, 3], None)),
-            property(true, false),
-            Vec::new(),
-        ));
-        let wrapper = page.CreateCSSOMWrapper(&mut backend, 4, Some(&9), true);
-        assert_eq!(backend.events, ["count page", "Page"]);
-        assert_eq!(wrapper.kind, RuleType::kPage);
-        assert_eq!(wrapper.sheet, Some(9));
-        backend.events.clear();
-        let parent = WrapperFixture {
-            kind: RuleType::kMedia,
-            parent: None,
-            sheet: None,
-            hint: 0,
-        };
-        let wrapper = page.CreateCSSOMWrapperForRule(&mut backend, 4, Some(&parent), true);
-        assert_eq!(backend.events, ["Page", "parent"]);
-        assert_eq!(wrapper.parent, Some(RuleType::kMedia));
-        assert_eq!(wrapper.sheet, None);
-        backend.events.clear();
-        page.CreateCSSOMWrapper(&mut backend, 0, Some(&9), false);
-        assert_eq!(backend.events, ["Page"]);
-        let style = StyleRuleBase::<Dependencies>::Style(Rc::new(StyleRule::Create(
-            SelectorFixture([1, 2, 3], None),
-            property(true, false),
-            None,
-        )));
-        let wrapper = style.CreateCSSOMWrapper(&mut backend, 77, None, false);
-        assert_eq!(wrapper.kind, RuleType::kStyle);
-        assert_eq!(wrapper.hint, 77);
-        let charset = StyleRuleBase::<Dependencies>::Charset(StyleRuleCharset::new());
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-            || charset.CreateCSSOMWrapper(&mut backend, 0, None, false)
-        ))
-        .is_err());
     }
 }

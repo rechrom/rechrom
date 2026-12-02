@@ -96,7 +96,7 @@ impl DocumentCSSOMContext {
             crate::production_css_value::ProductionCSSValueDispatch,
         >,
     > {
-        CSSParserImpl::<Backend>::ParseInlineStyleDeclarationForElement(
+        CSSParserImpl::ParseInlineStyleDeclarationForElement(
             text,
             &mut InlineElement {
                 source: self.clone(),
@@ -162,7 +162,7 @@ impl DocumentCSSOMContext {
                 }),
             None,
         );
-        CSSParserImpl::<Backend>::ParseValue(
+        CSSParserImpl::ParseValue(
             &mut set,
             id,
             foundation::StringView::from(value),
@@ -175,22 +175,24 @@ pub struct InlineElement {
     source: DocumentCSSOMContext,
     sheet: Rc<StyleSheetContents<Backend>>,
 }
-impl CSSParserImplInlineElementBackend for Backend {
-    type Element = InlineElement;
-    fn ElementDocument(element: &InlineElement) -> DocumentHandle<Self> {
-        element.source.document.clone()
+// The Element facts CSSParserImpl::ParseInlineStyleDeclaration reads
+// (css_parser_impl.cc:370-387): its Document, the Document's ElementSheet,
+// IsA<HTMLElement> and Document::InQuirksMode.
+impl InlineElement {
+    pub(crate) fn GetDocument(&self) -> DocumentHandle<Backend> {
+        self.source.document.clone()
     }
-    fn ElementSheetParserContext(element: &InlineElement) -> Rc<CSSParserContext<Self>> {
-        element.sheet.ParserContext().clone()
+    pub(crate) fn ElementSheetParserContext(&self) -> Rc<CSSParserContext<Backend>> {
+        self.sheet.ParserContext().clone()
     }
-    fn IsHTMLElement(element: &InlineElement) -> bool {
-        element.source.is_html_element
+    pub(crate) fn IsHTMLElement(&self) -> bool {
+        self.source.is_html_element
     }
-    fn ElementDocumentInQuirksMode(element: &InlineElement) -> bool {
-        element.source.in_quirks_mode
+    pub(crate) fn InQuirksMode(&self) -> bool {
+        self.source.in_quirks_mode
     }
-    fn ElementSheetContents(element: &mut InlineElement) -> &mut Rc<StyleSheetContents<Self>> {
-        &mut element.sheet
+    pub(crate) fn ElementSheetContents(&mut self) -> &mut Rc<StyleSheetContents<Backend>> {
+        &mut self.sheet
     }
 }
 impl DocumentCSSOMSource {

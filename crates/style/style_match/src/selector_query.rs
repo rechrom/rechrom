@@ -47,9 +47,6 @@ use crate::css_selector::{
     QualifiedName, RelationType,
 };
 use crate::css_selector_list::CSSSelectorList;
-use crate::parser::css_nesting_type::CSSNestingType;
-use crate::parser::css_parser::{CSSParser, CSSParserBackend};
-use crate::parser::css_parser_context::{CSSParserContext, DocumentSnapshot};
 use crate::selector_checker::{Mode, SelectorChecker, SelectorCheckingContext};
 use crate::selector_document::{AttributeMatches, SelectorDocument};
 use crate::selector_filter::{
@@ -982,54 +979,6 @@ pub struct SelectorQueryCache {
 impl SelectorQueryCache {
     pub fn new() -> Self {
         Self::default()
-    }
-    pub fn Add<P: CSSParserBackend<CSSSelector = CSSSelector>>(
-        &mut self,
-        selectors: &AtomicString,
-        document: &DocumentSnapshot<P>,
-    ) -> Result<Rc<SelectorQuery>, SelectorQuerySyntaxError> {
-        if selectors.empty() {
-            return Err(SelectorQuerySyntaxError {
-                message: "The provided selector is empty.".into(),
-            });
-        }
-        if let Some(query) = self.entries_.get(selectors) {
-            return Ok(query.clone());
-        }
-        let context = CSSParserContext::<P>::FromDocumentWithOptions(
-            document,
-            document.base_url.clone(),
-            true,
-            P::EmptyReferrer(),
-            P::EmptyTextEncoding(),
-            crate::css_resource_fetch_restriction::ResourceFetchRestriction::kNone,
-        );
-        let mut arena = vec![];
-        let text = String::from_utf16(selectors.utf16_units().expect("nonempty selector atom"));
-        let vector = CSSParser::<P>::ParseSelector(
-            &context,
-            CSSNestingType::kNone,
-            None,
-            None,
-            &text,
-            &mut arena,
-        );
-        if vector.is_empty() {
-            let mut message = vec![b'\'' as u16];
-            message.extend_from_slice(selectors.utf16_units().unwrap());
-            message.extend("' is not a valid selector.".encode_utf16());
-            return Err(SelectorQuerySyntaxError {
-                message: String::from_utf16(&message),
-            });
-        }
-        let list = CSSSelectorList::AdoptSelectorVector(vector.to_vec());
-        let query = Rc::new(SelectorQuery::new(list));
-        if self.entries_.len() == 256 {
-            let key = self.entries_.keys().next().unwrap().clone();
-            self.entries_.remove(&key);
-        }
-        self.entries_.insert(selectors.clone(), query.clone());
-        Ok(query)
     }
     /// Direct dependency used by Document's selector cache. The selector
     /// parser does not require declaration/color/stylesheet backend methods.

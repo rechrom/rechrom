@@ -107,7 +107,7 @@ impl<'a> CSSIfParser<'a> {
             {
                 let mut guard = RestoringBlockGuard::new(stream);
                 guard.ConsumeWhitespace();
-                let mut parser = CSSParserImpl::<Backend>::new(Some(self.context), None);
+                let mut parser = CSSParserImpl::new(Some(self.context), None);
                 let result = CSSSupportsParser::ConsumeSupportsCondition(&mut guard, &mut parser);
                 if result != SupportsResult::kParseFailure && guard.Release() {
                     return Some(Rc::new(IfCondition::Supports(
@@ -118,7 +118,7 @@ impl<'a> CSSIfParser<'a> {
             {
                 let mut guard = RestoringBlockGuard::new(stream);
                 guard.ConsumeWhitespace();
-                let mut parser = CSSParserImpl::<Backend>::new(Some(self.context), None);
+                let mut parser = CSSParserImpl::new(Some(self.context), None);
                 if guard.Peek().GetType() == kIdentToken
                     && parser.ConsumeSupportsDeclaration(&mut guard)
                     && guard.Release()

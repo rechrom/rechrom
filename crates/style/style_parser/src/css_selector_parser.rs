@@ -26,7 +26,6 @@ use crate::css_selector::*;
 use crate::css_selector_list::CSSSelectorList;
 use foundation::StringView;
 use foundation::{AtomicString, CSSValueID, String};
-use layout_style::style::computed_style_constants::PseudoId;
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
 use std::rc::Rc;
@@ -312,15 +311,6 @@ impl Default for SelectorParserFeatures {
         }
     }
 }
-/// The node/document and pseudo-element exposure collaborators used by CSSOM.
-pub trait CSSSelectorPseudoElementContext {
-    fn HasParent(&self) -> bool;
-    fn Runtime(&self) -> &dyn CSSSelectorRuntime;
-    fn CSSOMGetComputedStylePseudoElementRequiresColonEnabled(&self) -> bool;
-    fn IsWebExposed(&self, pseudo: PseudoId) -> bool;
-    fn CountPseudoElementWithoutColon(&self);
-}
-
 pub trait CSSSelectorParserObserver {
     fn ObserveSelector(&mut self, start: u32, end: u32);
 }
@@ -473,38 +463,7 @@ impl CSSCustomIdentValue {
         }
     }
 }
-// navigation_query.h:25-38; navigation_query.cc:60-80.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NavigationLocationType {
-    kLocationName,
-    kUrlPattern,
-    kUrl,
-}
-pub struct NavigationLocation {
-    pub location_type: NavigationLocationType,
-    pub value: AtomicString,
-}
-impl CSSSelectorNavigationLocation for NavigationLocation {
-    fn SerializeTo(&self, output: &mut Vec<u16>) {
-        use crate::css_markup::{SerializeIdentifierTo, SerializeStringTo};
-        let value = String::from_utf16(self.value.utf16_units().unwrap_or(&[]));
-        match self.location_type {
-            NavigationLocationType::kLocationName => SerializeIdentifierTo(&value, output, false),
-            NavigationLocationType::kUrlPattern | NavigationLocationType::kUrl => {
-                output.extend(
-                    if self.location_type == NavigationLocationType::kUrl {
-                        "url("
-                    } else {
-                        "url-pattern("
-                    }
-                    .encode_utf16(),
-                );
-                SerializeStringTo(&value, output);
-                output.push(b')' as u16);
-            }
-        }
-    }
-}
+// NavigationLocation (navigation_query.h:25-38) lives with CSSSelector.
 pub struct NavigationParser;
 impl NavigationParser {
     // cpp: navigation_parser.cc:129-177. The BlockGuard owns quoted functions;
@@ -2186,118 +2145,6 @@ impl CSSSelectorParser {
         }
         PseudoType::kPseudoUnknown
     }
-    // cpp: css_selector_parser.cc:1014-1144. Node/exposure and use counters
-    // are supplied by the caller; token parsing uses the same selector parser.
-    pub fn ParsePseudoElement(
-        text: &String,
-        parent: &impl CSSSelectorPseudoElementContext,
-        features: SelectorParserFeatures,
-        argument: &mut AtomicString,
-    ) -> PseudoId {
-        let context = SelectorParserContext {
-            html: true,
-            quirks: false,
-        };
-        let options = SelectorParserOptions {
-            features,
-            runtime_context: Some(parent.Runtime()),
-            ..SelectorParserOptions::default()
-        };
-        {
-            let mut stream = CSSParserTokenStream::<CSSTokenizer>::new(StringView::from(text), 0);
-            stream.EnsureLookAhead();
-            let mut colons = 0;
-            if stream.Peek().GetType() == kColonToken {
-                stream.Consume();
-                colons += 1;
-            }
-            if stream.Peek().GetType() == kColonToken {
-                stream.Consume();
-                colons += 1;
-            }
-            let token = stream.Peek().clone();
-            if token.GetType() == kIdentToken {
-                stream.Consume();
-                if token.Value().Span16().iter().any(|c| *c > 127)
-                    || stream.Peek().GetType() != kEOFToken
-                {
-                    return PseudoId::kPseudoIdInvalid;
-                }
-                let name = token.Value().ToAtomicString().ToAsciiLower();
-                let pseudo = Self::ParsePseudoType(
-                    &name,
-                    false,
-                    &PseudoContext {
-                        context: &context,
-                        runtime: options.runtime_context,
-                    },
-                );
-                let id = GetPseudoId(pseudo);
-                if matches!(
-                    id,
-                    PseudoId::kPseudoIdBefore
-                        | PseudoId::kPseudoIdAfter
-                        | PseudoId::kPseudoIdFirstLetter
-                        | PseudoId::kPseudoIdFirstLine
-                ) {
-                    if colons == 0 {
-                        if parent.HasParent() {
-                            parent.CountPseudoElementWithoutColon();
-                        }
-                        if parent.CSSOMGetComputedStylePseudoElementRequiresColonEnabled() {
-                            return PseudoId::kPseudoIdNone;
-                        }
-                    }
-                    return id;
-                }
-                if matches!(
-                    pseudo,
-                    PseudoType::kPseudoWebKitCustomElement
-                        | PseudoType::kPseudoBlinkInternalElement
-                ) && colons == 2
-                {
-                    return PseudoId::kPseudoIdNone;
-                }
-            }
-            if colons != 2 {
-                return if colons == 1 {
-                    PseudoId::kPseudoIdInvalid
-                } else {
-                    PseudoId::kPseudoIdNone
-                };
-            }
-        }
-        let mut parser = Parser::new(&context, &options, false);
-        let mut stream = CSSParserTokenStream::<CSSTokenizer>::new(StringView::from(text), 0);
-        let Some(selector) = parser.pseudo(&mut stream, &mut ResultFlags::default()) else {
-            return PseudoId::kPseudoIdInvalid;
-        };
-        if !stream.AtEnd() || selector.Match() != MatchType::kPseudoElement {
-            return PseudoId::kPseudoIdInvalid;
-        }
-        let id = GetPseudoId(selector.GetPseudoType());
-        if !parent.IsWebExposed(id) {
-            return PseudoId::kPseudoIdInvalid;
-        }
-        match id {
-            PseudoId::kPseudoIdScrollButton | PseudoId::kPseudoIdHighlight => {
-                *argument = (*selector.Argument()).clone()
-            }
-            PseudoId::kPseudoIdViewTransitionGroup
-            | PseudoId::kPseudoIdViewTransitionGroupChildren
-            | PseudoId::kPseudoIdViewTransitionImagePair
-            | PseudoId::kPseudoIdViewTransitionOld
-            | PseudoId::kPseudoIdViewTransitionNew => {
-                let names = selector.IdentList();
-                if names.len() != 1 || names[0] == *UniversalSelectorAtom() {
-                    return PseudoId::kPseudoIdInvalid;
-                }
-                *argument = names[0].clone();
-            }
-            _ => {}
-        }
-        id
-    }
     // cpp: .cc:2474-2603. Typed features retain the checked 16-bit table
     // representation; source key lengths avoid allocating an UTF-8 lookup key.
     fn FeatureForWebKitCustomPseudoElement(name: &AtomicString) -> SelectorWebFeature {
@@ -3213,115 +3060,6 @@ mod tests {
         )
         .is_empty());
         assert_eq!(arena.len(), 4); // The list was committed before whole-stream rejection.
-    }
-    struct PseudoElementContext {
-        requires_colon: bool,
-        without_colon: std::cell::Cell<usize>,
-    }
-    impl CSSSelectorPseudoElementContext for PseudoElementContext {
-        fn HasParent(&self) -> bool {
-            true
-        }
-        fn Runtime(&self) -> &dyn CSSSelectorRuntime {
-            &EnabledRuntime
-        }
-        fn CSSOMGetComputedStylePseudoElementRequiresColonEnabled(&self) -> bool {
-            self.requires_colon
-        }
-        fn IsWebExposed(&self, id: PseudoId) -> bool {
-            matches!(
-                id,
-                PseudoId::kPseudoIdMarker
-                    | PseudoId::kPseudoIdHighlight
-                    | PseudoId::kPseudoIdScrollButton
-                    | PseudoId::kPseudoIdViewTransitionOld
-            )
-        }
-        fn CountPseudoElementWithoutColon(&self) {
-            self.without_colon.set(self.without_colon.get() + 1);
-        }
-    }
-    #[test]
-    fn cssom_pseudo_elements_use_legacy_colons_exposure_and_argument_rules() {
-        let mut context = PseudoElementContext {
-            requires_colon: false,
-            without_colon: std::cell::Cell::new(0),
-        };
-        let features = SelectorParserFeatures::default();
-        let mut argument = AtomicString::default();
-        for text in ["before", ":before", "::BEFORE", r":bef\oRE"] {
-            assert_eq!(
-                CSSSelectorParser::ParsePseudoElement(
-                    &String::from(text),
-                    &context,
-                    features,
-                    &mut argument
-                ),
-                PseudoId::kPseudoIdBefore,
-                "{text}"
-            );
-        }
-        assert_eq!(context.without_colon.get(), 1);
-        context.requires_colon = true;
-        assert_eq!(
-            CSSSelectorParser::ParsePseudoElement(
-                &String::from("before"),
-                &context,
-                features,
-                &mut argument
-            ),
-            PseudoId::kPseudoIdNone
-        );
-        for (text, id) in [
-            ("marker", PseudoId::kPseudoIdNone),
-            (":marker", PseudoId::kPseudoIdInvalid),
-            ("::marker", PseudoId::kPseudoIdMarker),
-            ("::marker ", PseudoId::kPseudoIdInvalid),
-            ("::-webkit-custom", PseudoId::kPseudoIdNone),
-            ("::-internal-custom", PseudoId::kPseudoIdNone),
-            ("::placeholder", PseudoId::kPseudoIdInvalid),
-            ("::view-transition-old(*)", PseudoId::kPseudoIdInvalid),
-            (
-                "::view-transition-old(hero.card)",
-                PseudoId::kPseudoIdInvalid,
-            ),
-        ] {
-            assert_eq!(
-                CSSSelectorParser::ParsePseudoElement(
-                    &String::from(text),
-                    &context,
-                    features,
-                    &mut argument
-                ),
-                id,
-                "{text}"
-            );
-        }
-        for (text, id, arg) in [
-            (
-                "::highlight(custom)",
-                PseudoId::kPseudoIdHighlight,
-                "custom",
-            ),
-            ("::scroll-button(up)", PseudoId::kPseudoIdScrollButton, "up"),
-            (
-                "::view-transition-old(hero)",
-                PseudoId::kPseudoIdViewTransitionOld,
-                "hero",
-            ),
-        ] {
-            assert_eq!(
-                CSSSelectorParser::ParsePseudoElement(
-                    &String::from(text),
-                    &context,
-                    features,
-                    &mut argument
-                ),
-                id,
-                "{text}"
-            );
-            assert_eq!(argument.Utf8(), arg);
-        }
     }
     #[test]
     fn compound_pseudos_restrict_nested_lists_and_host_marks_has_arguments() {

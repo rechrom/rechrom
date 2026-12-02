@@ -66,7 +66,7 @@ impl StyleScope {
         None
     }
     pub fn Consume<T: TokenStreamTokenizer>(
-        parser: &mut CSSParserImpl<'_, Backend>,
+        parser: &mut CSSParserImpl<'_>,
         s: &mut CSSParserTokenStream<'_, T>,
         nesting: CSSNestingType,
         parent: Option<Rc<StyleRule<Backend>>>,
@@ -115,7 +115,7 @@ impl StyleScope {
     }
 }
 fn ConsumeEnclosedBoundary<T: TokenStreamTokenizer>(
-    parser: &mut CSSParserImpl<'_, Backend>,
+    parser: &mut CSSParserImpl<'_>,
     s: &mut CSSParserTokenStream<'_, T>,
     nesting: CSSNestingType,
     parent: Option<Rc<StyleRule<Backend>>>,

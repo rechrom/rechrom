@@ -439,17 +439,6 @@ pub fn AtRuleFeatureForID(id: CSSAtRuleID) -> Option<AtRuleFeature> {
         .map(|entry| entry.feature)
 }
 
-pub trait AtRuleCounter {
-    fn Count(&mut self, feature: AtRuleFeature);
-}
-
-// The C++ CSSParserContext call is represented by its one-method boundary.
-pub fn CountAtRule(counter: &mut impl AtRuleCounter, id: CSSAtRuleID) {
-    if let Some(feature) = AtRuleFeatureForID(id) {
-        counter.Count(feature);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -501,20 +490,5 @@ mod tests {
             );
             assert_eq!(CssAtRuleIDToString(entry.entry.id), Some(entry.entry.name));
         }
-    }
-
-    #[test]
-    fn count_routes_the_table_feature() {
-        #[derive(Default)]
-        struct Counter(Vec<AtRuleFeature>);
-        impl AtRuleCounter for Counter {
-            fn Count(&mut self, feature: AtRuleFeature) {
-                self.0.push(feature);
-            }
-        }
-        let mut counter = Counter::default();
-        CountAtRule(&mut counter, CSSAtRuleID::kCSSAtRuleTopLeft);
-        CountAtRule(&mut counter, CSSAtRuleID::kCSSAtRuleInvalid);
-        assert_eq!(counter.0, vec![AtRuleFeature::CSSAtRulePageMargin]);
     }
 }

@@ -917,7 +917,7 @@ impl<'d> SelectorDocument<'d> {
     /// cpp: CSSSelector navigation location matching (`:link-to()`).
     pub fn NavigationLocationMatches(
         &self,
-        _location: &dyn crate::css_selector::CSSSelectorNavigationLocation,
+        _location: &crate::css_selector::NavigationLocation,
         _e: &usize,
     ) -> bool {
         panic!("Chromium DOM/runtime collaborator pending: NavigationLocationMatches")
