@@ -74,7 +74,7 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 | # | Boundary | Interface | How data crosses |
 |---|---|---|---|
 | 1 | Loader → DOM | `url_loader` request/response bytes feed `loader`'s `HTMLDocumentParser`; edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with `loader::ScriptHost` as the only injected service (parser-blocking script runs mid-parse). | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
-| 2 | DOM → Style | `DocumentStyleEngine::Update(owner: &mut impl StyleDocument, &MediaValuesCachedData, UserAgentStyleSheetInput) -> StyleUpdateImpact` | Style reads the live DOM through `StyleDocument` and stores each `ComputedStyle` owner on its element. |
+| 2 | DOM → Style | Doors on `style::StyleEngine`: `Apply(&mut DOM, StyleMutation) -> LifecycleInvalidation` for every outside input (media values, font metrics, theme, interaction and page-focus state, ...; Blink `StyleEngine::MediaQueryAffectingValueChanged` and friends) and `Update(&mut DOM) -> Result<StyleUpdateResult, DocumentStyleError>` for the lifecycle (Blink `Document::UpdateStyleAndLayoutTree`); `UpdateForElement` resolves one script-queried element (`Element::EnsureComputedStyle`); `Query()` is the borrowed read view. | Style reads the live DOM, its sheets and the media values `Apply` stored, and stores each `ComputedStyle` owner on its element. |
 | 3 | Style → Layout | `layout::LayoutEngine::ApplyMutation(LayoutMutation<'_>)` then `Layout()`; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::views::*` views. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `LayoutPaintOutput` wraps a `LayoutResultHandle`, walked with `PaintFragmentCursor`. | Paint walks the resident fragments and their attached Paint sidecars in place. |
 | 5 | Paint → Layerize | `LayerizeEngine` runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`), then cc's `UpdateLayers` / `WillCommit`. | Borrowed artifact on the document sequence. |
@@ -142,17 +142,41 @@ delivery and its microtask queue. DOM hosts Chromium's `LayoutTreeBuilder`
 through the boundary-3 transaction. It does not otherwise call downstream
 engines and does not own computed layout or pixels.
 
-**Style**: `style_parser` (CSS syntax) → `style_sheets` (Blink's
-style-sheet layer: StyleSheetContents and StyleRule classes, CSSParserImpl,
-RuleSet, ActiveStyleSheets, MediaQueryEvaluator/MediaValues, container-query
-parsing, PropertyRegistry, UA sheets, StyleScope, @import) →
-`style_invalidation` (style dirty bits on the dom Node) → `style_recalc`
-(Element::RecalcStyle: StyleRecalcChange propagation, old/new ComputedStyle
-difference) driving `style_match` (selector matching) → `style_resolve`
-(cascade → `ComputedStyle`), then the style is stored on the element.
-Shared model: `style_model`. The trace categories `style_rules` (for
-`style_sheets`), `style_walk`, `style_diff` and `style_commit` outlive their
-former crates.
+**Style**: `style` is the facade and lifecycle orchestrator (Blink
+StyleEngine and Document's style lifecycle: recalc walk, commit onto the
+element) → `style_recalc` (StyleRecalcChange propagation, old/new
+ComputedStyle difference) → `style_resolve` (StyleResolver,
+StyleResolverState, StyleCascade, ElementRuleCollector, container
+queries; cascade → `ComputedStyle`) → `style_match` (SelectorChecker,
+SelectorFilter) → `style_sheets` (Blink's style-sheet layer:
+StyleSheetContents and the StyleRule classes, RuleSet and RuleFeatureSet,
+CSSParserImpl, ActiveStyleSheets, MediaQueryEvaluator / MediaValues,
+container-query parsing, PropertyRegistry, UA sheets, StyleScope,
+@import) → `style_invalidation` (InvalidationSet, StyleInvalidator and the
+style dirty bits on the dom Node; below `style_sheets` because
+RuleFeatureSet builds invalidation sets) → the value packages
+`style_parser` (CSS syntax, CSSValue classes) and `style_model`. Each
+package names only packages after it, none names the facade, and there is
+no backend or adapter layer: the kernels work on the concrete Document,
+Element, sheet, rule and resolver types, and a trait exists only for a
+Blink virtual class or an embedder service.
+`StyleEngine` has two doors: `Apply(&mut DOM, StyleMutation) ->
+LifecycleInvalidation` (every outside input; the Page sends media values,
+font metrics, theme and interaction or page-focus changes through it, and
+Style keeps them for the next Update) and `Update(&mut DOM) ->
+Result<StyleUpdateResult, DocumentStyleError>` (the style lifecycle; Style
+selects its own UA sheets; `FontPending` asks the Page to complete
+announced font loads and run Update again), plus `UpdateForElement` for a
+script-queried element (Element::EnsureComputedStyle). The output is read
+through `Query()` (a `style::queries::StyleQuery` view over the live
+engine). Outside `crates/style` code names only these doors, their values
+and the `style::{mutation, queries}` and value topics (`style::testing` in
+tests), and depends on no internal Style package; `tools/crate_ladder`
+(`style_three_doors`) enforces it and lists the remaining allowances.
+Trace categories: `style_rules` (sheet and RuleSet work), `style_walk`
+(recalc traversal), `style_diff` (style difference) and `style_commit`
+(storing on the element) outlive their former packages so traces stay
+comparable.
 
 - Input borrows the live DOM/CSSOM facts, pending changes, page environment,
   stylesheet owners and the small font or container inputs it needs. Do not
