@@ -147,7 +147,7 @@ impl DocumentStyleEngine {
             == dom::persistent_document::DOMDocumentType::kSVG
         {
             document_owner.SetViewportStyle(
-                crate::resolver::production_style_resolver::ViewportStyleForDocument(
+                crate::resolver::style_resolver::ViewportStyleForDocument(
                     media,
                     self.color_scheme_settings,
                 ),
@@ -326,15 +326,15 @@ impl DocumentStyleEngine {
             || environment_variables.is_some()
             || resource_changed
         {
-            self.matched_properties_cache.Clear();
+            self.matched_properties_cache.borrow_mut().Clear();
         } else if viewport_only_environment_change {
-            self.matched_properties_cache.ClearViewportDependent();
+            self.matched_properties_cache.borrow_mut().ClearViewportDependent();
         }
         // cpp: matched_properties_cache.cc:392-431. Blink performs this from
         // the Oilpan weak callback. Sheet RuleSet owners are released only
         // when the active sheets change; other dead entries (replaced inline
         // declarations) are bounded by the cache limit and rejected by Find.
-        self.matched_properties_cache.CleanAtWeakProcessingPoint(
+        self.matched_properties_cache.borrow_mut().CleanAtWeakProcessingPoint(
             !Arc::ptr_eq(&self.active_sheets, &active_sheets)
                 || !sheets_synchronized
                 || document.StyleState().all_dirty,
@@ -1731,7 +1731,7 @@ impl DocumentStyleEngine {
             .retained_rule_collections
             .get_or_insert_with(|| {
                 Rc::new(
-                    crate::resolver::production_style_resolver::ProductionRuleCollectionCache::default(),
+                    crate::resolver::style_resolver::ScopedRuleCollectionCache::default(),
                 )
             })
             .clone();
@@ -1739,7 +1739,7 @@ impl DocumentStyleEngine {
             .retained_resolver_batch
             .get_or_insert_with(|| {
                 Rc::new(
-                    crate::resolver::production_style_resolver::ProductionResolverBatch::ForMediaControls(
+                    crate::resolver::style_resolver::CSSDefaultStyleSheets::ForMediaControls(
                         production_resolver_rule_sets
                             .media_controls_user_agent
                             .clone(),
@@ -1765,7 +1765,7 @@ impl DocumentStyleEngine {
             self.initial_style = Some((
                 media.clone(),
                 self.color_scheme_settings,
-                crate::resolver::production_style_resolver::InitialStyleForDocument(
+                crate::resolver::style_resolver::InitialStyleForDocument(
                     media,
                     self.color_scheme_settings,
                 ),
@@ -2136,7 +2136,7 @@ impl DocumentStyleEngine {
                                 environment: environment_variables,
                                 registered: Some(registered_container_properties),
                             };
-                        let mut collaborators = crate::resolver::production_style_resolver::ProductionBaseStyleCollaborators::ordinary(root_font);
+                        let mut collaborators = crate::resolver::style_resolver::StyleResolverCollaborators::ordinary(root_font);
                         let selector_backend = self
                             .selectors
                             .borrow_mut()
@@ -2169,7 +2169,7 @@ impl DocumentStyleEngine {
                             let variable_dependencies =
                                 self.matches[&index].variable_dependencies.as_deref();
                             collaborators.incremental_style = Some(
-                                    crate::resolver::production_style_resolver::ProductionIncrementalStyle {
+                                    crate::resolver::style_resolver::IncrementalStyle {
                                         custom_properties: self.custom_properties.get(&index).cloned().unwrap_or_default(),
                                         matched_signatures: &self.matches[&index].values[..self.matches[&index].base_len],
                                         referenced_custom_properties: variable_dependencies.map(|dependencies| &dependencies.referenced),
@@ -2254,9 +2254,9 @@ impl DocumentStyleEngine {
                         collaborators.selector_backend = Some(selector_backend.clone());
                         collaborators.interaction = self.selectors.borrow().interaction;
                         drop(prepare_trace);
-                        let translated_output = match crate::resolver::production_style_resolver::ApplyBaseStyleBuilderForElement(
-                                crate::resolver::production_style_resolver::ProductionBaseStyleInputs {
-                                    matching: crate::resolver::production_style_resolver::ProductionRuleMatchingInputs {
+                        let translated_output = match crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
+                                crate::resolver::style_resolver::BaseStyleInputs {
+                                    matching: crate::resolver::style_resolver::RuleMatchingInputs {
                                         document,
                                         element_index: index,
                                         media,
@@ -2645,7 +2645,7 @@ impl DocumentStyleEngine {
                                         environment: environment_variables,
                                         registered: Some(registered_container_properties),
                                     };
-                                        let mut collaborators = crate::resolver::production_style_resolver::ProductionBaseStyleCollaborators::ordinary(root_font);
+                                        let mut collaborators = crate::resolver::style_resolver::StyleResolverCollaborators::ordinary(root_font);
                                         collaborators.rule_collections =
                                             Some(rule_collections.clone());
                                         collaborators.resolver_batch = Some(resolver_batch.clone());
@@ -2698,9 +2698,9 @@ impl DocumentStyleEngine {
                                             Some(selector_backend.clone());
                                         collaborators.interaction =
                                             self.selectors.borrow().interaction;
-                                        match crate::resolver::production_style_resolver::ApplyBaseStyleBuilderForElement(
-                                        crate::resolver::production_style_resolver::ProductionBaseStyleInputs {
-                                            matching: crate::resolver::production_style_resolver::ProductionRuleMatchingInputs {
+                                        match crate::resolver::style_resolver::StyleResolver::ResolveStyleBuilderForElement(
+                                        crate::resolver::style_resolver::BaseStyleInputs {
+                                            matching: crate::resolver::style_resolver::RuleMatchingInputs {
                                                 document,
                                                 element_index: index,
                                                 media,
@@ -3005,7 +3005,7 @@ impl DocumentStyleEngine {
                                         != final_style.UnconditionalScrollbarSize()
                                 })
                             {
-                                self.matched_properties_cache.ClearViewportDependent();
+                                self.matched_properties_cache.borrow_mut().ClearViewportDependent();
                                 child_subtree = true;
                             }
                             // cpp: StyleResolver::ResolveStyle(StyleRequest),

@@ -171,7 +171,7 @@ impl DocumentStyleEngine {
         ComputeSerializationValue(StyleCascadeInputs {
             document:Some(document),media:media.clone(),base,parent,root_style,match_result:MatchResult::default(),
             root_font_size,color_scheme_settings:self.color_scheme_settings,
-            system_colors:crate::resolver::production_style_resolver::ProductionSystemColorContext::default(),
+            system_colors:style_resolve::layout_theme::SystemColorContext::default(),
             text_link_text_color:self.resolver_dependencies.text_link_text_color,
             link_color:self.resolver_dependencies.link_color,visited_link_color:self.resolver_dependencies.visited_link_color,
             active_link_color:self.resolver_dependencies.active_link_color,

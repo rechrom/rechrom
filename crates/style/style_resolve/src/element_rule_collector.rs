@@ -105,6 +105,11 @@ pub struct StyleRequest {
     // element's style a pseudo-element's cascade inherits highlight and
     // originating-element values from.
     pub originating_style: Option<ComputedStyleHandle>,
+    // cpp: style_request.h parent_override / layout_parent_override: the
+    // explicit inheritance and layout parents StyleResolver::ResolveBaseStyle
+    // supplies instead of the flat-tree parent's style.
+    pub parent_override: Option<ComputedStyleHandle>,
+    pub layout_parent_override: Option<ComputedStyleHandle>,
 }
 // Equal requests ask for the same pseudo of the same originating style
 // (compared by identity).
@@ -138,6 +143,8 @@ impl StyleRequest {
             scrollbar: None,
             scrollbar_part: ScrollbarStylePart::kNoPart,
             originating_style: None,
+            parent_override: None,
+            layout_parent_override: None,
         }
     }
 
@@ -151,6 +158,8 @@ impl StyleRequest {
             scrollbar: None,
             scrollbar_part: ScrollbarStylePart::kNoPart,
             originating_style: None,
+            parent_override: None,
+            layout_parent_override: None,
         }
     }
 
@@ -164,6 +173,8 @@ impl StyleRequest {
             scrollbar: None,
             scrollbar_part: ScrollbarStylePart::kNoPart,
             originating_style: None,
+            parent_override: None,
+            layout_parent_override: None,
         }
     }
 }

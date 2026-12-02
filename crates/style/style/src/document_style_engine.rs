@@ -252,8 +252,8 @@ pub struct DocumentStyleEngine {
     translated_forced_media_rule_sets:
         HashMap<(u64, u64), Rc<crate::rule_set::RuleSet>>,
     matched_properties_cache:
-        crate::resolver::production_style_resolver::ProductionMatchedPropertiesCache,
-    declarations: Rc<crate::resolver::production_style_resolver::ProductionDeclarationCache>,
+        crate::resolver::style_resolver::SharedMatchedPropertiesCache,
+    declarations: Rc<crate::resolver::style_resolver::StyleResolverDeclarationCache>,
     vtt_style_sheets: Rc<crate::vtt_style::VTTStyleSheetRules>,
     resolver_dependencies: ResolverDependencyState,
     // Immutable per-family font inputs are derived from this Style-owned
@@ -279,9 +279,9 @@ pub struct DocumentStyleEngine {
     // retained CascadeLayerMap. Both survive style updates until the active
     // RuleSets they were built from change; any synchronization clears them.
     retained_rule_collections:
-        Option<Rc<crate::resolver::production_style_resolver::ProductionRuleCollectionCache>>,
+        Option<Rc<crate::resolver::style_resolver::ScopedRuleCollectionCache>>,
     retained_resolver_batch:
-        Option<Rc<crate::resolver::production_style_resolver::ProductionResolverBatch>>,
+        Option<Rc<crate::resolver::style_resolver::CSSDefaultStyleSheets>>,
     retained_resolver_rule_sets: Option<RetainedResolverRuleSets>,
     empty_user_agent_rules: RetainedRuleSet,
     // Blink discovers viewport-unit users by walking the live element tree
