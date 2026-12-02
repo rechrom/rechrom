@@ -1,0 +1,139 @@
+// Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
+// Blink Node/Element reads used by PendingInvalidations, StyleInvalidator and
+// InvalidationSet::InvalidatesElement, read in place from the live
+// dom::Document (node = arena index). dom has no Blink-named method for
+// these yet; each helper names the Blink method it stands for. Nothing is
+// copied or retained between calls.
+
+use dom::persistent_document::{CompatibilityMode, DOMAttribute, DOMNodeType};
+use dom::Document;
+use foundation::AtomicString;
+
+// cpp: third_party/blink/renderer/core/dom/node.h IsElementNode
+pub(crate) fn IsElementNode(document: &Document, node: usize) -> bool {
+    document.Node(node).Type() == DOMNodeType::kElement
+}
+
+// cpp: third_party/blink/renderer/core/dom/node.h IsDocumentNode
+pub(crate) fn IsDocumentNode(document: &Document, node: usize) -> bool {
+    document.Node(node).Type() == DOMNodeType::kDocument
+}
+
+// cpp: third_party/blink/renderer/core/dom/node.h:1450-1454
+// Node::ParentOrShadowHostNode: a ShadowRoot's parent slot holds its host.
+pub(crate) fn ParentOrShadowHostNode(document: &Document, node: usize) -> Option<usize> {
+    document
+        .Node(node)
+        .Parent()
+        .or_else(|| document.ShadowHost(node))
+}
+
+// cpp: third_party/blink/renderer/core/dom/element_traversal.h
+// ElementTraversal::NextSibling(const Node&)
+pub(crate) fn NextElementSibling(document: &Document, node: usize) -> Option<usize> {
+    let mut next = document.Node(node).NextSibling();
+    while let Some(sibling) = next {
+        if IsElementNode(document, sibling) {
+            return Some(sibling);
+        }
+        next = document.Node(sibling).NextSibling();
+    }
+    None
+}
+
+// cpp: third_party/blink/renderer/core/dom/element_traversal.h
+// ElementTraversal::FirstChild(const ContainerNode&)
+pub(crate) fn FirstElementChild(document: &Document, node: usize) -> Option<usize> {
+    document
+        .Node(node)
+        .Children()
+        .iter()
+        .copied()
+        .find(|&child| IsElementNode(document, child))
+}
+
+// cpp: third_party/blink/renderer/core/dom/element.h
+// Element::LocalNameForSelectorMatching (the tag QualifiedName's local name).
+pub(crate) fn LocalNameForSelectorMatching(document: &Document, element: usize) -> &AtomicString {
+    document.Node(element).TagQName().LocalName()
+}
+
+// cpp: third_party/blink/renderer/core/dom/document.h Document::InQuirksMode.
+// Quirks mode folds class tokens to ASCII lowercase (element.cc
+// Element::ClassAttributeChanged, SpaceSplitString::kShouldFoldCase); the id
+// is folded the same way for set matching, as the compiled sets store it.
+pub(crate) fn InQuirksMode(document: &Document) -> bool {
+    document.GetCompatibilityMode() == CompatibilityMode::kQuirks
+}
+
+// cpp: third_party/blink/renderer/core/dom/element.h
+// Element::IdForStyleResolution (the raw id attribute value).
+pub(crate) fn IdForStyleResolution(document: &Document, element: usize) -> Option<&str> {
+    document
+        .Node(element)
+        .FindAttribute("id")
+        .map(|attribute| attribute.value.as_str())
+}
+
+// cpp: third_party/blink/renderer/core/dom/element.h Element::ClassNames
+// (the class attribute's SpaceSplitString tokens).
+pub(crate) fn ClassNames(document: &Document, element: usize) -> std::str::SplitAsciiWhitespace<'_> {
+    document
+        .Node(element)
+        .FindAttribute("class")
+        .map_or("", |attribute| attribute.value.as_str())
+        .split_ascii_whitespace()
+}
+
+// cpp: third_party/blink/renderer/core/dom/element.h Element::ShadowPseudoId
+pub(crate) fn ShadowPseudoId(document: &Document, element: usize) -> Option<&str> {
+    document
+        .ShadowPseudoId(element)
+        .filter(|pseudo| !pseudo.is_empty())
+}
+
+// cpp: third_party/blink/renderer/core/dom/element.h
+// Element::AttributesWithoutUpdate / HasAttributes
+pub(crate) fn AttributesWithoutUpdate(document: &Document, element: usize) -> &[DOMAttribute] {
+    document.Node(element).AttributesWithoutUpdate()
+}
+
+// cpp: third_party/blink/renderer/core/dom/element.cc
+// Element::HasAttributeIgnoringNamespace (local-name comparison).
+pub(crate) fn HasAttributeIgnoringNamespace(
+    document: &Document,
+    element: usize,
+    name: &AtomicString,
+) -> bool {
+    AttributesWithoutUpdate(document, element)
+        .iter()
+        .any(|attribute| name.EqualsUtf8(&attribute.local_name))
+}
+
+// cpp: third_party/blink/renderer/core/dom/element.h Element::HasPart
+// (a non-empty part attribute token list).
+pub(crate) fn HasPart(document: &Document, element: usize) -> bool {
+    document
+        .Node(element)
+        .FindAttribute("part")
+        .is_some_and(|attribute| attribute.value.split_ascii_whitespace().next().is_some())
+}
+
+// cpp: third_party/blink/renderer/core/dom/element.h Element::GetComputedStyle
+// / Node::GetComputedStyle != nullptr.
+pub(crate) fn HasComputedStyle(document: &Document, element: usize) -> bool {
+    document
+        .ResolvedStyleFor(element)
+        .is_some_and(|style| !style.computed_style_owner.Get().is_null())
+}
+
+// cpp: third_party/blink/renderer/core/style/computed_style.h
+// ComputedStyle::HasSiblingFunctions, read on the element's computed style.
+pub(crate) fn HasSiblingFunctions(document: &Document, element: usize) -> bool {
+    document.ResolvedStyleFor(element).is_some_and(|style| {
+        // The Persistent roots the style while the immutable document borrow
+        // is held.
+        unsafe { style.computed_style_owner.Get().as_ref() }
+            .is_some_and(|style| style.HasSiblingFunctions())
+    })
+}

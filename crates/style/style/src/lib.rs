@@ -49,7 +49,6 @@ pub mod media_queries;
 pub use style_model::media_value_change;
 pub mod parser;
 pub use style_model::pending_sheet_type;
-mod persistent_invalidation;
 pub mod persistent_selector;
 pub use style_commit::post_style_update_scope;
 pub use style_parser::production_css_value;

@@ -47,11 +47,13 @@
 // cpp: third_party/blink/renderer/core/css/invalidation/invalidation_set.cc:50-64
 // Complete operational mapping, including descendant/sibling/nth storage,
 // matching, combination and singleton sets. Rust Rc replaces scoped_refptr;
-// the DOM owns element data through the required InvalidationElement adapter.
+// InvalidatesElement reads the live dom::Document element in place.
 // TRACE/inspector hooks and allocation/casting scaffolding
 // are omitted; no production invalidation logic remains pending.
 
+use super::element;
 use super::invalidation_flags::InvalidationFlags;
+use dom::Document;
 use foundation::{g_null_atom, AtomicString, HashSet};
 use std::cell::{RefCell, RefMut};
 use std::collections::hash_set;
@@ -164,6 +166,34 @@ impl<const TYPE: u8> Backing<TYPE> {
             return set.Contains(string);
         }
         string == self.GetString(flags).expect("string backing")
+    }
+
+    // Contains() for an element value the DOM stores as UTF-8 (Blink's
+    // Element holds it as an AtomicString). The single-string backing compares
+    // in place; only a HashSet lookup atomizes the value. `fold_ascii_case`
+    // is quirks mode, where Blink stores ids and classes ASCII-lowercased.
+    // Returns the matching entry, as FindAnyClass reports it.
+    pub(crate) fn FindUtf8(
+        &self,
+        flags: &BackingFlags,
+        value: &str,
+        fold_ascii_case: bool,
+    ) -> Option<&AtomicString> {
+        if let Some(set) = self.GetHashSet(flags) {
+            let mut atom = AtomicString::from_str(value);
+            if fold_ascii_case {
+                atom = atom.ToAsciiLower();
+            }
+            return set.get(&atom);
+        }
+        let string = self.GetString(flags).expect("string backing");
+        let found = !string.IsNull()
+            && if fold_ascii_case {
+                string.ContainsNoAsciiUpper() && string.EqualsUtf8IgnoringAsciiCase(value)
+            } else {
+                string.EqualsUtf8(value)
+            };
+        found.then_some(string)
     }
 
     // cpp: invalidation_set.h:608-612
@@ -370,23 +400,6 @@ pub(crate) fn BackingEqual<const TYPE: u8>(
         }
     }
     true
-}
-
-/// Required Blink Element/ComputedStyle/ContainerQueryEvaluator reads.
-/// PseudoElementStylesDependOnSiblingFunctions must examine all cached pseudo
-/// styles just as PseudoElementStylesDependOnFunc does in the C++ owner.
-pub trait InvalidationElement {
-    fn LocalNameForSelectorMatching(&self) -> &AtomicString;
-    fn IdForStyleResolution(&self) -> Option<&AtomicString>;
-    fn ClassNames(&self) -> &[AtomicString];
-    fn ShadowPseudoId(&self) -> &AtomicString;
-    fn HasAttributes(&self) -> bool;
-    fn HasAttributeIgnoringNamespace(&self, name: &AtomicString) -> bool;
-    fn HasPart(&self) -> bool;
-    fn HasComputedStyle(&self) -> bool;
-    fn HasSiblingFunctions(&self) -> bool;
-    fn PseudoElementStylesDependOnSiblingFunctions(&self) -> bool;
-    fn ContainerQueryDependsOnTreeCounting(&self) -> bool;
 }
 
 // cpp: invalidation_set.h:97-246,382-563
@@ -632,31 +645,22 @@ impl InvalidationSet {
         self.attributes_.Items(&self.backing_flags_)
     }
 
-    // cpp: invalidation_set.cc:319-354
-    pub fn FindAnyClass<E: InvalidationElement>(&self, element: &E) -> Option<&AtomicString> {
-        if let Some(string) = self.classes_.GetString(&self.backing_flags_) {
-            if element.ClassNames().iter().any(|name| name == string) {
-                return Some(string);
-            }
-        }
-        if let Some(set) = self.classes_.GetHashSet(&self.backing_flags_) {
-            for name in element.ClassNames() {
-                if let Some(item) = set.get(name) {
-                    return Some(item);
-                }
-            }
-        }
-        None
+    // cpp: invalidation_set.cc:319-354. The element is read in place from the
+    // live dom::Document (arena index), as Blink reads Element.
+    pub fn FindAnyClass(&self, document: &Document, element: usize) -> Option<&AtomicString> {
+        let quirks = element::InQuirksMode(document);
+        element::ClassNames(document, element)
+            .find_map(|name| self.classes_.FindUtf8(&self.backing_flags_, name, quirks))
     }
-    pub fn FindAnyAttribute<E: InvalidationElement>(&self, element: &E) -> Option<&AtomicString> {
+    pub fn FindAnyAttribute(&self, document: &Document, element: usize) -> Option<&AtomicString> {
         if let Some(string) = self.attributes_.GetString(&self.backing_flags_) {
-            if element.HasAttributeIgnoringNamespace(string) {
+            if element::HasAttributeIgnoringNamespace(document, element, string) {
                 return Some(string);
             }
         }
         if let Some(set) = self.attributes_.GetHashSet(&self.backing_flags_) {
             for name in set.iter() {
-                if element.HasAttributeIgnoringNamespace(name) {
+                if element::HasAttributeIgnoringNamespace(document, element, name) {
                     return Some(name);
                 }
             }
@@ -665,48 +669,58 @@ impl InvalidationSet {
     }
 
     // cpp: invalidation_set.cc:120-195; trace-only selector reasons omitted.
-    pub fn InvalidatesElement<E: InvalidationElement>(&self, element: &E) -> bool {
+    pub fn InvalidatesElement(&self, document: &Document, element: usize) -> bool {
         if self.WholeSubtreeInvalid() {
             return true;
         }
-        if self.HasTagNames() && self.HasTagName(element.LocalNameForSelectorMatching()) {
-            return true;
-        }
-        if let Some(id) = element.IdForStyleResolution() {
-            if self.HasIds() && self.HasId(id) {
-                return true;
-            }
-        }
-        if !element.ClassNames().is_empty()
-            && self.HasClasses()
-            && self.FindAnyClass(element).is_some()
+        if self.HasTagNames()
+            && self.HasTagName(element::LocalNameForSelectorMatching(document, element))
         {
             return true;
         }
-        if self.HasCustomPseudoNames()
-            && !element.ShadowPseudoId().IsNull()
-            && self.HasCustomPseudoName(element.ShadowPseudoId())
+        if self.HasIds() {
+            if let Some(id) = element::IdForStyleResolution(document, element) {
+                if self
+                    .ids_
+                    .FindUtf8(&self.backing_flags_, id, element::InQuirksMode(document))
+                    .is_some()
+                {
+                    return true;
+                }
+            }
+        }
+        if self.HasClasses() && self.FindAnyClass(document, element).is_some() {
+            return true;
+        }
+        if self.HasCustomPseudoNames() {
+            if let Some(pseudo) = element::ShadowPseudoId(document, element) {
+                if self
+                    .custom_pseudo_names_
+                    .FindUtf8(&self.backing_flags_, pseudo, false)
+                    .is_some()
+                {
+                    return true;
+                }
+            }
+        }
+        if self.HasAttributes()
+            && !element::AttributesWithoutUpdate(document, element).is_empty()
+            && self.FindAnyAttribute(document, element).is_some()
         {
             return true;
         }
-        if element.HasAttributes()
-            && self.HasAttributes()
-            && self.FindAnyAttribute(element).is_some()
-        {
+        if self.InvalidatesParts() && element::HasPart(document, element) {
             return true;
         }
-        if element.HasPart() && self.InvalidatesParts() {
-            return true;
-        }
-        if self.InvalidatesTreeCounting() && element.HasComputedStyle() {
-            if element.HasSiblingFunctions()
-                || element.PseudoElementStylesDependOnSiblingFunctions()
-            {
+        if self.InvalidatesTreeCounting() && element::HasComputedStyle(document, element) {
+            if element::HasSiblingFunctions(document, element) {
                 return true;
             }
-            if element.ContainerQueryDependsOnTreeCounting() {
-                return true;
-            }
+            // cpp: invalidation_set.cc Element::PseudoElementStylesDependOnFunc
+            // and ContainerQueryEvaluator::DependsOnTreeCounting. Tree-counting
+            // sets are scheduled only by StyleEngine's nth path, which is not
+            // admitted to this scheduler (see PendingInvalidations).
+            unreachable!("tree-counting invalidation sets are not admitted on this path");
         }
         false
     }
