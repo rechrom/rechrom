@@ -441,11 +441,11 @@ pub(super) struct FrameObserverTargets {
     pub(super) frame: u64,
 }
 impl FrameObserverTargets {
-    /// The frame's live Document and node `node`'s arena index, when the
+    /// The frame's live Document and `node`'s arena index there, when the
     /// node is an Element (or, with `document_root`, the Document).
     fn Node(
         &self,
-        node: u64,
+        node: dom::Node,
         document_root: bool,
     ) -> Option<(Rc<LocalFrameDomain>, Rc<DocumentEngine>, usize)> {
         let domain = self.domain.upgrade()?;
@@ -453,7 +453,7 @@ impl FrameObserverTargets {
         let index = {
             let dom = document.borrow();
             let doc = dom.GetDocument();
-            let index = doc.FindNodeById(node)?;
+            let index = node.Index(doc)?;
             match doc.Node(index).Type() {
                 dom::DOMNodeType::kElement => index,
                 dom::DOMNodeType::kDocument if document_root && index == doc.Root() => index,
@@ -464,7 +464,7 @@ impl FrameObserverTargets {
     }
 }
 impl webapi::dom_bindings::ObserverTargets for FrameObserverTargets {
-    fn IntersectionTarget(&self, node: u64) -> Option<Rc<dyn IntersectionObserverTarget>> {
+    fn IntersectionTarget(&self, node: dom::Node) -> Option<Rc<dyn IntersectionObserverTarget>> {
         let (domain, document, index) = self.Node(node, true)?;
         let dom = document.borrow();
         let doc = dom.GetDocument();
@@ -483,8 +483,8 @@ impl webapi::dom_bindings::ObserverTargets for FrameObserverTargets {
             .ok()
             .map(|controller| controller.Environment())
     }
-    fn ResizeTarget(&self, node: u64) -> Option<Rc<dyn resize_observer::ResizeObserverTarget>> {
-        let (domain, document, index) = self.Node(node, false)?;
+    fn ResizeTarget(&self, element: dom::Element) -> Option<Rc<dyn resize_observer::ResizeObserverTarget>> {
+        let (domain, document, index) = self.Node(element.AsNode(), false)?;
         let dom = document.borrow();
         let doc = dom.GetDocument();
         if let Some(target) = doc.ResizeObserverTarget(index) {

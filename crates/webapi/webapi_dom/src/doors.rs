@@ -10,7 +10,6 @@
 
 use foundation::paint_rect::PaintRect;
 use foundation::LayoutOffset;
-use javascript::javascript_runtime::HostObjectId;
 
 /// Document::UpdateStyleAndLayoutTreeForElement, then ensure the element's
 /// computed style (getComputedStyle, Element.checkVisibility, ...).
@@ -43,17 +42,17 @@ pub trait ObserverTargets {
     /// Document for an explicit root); `None` for any other node.
     fn IntersectionTarget(
         &self,
-        node: HostObjectId,
+        node: dom::Node,
     ) -> Option<std::rc::Rc<dyn intersection_observer::IntersectionObserverTarget>>;
     /// The Document's IntersectionObserver environment, creating its
     /// controller on first use.
     fn IntersectionEnvironment(
         &self,
     ) -> Option<std::rc::Rc<dyn intersection_observer::IntersectionObserverEnvironment>>;
-    /// The ResizeObserver target of Element `node`.
+    /// The ResizeObserver target of Element `element`.
     fn ResizeTarget(
         &self,
-        node: HostObjectId,
+        element: dom::Element,
     ) -> Option<std::rc::Rc<dyn resize_observer::ResizeObserverTarget>>;
 }
 
