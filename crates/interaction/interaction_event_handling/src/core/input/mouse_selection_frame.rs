@@ -248,7 +248,7 @@ impl MouseDragLayout for FrameDragLayout {
 
 impl<'h> MouseDefaultFramePorts<'h> for FrameMouseDefaults<'_, '_> {
     fn InnerNode(&self, result: &Hit) -> Option<EventTargetRef> {
-        self.document.ResolveTarget(result.InnerNode()?.Id())
+        self.document.LiveTarget(*result.InnerNode()?)
     }
     fn IsUserNodeDraggable(&self, result: &Hit) -> bool {
         self.selection.IsUserNodeDraggable(result)

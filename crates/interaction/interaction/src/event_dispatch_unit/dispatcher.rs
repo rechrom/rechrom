@@ -2083,7 +2083,7 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
         if node.ArenaId() != self.targets.DocumentOwner().borrow().GetDocument().ArenaId() {
             return None;
         }
-        self.targets.ResolveTarget(node.Id())
+        self.targets.LiveTarget(*node)
     }
     fn NodeForEventTarget(
         &self,

@@ -369,7 +369,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     fn InnerNode(&self, h: &H) -> Option<EventTargetRef> {
         self.positions
             .targets
-            .ResolveTarget(h.InnerNode()?.Id())
+            .LiveTarget(*h.InnerNode()?)
     }
     fn HasActivationBehavior(&self, n: &EventTargetRef) -> bool {
         self.NodeFact(n, |d, i| {
@@ -458,7 +458,7 @@ impl SelectionGeometry<S, H> for FrameMouseSelection<'_> {
     fn URLElement(&self, h: &H) -> Option<EventTargetRef> {
         self.positions
             .targets
-            .ResolveTarget(h.URLElement()?.Id())
+            .LiveTarget(h.URLElement()?.AsNode())
     }
     fn PositionIsDescendantOf(&self, p: &P, n: &EventTargetRef) -> bool {
         let Some(anchor) = p.value.position.node_id else {

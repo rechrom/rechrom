@@ -448,7 +448,7 @@ impl GestureSelectionGeometry<FrameFlatSelection, PointerHitResult>
 {
     fn InnerPossiblyPseudoNode(&self, h: &PointerHitResult) -> Option<EventTargetRef> {
         self.targets
-            .ResolveTarget(h.InnerPossiblyPseudoNode()?.Id())
+            .LiveTarget(*h.InnerPossiblyPseudoNode()?)
     }
     fn IsLiveLink(&self, h: &PointerHitResult) -> bool {
         h.IsLiveLink()
