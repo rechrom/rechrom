@@ -9,7 +9,7 @@ use foundation::{Member, PhysicalOffset};
 use layout::output::FragmentCursor;
 use layout::paint::{FragmentPaintData, PaintFragmentCursor};
 use layout::views::paint_layer::PaintLayer;
-use paint_model::{
+use paint_artifact::{
     paint_property_tree::{
         ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyRole, PropertyTreeState,
         TransformPaintPropertyNode,
@@ -415,7 +415,7 @@ impl<'a> ResidentPaintHitTest<'a> {
     /// 2363-2385. Read the committed effect ancestry, including inherited
     /// effects, rather than reconstructing effective opacity from CSS.
     pub fn HasNonZeroEffectiveOpacity(self) -> bool {
-        paint_model::property_cell::with_access(|access| {
+        paint_artifact::property_cell::with_access(|access| {
             let mut effect = Some(self.LocalBorderBoxProperties().effect.as_ref());
             while let Some(current) = effect {
                 if current.state(access).opacity == 0.0 {
@@ -469,11 +469,11 @@ impl<'a> ResidentPaintHitTest<'a> {
     }
     // Source: fragment_data.cc:89-109. Property parents keep their exact owner.
     pub fn PreClip(self) -> Arc<ClipPaintPropertyNode> {
-        paint_model::property_cell::with_access(|access| self.Data().PreClip(access))
+        paint_artifact::property_cell::with_access(|access| self.Data().PreClip(access))
     }
     // Source: fragment_data.cc:123-135.
     pub fn PreEffect(self) -> Arc<EffectPaintPropertyNode> {
-        paint_model::property_cell::with_access(|access| self.Data().PreEffect(access))
+        paint_artifact::property_cell::with_access(|access| self.Data().PreEffect(access))
     }
 
     pub fn LocalBorderTransform(self) -> &'a Arc<TransformPaintPropertyNode> {
@@ -550,6 +550,6 @@ impl<'a> ResidentPaintHitTest<'a> {
     }
 
     pub fn ForegroundClip(self) -> Option<PaintRect> {
-        paint_model::property_cell::with_access(|a| self.ContentsClip().PaintClipRect(a))
+        paint_artifact::property_cell::with_access(|a| self.ContentsClip().PaintClipRect(a))
     }
 }

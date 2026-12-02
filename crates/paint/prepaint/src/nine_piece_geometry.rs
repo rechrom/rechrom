@@ -10,7 +10,7 @@ use paint_input_types::paint_input::{
 use crate::nine_piece_image_grid::{NinePiece, NinePieceDrawInfo, NinePieceImageGrid};
 use crate::paint_shader_resolver::ResolvePaintShader;
 use crate::pre_paint_tree_walk::PaintTreeNode;
-use paint_model::{PaintRect, ResolveDocumentImageContainerKey};
+use paint_artifact::{PaintRect, ResolveDocumentImageContainerKey};
 
 // cpp: paint/nine_piece_image_painter.cc:14-18
 struct TileParameters {

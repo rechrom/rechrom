@@ -26,12 +26,12 @@ use std::sync::Arc;
 
 use foundation::PhysicalOffset;
 use paint_input_types::layout_input::{Offset, PaintPathCommand, TransformMatrix};
-use paint_model::paint_property_tree::{
+use paint_artifact::paint_property_tree::{
     ClipPaintPropertyNode, EffectPaintPropertyNode, PaintPropertyRole, PropertyTreeState,
     TransformPaintPropertyNode,
 };
-use paint_model::property_cell::PropertyAccess;
-use paint_model::{CullRect, DisplayMaskLayer, PaintRect};
+use paint_artifact::property_cell::PropertyAccess;
+use paint_artifact::{CullRect, DisplayMaskLayer, PaintRect};
 
 use crate::committed_paint_clients::CarriedClients;
 use crate::pre_paint_tree_walk::CachedChildContext;

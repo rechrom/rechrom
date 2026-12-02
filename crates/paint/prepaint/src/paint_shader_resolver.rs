@@ -10,7 +10,7 @@ use paint_input_types::paint_input::{
     PaintRadialShape, PaintShader, PaintShaderKind, SvgMarkerPrimitive, SvgPatternCommand,
 };
 
-use paint_model::geometry_mapper::{InvertTransform, MultiplyTransforms, TranslationTransform};
+use paint_artifact::geometry_mapper::{InvertTransform, MultiplyTransforms, TranslationTransform};
 
 fn Finite(point: Offset) -> bool {
     point.x.is_finite() && point.y.is_finite()
@@ -158,7 +158,7 @@ fn ResolvePatternImage(
         }
     }
     let zoom = resources.layout_zoom_factor.max(f64::MIN_POSITIVE);
-    image.document_container_key = paint_model::ResolveDocumentImageContainerKey(
+    image.document_container_key = paint_artifact::ResolveDocumentImageContainerKey(
         resource,
         Size {
             width: container_width * zoom,
@@ -534,7 +534,7 @@ fn ResolvePatternClips(
         }
         let [x, y, width, height] =
             PatternCommandBounds(&commands[index + 1..end]).unwrap_or([0.0; 4]);
-        let reference = paint_model::PaintRect {
+        let reference = paint_artifact::PaintRect {
             x,
             y,
             width,
@@ -1763,12 +1763,12 @@ fn pattern_document_container_uses_embedding_environment_not_last_resource_use()
 /// participate; replay consumes the existing non-repeating pattern record.
 pub(crate) fn ResolveLocalSvgMask(
     graph: &paint_input_types::paint_input::SvgMaskGraph,
-    object: paint_model::PaintRect,
+    object: paint_artifact::PaintRect,
     offset: Offset,
     zoom: f64,
     viewport: Size,
     resources: Option<&PaintResources>,
-) -> (paint_model::PaintRect, Option<PaintShader>) {
+) -> (paint_artifact::PaintRect, Option<PaintShader>) {
     use paint_input_types::paint_input::SvgPatternData;
     let mut resolved = graph.clone();
     ResolveSvgMaskGeometry(
@@ -1782,7 +1782,7 @@ pub(crate) fn ResolveLocalSvgMask(
         (viewport.width, viewport.height),
     );
     let [x, y, width, height] = resolved.resolved_clip.unwrap();
-    let region = paint_model::PaintRect {
+    let region = paint_artifact::PaintRect {
         x: offset.x + x * zoom,
         y: offset.y + y * zoom,
         width: width * zoom,

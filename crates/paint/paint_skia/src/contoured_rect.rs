@@ -1,7 +1,7 @@
 //! Native primitives for source PathBuilder::AddContouredRect.
 use super::basic_shape_path::{point, rect, Builder};
 use foundation::gfx::{PointF, RectF};
-use paint_model::contoured_rect::{
+use paint_artifact::contoured_rect::{
     path::{BuildContouredRectPath, ContouredPathBuilder, ContouredPathSink},
     ContouredRect,
 };
@@ -86,7 +86,7 @@ pub(super) fn FromContouredRect(rect: &ContouredRect) -> SkPath {
 mod tests {
     use super::*;
     use foundation::gfx::{OutsetsF, QuadF, SizeF};
-    use paint_model::contoured_rect::{CornerCurvature, FloatRoundedRect, Radii};
+    use paint_artifact::contoured_rect::{CornerCurvature, FloatRoundedRect, Radii};
     fn shape(curvature: f32) -> ContouredRect {
         let rounded = FloatRoundedRect::new(
             RectF::new(PointF::new(0., 0.), SizeF::new(100., 100.)),

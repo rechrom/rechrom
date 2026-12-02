@@ -655,12 +655,12 @@ use crate::core::paint::{
 // The committed FragmentData / ObjectPaintProperties (core/paint/
 // fragment_data.h, object_paint_properties.h) PaintLayer::HitTestLayer reads
 // (paint_layer.cc) are PrePaint's derived state; the Paint facade's
-// PaintLayerQueries borrows them. The property nodes are paint_model values.
+// PaintLayerQueries borrows them. The property nodes are paint_artifact values.
 use paint::{
     resident_hit_test::{ResidentLayerSelection, ResidentPaintHitTest},
     PaintEngine,
 };
-use paint_model::paint_property_tree::{
+use paint_artifact::paint_property_tree::{
     ClipPaintPropertyNode, PaintPropertyRole, TransformPaintPropertyNode,
 };
 use std::{rc::Rc, sync::Arc};
@@ -752,7 +752,7 @@ impl<'a> ResidentLayer<'a> {
 }
 impl HitTransform for Arc<TransformPaintPropertyNode> {
     fn MatrixWithOriginApplied(&self) -> gfx::Transform {
-        paint_model::property_cell::with_access(|a| self.as_ref().MatrixWithOriginApplied(a))
+        paint_artifact::property_cell::with_access(|a| self.as_ref().MatrixWithOriginApplied(a))
     }
 }
 impl LayerTransformNode for Arc<TransformPaintPropertyNode> {
@@ -766,19 +766,19 @@ impl LayerTransformNode for Arc<TransformPaintPropertyNode> {
 }
 impl LayerRadiusClip for ClipPaintPropertyNode {
     fn LocalTransformSpace(&self) -> Arc<TransformPaintPropertyNode> {
-        paint_model::property_cell::with_access(|a| ClipPaintPropertyNode::LocalTransformSpace(self, a).clone())
+        paint_artifact::property_cell::with_access(|a| ClipPaintPropertyNode::LocalTransformSpace(self, a).clone())
     }
     fn IntersectsQuad(&self, quad: &gfx::QuadF) -> bool {
-        let (rect, r) = paint_model::property_cell::with_access(|a| (self.PaintClipRect(a), self.PaintClipRadii(a)));
+        let (rect, r) = paint_artifact::property_cell::with_access(|a| (self.PaintClipRect(a), self.PaintClipRadii(a)));
         let Some(rect) = rect else {
             return true;
         };
-        paint_model::contoured_rect::FloatRoundedRect::new(
+        paint_artifact::contoured_rect::FloatRoundedRect::new(
             gfx::RectF::new(
                 gfx::PointF::new(rect.x as f32, rect.y as f32),
                 gfx::SizeF::new(rect.width as f32, rect.height as f32),
             ),
-            paint_model::contoured_rect::Radii([
+            paint_artifact::contoured_rect::Radii([
                 gfx::SizeF::new(r.top_left.x as f32, r.top_left.y as f32),
                 gfx::SizeF::new(r.top_right.x as f32, r.top_right.y as f32),
                 gfx::SizeF::new(r.bottom_right.x as f32, r.bottom_right.y as f32),
@@ -1036,7 +1036,7 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
         source: &dyn LayerTransformNode,
         destination: &dyn LayerTransformNode,
     ) -> gfx::Transform {
-        use paint_model::geometry_mapper_source::{
+        use paint_artifact::geometry_mapper_source::{
             geometry_mapper::GeometryMapper,
             native::{NativeGeometryMapperContext, NativeTransformNode},
         };
@@ -1059,7 +1059,7 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
             if std::sync::Arc::ptr_eq(ancestor, &current) {
                 return true;
             }
-            node = paint_model::property_cell::with_access(|a| current.Parent(a).cloned());
+            node = paint_artifact::property_cell::with_access(|a| current.Parent(a).cloned());
         }
         false
     }
@@ -1221,23 +1221,27 @@ impl<'r> PaintLayerHitTest<ResidentLayerResult<'r>> for ResidentLayer<'_> {
 /// embedding injects its existing backend path factory; no browser algorithm,
 /// geometry cache or retained fragment projection is introduced.
 pub struct ResidentCursorGeometry<'a> {
-    pub paths: &'a dyn paint_model::path_hit_test::PaintPathHitTestFactory,
+    pub paths: &'a dyn paint_shape::path_hit_test::PaintPathHitTestFactory,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResidentCursorGeometryError {
     MissingLayoutOwner,
-    InvalidBorderShape(paint_model::basic_shape_path::InvalidBasicShape),
+    InvalidBorderShape(paint_shape::basic_shape_path::InvalidBasicShape),
 }
 struct ResidentContour<'a> {
-    contour: paint_model::contoured_rect::ContouredRect,
-    paths: &'a dyn paint_model::path_hit_test::PaintPathHitTestFactory,
+    contour: paint_artifact::contoured_rect::ContouredRect,
+    paths: &'a dyn paint_shape::path_hit_test::PaintPathHitTestFactory,
 }
 impl ContouredRectHitTest for ResidentContour<'_> {
     fn IntersectsQuad(&self, quad: &gfx::QuadF) -> bool {
-        self.contour.IntersectsQuad(quad, self.paths)
+        paint_shape::path_hit_test::ContouredRectPathHitTest::IntersectsQuad(
+            &self.contour,
+            quad,
+            self.paths,
+        )
     }
 }
-struct ResidentPath(Box<dyn paint_model::path_hit_test::PaintPathHitTest>);
+struct ResidentPath(Box<dyn paint_shape::path_hit_test::PaintPathHitTest>);
 impl PathHitTest for ResidentPath {
     fn CountVerbs(&self) -> i32 {
         self.0.count_verbs()
@@ -1255,10 +1259,10 @@ impl PathHitTest for ResidentPath {
         self.0.contains(point, Some(PathFill(rule)))
     }
 }
-fn PathFill(rule: foundation::WindRule) -> paint_model::paint_clip_path::PaintPathFillType {
+fn PathFill(rule: foundation::WindRule) -> paint_artifact::paint_clip_path::PaintPathFillType {
     match rule {
-        foundation::WindRule::RULE_NONZERO => paint_model::paint_clip_path::PaintPathFillType::Winding,
-        foundation::WindRule::RULE_EVENODD => paint_model::paint_clip_path::PaintPathFillType::EvenOdd,
+        foundation::WindRule::RULE_NONZERO => paint_artifact::paint_clip_path::PaintPathFillType::Winding,
+        foundation::WindRule::RULE_EVENODD => paint_artifact::paint_clip_path::PaintPathFillType::EvenOdd,
     }
 }
 impl ResidentCursorGeometry<'_> {
@@ -1289,9 +1293,9 @@ impl ResidentCursorGeometry<'_> {
             Default::default()
         };
         let contour = if inner {
-            paint_model::contoured_rect::border::PixelSnappedContouredInnerBorder(style, rect, sides)
+            paint_shape::contoured_border::PixelSnappedContouredInnerBorder(style, rect, sides)
         } else {
-            paint_model::contoured_rect::border::PixelSnappedContouredBorder(style, rect, sides)
+            paint_shape::contoured_border::PixelSnappedContouredBorder(style, rect, sides)
         };
         Box::new(ResidentContour {
             contour,

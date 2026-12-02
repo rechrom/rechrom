@@ -44,7 +44,7 @@ pub enum PaintInputError {
     EffectFilter {
         node: Arc<paint_property_tree::EffectPaintPropertyNode>,
         backdrop: bool,
-        blocker: paint_model::property_filter_operations::FilterInputBlocker,
+        blocker: paint_artifact::property_filter_operations::FilterInputBlocker,
     },
     ClipPath {
         node: Arc<paint_property_tree::ClipPaintPropertyNode>,
@@ -172,7 +172,7 @@ fn ValidateArtifactGraph(
     if viewport
         .scroll_translation_nodes
         .iter()
-        .any(|node| paint_model::property_cell::with_access(|access| node.ScrollNode(access).is_none()))
+        .any(|node| paint_artifact::property_cell::with_access(|access| node.ScrollNode(access).is_none()))
     {
         return Err(PaintInputError::InvalidViewportMetadata {
             reason:
@@ -214,7 +214,7 @@ fn ValidateArtifactGraph(
                 ops: artifact.items.len(),
             });
         }
-        use paint_model::display_item_id::DisplayItemIdType as T;
+        use paint_artifact::display_item_id::DisplayItemIdType as T;
         if (T::kForeignLayerFirst.0..=T::kForeignLayerLast.0).contains(&item.id.r#type.0)
             && (item.kind != super::RecordedDisplayItemKind::ForeignLayer
                 || item.foreign_layer.is_none())
@@ -313,7 +313,7 @@ fn ValidateArtifactGraph(
                 if !seen.insert((0, Arc::as_ptr(&node) as usize)) {
                     continue;
                 }
-                let (missing_sticky, links) = paint_model::property_cell::with_access(|access| {
+                let (missing_sticky, links) = paint_artifact::property_cell::with_access(|access| {
                     let state = node.state(access);
                     (
                         state.RequiresCompositingForStickyPosition()
@@ -332,7 +332,7 @@ fn ValidateArtifactGraph(
                 }
                 if let Some(scroll) = &links.scroll {
                     let (missing_snap_data, overflow_clip) =
-                        paint_model::property_cell::with_access(|access| {
+                        paint_artifact::property_cell::with_access(|access| {
                             let state = scroll.state(access);
                             (
                                 state.parent.is_some()
@@ -356,7 +356,7 @@ fn ValidateArtifactGraph(
                     continue;
                 }
                 let (error, parent, transform, effect) =
-                    paint_model::property_cell::with_access(|access| {
+                    paint_artifact::property_cell::with_access(|access| {
                         let state = node.state(access);
                         (
                             state.clip_path_error.clone(),
@@ -384,7 +384,7 @@ fn ValidateArtifactGraph(
                     continue;
                 }
                 let (invalid_canvas_child, blocker, links) =
-                    paint_model::property_cell::with_access(|access| {
+                    paint_artifact::property_cell::with_access(|access| {
                         let state = node.state(access);
                         let blocker = [(false, &state.filters), (true, &state.backdrop_filters)]
                             .into_iter()

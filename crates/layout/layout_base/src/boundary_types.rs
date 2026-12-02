@@ -462,7 +462,7 @@ impl<Paint: Clone> std::ops::DerefMut for PaintPropertiesHandle<Paint> {
 /// and PrePaint alone writes.
 ///
 /// Layout cannot name PrePaint's concrete state (layout_base never depends
-/// on paint_model or prepaint), and the sidecar it lives on is fixed by the
+/// on paint_artifact or prepaint), and the sidecar it lives on is fixed by the
 /// LayoutObject's FragmentData, so the slot holds that state type-erased.
 /// Like FragmentData::rare_data_ it is allocated on first write
 /// (core/paint/fragment_data.cc:43-47) and keeps its heap address until the

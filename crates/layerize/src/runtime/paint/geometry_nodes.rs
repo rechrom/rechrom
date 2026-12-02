@@ -7,9 +7,9 @@ use crate::{
     },
     runtime::{geometry::Transform, types::PaintSkiaBackend},
 };
-use paint_model::paint_property_tree;
+use paint_artifact::paint_property_tree;
 use std::sync::Arc;
-fn rect(value: paint_model::PaintRect) -> Rect {
+fn rect(value: paint_artifact::PaintRect) -> Rect {
     ToEnclosingRect(RectF::new(
         value.x as f32,
         value.y as f32,

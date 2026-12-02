@@ -2,14 +2,14 @@
 
 //! PrePaint property, coordinate, cull, and invalidation lifecycle.
 //!
-//! Shared property values remain owned by `paint_model`; this package owns
+//! Shared property values remain owned by `paint_artifact`; this package owns
 //! `PrePaintTreeWalk`, property-tree construction, `CullRectUpdater`, and paint
-//! invalidation. Recording traversal stays in `paint_walk`, and equality
-//! proofs stay in `paint_reuse`.
+//! invalidation, and the retained-state equality proofs a clean child needs
+//! (`pre_paint_state_compare`). Recording traversal stays in `paint_walk`.
 
-pub use paint_model::paint_property_tree;
-pub use paint_model::property_node_geometry;
-pub use paint_reuse::pre_paint_state_compare;
+pub use paint_artifact::paint_property_tree;
+pub use paint_artifact::property_node_geometry;
+pub mod pre_paint_state_compare;
 
 pub mod background_geometry;
 pub mod block_paint_invalidator;

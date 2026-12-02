@@ -17,6 +17,8 @@ layout = { path = "../../layout/layout" }
 # and the PaintLayer classification (core/paint code that reads Layout).
 paint = { path = "../../paint" }
 # Property nodes, GeometryMapper, contoured rects and path hit-test values.
-paint_model = { path = "../../paint/paint_model" }
+paint_artifact = { path = "../../paint/paint_artifact" }
+# BasicShape / border-shape paths and the path hit-test factory (paint_shape).
+paint_shape = { path = "../../paint/paint_shape" }
 layout_style = { path = "../../layout/layout_style" }
 layout_geometry = { path = "../../layout/layout_geometry" }

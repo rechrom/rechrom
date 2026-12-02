@@ -12,5 +12,6 @@ layout_style = { path = "../../layout/layout_style" }
 layout_geometry = { path = "../../layout/layout_geometry" }
 layout = { path = "../../layout/layout" }
 paint_input_types = { path = "../../layout/paint_input_types" }
-paint_model = { path = "../paint_model" }
-paint_reuse = { path = "../paint_reuse" }
+paint_artifact = { path = "../paint_artifact" }
+# BasicShape / style shape path builders (clip-path, shape geometry).
+paint_shape = { path = "../paint_shape" }

@@ -6,7 +6,7 @@ use layout::paint::FragmentBoxSides;
 use paint_input_types::layout_input::{Edges, Offset, Size};
 use paint_input_types::paint_input::{NinePieceImagePaint, NinePieceImageWidth, PaintImageTileRule};
 
-use paint_model::PaintRect;
+use paint_artifact::PaintRect;
 
 // cpp: paint/nine_piece_image_grid.h:22-34
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -8,7 +8,7 @@ use crate::{
     geometry::{self, Value},
     ElementId,
 };
-pub use paint_model::cc::paint::blend_mode::BlendMode;
+pub use paint_artifact::cc::paint::blend_mode::BlendMode;
 use std::{
     collections::BTreeMap,
     ops::{Deref, DerefMut},
@@ -21,7 +21,7 @@ pub trait FilterOperations: Clone + Default + PartialEq {
 pub trait PropertyPath: Clone + PartialEq {}
 impl<T: Clone + PartialEq> PropertyPath for T {}
 
-impl FilterOperations for paint_model::cc::paint::filter_operations::FilterOperations {
+impl FilterOperations for paint_artifact::cc::paint::filter_operations::FilterOperations {
     fn IsEmpty(&self) -> bool {
         Self::IsEmpty(self)
     }

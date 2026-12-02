@@ -8,7 +8,7 @@ use foundation::{CompositingReason, CompositingReasonCombos, CompositingReasons}
 use layout::fragment::FragmentKind;
 use layout::paint::FragmentPaintData;
 use layout::input::{NodeKind, PaintStyle};
-use paint_model::paint_property_tree::PaintPropertyRole;
+use paint_artifact::paint_property_tree::PaintPropertyRole;
 use std::cell::Cell;
 
 struct DirectReasonsMemo {

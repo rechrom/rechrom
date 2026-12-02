@@ -20,7 +20,7 @@ fn image_decoding_mode(mode: image_resource::ImageDecodingMode) -> ImageDecoding
         image_resource::ImageDecodingMode::kAsync => ImageDecodingMode::kAsync,
     }
 }
-use paint_model::cc::paint::{
+use paint_artifact::cc::paint::{
     discardable_image_map::*,
     paint_op_buffer_iterator::PaintOpView,
 };
@@ -525,7 +525,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
     type Canvas = MapCanvas;
     type Flags<'a> = CpuPaintOpRef<'a, SkRegion>;
     type Shader<'a> = MapShader<'a>;
-    type Filter<'a> = &'a dyn paint_model::cc::paint::filter_operation::PaintFilter;
+    type Filter<'a> = &'a dyn paint_artifact::cc::paint::filter_operation::PaintFilter;
     type SkottieImages<'a> = std::iter::Empty<(CpuPaintImage, CpuFilterQuality)>;
     fn MakeNoDrawCanvas(&self, r: ImageRectValue) -> MapCanvas {
         make_canvas(r.0)
@@ -542,7 +542,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
                 self.HasDiscardableImages(list.paint_op_buffer())
             }
             CpuPaintOpRef::PaintRecord { op, record }
-                if op.r#type == paint_model::paint_op::PaintOpType::kDrawImageRect =>
+                if op.r#type == paint_artifact::paint_op::PaintOpType::kDrawImageRect =>
             {
                 super::metadata::image_usage(
                     record,
@@ -570,7 +570,7 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
         clip: ImageRectValue,
         ctm: &ImageMapMatrix,
     ) -> ImageRectValue {
-        ImageRectValue(paint_model::cc::paint::paint_op::ComputePaintRect(
+        ImageRectValue(paint_artifact::cc::paint::paint_op::ComputePaintRect(
             &PaintRectProjection {
                 op,
                 clip: clip.0,
@@ -629,10 +629,10 @@ impl DiscardableImageBackend<CpuPaintOpBuffer<SkRegion>> for CpuDiscardableBacke
     fn ImageQuality(&self, op: CpuPaintOpRef<'_, SkRegion>) -> CpuFilterQuality {
         if let Some(f) = super::metadata::flags(op) {
             return match f.getFilterQuality() {
-                paint_model::cc::paint::paint_flags::FilterQuality::kNone => CpuFilterQuality::kNone,
-                paint_model::cc::paint::paint_flags::FilterQuality::kLow => CpuFilterQuality::kLow,
-                paint_model::cc::paint::paint_flags::FilterQuality::kMedium => CpuFilterQuality::kMedium,
-                paint_model::cc::paint::paint_flags::FilterQuality::kHigh => CpuFilterQuality::kHigh,
+                paint_artifact::cc::paint::paint_flags::FilterQuality::kNone => CpuFilterQuality::kNone,
+                paint_artifact::cc::paint::paint_flags::FilterQuality::kLow => CpuFilterQuality::kLow,
+                paint_artifact::cc::paint::paint_flags::FilterQuality::kMedium => CpuFilterQuality::kMedium,
+                paint_artifact::cc::paint::paint_flags::FilterQuality::kHigh => CpuFilterQuality::kHigh,
             };
         }
         match op {
@@ -850,15 +850,15 @@ struct PaintRectProjection<'a> {
     clip: Rect,
     ctm: &'a ImageMapMatrix,
 }
-impl paint_model::cc::paint::paint_op::PaintRectBackend for PaintRectProjection<'_> {
+impl paint_artifact::cc::paint::paint_op::PaintRectBackend for PaintRectProjection<'_> {
     type Rect = Rect;
     type FloatRect = RectF;
     fn GetBounds(&self) -> Option<RectF> {
         let r = match self.op {
             CpuPaintOpRef::PaintRecord { op, .. } => {
-                use paint_model::paint_op::PaintOpType as N;
+                use paint_artifact::paint_op::PaintOpType as N;
                 if matches!(op.r#type, N::kDrawPath | N::kStrokePath) {
-                    let p = paint_model::paint_clip_path::PaintClipPath::from_authored(
+                    let p = paint_artifact::paint_clip_path::PaintClipPath::from_authored(
                         &op.path,
                         &[],
                         op.even_odd,
@@ -906,7 +906,7 @@ impl paint_model::cc::paint::paint_op::PaintRectBackend for PaintRectProjection<
             .all(|v| v.is_finite())
     }
     fn ComputeFastBounds(&self, mut r: RectF) -> Option<RectF> {
-        use paint_model::cc::paint::paint_flags::{Cap, Join, Style};
+        use paint_artifact::cc::paint::paint_flags::{Cap, Join, Style};
         let (width, miter, cap, join) = if let Some(f) = super::metadata::flags(self.op) {
             // A native filter without a published fast-bounds primitive cannot
             // promise one. The canonical source takes its full-clip branch.
@@ -937,7 +937,7 @@ impl paint_model::cc::paint::paint_op::PaintRectBackend for PaintRectProjection<
                 return None;
             }
             use paint_input_types::paint_input::{SvgStrokeLineCap as C, SvgStrokeLineJoin as J};
-            use paint_model::paint_op::PaintOpType as N;
+            use paint_artifact::paint_op::PaintOpType as N;
             let stroke = matches!(
                 op.r#type,
                 N::kStrokePath
@@ -1056,7 +1056,7 @@ pub fn raster_state(
     c: &mut MapCanvas,
     _original: &ImageMapMatrix,
 ) {
-    use paint_model::paint_op::PaintOpType as N;
+    use paint_artifact::paint_op::PaintOpType as N;
     match op {
         CpuPaintOpRef::PaintRecord { op, .. } => match op.r#type {
             N::kSave
@@ -1092,7 +1092,7 @@ pub fn raster_state(
                 op.antialias,
             ),
             N::kClipPath => {
-                let p = paint_model::paint_clip_path::PaintClipPath::from_authored(
+                let p = paint_artifact::paint_clip_path::PaintClipPath::from_authored(
                     &op.path,
                     &[],
                     op.even_odd,

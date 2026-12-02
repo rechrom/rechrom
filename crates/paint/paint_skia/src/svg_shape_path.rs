@@ -193,7 +193,7 @@ pub fn CreateSvgShapePath(shape: &SvgShapeData) -> Arc<dyn NativePath> {
     );
     let path = match shape.geometry {
         SvgShapeGeometry::kPath => {
-            super::path::FromPaintPath(&paint_model::paint_clip_path::PaintPath::from_commands(
+            super::path::FromPaintPath(&paint_artifact::paint_clip_path::PaintPath::from_commands(
                 shape.path.clone(),
                 Default::default(),
             ))

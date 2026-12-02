@@ -5,7 +5,7 @@ use paint_input_types::paint_input::{
     BackgroundImageLayer, BackgroundRepeat, BackgroundRepeatRule, BackgroundSizeMode,
 };
 
-use paint_model::PaintRect;
+use paint_artifact::PaintRect;
 
 pub struct ResolvedBackgroundTile {
     pub tile_rect: PaintRect,

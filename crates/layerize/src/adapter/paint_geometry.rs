@@ -3,7 +3,7 @@
 //! compositor does not clone the property tree or implement another mapper.
 
 use super::geometry::RectF;
-pub use paint_model::geometry_mapper_source::traits::*;
+pub use paint_artifact::geometry_mapper_source::traits::*;
 pub trait MaskGeometryMapper {
     type TransformPaintPropertyNode: ?Sized;
 

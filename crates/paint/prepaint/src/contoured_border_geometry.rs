@@ -2,9 +2,9 @@
 
 //! ContouredBorderGeometry entry points that read the painted fragment and
 //! its style (core/paint/contoured_border_geometry.cc). The fragment-free
-//! rounded-rect geometry stays in `paint_model::contoured_border_geometry`.
+//! rounded-rect geometry stays in `paint_artifact::contoured_border_geometry`.
 
-pub use paint_model::contoured_border_geometry::*;
+pub use paint_artifact::contoured_border_geometry::*;
 
 use layout::fragment::ResidentBoxGeometry;
 use layout::input::PaintStyle;

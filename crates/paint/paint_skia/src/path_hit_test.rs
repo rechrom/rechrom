@@ -1,8 +1,10 @@
 //! Chromium Path hit-test geometry backed by its canonical SkPath and PathOps.
 // Source: third_party/blink/renderer/platform/geometry/path.cc:50-61,89-124.
 use foundation::gfx::{PointF, QuadF};
-use paint_model::{
+use paint_artifact::{
     paint_clip_path::{PaintPath, PaintPathFillType},
+};
+use paint_shape::{
     path_hit_test::{PaintPathHitTest, PaintPathHitTestFactory},
 };
 use skia::{
@@ -19,7 +21,7 @@ struct SkiaPathHitTest {
     path: SkPath,
 }
 impl PaintPathHitTestFactory for SkiaPathHitTestFactory {
-    fn new_region(&self) -> Box<dyn paint_model::path_hit_test::PaintHitTestRegion> {
+    fn new_region(&self) -> Box<dyn paint_shape::path_hit_test::PaintHitTestRegion> {
         Box::new(NativeRegion(skia::src::core::SkRegion::SkRegion::new()))
     }
     fn create(&self, path: &PaintPath) -> Box<dyn PaintPathHitTest> {
@@ -33,7 +35,7 @@ impl PaintPathHitTestFactory for SkiaPathHitTestFactory {
         reference: foundation::gfx::RectF,
         zoom: f32,
         path_scale: f32,
-    ) -> Result<Box<dyn PaintPathHitTest>, paint_model::basic_shape_path::InvalidBasicShape> {
+    ) -> Result<Box<dyn PaintPathHitTest>, paint_shape::basic_shape_path::InvalidBasicShape> {
         Ok(Box::new(SkiaPathHitTest {
             path: super::basic_shape_path::FromBasicShape(shape, reference, zoom, path_scale)?,
         }))
@@ -42,14 +44,14 @@ impl PaintPathHitTestFactory for SkiaPathHitTestFactory {
         &self,
         style: &layout_style::style::computed_style::ComputedStyle,
         outer_reference: foundation::gfx::RectF,
-    ) -> Result<Box<dyn PaintPathHitTest>, paint_model::basic_shape_path::InvalidBasicShape> {
+    ) -> Result<Box<dyn PaintPathHitTest>, paint_shape::basic_shape_path::InvalidBasicShape> {
         Ok(Box::new(SkiaPathHitTest {
             path: super::basic_shape_path::BorderShapeOuterPath(style, outer_reference)?,
         }))
     }
     fn create_contoured_rect(
         &self,
-        rect: &paint_model::contoured_rect::ContouredRect,
+        rect: &paint_artifact::contoured_rect::ContouredRect,
     ) -> Box<dyn PaintPathHitTest> {
         Box::new(SkiaPathHitTest {
             path: super::contoured_rect::FromContouredRect(rect),
@@ -60,7 +62,7 @@ struct NativeRegion(skia::src::core::SkRegion::SkRegion);
 fn irect(rect: &foundation::gfx::Rect) -> skia::src::core::SkRect::SkIRect {
     skia::src::core::SkRect::SkIRect::MakeLTRB(rect.x(), rect.y(), rect.right(), rect.bottom())
 }
-impl paint_model::path_hit_test::PaintHitTestRegion for NativeRegion {
+impl paint_shape::path_hit_test::PaintHitTestRegion for NativeRegion {
     fn union(&mut self, rect: foundation::gfx::Rect) {
         self.0
             .op_rect(irect(&rect), skia::src::core::SkRegion::Op::Union);
@@ -128,7 +130,7 @@ impl PaintPathHitTest for SkiaPathHitTest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paint_model::paint_clip_path::{Offset, PaintPathCommand, PaintPathVerb};
+    use paint_artifact::paint_clip_path::{Offset, PaintPathCommand, PaintPathVerb};
 
     fn command(verb: PaintPathVerb, x: f64, y: f64) -> PaintPathCommand {
         PaintPathCommand {

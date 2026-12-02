@@ -54,10 +54,10 @@ impl<R: PaintSkiaBackend> crate::adapter::pending_layer::PendingTransformNode<Pa
 {
     type Matrix = crate::runtime::geometry::Transform<R>;
     fn CcNodeId(&self, s: i32) -> i32 {
-        paint_model::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
+        paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
     }
     fn SetCcNodeId(&self, s: i32, id: i32) {
-        paint_model::property_cell::with_access(|a| self.node().lifecycle.set_cc_node_id(a, s, id))
+        paint_artifact::property_cell::with_access(|a| self.node().lifecycle.set_cc_node_id(a, s, id))
     }
     fn IsRoot(&self) -> bool {
         read(|a| {
@@ -184,7 +184,7 @@ impl<R: PaintSkiaBackend> crate::adapter::pending_layer::PendingTransformNode<Pa
     ) -> Option<crate::cc::trees::sticky_position_constraint::StickyPositionConstraint> {
         read(|a| {
             self.node().GetStickyConstraint(a).map(|v| {
-                let r = |p: paint_model::PaintRect| {
+                let r = |p: paint_artifact::PaintRect| {
                     RectF::new(p.x as f32, p.y as f32, p.width as f32, p.height as f32)
                 };
                 crate::cc::trees::sticky_position_constraint::StickyPositionConstraint {
@@ -279,7 +279,7 @@ impl<R: PaintSkiaBackend> crate::adapter::pending_layer::PendingTransformNode<Pa
         })
     }
     fn NodeChanged(&self) -> PaintPropertyChange {
-        paint_model::property_cell::with_access(|a| self.node().lifecycle.node_changed(a))
+        paint_artifact::property_cell::with_access(|a| self.node().lifecycle.node_changed(a))
     }
     fn ScrollCompositorElementId(&self) -> ElementId {
         element(read(|a| {
@@ -291,15 +291,15 @@ impl<R: PaintSkiaBackend> crate::adapter::pending_layer::PendingTransformNode<Pa
     }
 }
 impl<R: PaintSkiaBackend> PendingEffectNode<TransformNode<R>, usize> for EffectNode<R> {
-    type Filters = paint_model::cc::paint::filter_operations::FilterOperations;
+    type Filters = paint_artifact::cc::paint::filter_operations::FilterOperations;
     type Path = R::Path;
     type PaintPropertyChange = paint_property_tree::PaintPropertyChangeType;
     type ClipNode = ClipNode<R>;
     fn CcNodeId(&self, s: i32) -> i32 {
-        paint_model::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
+        paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, s))
     }
     fn SetCcNodeId(&self, s: i32, id: i32) {
-        paint_model::property_cell::with_access(|a| self.node().lifecycle.set_cc_node_id(a, s, id))
+        paint_artifact::property_cell::with_access(|a| self.node().lifecycle.set_cc_node_id(a, s, id))
     }
     fn IsRoot(&self) -> bool {
         read(|a| {
@@ -443,7 +443,7 @@ impl<R: PaintSkiaBackend> PendingEffectNode<TransformNode<R>, usize> for EffectN
         })
     }
     fn NodeChanged(&self) -> Self::PaintPropertyChange {
-        paint_model::property_cell::with_access(|a| self.node().lifecycle.node_changed(a))
+        paint_artifact::property_cell::with_access(|a| self.node().lifecycle.node_changed(a))
     }
     fn ViewTransitionElementResourceId(&self) -> ViewTransitionElementResourceId {
         read(|a| {
@@ -468,10 +468,10 @@ impl<R: PaintSkiaBackend> PendingEffectNode<TransformNode<R>, usize> for EffectN
 impl<R: PaintSkiaBackend> PendingClipNode<TransformNode<R>, usize> for ClipNode<R> {
     type EffectNode = EffectNode<R>;
     fn CcNodeId(&self, sequence: i32) -> i32 {
-        paint_model::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, sequence))
+        paint_artifact::property_cell::with_access(|a| self.node().lifecycle.cc_node_id(a, sequence))
     }
     fn SetCcNodeId(&self, sequence: i32, id: i32) {
-        paint_model::property_cell::with_access(|a| self.node().lifecycle.set_cc_node_id(a, sequence, id))
+        paint_artifact::property_cell::with_access(|a| self.node().lifecycle.set_cc_node_id(a, sequence, id))
     }
     fn IsRoot(&self) -> bool {
         read(|a| self.node().Parent(a).is_none())

@@ -8,8 +8,8 @@
 use compositor_tree::geometry::{RRectF, RectF};
 use compositor_tree::region_backend::SkRegionBackend;
 use compositor_values::transform::RoundedRectTransformBackend;
-use paint_model::cc::paint::paint_flags::{Cap, Join};
-use paint_model::paint_clip_path::PaintPath;
+use paint_artifact::cc::paint::paint_flags::{Cap, Join};
+use paint_artifact::paint_clip_path::PaintPath;
 
 /// Path projection implemented by the external Skia path type (moved from
 /// layerize::commit::geometry, which re-exports it).

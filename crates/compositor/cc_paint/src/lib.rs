@@ -11,7 +11,7 @@
 
 use std::{ops::Range, sync::Arc};
 
-pub use paint_model::display_item::DisplayItem as PaintOp;
+pub use paint_artifact::display_item::DisplayItem as PaintOp;
 
 pub mod geometry {
     //! gfx geometry plus the Skia path facet cc/paint reads.

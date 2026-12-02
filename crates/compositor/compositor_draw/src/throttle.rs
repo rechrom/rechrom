@@ -87,9 +87,9 @@ use viz_common::draw_quad::{DrawQuad, QuadMaterial, RenderPassId, SharedQuadStat
 pub trait ThrottleFilters {
     fn HasBlurFilter(&self) -> bool;
 }
-impl ThrottleFilters for paint_model::cc::paint::filter_operations::FilterOperations {
+impl ThrottleFilters for paint_artifact::cc::paint::filter_operations::FilterOperations {
     fn HasBlurFilter(&self) -> bool {
-        self.HasFilterOfType(paint_model::cc::paint::filter_operation::FilterType::BLUR)
+        self.HasFilterOfType(paint_artifact::cc::paint::filter_operation::FilterType::BLUR)
     }
 }
 

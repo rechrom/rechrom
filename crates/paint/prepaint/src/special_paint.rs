@@ -8,7 +8,7 @@ use crate::pre_paint_tree_walk::PrePaintTreeWalk;
 use foundation::TrustedIdentityHashMap as HashMap;
 use layout::input::Position;
 use layout::paint::PaintFragmentCursor;
-use paint_model::{
+use paint_artifact::{
     paint_property_tree::{ClipPaintPropertyNode, PropertyTreeState},
     CullRect, PaintRect,
 };
@@ -133,11 +133,11 @@ impl OverriddenCullRectScope<'_> {
             if record.is_paint_layer {
                 cursor
                     .OwnPaintLayer()
-                    .map_or(paint_model::PaintResult::kMayBeClippedByCullRect, |layer| {
+                    .map_or(paint_artifact::PaintResult::kMayBeClippedByCullRect, |layer| {
                         layer.PreviousPaintResult()
                     })
             } else {
-                paint_model::PaintResult::kMayBeClippedByCullRect
+                paint_artifact::PaintResult::kMayBeClippedByCullRect
             },
         );
         let self_cull = if infinite.use_infinite {
@@ -156,7 +156,7 @@ impl OverriddenCullRectScope<'_> {
             // source.cc:454-486: a viewport-fixed paint-offset translation
             // uses the viewport clip, ignoring movable non-container clips.
             if fragment.paint.Position() == Position::kFixed
-                && paint_model::property_cell::with_access(|access| {
+                && paint_artifact::property_cell::with_access(|access| {
                     paint_offset_translation
                         .as_ref()
                         .and_then(|translation| translation.Parent(access))

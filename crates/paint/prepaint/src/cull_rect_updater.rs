@@ -16,9 +16,9 @@ use layout::paint::{FragmentPaintData, PaintFragmentCursor};
 use layout::views::paint_layer::PaintLayer;
 use paint_input_types::PaintResources;
 use paint_input_types::layout_input::Offset;
-use paint_model::cull_rect::{ApplyScrollExpansion, IsSmallScroller, LocalPixelDistanceToExpand};
-use paint_model::paint_property_tree::{PaintPropertyChangeType, PropertyTreeState};
-use paint_model::{CullRect, PaintRect, PaintResult};
+use paint_artifact::cull_rect::{ApplyScrollExpansion, IsSmallScroller, LocalPixelDistanceToExpand};
+use paint_artifact::paint_property_tree::{PaintPropertyChangeType, PropertyTreeState};
+use paint_artifact::{CullRect, PaintRect, PaintResult};
 
 use crate::fragment_data::PrePaintFragmentData;
 
@@ -237,7 +237,7 @@ impl CullRectUpdater {
         if parent_state != local_state {
             let old =
                 old_cull.map(|stored| stored.map_or_else(CullRect::Infinite, CullRect::FromRect));
-            expanded = paint_model::property_cell::with_access(|access| cull.ApplyPaintProperties(
+            expanded = paint_artifact::property_cell::with_access(|access| cull.ApplyPaintProperties(
                 access,
                 root_state,
                 parent_state,
@@ -263,7 +263,7 @@ impl CullRectUpdater {
         if local_state != contents_state {
             let old = old_contents_cull
                 .map(|stored| stored.map_or_else(CullRect::Infinite, CullRect::FromRect));
-            expanded = paint_model::property_cell::with_access(|access| contents_cull.ApplyPaintProperties(
+            expanded = paint_artifact::property_cell::with_access(|access| contents_cull.ApplyPaintProperties(
                 access,
                 root_state,
                 local_state,
@@ -424,8 +424,8 @@ fn ClearCullRectUpdateRecursively(layer: &PaintLayer) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paint_model::geometry_mapper::TranslationTransform;
-    use paint_model::paint_property_tree::{ClipPaintPropertyNode, TransformPaintPropertyNode};
+    use paint_artifact::geometry_mapper::TranslationTransform;
+    use paint_artifact::paint_property_tree::{ClipPaintPropertyNode, TransformPaintPropertyNode};
     use std::sync::Arc;
 
     #[test]

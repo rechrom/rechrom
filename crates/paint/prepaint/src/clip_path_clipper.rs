@@ -11,7 +11,7 @@ use layout_style::style::{
     reference_clip_path_operation::ReferenceClipPathOperation,
     shape_clip_path_operation::ShapeClipPathOperation,
 };
-use paint_model::{
+use paint_artifact::{
     basic_shape_path::InvalidBasicShape,
     path_hit_test::{PaintPathHitTest, PaintPathHitTestFactory},
 };
@@ -22,7 +22,7 @@ pub trait ClipPathLocation: Clone {
     fn IntersectsPath(&self, path: &dyn PaintPathHitTest) -> bool;
     fn IntersectsContouredRect(
         &self,
-        rect: &paint_model::contoured_rect::ContouredRect,
+        rect: &paint_artifact::contoured_rect::ContouredRect,
         factory: &dyn PaintPathHitTestFactory,
     ) -> bool;
     fn TransformedToLocal(&self, transform: &AffineTransform) -> Option<Self>;
@@ -47,7 +47,7 @@ pub trait ClipPathGeometry<L: ClipPathLocation> {
     fn ContouredBorderReferenceBox(
         &self,
         geometry_box: GeometryBox,
-    ) -> paint_model::contoured_rect::ContouredRect;
+    ) -> paint_artifact::contoured_rect::ContouredRect;
     /// Source ResolveElementReference clears the resource invalidation mask,
     /// then rejects a layout-locked resource. No path/bounds substitute.
     fn ResolveReference(&self, operation: &ReferenceClipPathOperation) -> ClipPathReference<'_, L>;
@@ -192,10 +192,10 @@ fn LocalReferenceBox<L: ClipPathLocation>(geometry: &dyn ClipPathGeometry<L>) ->
 fn RoundedReferenceBox<L: ClipPathLocation>(
     geometry: &dyn ClipPathGeometry<L>,
     box_: GeometryBox,
-) -> paint_model::contoured_rect::ContouredRect {
+) -> paint_artifact::contoured_rect::ContouredRect {
     if geometry.IsSvgChild() {
-        paint_model::contoured_rect::ContouredRect::new(
-            paint_model::contoured_rect::FloatRoundedRect::new(
+        paint_artifact::contoured_rect::ContouredRect::new(
+            paint_artifact::contoured_rect::FloatRoundedRect::new(
                 LocalReferenceBox(geometry),
                 Default::default(),
             ),
