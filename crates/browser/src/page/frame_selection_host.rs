@@ -390,12 +390,19 @@ impl
         let Some(owners) = self.Owners() else {
             return;
         };
-        let document = owners.Document().borrow();
-        owners
-            .Style()
-            .borrow_mut()
-            .SetPageFocusState(&document, focused_and_active, page_active)
-            .unwrap_or_else(|error| panic!("{error}"));
+        // FrameSelection::FocusedOrActiveStateChanged (frame_selection.cc):
+        // the focused element's :focus / :focus-visible match changes with
+        // the frame/page activation; Style records the selector invalidation.
+        let invalidation = owners.Style().borrow_mut().Apply(
+            &mut owners.Document().borrow_mut(),
+            style::mutation::StyleMutation::PageFocusChanged {
+                focused_and_active,
+                page_active,
+            },
+        );
+        if invalidation.needs_lifecycle() {
+            owners.MarkDirty();
+        }
     }
     fn FocusedElementFocusStateChanged(&self) {
         let Some(owners) = self.Owners() else {

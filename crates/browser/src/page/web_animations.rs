@@ -36,19 +36,18 @@ impl webapi::AnimationHost for PageAnimationHost {
         let Some(style) = self.state.upgrade() else {
             return;
         };
-        style.ResolveStyles();
-        let mut document = style.document.borrow_mut();
-        let Some(index) = document.GetDocument().FindNodeById(node) else {
+        let handle = {
+            let document = style.document.borrow();
+            let document = document.GetDocument();
+            document
+                .FindNodeById(node)
+                .map(|index| document.NodeHandle(index))
+        };
+        let Some(handle) = handle else {
+            style.ResolveStyles();
             return;
         };
-        crate::style_services::EnsureComputedStyleForNode(
-            &mut style.style_engine.borrow_mut(),
-            &mut document,
-            &style.constraints.borrow(),
-            style.preferred_color_scheme.get(),
-            style.forced_colors.get(),
-            index,
-        );
+        style.UpdateStyleAndLayoutTreeForNode(handle);
     }
 }
 

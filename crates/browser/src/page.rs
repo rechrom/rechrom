@@ -1051,6 +1051,9 @@ struct PageState {
     document: Rc<DocumentEngine>,
     style_engine: RefCell<style::StyleEngine>,
     style_font_metrics: Rc<crate::style_services::StyleFontMetricsResolver>,
+    /// The environment this Page last pushed into `style_engine`
+    /// (`StyleEnvironmentSent`): media values, native theme, font metrics.
+    style_environment: RefCell<crate::style_services::StyleEnvironmentSent>,
     layout_engine: RefCell<layout::LayoutEngine>,
     paint_engine: RefCell<paint::PaintEngine>,
     document_font_inputs: PageDocumentFontInputs,
@@ -1547,7 +1550,7 @@ impl PageState {
     /// eventual Rc destruction leaves resolver-owned cycles from the old
     /// document detached from every live root but still allocated.
     fn ShutdownDocumentEngines(&self) {
-        if self.style_engine.borrow().IsDetached() {
+        if self.style_engine.borrow().Query().IsDetached() {
             return;
         }
         // Each destroyed LayoutObject stops the Page's AutoscrollController
@@ -1564,7 +1567,12 @@ impl PageState {
                     &document,
                 );
             }
-            self.style_engine.borrow_mut().DidDetach();
+            // cpp: core/dom/document.cc Document::Shutdown -> StyleEngine
+            // ::DidDetach. The Document is retired; no lifecycle follows.
+            let _ = self.style_engine.borrow_mut().Apply(
+                &mut self.document.borrow_mut(),
+                style::mutation::StyleMutation::Detach,
+            );
         }
         // Dropping Persistent roots records heap activity but deliberately
         // does not use allocation pressure to request a collection. Retiring
@@ -2155,6 +2163,7 @@ impl PageState {
             document,
             style_engine: RefCell::new(style_engine),
             style_font_metrics,
+            style_environment: Default::default(),
             layout_engine: RefCell::new(layout_engine),
             paint_engine: RefCell::new(paint_engine),
             document_font_inputs,
@@ -2983,6 +2992,7 @@ impl PageState {
         }));
         self.style_engine
             .borrow()
+            .Query()
             .CSSOMSource()
             .BindReferrerPolicy(resources.ReferrerPolicyReadHandle());
         self.connected_resources.SetResources(resources.clone());
@@ -3036,7 +3046,7 @@ impl PageState {
             event_clock: Some(self.InteractionEventClock()),
             cssom_document: self.resources.borrow().as_ref().map(|resources| {
                 (
-                    self.style_engine.borrow().CSSOMSource(),
+                    self.style_engine.borrow().Query().CSSOMSource(),
                     resources.ReferrerPolicyReadHandle(),
                 )
             }),
@@ -3071,19 +3081,7 @@ impl PageState {
             // Document's AnimationEngine.
             animation: Some(state.WebAnimationHost()),
             update_style: Some(Box::new(move |node: dom::Node| {
-                style.ResolveStyles();
-                let mut document = style.document.borrow_mut();
-                let Some(node) = node.Index(document.GetDocument()) else {
-                    return;
-                };
-                crate::style_services::EnsureComputedStyleForNode(
-                    &mut style.style_engine.borrow_mut(),
-                    &mut document,
-                    &style.constraints.borrow(),
-                    style.preferred_color_scheme.get(),
-                    style.forced_colors.get(),
-                    node,
-                );
+                style.UpdateStyleAndLayoutTreeForNode(node);
             })),
             emit_style_sheet: Some(Box::new(move |sheet| {
                 let base = stylesheet
@@ -3542,7 +3540,26 @@ impl PageState {
         reused_recordings
     }
 
+    /// Document::UpdateStyleAndLayoutTreeForElement (document.cc): the
+    /// Page's one style update, then the element's ensured style when it is
+    /// outside the flat tree (Element::EnsureComputedStyle).
+    fn UpdateStyleAndLayoutTreeForNode(&self, node: dom::Node) {
+        self.ResolveStyles();
+        let mut document = self.document.borrow_mut();
+        let Some(element) = node.AsElement(document.GetDocument()) else {
+            return;
+        };
+        let mut heap_scope = foundation::LayoutHeapScope::new();
+        self.style_engine
+            .borrow_mut()
+            .UpdateForElement(&mut document, element)
+            .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
+        heap_scope.DeferCollection();
+    }
+
     // cpp: browser/browser.cc:1748-1758
+    // The Page's one style update: Document::UpdateStyleAndLayoutTree's style
+    // half (document.cc), StyleEngine::Update over the live Document.
     fn ResolveStyles(&self) {
         // Document.cc2630-2636: a retained, stopped Document has no live View
         // to update after its Window/DocumentLoader is replaced.
@@ -3587,43 +3604,67 @@ impl PageState {
                 let interaction = *self.interaction.borrow();
                 let mut style_engine = self.style_engine.borrow_mut();
                 let mut document = self.document.borrow_mut();
-                style_engine
-                    .SetUserInteractionState(&mut document, interaction)
-                    .expect("Page StyleEngine belongs to its retained Document");
-                document.GetDocumentMut().UpdateSVGUseInstances();
-                style_complete = crate::style_services::ResolveLayoutStylesWithEngineAndForcedColorsUsingFontMetrics(
-                    &mut style_engine,
+                // Document::SetFocusedElement / SetHoverElement /
+                // SetActiveElement already marked the DOM; StyleEngine receives
+                // the same state (Element::PseudoStateChanged). This runs inside
+                // style recalc, so the Update below consumes its invalidation.
+                let _ = style_engine.Apply(
                     &mut document,
-                    &self.constraints.borrow(),
-                    self.preferred_color_scheme.get(),
-                    self.forced_colors.get(),
-                    self.style_font_metrics.clone(),
+                    style::mutation::StyleMutation::InteractionStateChanged(interaction),
                 );
+                document.GetDocumentMut().UpdateSVGUseInstances();
+                // The frame's MediaValues, native theme and CSSFontSelector
+                // reach StyleEngine only when they changed
+                // (StyleEnvironmentSent); this recalc consumes the result.
+                {
+                    let constraints = self.constraints.borrow();
+                    self.style_font_metrics.Update(&constraints);
+                    let _ = self.style_environment.borrow_mut().Push(
+                        &mut style_engine,
+                        &mut document,
+                        &constraints,
+                        crate::style_services::MediaValuesForLayout(
+                            &constraints,
+                            self.preferred_color_scheme.get(),
+                            self.forced_colors.get(),
+                        ),
+                        &self.style_font_metrics,
+                    );
+                }
+                // Blink style resolution allocates ComputedStyle and its
+                // rare-data on the document's cppgc heap before Layout begins.
+                // Keep that owner-thread heap boundary in the browser assembly
+                // layer; StyleEngine itself remains independent of the host
+                // event loop and thread placement.
+                let mut heap_scope = foundation::LayoutHeapScope::new();
+                style_complete = match style_engine.Update(&mut document) {
+                    Ok(_) => true,
+                    Err(style::DocumentStyleError::FontPending) => false,
+                    Err(error) => panic!("StyleEngine update failed: {error}"),
+                };
+                heap_scope.DeferCollection();
+                drop(heap_scope);
                 if style_complete {
                     // Source: core/paint/image_painter.cc:73-86. The focused
                     // HTMLAreaElement participates in image-map focus painting
                     // even though it has no LayoutObject and normally lives in a
                     // display:none subtree. Resolve its query-only style before
                     // exporting the associated LayoutImage's immutable input.
-                    if let Some(area_id) = interaction.focused_element.map(dom::Element::Id) {
-                        if let Some(area) = document
-                            .GetDocument()
-                            .FindNodeById(area_id)
-                            .filter(|&node| document.GetDocument().Node(node).IsHTMLElement("area"))
-                        {
-                            crate::style_services::EnsureComputedStyleForNode(
-                                &mut style_engine,
-                                &mut document,
-                                &self.constraints.borrow(),
-                                self.preferred_color_scheme.get(),
-                                self.forced_colors.get(),
-                                area,
-                            );
-                            if document.GetDocument().ImageMapAreaHasPotentialPath(area_id) {
-                                document
-                                    .GetDocumentMut()
-                                    .InvalidateImageMapPaintOwnerForAreaId(area_id);
-                            }
+                    if let Some(area) = interaction.focused_element.filter(|area| {
+                        area.Index(document.GetDocument()).is_some_and(|node| {
+                            document.GetDocument().Node(node).IsHTMLElement("area")
+                        })
+                    }) {
+                        let area_id = area.Id();
+                        let mut heap_scope = foundation::LayoutHeapScope::new();
+                        style_engine
+                            .UpdateForElement(&mut document, area)
+                            .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
+                        heap_scope.DeferCollection();
+                        if document.GetDocument().ImageMapAreaHasPotentialPath(area_id) {
+                            document
+                                .GetDocumentMut()
+                                .InvalidateImageMapPaintOwnerForAreaId(area_id);
                         }
                     }
                     document.UpdateSVGResources()
@@ -3785,7 +3826,7 @@ impl PageState {
                     self.layout_engine.borrow_mut().ReleaseLayoutResult();
                 }
                 let layout = self.layout_engine.borrow();
-                if !self.style_engine.borrow().HasContainerQueries() {
+                if !self.style_engine.borrow().Query().HasContainerQueries() {
                     drop(layout);
                     if self.ReflectLayoutScrollOffsets() {
                         updated = true;
@@ -3799,11 +3840,15 @@ impl PageState {
                 let mut container_trace =
                     browser_tracing::span("lifecycle", "Page.PublishContainerSizes");
                 container_trace.set("containers", sizes.len() as f64);
-                let changed = crate::style_services::PublishContainerSizes(
+                let invalidation = crate::style_services::PublishContainerSizes(
                     &mut self.style_engine.borrow_mut(),
                     &mut self.document.borrow_mut(),
                     &sizes,
                 );
+                // The cited gap (style_engine.cc:3865): Blink calls
+                // UpdateStyleAndLayoutTreeForContainer from layout; Page
+                // reruns style when the published sizes dirtied it.
+                let changed = !invalidation.is_empty();
                 container_trace.set("changed", changed as u8 as f64);
                 changed
             };
@@ -4315,6 +4360,7 @@ impl Page {
                 .state
                 .style_engine
                 .borrow()
+                .Query()
                 .CustomPropertyMemoryDiagnostics(),
             javascript,
             host,

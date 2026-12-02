@@ -134,10 +134,11 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
         let old;
         {
             let _heap = foundation::LayoutHeapScope::new();
-            styles
-                .SetUserInteractionState(&mut owner, interaction.clone())
-                .unwrap();
-            styles.Update(&mut owner, &Default::default(), &[]).unwrap();
+            let _ = styles.Apply(
+                &mut owner,
+                style::mutation::StyleMutation::InteractionStateChanged(interaction.clone()),
+            );
+            styles.Update(&mut owner).unwrap();
             browser::LayoutPersistentDocument(&mut engine, &mut owner, &interaction, &space);
             let canonical = owner
                 .GetDocument()
@@ -159,7 +160,7 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
                     ..Default::default()
                 },
             );
-            styles.Update(&mut owner, &Default::default(), &[]).unwrap();
+            styles.Update(&mut owner).unwrap();
             assert_ne!(
                 owner
                     .GetDocument()
@@ -318,7 +319,7 @@ fn complete_dom_projection_matches_fresh_after_input_changes() {
             });
             let mut style_engine = style::StyleEngine::new(&owner);
             style_engine
-                .Update(&mut owner, &Default::default(), &[])
+                .Update(&mut owner)
                 .expect("style update");
             let actual = browser::LayoutPersistentDocument(
                 &mut engine,

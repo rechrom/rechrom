@@ -819,6 +819,42 @@ impl interaction::editing::core::editing::frame_selection::FrameOwnerSelectionSo
 }
 
 impl LocalFrameRuntime {
+    /// The child Document's style update: Document::UpdateStyleAndLayoutTree's
+    /// style half (document.cc), StyleEngine::Update over the frame's live
+    /// Document. The frame's MediaValues, native theme and the Page's shared
+    /// CSSFontSelector reach its StyleEngine only when they changed
+    /// (StyleEnvironmentSent). Returns false while a font-relative metric is
+    /// still pending (DocumentStyleError::FontPending).
+    pub(super) fn UpdateStyle(
+        &self,
+        page: &PageState,
+        document: &mut dom::DOM,
+        constraints: &ConstraintSpace,
+    ) -> bool {
+        let mut style = self.style.borrow_mut();
+        page.style_font_metrics.Update(constraints);
+        let _ = self.style_environment.borrow_mut().Push(
+            &mut style,
+            document,
+            constraints,
+            crate::style_services::MediaValuesForLayout(
+                constraints,
+                page.preferred_color_scheme.get(),
+                page.forced_colors.get(),
+            ),
+            &page.style_font_metrics,
+        );
+        // ComputedStyle allocation stays on the owner thread's cppgc heap
+        // scope; see PageState::ResolveStyles.
+        let mut heap_scope = foundation::LayoutHeapScope::new();
+        let complete = match style.Update(document) {
+            Ok(_) => true,
+            Err(style::DocumentStyleError::FontPending) => false,
+            Err(error) => panic!("StyleEngine update failed: {error}"),
+        };
+        heap_scope.DeferCollection();
+        complete
+    }
     pub(super) fn UpdateFocusLayout(
         &self,
         size: foundation::gfx::Size,
@@ -866,14 +902,7 @@ impl LocalFrameRuntime {
             let mut document = self.document.borrow_mut();
             lifecycle.EnsureStateAtMost(dom::document_lifecycle::LifecycleState::StyleClean);
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::InStyleRecalc);
-            if !crate::style_services::ResolveLayoutStylesWithEngineAndForcedColorsUsingFontMetrics(
-                &mut self.style.borrow_mut(),
-                &mut document,
-                &constraints,
-                page.preferred_color_scheme.get(),
-                page.forced_colors.get(),
-                page.style_font_metrics.clone(),
-            ) {
+            if !self.UpdateStyle(page, &mut document, &constraints) {
                 return Err(io::Error::other("child document font preparation required"));
             }
             lifecycle.AdvanceTo(dom::document_lifecycle::LifecycleState::StyleClean);

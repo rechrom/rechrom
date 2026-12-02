@@ -34,16 +34,13 @@ impl MarkupSanitizationHost for BrowserMarkupSanitizationHost {
         let font_metrics = Rc::new(crate::style_services::StyleFontMetricsResolver::new(
             &constraints,
         ));
-        let mut style = style::StyleEngine::new(document);
-        style.SetFontMetricsResolver(font_metrics);
-        style.SetMenuListNativeThemeMetrics(
-            crate::style_services::MenuListNativeThemeMetricsFor(&constraints),
-        );
+        let style = style::StyleEngine::new(document);
         Box::new(StagingLifecycle {
             style: RefCell::new(style),
             layout: LayoutEngine::new(&crate::CreateLayoutRegistry()),
             constraints,
-            user_agent: crate::user_agent_styles::UserAgentStyleSheets::new(),
+            font_metrics,
+            environment: Default::default(),
         })
     }
 }
@@ -51,7 +48,10 @@ struct StagingLifecycle {
     style: RefCell<style::StyleEngine>,
     layout: LayoutEngine,
     constraints: ConstraintSpace,
-    user_agent: crate::user_agent_styles::UserAgentStyleSheets,
+    font_metrics: Rc<crate::style_services::StyleFontMetricsResolver>,
+    // The fixed staging environment is pushed into `style` once, at the
+    // first update that owns the Document mutably.
+    environment: crate::style_services::StyleEnvironmentSent,
 }
 struct StagingStyleQueries<'a> {
     style: &'a RefCell<style::StyleEngine>,
@@ -85,14 +85,18 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
             style::media_queries::forced_colors::ForcedColors::kNone,
         );
         media.scripting = style::media_queries::scripting::Scripting::kNone;
-        self.style
-            .borrow_mut()
-            .Update(
-                document,
-                &media,
-                self.user_agent.ForDocument(document.GetDocument()),
-            )
+        let mut style = self.style.borrow_mut();
+        let _ = self.environment.Push(
+            &mut style,
+            document,
+            &self.constraints,
+            media,
+            &self.font_metrics,
+        );
+        style
+            .Update(document)
             .map_err(|_| FragmentError::RequiresStyleSanitization)?;
+        drop(style);
         crate::persistent_layout::LayoutDocumentWithEngineAtStage(
             &mut self.layout,
             document,
@@ -116,6 +120,9 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
         crate::persistent_layout::DetachDocumentLayoutTreeWithEngine(&mut self.layout, document);
-        self.style.borrow_mut().DidDetach();
+        let _ = self
+            .style
+            .borrow_mut()
+            .Apply(document, style::mutation::StyleMutation::Detach);
     }
 }

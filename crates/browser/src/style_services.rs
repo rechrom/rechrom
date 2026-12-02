@@ -1,5 +1,4 @@
 #![allow(non_snake_case)]
-use crate::user_agent_styles::UserAgentStyleSheets;
 #[cfg(test)]
 use dom::UserInteractionState;
 use dom::{Document, DOM};
@@ -430,6 +429,103 @@ pub(crate) fn SelectResponsiveImageFromAttributes(
     })
 }
 
+/// LayoutThemeDefault::ClampedMenuListArrowPaddingSize's platform inputs
+/// (layout_theme_default.cc:91-121): the web theme's scrollbar up-arrow
+/// width and ChromeClientImpl::WindowToViewportScalar, which is
+/// WidgetBase::DIPsToBlinkSpace, i.e. the screen device scale factor
+/// (chrome_client_impl.cc:638-650). A theme without that part size reports
+/// width 0 and MenuListArrowWidthInDIP falls back to 15.
+pub(crate) fn MenuListNativeThemeMetricsFor(
+    constraints: &ConstraintSpace,
+) -> layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
+    layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
+        scrollbar_up_arrow_width_dip: constraints
+            .control_theme
+            .scrollbar_up_arrow
+            .map_or(0, |size| size.width),
+        window_to_viewport_scale: constraints.device_pixel_ratio as f32,
+    }
+}
+
+/// The environment facts a frame last pushed into its Document's StyleEngine.
+///
+/// Blink pushes each fact at its own change point: the frame's MediaValues
+/// through LocalFrameView::ViewportSizeChanged / Document::MediaQueryAffecting
+/// ValueChanged -> StyleEngine::MediaQueryAffectingValueChanged (cpp:
+/// core/frame/local_frame_view.cc ViewportSizeChanged; core/css/
+/// style_engine.cc MediaQueryAffectingValueChanged), the native theme through
+/// LayoutTheme's platform-change notification, and the Document's
+/// CSSFontSelector once when the Document's StyleEngine is created. Page's
+/// ConstraintSpace is written by many host paths (resize, zoom/DPR, color
+/// scheme, forced colors, printing), so the frame translates the current
+/// values at the start of its style update, compares them with the last ones
+/// it sent, and applies only a change.
+#[derive(Default)]
+pub(crate) struct StyleEnvironmentSent {
+    media: Option<MediaValuesCachedData>,
+    theme: Option<layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics>,
+    font_metrics: Option<Rc<StyleFontMetricsResolver>>,
+}
+
+impl StyleEnvironmentSent {
+    pub(crate) fn Push(
+        &mut self,
+        engine: &mut style::StyleEngine,
+        document: &mut DOM,
+        constraints: &ConstraintSpace,
+        media: MediaValuesCachedData,
+        font_metrics: &Rc<StyleFontMetricsResolver>,
+    ) -> foundation::LifecycleInvalidation {
+        use style::mutation::StyleMutation;
+        let mut invalidation = foundation::LifecycleInvalidation::default();
+        // The Document's CSSFontSelector: bound once per resolver object.
+        if !self
+            .font_metrics
+            .as_ref()
+            .is_some_and(|sent| Rc::ptr_eq(sent, font_metrics))
+        {
+            invalidation |= engine.Apply(
+                document,
+                StyleMutation::FontMetricsChanged(font_metrics.clone()),
+            );
+            self.font_metrics = Some(font_metrics.clone());
+        }
+        let theme = MenuListNativeThemeMetricsFor(constraints);
+        if self.theme != Some(theme) {
+            invalidation |= engine.Apply(document, StyleMutation::ThemeChanged(theme));
+            self.theme = Some(theme);
+        }
+        if self.media.as_ref() != Some(&media) {
+            invalidation |= engine.Apply(document, StyleMutation::MediaChanged(media.clone()));
+            self.media = Some(media);
+        }
+        invalidation
+    }
+}
+
+/// The browser joins DOM identity, neutral native layout sizes and the
+/// document's StyleEngine. Layout itself does not import StyleEngine.
+pub(crate) fn PublishContainerSizes(
+    engine: &mut style::StyleEngine,
+    owner: &mut DOM,
+    sizes: &[layout::output::ContainerQuerySizeSnapshot],
+) -> foundation::LifecycleInvalidation {
+    let sizes = sizes
+        .iter()
+        .filter_map(|size| {
+            let document = owner.GetDocument();
+            document
+                .FindNodeById(size.node_id)
+                .and_then(|node| document.ElementHandle(node))
+                .map(|element| (element, size.width as f32, size.height as f32))
+        })
+        .collect::<Vec<_>>();
+    engine.Apply(
+        owner,
+        style::mutation::StyleMutation::ContainerSizesChanged(&sizes),
+    )
+}
+
 // cpp: browser/browser.cc:641-648,932-939
 // The callback adapter measures on demand. Page's mutation-invalidated cache
 // will own these same inputs; no cached snapshot is used by this adapter.
@@ -466,22 +562,11 @@ pub(crate) fn CreateLayoutBindingsHost(
         update_style: Some(Box::new(move |node: dom::Node| {
             let mut document = resolve_document.borrow_mut();
             let constraints = resolve_constraints.borrow();
-            let mut engine = style::StyleEngine::new(&document);
-            ResolveLayoutStylesWithEngine(
-                &mut engine,
-                &mut document,
-                &constraints,
-                style::PreferredColorScheme::kLight,
-            );
-            if let Some(node) = node.Index(document.GetDocument()) {
-                EnsureComputedStyleForNode(
-                    &mut engine,
-                    &mut document,
-                    &constraints,
-                    style::PreferredColorScheme::kLight,
-                    style::media_queries::forced_colors::ForcedColors::kNone,
-                    node,
-                );
+            let mut engine = ResolveLayoutStyles(&mut document, &constraints);
+            if let Some(element) = node.AsElement(document.GetDocument()) {
+                engine
+                    .UpdateForElement(&mut document, element)
+                    .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
             }
         })),
         read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
@@ -523,141 +608,32 @@ pub(crate) fn CreateLayoutBindingsHost(
 }
 
 // cpp: browser/browser.cc:1748-1758
+// Test fixtures: one fresh Document StyleEngine over the fixture's constraints,
+// through the same doors Page uses.
 #[cfg(test)]
-pub(crate) fn ResolveLayoutStyles(owner: &mut DOM, constraints: &ConstraintSpace) {
+pub(crate) fn ResolveLayoutStyles(
+    owner: &mut DOM,
+    constraints: &ConstraintSpace,
+) -> style::StyleEngine {
+    let mut heap_scope = foundation::LayoutHeapScope::new();
     let mut engine = style::StyleEngine::new(owner);
-    ResolveLayoutStylesWithEngine(
+    let font_metrics = Rc::new(StyleFontMetricsResolver::new(constraints));
+    StyleEnvironmentSent::default().Push(
         &mut engine,
         owner,
         constraints,
-        style::PreferredColorScheme::kLight,
+        MediaValuesForLayout(
+            constraints,
+            style::PreferredColorScheme::kLight,
+            style::media_queries::forced_colors::ForcedColors::kNone,
+        ),
+        &font_metrics,
     );
-}
-
-#[cfg(test)]
-pub(crate) fn ResolveLayoutStylesWithEngine(
-    engine: &mut style::StyleEngine,
-    owner: &mut DOM,
-    constraints: &ConstraintSpace,
-    preferred_color_scheme: style::PreferredColorScheme,
-) {
-    ResolveLayoutStylesWithEngineAndForcedColors(
-        engine,
-        owner,
-        constraints,
-        preferred_color_scheme,
-        style::media_queries::forced_colors::ForcedColors::kNone,
-    )
-}
-
-#[cfg(test)]
-pub(crate) fn ResolveLayoutStylesWithEngineAndForcedColors(
-    engine: &mut style::StyleEngine,
-    owner: &mut DOM,
-    constraints: &ConstraintSpace,
-    preferred_color_scheme: style::PreferredColorScheme,
-    forced_colors: style::media_queries::forced_colors::ForcedColors,
-) {
-    let font_metrics = Rc::new(StyleFontMetricsResolver::new(constraints));
-    ResolveLayoutStylesWithEngineAndForcedColorsUsingFontMetrics(
-        engine,
-        owner,
-        constraints,
-        preferred_color_scheme,
-        forced_colors,
-        font_metrics,
-    );
-}
-
-/// LayoutThemeDefault::ClampedMenuListArrowPaddingSize's platform inputs
-/// (layout_theme_default.cc:91-121): the web theme's scrollbar up-arrow
-/// width and ChromeClientImpl::WindowToViewportScalar, which is
-/// WidgetBase::DIPsToBlinkSpace, i.e. the screen device scale factor
-/// (chrome_client_impl.cc:638-650). A theme without that part size reports
-/// width 0 and MenuListArrowWidthInDIP falls back to 15.
-pub(crate) fn MenuListNativeThemeMetricsFor(
-    constraints: &ConstraintSpace,
-) -> layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
-    layout_style::style::menu_list_inner_style::MenuListNativeThemeMetrics {
-        scrollbar_up_arrow_width_dip: constraints
-            .control_theme
-            .scrollbar_up_arrow
-            .map_or(0, |size| size.width),
-        window_to_viewport_scale: constraints.device_pixel_ratio as f32,
-    }
-}
-
-pub(crate) fn ResolveLayoutStylesWithEngineAndForcedColorsUsingFontMetrics(
-    engine: &mut style::StyleEngine,
-    owner: &mut DOM,
-    constraints: &ConstraintSpace,
-    preferred_color_scheme: style::PreferredColorScheme,
-    forced_colors: style::media_queries::forced_colors::ForcedColors,
-    font_metrics: Rc<StyleFontMetricsResolver>,
-) -> bool {
-    // Blink style resolution allocates ComputedStyle and its rare-data on the
-    // document's cppgc heap before Layout begins. Keep that owner-thread heap
-    // boundary in the browser assembly layer; StyleEngine itself remains
-    // independent of the host event loop and thread placement.
-    let mut heap_scope = foundation::LayoutHeapScope::new();
-    let user_agent = UserAgentStyleSheets::new();
-    let environment = MediaValuesForLayout(constraints, preferred_color_scheme, forced_colors);
-    let sheets = user_agent.ForDocument(owner.GetDocument());
-    font_metrics.Update(constraints);
-    engine.SetFontMetricsResolver(font_metrics);
-    engine.SetMenuListNativeThemeMetrics(MenuListNativeThemeMetricsFor(constraints));
-    let complete = match engine.Update(owner, &environment, sheets) {
-        Ok(_) => true,
-        Err(style::DocumentStyleError::FontPending) => false,
-        Err(error) => panic!("StyleEngine update failed: {error}"),
-    };
-    heap_scope.DeferCollection();
-    complete
-}
-
-pub(crate) fn EnsureComputedStyleForNode(
-    engine: &mut style::StyleEngine,
-    owner: &mut DOM,
-    constraints: &ConstraintSpace,
-    preferred_color_scheme: style::PreferredColorScheme,
-    forced_colors: style::media_queries::forced_colors::ForcedColors,
-    node: usize,
-) {
-    // Element::EnsureComputedStyle returns an existing style before preparing
-    // the resolver/selector environment. The normal lifecycle already ran.
-    if owner.GetDocument().ResolvedStyleFor(node).is_some() {
-        return;
-    }
-    let mut heap_scope = foundation::LayoutHeapScope::new();
-    let user_agent = UserAgentStyleSheets::new();
-    let environment = MediaValuesForLayout(constraints, preferred_color_scheme, forced_colors);
-    let sheets = user_agent.ForDocument(owner.GetDocument());
-    engine.SetMenuListNativeThemeMetrics(MenuListNativeThemeMetricsFor(constraints));
     engine
-        .EnsureComputedStyle(owner, &environment, sheets, node)
-        .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
+        .Update(owner)
+        .unwrap_or_else(|error| panic!("StyleEngine update failed: {error}"));
     heap_scope.DeferCollection();
-}
-
-/// The browser joins DOM identity, neutral native layout sizes and the
-/// document's StyleEngine. Layout itself does not import StyleEngine.
-pub(crate) fn PublishContainerSizes(
-    engine: &mut style::StyleEngine,
-    owner: &mut DOM,
-    sizes: &[layout::output::ContainerQuerySizeSnapshot],
-) -> bool {
-    let sizes = sizes
-        .iter()
-        .filter_map(|size| {
-            owner
-                .GetDocument()
-                .FindNodeById(size.node_id)
-                .map(|node| (node, size.width, size.height))
-        })
-        .collect::<Vec<_>>();
     engine
-        .SetContainerSizes(owner, sizes)
-        .unwrap_or_else(|error| panic!("container size publication failed: {error}"))
 }
 
 // cpp: browser/browser.cc:641-641,1748-1758
@@ -667,24 +643,25 @@ pub(crate) fn PublishContainerSizes(
 #[cfg(test)]
 pub(crate) fn CreateStyleBindingsHost(
     document: Rc<RefCell<DOM>>,
-    environment: Rc<RefCell<MediaValuesCachedData>>,
+    environment: MediaValuesCachedData,
 ) -> DOMBindingsHost {
-    let user_agent = UserAgentStyleSheets::new();
-    let engine = RefCell::new(style::StyleEngine::new(&document.borrow()));
+    let mut engine = style::StyleEngine::new(&document.borrow());
+    let _ = engine.Apply(
+        &mut document.borrow_mut(),
+        style::mutation::StyleMutation::MediaChanged(environment),
+    );
+    let engine = RefCell::new(engine);
     DOMBindingsHost {
         update_style: Some(Box::new(move |node: dom::Node| {
             let mut heap_scope = foundation::LayoutHeapScope::new();
             let mut owner = document.borrow_mut();
-            let environment = environment.borrow();
-            let sheets = user_agent.ForDocument(owner.GetDocument());
+            let mut engine = engine.borrow_mut();
             engine
-                .borrow_mut()
-                .Update(&mut *owner, &environment, sheets)
+                .Update(&mut owner)
                 .unwrap_or_else(|error| panic!("StyleEngine update failed: {error}"));
-            if let Some(node) = node.Index(owner.GetDocument()) {
+            if let Some(element) = node.AsElement(owner.GetDocument()) {
                 engine
-                    .borrow_mut()
-                    .EnsureComputedStyle(&mut *owner, &environment, sheets, node)
+                    .UpdateForElement(&mut owner, element)
                     .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
             }
             heap_scope.DeferCollection();
@@ -838,7 +815,7 @@ mod tests {
             .borrow_mut()
             .GetDocumentMut()
             .AppendStyleSheet(sheet);
-        let environment = Rc::new(RefCell::new(MediaValuesCachedData {
+        let environment = MediaValuesCachedData {
             viewport_width: 1024.0,
             viewport_height: 768.0,
             small_viewport_width: 1024.0,
@@ -853,7 +830,7 @@ mod tests {
             media_type: foundation::String::from("screen"),
             scripting: Scripting::kEnabled,
             ..Default::default()
-        }));
+        };
         let host = CreateStyleBindingsHost(document.clone(), environment);
         let mutated = document.clone();
         let bindings = Rc::new(RefCell::new(DOMJavaScriptBindings::WithHost(
