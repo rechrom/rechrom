@@ -463,38 +463,7 @@ impl CSSCustomIdentValue {
         }
     }
 }
-// navigation_query.h:25-38; navigation_query.cc:60-80.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum NavigationLocationType {
-    kLocationName,
-    kUrlPattern,
-    kUrl,
-}
-pub struct NavigationLocation {
-    pub location_type: NavigationLocationType,
-    pub value: AtomicString,
-}
-impl CSSSelectorNavigationLocation for NavigationLocation {
-    fn SerializeTo(&self, output: &mut Vec<u16>) {
-        use crate::css_markup::{SerializeIdentifierTo, SerializeStringTo};
-        let value = String::from_utf16(self.value.utf16_units().unwrap_or(&[]));
-        match self.location_type {
-            NavigationLocationType::kLocationName => SerializeIdentifierTo(&value, output, false),
-            NavigationLocationType::kUrlPattern | NavigationLocationType::kUrl => {
-                output.extend(
-                    if self.location_type == NavigationLocationType::kUrl {
-                        "url("
-                    } else {
-                        "url-pattern("
-                    }
-                    .encode_utf16(),
-                );
-                SerializeStringTo(&value, output);
-                output.push(b')' as u16);
-            }
-        }
-    }
-}
+// NavigationLocation (navigation_query.h:25-38) lives with CSSSelector.
 pub struct NavigationParser;
 impl NavigationParser {
     // cpp: navigation_parser.cc:129-177. The BlockGuard owns quoted functions;

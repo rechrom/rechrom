@@ -1679,8 +1679,38 @@ pub trait CSSSelectorParentRule {
     // Returns the actual flattened selector storage of the StyleRule.
     fn Selectors(&self) -> &CSSSelectorList;
 }
-pub trait CSSSelectorNavigationLocation {
-    fn SerializeTo(&self, output: &mut Vec<u16>);
+// cpp: navigation_query.h:25-38; navigation_query.cc:60-80.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NavigationLocationType {
+    kLocationName,
+    kUrlPattern,
+    kUrl,
+}
+pub struct NavigationLocation {
+    pub location_type: NavigationLocationType,
+    pub value: AtomicString,
+}
+#[allow(non_snake_case)]
+impl NavigationLocation {
+    pub fn SerializeTo(&self, output: &mut Vec<u16>) {
+        use crate::css_markup::{SerializeIdentifierTo, SerializeStringTo};
+        let value = foundation::String::from_utf16(self.value.utf16_units().unwrap_or(&[]));
+        match self.location_type {
+            NavigationLocationType::kLocationName => SerializeIdentifierTo(&value, output, false),
+            NavigationLocationType::kUrlPattern | NavigationLocationType::kUrl => {
+                output.extend(
+                    if self.location_type == NavigationLocationType::kUrl {
+                        "url("
+                    } else {
+                        "url-pattern("
+                    }
+                    .encode_utf16(),
+                );
+                SerializeStringTo(&value, output);
+                output.push(b')' as u16);
+            }
+        }
+    }
 }
 
 use crate::css_nesting_type::CSSNestingType;
@@ -1725,7 +1755,7 @@ struct RareData {
     argument_: AtomicString,
     argument_list_: Option<Vec<AtomicString>>,
     selector_list_: Option<Rc<CSSSelectorList>>,
-    navigation_location_: Option<Rc<dyn CSSSelectorNavigationLocation>>,
+    navigation_location_: Option<Rc<NavigationLocation>>,
     ident_list_: Option<Vec<AtomicString>>,
 }
 impl RareData {
@@ -1988,7 +2018,7 @@ impl CSSSelector {
             _ => None,
         }
     }
-    pub fn GetNavigationLocation(&self) -> Option<Rc<dyn CSSSelectorNavigationLocation>> {
+    pub fn GetNavigationLocation(&self) -> Option<Rc<NavigationLocation>> {
         if self.HasRareData() {
             self.rare().borrow().navigation_location_.clone()
         } else {
@@ -2086,7 +2116,7 @@ impl CSSSelector {
     }
     pub fn SetNavigationLocation(
         &mut self,
-        location: Option<Rc<dyn CSSSelectorNavigationLocation>>,
+        location: Option<Rc<NavigationLocation>>,
     ) {
         self.CreateRareData();
         self.rare().borrow_mut().navigation_location_ = location;

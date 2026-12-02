@@ -3034,7 +3034,6 @@ impl CSSParserContextPlatform for Backend {
 }
 
 impl StyleRuleDependencies for Backend {
-    type SelectorList = CSSSelectorList;
     type CSSPropertyValueSet = CSSPropertyValueSetRuleHandle<ProductionCSSValueDispatch>;
     type CSSLazyParsingState = Unavailable;
     type MixinParameterBindings = ProductionMixinParameterBindings;

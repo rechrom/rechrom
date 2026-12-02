@@ -33,18 +33,6 @@ use foundation::String;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-// CSSSelectorList and CSSSelector are required real dependencies. The methods
-// correspond to the selector/list calls in style_rule.h:287-308. A production
-// implementation owns the actual flattened selectors and preserves identity.
-pub trait StyleRuleSelectorList {
-    type CSSSelector;
-    fn FirstSelector(&self) -> &Self::CSSSelector;
-    fn SelectorAt(&self, index: usize) -> &Self::CSSSelector;
-    fn MutableSelectorAt(&mut self, index: usize) -> &mut Self::CSSSelector;
-    fn SelectorIndex(&self, selector: &Self::CSSSelector) -> usize;
-    fn NextSelector(&self, selector: &Self::CSSSelector) -> Option<&Self::CSSSelector>;
-    fn SelectorsText(&self) -> String;
-}
 
 // The storage is the same flat array of simple selectors as Blink. Traversal
 // reads end bits; Vec's length is solely the Rust memory ownership boundary.
@@ -137,6 +125,16 @@ impl CSSSelectorList {
             "selector is not in this list"
         );
         offset / size
+    }
+    // cpp: style_rule.h:287-308 (StyleRule::FirstSelector / NextSelector over
+    // this flattened array).
+    pub fn FirstSelector(&self) -> &CSSSelector {
+        self.First()
+            .map(|s| s.First())
+            .expect("StyleRule requires a valid selector list")
+    }
+    pub fn NextSelector(&self, selector: &CSSSelector) -> Option<&CSSSelector> {
+        self.Next(self.SelectorIndex(selector)).map(|s| s.First())
     }
     pub fn IndexOfNextSelectorAfter(&self, index: usize) -> Option<usize> {
         self.Next(index).map(|s| self.SelectorIndex(&s))
@@ -316,28 +314,5 @@ impl<'a> Iterator for ComplexSelectors<'a> {
         }
         .map(|s| self.list.SelectorIndex(&s));
         Some(self.list.ComplexAt(index))
-    }
-}
-impl StyleRuleSelectorList for CSSSelectorList {
-    type CSSSelector = CSSSelector;
-    fn FirstSelector(&self) -> &CSSSelector {
-        self.First()
-            .map(|s| s.First())
-            .expect("StyleRule requires a valid selector list")
-    }
-    fn SelectorAt(&self, index: usize) -> &CSSSelector {
-        self.SelectorAt(index)
-    }
-    fn MutableSelectorAt(&mut self, index: usize) -> &mut CSSSelector {
-        self.MutableSelectorAt(index)
-    }
-    fn SelectorIndex(&self, selector: &CSSSelector) -> usize {
-        self.SelectorIndex(selector)
-    }
-    fn NextSelector(&self, selector: &CSSSelector) -> Option<&CSSSelector> {
-        self.Next(self.SelectorIndex(selector)).map(|s| s.First())
-    }
-    fn SelectorsText(&self) -> String {
-        self.SelectorsText()
     }
 }

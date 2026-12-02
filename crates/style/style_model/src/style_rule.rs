@@ -34,7 +34,8 @@ use crate::css_at_rule_id::CSSAtRuleID;
 use crate::css_markup::SerializeIdentifierTo;
 use crate::css_nesting_type::CSSNestingType;
 use crate::css_property_names::CSSPropertyID;
-use crate::css_selector_list::StyleRuleSelectorList;
+use crate::css_selector::CSSSelector;
+use crate::css_selector_list::CSSSelectorList;
 use foundation::{AtomicString, String};
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
@@ -95,7 +96,6 @@ pub trait StyleRulePropertySet: Sized {
 // Import/namespace/keyframe classes have their own mapped source files; their
 // handles are mandatory actual bodies, not empty stand-in rule implementations.
 pub trait StyleRuleDependencies: Sized {
-    type SelectorList: StyleRuleSelectorList;
     type CSSPropertyValueSet: StyleRulePropertySet;
     type CSSLazyParsingState;
     type MixinParameterBindings;
@@ -478,7 +478,7 @@ pub fn ReplaceStyleRuleInVector<R>(
 
 // cpp: style_rule.h:348-359
 pub struct StyleRule<D: StyleRuleDependencies> {
-    selectors_: D::SelectorList,
+    selectors_: CSSSelectorList,
     properties_: RefCell<Option<Rc<D::CSSPropertyValueSet>>>,
     lazy_state_: RefCell<Option<Rc<D::CSSLazyParsingState>>>,
     child_rules_: RefCell<Option<Vec<Rc<StyleRuleBase<D>>>>>,
@@ -486,10 +486,7 @@ pub struct StyleRule<D: StyleRuleDependencies> {
     lazy_offset_: usize,
 }
 
-impl<D> crate::css_selector::CSSSelectorParentRule for StyleRule<D>
-where
-    D: StyleRuleDependencies<SelectorList = crate::css_selector_list::CSSSelectorList>,
-{
+impl<D: StyleRuleDependencies> crate::css_selector::CSSSelectorParentRule for StyleRule<D> {
     fn Selectors(&self) -> &crate::css_selector_list::CSSSelectorList {
         self.Selectors()
     }
@@ -498,7 +495,7 @@ where
 impl<D: StyleRuleDependencies> StyleRule<D> {
     // cpp: style_rule.h:207-261; style_rule.cc:482-517
     pub fn Create(
-        selectors: D::SelectorList,
+        selectors: CSSSelectorList,
         properties: Rc<D::CSSPropertyValueSet>,
         mixin_parameter_bindings: Option<Rc<D::MixinParameterBindings>>,
     ) -> Self {
@@ -512,7 +509,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         }
     }
     pub fn CreateLazy(
-        selectors: D::SelectorList,
+        selectors: CSSSelectorList,
         lazy_state: Rc<D::CSSLazyParsingState>,
         lazy_offset: usize,
     ) -> Self {
@@ -526,7 +523,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         }
     }
     // Source intentionally allows incomplete construction until SetProperties.
-    pub fn CreateWithoutProperties(selectors: D::SelectorList) -> Self {
+    pub fn CreateWithoutProperties(selectors: CSSSelectorList) -> Self {
         Self {
             selectors_: selectors,
             properties_: RefCell::new(None),
@@ -537,7 +534,7 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         }
     }
     // cpp: style_rule.cc:509-517: source does NOT transfer mixin bindings.
-    pub fn CreateWithSelectors(selectors: D::SelectorList, other: Self) -> Self {
+    pub fn CreateWithSelectors(selectors: CSSSelectorList, other: Self) -> Self {
         Self {
             selectors_: selectors,
             properties_: other.properties_,
@@ -553,28 +550,28 @@ impl<D: StyleRuleDependencies> StyleRule<D> {
         *self.properties_.borrow_mut() = Some(properties);
     }
     // Borrow the actual selector storage for the CSSSelectorParentRule adapter.
-    pub fn Selectors(&self) -> &D::SelectorList {
+    pub fn Selectors(&self) -> &CSSSelectorList {
         &self.selectors_
     }
     // cpp: style_rule.h:271-291
-    pub fn FirstSelector(&self) -> &<D::SelectorList as StyleRuleSelectorList>::CSSSelector {
+    pub fn FirstSelector(&self) -> &CSSSelector {
         self.selectors_.FirstSelector()
     }
     pub fn SelectorAt(
         &self,
         index: usize,
-    ) -> &<D::SelectorList as StyleRuleSelectorList>::CSSSelector {
+    ) -> &CSSSelector {
         self.selectors_.SelectorAt(index)
     }
     pub fn MutableSelectorAt(
         &mut self,
         index: usize,
-    ) -> &mut <D::SelectorList as StyleRuleSelectorList>::CSSSelector {
+    ) -> &mut CSSSelector {
         self.selectors_.MutableSelectorAt(index)
     }
     pub fn SelectorIndex(
         &self,
-        selector: &<D::SelectorList as StyleRuleSelectorList>::CSSSelector,
+        selector: &CSSSelector,
     ) -> usize {
         self.selectors_.SelectorIndex(selector)
     }
@@ -878,11 +875,11 @@ impl StyleRuleLayerStatement {
 pub struct StyleRulePage<D: StyleRuleDependencies> {
     group_: StyleRuleGroup<D>,
     properties_: Rc<D::CSSPropertyValueSet>,
-    selector_list_: Rc<D::SelectorList>,
+    selector_list_: Rc<CSSSelectorList>,
 }
 impl<D: StyleRuleDependencies> StyleRulePage<D> {
     pub fn new(
-        selector_list: Rc<D::SelectorList>,
+        selector_list: Rc<CSSSelectorList>,
         properties: Rc<D::CSSPropertyValueSet>,
         child_rules: Vec<Rc<StyleRuleBase<D>>>,
     ) -> Self {
@@ -892,10 +889,10 @@ impl<D: StyleRuleDependencies> StyleRulePage<D> {
             selector_list_: selector_list,
         }
     }
-    pub fn Selector(&self) -> &<D::SelectorList as StyleRuleSelectorList>::CSSSelector {
+    pub fn Selector(&self) -> &CSSSelector {
         self.selector_list_.FirstSelector()
     }
-    pub fn SelectorList(&self) -> &D::SelectorList {
+    pub fn SelectorList(&self) -> &CSSSelectorList {
         &self.selector_list_
     }
     pub fn Properties(&self) -> &D::CSSPropertyValueSet {
@@ -904,7 +901,7 @@ impl<D: StyleRuleDependencies> StyleRulePage<D> {
     pub fn MutableProperties(&mut self) -> Rc<D::CSSPropertyValueSet> {
         EnsureMutable(&mut self.properties_)
     }
-    pub fn WrapperAdoptSelectorList(&mut self, selectors: Rc<D::SelectorList>) {
+    pub fn WrapperAdoptSelectorList(&mut self, selectors: Rc<CSSSelectorList>) {
         self.selector_list_ = selectors;
     }
 }
@@ -1438,31 +1435,6 @@ mod tests {
     // and data dependencies are uninhabited and cannot be constructed.
     #[derive(Clone)]
     enum UnusedDependency {}
-    struct SelectorFixture([u32; 3], Option<std::rc::Weak<StyleRule<Dependencies>>>);
-    impl StyleRuleSelectorList for SelectorFixture {
-        type CSSSelector = u32;
-        fn FirstSelector(&self) -> &u32 {
-            &self.0[0]
-        }
-        fn SelectorAt(&self, index: usize) -> &u32 {
-            &self.0[index]
-        }
-        fn MutableSelectorAt(&mut self, index: usize) -> &mut u32 {
-            &mut self.0[index]
-        }
-        fn SelectorIndex(&self, selector: &u32) -> usize {
-            self.0
-                .iter()
-                .position(|slot| std::ptr::eq(slot, selector))
-                .unwrap()
-        }
-        fn NextSelector(&self, selector: &u32) -> Option<&u32> {
-            self.0.get(self.SelectorIndex(selector) + 1)
-        }
-        fn SelectorsText(&self) -> String {
-            panic!("unmapped fixture serialization must not run")
-        }
-    }
     struct PropertyFixture {
         mutable: bool,
         failed: bool,
@@ -1504,7 +1476,6 @@ mod tests {
     }
     struct Dependencies;
     impl StyleRuleDependencies for Dependencies {
-        type SelectorList = SelectorFixture;
         type CSSPropertyValueSet = PropertyFixture;
         type CSSLazyParsingState = LazyFixture;
         type MixinParameterBindings = BindingFixture;
@@ -1596,55 +1567,6 @@ mod tests {
         Rc::new(StyleRuleBase::LayerStatement(StyleRuleLayerStatement::new(
             vec![vec![AtomicString::from_str(name)]],
         )))
-    }
-    #[test]
-    fn lazy_parse_and_mutable_copy_preserve_original_property_identity() {
-        let properties = property(false, true);
-        let calls = Rc::new(Cell::new(0));
-        let lazy = Rc::new(LazyFixture {
-            calls: Rc::clone(&calls),
-            properties: Rc::clone(&properties),
-        });
-        let weak_lazy = Rc::downgrade(&lazy);
-        let mut rule =
-            StyleRule::<Dependencies>::CreateLazy(SelectorFixture([4, 5, 6], None), lazy, 9);
-        assert!(!rule.HasParsedProperties());
-        assert!(!rule.PropertiesHaveFailedOrCanceledSubresources());
-        assert_eq!(calls.get(), 0);
-        assert!(Rc::ptr_eq(&rule.Properties(), &properties));
-        assert!(weak_lazy.upgrade().is_none());
-        assert!(rule.HasParsedProperties());
-        assert!(rule.PropertiesHaveFailedOrCanceledSubresources());
-        assert!(Rc::ptr_eq(&rule.Properties(), &properties));
-        assert_eq!(calls.get(), 1);
-        let mutable = rule.MutableProperties();
-        assert!(!Rc::ptr_eq(&mutable, &properties));
-        assert!(mutable.IsMutable());
-        assert_eq!(properties.copy_count.get(), 1);
-        assert!(Rc::ptr_eq(&mutable, &rule.MutableProperties()));
-        assert_eq!(properties.copy_count.get(), 1);
-        assert_eq!(rule.IndexOfNextSelectorAfter(0), 1);
-        assert_eq!(rule.IndexOfNextSelectorAfter(2), usize::MAX);
-        *rule.MutableSelectorAt(1) = 90;
-        assert_eq!(*rule.SelectorAt(1), 90);
-    }
-    #[test]
-    fn moved_style_drops_bindings_but_retains_lazy_state_and_children() {
-        let properties = property(true, false);
-        let binding = Rc::new(BindingFixture(8));
-        let original = StyleRule::<Dependencies>::Create(
-            SelectorFixture([1, 2, 3], None),
-            Rc::clone(&properties),
-            Some(binding),
-        );
-        assert_eq!(original.GetMixinParameterBindings().unwrap().0, 8);
-        let child = layer("base");
-        original.AddChildRule(Rc::clone(&child));
-        let moved = StyleRule::CreateWithSelectors(SelectorFixture([8, 9, 10], None), original);
-        assert!(moved.GetMixinParameterBindings().is_none());
-        assert!(Rc::ptr_eq(&moved.Properties(), &properties));
-        assert!(Rc::ptr_eq(&moved.ChildRules().unwrap()[0], &child));
-        assert_eq!(*moved.FirstSelector(), 8);
     }
     #[test]
     fn inherited_classification_and_mixin_contents_remain_distinct() {

@@ -118,7 +118,6 @@ pub struct RuleSetSubstringPattern {
 
 pub trait RuleSetBackend:
     StyleRuleDependencies<
-    SelectorList = CSSSelectorList,
     StyleScope: RuleSetStyleScope,
     MediaQuerySet: MediaQuerySet + 'static,
 >
@@ -2655,7 +2654,6 @@ mod tests {
     }
     #[allow(unused_variables)]
     impl StyleRuleDependencies for TestBackend {
-        type SelectorList = CSSSelectorList;
         type CSSPropertyValueSet = TestProperties;
         type CSSLazyParsingState = ();
         type MixinParameterBindings = TestMixinBindings;
